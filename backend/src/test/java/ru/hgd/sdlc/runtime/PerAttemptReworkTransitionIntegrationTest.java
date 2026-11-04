@@ -125,6 +125,48 @@ class PerAttemptReworkTransitionIntegrationTest {
     }
 
     @Test
+    void repeatedReworkKeepsHistoricalCheckpointsAndRejectsDuplicateTransition() {
+        RunEntity run = newRun("2");
+        NodeExecutionEntity first = successful(run, "2", 1, "first-sha");
+        NodeExecutionEntity second = successful(run, "2", 2, "second-sha");
+        NodeExecutionEntity sourceOne = nodeTx.createNodeExecution(run.getId(), "source", "command", 1);
+        var firstSelection = new RevisitWorkspaceService.RevisitSelection(second.getId(),
+                second.getResourceVersion(), List.of(second.getId(), sourceOne.getId()), List.of(
+                        new RevisitWorkspaceService.RepositoryCheckpoint("main", "second-sha",
+                                second.getCheckpointRef(), tempDir.resolve("main").toString())));
+        state.applyPerAttemptRevisitTransition(run.getId(), run.getResourceVersion(), sourceOne.getId(), null,
+                "2", "on_rework", false, second.getPreAttemptSha(), second.getCheckpointRef(),
+                firstSelection, Map.of());
+
+        NodeExecutionEntity third = successful(runs.findById(run.getId()).orElseThrow(), "2", 3, "third-sha");
+        NodeExecutionEntity sourceTwo = nodeTx.createNodeExecution(run.getId(), "source", "command", 2);
+        var secondSelection = new RevisitWorkspaceService.RevisitSelection(third.getId(),
+                third.getResourceVersion(), List.of(third.getId(), sourceTwo.getId()), List.of(
+                        new RevisitWorkspaceService.RepositoryCheckpoint("main", "third-sha",
+                                third.getCheckpointRef(), tempDir.resolve("main").toString())));
+        RunEntity refreshed = runs.findById(run.getId()).orElseThrow();
+        state.applyPerAttemptRevisitTransition(run.getId(), refreshed.getResourceVersion(), sourceTwo.getId(), null,
+                "2", "on_rework", false, third.getPreAttemptSha(), third.getCheckpointRef(),
+                secondSelection, Map.of());
+
+        assertTrue(Boolean.TRUE.equals(executions.findById(first.getId()).orElseThrow().getCurrentLine()));
+        assertFalse(Boolean.TRUE.equals(executions.findById(second.getId()).orElseThrow().getCurrentLine()));
+        assertFalse(Boolean.TRUE.equals(executions.findById(third.getId()).orElseThrow().getCurrentLine()));
+        assertEquals("second-sha", executions.findById(second.getId()).orElseThrow().getPreAttemptSha());
+        assertEquals("third-sha", executions.findById(third.getId()).orElseThrow().getPreAttemptSha());
+        var latest = new JsonPayloads(objectMapper).parseMap(audits
+                .findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(run.getId(), "revisit_requested")
+                .orElseThrow().getPayloadJson());
+        assertEquals(third.getId().toString(), String.valueOf(latest.get("target_execution_id")));
+        assertEquals(2, audits.findByRunIdOrderBySequenceNoAsc(run.getId()).stream()
+                .filter(event -> "revisit_workspace_restored".equals(event.getEventType())).count());
+        assertThrows(ConflictException.class, () -> state.applyPerAttemptRevisitTransition(
+                run.getId(), refreshed.getResourceVersion(), sourceTwo.getId(), null,
+                "2", "on_rework", false, third.getPreAttemptSha(), third.getCheckpointRef(),
+                secondSelection, Map.of()));
+    }
+
+    @Test
     void directDiscardRecordsRestoreAndRollbackAudits() {
         RunEntity run = newRun("2");
         NodeExecutionEntity target = successful(run, "2", 1, "checkpoint");

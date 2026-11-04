@@ -193,6 +193,73 @@ class PerAttemptReworkIntegrationTest {
     }
 
     @Test
+    void failedFinalTransitionKeepsRestoredCheckpointForSafeRetry() throws Exception {
+        Path primary = tempDir.resolve("main");
+        String checkpointSha = initializeRepo(primary);
+        UUID targetId = UUID.randomUUID();
+        UUID sourceId = UUID.randomUUID();
+        String checkpointRef = ref("main", targetId);
+        git(primary, "git", "update-ref", checkpointRef, checkpointSha);
+        Files.writeString(primary.resolve("content.txt"), "after first execution");
+        run.setWorkBranch("work");
+        run.setFlowSnapshotJson("{\"nodes\":[{\"id\":\"2\",\"node_kind\":\"command\"}]}");
+        NodeExecutionEntity target = NodeExecutionEntity.builder().id(targetId).runId(run.getId())
+                .nodeId("2").attemptNo(2).status(NodeExecutionStatus.SUCCEEDED).currentLine(true)
+                .preAttemptSha(checkpointSha).checkpointRef(checkpointRef).build();
+        when(currentLine.latestActiveSucceeded(run.getId(), "2")).thenReturn(Optional.of(target));
+        when(currentLine.activeSuffixInclusive(run.getId(), targetId, sourceId))
+                .thenReturn(List.of(targetId, sourceId));
+        when(executions.findById(targetId)).thenReturn(Optional.of(target));
+        when(repositories.repositoriesForRun(run)).thenReturn(List.of(
+                new RunRepositoryWorkspace(run.getId(), "main", primary, null, "main", "work", checkpointSha)));
+        when(paths.resolveRunWorkspaceRoot(run)).thenReturn(tempDir);
+        when(paths.resolveRunScopeRoot(tempDir)).thenReturn(tempDir.resolve(".hgsdlc"));
+        String payload = new JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper()).toJson(
+                java.util.Map.of("repositories", List.of(java.util.Map.of("alias", "main",
+                        "pre_attempt_sha", checkpointSha, "checkpoint_ref", checkpointRef))));
+        when(auditEvents.findByRunIdOrderBySequenceNoAsc(run.getId())).thenReturn(List.of(
+                AuditEventEntity.builder().runId(run.getId()).nodeExecutionId(targetId)
+                        .eventType("checkpoint_created").payloadJson(payload).build()));
+        doAnswer(invocation -> {
+            @SuppressWarnings("unchecked") List<String> command = invocation.getArgument(1);
+            Path directory = invocation.getArgument(2);
+            Process process = new ProcessBuilder(command).directory(directory.toFile()).start();
+            String stdout = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            String stderr = new String(process.getErrorStream().readAllBytes(), StandardCharsets.UTF_8);
+            return new CommandResult(process.waitFor(), stdout, stderr, "", "");
+        }).when(git).runGitCommand(any(), anyList(), any(), any(), any());
+        RunStateTxService state = mock(RunStateTxService.class);
+        when(state.preparePerAttemptRevisit(run.getId(), sourceId)).thenReturn(run);
+        when(state.applyPerAttemptRevisitTransition(org.mockito.Mockito.eq(run.getId()),
+                org.mockito.ArgumentMatchers.anyLong(), org.mockito.Mockito.eq(sourceId),
+                org.mockito.Mockito.isNull(), org.mockito.Mockito.eq("2"), org.mockito.Mockito.eq("on_rework"),
+                org.mockito.Mockito.eq(false), org.mockito.Mockito.eq(checkpointSha),
+                org.mockito.Mockito.eq(checkpointRef), org.mockito.Mockito.any(), org.mockito.Mockito.anyMap()))
+                .thenThrow(new ConflictException("DB version changed after Git restore")).thenReturn(run);
+        RevisitOrchestrationService orchestration = new RevisitOrchestrationService(
+                new com.fasterxml.jackson.databind.ObjectMapper(), service, state, mock(AuditTxService.class),
+                new JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper()));
+        RevisitDecision decision = new RevisitDecision("source", "on_rework", "2", false,
+                ReworkSessionPolicy.NEW_SESSION, "redo", null);
+
+        assertThrows(ConflictException.class, () -> orchestration.revisit(run, sourceId, null, decision));
+        assertEquals("before", Files.readString(primary.resolve("content.txt")));
+        assertEquals(checkpointSha, git(primary, "git", "rev-parse", checkpointRef).trim());
+        assertTrue(target.getCurrentLine());
+
+        Files.writeString(primary.resolve("content.txt"), "after retryable failure");
+        orchestration.revisit(run, sourceId, null, decision);
+        assertEquals("before", Files.readString(primary.resolve("content.txt")));
+        assertEquals(checkpointSha, git(primary, "git", "rev-parse", checkpointRef).trim());
+        org.mockito.Mockito.verify(state, org.mockito.Mockito.times(2))
+                .applyPerAttemptRevisitTransition(org.mockito.Mockito.eq(run.getId()),
+                        org.mockito.ArgumentMatchers.anyLong(), org.mockito.Mockito.eq(sourceId),
+                        org.mockito.Mockito.isNull(), org.mockito.Mockito.eq("2"), org.mockito.Mockito.eq("on_rework"),
+                        org.mockito.Mockito.eq(false), org.mockito.Mockito.eq(checkpointSha),
+                        org.mockito.Mockito.eq(checkpointRef), org.mockito.Mockito.any(), org.mockito.Mockito.anyMap());
+    }
+
+    @Test
     void keepCarriesRunArtifactFromPinnedExcludedTarget() throws Exception {
         UUID targetId = UUID.randomUUID();
         NodeExecutionEntity target = NodeExecutionEntity.builder().id(targetId).runId(run.getId())
@@ -238,6 +305,7 @@ class PerAttemptReworkIntegrationTest {
         UUID targetId = UUID.randomUUID();
         var selection = new RevisitWorkspaceService.RevisitSelection(targetId, 0,
                 List.of(targetId, sourceId));
+        when(state.preparePerAttemptRevisit(run.getId(), sourceId)).thenReturn(run);
         when(workspace.apply(run, sourceId, "2", true)).thenReturn(
                 new RevisitWorkspaceService.RevisitWorkspaceResult("sha", "ref", List.of(), List.of(), selection));
 

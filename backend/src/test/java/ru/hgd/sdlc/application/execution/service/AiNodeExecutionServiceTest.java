@@ -158,6 +158,36 @@ class AiNodeExecutionServiceTest {
     }
 
     @Test
+    void workflowProgressExcludesHistoricalAttemptsOnlyForPerAttemptRuns() {
+        UUID runId = UUID.randomUUID();
+        NodeExecutionEntity excluded = NodeExecutionEntity.builder().id(UUID.randomUUID())
+                .runId(runId).nodeId("draft").nodeKind("ai").status(NodeExecutionStatus.SUCCEEDED)
+                .currentLine(false).stepSummaryJson("{\"actions\":[\"old line\"]}").build();
+        NodeExecutionEntity active = NodeExecutionEntity.builder().id(UUID.randomUUID())
+                .runId(runId).nodeId("review").nodeKind("ai").status(NodeExecutionStatus.SUCCEEDED)
+                .currentLine(true).stepSummaryJson("{\"actions\":[\"current line\"]}").build();
+        Mockito.when(nodeExecutionRepository
+                .findByRunIdAndNodeKindAndStatusAndStepSummaryJsonIsNotNullOrderByStartedAtAsc(
+                        runId, "ai", NodeExecutionStatus.SUCCEEDED))
+                .thenReturn(List.of(excluded, active));
+
+        RunEntity newRun = RunEntity.builder().id(runId).checkpointMode("PER_ATTEMPT").build();
+        @SuppressWarnings("unchecked") List<AgentPromptBuilder.WorkflowProgressEntry> current =
+                org.springframework.test.util.ReflectionTestUtils.invokeMethod(service,
+                        "loadWorkflowProgress", newRun);
+        Assertions.assertEquals(List.of(new AgentPromptBuilder.WorkflowProgressEntry(1, "review", "current line")),
+                current);
+
+        RunEntity legacy = RunEntity.builder().id(runId).build();
+        @SuppressWarnings("unchecked") List<AgentPromptBuilder.WorkflowProgressEntry> historical =
+                org.springframework.test.util.ReflectionTestUtils.invokeMethod(service,
+                        "loadWorkflowProgress", legacy);
+        Assertions.assertEquals(List.of(
+                new AgentPromptBuilder.WorkflowProgressEntry(1, "draft", "old line"),
+                new AgentPromptBuilder.WorkflowProgressEntry(2, "review", "current line")), historical);
+    }
+
+    @Test
     void executeForwardsNodeModelIntoMaterializationRequest() throws Exception {
         UUID runId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();

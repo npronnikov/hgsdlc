@@ -114,6 +114,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     @Autowired
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
 
+
     @Autowired
     private RunRepositoryRepository runRepositoryRepository;
 
@@ -2783,7 +2784,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .content(startBody))
                 .andExpect(status().isOk());
 
-        Path report = Path.of(run.getWorkspaceRoot()).resolve(".hgsdlc/nodes/human-review/attempt-1/report.md");
+        Path report = Path.of(run.getWorkspaceRoot()).resolve(".hgsdlc/nodes/" + gate.getNodeId()
+                + "/attempt-1/report.md");
         Files.createDirectories(report.getParent());
         Files.writeString(report, "edited during takeover\n");
 
@@ -2791,7 +2793,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.gate_status").value("takeover_in_progress"))
-                .andExpect(jsonPath("$.data.run_scope_changes[0].path").value("nodes/human-review/attempt-1/report.md"))
+                .andExpect(jsonPath("$.data.run_scope_changes[0].path").value(
+                        "nodes/" + gate.getNodeId() + "/attempt-1/report.md"))
                 .andExpect(jsonPath("$.data.run_scope_changes[0].status").value("present"));
     }
 

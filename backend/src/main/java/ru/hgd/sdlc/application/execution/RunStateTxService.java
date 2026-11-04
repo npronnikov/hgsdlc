@@ -531,6 +531,19 @@ public class RunStateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
+    public RunEntity preparePerAttemptRevisit(UUID runId, UUID sourceExecutionId) {
+        RunEntity run = getRun(runId);
+        NodeExecutionEntity source = getNodeExecution(runId, sourceExecutionId);
+        if (!run.usesPerAttemptCheckpoints() || run.getStatus() != RunStatus.RUNNING
+                || !Objects.equals(run.getCurrentNodeId(), source.getNodeId())
+                || source.getStatus() != NodeExecutionStatus.SUCCEEDED
+                || !Boolean.TRUE.equals(source.getCurrentLine())) {
+            throw new ConflictException("Run or source execution changed before revisit");
+        }
+        return run;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
     public RunEntity preparePerAttemptRetry(UUID runId, UUID failedExecutionId) {
         RunEntity run = getRun(runId);
         NodeExecutionEntity failed = getNodeExecution(runId, failedExecutionId);

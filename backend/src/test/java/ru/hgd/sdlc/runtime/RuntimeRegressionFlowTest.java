@@ -640,7 +640,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                         .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(reworkBody))
-                .andExpect(status().isBadRequest())
+                .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error.message", org.hamcrest.Matchers.containsString("PRE_ATTEMPT_SHA_NOT_FOUND")));
 
         mockMvc.perform(get("/api/runs/{runId}", runId)

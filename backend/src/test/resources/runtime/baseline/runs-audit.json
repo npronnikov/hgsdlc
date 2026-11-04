@@ -149,7 +149,7 @@
     "payload" : {
       "repositories" : [ {
         "alias" : "main",
-        "checkpoint_ref" : "refs/hgdlc/checkpoints/<uuid>/implement-change/main/base",
+        "checkpoint_ref" : "refs/hgdlc/checkpoints/<uuid>/implement-change/main/attempt-<uuid>",
         "created" : true,
         "pre_attempt_sha" : "<hex>"
       } ]

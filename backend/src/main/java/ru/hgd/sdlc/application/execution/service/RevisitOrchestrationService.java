@@ -55,8 +55,10 @@ public class RevisitOrchestrationService {
             throw new ValidationException("revisit target must be ai or command: " + targetNodeId);
         }
 
+        RunEntity transitionRun = run.usesPerAttemptCheckpoints()
+                ? runStateTxService.preparePerAttemptRevisit(run.getId(), nodeExecutionId) : run;
         RevisitWorkspaceService.RevisitWorkspaceResult workspaceResult = revisitWorkspaceService.apply(
-                run,
+                transitionRun,
                 nodeExecutionId,
                 targetNodeId,
                 decision.keepChanges()
@@ -82,7 +84,7 @@ public class RevisitOrchestrationService {
         }
 
         if (run.usesPerAttemptCheckpoints()) {
-            runStateTxService.applyPerAttemptRevisitTransition(run.getId(), run.getResourceVersion(),
+            runStateTxService.applyPerAttemptRevisitTransition(run.getId(), transitionRun.getResourceVersion(),
                     nodeExecutionId, gateId, targetNodeId, decision.sourceRoute(),
                     decision.keepChanges(), workspaceResult.preAttemptSha(), workspaceResult.checkpointRef(),
                     workspaceResult.selection(), jsonPayloads.mapOf(

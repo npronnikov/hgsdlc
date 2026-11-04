@@ -26,7 +26,7 @@ import java.util.UUID;
 class RevisitWorkspaceServiceTest {
 
     @Test
-    void rollbackRestoresEveryRunRepositoryAndAuditsOneOperation() throws Exception {
+    void legacyReworkAndRetryReuseBaseCheckpointAcrossRepositories() throws Exception {
         ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         RunGitCommandRunner gitCommandRunner = Mockito.mock(RunGitCommandRunner.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
@@ -46,12 +46,23 @@ class RevisitWorkspaceServiceTest {
                 .workspaceRoot("/tmp/run")
                 .workBranch("codex/test")
                 .build();
-        NodeExecutionEntity target = NodeExecutionEntity.builder()
+        NodeExecutionEntity first = NodeExecutionEntity.builder()
                 .id(UUID.randomUUID())
                 .runId(run.getId())
                 .nodeId("draft")
                 .nodeKind("ai")
                 .attemptNo(1)
+                .status(NodeExecutionStatus.SUCCEEDED)
+                .preAttemptSha("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+                .checkpointRef("refs/hgdlc/checkpoints/" + run.getId() + "/draft/main/base")
+                .startedAt(Instant.parse("2026-07-11T11:00:00Z"))
+                .build();
+        NodeExecutionEntity target = NodeExecutionEntity.builder()
+                .id(UUID.randomUUID())
+                .runId(run.getId())
+                .nodeId("draft")
+                .nodeKind("ai")
+                .attemptNo(2)
                 .status(NodeExecutionStatus.SUCCEEDED)
                 .preAttemptSha("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
                 .checkpointRef("refs/hgdlc/checkpoints/" + run.getId() + "/draft/main/base")
@@ -62,7 +73,9 @@ class RevisitWorkspaceServiceTest {
 
         Mockito.when(nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), "draft"))
                 .thenReturn(Optional.of(target));
-        Mockito.when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(run.getId())).thenReturn(List.of(target));
+        Mockito.when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(run.getId()))
+                .thenReturn(List.of(first, target));
+        Mockito.when(nodeExecutionRepository.findById(target.getId())).thenReturn(Optional.of(target));
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/tmp/run"));
         Mockito.when(runWorkspacePaths.resolveRunScopeRoot(Path.of("/tmp/run"))).thenReturn(Path.of("/tmp/run/.hgsdlc"));
         Mockito.when(runRepositoryWorkspaceService.repositoriesForRun(run)).thenReturn(List.of(main, frontend));
@@ -80,7 +93,12 @@ class RevisitWorkspaceServiceTest {
                 run, target.getId(), "draft", false);
 
         org.junit.jupiter.api.Assertions.assertEquals(target.getPreAttemptSha(), result.preAttemptSha());
-        Mockito.verify(auditTxService).appendAudit(
+        org.junit.jupiter.api.Assertions.assertEquals(first.getCheckpointRef(), result.checkpointRef());
+        target.setStatus(NodeExecutionStatus.FAILED);
+        RevisitWorkspaceService.RevisitWorkspaceResult retry = service.rollbackFailedExecution(run, target.getId());
+        org.junit.jupiter.api.Assertions.assertEquals(first.getPreAttemptSha(), retry.preAttemptSha());
+        org.junit.jupiter.api.Assertions.assertEquals(first.getCheckpointRef(), retry.checkpointRef());
+        Mockito.verify(auditTxService, Mockito.times(2)).appendAudit(
                 Mockito.eq(run.getId()),
                 Mockito.eq(target.getId()),
                 Mockito.isNull(),
@@ -93,6 +111,13 @@ class RevisitWorkspaceServiceTest {
                 Mockito.eq(run.getId()), Mockito.anyList(), Mockito.eq(main.root()), Mockito.any(), Mockito.any());
         Mockito.verify(gitCommandRunner, Mockito.atLeastOnce()).runGitCommand(
                 Mockito.eq(run.getId()), Mockito.anyList(), Mockito.eq(frontend.root()), Mockito.any(), Mockito.any());
+        Mockito.verify(gitCommandRunner, Mockito.times(2)).runGitCommand(
+                Mockito.eq(run.getId()), Mockito.eq(List.of("git", "checkout", first.getPreAttemptSha(), "--", ".")),
+                Mockito.eq(main.root()), Mockito.any(), Mockito.any());
+        Mockito.verify(gitCommandRunner, Mockito.times(2)).runGitCommand(
+                Mockito.eq(run.getId()), Mockito.eq(List.of("git", "checkout",
+                        "refs/hgdlc/checkpoints/" + run.getId() + "/draft/frontend/base", "--", ".")),
+                Mockito.eq(frontend.root()), Mockito.any(), Mockito.any());
     }
 
     private RunRepositoryWorkspace repository(RunEntity run, String alias) {

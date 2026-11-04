@@ -88,7 +88,10 @@ public class RunScopeSnapshotService {
             if (execution == null || execution.getStartedAt() == null) {
                 continue;
             }
-            if (execution.getStatus() != NodeExecutionStatus.SUCCEEDED) {
+            boolean currentWaitingGate = currentGateExecution == null
+                    && execution.getStatus() == NodeExecutionStatus.WAITING_GATE
+                    && execution.getNodeId().equals(run.getCurrentNodeId());
+            if (execution.getStatus() != NodeExecutionStatus.SUCCEEDED && !currentWaitingGate) {
                 continue;
             }
             if (run.usesPerAttemptCheckpoints() && !Boolean.TRUE.equals(execution.getCurrentLine())) {

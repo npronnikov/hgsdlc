@@ -184,7 +184,7 @@ public class AiNodeExecutionService {
         AttemptArtifactPolicy attemptArtifactPolicy = nodeExecutionSupportService.resolveAttemptArtifactPolicy(run, node, execution);
         nodeExecutionSupportService.carryForwardRunScopedProducedArtifacts(run, node, execution, attemptArtifactPolicy);
         List<Map<String, Object>> resolvedContext = nodeExecutionSupportService.resolveExecutionContext(run, node);
-        List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress = loadWorkflowProgress(run.getId());
+        List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress = loadWorkflowProgress(run);
         CodingAgentPort strategy = resolveCodingAgentStrategy(flowModel);
         AgentSessionSelection agentSessionSelection = selectAgentSession(run, node, strategy.codingAgent(), reworkContext);
         AgentInvocationContext agentInvocationContext;
@@ -671,16 +671,20 @@ public class AiNodeExecutionService {
         );
     }
 
-    private List<AgentPromptBuilder.WorkflowProgressEntry> loadWorkflowProgress(UUID runId) {
+    private List<AgentPromptBuilder.WorkflowProgressEntry> loadWorkflowProgress(RunEntity run) {
         List<NodeExecutionEntity> executions = nodeExecutionRepository
                 .findByRunIdAndNodeKindAndStatusAndStepSummaryJsonIsNotNullOrderByStartedAtAsc(
-                        runId, NodeKind.AI, NodeExecutionStatus.SUCCEEDED);
+                        run.getId(), NodeKind.AI, NodeExecutionStatus.SUCCEEDED);
         List<AgentPromptBuilder.WorkflowProgressEntry> result = new ArrayList<>();
         for (int i = 0; i < executions.size(); i++) {
             NodeExecutionEntity exec = executions.get(i);
+            if (run.usesPerAttemptCheckpoints() && !Boolean.TRUE.equals(exec.getCurrentLine())) {
+                continue;
+            }
             String summary = extractFirstAction(exec.getStepSummaryJson());
             if (summary != null) {
-                result.add(new AgentPromptBuilder.WorkflowProgressEntry(i + 1, exec.getNodeId(), summary));
+                int stepNo = run.usesPerAttemptCheckpoints() ? result.size() + 1 : i + 1;
+                result.add(new AgentPromptBuilder.WorkflowProgressEntry(stepNo, exec.getNodeId(), summary));
             }
         }
         return result;

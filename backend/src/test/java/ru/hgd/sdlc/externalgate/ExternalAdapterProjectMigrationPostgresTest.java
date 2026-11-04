@@ -5,13 +5,18 @@ import liquibase.Liquibase;
 import liquibase.database.DatabaseFactory;
 import liquibase.database.jvm.JdbcConnection;
 import liquibase.resource.ClassLoaderResourceAccessor;
+import liquibase.resource.CompositeResourceAccessor;
+import liquibase.resource.DirectoryResourceAccessor;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.testcontainers.containers.PostgreSQLContainer;
 
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -20,6 +25,70 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class ExternalAdapterProjectMigrationPostgresTest {
     private static final String MASTER = "db/changelog/db.changelog-master.yaml";
     private static final String BEFORE = "db/changelog/external-gate-pre115-master.yaml";
+    @TempDir Path tempDir;
+
+    @Test
+    void perAttemptUpgradePreservesPopulatedLegacyRowsOnPostgres() throws Exception {
+        String master;
+        try (var input = getClass().getClassLoader().getResourceAsStream(MASTER)) {
+            assertThat(input).isNotNull();
+            master = new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+        String include = "  - include:\n      file: db/changelog/123-per-attempt-checkpoints.sql\n";
+        assertThat(master).contains(include);
+        Files.writeString(tempDir.resolve("pre123.yaml"), master.replace(include, ""));
+        withPostgres(connection -> {
+            var db = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(connection));
+            try (var resources = new CompositeResourceAccessor(
+                    new DirectoryResourceAccessor(tempDir), new ClassLoaderResourceAccessor())) {
+                new Liquibase("pre123.yaml", resources, db).update(new Contexts());
+                UUID runId = UUID.randomUUID();
+                UUID attemptId = UUID.randomUUID();
+                UUID artifactId = UUID.randomUUID();
+                try (Statement st = connection.createStatement()) {
+                    st.executeUpdate("INSERT INTO runs(id, project_id, target_branch, flow_canonical_name, "
+                            + "flow_snapshot_json, status, current_node_id, feature_request, created_by, "
+                            + "created_at, work_branch, gate_mode, launch_source) VALUES ('" + runId
+                            + "','" + UUID.randomUUID() + "','main','legacy-flow','{}','FAILED','step',"
+                            + "'old request','test',now(),'work','REQUIRE_ALL_GATES','RUN_CONSOLE')");
+                    st.executeUpdate("INSERT INTO node_executions(id, run_id, node_id, node_kind, attempt_no, "
+                            + "status, started_at, pre_attempt_sha, checkpoint_ref) VALUES ('" + attemptId
+                            + "','" + runId + "','step','ai',2,'FAILED',now(),'legacy-sha',"
+                            + "'refs/hgdlc/checkpoints/legacy/base')");
+                    st.executeUpdate("INSERT INTO artifact_versions(id, run_id, node_id, artifact_key, path, "
+                            + "scope, kind, created_at, version_no) VALUES ('" + artifactId + "','" + runId
+                            + "','step','file','legacy.md','run','file',now(),7)");
+                }
+                new Liquibase(MASTER, resources, db).update(new Contexts());
+                try (Statement st = connection.createStatement(); ResultSet rows = st.executeQuery(
+                        "SELECT status, current_node_id, checkpoint_mode FROM runs WHERE id='" + runId + "'")) {
+                    assertThat(rows.next()).isTrue();
+                    assertThat(rows.getString(1)).isEqualTo("FAILED");
+                    assertThat(rows.getString(2)).isEqualTo("step");
+                    assertThat(rows.getString(3)).isNull();
+                }
+                try (Statement st = connection.createStatement(); ResultSet rows = st.executeQuery(
+                        "SELECT status, attempt_no, pre_attempt_sha, checkpoint_ref, current_line "
+                                + "FROM node_executions WHERE id='" + attemptId + "'")) {
+                    assertThat(rows.next()).isTrue();
+                    assertThat(rows.getString(1)).isEqualTo("FAILED");
+                    assertThat(rows.getInt(2)).isEqualTo(2);
+                    assertThat(rows.getString(3)).isEqualTo("legacy-sha");
+                    assertThat(rows.getString(4)).endsWith("/base");
+                    assertThat(rows.getObject(5)).isNull();
+                }
+                try (Statement st = connection.createStatement(); ResultSet rows = st.executeQuery(
+                        "SELECT path, version_no, node_execution_id, identity_key FROM artifact_versions "
+                                + "WHERE id='" + artifactId + "'")) {
+                    assertThat(rows.next()).isTrue();
+                    assertThat(rows.getString(1)).isEqualTo("legacy.md");
+                    assertThat(rows.getInt(2)).isEqualTo(7);
+                    assertThat(rows.getObject(3)).isNull();
+                    assertThat(rows.getString(4)).isEqualTo("legacy");
+                }
+            }
+        });
+    }
 
     @Test
     void freshPostgresAppliesCurrentSchemaAndReapplyIsIdempotent() throws Exception {
@@ -32,6 +101,10 @@ class ExternalAdapterProjectMigrationPostgresTest {
             assertThat(columnNullable(connection, "external_adapter_config", "deleted_at")).isEqualTo("YES");
             assertThat(columnNullable(connection, "external_adapter_config", "active_display_name")).isEqualTo("YES");
             assertThat(columnNullable(connection, "runs", "external_gate_retry_reserved_at")).isEqualTo("YES");
+            assertThat(columnNullable(connection, "runs", "checkpoint_mode")).isEqualTo("YES");
+            assertThat(columnNullable(connection, "node_executions", "current_line")).isEqualTo("YES");
+            assertThat(columnNullable(connection, "artifact_versions", "node_execution_id")).isEqualTo("YES");
+            assertThat(columnNullable(connection, "artifact_versions", "identity_key")).isEqualTo("NO");
             assertThat(hasForeignKey(connection, "run_external_gate_binding", "fk_external_gate_binding_run")).isTrue();
             assertThat(hasForeignKey(connection, "external_gate_execution", "fk_external_gate_execution_run")).isTrue();
             assertThat(hasForeignKey(connection, "run_external_gate_binding", "run_external_gate_binding_adapter_id_fkey")).isTrue();
