@@ -30,6 +30,9 @@ public class NodeExecutionEntity {
     @Column(name = "attempt_no", nullable = false)
     private int attemptNo;
 
+    @Column(name = "current_line")
+    private Boolean currentLine;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)
     private NodeExecutionStatus status;

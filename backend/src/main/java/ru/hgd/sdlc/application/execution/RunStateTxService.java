@@ -125,6 +125,7 @@ public class RunStateTxService {
                 .flowCanonicalName(flowCanonicalName)
                 .flowSnapshotJson(flowSnapshotJson)
                 .modelResolutionJson(modelResolutionJson)
+                .checkpointMode("PER_ATTEMPT")
                 .launchSource(launchSource)
                 .aiSessionMode(aiSessionMode)
                 .runSessionId(runSessionId)

@@ -1,0 +1,121 @@
+package ru.hgd.sdlc.runtime;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.sql.DriverManager;
+import java.time.Instant;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.domain.execution.AiSessionMode;
+import ru.hgd.sdlc.domain.execution.RunGateMode;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
+import ru.hgd.sdlc.domain.execution.RunPublishMode;
+import ru.hgd.sdlc.domain.execution.RunPublishStatus;
+
+@SpringBootTest(classes = HgdSdlcApplication.class)
+@ActiveProfiles("test")
+class PerAttemptCheckpointIntegrationTest {
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private RunStateTxService runStateTxService;
+
+    @Autowired
+    private NodeExecutionTxService nodeExecutionTxService;
+
+    @Test
+    void newRunsAndAttemptsUsePerAttemptModeWhileSqlInsertedLegacyRowsStayNull() {
+        UUID legacyRunId = UUID.randomUUID();
+        UUID legacyExecutionId = UUID.randomUUID();
+        jdbcTemplate.update("""
+                INSERT INTO runs (id, project_id, target_branch, flow_canonical_name,
+                    flow_snapshot_json, status, current_node_id, feature_request,
+                    created_by, created_at, work_branch, gate_mode, launch_source)
+                VALUES (?, ?, 'main', 'legacy-flow', '{}', 'CREATED', 'step',
+                    'legacy request', 'test', ?, 'main', 'REQUIRE_ALL_GATES', 'RUN_CONSOLE')
+                """, legacyRunId, UUID.randomUUID(), Instant.now());
+        jdbcTemplate.update("""
+                INSERT INTO node_executions (id, run_id, node_id, node_kind,
+                    attempt_no, status, started_at)
+                VALUES (?, ?, 'step', 'ai', 1, 'SUCCEEDED', ?)
+                """, legacyExecutionId, legacyRunId, Instant.now());
+
+        UUID newRunId = UUID.randomUUID();
+        runStateTxService.createRun(
+                newRunId, UUID.randomUUID(), "main", "new-flow", "{}", null,
+                RunLaunchSource.RUN_CONSOLE, AiSessionMode.ISOLATED_ATTEMPT_SESSIONS,
+                null, RunPublishMode.LOCAL, "main", RunPublishStatus.PENDING,
+                RunPublishStatus.PENDING, RunPublishStatus.PENDING, "step", "new request",
+                null, null, "[]", null, "test", Instant.now(),
+                RunGateMode.REQUIRE_ALL_GATES, false, false, null, null,
+                null, null, null, Map.of());
+        UUID newExecutionId = nodeExecutionTxService.createNodeExecution(newRunId, "step", "ai", 1).getId();
+        UUID legacyNewExecutionId = nodeExecutionTxService.createNodeExecution(legacyRunId, "step", "ai", 2).getId();
+
+        assertNull(checkpointMode(legacyRunId));
+        assertEquals("PER_ATTEMPT", checkpointMode(newRunId));
+        assertNull(currentLine(legacyExecutionId));
+        assertNull(currentLine(legacyNewExecutionId));
+        assertTrue(currentLine(newExecutionId));
+    }
+
+    @Test
+    void migrationLeavesPopulatedRunAndExecutionUnchanged() throws Exception {
+        try (var connection = DriverManager.getConnection(
+                "jdbc:h2:mem:checkpoint_upgrade_" + UUID.randomUUID() + ";MODE=PostgreSQL", "sa", "")) {
+            UUID runId = UUID.randomUUID();
+            UUID executionId = UUID.randomUUID();
+            try (var statement = connection.createStatement()) {
+                statement.execute("CREATE TABLE runs (id UUID PRIMARY KEY, status VARCHAR(32) NOT NULL)");
+                statement.execute("CREATE TABLE node_executions (id UUID PRIMARY KEY, run_id UUID NOT NULL, node_id VARCHAR(255) NOT NULL, attempt_no INT NOT NULL, status VARCHAR(32) NOT NULL)");
+            }
+            try (var insert = connection.prepareStatement("INSERT INTO runs (id, status) VALUES (?, 'SUCCEEDED')")) {
+                insert.setObject(1, runId);
+                insert.executeUpdate();
+            }
+            try (var insert = connection.prepareStatement("INSERT INTO node_executions (id, run_id, node_id, attempt_no, status) VALUES (?, ?, 'step', 1, 'SUCCEEDED')")) {
+                insert.setObject(1, executionId);
+                insert.setObject(2, runId);
+                insert.executeUpdate();
+            }
+
+            var database = liquibase.database.DatabaseFactory.getInstance()
+                    .findCorrectDatabaseImplementation(new liquibase.database.jvm.JdbcConnection(connection));
+            try (var resources = new liquibase.resource.ClassLoaderResourceAccessor()) {
+                new liquibase.Liquibase("db/changelog/123-per-attempt-checkpoints.sql", resources, database)
+                        .update(new liquibase.Contexts(), new liquibase.LabelExpression());
+            }
+
+            try (var statement = connection.createStatement();
+                    var rows = statement.executeQuery("""
+                            SELECT r.status, r.checkpoint_mode, n.status, n.current_line
+                            FROM runs r JOIN node_executions n ON n.run_id = r.id
+                            """)) {
+                assertTrue(rows.next());
+                assertEquals("SUCCEEDED", rows.getString(1));
+                assertNull(rows.getString(2));
+                assertEquals("SUCCEEDED", rows.getString(3));
+                assertNull(rows.getObject(4));
+            }
+        }
+    }
+
+    private String checkpointMode(UUID runId) {
+        return jdbcTemplate.queryForObject("SELECT checkpoint_mode FROM runs WHERE id = ?", String.class, runId);
+    }
+
+    private Boolean currentLine(UUID executionId) {
+        return jdbcTemplate.queryForObject("SELECT current_line FROM node_executions WHERE id = ?", Boolean.class, executionId);
+    }
+}

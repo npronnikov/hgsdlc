@@ -33,6 +33,9 @@ public class RunEntity {
     @Column(name = "model_resolution_json", columnDefinition = "TEXT")
     private String modelResolutionJson;
 
+    @Column(name = "checkpoint_mode", length = 32)
+    private String checkpointMode;
+
     @Column(name = "mcp_snapshot_json", columnDefinition = "TEXT")
     private String mcpSnapshotJson;
 
@@ -162,4 +165,8 @@ public class RunEntity {
     @Version
     @Column(name = "resource_version", nullable = false)
     private long resourceVersion;
+
+    public boolean usesPerAttemptCheckpoints() {
+        return "PER_ATTEMPT".equals(checkpointMode);
+    }
 }

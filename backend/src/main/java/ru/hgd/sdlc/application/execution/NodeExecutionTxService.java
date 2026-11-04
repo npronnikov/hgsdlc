@@ -48,12 +48,14 @@ public class NodeExecutionTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public NodeExecutionEntity createNodeExecution(UUID runId, String nodeId, String nodeKind, int attemptNo) {
+        RunEntity run = getRun(runId);
         NodeExecutionEntity execution = NodeExecutionEntity.builder()
                 .id(UUID.randomUUID())
                 .runId(runId)
                 .nodeId(nodeId)
                 .nodeKind(nodeKind)
                 .attemptNo(attemptNo)
+                .currentLine(run.usesPerAttemptCheckpoints() ? Boolean.TRUE : null)
                 .status(NodeExecutionStatus.RUNNING)
                 .startedAt(Instant.now())
                 .build();
