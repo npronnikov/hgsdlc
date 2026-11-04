@@ -15,11 +15,26 @@ public interface ExecutionArtifactVersionRepository {
 
     Optional<ArtifactVersionEntity> findByRunIdAndNodeIdAndArtifactKey(UUID runId, String nodeId, String artifactKey);
 
+    Optional<ArtifactVersionEntity> findByRunIdAndNodeIdAndArtifactKeyAndIdentityKey(
+            UUID runId, String nodeId, String artifactKey, String identityKey);
+
+    int findMaxVersionNoByRunIdAndNodeIdAndArtifactKey(UUID runId, String nodeId, String artifactKey);
+
     Optional<ArtifactVersionEntity> findFirstByRunIdAndArtifactKeyOrderByCreatedAtDesc(UUID runId, String artifactKey);
 
     List<ArtifactVersionEntity> findByRunIdOrderByCreatedAtDesc(UUID runId);
 
     List<ArtifactVersionEntity> findByRunIdAndNodeIdAndKind(UUID runId, String nodeId, ArtifactKind kind);
+
+    List<ArtifactVersionEntity> findActiveByRunIdAndArtifactKey(UUID runId, String artifactKey);
+
+    List<ArtifactVersionEntity> findActiveByRunIdAndNodeIdAndArtifactKey(UUID runId, String nodeId, String artifactKey);
+
+    List<ArtifactVersionEntity> findActiveProducedByRunId(UUID runId);
+
+    List<ArtifactVersionEntity> findProducedByNodeExecutionId(UUID nodeExecutionId);
+
+    List<ArtifactVersionEntity> findByNodeExecutionId(UUID nodeExecutionId);
 
     void deleteByRunIdIn(Collection<UUID> runIds);
 }

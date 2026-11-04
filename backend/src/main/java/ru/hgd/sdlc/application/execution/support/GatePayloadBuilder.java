@@ -3,12 +3,14 @@ package ru.hgd.sdlc.application.execution.support;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.result.HumanInputEditableArtifact;
 import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
 import ru.hgd.sdlc.application.execution.service.GitReviewService;
+import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
@@ -43,10 +45,12 @@ public class GatePayloadBuilder {
     private final RunWorkspacePaths runWorkspacePaths;
     private final JsonPayloads jsonPayloads;
     private final ExecutionArtifactVersionRepository artifactVersionRepository;
+    private final ActiveArtifactVersionResolver activeVersions;
     private final GitReviewService gitReviewService;
     private final AuditTxService auditTxService;
     private final RunScopeSnapshotService runScopeSnapshotService;
 
+    @Autowired
     public GatePayloadBuilder(
             HumanInputArtifactResolver humanInputArtifactResolver,
             ArtifactPathResolver artifactPathResolver,
@@ -58,7 +62,8 @@ public class GatePayloadBuilder {
             GitReviewService gitReviewService,
             AuditTxService auditTxService,
             RunScopeSnapshotService runScopeSnapshotService,
-            HumanApprovalContract approvalContract
+            HumanApprovalContract approvalContract,
+            ActiveArtifactVersionResolver activeVersions
     ) {
         this.approvalContract = approvalContract;
         this.humanInputArtifactResolver = humanInputArtifactResolver;
@@ -71,6 +76,18 @@ public class GatePayloadBuilder {
         this.gitReviewService = gitReviewService;
         this.auditTxService = auditTxService;
         this.runScopeSnapshotService = runScopeSnapshotService;
+        this.activeVersions = activeVersions;
+    }
+
+    public GatePayloadBuilder(HumanInputArtifactResolver humanInputArtifactResolver,
+            ArtifactPathResolver artifactPathResolver, WorkspacePort workspacePort, WorkspaceFs workspaceFs,
+            RunWorkspacePaths runWorkspacePaths, JsonPayloads jsonPayloads,
+            ExecutionArtifactVersionRepository artifactVersionRepository, GitReviewService gitReviewService,
+            AuditTxService auditTxService, RunScopeSnapshotService runScopeSnapshotService,
+            HumanApprovalContract approvalContract) {
+        this(humanInputArtifactResolver, artifactPathResolver, workspacePort, workspaceFs, runWorkspacePaths,
+                jsonPayloads, artifactVersionRepository, gitReviewService, auditTxService,
+                runScopeSnapshotService, approvalContract, null);
     }
 
     public String buildGatePayload(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
@@ -102,9 +119,16 @@ public class GatePayloadBuilder {
         }
         String inputArtifactKey = TextUtil.trimToNull(node.getInputArtifact());
         if (inputArtifactKey != null) {
-            ArtifactVersionEntity inputArtifact = artifactVersionRepository
-                    .findFirstByRunIdAndArtifactKeyOrderByCreatedAtDesc(run.getId(), inputArtifactKey)
+            ArtifactVersionEntity inputArtifact = (run.usesPerAttemptCheckpoints()
+                    ? activeVersions.latestActiveByKey(run.getId(), inputArtifactKey)
+                    : artifactVersionRepository.findFirstByRunIdAndArtifactKeyOrderByCreatedAtDesc(run.getId(), inputArtifactKey))
                     .orElse(null);
+            if (run.usesPerAttemptCheckpoints() && (inputArtifact == null
+                    || !workspacePort.exists(Path.of(inputArtifact.getPath()))
+                    || workspacePort.isDirectory(Path.of(inputArtifact.getPath())))) {
+                throw new RunStepService.NodeFailureException("MISSING_EXECUTION_CONTEXT",
+                        "Active gate input artifact is missing: " + inputArtifactKey, false);
+            }
             if (inputArtifact != null) {
                 String content = readFileContent(Path.of(inputArtifact.getPath()));
                 payload.put("input_artifact_key", inputArtifactKey);
@@ -144,15 +168,17 @@ public class GatePayloadBuilder {
             } else if (!workspacePort.exists(outputPath)) {
                 workspaceFs.writeFile(outputPath, new byte[0]);
             }
-            auditTxService.recordArtifactVersion(
-                    run.getId(),
-                    execution.getNodeId(),
-                    artifact.artifactKey(),
-                    outputPath.toString(),
-                    ArtifactScope.RUN,
-                    ArtifactKind.HUMAN_INPUT,
-                    workspaceFs.fileChecksumOrNull(outputPath),
-                    workspaceFs.fileSize(outputPath));
+            String checksum = workspaceFs.fileChecksumOrNull(outputPath);
+            long size = workspaceFs.fileSize(outputPath);
+            if (run.usesPerAttemptCheckpoints()) {
+                auditTxService.recordArtifactVersion(
+                        run.getId(), execution.getId(), execution.getNodeId(), artifact.artifactKey(),
+                        outputPath.toString(), ArtifactScope.RUN, ArtifactKind.HUMAN_INPUT, checksum, size);
+            } else {
+                auditTxService.recordArtifactVersion(
+                        run.getId(), execution.getNodeId(), artifact.artifactKey(),
+                        outputPath.toString(), ArtifactScope.RUN, ArtifactKind.HUMAN_INPUT, checksum, size);
+            }
         }
     }
 
@@ -211,7 +237,11 @@ public class GatePayloadBuilder {
                 continue;
             }
             Path path = artifactPathResolver.resolveArtifactRefPath(run, entry.getNodeId(), entry.getScope(), fileName);
-            if (path == null || !workspacePort.exists(path)) {
+            if (path == null || !workspacePort.exists(path) || workspacePort.isDirectory(path)) {
+                if (run.usesPerAttemptCheckpoints() && Boolean.TRUE.equals(entry.getRequired())) {
+                    throw new RunStepService.NodeFailureException("MISSING_EXECUTION_CONTEXT",
+                            "Required gate artifact_ref is missing: " + fileName, false);
+                }
                 continue;
             }
             String content = readFileContent(path);

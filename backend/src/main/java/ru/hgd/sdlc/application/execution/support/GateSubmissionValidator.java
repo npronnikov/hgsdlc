@@ -83,6 +83,7 @@ public class GateSubmissionValidator {
             workspaceFs.writeFile(path, content);
             recordArtifactVersion(
                     run,
+                    execution,
                     node.getId(),
                     expected.artifactKey(),
                     path,
@@ -174,6 +175,7 @@ public class GateSubmissionValidator {
 
     public void recordArtifactVersion(
             RunEntity run,
+            NodeExecutionEntity execution,
             String nodeId,
             String artifactKey,
             Path path,
@@ -182,16 +184,14 @@ public class GateSubmissionValidator {
             Integer explicitSizeBytes
     ) {
         long size = explicitSizeBytes == null ? workspaceFs.fileSize(path) : explicitSizeBytes.longValue();
-        auditTxService.recordArtifactVersion(
-                run.getId(),
-                nodeId,
-                artifactKey,
-                path.toString(),
-                scope,
-                kind,
-                workspaceFs.fileChecksumOrNull(path),
-                size
-        );
+        String checksum = workspaceFs.fileChecksumOrNull(path);
+        if (run.usesPerAttemptCheckpoints()) {
+            auditTxService.recordArtifactVersion(
+                    run.getId(), execution.getId(), nodeId, artifactKey, path.toString(), scope, kind, checksum, size);
+        } else {
+            auditTxService.recordArtifactVersion(
+                    run.getId(), nodeId, artifactKey, path.toString(), scope, kind, checksum, size);
+        }
     }
 
     private boolean isFileEmptyOrBlank(Path path) {

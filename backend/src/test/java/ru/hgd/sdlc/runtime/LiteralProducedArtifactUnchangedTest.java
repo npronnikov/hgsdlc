@@ -15,6 +15,7 @@ import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
@@ -30,6 +31,9 @@ class LiteralProducedArtifactUnchangedTest extends RuntimeIntegrationTestBase {
 
     @Autowired
     private ExecutionArtifactVersionRepository artifactVersionRepository;
+
+    @Autowired
+    private ExecutionNodeExecutionRepository nodeExecutionRepository;
 
     private String token;
     private Project project;
@@ -56,6 +60,10 @@ class LiteralProducedArtifactUnchangedTest extends RuntimeIntegrationTestBase {
         Optional<ArtifactVersionEntity> artifact = artifactVersionRepository
                 .findByRunIdAndNodeIdAndArtifactKey(runId, "create-output", "output");
         Assertions.assertTrue(artifact.isPresent(), "Expected artifact_versions row with key=output");
+        UUID executionId = nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "create-output")
+                .orElseThrow().getId();
+        Assertions.assertEquals(executionId, artifact.orElseThrow().getNodeExecutionId());
+        Assertions.assertEquals(executionId.toString(), artifact.orElseThrow().getIdentityKey());
     }
 
     @Test

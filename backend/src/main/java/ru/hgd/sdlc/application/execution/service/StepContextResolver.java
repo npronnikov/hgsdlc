@@ -46,11 +46,11 @@ public class StepContextResolver {
             if (node == null || node.getId() == null || node.getId().isBlank()) {
                 continue;
             }
-            NodeExecutionEntity execution = nodeExecutionRepository
-                    .findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
-                            runId, node.getId(), NodeExecutionStatus.SUCCEEDED
-                    )
-                    .orElse(null);
+            NodeExecutionEntity execution = (run.usesPerAttemptCheckpoints()
+                    ? nodeExecutionRepository.findFirstByRunIdAndNodeIdAndCurrentLineTrueAndStatusOrderByAttemptNoDesc(
+                            runId, node.getId(), NodeExecutionStatus.SUCCEEDED)
+                    : nodeExecutionRepository.findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
+                            runId, node.getId(), NodeExecutionStatus.SUCCEEDED)).orElse(null);
             if (execution == null || execution.getStepSummaryJson() == null || execution.getStepSummaryJson().isBlank()) {
                 continue;
             }

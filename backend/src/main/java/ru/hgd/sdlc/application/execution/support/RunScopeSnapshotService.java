@@ -58,18 +58,20 @@ public class RunScopeSnapshotService {
         if (!workspacePort.exists(runScopeRoot)) {
             return List.of();
         }
-        Set<NodeAttemptKey> allowedAttempts = currentGateExecution == null
+        Set<NodeAttemptKey> allowedAttempts = currentGateExecution == null && !run.usesPerAttemptCheckpoints()
                 ? null
-                : allowedNodeAttempts(run.getId(), currentGateExecution);
+                : allowedNodeAttempts(run, currentGateExecution);
         try {
             // The recursive scan is intentionally bounded to this run's .hgsdlc scope; per-file checksums stream in
             // fixed-size chunks so artifact size does not become checksum heap usage.
             return workspacePort.listRegularFilesRecursively(runScopeRoot).stream()
                     .map(path -> path.toAbsolutePath().normalize())
                     .filter(path -> path.startsWith(runScopeRoot))
-                    .map(path -> toChange(runScopeRoot, path))
-                    .filter(entry -> !isNoisyRuntimePath(entry.path()))
-                    .filter(entry -> allowedAttempts == null || allowedAttempts.contains(nodeAttemptKey(entry.path())))
+                    .map(path -> new RunScopeFile(path, runScopeRoot.relativize(path).toString().replace('\\', '/')))
+                    .filter(file -> !isNoisyRuntimePath(file.relativePath()))
+                    .filter(file -> allowedAttempts == null
+                            || allowedAttempts.contains(nodeAttemptKey(file.relativePath())))
+                    .map(file -> toChange(file.relativePath(), file.path()))
                     .sorted(Comparator.comparing(RunScopeChangeEntry::path))
                     .toList();
         } catch (IOException ex) {
@@ -77,15 +79,19 @@ public class RunScopeSnapshotService {
         }
     }
 
-    private Set<NodeAttemptKey> allowedNodeAttempts(UUID runId, NodeExecutionEntity currentGateExecution) {
-        Instant upperBound = currentGateExecution.getStartedAt();
-        Instant lowerBound = previousGateClosedAt(runId, upperBound);
+    private Set<NodeAttemptKey> allowedNodeAttempts(RunEntity run, NodeExecutionEntity currentGateExecution) {
+        UUID runId = run.getId();
+        Instant upperBound = currentGateExecution == null ? null : currentGateExecution.getStartedAt();
+        Instant lowerBound = currentGateExecution == null ? null : previousGateClosedAt(runId, upperBound);
         Map<String, NodeExecutionEntity> latestByNode = new LinkedHashMap<>();
         for (NodeExecutionEntity execution : nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId)) {
             if (execution == null || execution.getStartedAt() == null) {
                 continue;
             }
             if (execution.getStatus() != NodeExecutionStatus.SUCCEEDED) {
+                continue;
+            }
+            if (run.usesPerAttemptCheckpoints() && !Boolean.TRUE.equals(execution.getCurrentLine())) {
                 continue;
             }
             if (lowerBound != null && !execution.getStartedAt().isAfter(lowerBound)) {
@@ -122,8 +128,7 @@ public class RunScopeSnapshotService {
         }
     }
 
-    private RunScopeChangeEntry toChange(Path runScopeRoot, Path path) {
-        String relative = runScopeRoot.relativize(path).toString().replace('\\', '/');
+    private RunScopeChangeEntry toChange(String relative, Path path) {
         return new RunScopeChangeEntry(
                 relative,
                 "present",
@@ -146,5 +151,8 @@ public class RunScopeSnapshotService {
     }
 
     private record NodeAttemptKey(String nodeId, int attemptNo) {
+    }
+
+    private record RunScopeFile(Path path, String relativePath) {
     }
 }

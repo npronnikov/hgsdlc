@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.result.RepositoryChangesResult;
 import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
+import ru.hgd.sdlc.application.execution.support.ActiveArtifactVersionResolver;
 import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolution;
 import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolver;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
@@ -49,6 +50,8 @@ import java.util.stream.Collectors;
 
 @Service
 public class GitReviewService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private ActiveArtifactVersionResolver activeArtifactVersions;
     private static final long MAX_RUN_SCOPE_GATE_FILE_BYTES = 512_000L;
     private static final int BINARY_PROBE_BYTES = 8000;
     private static final Pattern FULL_OBJECT_ID_PATTERN = Pattern.compile("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})");
@@ -280,8 +283,9 @@ public class GitReviewService {
                 .map(GitChangeEntry::path)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
 
-        Optional<String> runScopeFocus = artifactVersionRepository
-                .findByRunIdOrderByCreatedAtDesc(run.getId()).stream()
+        Optional<String> runScopeFocus = (run.usesPerAttemptCheckpoints()
+                ? activeArtifactVersions.activeProducedByRun(run.getId())
+                : artifactVersionRepository.findByRunIdOrderByCreatedAtDesc(run.getId())).stream()
                 .filter((a) -> a.getScope() == ArtifactScope.RUN && a.getKind() == ArtifactKind.PRODUCED)
                 .map((a) -> toRelativePathSafe(a.getPath(), projectRoot))
                 .filter(Optional::isPresent)

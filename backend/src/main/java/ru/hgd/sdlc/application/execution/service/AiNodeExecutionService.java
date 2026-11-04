@@ -523,6 +523,14 @@ public class AiNodeExecutionService {
         return routingType.trim().toLowerCase().replace(' ', '_').replace('-', '_');
     }
 
+    private NodeExecutionEntity latestRuntimeSucceeded(RunEntity run, String nodeId) {
+        return (run.usesPerAttemptCheckpoints()
+                ? nodeExecutionRepository.findFirstByRunIdAndNodeIdAndCurrentLineTrueAndStatusOrderByAttemptNoDesc(
+                        run.getId(), nodeId, NodeExecutionStatus.SUCCEEDED)
+                : nodeExecutionRepository.findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
+                        run.getId(), nodeId, NodeExecutionStatus.SUCCEEDED)).orElse(null);
+    }
+
     private ReworkContext resolveReworkContext(
             RunEntity run,
             NodeModel node,
@@ -542,10 +550,7 @@ public class AiNodeExecutionService {
                 continue;
             }
 
-            NodeExecutionEntity latestGateExec = nodeExecutionRepository
-                    .findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
-                            run.getId(), flowNode.getId(), NodeExecutionStatus.SUCCEEDED)
-                    .orElse(null);
+            NodeExecutionEntity latestGateExec = latestRuntimeSucceeded(run, flowNode.getId());
             if (latestGateExec == null || latestGateExec.getStepSummaryJson() == null) {
                 continue;
             }
@@ -577,10 +582,7 @@ public class AiNodeExecutionService {
                     continue;
                 }
 
-                NodeExecutionEntity latestExec = nodeExecutionRepository
-                        .findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
-                                run.getId(), flowNode.getId(), NodeExecutionStatus.SUCCEEDED)
-                        .orElse(null);
+                NodeExecutionEntity latestExec = latestRuntimeSucceeded(run, flowNode.getId());
                 if (latestExec == null) {
                     continue;
                 }
@@ -620,12 +622,13 @@ public class AiNodeExecutionService {
         }
 
         if (reworkContext != null && "resume_previous_session".equals(reworkContext.sessionPolicy())) {
-            String previousSessionId = nodeExecutionRepository
-                    .findFirstByRunIdAndNodeIdAndStatusAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(
-                            run.getId(),
-                            node.getId(),
-                            NodeExecutionStatus.SUCCEEDED
-                    )
+            String previousSessionId = (run.usesPerAttemptCheckpoints()
+                    ? nodeExecutionRepository.findByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), node.getId())
+                            .stream().filter(candidate -> Boolean.TRUE.equals(candidate.getCurrentLine())
+                                    && candidate.getStatus() == NodeExecutionStatus.SUCCEEDED
+                                    && candidate.getAgentSessionId() != null).findFirst()
+                    : nodeExecutionRepository.findFirstByRunIdAndNodeIdAndStatusAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(
+                            run.getId(), node.getId(), NodeExecutionStatus.SUCCEEDED))
                     .map(NodeExecutionEntity::getAgentSessionId)
                     .map(TextUtil::trimToNull)
                     .orElse(null);

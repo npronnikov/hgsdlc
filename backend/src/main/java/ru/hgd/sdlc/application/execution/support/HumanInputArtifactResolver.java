@@ -3,10 +3,12 @@ package ru.hgd.sdlc.application.execution.support;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
 import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
+import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.result.HumanInputEditableArtifact;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
@@ -27,21 +29,31 @@ public class HumanInputArtifactResolver {
     private final ArtifactPathResolver artifactPathResolver;
     private final RunWorkspacePaths runWorkspacePaths;
     private final ExecutionArtifactVersionRepository artifactVersionRepository;
+    private final ActiveArtifactVersionResolver activeVersions;
     private final WorkspacePort workspacePort;
     private final ObjectMapper objectMapper;
 
+    @Autowired
     public HumanInputArtifactResolver(
             ArtifactPathResolver artifactPathResolver,
             RunWorkspacePaths runWorkspacePaths,
             ExecutionArtifactVersionRepository artifactVersionRepository,
             WorkspacePort workspacePort,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            ActiveArtifactVersionResolver activeVersions
     ) {
         this.artifactPathResolver = artifactPathResolver;
         this.runWorkspacePaths = runWorkspacePaths;
         this.artifactVersionRepository = artifactVersionRepository;
         this.workspacePort = workspacePort;
         this.objectMapper = objectMapper;
+        this.activeVersions = activeVersions;
+    }
+
+    public HumanInputArtifactResolver(ArtifactPathResolver artifactPathResolver, RunWorkspacePaths runWorkspacePaths,
+            ExecutionArtifactVersionRepository artifactVersionRepository, WorkspacePort workspacePort,
+            ObjectMapper objectMapper) {
+        this(artifactPathResolver, runWorkspacePaths, artifactVersionRepository, workspacePort, objectMapper, null);
     }
 
     public List<HumanInputEditableArtifact> resolve(
@@ -88,12 +100,24 @@ public class HumanInputArtifactResolver {
             }
             Path sourcePath = artifactPathResolver.resolveArtifactRefPath(run, sourceNodeId, scope, artifactPath);
             if (sourcePath == null || !workspacePort.exists(sourcePath) || workspacePort.isDirectory(sourcePath)) {
+                if (run.usesPerAttemptCheckpoints() && Boolean.TRUE.equals(entry.getRequired())) {
+                    throw new RunStepService.NodeFailureException("MISSING_EXECUTION_CONTEXT",
+                            "Required human_input artifact_ref is missing: " + artifactPath, false);
+                }
                 continue;
             }
-            ArtifactVersionEntity sourceVersion = artifactVersionRepository
-                    .findByRunIdAndNodeIdAndArtifactKey(run.getId(), sourceNodeId,
+            ArtifactVersionEntity sourceVersion = (run.usesPerAttemptCheckpoints()
+                    ? activeVersions.latestActiveByNodeAndKey(run.getId(), sourceNodeId,
                             artifactPathResolver.artifactKeyForPath(artifactPath))
-                    .orElse(null);
+                    : artifactVersionRepository.findByRunIdAndNodeIdAndArtifactKey(run.getId(), sourceNodeId,
+                            artifactPathResolver.artifactKeyForPath(artifactPath))).orElse(null);
+            if (run.usesPerAttemptCheckpoints() && sourceVersion == null) {
+                if (Boolean.TRUE.equals(entry.getRequired())) {
+                    throw new RunStepService.NodeFailureException("MISSING_EXECUTION_CONTEXT",
+                            "Required human_input artifact version is missing: " + artifactPath, false);
+                }
+                continue;
+            }
             result.add(new HumanInputEditableArtifact(
                     artifactPathResolver.artifactKeyForPath(artifactPath),
                     artifactPath,

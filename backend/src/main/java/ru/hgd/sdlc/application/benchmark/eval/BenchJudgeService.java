@@ -21,6 +21,7 @@ import ru.hgd.sdlc.application.execution.command.UserFilePayload;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCancelUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
+import ru.hgd.sdlc.application.execution.support.ActiveArtifactVersionResolver;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.ArtifactPathResolver;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
@@ -32,6 +33,7 @@ import ru.hgd.sdlc.domain.benchmark.BenchCellStatus;
 import ru.hgd.sdlc.domain.benchmark.BenchJudgeCacheEntity;
 import ru.hgd.sdlc.domain.benchmark.BenchSuiteEntity;
 import ru.hgd.sdlc.domain.execution.ArtifactKind;
+import ru.hgd.sdlc.domain.execution.ArtifactScope;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
@@ -64,6 +66,8 @@ import java.util.function.Predicate;
  */
 @Service
 public class BenchJudgeService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private ActiveArtifactVersionResolver activeArtifactVersions;
 
     public static final String ERROR_CONFIG_MISSING = "config_missing";
     public static final String ERROR_RUN_MISSING = "run_missing";
@@ -581,19 +585,22 @@ public class BenchJudgeService {
     // ── извлечение вердикта ───────────────────────────────────────────────────
 
     private JudgeOutcome extractVerdict(RunEntity judgeRun) {
-        ArtifactVersionEntity artifact = artifactVersionRepository
-                .findFirstByRunIdAndArtifactKeyOrderByCreatedAtDesc(
-                        judgeRun.getId(),
+        ArtifactVersionEntity artifact = (judgeRun.usesPerAttemptCheckpoints()
+                ? activeArtifactVersions.latestActiveByKey(judgeRun.getId(),
                         artifactPathResolver.artifactKeyForPath(BenchJudgeOut.ARTIFACT_PATH))
+                : artifactVersionRepository.findFirstByRunIdAndArtifactKeyOrderByCreatedAtDesc(
+                        judgeRun.getId(), artifactPathResolver.artifactKeyForPath(BenchJudgeOut.ARTIFACT_PATH)))
                 .filter(candidate -> candidate.getKind() == ArtifactKind.PRODUCED)
                 .orElse(null);
         if (artifact == null) {
             return new JudgeOutcome(REASON_VERDICT_MISSING, null);
         }
         Path path = Path.of(artifact.getPath());
-        String actualChecksum = workspaceFs.fileChecksumOrNull(path);
-        if (actualChecksum == null || !actualChecksum.equals(artifact.getChecksum())) {
-            return new JudgeOutcome(REASON_VERDICT_CHECKSUM_MISMATCH, null);
+        if (!judgeRun.usesPerAttemptCheckpoints() || artifact.getScope() != ArtifactScope.PROJECT) {
+            String actualChecksum = workspaceFs.fileChecksumOrNull(path);
+            if (actualChecksum == null || !actualChecksum.equals(artifact.getChecksum())) {
+                return new JudgeOutcome(REASON_VERDICT_CHECKSUM_MISMATCH, null);
+            }
         }
         // trusted root = родитель файла (native open открывает директорию-корень)
         try {

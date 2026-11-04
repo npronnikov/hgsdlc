@@ -21,6 +21,23 @@ import java.util.UUID;
 class StepContextResolverTest {
 
     @Test
+    void perAttemptRunIgnoresExcludedSuccessfulSummary() {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder().id(runId).checkpointMode("PER_ATTEMPT").build();
+        ExecutionNodeExecutionRepository repository = Mockito.mock(ExecutionNodeExecutionRepository.class);
+        NodeExecutionEntity excluded = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                .nodeId("writer").attemptNo(1).status(NodeExecutionStatus.SUCCEEDED)
+                .currentLine(false).stepSummaryJson("{\"value\":\"stale\"}").build();
+        Mockito.when(repository.findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
+                runId, "writer", NodeExecutionStatus.SUCCEEDED)).thenReturn(Optional.of(excluded));
+        FlowModel flow = FlowModel.builder().nodes(List.of(NodeModel.builder().id("writer").build())).build();
+
+        Map<String, Object> context = new StepContextResolver(repository, new ObjectMapper()).resolve(run, flow);
+
+        Assertions.assertTrue(((Map<?, ?>) context.get("step")).isEmpty());
+    }
+
+    @Test
     void picksLatestSucceededAttemptPerNode() {
         UUID runId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()

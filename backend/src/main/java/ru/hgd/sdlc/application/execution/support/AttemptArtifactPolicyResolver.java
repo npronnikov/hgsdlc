@@ -38,6 +38,9 @@ public class AttemptArtifactPolicyResolver {
             return AttemptArtifactPolicy.strict(AttemptTriggerType.NORMAL);
         }
         List<NodeExecutionEntity> executions = nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(run.getId());
+        if (run.usesPerAttemptCheckpoints()) {
+            executions = executions.stream().filter(candidate -> Boolean.TRUE.equals(candidate.getCurrentLine())).toList();
+        }
         int currentIndex = indexOfExecution(executions, execution.getId());
         if (currentIndex <= 0) {
             return AttemptArtifactPolicy.strict(AttemptTriggerType.NORMAL);

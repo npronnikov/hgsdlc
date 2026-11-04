@@ -28,6 +28,15 @@ public class ArtifactVersionRepositoryImpl implements ExecutionArtifactVersionRe
         return repository.findByRunIdAndNodeIdAndArtifactKey(runId, nodeId, artifactKey);
     }
     @Override
+    public Optional<ArtifactVersionEntity> findByRunIdAndNodeIdAndArtifactKeyAndIdentityKey(
+            UUID runId, String nodeId, String artifactKey, String identityKey) {
+        return repository.findByRunIdAndNodeIdAndArtifactKeyAndIdentityKey(runId, nodeId, artifactKey, identityKey);
+    }
+    @Override
+    public int findMaxVersionNoByRunIdAndNodeIdAndArtifactKey(UUID runId, String nodeId, String artifactKey) {
+        return repository.findMaxVersionNoByRunIdAndNodeIdAndArtifactKey(runId, nodeId, artifactKey);
+    }
+    @Override
     public Optional<ArtifactVersionEntity> findFirstByRunIdAndArtifactKeyOrderByCreatedAtDesc(
             UUID runId,
             String artifactKey
@@ -42,6 +51,31 @@ public class ArtifactVersionRepositoryImpl implements ExecutionArtifactVersionRe
     @Override
     public List<ArtifactVersionEntity> findByRunIdAndNodeIdAndKind(UUID runId, String nodeId, ArtifactKind kind) {
         return repository.findByRunIdAndNodeIdAndKind(runId, nodeId, kind);
+    }
+
+    @Override
+    public List<ArtifactVersionEntity> findActiveByRunIdAndArtifactKey(UUID runId, String artifactKey) {
+        return repository.findActiveByRunIdAndArtifactKey(runId, artifactKey);
+    }
+
+    @Override
+    public List<ArtifactVersionEntity> findActiveByRunIdAndNodeIdAndArtifactKey(UUID runId, String nodeId, String artifactKey) {
+        return repository.findActiveByRunIdAndNodeIdAndArtifactKey(runId, nodeId, artifactKey);
+    }
+
+    @Override
+    public List<ArtifactVersionEntity> findActiveProducedByRunId(UUID runId) {
+        return repository.findActiveProducedByRunId(runId);
+    }
+
+    @Override
+    public List<ArtifactVersionEntity> findProducedByNodeExecutionId(UUID nodeExecutionId) {
+        return repository.findByNodeExecutionIdAndKind(nodeExecutionId, ArtifactKind.PRODUCED);
+    }
+
+    @Override
+    public List<ArtifactVersionEntity> findByNodeExecutionId(UUID nodeExecutionId) {
+        return repository.findByNodeExecutionId(nodeExecutionId);
     }
 
     @Override

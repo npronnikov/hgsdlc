@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
@@ -33,14 +34,17 @@ public class ArtifactPathResolver {
     private final WorkspacePort workspacePort;
     private final ExecutionArtifactVersionRepository artifactVersionRepository;
     private final ProjectWorkspacePathResolver projectWorkspacePathResolver;
+    private final ActiveArtifactVersionResolver activeVersions;
 
+    @Autowired
     public ArtifactPathResolver(
             RunWorkspacePaths runWorkspacePaths,
             WorkspaceFs workspaceFs,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             WorkspacePort workspacePort,
             ExecutionArtifactVersionRepository artifactVersionRepository,
-            ProjectWorkspacePathResolver projectWorkspacePathResolver
+            ProjectWorkspacePathResolver projectWorkspacePathResolver,
+            ActiveArtifactVersionResolver activeVersions
     ) {
         this.runWorkspacePaths = runWorkspacePaths;
         this.workspaceFs = workspaceFs;
@@ -48,6 +52,15 @@ public class ArtifactPathResolver {
         this.workspacePort = workspacePort;
         this.artifactVersionRepository = artifactVersionRepository;
         this.projectWorkspacePathResolver = projectWorkspacePathResolver;
+        this.activeVersions = activeVersions;
+    }
+
+    public ArtifactPathResolver(RunWorkspacePaths runWorkspacePaths, WorkspaceFs workspaceFs,
+            ExecutionNodeExecutionRepository nodeExecutionRepository, WorkspacePort workspacePort,
+            ExecutionArtifactVersionRepository artifactVersionRepository,
+            ProjectWorkspacePathResolver projectWorkspacePathResolver) {
+        this(runWorkspacePaths, workspaceFs, nodeExecutionRepository, workspacePort, artifactVersionRepository,
+                projectWorkspacePathResolver, null);
     }
 
     public ArtifactScope toArtifactScope(String scopeRaw) {
@@ -122,20 +135,29 @@ public class ArtifactPathResolver {
                         projectWorkspacePathResolver.resolveProjectGlob(run, fileName);
                 if (sourceNodeId != null && !sourceNodeId.isBlank()) {
                     return resolveArtifactRefGlobMatchFromDb(
-                            run.getId(), sourceNodeId, resolvedGlob.repoRoot(), resolvedGlob.repoRelativePath());
+                            run, sourceNodeId, resolvedGlob.repoRoot(), resolvedGlob.repoRelativePath());
                 }
                 return resolveArtifactRefGlobMatch(resolvedGlob.repoRoot(), resolvedGlob.repoRelativePath());
             }
-            return projectWorkspacePathResolver.resolveProjectPath(run, fileName).absolutePath();
+            Path resolved = projectWorkspacePathResolver.resolveProjectPath(run, fileName).absolutePath();
+            if (run.usesPerAttemptCheckpoints() && sourceNodeId != null && !sourceNodeId.isBlank()) {
+                boolean recorded = activeVersions != null && activeVersions.activeProducedByNode(run.getId(), sourceNodeId)
+                        .stream().anyMatch(version -> resolved.equals(Path.of(version.getPath()).toAbsolutePath().normalize()));
+                if (!recorded || !workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
+                    return null;
+                }
+            }
+            return resolved;
         }
         if (sourceNodeId == null || sourceNodeId.isBlank()) {
             throw new RunStepService.NodeFailureException("MISSING_EXECUTION_CONTEXT",
                     "node_id is required for run-scoped artifact_ref", false);
         }
-        NodeExecutionEntity sourceExecution = nodeExecutionRepository
-                .findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
+        NodeExecutionEntity sourceExecution = (run.usesPerAttemptCheckpoints()
+                ? nodeExecutionRepository.findFirstByRunIdAndNodeIdAndCurrentLineTrueAndStatusOrderByAttemptNoDesc(
                         run.getId(), sourceNodeId, NodeExecutionStatus.SUCCEEDED)
-                .orElse(null);
+                : nodeExecutionRepository.findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
+                        run.getId(), sourceNodeId, NodeExecutionStatus.SUCCEEDED)).orElse(null);
         if (sourceExecution == null) {
             return null;
         }
@@ -143,6 +165,26 @@ public class ArtifactPathResolver {
                 .resolve("nodes")
                 .resolve(sourceExecution.getNodeId())
                 .resolve("attempt-" + sourceExecution.getAttemptNo());
+        if (run.usesPerAttemptCheckpoints()) {
+            if (activeVersions == null) {
+                return null;
+            }
+            var matcher = runWorkspacePaths.isGlobPattern(fileName)
+                    ? LogicalPathUtil.compileGlob(fileName) : null;
+            Path literalPath = nodeDir.resolve(fileName).normalize();
+            List<Path> matches = activeVersions.readableByExecution(sourceExecution.getId()).stream()
+                    .map(version -> Path.of(version.getPath()).toAbsolutePath().normalize())
+                    .filter(path -> path.startsWith(nodeDir))
+                    .filter(path -> matcher == null ? path.equals(literalPath)
+                            : matcher.test(nodeDir.relativize(path).toString()))
+                    .filter(path -> workspacePort.exists(path) && !workspacePort.isDirectory(path))
+                    .distinct().sorted(Comparator.comparing(Path::toString)).toList();
+            if (matches.size() > 1) {
+                throw new RunStepService.NodeFailureException("MISSING_EXECUTION_CONTEXT",
+                        "artifact_ref glob is ambiguous: " + fileName + " (matches: " + matches.size() + ")", false);
+            }
+            return matches.isEmpty() ? null : matches.getFirst();
+        }
         if (runWorkspacePaths.isGlobPattern(fileName)) {
             return resolveArtifactRefGlobMatch(nodeDir, fileName);
         }
@@ -164,8 +206,8 @@ public class ArtifactPathResolver {
     }
 
     private Path resolveArtifactRefGlobMatchFromDb(
-            UUID runId, String nodeId, Path projectRoot, String relativeGlobPattern) {
-        List<Path> matches = resolveDbGlobMatches(runId, nodeId, projectRoot, relativeGlobPattern);
+            RunEntity run, String nodeId, Path projectRoot, String relativeGlobPattern) {
+        List<Path> matches = resolveDbGlobMatches(run, nodeId, projectRoot, relativeGlobPattern);
         if (matches.isEmpty()) {
             return null;
         }
@@ -197,7 +239,7 @@ public class ArtifactPathResolver {
                 projectWorkspacePathResolver.resolveProjectGlob(run, requirement.getPath());
         if (requirement.getNodeId() != null && !requirement.getNodeId().isBlank()) {
             return resolveDbGlobMatches(
-                    run.getId(), requirement.getNodeId(), resolvedGlob.repoRoot(), resolvedGlob.repoRelativePath());
+                    run, requirement.getNodeId(), resolvedGlob.repoRoot(), resolvedGlob.repoRelativePath());
         }
         return resolveGlobMatches(resolvedGlob.repoRoot(), resolvedGlob.repoRelativePath());
     }
@@ -218,7 +260,17 @@ public class ArtifactPathResolver {
     }
 
     private List<Path> resolveDbGlobMatches(
-            UUID runId, String nodeId, Path projectRoot, String relativeGlobPattern) {
+            RunEntity run, String nodeId, Path projectRoot, String relativeGlobPattern) {
+        UUID runId = run.getId();
+        if (run.usesPerAttemptCheckpoints()) {
+            var matcher = LogicalPathUtil.compileGlob(relativeGlobPattern);
+            return activeVersions.activeProducedByNode(runId, nodeId).stream()
+                    .map(version -> Path.of(version.getPath()).toAbsolutePath().normalize())
+                    .filter(path -> path.startsWith(projectRoot))
+                    .filter(path -> workspacePort.exists(path) && !workspacePort.isDirectory(path))
+                    .filter(path -> matcher.test(projectRoot.relativize(path).toString()))
+                    .distinct().sorted(Comparator.comparing(Path::toString)).toList();
+        }
         NodeExecutionEntity sourceExecution = nodeExecutionRepository
                 .findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
                         runId, nodeId, NodeExecutionStatus.SUCCEEDED)

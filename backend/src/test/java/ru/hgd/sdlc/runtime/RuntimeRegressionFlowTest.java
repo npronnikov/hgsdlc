@@ -33,6 +33,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.publication.port.out.PrResult;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -46,6 +47,9 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
     @Autowired
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
+
+    @Autowired
+    private ExecutionArtifactVersionRepository artifactVersionRepository;
 
     @SpyBean
     private ScmPrService scmPrService;
@@ -338,6 +342,10 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         Assertions.assertFalse(sourceContent.isBlank(), "AI node must produce a non-empty Markdown artifact");
         Assertions.assertEquals(sourceContent, Files.readString(runRoot.resolve(gatePath)),
                 "Opening the human gate must copy the AI artifact into the human node directory");
+        var gateArtifact = artifactVersionRepository.findByRunIdAndNodeIdAndArtifactKey(
+                runId, "human-clarify-feature", "feature-intent").orElseThrow();
+        Assertions.assertEquals(gate.getNodeExecutionId(), gateArtifact.getNodeExecutionId());
+        Assertions.assertEquals(gate.getNodeExecutionId().toString(), gateArtifact.getIdentityKey());
 
         JsonNode payload = parseJson(gate.getPayloadJson());
         Assertions.assertEquals(gatePath, payload.path("human_input_artifacts").get(0).path("workspace_path").asText());
@@ -413,6 +421,10 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         Assertions.assertEquals(RunStatus.COMPLETED,
                 waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED).getStatus());
         Assertions.assertEquals(corrected, Files.readString(Path.of(run.getWorkspaceRoot()).resolve(path)));
+        var submittedArtifact = artifactVersionRepository.findByRunIdAndNodeIdAndArtifactKey(
+                runId, "answer-questions", "questions").orElseThrow();
+        Assertions.assertEquals(gate.getNodeExecutionId(), submittedArtifact.getNodeExecutionId());
+        Assertions.assertEquals(gate.getNodeExecutionId().toString(), submittedArtifact.getIdentityKey());
     }
 
     @Test

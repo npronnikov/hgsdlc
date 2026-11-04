@@ -43,8 +43,11 @@ public class RunArtifactCarryForwardService {
         if (!policy.reworkKeepChanges()) {
             return;
         }
-        NodeExecutionEntity previousSuccessfulAttempt = nodeExecutionRepository
-                .findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(run.getId(), node.getId(), NodeExecutionStatus.SUCCEEDED)
+        NodeExecutionEntity previousSuccessfulAttempt = (run.usesPerAttemptCheckpoints()
+                ? nodeExecutionRepository.findFirstByRunIdAndNodeIdAndCurrentLineTrueAndStatusOrderByAttemptNoDesc(
+                        run.getId(), node.getId(), NodeExecutionStatus.SUCCEEDED)
+                : nodeExecutionRepository.findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
+                        run.getId(), node.getId(), NodeExecutionStatus.SUCCEEDED))
                 .orElseThrow(() -> new RunStepService.NodeFailureException(
                         "REWORK_BASELINE_MISSING",
                         "Previous successful attempt not found for keep rework: " + node.getId(),

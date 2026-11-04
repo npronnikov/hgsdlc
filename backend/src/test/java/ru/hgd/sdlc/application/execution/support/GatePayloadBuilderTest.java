@@ -21,6 +21,10 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
+import ru.hgd.sdlc.domain.execution.ArtifactScope;
+import ru.hgd.sdlc.domain.execution.ArtifactKind;
+import ru.hgd.sdlc.application.execution.service.RunStepService;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -35,6 +39,71 @@ class GatePayloadBuilderTest {
 
     @TempDir
     Path tempDir;
+
+    @Test
+    void perAttemptGateInputReadsCurrentProjectBytesFromActiveVersion() throws Exception {
+        Path file = tempDir.resolve("report.md");
+        Files.writeString(file, "current B");
+        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).checkpointMode("PER_ATTEMPT").build();
+        ActiveArtifactVersionResolver active = Mockito.mock(ActiveArtifactVersionResolver.class);
+        ArtifactVersionEntity version = ArtifactVersionEntity.builder().id(UUID.randomUUID())
+                .path(file.toString()).scope(ArtifactScope.PROJECT).kind(ArtifactKind.PRODUCED)
+                .checksum("checksum-of-old-A").build();
+        Mockito.when(active.latestActiveByKey(run.getId(), "report")).thenReturn(Optional.of(version));
+        GatePayloadBuilder builder = gateBuilder(active, new DefaultWorkspaceAdapter(), run);
+        NodeModel node = NodeModel.builder().id("gate").type("human_approval").inputArtifact("report").build();
+        run.setLaunchParamsJson("{\"human_approval_contract\":\"role_review_v1\"}");
+
+        String payload = builder.buildGatePayload(run, node, NodeExecutionEntity.builder().id(UUID.randomUUID()).build());
+        Map<String, Object> parsed = new ObjectMapper().readValue(payload, new TypeReference<>() {});
+
+        Assertions.assertEquals("current B", parsed.get("input_artifact_content"));
+        Assertions.assertEquals(version.getId().toString(), parsed.get("input_artifact_version_id"));
+    }
+
+    @Test
+    void perAttemptGateInputFailsWhenNoActiveVersionExists() {
+        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).checkpointMode("PER_ATTEMPT")
+                .launchParamsJson("{\"human_approval_contract\":\"role_review_v1\"}").build();
+        GatePayloadBuilder builder = gateBuilder(Mockito.mock(ActiveArtifactVersionResolver.class),
+                new DefaultWorkspaceAdapter(), run);
+        NodeModel node = NodeModel.builder().id("gate").type("human_approval").inputArtifact("report").build();
+
+        RunStepService.NodeFailureException error = Assertions.assertThrows(RunStepService.NodeFailureException.class,
+                () -> builder.buildGatePayload(run, node, NodeExecutionEntity.builder().id(UUID.randomUUID()).build()));
+        Assertions.assertEquals("MISSING_EXECUTION_CONTEXT", error.getErrorCode());
+    }
+
+    @Test
+    void perAttemptGateRequiredArtifactRefFailsWhenProducerIsExcluded() {
+        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).checkpointMode("PER_ATTEMPT")
+                .launchParamsJson("{\"human_approval_contract\":\"role_review_v1\"}").build();
+        GatePayloadBuilder builder = gateBuilder(Mockito.mock(ActiveArtifactVersionResolver.class),
+                new DefaultWorkspaceAdapter(), run);
+        NodeModel node = NodeModel.builder().id("gate").type("human_approval")
+                .executionContext(List.of(ExecutionContextEntry.builder().type("artifact_ref")
+                        .nodeId("producer").scope("project").path("report.md").required(true).build()))
+                .build();
+
+        RunStepService.NodeFailureException error = Assertions.assertThrows(RunStepService.NodeFailureException.class,
+                () -> builder.buildGatePayload(run, node, NodeExecutionEntity.builder().id(UUID.randomUUID()).build()));
+        Assertions.assertEquals("MISSING_EXECUTION_CONTEXT", error.getErrorCode());
+    }
+
+    private GatePayloadBuilder gateBuilder(ActiveArtifactVersionResolver active, WorkspacePort workspacePort,
+            RunEntity run) {
+        GitReviewService reviews = Mockito.mock(GitReviewService.class);
+        Mockito.when(reviews.captureReviewBaseHeadShas(run)).thenReturn(Map.of("main", "sha"));
+        Mockito.when(reviews.primaryRepositoryAlias(run)).thenReturn("main");
+        Mockito.when(reviews.listGitChanges(run)).thenReturn(List.of());
+        RunScopeSnapshotService snapshots = Mockito.mock(RunScopeSnapshotService.class);
+        Mockito.when(snapshots.listRunScopeChanges(Mockito.eq(run), Mockito.any())).thenReturn(List.of());
+        return new GatePayloadBuilder(Mockito.mock(HumanInputArtifactResolver.class),
+                Mockito.mock(ArtifactPathResolver.class), workspacePort, Mockito.mock(WorkspaceFs.class),
+                Mockito.mock(RunWorkspacePaths.class), new JsonPayloads(new ObjectMapper()),
+                Mockito.mock(ExecutionArtifactVersionRepository.class), reviews, Mockito.mock(AuditTxService.class),
+                snapshots, new HumanApprovalContract(new JsonPayloads(new ObjectMapper())), active);
+    }
 
     @Test
     void gatePayloadPersistsReviewBaseHeadForEveryRepository() throws Exception {
