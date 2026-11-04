@@ -530,6 +530,48 @@ public class RunStateTxService {
         return run;
     }
 
+    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
+    public RunEntity preparePerAttemptRetry(UUID runId, UUID failedExecutionId) {
+        RunEntity run = getRun(runId);
+        NodeExecutionEntity failed = getNodeExecution(runId, failedExecutionId);
+        if (!run.usesPerAttemptCheckpoints() || run.getStatus() != RunStatus.RUNNING
+                || !Objects.equals(run.getCurrentNodeId(), failed.getNodeId())
+                || failed.getStatus() != NodeExecutionStatus.FAILED
+                || !Boolean.TRUE.equals(failed.getCurrentLine())) {
+            throw new ConflictException("Run or failed execution changed before retry");
+        }
+        return run;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity applyPerAttemptRetryTransition(UUID runId, long expectedRunVersion,
+            UUID failedExecutionId, String preAttemptSha, String checkpointRef) {
+        RunEntity run = runRepository.findByIdForUpdate(runId)
+                .orElseThrow(() -> new NotFoundException("Run not found"));
+        if (!run.usesPerAttemptCheckpoints() || run.getResourceVersion() != expectedRunVersion
+                || run.getStatus() != RunStatus.RUNNING) {
+            throw new ConflictException("Run changed during retry");
+        }
+        NodeExecutionEntity failed = getNodeExecution(runId, failedExecutionId);
+        if (failed.getStatus() != NodeExecutionStatus.FAILED
+                || !Boolean.TRUE.equals(failed.getCurrentLine())
+                || !Objects.equals(run.getCurrentNodeId(), failed.getNodeId())
+                || !Objects.equals(failed.getPreAttemptSha(), preAttemptSha)
+                || !Objects.equals(failed.getCheckpointRef(), checkpointRef)) {
+            throw new ConflictException("Failed execution changed during retry");
+        }
+        failed.setCurrentLine(false);
+        nodeExecutionRepository.save(failed);
+        runRepository.save(run);
+        appendAuditInternal(runId, failedExecutionId, null, "transition_applied",
+                ActorType.SYSTEM, "runtime", jsonPayloads.mapOf(
+                        "transition", "retry", "source_route", "retry",
+                        "target_node_id", failed.getNodeId(),
+                        "failed_execution_id", failedExecutionId,
+                        "pre_attempt_sha", preAttemptSha, "checkpoint_ref", checkpointRef));
+        return run;
+    }
+
     private void validateAndExcludeReworkSelection(UUID runId, String targetNodeId, UUID sourceExecutionId,
             RevisitWorkspaceService.RevisitSelection selection, String preAttemptSha, String checkpointRef) {
         if (selection == null || selection.excludedExecutionIds().isEmpty()
@@ -910,8 +952,35 @@ public class RunStateTxService {
             int previousAttemptNo,
             String errorCode
     ) {
+        return resetRunForManualAiRetry(runId, nodeId, actorId, previousAttemptNo, errorCode, null);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity resetRunForManualAiRetry(
+            UUID runId,
+            String nodeId,
+            String actorId,
+            int previousAttemptNo,
+            String errorCode,
+            UUID failedExecutionId
+    ) {
         RunEntity run = getRun(runId);
         externalGateBindingRepository.assertRunAdaptersAvailable(runId);
+        if (run.usesPerAttemptCheckpoints()) {
+            if (failedExecutionId == null) {
+                throw new ConflictException("Failed execution is required for per-attempt retry");
+            }
+            NodeExecutionEntity failed = getNodeExecution(runId, failedExecutionId);
+            if (failed.getStatus() != NodeExecutionStatus.FAILED
+                    || !Boolean.TRUE.equals(failed.getCurrentLine())
+                    || !Objects.equals(failed.getNodeId(), nodeId)
+                    || failed.getAttemptNo() != previousAttemptNo
+                    || !Objects.equals(failed.getErrorCode(), errorCode)) {
+                throw new ConflictException("Failed execution changed during manual retry");
+            }
+            failed.setCurrentLine(false);
+            nodeExecutionRepository.save(failed);
+        }
         run.setStatus(RunStatus.RUNNING);
         run.setCurrentNodeId(nodeId);
         run.setErrorCode(null);

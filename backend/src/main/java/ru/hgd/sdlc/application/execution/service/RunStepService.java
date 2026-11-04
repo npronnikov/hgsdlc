@@ -243,6 +243,10 @@ public class RunStepService {
                         "used_retries", usedRetries,
                         "retry_no", retryNo
                 ));
+        if (run.usesPerAttemptCheckpoints()) {
+            revisitOrchestrationService.retryFailedExecution(run, execution.getId());
+            return true;
+        }
         RevisitDecision retryDecision = new RevisitDecision(
                 node.getId(),
                 "retry",

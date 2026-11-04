@@ -32,6 +32,7 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.domain.auth.User;
@@ -560,7 +561,7 @@ public class RunLifecycleService {
         }
         externalGateBindingService.validateRunAdaptersAvailable(runId);
         String actorId = identityPort.resolveActorId(user);
-        NodeExecutionEntity failedExecution = findLatestRetryableFailedExecution(run.getId(), run.getErrorCode())
+        NodeExecutionEntity failedExecution = findLatestRetryableFailedExecution(run, run.getErrorCode())
                 .orElseThrow(() -> new ConflictException("No failed node execution found for retry"));
         runStateTxService.reserveRunForManualAiRetry(runId);
         try {
@@ -579,9 +580,15 @@ public class RunLifecycleService {
                                 "invalidated_node_ids", workspaceResult.invalidatedNodeIds())
                 );
             }
-            runStateTxService.resetRunForManualAiRetry(
-                    run.getId(), failedExecution.getNodeId(), actorId,
-                    failedExecution.getAttemptNo(), failedExecution.getErrorCode());
+            if (run.usesPerAttemptCheckpoints()) {
+                runStateTxService.resetRunForManualAiRetry(
+                        run.getId(), failedExecution.getNodeId(), actorId,
+                        failedExecution.getAttemptNo(), failedExecution.getErrorCode(), failedExecution.getId());
+            } else {
+                runStateTxService.resetRunForManualAiRetry(
+                        run.getId(), failedExecution.getNodeId(), actorId,
+                        failedExecution.getAttemptNo(), failedExecution.getErrorCode());
+            }
         } catch (RuntimeException ex) {
             try {
                 runStateTxService.releaseRunRetryReservation(runId);
@@ -697,18 +704,50 @@ public class RunLifecycleService {
         return provided;
     }
 
-    private Optional<NodeExecutionEntity> findLatestRetryableFailedExecution(UUID runId, String errorCode) {
-        List<NodeExecutionEntity> executions = nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
+    private Optional<NodeExecutionEntity> findLatestRetryableFailedExecution(RunEntity run, String errorCode) {
+        List<NodeExecutionEntity> executions = nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(run.getId());
+        NodeExecutionEntity terminalFallback = null;
         for (int i = executions.size() - 1; i >= 0; i--) {
             NodeExecutionEntity execution = executions.get(i);
             if (execution.getStatus() != NodeExecutionStatus.FAILED) {
                 continue;
             }
+            if (run.usesPerAttemptCheckpoints() && !Boolean.TRUE.equals(execution.getCurrentLine())) {
+                continue;
+            }
             if (errorCode != null && !errorCode.equals(execution.getErrorCode())) {
                 continue;
             }
+            if (run.usesPerAttemptCheckpoints()) {
+                if (terminalFallback == null) {
+                    terminalFallback = execution;
+                }
+                if (!java.util.Objects.equals(run.getCurrentNodeId(), execution.getNodeId())) {
+                    continue;
+                }
+            }
             return Optional.of(execution);
         }
+        if (run.usesPerAttemptCheckpoints() && isCurrentNodeTerminal(run)) {
+            return Optional.ofNullable(terminalFallback);
+        }
         return Optional.empty();
+    }
+
+    private boolean isCurrentNodeTerminal(RunEntity run) {
+        Object nodesValue = jsonPayloads.parseMap(run.getFlowSnapshotJson()).get("nodes");
+        if (!(nodesValue instanceof List<?> nodes)) {
+            return false;
+        }
+        for (Object nodeValue : nodes) {
+            if (!(nodeValue instanceof java.util.Map<?, ?> node)
+                    || !java.util.Objects.equals(run.getCurrentNodeId(), node.get("id"))) {
+                continue;
+            }
+            Object kind = node.get("node_kind");
+            if (kind == null) kind = node.get("type");
+            return NodeKind.TERMINAL.equals(TextUtil.normalize(kind == null ? null : kind.toString()));
+        }
+        return false;
     }
 }

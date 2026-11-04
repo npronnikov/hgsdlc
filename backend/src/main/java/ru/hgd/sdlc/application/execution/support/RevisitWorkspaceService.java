@@ -120,6 +120,11 @@ public class RevisitWorkspaceService {
     /** Freeze the checkpoint identity before the gate reservation commits; this only reads Git. */
     public RevisitCheckpoint freezeRevisit(RunEntity run, String targetNodeId, boolean keepChanges) {
         var target = selectTarget(run, targetNodeId);
+        return freezeCheckpoint(run, target, targetNodeId, keepChanges);
+    }
+
+    private RevisitCheckpoint freezeCheckpoint(RunEntity run, NodeExecutionEntity target,
+            String targetNodeId, boolean keepChanges) {
         var checkpoints = new ArrayList<RepositoryCheckpoint>();
         if (run.usesPerAttemptCheckpoints() || !keepChanges) {
             String primarySha = TextUtil.trimToNull(target.getPreAttemptSha());
@@ -198,9 +203,24 @@ public class RevisitWorkspaceService {
     public RevisitWorkspaceResult rollbackFailedExecution(RunEntity run, UUID failedExecutionId) {
         NodeExecutionEntity failedExecution = nodeExecutionRepository.findById(failedExecutionId)
                 .orElseThrow(() -> new ValidationException("Failed execution not found: " + failedExecutionId));
+        if (run.usesPerAttemptCheckpoints() && (!run.getId().equals(failedExecution.getRunId())
+                || failedExecution.getStatus() != ru.hgd.sdlc.domain.execution.NodeExecutionStatus.FAILED
+                || !Boolean.TRUE.equals(failedExecution.getCurrentLine()))) {
+            throw new ConflictException("Failed execution is not active in this run");
+        }
         String nodeKind = TextUtil.normalize(failedExecution.getNodeKind());
         if (!"ai".equals(nodeKind) && !"command".equals(nodeKind)) {
             throw new ValidationException("Manual retry rollback requires AI or command execution");
+        }
+        if (run.usesPerAttemptCheckpoints()) {
+            RevisitCheckpoint frozen = freezeCheckpoint(run, failedExecution, failedExecution.getNodeId(), false);
+            verifyFrozenRepositories(run, failedExecution.getNodeId(), frozen);
+            Path operationRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
+                    .resolve(".runtime/revisit-reset");
+            List<java.util.Map<String, Object>> restored = restoreRepositoriesFromCheckpoint(run, failedExecution,
+                    frozen.preAttemptSha(), frozen.checkpointRef(), operationRoot, failedExecution.getNodeId(), frozen);
+            appendRestoreAudit(run, failedExecutionId, failedExecution.getNodeId(), restored);
+            return new RevisitWorkspaceResult(frozen.preAttemptSha(), frozen.checkpointRef(), List.of(), List.of());
         }
         return rollbackToExecution(run, failedExecution, failedExecutionId, failedExecution.getNodeId(), false);
     }

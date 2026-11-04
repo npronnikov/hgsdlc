@@ -136,6 +136,24 @@ public class RevisitOrchestrationService {
         );
     }
 
+    public void retryFailedExecution(RunEntity run, UUID failedExecutionId) {
+        if (!run.usesPerAttemptCheckpoints()) {
+            throw new ValidationException("Per-attempt retry requires a per-attempt run");
+        }
+        RunEntity freshRun = runStateTxService.preparePerAttemptRetry(run.getId(), failedExecutionId);
+        RevisitWorkspaceService.RevisitWorkspaceResult restored = revisitWorkspaceService.rollbackFailedExecution(
+                freshRun, failedExecutionId);
+        auditTxService.appendAudit(freshRun.getId(), failedExecutionId, null,
+                "workspace_rollback_applied", ActorType.SYSTEM, "runtime", jsonPayloads.mapOf(
+                        "target_node_id", freshRun.getCurrentNodeId(),
+                        "target_node_kind", NodeKind.AI,
+                        "pre_attempt_sha", restored.preAttemptSha(),
+                        "checkpoint_ref", restored.checkpointRef(),
+                        "excluded_execution_ids", List.of(failedExecutionId)));
+        runStateTxService.applyPerAttemptRetryTransition(freshRun.getId(), freshRun.getResourceVersion(),
+                failedExecutionId, restored.preAttemptSha(), restored.checkpointRef());
+    }
+
     public void revisitGateRework(
             RunEntity run,
             UUID nodeExecutionId,

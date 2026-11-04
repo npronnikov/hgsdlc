@@ -334,8 +334,9 @@ class RunStepServiceTest {
         NodeExecutionEntity previousFailure = failedNodeExecFor(runId, "step", 2, "AGENT_EXECUTION_FAILED");
         NodeExecutionEntity firstFailure = failedNodeExecFor(runId, "step", 1, "AGENT_EXECUTION_FAILED");
 
-        Mockito.when(runRepository.findById(runId))
-                .thenReturn(Optional.of(runningRunWithAiRetryFlow(runId, "step", 2)));
+        RunEntity run = runningRunWithAiRetryFlow(runId, "step", 2);
+        run.setCheckpointMode("PER_ATTEMPT");
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(acpProcessLifecyclePort.hasCapacity(runId)).thenReturn(true);
         Mockito.when(nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "step"))
                 .thenReturn(Optional.of(capacityRequeue));
@@ -378,6 +379,47 @@ class RunStepServiceTest {
         Mockito.verify(revisitOrchestrationService, Mockito.never()).revisit(
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()
         );
+        Mockito.verify(revisitOrchestrationService, Mockito.never()).retryFailedExecution(
+                Mockito.any(), Mockito.any());
+    }
+
+    @Test
+    void perAttemptAutoRetryUsesFailedIdAndCountsInactiveFailures() {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = runningRunWithAiRetryFlow(runId, "step", 2);
+        run.setCheckpointMode("PER_ATTEMPT");
+        NodeExecutionEntity current = nodeExecFor(runId, "step", "ai");
+        current.setAttemptNo(3);
+        NodeExecutionEntity prior = failedNodeExecFor(runId, "step", 2, "AGENT_EXECUTION_FAILED");
+        prior.setCurrentLine(false);
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(acpProcessLifecyclePort.hasCapacity(runId)).thenReturn(true);
+        Mockito.when(nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "step"))
+                .thenReturn(Optional.of(prior));
+        Mockito.when(nodeExecutionTxService.createNodeExecution(
+                Mockito.eq(runId), Mockito.eq("step"), Mockito.eq("ai"), Mockito.eq(3)))
+                .thenReturn(current);
+        Mockito.when(nodeExecutionRouter.execute(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()))
+                .thenThrow(new RunStepService.NodeFailureException("AGENT_EXECUTION_FAILED", "agent failed", false));
+        Mockito.when(nodeExecutionTxService.markNodeExecutionFailed(Mockito.eq(runId), Mockito.eq(current.getId()),
+                Mockito.eq("AGENT_EXECUTION_FAILED"), Mockito.eq("agent failed"),
+                Mockito.eq("node_execution_failed"), Mockito.anyMap())).thenAnswer(invocation -> {
+                    current.setStatus(NodeExecutionStatus.FAILED);
+                    current.setErrorCode("AGENT_EXECUTION_FAILED");
+                    return current;
+                });
+        Mockito.when(nodeExecutionRepository.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "step"))
+                .thenReturn(List.of(current, prior));
+        RunStepService oneStep = new RunStepService(runRepository, nodeExecutionRepository, runStateTxService,
+                nodeExecutionTxService, auditTxService, new ObjectMapper(), nodeExecutionRouter, jsonPayloads,
+                checkpointService, revisitOrchestrationService, runGateOrchestrationService,
+                aiNodeExecutionService, commandNodeExecutionService, acpProcessLifecyclePort, 1);
+
+        oneStep.processRunStep(runId);
+
+        Mockito.verify(revisitOrchestrationService).retryFailedExecution(run, current.getId());
+        Mockito.verify(revisitOrchestrationService, Mockito.never()).revisit(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
     }
 
     private RunEntity runningRunWithFlow(UUID runId, String currentNodeId) {

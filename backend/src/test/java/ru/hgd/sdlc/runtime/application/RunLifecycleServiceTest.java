@@ -2022,6 +2022,63 @@ class RunLifecycleServiceTest {
     }
 
     @Test
+    void perAttemptManualRetrySelectsActiveFailureOverNewerExcludedHistory() {
+        UUID runId = UUID.randomUUID();
+        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
+        RunEntity run = RunEntity.builder().id(runId).checkpointMode("PER_ATTEMPT")
+                .status(RunStatus.FAILED).currentNodeId("draft")
+                .errorCode("AGENT_EXECUTION_FAILED").build();
+        NodeExecutionEntity active = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                .nodeId("draft").nodeKind("ai").attemptNo(2).status(NodeExecutionStatus.FAILED)
+                .currentLine(true).errorCode("AGENT_EXECUTION_FAILED").build();
+        NodeExecutionEntity excluded = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                .nodeId("draft").nodeKind("ai").attemptNo(3).status(NodeExecutionStatus.FAILED)
+                .currentLine(false).errorCode("AGENT_EXECUTION_FAILED").build();
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run), Optional.of(run));
+        Mockito.when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
+                .thenReturn(List.of(active, excluded));
+        Mockito.when(identityPort.resolveActorId(user)).thenReturn("tester");
+        Mockito.when(revisitWorkspaceService.rollbackFailedExecution(run, active.getId()))
+                .thenReturn(new RevisitWorkspaceService.RevisitWorkspaceResult(
+                        "active-sha", "active-ref", List.of(), List.of()));
+
+        service.retryRun(runId, user);
+
+        Mockito.verify(revisitWorkspaceService).rollbackFailedExecution(run, active.getId());
+        Mockito.verify(runStateTxService).resetRunForManualAiRetry(runId, "draft", "tester", 2,
+                "AGENT_EXECUTION_FAILED", active.getId());
+    }
+
+    @Test
+    void perAttemptManualRetrySelectsCurrentNodeWhenFailureStartTimesTie() {
+        UUID runId = UUID.randomUUID();
+        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
+        RunEntity run = RunEntity.builder().id(runId).checkpointMode("PER_ATTEMPT")
+                .status(RunStatus.FAILED).currentNodeId("draft")
+                .errorCode("AGENT_EXECUTION_FAILED").build();
+        Instant tiedStart = Instant.now();
+        NodeExecutionEntity current = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                .nodeId("draft").nodeKind("ai").attemptNo(2).status(NodeExecutionStatus.FAILED)
+                .startedAt(tiedStart).currentLine(true).errorCode("AGENT_EXECUTION_FAILED").build();
+        NodeExecutionEntity earlierNode = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                .nodeId("review").nodeKind("ai").attemptNo(1).status(NodeExecutionStatus.FAILED)
+                .startedAt(tiedStart).currentLine(true).errorCode("AGENT_EXECUTION_FAILED").build();
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run), Optional.of(run));
+        Mockito.when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
+                .thenReturn(List.of(current, earlierNode));
+        Mockito.when(identityPort.resolveActorId(user)).thenReturn("tester");
+        Mockito.when(revisitWorkspaceService.rollbackFailedExecution(run, current.getId()))
+                .thenReturn(new RevisitWorkspaceService.RevisitWorkspaceResult(
+                        "current-sha", "current-ref", List.of(), List.of()));
+
+        service.retryRun(runId, user);
+
+        Mockito.verify(revisitWorkspaceService).rollbackFailedExecution(run, current.getId());
+        Mockito.verify(runStateTxService).resetRunForManualAiRetry(runId, "draft", "tester", 2,
+                "AGENT_EXECUTION_FAILED", current.getId());
+    }
+
+    @Test
     void retryRunForAcpRequestFailureRollsBackWorkspaceAndResetsSameAiNode() {
         UUID runId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
