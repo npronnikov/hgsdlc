@@ -756,6 +756,12 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         String afterRework = Files.readString(readmePath, StandardCharsets.UTF_8);
         Assertions.assertFalse(afterRework.contains(marker), "Discard rework must reset workspace to checkpoint");
         Assertions.assertFalse(Files.exists(untrackedPath), "Discard rework must remove untracked files after reset");
+        var restoreAudit = auditEventRepository.findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(
+                runId, "revisit_workspace_restored").orElseThrow();
+        var restorePayload = objectMapper.readTree(restoreAudit.getPayloadJson());
+        Assertions.assertEquals("main", restorePayload.path("repositories").get(0).path("alias").asText());
+        Assertions.assertTrue(auditEventRepository.findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(
+                runId, "workspace_rollback_applied").isPresent());
     }
 
     @Test
@@ -787,8 +793,8 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 List.of()
         );
 
-        ValidationException ex = Assertions.assertThrows(
-                ValidationException.class,
+        ConflictException ex = Assertions.assertThrows(
+                ConflictException.class,
                 () -> gateDecisionService.requestRework(gate.getId(), command, flowConfigurator)
         );
         Assertions.assertTrue(ex.getMessage().contains("PRE_ATTEMPT_SHA_NOT_FOUND"));
@@ -1072,7 +1078,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void discardReworkInvalidatesDownstreamCheckpointAndRecreatesItOnNextPass() throws Exception {
+    void discardReworkRetainsDownstreamCheckpointAndCreatesNewAttemptRef() throws Exception {
         String markerOne = "CHAIN_ONE_" + UUID.randomUUID().toString().substring(0, 8);
         String markerTwo = "CHAIN_TWO_" + UUID.randomUUID().toString().substring(0, 8);
         var flow = createPublishedFlow(
@@ -1135,8 +1141,14 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         NodeExecutionEntity invalidatedExecution = nodeExecutionRepository
                 .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "implement-two")
                 .orElseThrow(() -> new IllegalStateException("Execution for implement-two not found after invalidation"));
-        Assertions.assertNull(invalidatedExecution.getPreAttemptSha(), "Downstream checkpoint SHA must be invalidated");
-        Assertions.assertNull(invalidatedExecution.getCheckpointRef(), "Downstream checkpoint ref must be invalidated");
+        Assertions.assertEquals(firstCheckpointSha, invalidatedExecution.getPreAttemptSha(),
+                "Historical checkpoint SHA must remain available");
+        Assertions.assertEquals(firstCheckpointRef, invalidatedExecution.getCheckpointRef(),
+                "Historical checkpoint ref must remain available");
+        Assertions.assertEquals(Boolean.FALSE, invalidatedExecution.getCurrentLine());
+        Assertions.assertEquals(firstCheckpointSha, runGit(
+                Path.of(returnedRun.getWorkspaceRoot()).resolve("main"), "rev-parse", "--verify",
+                firstCheckpointRef + "^{commit}"));
 
         approveGateViaApi(returnedFirstGate.getId(), returnedFirstGate.getResourceVersion(), "Approve second pass");
 
@@ -1149,11 +1161,8 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 .orElseThrow(() -> new IllegalStateException("Second execution for implement-two not found"));
         Assertions.assertNotNull(secondSecondNodeExecution.getPreAttemptSha(), "Checkpoint should be recreated");
         Assertions.assertNotNull(secondSecondNodeExecution.getCheckpointRef(), "Checkpoint ref should be recreated");
-        Assertions.assertNotEquals(
-                firstCheckpointSha,
-                secondSecondNodeExecution.getPreAttemptSha(),
-                "Checkpoint SHA for downstream node must be regenerated after invalidate"
-        );
+        Assertions.assertNotEquals(firstCheckpointRef, secondSecondNodeExecution.getCheckpointRef(),
+                "Each downstream attempt must have its own checkpoint ref");
     }
 
     @Test

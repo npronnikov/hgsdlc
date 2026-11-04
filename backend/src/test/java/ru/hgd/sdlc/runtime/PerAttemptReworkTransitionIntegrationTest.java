@@ -1,0 +1,203 @@
+package ru.hgd.sdlc.runtime;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Instant;
+import java.nio.file.Path;
+import java.nio.file.Files;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
+import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
+import ru.hgd.sdlc.application.execution.support.RunArtifactCarryForwardService;
+import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicyResolver;
+import ru.hgd.sdlc.application.execution.support.ReworkAuditSourceResolver;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
+import ru.hgd.sdlc.domain.execution.AiSessionMode;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.GateStatus;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunGateMode;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
+import ru.hgd.sdlc.domain.execution.RunPublishMode;
+import ru.hgd.sdlc.domain.execution.RunPublishStatus;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+
+@SpringBootTest(classes = ru.hgd.sdlc.bootstrap.HgdSdlcApplication.class)
+@ActiveProfiles("test")
+class PerAttemptReworkTransitionIntegrationTest {
+    @TempDir Path tempDir;
+    @Autowired RunStateTxService state;
+    @Autowired NodeExecutionTxService nodeTx;
+    @Autowired ExecutionNodeExecutionRepository executions;
+    @Autowired ExecutionRunRepository runs;
+    @Autowired ExecutionGateInstanceRepository gates;
+    @Autowired ExecutionAuditEventRepository audits;
+    @Autowired ObjectMapper objectMapper;
+    @Autowired ReworkAuditSourceResolver reworkSources;
+    @Autowired AttemptArtifactPolicyResolver policyResolver;
+    @Autowired RunArtifactCarryForwardService carryForward;
+    @Autowired RunWorkspacePaths workspacePaths;
+
+    @Test
+    void directReworkExcludesAnchorAndSuffixAtomicallyAndAuditsPinnedTarget() throws Exception {
+        RunEntity run = newRun("2");
+        run.setWorkspaceRoot(tempDir.toString());
+        run = runs.save(run);
+        NodeExecutionEntity first = successful(run, "2", 1, "first-sha");
+        NodeExecutionEntity target = successful(run, "2", 2, "second-sha");
+        Path firstArtifact = workspacePaths.resolveNodeExecutionRoot(run, first).resolve("artifact.txt");
+        Path targetArtifact = workspacePaths.resolveNodeExecutionRoot(run, target).resolve("artifact.txt");
+        Files.writeString(firstArtifact, "first");
+        Files.writeString(targetArtifact, "second");
+        NodeExecutionEntity source = nodeTx.createNodeExecution(run.getId(), "source", "command", 1);
+        var selection = new RevisitWorkspaceService.RevisitSelection(target.getId(), target.getResourceVersion(),
+                List.of(target.getId(), source.getId()));
+
+        state.applyPerAttemptRevisitTransition(run.getId(), run.getResourceVersion(), source.getId(), null,
+                "2", "on_rework", true, target.getPreAttemptSha(), target.getCheckpointRef(), selection,
+                Map.of("source_node_id", "source"));
+
+        assertTrue(Boolean.TRUE.equals(executions.findById(first.getId()).orElseThrow().getCurrentLine()));
+        NodeExecutionEntity excluded = executions.findById(target.getId()).orElseThrow();
+        assertFalse(Boolean.TRUE.equals(excluded.getCurrentLine()));
+        assertEquals("second-sha", excluded.getPreAttemptSha());
+        assertEquals(target.getCheckpointRef(), excluded.getCheckpointRef());
+        assertFalse(Boolean.TRUE.equals(executions.findById(source.getId()).orElseThrow().getCurrentLine()));
+        assertEquals("2", runs.findById(run.getId()).orElseThrow().getCurrentNodeId());
+        var payload = new JsonPayloads(objectMapper).parseMap(audits
+                .findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(run.getId(), "revisit_requested")
+                .orElseThrow().getPayloadJson());
+        assertEquals(target.getId().toString(), String.valueOf(payload.get("target_execution_id")));
+        assertEquals(List.of(target.getId().toString(), source.getId().toString()), payload.get("excluded_execution_ids"));
+
+        NodeExecutionEntity next = nodeTx.createNodeExecution(run.getId(), "2", "ai", 3);
+        assertEquals(target.getId(), reworkSources.forAttempt(run.getId(), "2", next.getId())
+                .orElseThrow().targetExecutionId());
+        NodeModel node = NodeModel.builder().id("2")
+                .producedArtifacts(List.of(PathRequirement.builder().scope("run")
+                        .path("artifact.txt").required(true).build())).build();
+        var policy = policyResolver.resolve(run, node, next);
+        assertTrue(policy.reworkKeepChanges());
+        carryForward.carryForwardRunScopedProducedArtifacts(run, node, next, policy);
+        assertEquals("second", Files.readString(workspacePaths.resolveNodeExecutionRoot(run, next)
+                .resolve("artifact.txt")));
+    }
+
+    @Test
+    void directTransitionRejectsAttemptStartedAfterSourceWasPrepared() {
+        RunEntity run = newRun("2");
+        NodeExecutionEntity target = successful(run, "2", 1, "checkpoint");
+        NodeExecutionEntity source = nodeTx.createNodeExecution(run.getId(), "source", "command", 1);
+        var selection = new RevisitWorkspaceService.RevisitSelection(target.getId(), target.getResourceVersion(),
+                List.of(target.getId(), source.getId()));
+        NodeExecutionEntity late = nodeTx.createNodeExecution(run.getId(), "late", "command", 1);
+
+        assertThrows(ConflictException.class, () -> state.applyPerAttemptRevisitTransition(
+                run.getId(), run.getResourceVersion(), source.getId(), null, "2", "on_rework", true,
+                target.getPreAttemptSha(), target.getCheckpointRef(), selection, Map.of()));
+        assertTrue(Boolean.TRUE.equals(executions.findById(late.getId()).orElseThrow().getCurrentLine()));
+        assertTrue(Boolean.TRUE.equals(executions.findById(target.getId()).orElseThrow().getCurrentLine()));
+    }
+
+    @Test
+    void directDiscardRecordsRestoreAndRollbackAudits() {
+        RunEntity run = newRun("2");
+        NodeExecutionEntity target = successful(run, "2", 1, "checkpoint");
+        NodeExecutionEntity source = nodeTx.createNodeExecution(run.getId(), "source", "command", 1);
+        var selection = new RevisitWorkspaceService.RevisitSelection(target.getId(), target.getResourceVersion(),
+                List.of(target.getId(), source.getId()), List.of(
+                        new RevisitWorkspaceService.RepositoryCheckpoint("main", "checkpoint",
+                                target.getCheckpointRef(), tempDir.resolve("main").toString())));
+
+        state.applyPerAttemptRevisitTransition(run.getId(), run.getResourceVersion(), source.getId(), null,
+                "2", "on_rework", false, target.getPreAttemptSha(), target.getCheckpointRef(), selection,
+                Map.of("target_node_kind", "ai"));
+
+        var restore = audits.findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(
+                run.getId(), "revisit_workspace_restored").orElseThrow();
+        assertEquals("main", new JsonPayloads(objectMapper).parseMap(restore.getPayloadJson())
+                .get("repositories") instanceof List<?> entries
+                ? ((Map<?, ?>) entries.getFirst()).get("alias") : null);
+        assertTrue(audits.findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(
+                run.getId(), "workspace_rollback_applied").isPresent());
+    }
+
+    @Test
+    void gateFinalTransitionExcludesAnchorAndGateWithoutClearingCheckpoint() {
+        RunEntity run = newRun("review");
+        NodeExecutionEntity first = successful(run, "2", 1, "first-sha");
+        NodeExecutionEntity target = successful(run, "2", 2, "second-sha");
+        NodeExecutionEntity gateExecution = nodeTx.createNodeExecution(run.getId(), "review", "human_input", 1);
+        gateExecution.setStatus(NodeExecutionStatus.WAITING_GATE);
+        gateExecution = executions.save(gateExecution);
+        run.setStatus(RunStatus.WAITING_GATE);
+        run = runs.save(run);
+        GateInstanceEntity gate = gates.save(GateInstanceEntity.builder().id(UUID.randomUUID())
+                .runId(run.getId()).nodeExecutionId(gateExecution.getId()).nodeId("review")
+                .gateKind(GateKind.HUMAN_INPUT).status(GateStatus.AWAITING_INPUT)
+                .openedAt(Instant.now()).build());
+        var selection = new RevisitWorkspaceService.RevisitSelection(target.getId(), target.getResourceVersion(),
+                List.of(target.getId(), gateExecution.getId()));
+
+        var command = new RunStateTxService.GateReworkTransitionCommand(
+                run.getId(), gate.getId(), gateExecution.getId(), "review", "on_rework", "2", "ai",
+                "tester", "manual", "redo", "try again", true, "new_session", "new_session",
+                List.of(), "{}", target.getPreAttemptSha(), target.getCheckpointRef(), List.of(), List.of(),
+                selection, gate.getResourceVersion(), gate.getStatus(), gate.getGateKind(),
+                run.getResourceVersion(), gateExecution.getResourceVersion(), gateExecution.getNodeKind());
+        state.commitGateReworkTransition(command, GateDecisionExecution.human("tester"));
+
+        assertTrue(Boolean.TRUE.equals(executions.findById(first.getId()).orElseThrow().getCurrentLine()));
+        assertFalse(Boolean.TRUE.equals(executions.findById(target.getId()).orElseThrow().getCurrentLine()));
+        assertFalse(Boolean.TRUE.equals(executions.findById(gateExecution.getId()).orElseThrow().getCurrentLine()));
+        assertEquals("second-sha", executions.findById(target.getId()).orElseThrow().getPreAttemptSha());
+        assertEquals(GateStatus.REWORK_REQUESTED, gates.findById(gate.getId()).orElseThrow().getStatus());
+        assertNotNull(audits.findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(run.getId(), "revisit_requested")
+                .orElseThrow().getPayloadJson());
+        assertThrows(ConflictException.class,
+                () -> state.commitGateReworkTransition(command, GateDecisionExecution.human("tester")));
+    }
+
+    private RunEntity newRun(String currentNodeId) {
+        UUID id = UUID.randomUUID();
+        return state.createRun(id, UUID.randomUUID(), "main", "test-flow", "{}", null,
+                RunLaunchSource.RUN_CONSOLE, AiSessionMode.ISOLATED_ATTEMPT_SESSIONS, null,
+                RunPublishMode.LOCAL, "work", RunPublishStatus.PENDING, RunPublishStatus.PENDING,
+                RunPublishStatus.PENDING, currentNodeId, "test", null, null, "[]", null,
+                "tester", Instant.now(), RunGateMode.REQUIRE_ALL_GATES, false, false, null,
+                null, null, null, null, Map.of());
+    }
+
+    private NodeExecutionEntity successful(RunEntity run, String nodeId, int attempt, String sha) {
+        NodeExecutionEntity execution = nodeTx.createNodeExecution(run.getId(), nodeId, "ai", attempt);
+        execution.setStatus(NodeExecutionStatus.SUCCEEDED);
+        execution.setPreAttemptSha(sha);
+        execution.setCheckpointRef("refs/checkpoints/attempt-" + execution.getId());
+        return executions.save(execution);
+    }
+}

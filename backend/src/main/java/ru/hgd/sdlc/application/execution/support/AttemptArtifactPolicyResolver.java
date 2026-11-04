@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.execution.support;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
@@ -22,20 +23,36 @@ public class AttemptArtifactPolicyResolver {
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final StepSummaryService stepSummaryService;
     private final ObjectMapper objectMapper;
+    private final ReworkAuditSourceResolver reworkSources;
 
+    @Autowired
     public AttemptArtifactPolicyResolver(
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             StepSummaryService stepSummaryService,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            ReworkAuditSourceResolver reworkSources
     ) {
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.stepSummaryService = stepSummaryService;
         this.objectMapper = objectMapper;
+        this.reworkSources = reworkSources;
+    }
+
+    public AttemptArtifactPolicyResolver(ExecutionNodeExecutionRepository nodeExecutionRepository,
+            StepSummaryService stepSummaryService, ObjectMapper objectMapper) {
+        this(nodeExecutionRepository, stepSummaryService, objectMapper, null);
     }
 
     public AttemptArtifactPolicy resolve(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
         if (execution == null || execution.getAttemptNo() <= 1) {
             return AttemptArtifactPolicy.strict(AttemptTriggerType.NORMAL);
+        }
+        if (run.usesPerAttemptCheckpoints() && reworkSources != null) {
+            var source = reworkSources.forAttempt(run.getId(), node.getId(), execution.getId());
+            if (source.isPresent()) {
+                return source.get().keepChanges() ? AttemptArtifactPolicy.reworkKeep()
+                        : AttemptArtifactPolicy.strict(AttemptTriggerType.REWORK_DISCARD);
+            }
         }
         List<NodeExecutionEntity> executions = nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(run.getId());
         if (run.usesPerAttemptCheckpoints()) {

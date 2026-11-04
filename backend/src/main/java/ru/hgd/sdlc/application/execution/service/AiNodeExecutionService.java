@@ -28,6 +28,7 @@ import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.ReworkAuditSourceResolver;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -77,6 +78,12 @@ public class AiNodeExecutionService {
     private final RunWorkspaceBootstrap runWorkspaceBootstrap;
     private final McpWorkspaceMaterializer mcpWorkspaceMaterializer;
     private final Map<String, CodingAgentPort> codingAgentStrategiesByAgentId;
+    private ReworkAuditSourceResolver reworkSources;
+
+    @Autowired
+    public void setReworkSources(ReworkAuditSourceResolver reworkSources) {
+        this.reworkSources = reworkSources;
+    }
 
     @Autowired
     public AiNodeExecutionService(
@@ -173,7 +180,7 @@ public class AiNodeExecutionService {
     public boolean execute(RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
         FlowModel flowModel = parseFlowSnapshot(run);
         renderAiNodeInstructionTemplate(run, flowModel, node);
-        ReworkContext reworkContext = resolveReworkContext(run, node, flowModel);
+        ReworkContext reworkContext = resolveReworkContext(run, node, flowModel, execution);
         AttemptArtifactPolicy attemptArtifactPolicy = nodeExecutionSupportService.resolveAttemptArtifactPolicy(run, node, execution);
         nodeExecutionSupportService.carryForwardRunScopedProducedArtifacts(run, node, execution, attemptArtifactPolicy);
         List<Map<String, Object>> resolvedContext = nodeExecutionSupportService.resolveExecutionContext(run, node);
@@ -534,9 +541,15 @@ public class AiNodeExecutionService {
     private ReworkContext resolveReworkContext(
             RunEntity run,
             NodeModel node,
-            FlowModel flowModel
+            FlowModel flowModel,
+            NodeExecutionEntity execution
     ) {
         String currentNodeId = node.getId();
+        if (run.usesPerAttemptCheckpoints() && reworkSources != null) {
+            return reworkSources.forAttempt(run.getId(), currentNodeId, execution.getId())
+                    .map(source -> new ReworkContext(source.sessionPolicy(), source.targetExecutionId()))
+                    .orElse(null);
+        }
 
         for (NodeModel flowNode : flowModel.getNodes()) {
             if (flowNode == null) {
@@ -623,10 +636,11 @@ public class AiNodeExecutionService {
 
         if (reworkContext != null && "resume_previous_session".equals(reworkContext.sessionPolicy())) {
             String previousSessionId = (run.usesPerAttemptCheckpoints()
-                    ? nodeExecutionRepository.findByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), node.getId())
-                            .stream().filter(candidate -> Boolean.TRUE.equals(candidate.getCurrentLine())
-                                    && candidate.getStatus() == NodeExecutionStatus.SUCCEEDED
-                                    && candidate.getAgentSessionId() != null).findFirst()
+                    ? (reworkContext.targetExecutionId() == null ? java.util.Optional.<NodeExecutionEntity>empty()
+                            : nodeExecutionRepository.findById(reworkContext.targetExecutionId()))
+                            .filter(candidate -> run.getId().equals(candidate.getRunId())
+                                    && node.getId().equals(candidate.getNodeId())
+                                    && candidate.getStatus() == NodeExecutionStatus.SUCCEEDED)
                     : nodeExecutionRepository.findFirstByRunIdAndNodeIdAndStatusAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(
                             run.getId(), node.getId(), NodeExecutionStatus.SUCCEEDED))
                     .map(NodeExecutionEntity::getAgentSessionId)
@@ -790,5 +804,7 @@ public class AiNodeExecutionService {
             String sessionLookup
     ) {}
 
-    record ReworkContext(String sessionPolicy) {}
+    record ReworkContext(String sessionPolicy, UUID targetExecutionId) {
+        ReworkContext(String sessionPolicy) { this(sessionPolicy, null); }
+    }
 }

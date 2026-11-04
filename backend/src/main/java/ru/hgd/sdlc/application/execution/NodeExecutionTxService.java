@@ -49,6 +49,10 @@ public class NodeExecutionTxService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public NodeExecutionEntity createNodeExecution(UUID runId, String nodeId, String nodeKind, int attemptNo) {
         RunEntity run = getRun(runId);
+        if (run.usesPerAttemptCheckpoints()) {
+            run = runRepository.findByIdForUpdate(runId)
+                    .orElseThrow(() -> new ru.hgd.sdlc.domain.shared.NotFoundException("Run not found"));
+        }
         NodeExecutionEntity execution = NodeExecutionEntity.builder()
                 .id(UUID.randomUUID())
                 .runId(runId)

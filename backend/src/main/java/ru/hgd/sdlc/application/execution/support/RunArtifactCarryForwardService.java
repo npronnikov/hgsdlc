@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -21,17 +22,27 @@ public class RunArtifactCarryForwardService {
     private final ArtifactPathResolver artifactPathResolver;
     private final RunWorkspacePaths runWorkspacePaths;
     private final WorkspacePort workspacePort;
+    private final ReworkAuditSourceResolver reworkSources;
 
+    @Autowired
     public RunArtifactCarryForwardService(
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ArtifactPathResolver artifactPathResolver,
             RunWorkspacePaths runWorkspacePaths,
-            WorkspacePort workspacePort
+            WorkspacePort workspacePort,
+            ReworkAuditSourceResolver reworkSources
     ) {
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.artifactPathResolver = artifactPathResolver;
         this.runWorkspacePaths = runWorkspacePaths;
         this.workspacePort = workspacePort;
+        this.reworkSources = reworkSources;
+    }
+
+    public RunArtifactCarryForwardService(ExecutionNodeExecutionRepository nodeExecutionRepository,
+            ArtifactPathResolver artifactPathResolver, RunWorkspacePaths runWorkspacePaths,
+            WorkspacePort workspacePort) {
+        this(nodeExecutionRepository, artifactPathResolver, runWorkspacePaths, workspacePort, null);
     }
 
     public void carryForwardRunScopedProducedArtifacts(
@@ -44,8 +55,11 @@ public class RunArtifactCarryForwardService {
             return;
         }
         NodeExecutionEntity previousSuccessfulAttempt = (run.usesPerAttemptCheckpoints()
-                ? nodeExecutionRepository.findFirstByRunIdAndNodeIdAndCurrentLineTrueAndStatusOrderByAttemptNoDesc(
-                        run.getId(), node.getId(), NodeExecutionStatus.SUCCEEDED)
+                ? reworkSources.forAttempt(run.getId(), node.getId(), execution.getId())
+                        .flatMap(source -> nodeExecutionRepository.findById(source.targetExecutionId()))
+                        .filter(candidate -> run.getId().equals(candidate.getRunId())
+                                && node.getId().equals(candidate.getNodeId())
+                                && candidate.getStatus() == NodeExecutionStatus.SUCCEEDED)
                 : nodeExecutionRepository.findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
                         run.getId(), node.getId(), NodeExecutionStatus.SUCCEEDED))
                 .orElseThrow(() -> new RunStepService.NodeFailureException(

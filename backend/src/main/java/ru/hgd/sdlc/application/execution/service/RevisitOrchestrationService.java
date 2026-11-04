@@ -62,7 +62,7 @@ public class RevisitOrchestrationService {
                 decision.keepChanges()
         );
         String preAttemptSha = workspaceResult.preAttemptSha();
-        if (!decision.keepChanges() && preAttemptSha != null) {
+        if (!run.usesPerAttemptCheckpoints() && !decision.keepChanges() && preAttemptSha != null) {
             auditTxService.appendAudit(
                     run.getId(),
                     nodeExecutionId,
@@ -81,6 +81,17 @@ public class RevisitOrchestrationService {
             );
         }
 
+        if (run.usesPerAttemptCheckpoints()) {
+            runStateTxService.applyPerAttemptRevisitTransition(run.getId(), run.getResourceVersion(),
+                    nodeExecutionId, gateId, targetNodeId, decision.sourceRoute(),
+                    decision.keepChanges(), workspaceResult.preAttemptSha(), workspaceResult.checkpointRef(),
+                    workspaceResult.selection(), jsonPayloads.mapOf(
+                            "source_node_id", decision.sourceNodeId(),
+                            "target_node_kind", targetNodeKind,
+                            "session_policy", decision.sessionPolicy() == null ? null : decision.sessionPolicy().apiValue(),
+                            "rework_instruction", decision.reworkInstruction(), "comment", decision.comment()));
+            return;
+        }
         runStateTxService.applyTransition(
                 run.getId(),
                 nodeExecutionId,
@@ -219,6 +230,7 @@ public class RevisitOrchestrationService {
                         preparedRevisit.checkpointRef(),
                         preparedRevisit.invalidatedExecutionIds(),
                         preparedRevisit.invalidatedNodeIds(),
+                        preparedRevisit.selection(),
                         expectedGateVersion,
                         expectedGateStatus,
                         expectedGateKind,
