@@ -149,7 +149,8 @@ public class CheckpointService {
 
     private String checkpointRef(RunEntity run, NodeExecutionEntity execution, String repositoryAlias) {
         return "refs/hgdlc/checkpoints/" + run.getId() + "/" + execution.getNodeId()
-                + "/" + repositoryAlias + "/base";
+                + "/" + repositoryAlias + "/"
+                + (run.usesPerAttemptCheckpoints() ? "attempt-" + execution.getId() : "base");
     }
 
     private List<RunRepositoryWorkspace> repositoriesForRun(RunEntity run) {
