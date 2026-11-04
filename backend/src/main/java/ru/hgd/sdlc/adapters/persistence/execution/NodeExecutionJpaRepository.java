@@ -48,6 +48,12 @@ public interface NodeExecutionJpaRepository extends JpaRepository<NodeExecutionE
             NodeExecutionStatus status
     );
 
+    Optional<NodeExecutionEntity> findFirstByRunIdAndNodeIdAndCurrentLineTrueAndStatusOrderByAttemptNoDesc(
+            UUID runId,
+            String nodeId,
+            NodeExecutionStatus status
+    );
+
     int countByRunIdAndNodeIdAndStatus(UUID runId, String nodeId, NodeExecutionStatus status);
 
     List<NodeExecutionEntity> findByRunIdOrderByStartedAtAsc(UUID runId);
@@ -59,6 +65,8 @@ public interface NodeExecutionJpaRepository extends JpaRepository<NodeExecutionE
     void deleteByRunIdIn(@Param("runIds") Collection<UUID> runIds);
 
     Optional<NodeExecutionEntity> findByIdAndRunId(UUID id, UUID runId);
+
+    List<NodeExecutionEntity> findByRunIdAndIdIn(UUID runId, Collection<UUID> ids);
 
     List<NodeExecutionEntity> findByRunIdAndStatusInOrderByStartedAtDesc(
             UUID runId,

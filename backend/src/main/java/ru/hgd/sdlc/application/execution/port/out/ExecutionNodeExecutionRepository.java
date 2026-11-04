@@ -13,6 +13,8 @@ public interface ExecutionNodeExecutionRepository {
 
     Optional<NodeExecutionEntity> findByIdAndRunId(UUID id, UUID runId);
 
+    List<NodeExecutionEntity> findByRunIdAndIdIn(UUID runId, Collection<UUID> ids);
+
     NodeExecutionEntity save(NodeExecutionEntity execution);
 
     boolean incrementResourceVersion(UUID executionId, long expectedResourceVersion);
@@ -36,6 +38,12 @@ public interface ExecutionNodeExecutionRepository {
     boolean existsByRunIdAndAgentSessionId(UUID runId, String agentSessionId);
 
     Optional<NodeExecutionEntity> findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
+            UUID runId,
+            String nodeId,
+            NodeExecutionStatus status
+    );
+
+    Optional<NodeExecutionEntity> findFirstByRunIdAndNodeIdAndCurrentLineTrueAndStatusOrderByAttemptNoDesc(
             UUID runId,
             String nodeId,
             NodeExecutionStatus status

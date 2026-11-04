@@ -27,6 +27,10 @@ public class NodeExecutionRepositoryImpl implements ExecutionNodeExecutionReposi
         return repository.findByIdAndRunId(id, runId);
     }
     @Override
+    public List<NodeExecutionEntity> findByRunIdAndIdIn(UUID runId, Collection<UUID> ids) {
+        return repository.findByRunIdAndIdIn(runId, ids);
+    }
+    @Override
     public NodeExecutionEntity save(NodeExecutionEntity execution) {
         return repository.save(execution);
     }
@@ -74,6 +78,14 @@ public class NodeExecutionRepositoryImpl implements ExecutionNodeExecutionReposi
             NodeExecutionStatus status
     ) {
         return repository.findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(runId, nodeId, status);
+    }
+    @Override
+    public Optional<NodeExecutionEntity> findFirstByRunIdAndNodeIdAndCurrentLineTrueAndStatusOrderByAttemptNoDesc(
+            UUID runId,
+            String nodeId,
+            NodeExecutionStatus status
+    ) {
+        return repository.findFirstByRunIdAndNodeIdAndCurrentLineTrueAndStatusOrderByAttemptNoDesc(runId, nodeId, status);
     }
     @Override
     public int countByRunIdAndNodeIdAndStatus(UUID runId, String nodeId, NodeExecutionStatus status) {
