@@ -1247,7 +1247,7 @@
     "continuationLoadAttemptsFailed": "Could not load node attempts",
     "continuationCheckDraftFailed": "Could not check draft compatibility",
     "continuationPostFailed": "Could not continue the Debug run",
-    "continuationRetryFailed": "Could not retry restore",
+    "continuationRetryFailed": "Could not retry continuation",
     "continuationReasons": {
       "FLOW_CHANGED_NEW_RUN_REQUIRED": "The draft structure changed; start a new Debug run.",
       "FLOW_DRAFT_VERSION_CHANGED": "The draft version changed. Refresh the data.",

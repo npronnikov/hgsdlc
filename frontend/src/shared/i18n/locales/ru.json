@@ -1249,7 +1249,7 @@
     "continuationLoadAttemptsFailed": "Не удалось загрузить попытки ноды",
     "continuationCheckDraftFailed": "Не удалось проверить совместимость черновика",
     "continuationPostFailed": "Не удалось продолжить Debug run",
-    "continuationRetryFailed": "Не удалось повторить восстановление",
+    "continuationRetryFailed": "Не удалось повторить операцию продолжения",
     "continuationReasons": {
       "FLOW_CHANGED_NEW_RUN_REQUIRED": "Структура черновика изменилась; нужен новый Debug run.",
       "FLOW_DRAFT_VERSION_CHANGED": "Версия черновика изменилась. Обновите данные.",

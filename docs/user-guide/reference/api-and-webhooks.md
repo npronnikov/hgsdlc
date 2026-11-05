@@ -98,14 +98,14 @@ Content-Type: application/json
 }
 ```
 
-Статусы операции: `PREPARED`, `RESTORING`, `NEEDS_RESTORE`, `COMMITTED`; `error` содержит безопасный код сбоя восстановления. Повторяйте потерянный ответ с тем же ключом и тем же телом; другой запрос с этим ключом получает `409 IDEMPOTENCY_KEY_REUSED`. Пока восстановление не завершено, новый выбор checkpoint заблокирован.
+Статусы операции: `PREPARED`, `RESTORING`, `NEEDS_RESTORE`, `NEEDS_DISPATCH`, `COMMITTED`; `error` содержит безопасный код сбоя восстановления или постановки worker в очередь. Повторяйте потерянный ответ с тем же ключом и тем же телом; другой запрос с этим ключом получает `409 IDEMPOTENCY_KEY_REUSED`. Пока операция не завершена, новый выбор checkpoint заблокирован.
 
 ```http
 GET /api/runs/{runId}/debug-continuations/current
 POST /api/runs/{runId}/debug-continuations/{operationId}/retry
 ```
 
-`current` возвращает последнюю операцию в том же формате (или `null`), чтобы восстановить состояние после reload. `retry` не требует тела и возвращает тот же формат: он повторяет уже зафиксированный checkpoint при `NEEDS_RESTORE` или прерванном `PREPARED`/`RESTORING`; новый checkpoint и новый draft не передаются. `COMMITTED` также возвращается без повторного отката.
+`current` возвращает последнюю операцию в том же формате (или `null`), чтобы восстановить состояние после reload. `retry` не требует тела и возвращает тот же формат: он повторяет уже зафиксированный checkpoint при `NEEDS_RESTORE` или прерванном `PREPARED`/`RESTORING`. При `NEEDS_DISPATCH` Git уже восстановлен, поэтому `retry` только повторяет запуск worker. Новый checkpoint и новый draft не передаются. `COMMITTED` возвращается без повторного отката или запуска.
 
 `POST` возвращает `409` при несовместимом draft (`FLOW_CHANGED_NEW_RUN_REQUIRED`), устаревшей версии draft/run (`FLOW_DRAFT_VERSION_CHANGED` / `RUN_VERSION_CHANGED`), недоступном checkpoint (`CHECKPOINT_INVALID`), отсутствии workspace (`WORKSPACE_MISSING`), активном worker (`WORKER_ACTIVE`), неподходящем run (`RUN_NOT_ELIGIBLE` / `RUN_ACTIVE`) или начавшейся публикации (`PUBLISH_ALREADY_STARTED`). Неверный payload, включая лишние поля, даёт `400`; неизвестный run — `404`, отсутствие прав — `403`. Старые Debug `/retry` и `/recover` возвращают `409 DEBUG_CONTINUATION_REQUIRED`. Ответы не содержат YAML, env-значения, полный snapshot операции и секреты.
 
