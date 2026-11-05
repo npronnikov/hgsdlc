@@ -163,7 +163,7 @@ export interface DebugContinuationOptions {
 export interface DebugContinuationOperation {
   operation_id: string;
   checkpoint_node_execution_id: string;
-  status: 'PREPARED' | 'RESTORING' | 'NEEDS_RESTORE' | 'COMMITTED';
+  status: 'PREPARED' | 'RESTORING' | 'NEEDS_RESTORE' | 'NEEDS_DISPATCH' | 'COMMITTED';
   error: string | null;
 }
 

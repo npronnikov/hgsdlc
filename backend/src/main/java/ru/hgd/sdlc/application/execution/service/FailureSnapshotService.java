@@ -68,7 +68,7 @@ public class FailureSnapshotService {
 
     public FailureSnapshotResult retryPush(UUID runId, UUID operationId, String actorId) {
         return locks.withLock(runId, () -> {
-            if (continuationTx != null) continuationTx.requireNoPendingIntent(runId);
+            if (continuationTx != null) continuationTx.requireNoPendingGitRestore(runId);
             RunEntity run = getRun(runId);
             FailureSnapshotOperationEntity operation = operations.findByIdAndRunId(operationId, runId)
                     .orElseThrow(() -> new NotFoundException("Failure snapshot operation not found"));
@@ -92,7 +92,7 @@ public class FailureSnapshotService {
     }
 
     private CaptureFailureSnapshotOutcome captureLocked(UUID runId, String requestKey, String actorId) {
-        if (continuationTx != null) continuationTx.requireNoPendingIntent(runId);
+            if (continuationTx != null) continuationTx.requireNoPendingGitRestore(runId);
         RunEntity run = getRun(runId);
         List<RunRepositoryEntity> selected = bindings.findByRunIdOrderBySelectionOrderAscAliasAsc(runId);
         Map<String, RunRepositoryWorkspace> repositories = repositories(run, selected);

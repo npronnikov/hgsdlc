@@ -32,6 +32,8 @@ export function DebugContinuationModal(props: DebugContinuationModalProps): JSX.
 
   const pendingRestore = operation?.status === 'NEEDS_RESTORE'
     || operation?.status === 'RESTORING' || operation?.status === 'PREPARED';
+  const pendingDispatch = operation?.status === 'NEEDS_DISPATCH';
+  const pendingOperation = pendingRestore || pendingDispatch;
   const available = options?.attempts?.filter((attempt) => attempt.available) || [];
   const selectedAttempt = available.find((attempt) => attempt.node_execution_id === selected);
   const incompatible = options && !options.compatible;
@@ -49,11 +51,13 @@ export function DebugContinuationModal(props: DebugContinuationModalProps): JSX.
       footer={(
         <Space>
           <Button onClick={onClose}>{t('flowDebug.continuationClose')}</Button>
-          {pendingRestore && (
-            <Button type="primary" loading={submitting} disabled={submitting} onClick={onRetry}>{t('flowDebug.continuationRetryRestore')}</Button>
+          {pendingOperation && (
+            <Button type="primary" loading={submitting} disabled={submitting} onClick={onRetry}>
+              {t(pendingDispatch ? 'flowDebug.continuationRetryDispatch' : 'flowDebug.continuationRetryRestore')}
+            </Button>
           )}
           {incompatible && <Button type="primary" onClick={onNewRun}>{t('flowDebug.continuationNewRun')}</Button>}
-          {!pendingRestore && !incompatible && !active && (
+          {!pendingOperation && !incompatible && !active && (
             <Button
               type="primary"
               loading={submitting}
@@ -69,12 +73,14 @@ export function DebugContinuationModal(props: DebugContinuationModalProps): JSX.
       destroyOnHidden
     >
       <Space direction="vertical" style={{ width: '100%' }} size={12}>
-        {pendingRestore ? (
+        {pendingOperation ? (
           <Alert
-            type={operation?.status === 'NEEDS_RESTORE' ? 'error' : 'info'}
+            type={operation?.status === 'NEEDS_RESTORE' || pendingDispatch ? 'error' : 'info'}
             showIcon
-            message={operation?.status === 'NEEDS_RESTORE' ? t('flowDebug.continuationRestoreFailed') : t('flowDebug.continuationRestoreRunning')}
-            description={`${operation?.error ? formatReason(operation.error) : ''} ${t('flowDebug.continuationRestoreRetryNotice')}`}
+            message={pendingDispatch ? t('flowDebug.continuationDispatchFailed')
+              : operation?.status === 'NEEDS_RESTORE' ? t('flowDebug.continuationRestoreFailed') : t('flowDebug.continuationRestoreRunning')}
+            description={pendingDispatch ? t('flowDebug.continuationDispatchRetryNotice')
+              : `${operation?.error ? formatReason(operation.error) : ''} ${t('flowDebug.continuationRestoreRetryNotice')}`}
           />
         ) : incompatible ? (
           <Alert

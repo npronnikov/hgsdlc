@@ -239,3 +239,5 @@ databaseChangeLog:
       file: db/changelog/123-per-attempt-checkpoints.sql
   - include:
       file: db/changelog/124-debug-continuation.sql
+  - include:
+      file: db/changelog/125-debug-continuation-dispatch.sql

@@ -82,7 +82,8 @@ public class DebugContinuationTxService {
     public DebugContinuationEntity markRestoring(UUID runId, UUID operationId) {
         lockedRun(runId);
         DebugContinuationEntity operation = requireOperation(runId, operationId);
-        if (operation.getStatus() == DebugContinuationStatus.COMMITTED) return operation;
+        if (operation.getStatus() == DebugContinuationStatus.COMMITTED
+                || operation.getStatus() == DebugContinuationStatus.NEEDS_DISPATCH) return operation;
         operation.setStatus(DebugContinuationStatus.RESTORING);
         operation.setFailureCode(null);
         operation.setUpdatedAt(Instant.now());
@@ -98,7 +99,8 @@ public class DebugContinuationTxService {
     public DebugContinuationEntity markNeedsRestore(UUID runId, UUID operationId, String failureCode) {
         lockedRun(runId);
         DebugContinuationEntity operation = requireOperation(runId, operationId);
-        if (operation.getStatus() == DebugContinuationStatus.COMMITTED) return operation;
+        if (operation.getStatus() == DebugContinuationStatus.COMMITTED
+                || operation.getStatus() == DebugContinuationStatus.NEEDS_DISPATCH) return operation;
         operation.setStatus(DebugContinuationStatus.NEEDS_RESTORE);
         operation.setFailureCode(failureCode);
         operation.setUpdatedAt(Instant.now());
@@ -109,7 +111,8 @@ public class DebugContinuationTxService {
     public RunEntity commit(UUID runId, UUID operationId, UUID checkpointExecutionId, String actorId) {
         RunEntity run = lockedRun(runId);
         DebugContinuationEntity operation = requireOperation(runId, operationId);
-        if (operation.getStatus() == DebugContinuationStatus.COMMITTED) return run;
+        if (operation.getStatus() == DebugContinuationStatus.COMMITTED
+                || operation.getStatus() == DebugContinuationStatus.NEEDS_DISPATCH) return run;
         if (!operation.getCheckpointNodeExecutionId().equals(checkpointExecutionId) || !eligible(run)) {
             throw new ConflictException("CONTINUATION_STATE_CHANGED");
         }
@@ -149,7 +152,9 @@ public class DebugContinuationTxService {
         run.setDebugContinuationEpoch(run.getDebugContinuationEpoch() + 1);
         if (oldStatus == RunStatus.CANCELLED) run.setPublishStatus(RunPublishStatus.PENDING);
         runs.save(run);
-        operation.setStatus(DebugContinuationStatus.COMMITTED);
+        operation.setStatus(DebugContinuationStatus.NEEDS_DISPATCH);
+        operation.setDispatchEpoch(run.getDebugContinuationEpoch());
+        operation.setFailureCode(null);
         operation.setUpdatedAt(Instant.now());
         continuations.save(operation);
         audits.save(AuditEventEntity.builder().id(UUID.randomUUID()).runId(runId)
@@ -163,8 +168,61 @@ public class DebugContinuationTxService {
         return run;
     }
 
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public DebugContinuationEntity markDispatched(UUID runId, UUID operationId) {
+        RunEntity run = lockedRun(runId);
+        DebugContinuationEntity operation = requireOperation(runId, operationId);
+        if (operation.getStatus() == DebugContinuationStatus.COMMITTED) return operation;
+        requireDispatchEpoch(run, operation);
+        operation.setStatus(DebugContinuationStatus.COMMITTED);
+        operation.setFailureCode(null);
+        operation.setUpdatedAt(Instant.now());
+        return continuations.save(operation);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public DebugContinuationEntity markDispatchRejected(UUID runId, UUID operationId) {
+        RunEntity run = lockedRun(runId);
+        DebugContinuationEntity operation = requireOperation(runId, operationId);
+        requireDispatchEpoch(run, operation);
+        operation.setFailureCode("DISPATCH_REJECTED");
+        operation.setUpdatedAt(Instant.now());
+        return continuations.save(operation);
+    }
+
+    @Transactional(readOnly = true)
+    public boolean hasWorkerProgress(UUID runId, UUID operationId) {
+        boolean afterCommit = false;
+        for (AuditEventEntity event : audits.findByRunIdOrderBySequenceNoAsc(runId)) {
+            if ("debug_continuation_committed".equals(event.getEventType())
+                    && operationId.toString().equals(json.parseMap(event.getPayloadJson()).get("operation_id"))) {
+                afterCommit = true;
+                continue;
+            }
+            if (afterCommit && event.getActorType() == ActorType.SYSTEM
+                    && "runtime".equals(event.getActorId())) return true;
+        }
+        return false;
+    }
+
+    private void requireDispatchEpoch(RunEntity run, DebugContinuationEntity operation) {
+        if (operation.getStatus() != DebugContinuationStatus.NEEDS_DISPATCH
+                || operation.getDispatchEpoch() == null
+                || operation.getDispatchEpoch() != run.getDebugContinuationEpoch()) {
+            throw new ConflictException("CONTINUATION_NOT_RETRYABLE");
+        }
+    }
+
     public void requireNoPendingIntent(UUID runId) {
         if (!continuations.findByRunIdAndStatusNot(runId, DebugContinuationStatus.COMMITTED).isEmpty()) {
+            throw new ConflictException("DEBUG_CONTINUATION_PENDING");
+        }
+    }
+
+    /** Git restore is complete once dispatch is pending; ordinary run work may continue. */
+    public void requireNoPendingGitRestore(UUID runId) {
+        if (continuations.findByRunIdAndStatusNot(runId, DebugContinuationStatus.COMMITTED).stream()
+                .anyMatch(operation -> operation.getStatus() != DebugContinuationStatus.NEEDS_DISPATCH)) {
             throw new ConflictException("DEBUG_CONTINUATION_PENDING");
         }
     }

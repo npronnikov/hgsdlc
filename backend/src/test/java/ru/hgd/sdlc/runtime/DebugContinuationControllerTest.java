@@ -229,6 +229,28 @@ class DebugContinuationControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void rejectedDispatchIsVisibleAfterReloadAndRetryUsesCommittedOperation() throws Exception {
+        UUID operationId = UUID.randomUUID();
+        DebugContinuationEntity operation = DebugContinuationEntity.builder().id(operationId)
+                .runId(run.getId()).checkpointNodeExecutionId(UUID.randomUUID())
+                .status(DebugContinuationStatus.NEEDS_DISPATCH).failureCode("DISPATCH_REJECTED")
+                .frozenPayloadJson("secret: do-not-echo").build();
+        when(continuations.current(eq(run.getId()), any())).thenReturn(operation);
+        when(continuations.retryRestore(eq(run.getId()), eq(operationId), any())).thenReturn(operation);
+
+        mockMvc.perform(get("/api/runs/{runId}/debug-continuations/current", run.getId())
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("NEEDS_DISPATCH"))
+                .andExpect(jsonPath("$.data.error").value("DISPATCH_REJECTED"));
+        mockMvc.perform(post("/api/runs/{runId}/debug-continuations/{operationId}/retry", run.getId(), operationId)
+                        .header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.operation_id").value(operationId.toString()));
+        verify(continuations).retryRestore(eq(run.getId()), eq(operationId), any());
+    }
+
+    @Test
     void unknownRunAndMemberWithoutCatalogEditAreRejected() throws Exception {
         mockMvc.perform(get("/api/runs/{runId}/debug-continuation/options", UUID.randomUUID())
                         .header("Authorization", "Bearer " + adminToken))

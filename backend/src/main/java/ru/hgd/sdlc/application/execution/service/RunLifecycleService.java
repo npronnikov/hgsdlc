@@ -556,7 +556,7 @@ public class RunLifecycleService {
         RunEntity beforeStop = getRunEntity(runId);
         if (beforeStop.isDebugMode()) {
             if (continuationTx != null) {
-                continuationTx.requireNoPendingIntent(runId);
+                continuationTx.requireNoPendingGitRestore(runId);
             }
         }
         if (beforeStop.isDebugMode() && continuationAudits != null && continuationRepositories != null) {

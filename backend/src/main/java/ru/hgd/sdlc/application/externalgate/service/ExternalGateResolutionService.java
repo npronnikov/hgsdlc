@@ -438,7 +438,7 @@ public class ExternalGateResolutionService {
         boolean accepted = workflowLocks.withLock(runId, () -> {
             if (continuationTx != null) {
                 try {
-                    continuationTx.requireNoPendingIntent(runId);
+                    continuationTx.requireNoPendingGitRestore(runId);
                 } catch (ru.hgd.sdlc.domain.shared.ConflictException ex) {
                     return false;
                 }

@@ -64,7 +64,7 @@ public class RunCodeEditService {
     }
 
     private SaveRunFileResult saveFileLocked(UUID runId, String path, String content, String baseHash) {
-        if (continuationTx != null) continuationTx.requireNoPendingIntent(runId);
+        if (continuationTx != null) continuationTx.requireNoPendingGitRestore(runId);
         RunEntity run = runRepository.findById(runId)
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
         if (run.getStatus().isTerminal()) {

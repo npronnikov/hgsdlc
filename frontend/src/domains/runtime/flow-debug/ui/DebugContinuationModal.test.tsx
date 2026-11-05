@@ -47,6 +47,17 @@ it('offers the same restore intent after reload', () => {
   expect(props.onChoose).not.toHaveBeenCalled();
 });
 
+it('offers dispatch retry after reload without choosing another checkpoint', () => {
+  const onRetry = vi.fn();
+  render(<DebugContinuationModal {...props} operation={{
+    operation_id: 'op-1', checkpoint_node_execution_id: 'a-2', status: 'NEEDS_DISPATCH',
+    error: 'DISPATCH_REJECTED',
+  }} onRetry={onRetry} />);
+  expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Повторить запуск' }));
+  expect(onRetry).toHaveBeenCalledOnce();
+});
+
 it.each(['PREPARED', 'RESTORING'] as const)('allows retrying a reloaded %s intent without selecting a new checkpoint', (status) => {
   const onRetry = vi.fn();
   const { rerender } = render(<DebugContinuationModal {...props} operation={{

@@ -135,7 +135,8 @@ export function FlowDebuggerPage(): JSX.Element {
   } = dbg;
 
   const continuationPending = continuationOperation?.status === 'NEEDS_RESTORE'
-    || continuationOperation?.status === 'RESTORING' || continuationOperation?.status === 'PREPARED';
+    || continuationOperation?.status === 'RESTORING' || continuationOperation?.status === 'PREPARED'
+    || continuationOperation?.status === 'NEEDS_DISPATCH';
   const openNodeContinuation = (): void => {
     if (selectedNodeId) void openContinuation(selectedNodeId);
   };
@@ -251,9 +252,11 @@ export function FlowDebuggerPage(): JSX.Element {
       )}
       {continuationPending && (
         <Alert
-          type={continuationOperation?.status === 'NEEDS_RESTORE' ? 'error' : 'info'}
+          type={continuationOperation?.status === 'NEEDS_RESTORE'
+            || continuationOperation?.status === 'NEEDS_DISPATCH' ? 'error' : 'info'}
           showIcon
-          message={continuationOperation?.status === 'NEEDS_RESTORE' ? t('flowDebug.continuationRestoreNeedsRetry') : t('flowDebug.continuationRestoreRunning')}
+          message={continuationOperation?.status === 'NEEDS_DISPATCH' ? t('flowDebug.continuationDispatchNeedsRetry')
+            : continuationOperation?.status === 'NEEDS_RESTORE' ? t('flowDebug.continuationRestoreNeedsRetry') : t('flowDebug.continuationRestoreRunning')}
           action={<Button size="small" onClick={() => setRestoreModalOpen(true)}>{t('flowDebug.continuationOpenOperation')}</Button>}
           style={{ margin: 12 }}
         />

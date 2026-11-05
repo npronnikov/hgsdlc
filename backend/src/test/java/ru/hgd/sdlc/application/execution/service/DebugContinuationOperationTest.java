@@ -67,6 +67,23 @@ class DebugContinuationOperationTest {
                 });
         when(continuations.findByIdAndRunId(any(), eq(runId)))
                 .thenAnswer(invocation -> Optional.ofNullable(operation));
+        when(tx.commit(eq(runId), any(), eq(anchorId), eq("tester"))).thenAnswer(invocation -> {
+            run.setStatus(RunStatus.RUNNING);
+            run.setDebugContinuationEpoch(1);
+            operation.setStatus(DebugContinuationStatus.NEEDS_DISPATCH);
+            operation.setDispatchEpoch(1L);
+            return run;
+        });
+        when(tx.markDispatched(eq(runId), any())).thenAnswer(invocation -> {
+            operation.setStatus(DebugContinuationStatus.COMMITTED);
+            operation.setFailureCode(null);
+            return operation;
+        });
+        when(tx.markDispatchRejected(eq(runId), any())).thenAnswer(invocation -> {
+            operation.setFailureCode("DISPATCH_REJECTED");
+            return operation;
+        });
+        when(runtime.tryDispatchContinuationStep(runId, 1)).thenReturn(true);
     }
 
     @Test
@@ -92,7 +109,68 @@ class DebugContinuationOperationTest {
 
         verify(compatibility, times(1)).check(run, 4);
         verify(workspace, times(1)).restoreCheckpoint(eq(run), any());
-        verify(runtime, times(1)).dispatchProcessRunStep(runId);
+        verify(runtime, times(1)).tryDispatchContinuationStep(runId, 1);
+    }
+
+    @Test
+    void rejectedDispatchAfterCommitCanRetryWithoutRestoringCheckpointAgain() {
+        when(runtime.tryDispatchContinuationStep(runId, 1)).thenReturn(false, true);
+
+        DebugContinuationEntity first = service.continueRun(runId, "key", anchorId, 4, 7, user);
+        assertEquals("DISPATCH_REJECTED", first.getFailureCode());
+        assertEquals("NEEDS_DISPATCH", first.getStatus().name());
+
+        service.retryRestore(runId, first.getId(), user);
+        verify(workspace, times(1)).restoreCheckpoint(eq(run), any());
+        verify(tx, times(1)).commit(runId, first.getId(), anchorId, "tester");
+        verify(runtime, times(2)).tryDispatchContinuationStep(runId, 1);
+    }
+
+    @Test
+    void sameKeyReplayRetriesRejectedDispatchWithoutRestoringCheckpointAgain() {
+        when(runtime.tryDispatchContinuationStep(runId, 1)).thenReturn(false, true);
+        DebugContinuationEntity first = service.continueRun(runId, "key", anchorId, 4, 7, user);
+        when(continuations.findByRunIdAndRequestKey(runId, "key")).thenReturn(Optional.of(operation));
+
+        DebugContinuationEntity replay = service.continueRun(runId, "key", anchorId, 4, 7, user);
+
+        assertSame(first, replay);
+        assertEquals(DebugContinuationStatus.COMMITTED, replay.getStatus());
+        verify(workspace, times(1)).restoreCheckpoint(eq(run), any());
+        verify(tx, times(1)).commit(runId, replay.getId(), anchorId, "tester");
+        verify(runtime, times(2)).tryDispatchContinuationStep(runId, 1);
+    }
+
+    @Test
+    void retryAfterAcceptedWorkerOrProgressDoesNotDispatchAgain() {
+        when(runtime.tryDispatchContinuationStep(runId, 1)).thenReturn(false);
+        DebugContinuationEntity pending = service.continueRun(runId, "key", anchorId, 4, 7, user);
+        when(workers.isQuiescent(runId)).thenReturn(false);
+
+        assertEquals(DebugContinuationStatus.COMMITTED,
+                service.retryRestore(runId, pending.getId(), user).getStatus());
+        verify(runtime, times(1)).tryDispatchContinuationStep(runId, 1);
+
+        operation.setStatus(DebugContinuationStatus.NEEDS_DISPATCH);
+        when(workers.isQuiescent(runId)).thenReturn(true);
+        when(tx.hasWorkerProgress(runId, pending.getId())).thenReturn(true);
+        assertEquals(DebugContinuationStatus.COMMITTED,
+                service.retryRestore(runId, pending.getId(), user).getStatus());
+        verify(runtime, times(1)).tryDispatchContinuationStep(runId, 1);
+    }
+
+    @Test
+    void stalePendingOperationCannotDispatchAfterEpochAdvances() {
+        when(runtime.tryDispatchContinuationStep(runId, 1)).thenReturn(false);
+        DebugContinuationEntity pending = service.continueRun(runId, "key", anchorId, 4, 7, user);
+        run.setDebugContinuationEpoch(2);
+
+        ConflictException error = assertThrows(ConflictException.class,
+                () -> service.retryRestore(runId, pending.getId(), user));
+
+        assertEquals("CONTINUATION_NOT_RETRYABLE", error.getMessage());
+        verify(runtime, times(1)).tryDispatchContinuationStep(runId, 1);
+        verify(runtime, never()).tryDispatchContinuationStep(runId, 2);
     }
 
     @Test

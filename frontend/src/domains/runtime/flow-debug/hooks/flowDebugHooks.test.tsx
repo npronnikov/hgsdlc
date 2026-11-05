@@ -403,7 +403,7 @@ describe('useFlowDebugger — characterization', () => {
     expect(debugApi.postDebugContinuation).toHaveBeenCalledWith('run-1', 'a-1', 4, 8);
   });
 
-  it.each(['NEEDS_RESTORE', 'PREPARED', 'RESTORING'] as const)('retries a reloaded %s operation ID without choosing another checkpoint', async (status) => {
+  it.each(['NEEDS_RESTORE', 'PREPARED', 'RESTORING', 'NEEDS_DISPATCH'] as const)('retries a reloaded %s operation ID without choosing another checkpoint', async (status) => {
     vi.mocked(debugApi.getCurrentDebugContinuation).mockResolvedValue({
       operation_id: 'op-1', checkpoint_node_execution_id: 'a-2', status, error: 'CHECKPOINT_INVALID',
     });

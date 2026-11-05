@@ -36,6 +36,9 @@ public class DebugContinuationEntity {
     @Column(name = "failure_code", length = 64)
     private String failureCode;
 
+    @Column(name = "dispatch_epoch")
+    private Long dispatchEpoch;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 24)
     private DebugContinuationStatus status;

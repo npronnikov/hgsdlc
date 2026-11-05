@@ -99,6 +99,7 @@ public class DebugContinuationService implements ExecutionDebugContinuationUseCa
             DebugContinuationEntity operation = continuations.findByIdAndRunId(operationId, runId)
                     .orElseThrow(() -> new NotFoundException("Debug continuation not found: " + operationId));
             if (operation.getStatus() == DebugContinuationStatus.COMMITTED) return operation;
+            if (operation.getStatus() == DebugContinuationStatus.NEEDS_DISPATCH) return dispatchPending(operation);
             if (operation.getStatus() != DebugContinuationStatus.NEEDS_RESTORE
                     && operation.getStatus() != DebugContinuationStatus.RESTORING
                     && operation.getStatus() != DebugContinuationStatus.PREPARED) {
@@ -117,6 +118,7 @@ public class DebugContinuationService implements ExecutionDebugContinuationUseCa
 
     private DebugContinuationEntity finish(DebugContinuationEntity operation, User user) {
         if (operation.getStatus() == DebugContinuationStatus.COMMITTED) return operation;
+        if (operation.getStatus() == DebugContinuationStatus.NEEDS_DISPATCH) return dispatchPending(operation);
         UUID runId = operation.getRunId();
         RunEntity run = requireRun(runId);
         requireEligible(run);
@@ -131,8 +133,25 @@ public class DebugContinuationService implements ExecutionDebugContinuationUseCa
             tx.markNeedsRestore(runId, operation.getId(), failureCode);
             throw ex;
         }
-        runtime.dispatchProcessRunStep(runId);
-        return continuations.findByIdAndRunId(operation.getId(), runId).orElseThrow();
+        return dispatchPending(continuations.findByIdAndRunId(operation.getId(), runId).orElseThrow());
+    }
+
+    private DebugContinuationEntity dispatchPending(DebugContinuationEntity operation) {
+        UUID runId = operation.getRunId();
+        RunEntity run = requireRun(runId);
+        if (operation.getDispatchEpoch() == null
+                || operation.getDispatchEpoch() != run.getDebugContinuationEpoch()) {
+            throw new ConflictException("CONTINUATION_NOT_RETRYABLE");
+        }
+        if (run.getStatus() != ru.hgd.sdlc.domain.execution.RunStatus.RUNNING
+                || !workers.isQuiescent(runId)
+                || tx.hasWorkerProgress(runId, operation.getId())) {
+            return tx.markDispatched(runId, operation.getId());
+        }
+        if (runtime.tryDispatchContinuationStep(runId, operation.getDispatchEpoch())) {
+            return tx.markDispatched(runId, operation.getId());
+        }
+        return tx.markDispatchRejected(runId, operation.getId());
     }
 
     private void requireEligible(RunEntity run) {

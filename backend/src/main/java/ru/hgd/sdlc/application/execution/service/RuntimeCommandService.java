@@ -301,8 +301,16 @@ public class RuntimeCommandService implements
         workflowLocks.withLock(runId, () -> dispatchProcessRunStepLocked(runId, capturedEpoch));
     }
 
-    private void dispatchProcessRunStepLocked(UUID runId, long capturedEpoch) {
-        if (!workerEpochs.isCurrent(runId, capturedEpoch)) return;
+    /** Reports executor acceptance for a committed continuation without scheduling a second live worker. */
+    public boolean tryDispatchContinuationStep(UUID runId, long capturedEpoch) {
+        return workflowLocks.withLock(runId, () -> {
+            if (!workerEpochs.isCurrent(runId, capturedEpoch) || !workerEpochs.isQuiescent(runId)) return false;
+            return dispatchProcessRunStepLocked(runId, capturedEpoch);
+        });
+    }
+
+    private boolean dispatchProcessRunStepLocked(UUID runId, long capturedEpoch) {
+        if (!workerEpochs.isCurrent(runId, capturedEpoch)) return false;
         workerEpochs.register(runId);
         try {
             taskExecutor.execute(() -> {
@@ -314,10 +322,12 @@ public class RuntimeCommandService implements
                     workerEpochs.complete(runId);
                 }
             });
+            return true;
         } catch (RejectedExecutionException ex) {
             workerEpochs.complete(runId);
             log.warn("async_run_dispatch_rejected operation=process_run_step run_id={} "
                     + "error_code=task_submission_rejected error_category={}", runId, ex.getClass().getSimpleName());
+            return false;
         } catch (RuntimeException ex) {
             workerEpochs.complete(runId);
             throw ex;

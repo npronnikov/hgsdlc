@@ -7,6 +7,7 @@ import org.springframework.test.context.ActiveProfiles;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationTxService;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationService;
@@ -28,6 +29,7 @@ class DebugContinuationServiceTest {
     @Autowired DebugContinuationTxService continuationTx;
     @Autowired DebugContinuationRepository continuations;
     @Autowired ExecutionRunRepository runs;
+    @Autowired ExecutionAuditEventRepository audits;
     @Autowired ExecutionNodeExecutionRepository executions;
     @Autowired NodeExecutionTxService nodeTx;
 
@@ -71,8 +73,21 @@ class DebugContinuationServiceTest {
         assertEquals("new snapshot", resumed.getFlowSnapshotJson());
         assertEquals(1, resumed.getDebugContinuationEpoch());
         assertTrue(resumed.isDebugNewSessionPending());
-        assertEquals(DebugContinuationStatus.COMMITTED,
+        assertEquals(DebugContinuationStatus.NEEDS_DISPATCH,
                 continuations.findByIdAndRunId(operation.getId(), run.getId()).orElseThrow().getStatus());
+        assertEquals(1L, continuations.findByIdAndRunId(operation.getId(), run.getId())
+                .orElseThrow().getDispatchEpoch());
+        assertThrows(ConflictException.class, () -> continuationTx.requireNoPendingIntent(run.getId()));
+        assertDoesNotThrow(() -> continuationTx.requireNoPendingGitRestore(run.getId()));
+        ConflictException secondIntent = assertThrows(ConflictException.class,
+                () -> continuationTx.prepare(run.getId(), "second-key", anchor.getId(), 4,
+                        resumed.getResourceVersion(), "payload"));
+        assertEquals("DEBUG_CONTINUATION_PENDING", secondIntent.getMessage());
+        assertFalse(continuationTx.hasWorkerProgress(run.getId(), operation.getId()));
+        audits.save(AuditEventEntity.builder().id(UUID.randomUUID()).runId(run.getId())
+                .eventType("node_execution_started").eventTime(Instant.now())
+                .actorType(ActorType.SYSTEM).actorId("runtime").payloadJson("{}").build());
+        assertTrue(continuationTx.hasWorkerProgress(run.getId(), operation.getId()));
     }
 
     @Test

@@ -350,7 +350,7 @@ public class RunWorkspaceCleanupService {
 
     private boolean continuationTxPendingFree(UUID runId) {
         try {
-            continuationTx.requireNoPendingIntent(runId);
+            continuationTx.requireNoPendingGitRestore(runId);
             return true;
         } catch (ru.hgd.sdlc.domain.shared.ConflictException ex) {
             return false;
