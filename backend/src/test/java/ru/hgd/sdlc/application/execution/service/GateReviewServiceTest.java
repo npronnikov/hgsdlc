@@ -332,7 +332,7 @@ class GateReviewServiceTest extends RuntimeIntegrationTestBase {
         };
         mapper.findAndRegisterModules();
         var boundary = new GateReviewRequestReceiptService(receipts, mapper, transactionManager);
-        var failing = new GateReviewService(gateInstanceRepository, cycles, slots,
+        var failing = new GateReviewService(gateInstanceRepository, cycles, slots, comments,
                 policy, decisions, transitions, boundary, workflowLocks, objectMapper, org.mockito.Mockito.mock(GateReviewFinalizationService.class),
                 new GateReviewStateResultAssembler(new ru.hgd.sdlc.application.execution.support.ReviewDisplayNames(org.mockito.Mockito.mock(ru.hgd.sdlc.application.auth.port.out.UserRepository.class))), new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())));
         assertThrows(ValidationException.class, () -> failing.startReview(gate.getId(), approve(UUID.randomUUID()), assignee));

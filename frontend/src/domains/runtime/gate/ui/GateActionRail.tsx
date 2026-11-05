@@ -101,6 +101,7 @@ export interface GateActionRailProps {
   reworkMode: 'keep' | 'discard';
   reworkDiscardBlocked: boolean;
   reworkDiscardBlockedReason: string;
+  keepChangesForcedByFileComments?: boolean;
   showSessionPolicySelector: boolean;
   reworkSessionPolicy: string;
   onSessionPolicyChange: (value: string) => void;
@@ -154,6 +155,7 @@ export function GateActionRail({
   reworkMode,
   reworkDiscardBlocked,
   reworkDiscardBlockedReason,
+  keepChangesForcedByFileComments,
   showSessionPolicySelector,
   reworkSessionPolicy,
   onSessionPolicyChange,
@@ -254,6 +256,7 @@ export function GateActionRail({
     reworkMode={reworkMode}
     reworkDiscardBlocked={reworkDiscardBlocked}
     reworkDiscardBlockedReason={reworkDiscardBlockedReason}
+    keepChangesForcedByFileComments={keepChangesForcedByFileComments}
     showSessionPolicySelector={showSessionPolicySelector}
     reworkSessionPolicy={reworkSessionPolicy}
     onSessionPolicyChange={onSessionPolicyChange}

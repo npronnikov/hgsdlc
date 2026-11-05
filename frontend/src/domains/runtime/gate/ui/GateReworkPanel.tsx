@@ -164,6 +164,7 @@ export interface ReworkPolicyControlsProps {
   reworkMode: 'keep' | 'discard';
   reworkDiscardBlocked: boolean;
   reworkDiscardBlockedReason: string;
+  keepChangesForcedByFileComments?: boolean;
   showSessionPolicySelector: boolean;
   reworkSessionPolicy: string;
   onSessionPolicyChange: (value: string) => void;
@@ -179,6 +180,7 @@ export function ReworkPolicyControls({
   reworkMode,
   reworkDiscardBlocked,
   reworkDiscardBlockedReason,
+  keepChangesForcedByFileComments = false,
   showSessionPolicySelector,
   reworkSessionPolicy,
   onSessionPolicyChange,
@@ -196,12 +198,13 @@ export function ReworkPolicyControls({
       id="gate-review-keep-changes"
       checked={keepChanges}
       onChange={onKeepChangesToggle}
-      disabled={submitting !== null}
+      disabled={submitting !== null || keepChangesForcedByFileComments}
       checkedChildren={t('gate.keep')}
       unCheckedChildren={t('gate.discard')}
       style={{ width: 'fit-content' }}
     />
     {reworkDiscardBlocked && <Text type="danger">{t(reworkDiscardBlockedReason)}</Text>}
+    {keepChangesForcedByFileComments && <Text type="secondary">{t('gate.rollbackDisabledByFileComments')}</Text>}
     <label className="gate-review-session-label" htmlFor="gate-review-session-policy">{t('gate.sessionPolicy')}</label>
     {showSessionPolicySelector ? <Select className="gate-rework-session-select" id="gate-review-session-policy" aria-label={t('gate.sessionPolicy')}
       value={reworkSessionPolicy} onChange={onSessionPolicyChange} disabled={submitting !== null}
@@ -223,12 +226,13 @@ export function ReworkPolicyControls({
         <Switch
           checked={keepChanges}
           onChange={onKeepChangesToggle}
-          disabled={submitting !== null}
+          disabled={submitting !== null || keepChangesForcedByFileComments}
           checkedChildren={t('gate.keep')}
           unCheckedChildren={t('gate.discard')}
           style={{ width: 'fit-content' }}
         />
         {reworkDiscardBlocked && <Text type="danger">{t(reworkDiscardBlockedReason)}</Text>}
+        {keepChangesForcedByFileComments && <Text type="secondary">{t('gate.rollbackDisabledByFileComments')}</Text>}
         {!reworkDiscardBlocked && isDiscardPolicy && (
           <Text type="warning">{t(DISCARD_DESTRUCTIVE_WARNING)}</Text>
         )}
