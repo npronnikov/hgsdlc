@@ -117,7 +117,8 @@ public class RunStateTxService {
             List<RunRepositoryEntity> repositories,
             String mcpSnapshotJson,
             FlowModel flowModel,
-            Map<String, String> externalGateChoices
+            Map<String, String> externalGateChoices,
+            String debugFlowBaselineJson
     ) {
         RunEntity entity = RunEntity.builder()
                 .id(runId)
@@ -125,6 +126,7 @@ public class RunStateTxService {
                 .targetBranch(targetBranch)
                 .flowCanonicalName(flowCanonicalName)
                 .flowSnapshotJson(flowSnapshotJson)
+                .debugFlowBaselineJson(debugFlowBaselineJson)
                 .modelResolutionJson(modelResolutionJson)
                 .checkpointMode("PER_ATTEMPT")
                 .launchSource(launchSource)

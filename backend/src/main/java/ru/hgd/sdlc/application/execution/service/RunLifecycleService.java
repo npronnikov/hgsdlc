@@ -123,7 +123,11 @@ public class RunLifecycleService {
         if (flowVersion.getLifecycleStatus() != null && flowVersion.getLifecycleStatus() != FlowLifecycleStatus.ACTIVE) {
             throw new ValidationException("Flow is deprecated and cannot be launched: " + command.flowCanonicalName());
         }
-        FlowModel flowModel = flowYamlParser.parse(catalogContentResolver.resolveFlowYaml(flowVersion));
+        String flowYaml = catalogContentResolver.resolveFlowYaml(flowVersion);
+        String debugFlowBaselineJson = debugMode
+                ? jsonPayloads.toJson(flowYamlParser.parseNormalizedTree(flowYaml))
+                : null;
+        FlowModel flowModel = flowYamlParser.parse(flowYaml);
         if (flowModel.getNodes() == null || flowModel.getNodes().isEmpty()) {
             throw new ValidationException("Flow has no nodes");
         }
@@ -336,7 +340,8 @@ public class RunLifecycleService {
                     runRepositories,
                     mcpSnapshotJson,
                     flowModel,
-                    command.externalGateBindings()
+                    command.externalGateBindings(),
+                    debugFlowBaselineJson
             );
         } catch (RuntimeException e) {
             bestEffortDeleteRunWorkspace(runWorkspaceRoot);

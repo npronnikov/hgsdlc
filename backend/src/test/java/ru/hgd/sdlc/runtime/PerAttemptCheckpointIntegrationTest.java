@@ -64,7 +64,7 @@ class PerAttemptCheckpointIntegrationTest {
                 RunPublishStatus.PENDING, RunPublishStatus.PENDING, "step", "new request",
                 null, null, "[]", null, "test", Instant.now(),
                 RunGateMode.REQUIRE_ALL_GATES, false, false, null, null,
-                null, null, null, Map.of());
+                null, null, null, Map.of(), null);
         UUID newExecutionId = nodeExecutionTxService.createNodeExecution(newRunId, "step", "ai", 1).getId();
         UUID legacyNewExecutionId = nodeExecutionTxService.createNodeExecution(legacyRunId, "step", "ai", 2).getId();
 

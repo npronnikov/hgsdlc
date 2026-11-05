@@ -910,6 +910,7 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.any(),
                 Mockito.any()
         )).thenAnswer((invocation) -> RunEntity.builder()
                 .id(invocation.getArgument(0))
@@ -950,6 +951,7 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.any(),
                 Mockito.isNull(),
+                Mockito.any(),
                 Mockito.any(),
                 Mockito.any()
         );
@@ -1028,6 +1030,7 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.any(),
                 Mockito.isNull(),
+                Mockito.any(),
                 Mockito.any(),
                 Mockito.any()
         );
@@ -1183,6 +1186,7 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.any(),
                 Mockito.isNull(),
+                Mockito.any(),
                 Mockito.any(),
                 Mockito.any()
         );
@@ -1379,6 +1383,7 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.isNull(),
                 Mockito.any(),
+                Mockito.any(),
                 Mockito.any()
         );
         verifyRunRepositoriesPassedToCreateRun((List<RunRepositoryEntity> saved) ->
@@ -1433,6 +1438,7 @@ class RunLifecycleServiceTest {
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(),
+                Mockito.any(),
                 Mockito.any(),
                 Mockito.any()
         )).thenThrow(insertFailure);
@@ -1695,6 +1701,7 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.any(),
                 Mockito.any()
         )).thenAnswer(invocation -> RunEntity.builder()
                 .id(invocation.getArgument(0))
@@ -1736,6 +1743,7 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.isNull(),
                 Mockito.any(),
+                Mockito.any(),
                 Mockito.any()
         );
     }
@@ -1766,6 +1774,7 @@ class RunLifecycleServiceTest {
                 Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any(),
                 Mockito.argThat(repositoriesMatcher), Mockito.any(),
                 Mockito.any(),
+                Mockito.any(),
                 Mockito.any()
         );
     }
@@ -1779,6 +1788,7 @@ class RunLifecycleServiceTest {
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(),
+                Mockito.any(),
                 Mockito.any(),
                 Mockito.any()
         )).thenAnswer(invocation -> {
@@ -1832,6 +1842,25 @@ class RunLifecycleServiceTest {
                 .thenReturn(Path.of("/tmp/workspace/runs/run-1"));
         Mockito.when(identityPort.resolveActorId(user)).thenReturn("dev");
         Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-07-11T00:00:00Z"));
+    }
+
+    @Test
+    void debugRunCapturesSourceTreeBeforeRuntimeModelChanges() throws Exception {
+        UUID projectId = UUID.randomUUID();
+        arrangeSuccessfulCreateRun(projectId, List.of(
+                projectRepository(projectId, "main", "https://git.example.com/main.git", "main")));
+        Mockito.when(flowYamlParser.parseNormalizedTree("id: my-flow\n"))
+                .thenReturn(objectMapper.readTree("{\"nodes\":[{\"id\":\"draft\",\"model\":\"original\"}]}"));
+        var captured = stubCreateRunCapturingArgs();
+        CreateRunCommand command = new CreateRunCommand(
+                projectId, "main", "my-flow@1.0", "Implement feature",
+                "run_console", "isolated_attempt_sessions", "local", null, null, true);
+
+        service.createRun(command, null);
+
+        String baseline = (String) captured.get()[31];
+        Assertions.assertEquals("original", objectMapper.readTree(baseline).path("nodes").get(0).path("model").asText());
+        Mockito.verify(flowYamlParser).parseNormalizedTree("id: my-flow\n");
     }
 
     private void arrangeSuccessfulCreateRun(UUID projectId, List<ProjectRepositoryEntity> selectedRepositories) {
@@ -1918,6 +1947,7 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.anyBoolean(),
                 Mockito.anyBoolean(),
+                Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),

@@ -268,7 +268,7 @@ class PerAttemptRetryIntegrationTest {
                 RunPublishMode.LOCAL, "work", RunPublishStatus.PENDING, RunPublishStatus.PENDING,
                 RunPublishStatus.PENDING, nodeId, "test", null, null, "[]", null,
                 "tester", Instant.now(), RunGateMode.REQUIRE_ALL_GATES, false, false, null,
-                null, null, null, null, Map.of());
+                null, null, null, null, Map.of(), null);
     }
 
     private String init(Path root, String content) throws Exception {

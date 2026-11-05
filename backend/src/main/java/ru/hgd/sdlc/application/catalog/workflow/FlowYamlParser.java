@@ -25,6 +25,11 @@ public class FlowYamlParser {
     }
 
     public FlowModel parse(String flowYaml) {
+        return toModel(parseNormalizedTree(flowYaml));
+    }
+
+    /** The validated source tree, before FlowModel defaults and runtime transformations. */
+    public JsonNode parseNormalizedTree(String flowYaml) {
         if (flowYaml == null || flowYaml.isBlank()) {
             throw new ValidationException("flow_yaml is required");
         }
@@ -37,7 +42,13 @@ public class FlowYamlParser {
         validateAndNormalizeAssignments(root);
         schemaValidator.validate(root, "schemas/flow.schema.json");
         validateNodes(root);
-        return toModel(root);
+        // Preserve the same model binding validation as parse().
+        toModel(root);
+        return root;
+    }
+
+    public FlowModel modelFromNormalizedTree(JsonNode tree) {
+        return toModel(tree);
     }
 
     private JsonNode readTree(String yaml) {
