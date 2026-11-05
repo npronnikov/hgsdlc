@@ -111,7 +111,7 @@ class GateRoleReviewRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
     }
 
     @ParameterizedTest
-    @CsvSource({"true,true", "false,false"})
+    @CsvSource({"true,true", "true,false"})
     void mixedReviewFinalReworkComposesAllCommentsPreservesPoliciesAndOpensNewGate(
             boolean keep, boolean initialRework) throws Exception {
         launch(false, true);
