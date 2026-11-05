@@ -13,6 +13,7 @@ import * as flowApi from '@domains/runtime/flow-editor/api/flowApi';
 import * as runLaunchApi from '@domains/runtime/run-launch';
 import { TESTIDS } from '@shared/index';
 import { FlowDebuggerPage } from './FlowDebuggerPage';
+import { FlowDebuggerHeader } from './FlowDebuggerHeader';
 import type { PolledRunLike as RunLike } from '@domains/runtime/run-detail';
 import { Form } from 'antd';
 import type { FlowDebugLaunchBlock, RunDraftRepoSelection } from '../hooks/useFlowDebugger';
@@ -118,6 +119,7 @@ vi.mock('@domains/runtime/run-launch', () => ({
   }),
   externalGateLaunchReady: () => true,
   ExternalGateSection: () => null,
+  UserFilesUploadControl: () => <div>file attachments</div>,
   userFilesValidator: () => ({ validator: async () => undefined }),
 }));
 vi.mock('@domains/runtime/flow-editor/api/flowApi', () => ({
@@ -153,8 +155,8 @@ vi.mock('./RunDebugTab', () => ({
 
 describe('FlowDebuggerPage.test', () => {
 /**
- * FlowDebuggerPage — URL-синхронизация выборов панели: клик по рану пишет ?runId=,
- * клик по версии пишет ?flowId=canonical@version (replace, прочие params сохраняются).
+ * FlowDebuggerPage — URL-синхронизация выбора run: клик пишет ?runId=
+ * (replace, прочие params сохраняются).
  * Авто-выбор первого рана при загрузке URL не трогает.
  */
 
@@ -210,17 +212,13 @@ describe('FlowDebuggerPage — URL sync of panel selections', () => {
     expect(searchParam(captured, 'flowId')).toBe('my-flow');
   });
 
-  it('version click writes flowId as canonical name@version without reloading flow data', async () => {
+  it('does not expose versions in Flow Debug', async () => {
     const captured: { current: string | null } = { current: null };
     renderPage('/flow-debug?flowId=my-flow', captured);
     await waitFor(() => screen.getAllByTestId(TESTIDS.flowDebug.runsRow));
-
-    const versionItems = document.querySelectorAll<HTMLElement>('.ant-list-item');
-    // вторая строка — драфт 1.1 (клик без confirm-модалки)
-    act(() => { versionItems[1]!.click(); });
-    await waitFor(() => expect(searchParam(captured, 'flowId')).toBe('my-flow@1.1'));
-    expect(flowApi.loadFlow).toHaveBeenCalledTimes(1);
-    expect(flowApi.fetchVersions).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('.debug-versions-card')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /views/i }));
+    expect(screen.queryByText('Versions')).not.toBeInTheDocument();
   });
 
   it('mounts with ?runId= preselected from URL', async () => {
@@ -228,7 +226,33 @@ describe('FlowDebuggerPage — URL sync of panel selections', () => {
     renderPage('/flow-debug?flowId=my-flow&runId=run-2', captured);
     const rows = await waitFor(() => screen.getAllByTestId(TESTIDS.flowDebug.runsRow));
     expect(rows[1]!.className).toContain('debugger-run-item--selected');
+    expect(rows[1]).toHaveClass('run-console-debug-exec-item', 'is-active');
+    expect(rows[1]).toHaveAttribute('aria-pressed', 'true');
+    expect(rows[0]).toHaveClass('run-console-debug-exec-item');
+    expect(rows[0]).not.toHaveClass('is-active');
+    expect(rows[0]).toHaveAttribute('aria-pressed', 'false');
+    expect(document.querySelector('.debug-run-tabs-card .flow-debugger-panel-head')?.querySelectorAll('button')).toHaveLength(1);
     expect(searchParam(captured, 'runId')).toBe('run-2');
+  });
+
+  it('marks the Draft tab while its YAML has unsaved changes', async () => {
+    graphCenterMock.Component = ({ tabs, onDraftDirtyChange }) => (
+      <div>
+        <div data-testid="draft-tab-label">{tabs.find((tab) => tab.key === 'edit')?.label}</div>
+        <button onClick={() => onDraftDirtyChange(true)}>Edit YAML</button>
+        <button onClick={() => onDraftDirtyChange(false)}>Confirm save</button>
+      </div>
+    );
+    const captured: { current: string | null } = { current: null };
+    renderPage('/flow-debug?flowId=my-flow', captured);
+    await waitFor(() => screen.getByTestId('draft-tab-label'));
+    expect(screen.getByTestId('draft-tab-label').querySelector('.debug-draft-unsaved-dot')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit YAML' }));
+    expect(screen.getByTestId('draft-tab-label').querySelector('.debug-draft-unsaved-dot')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm save' }));
+    expect(screen.getByTestId('draft-tab-label').querySelector('.debug-draft-unsaved-dot')).toBeNull();
   });
 
   it('keeps panel visibility controls visually secondary to run actions', async () => {
@@ -238,7 +262,45 @@ describe('FlowDebuggerPage — URL sync of panel selections', () => {
 
     expect(screen.getByRole('button', { name: /views/i })).toHaveClass('ant-btn-text');
   });
+
+  it('gives the right column to the execution timeline and switches the left panel to run details', async () => {
+    const captured: { current: string | null } = { current: null };
+    renderPage('/flow-debug?flowId=my-flow', captured);
+    const rows = await waitFor(() => screen.getAllByTestId(TESTIDS.flowDebug.runsRow));
+    const rightColumn = document.querySelector('.run-console-debug-right-column');
+    expect(rightColumn?.textContent).toContain('timeline');
+    expect(screen.getByRole('tab', { name: 'Runs' })).toHaveAttribute('aria-selected', 'true');
+
+    fireEvent.click(rows[1]!);
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Run' })).toHaveAttribute('aria-selected', 'true'));
+    expect(document.querySelector('.run-console-debug-run-body')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Runs' }));
+    expect(screen.getAllByTestId(TESTIDS.flowDebug.runsRow)).toHaveLength(2);
+  });
 });
+});
+
+it('keeps stop and continuation inside the Run Console-style Actions menu', async () => {
+  const onStopRun = vi.fn();
+  const onOpenContinuation = vi.fn();
+  render(<MemoryRouter><FlowDebuggerHeader
+    selectedProjectId="p1" selectedRunId="run-1" debugCanonicalName="my-flow" hasDraft={false}
+    baseFlowId="my-flow" draftPublishedEndState={false} runIsActive runCompleted={false}
+    runFailed={false} runCrashed={false}
+    canContinueFromNode starting={false} stopping={false} recovering={false} publishing={false}
+    hasPublicationRequest={false} launchBlocked={false} launchBlockReason={null}
+    publishLabel="Publish" releaseLabel="Release" visiblePanels={['runs', 'graph', 'timeline', 'info']}
+    onOpenRunDraft={vi.fn()} onStopRun={onStopRun} onPublishDraft={vi.fn()}
+    onRetryRun={vi.fn()} onRecoverRun={vi.fn()} onOpenContinuation={onOpenContinuation}
+    onTogglePanel={vi.fn()}
+  /></MemoryRouter>);
+  expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Actions/i }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: /Stop/i }));
+  expect(onStopRun).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole('button', { name: /Actions/i }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: /Continue from node/i }));
+  expect(onOpenContinuation).toHaveBeenCalledOnce();
 });
 
 describe('GraphCenterPanel.test', () => {
@@ -406,6 +468,10 @@ describe('RunDraftModal — выбор проекта и репо-секция',
 
   it('проект выбирается в модалке: селект с опциями проектов и предвыбранным значением', () => {
     render(<ModalHost repoSelection={null} />);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveClass('debug-launch-modal');
+    expect(dialog.querySelector('.debug-launch-grid')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Execution' })).toBeInTheDocument();
     const projectSelect = screen.getByTestId(TESTIDS.flowDebug.projectSelect);
     expect(projectSelect).toBeInTheDocument();
     expect(projectSelect).toHaveTextContent('Alpha Multi');

@@ -307,9 +307,10 @@ public class AuthorizationService implements AuthorizeUseCase {
         return runRepository.countRuns(withTeamScope(user, filter));
     }
 
-    public List<String> listAccessibleRunCreators(User user) {
+    public List<String> listAccessibleRunCreators(User user, Boolean debugMode) {
         requireAuthenticated(user, "Authentication is required to view runs");
-        return runRepository.findDistinctRunCreators(isPlatformOperator(user) ? null : requireTeamId(user));
+        return runRepository.findDistinctRunCreators(
+                isPlatformOperator(user) ? null : requireTeamId(user), debugMode);
     }
 
     private RunListFilter withTeamScope(User user, RunListFilter filter) {
@@ -317,7 +318,8 @@ public class AuthorizationService implements AuthorizeUseCase {
             return filter;
         }
         return new RunListFilter(
-                requireTeamId(user), filter.projectId(), filter.createdBy(), filter.statuses(), filter.searchText());
+                requireTeamId(user), filter.projectId(), filter.createdBy(), filter.statuses(),
+                filter.searchText(), filter.debugMode());
     }
 
     public List<RunEntity> listAccessibleRunsByProject(UUID projectId, User user, int limit) {

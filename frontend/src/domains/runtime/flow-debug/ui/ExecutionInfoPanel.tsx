@@ -42,10 +42,11 @@ export interface ExecutionInfoPanelProps {
   selectedNode: Record<string, unknown> | null;
   selectedNodeExec: Record<string, unknown> | null;
   selectedRunId: string | null;
+  activeTabKey?: string;
+  onTabChange?: (key: string) => void;
   run: RunLike | null;
   nodeExecutions: NodeExecutionLike[];
   onRunUpdated: () => void | Promise<void>;
-  onContinueNode?: () => void;
 }
 
 export function ExecutionInfoPanel(props: ExecutionInfoPanelProps): JSX.Element {
@@ -63,10 +64,11 @@ export function ExecutionInfoPanel(props: ExecutionInfoPanelProps): JSX.Element 
     selectedNode,
     selectedNodeExec,
     selectedRunId,
+    activeTabKey,
+    onTabChange,
     run,
     nodeExecutions,
     onRunUpdated,
-    onContinueNode,
   } = props;
 
   const { t } = useTranslation();
@@ -122,9 +124,6 @@ export function ExecutionInfoPanel(props: ExecutionInfoPanelProps): JSX.Element 
             <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
               <div className="flow-debugger-panel-title">{infoPanelTitle}</div>
               <Space size={8}>
-                {infoScope === 'node' && selectedNodeExec && onContinueNode && (
-                  <Button size="small" onClick={onContinueNode}>{t('flowDebug.rollbackToAttempt')}</Button>
-                )}
                 <Switch
                   checked={infoScope === 'node'}
                   onChange={(checked) => setInfoScope(checked ? 'node' : 'flow')}
@@ -159,6 +158,9 @@ export function ExecutionInfoPanel(props: ExecutionInfoPanelProps): JSX.Element 
             nodeModel={infoScope === 'node' ? selectedNode : null}
             nodeExecution={infoScope === 'node' ? selectedNodeExec : null}
             runId={selectedRunId}
+            activeTabKey={activeTabKey}
+            onTabChange={onTabChange}
+            showPublicationTab={false}
             run={run}
             nodeExecutions={nodeExecutions}
             onRunUpdated={onRunUpdated}

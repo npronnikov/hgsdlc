@@ -1638,6 +1638,14 @@ describe('NodeDetailPanel user request copy', () => {
     vi.clearAllMocks();
   });
 
+  it('keeps publication in Run Console but allows Flow Debug to hide it', () => {
+    const run = { status: 'running', feature_request: 'Debug the draft' };
+    const view = render(<NodeDetailPanel nodeModel={null} runId="run-1" run={run} />);
+    expect(screen.getByRole('tab', { name: 'Publish' })).toBeInTheDocument();
+    view.rerender(<NodeDetailPanel nodeModel={null} runId="run-1" run={run} showPublicationTab={false} />);
+    expect(screen.queryByRole('tab', { name: 'Publish' })).not.toBeInTheDocument();
+  });
+
   it('falls back to execCommand when Clipboard API is unavailable', async () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
     const execCommand = vi.fn().mockReturnValue(true);

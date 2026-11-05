@@ -39,6 +39,8 @@ export interface GraphCenterPanelProps {
   nodeExecutions: NodeExecutionLike[];
   isActive: boolean;
   selectedRunId: string | null;
+  selectedNodeId?: string | null;
+  graphFocusRequest?: { runId: string; nodeId: string; requestId: number } | null;
   onNodeClick: (node: { id?: string | null } | null) => void;
   onRefreshAfterGateResolve: () => Promise<void>;
   // Edit-draft props:
@@ -55,7 +57,7 @@ export function GraphCenterPanel(props: GraphCenterPanelProps): JSX.Element {
   const {
     graphPanelRef, isGraphFullscreen, toggleGraphFullscreen, onHideGraph,
     centerTab, setCenterTab, tabs,
-    run, nodeExecutions, isActive, selectedRunId, onNodeClick,
+    run, nodeExecutions, isActive, selectedRunId, selectedNodeId, graphFocusRequest, onNodeClick,
     onRefreshAfterGateResolve,
     baseFlowId, draftVersion, draftContentKey, monacoTheme, onDraftSaved, onDraftDirtyChange,
   } = props;
@@ -73,7 +75,7 @@ export function GraphCenterPanel(props: GraphCenterPanelProps): JSX.Element {
   return (
     <CenterCardShell
       panelRef={graphPanelRef}
-      title={t('flowDebug.panelGraph')}
+      title={selectedRunId ? t('runConsole.panelExecutionConsole') : t('flowDebug.panelGraph')}
       isFullscreen={isGraphFullscreen}
       onToggleFullscreen={() => { void toggleGraphFullscreen(); }}
       fullscreenTitle={t('flowDebug.fullscreen')}
@@ -95,6 +97,8 @@ export function GraphCenterPanel(props: GraphCenterPanelProps): JSX.Element {
                 nodeExecutions={nodeExecutions}
                 isActive={isActive}
                 selectedRunId={selectedRunId}
+                selectedNodeId={selectedNodeId ?? null}
+                graphFocusRequest={graphFocusRequest}
                 onNodeClick={onNodeClick}
               />
             )}

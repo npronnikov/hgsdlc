@@ -13,14 +13,20 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { flushSync } from 'react-dom';
 import { Background, ConnectionMode, Controls, ReactFlow, type ReactFlowInstance } from 'reactflow';
 import 'reactflow/dist/style.css';
-import { Alert, Button, Card, Collapse, Dropdown, List, Modal, Select, Space, Typography } from 'antd';
+import { Alert, Button, Card, Collapse, Dropdown, List, Modal, Select, Space, Typography, type MenuProps } from 'antd';
 import {
+  AppstoreOutlined,
   BugOutlined,
   CompressOutlined,
   DownOutlined,
+  EditOutlined,
   ExpandOutlined,
   EyeInvisibleOutlined,
   EyeOutlined,
+  GithubOutlined,
+  HolderOutlined,
+  PlusOutlined,
+  UploadOutlined,
 } from '@ant-design/icons';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -776,6 +782,35 @@ export function FlowEditorPage(): JSX.Element {
     }),
     onClick: ({ key }: { key: string }) => togglePanel(key),
   };
+  const flowActions: NonNullable<MenuProps['items']> = !isEditing ? [
+    ...(canManageCatalog && currentStatus === 'draft' ? [{
+      key: 'edit', icon: <EditOutlined />, label: t('common.edit'), disabled: !canEditCurrentDraft,
+    }] : []),
+    ...(canShowDebugRun ? [{
+      key: 'debug', icon: <BugOutlined />, label: t('flowEditor.btnDebugRun'),
+    }] : []),
+    ...(canManageCatalog && currentStatus === 'draft' ? [{
+      key: 'publish', icon: flowMeta.scope === 'team' ? <UploadOutlined /> : <GithubOutlined />,
+      label: t(flowMeta.scope === 'team' ? 'flowEditor.btnPublish' : 'flowEditor.btnRequestPublication'),
+      disabled: !canEditCurrentDraft,
+    }] : []),
+    ...(canManageCatalog && currentStatus === 'draft' && canWithdrawPublication ? [{
+      key: 'withdraw', label: t('flowEditor.btnWithdrawPublication'),
+    }] : []),
+    ...(canManageCatalog && currentStatus !== 'draft' && !draftForMajor ? [{
+      key: 'create-version', icon: <PlusOutlined />,
+      label: t('flowEditor.createNewVersion', { version: nextDraftVersion }),
+    }] : []),
+  ] : [];
+  const onFlowAction: MenuProps['onClick'] = ({ key }) => {
+    if (key === 'edit') beginEditDraft();
+    else if (key === 'debug') navigate(`/flow-debug?flowId=${encodeURIComponent(debugFlowTarget)}`);
+    else if (key === 'publish') {
+      if (flowMeta.scope === 'team') void publishTeamDraft();
+      else openPublishDialog();
+    } else if (key === 'withdraw') void withdrawPublication();
+    else if (key === 'create-version') startDraftFromPublished();
+  };
 
   const handleOutlineSelect = (nodeId: string): void => {
     clearProblemFocus();
@@ -1012,39 +1047,12 @@ export function FlowEditorPage(): JSX.Element {
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
           <Space>
-            {canManageCatalog && !isEditing && (
-              currentStatus === 'draft' ? (
-                <>
-                  <Button type="default" onClick={beginEditDraft} disabled={!canEditCurrentDraft}>
-                    {t('common.edit')}
-                  </Button>
-                  {flowMeta.scope === 'team' ? (
-                    <Button
-                      color="primary"
-                      variant="outlined"
-                      disabled={!canEditCurrentDraft}
-                      onClick={() => void publishTeamDraft()}
-                    >
-                      {t('flowEditor.btnPublish')}
-                    </Button>
-                  ) : (
-                    <Button color="primary" variant="outlined" onClick={openPublishDialog} disabled={!canEditCurrentDraft}>
-                      {t('flowEditor.btnRequestPublication')}
-                    </Button>
-                  )}
-                  {canWithdrawPublication && (
-                    <Button type="default" onClick={() => void withdrawPublication()}>
-                      {t('flowEditor.btnWithdrawPublication')}
-                    </Button>
-                  )}
-                </>
-              ) : (
-                !draftForMajor && (
-                  <Button type="primary" onClick={startDraftFromPublished}>
-                    {t('flowEditor.createNewVersion', { version: nextDraftVersion })}
-                  </Button>
-                )
-              )
+            {flowActions.length > 0 && (
+              <Dropdown trigger={['click']} menu={{ items: flowActions, onClick: onFlowAction }}>
+                <Button type="primary" icon={<HolderOutlined aria-hidden="true" />}>
+                  {t('common.actions')} <DownOutlined />
+                </Button>
+              </Dropdown>
             )}
             {canManageCatalog && isEditing && (
               <>
@@ -1062,18 +1070,10 @@ export function FlowEditorPage(): JSX.Element {
                 </Button>
               </>
             )}
-            {canShowDebugRun && (
-              <Button
-                type="default"
-                icon={<BugOutlined />}
-                onClick={() => navigate(`/flow-debug?flowId=${encodeURIComponent(debugFlowTarget)}`)}
-                disabled={isEditing}
-              >
-                {t('flowEditor.btnDebugRun')}
-              </Button>
-            )}
             <Dropdown trigger={['click']} menu={viewsMenu}>
-              <Button>{t('flowEditor.btnViews')} <DownOutlined /></Button>
+              <Button type="text" icon={<AppstoreOutlined />}>
+                {t('flowEditor.btnViews')} <DownOutlined />
+              </Button>
             </Dropdown>
           </Space>
         </div>

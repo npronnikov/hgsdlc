@@ -1,22 +1,25 @@
 /**
- * FlowDebuggerHeader — header-actions (кнопки Stop/Run/Publish/Retry/Recover +
- * Views dropdown + post-publish end-state) для страницы FlowDebugger.
+ * FlowDebuggerHeader — запуск draft, меню действий над run, публикация,
+ * Views dropdown и post-publish end-state для страницы FlowDebugger.
  * (HeaderActionsPortal + всё, что внутри). Проект выбирается в модале Run Draft
  * (паритет со страницей запуска).
  *
  * Условная видимость кнопок определяется flags (runIsActive/runCompleted/runFailed/
  * run.status === 'crashed'), которые композитор вычисляет из useFlowDebugger.
  *
- * DOM/className унаследован от v1.
+ * Меню действий соответствует Run Console; debug-специфичные операции остаются здесь.
  */
 
-import { Alert, Button, Dropdown, Space, Tooltip } from 'antd';
+import { Alert, Button, Dropdown, Space, Tooltip, type MenuProps } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import {
   AppstoreOutlined,
   DownOutlined,
+  HolderOutlined,
+  MinusCircleOutlined,
   PlayCircleOutlined,
-  StopOutlined,
+  ReloadOutlined,
+  RollbackOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
@@ -37,9 +40,7 @@ export interface FlowDebuggerHeaderProps {
   runIsActive: boolean;
   runCompleted: boolean;
   runFailed: boolean;
-  runFailedNonRetryable: boolean;
   runCrashed: boolean;
-  runCancelled: boolean;
   canContinueFromNode: boolean;
   starting: boolean;
   stopping: boolean;
@@ -67,10 +68,10 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
   const {
     selectedProjectId,
     selectedRunId, debugCanonicalName, hasDraft, baseFlowId, draftPublishedEndState,
-    runIsActive, runCompleted, runFailed, runFailedNonRetryable, runCrashed, runCancelled, canContinueFromNode,
-    starting, stopping, publishing, hasPublicationRequest, launchBlocked,
+    runIsActive, runCompleted, runFailed, runCrashed, canContinueFromNode,
+    starting, stopping, recovering, publishing, hasPublicationRequest, launchBlocked,
     launchBlockReason, publishLabel, releaseLabel, visiblePanels,
-    onOpenRunDraft, onStopRun, onPublishDraft, onOpenContinuation,
+    onOpenRunDraft, onStopRun, onPublishDraft, onOpenContinuation, onRetryRun, onRecoverRun,
     onTogglePanel,
   } = props;
 
@@ -81,40 +82,51 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
     groupLabelKey: 'flowDebug.menuShowGroup',
     onToggle: onTogglePanel,
   });
+  const runActions: MenuProps['items'] = [
+    ...(canContinueFromNode ? [{ key: 'continue', icon: <RollbackOutlined />,
+      label: t('flowDebug.continueFromNode') }] : []),
+    ...(runFailed ? [{ key: 'retry', icon: <ReloadOutlined />,
+      label: t('runConsole.retryNode') }] : []),
+    ...(runCrashed ? [{ key: 'recover', icon: <ReloadOutlined />,
+      label: t('runConsole.recoverRun'), disabled: recovering }] : []),
+    ...(runIsActive ? [{ key: 'stop', danger: true, icon: <MinusCircleOutlined />,
+      label: t('runConsole.stop'), disabled: stopping }] : []),
+  ];
+  const onRunAction: MenuProps['onClick'] = ({ key }) => {
+    if (key === 'continue') onOpenContinuation();
+    if (key === 'retry') onRetryRun();
+    if (key === 'recover') onRecoverRun();
+    if (key === 'stop') onStopRun();
+  };
 
   return (
     <HeaderActionsPortal>
       <div className="page-header page-header-controls">
         <Space>
-          {runIsActive ? (
-            <Button
-              danger
-              icon={<StopOutlined />}
-              onClick={onStopRun}
-              loading={stopping}
-              disabled={stopping || !selectedRunId}
-            >
-              {t('flowDebug.btnStop')}
-            </Button>
-          ) : (
-            hasDraft && (
-              <Tooltip title={selectedProjectId && launchBlocked && launchBlockReason
-                ? t(launchBlockReason.key, launchBlockReason.values)
-                : undefined}>
-                <span>
-                  <Button
-                    type="primary"
-                    icon={<PlayCircleOutlined />}
-                    data-testid={TESTIDS.flowDebug.runDraftOpen}
-                    onClick={onOpenRunDraft}
-                    loading={starting}
-                    disabled={starting || !debugCanonicalName}
-                  >
-                    {t('flowDebug.btnRunDraft')}
-                  </Button>
-                </span>
-              </Tooltip>
-            )
+          {!runIsActive && hasDraft && (
+            <Tooltip title={selectedProjectId && launchBlocked && launchBlockReason
+              ? t(launchBlockReason.key, launchBlockReason.values)
+              : undefined}>
+              <span>
+                <Button
+                  type="primary"
+                  icon={<PlayCircleOutlined />}
+                  data-testid={TESTIDS.flowDebug.runDraftOpen}
+                  onClick={onOpenRunDraft}
+                  loading={starting}
+                  disabled={starting || !debugCanonicalName}
+                >
+                  {t('flowDebug.btnRunDraft')}
+                </Button>
+              </span>
+            </Tooltip>
+          )}
+          {selectedRunId && runActions.length > 0 && (
+            <Dropdown trigger={['click']} menu={{ items: runActions, onClick: onRunAction }}>
+              <Button type="primary" icon={<HolderOutlined aria-hidden="true" />}>
+                {t('runConsole.actions')} <DownOutlined />
+              </Button>
+            </Dropdown>
           )}
           {runCompleted && hasDraft && (
             <Dropdown
@@ -138,11 +150,6 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
                 {hasPublicationRequest ? t('flowDebug.btnPublicationRequested') : t('flowDebug.btnPublishDraft')} <DownOutlined />
               </Button>
             </Dropdown>
-          )}
-          {(runFailed || runFailedNonRetryable || runCrashed || runCancelled) && (
-            <Tooltip title={canContinueFromNode ? undefined : t('flowDebug.selectExecutedNode')}>
-              <span><Button disabled={!canContinueFromNode} onClick={onOpenContinuation}>{t('flowDebug.continueFromNode')}</Button></span>
-            </Tooltip>
           )}
           {draftPublishedEndState && baseFlowId && (
             <>

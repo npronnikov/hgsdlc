@@ -5,9 +5,8 @@
  * в useFlowDebugger (композитор
  * всей state-машинки — load/run/publish/retry/stop/recover), презентационные
  * секции — в отдельные компоненты:
- *   - FlowDebuggerHeader  — header-actions (Select/Stop/Run/Publish/Retry/Recover/Views)
- *   - VersionsSidePanel   — левая колонка, список версий
- *   - RunsSidePanel       — левая колонка, список debug-runs
+ *   - FlowDebuggerHeader  — запуск, публикация, меню действий и управление панелями
+ *   - DebugRunSidePanel   — левая колонка, вкладки запусков и выбранного run
  *   - GraphCenterPanel    — центральная карточка с табами (graph/code/gate/edit)
  *   - ExecutionInfoPanel  — нижняя info-панель с drag-resize
  *   - TimelineSidePanel   — правая колонка, execution timeline
@@ -21,7 +20,7 @@
  *   - route-парсинг из URL (flowId/runId) + URL-синхронизация выборов панели
  *     (runId/flowId, replace-семантика) — URL остаётся источником контекста ассистента
  *
- * Контракт DOM/className/testid 1:1 с v1.
+ * Layout повторяет Run Console, сохраняя выбор Debug runs.
  * Машиная граница (R5): композитор НЕ вызывает apiRequest. Все POST — в
  * debug/api/flowDebugApi.ts (через useFlowDebugger и useDraftYaml).
  */
@@ -50,8 +49,8 @@ import { readStoredInfoPanelHeight } from '@domains/runtime/lib';
 import { FlowDebuggerHeader } from './FlowDebuggerHeader';
 import { GraphCenterPanel } from './GraphCenterPanel';
 import { ExecutionInfoPanel } from './ExecutionInfoPanel';
-import { VersionsSidePanel, type VersionItem } from './VersionsSidePanel';
-import { RunsSidePanel, type RunListItem } from './RunsSidePanel';
+import { type RunListItem } from './RunsSidePanel';
+import { DebugRunSidePanel } from './DebugRunSidePanel';
 import { TimelineSidePanel } from './TimelineSidePanel';
 import { RunDraftModal } from './RunDraftModal';
 import { DebugContinuationModal } from './DebugContinuationModal';
@@ -60,7 +59,7 @@ const { Text } = Typography;
 
 type CenterTab = 'graph' | 'code' | 'gate' | 'edit';
 
-const FLOW_DEBUGGER_PANEL_KEYS = ['versions', 'runs', 'graph', 'timeline', 'info'] as const;
+const FLOW_DEBUGGER_PANEL_KEYS = ['runs', 'graph', 'timeline', 'info'] as const;
 const HIDDEN_PANELS_STORAGE_KEY = 'flowDebugger.hiddenPanels';
 
 export function FlowDebuggerPage(): JSX.Element {
@@ -87,6 +86,12 @@ export function FlowDebuggerPage(): JSX.Element {
 
   // Layout-local state (composer-owned; hook doesn't need them).
   const [centerTab, setCenterTab] = useState<CenterTab>('graph');
+  const [runPanelTab, setRunPanelTab] = useState<'runs' | 'run'>('runs');
+  const [detailTabKey, setDetailTabKey] = useState('run-info');
+  const [graphFocusRequest, setGraphFocusRequest] = useState<{
+    runId: string; nodeId: string; requestId: number;
+  } | null>(null);
+  const graphFocusSequenceRef = useRef(0);
   const [isDraftDirty, setIsDraftDirty] = useState(false);
   const [restoreModalOpen, setRestoreModalOpen] = useState(false);
   const [visiblePanels, setVisiblePanels] = useState<string[]>(() =>
@@ -118,8 +123,8 @@ export function FlowDebuggerPage(): JSX.Element {
     rawVersions, debugRuns, projects, debugCanonicalName,
     draftVersion, hasDraft, selectedProjectId, selectedRunId, setSelectedRunId,
     run, nodeExecutions, isActive, refresh,
-    loading, loadError, starting, stopping, recovering, publishing, applyingVersion,
-    runIsActive, runCompleted, runFailed, runFailedNonRetryable, hasPublicationRequest, launchBlocked,
+    loading, loadError, starting, stopping, recovering, publishing,
+    runIsActive, runCompleted, runFailed, hasPublicationRequest, launchBlocked,
     launchBlockReason, runDraftReposReady, runDraftRepoSelection,
     publishLabel, releaseLabel,
     runDraftModalOpen, setRunDraftModalOpen, runDraftRequiredEnvVars,
@@ -129,11 +134,16 @@ export function FlowDebuggerPage(): JSX.Element {
     setSelectedProjectId, projectNameById, breadcrumbProjectText,
     openRunDraftDialog, confirmRunDraft, publishDraftAction,
     retryRunAction, stopRunAction, recoverRunAction,
-    refreshDebugRuns, handleVersionClick, handleNodeClick, handleTimelineSelectExec,
+    refreshDebugRuns, handleNodeClick, handleTimelineSelectExec,
     loadFlowData,
     continuationNodeId, continuationOptions, continuationOperation, continuationLoading, continuationSubmitting,
     openContinuation, closeContinuation, confirmContinuation, retryContinuation, draftSaveConfirmed,
   } = dbg;
+
+  useEffect(() => {
+    setDetailTabKey('run-info');
+    setGraphFocusRequest(null);
+  }, [selectedRunId]);
 
   const modelPreflight = useRunModelPreflight({
     form: runDraftForm,
@@ -247,7 +257,13 @@ export function FlowDebuggerPage(): JSX.Element {
     { key: 'graph', label: t('flowDebug.panelGraph') },
     ...(selectedRunId ? [{ key: 'code' as const, label: t('flowDebug.tabCode') as ReactNode }] : []),
     ...(gateTab ? [gateTab] : []),
-    { key: 'edit', label: t('flowDebug.tabEditDraft') },
+    { key: 'edit', label: (
+      <span className="debug-draft-tab-label">
+        {t('flowDebug.tabEditDraft')}
+        {isDraftDirty && <span className="debug-draft-unsaved-dot" title={t('flowDebug.draftUnsavedChanges')}
+          aria-label={t('flowDebug.draftUnsavedChanges')} />}
+      </span>
+    ) },
   ];
 
   // гейт закрылся извне, а таб ещё на нём — показываем граф вместо пустого центра
@@ -261,7 +277,6 @@ export function FlowDebuggerPage(): JSX.Element {
 
   const launchForm = (
     <RunDraftModal
-      embedded
       open={runDraftModalOpen}
       starting={starting}
       runDraftForm={runDraftForm}
@@ -297,7 +312,7 @@ export function FlowDebuggerPage(): JSX.Element {
   );
 
   return (
-    <div className="flow-debugger-page">
+    <div className="flow-debugger-page run-console-debug-page">
       {loadError && hasLoadedOnceRef.current && (
         <Alert
           type="error"
@@ -350,9 +365,7 @@ export function FlowDebuggerPage(): JSX.Element {
         runIsActive={runIsActive}
         runCompleted={runCompleted}
         runFailed={runFailed}
-        runFailedNonRetryable={runFailedNonRetryable}
         runCrashed={run?.status === 'crashed'}
-        runCancelled={run?.status === 'cancelled'}
         canContinueFromNode={Boolean(selectedNodeId && selectedNodeExec)}
         starting={starting}
         stopping={stopping}
@@ -384,43 +397,29 @@ export function FlowDebuggerPage(): JSX.Element {
         onTogglePanel={togglePanel}
       />
 
-      <div className="flow-debugger-body">
-        {(visiblePanels.includes('versions') || visiblePanels.includes('runs')) && (
-          <div className="flow-debugger-left-column">
-            {visiblePanels.includes('versions') && (
-              <VersionsSidePanel
-                versions={rawVersions as VersionItem[]}
-                applyingVersion={applyingVersion}
-                onVersionClick={(item) => {
-                  // выбор версии пишем в URL как canonical name@version (контекст ассистента её читает)
-                  const canonical = item.canonical_name || (baseFlowId ? `${baseFlowId}@${item.version}` : null);
-                  if (canonical) replaceQueryParam('flowId', canonical);
-                  handleVersionClick(item);
-                }}
-                onHide={() => hidePanel('versions')}
-              />
-            )}
-            {visiblePanels.includes('runs') && (
-              <RunsSidePanel
-                runs={debugRunsWithLiveStatus}
-                selectedRunId={selectedRunId}
-                projectNameById={projectNameById}
-                onSelectRun={setSelectedRunId}
-                onRefresh={() => { void refreshDebugRuns(); }}
-                onHide={() => hidePanel('runs')}
-              />
-            )}
+      <div className={`flow-debugger-body run-console-debug-body${isInfoOnlyLayout ? ' run-console-debug-body--info-only' : ''}`}>
+        {visiblePanels.includes('runs') && (
+          <div className="flow-debugger-left-column run-console-debug-left-column">
+            <DebugRunSidePanel
+              activeTab={runPanelTab}
+              onTabChange={setRunPanelTab}
+              runs={debugRunsWithLiveStatus}
+              run={run}
+              selectedRunId={selectedRunId}
+              projectNameById={projectNameById}
+              onSelectRun={(runId) => { setSelectedRunId(runId); setRunPanelTab('run'); }}
+              onHide={() => hidePanel('runs')}
+            />
           </div>
         )}
 
-        {(isGraphPanelVisible || isInfoPanelVisible || runDraftModalOpen) && (
+        {(isGraphPanelVisible || isInfoPanelVisible) && (
           <div
             ref={centerColumnRef}
             className={`flow-debugger-center-column${isInfoOnlyLayout ? ' flow-debugger-center-column--info-only' : ''}${hasResizableCenterPanels ? ' flow-debugger-center-column--resizable' : ''}`}
             style={centerColumnStyle}
           >
-            {runDraftModalOpen && launchForm}
-            {!runDraftModalOpen && isGraphPanelVisible && (
+            {isGraphPanelVisible && (
               <GraphCenterPanel
                 graphPanelRef={graphPanelRef}
                 isGraphFullscreen={isGraphFullscreen}
@@ -433,7 +432,13 @@ export function FlowDebuggerPage(): JSX.Element {
                 nodeExecutions={nodeExecutions}
                 isActive={isActive}
                 selectedRunId={selectedRunId}
-                onNodeClick={handleNodeClick}
+                selectedNodeId={selectedNodeId}
+                graphFocusRequest={graphFocusRequest}
+                onNodeClick={(node) => {
+                  setGraphFocusRequest(null);
+                  setDetailTabKey('info');
+                  handleNodeClick(node);
+                }}
                 onRefreshAfterGateResolve={async () => { await refresh(); }}
                 baseFlowId={baseFlowId}
                 draftVersion={draftVersion}
@@ -447,7 +452,7 @@ export function FlowDebuggerPage(): JSX.Element {
               />
             )}
 
-            {!runDraftModalOpen && isInfoPanelVisible && (
+            {isInfoPanelVisible && (
               <ExecutionInfoPanel
                 centerColumnRef={centerColumnRef}
                 infoPanelRef={infoPanelRef}
@@ -462,26 +467,46 @@ export function FlowDebuggerPage(): JSX.Element {
                 selectedNode={selectedNode}
                 selectedNodeExec={selectedNodeExec}
                 selectedRunId={selectedRunId}
+                activeTabKey={detailTabKey}
+                onTabChange={setDetailTabKey}
                 run={run}
                 nodeExecutions={nodeExecutions}
                 onRunUpdated={async () => {
                   await refresh();
                   await refreshDebugRuns();
                 }}
-                onContinueNode={selectedNodeId && selectedNodeExec ? openNodeContinuation : undefined}
               />
             )}
           </div>
         )}
 
         {visiblePanels.includes('timeline') && (
-          <TimelineSidePanel
-            nodeExecutions={nodeExecutions}
-            onSelectExec={handleTimelineSelectExec}
-            onHide={() => hidePanel('timeline')}
-          />
+          <div className="flow-debugger-right-column run-console-debug-right-column">
+            <TimelineSidePanel
+              nodeExecutions={nodeExecutions}
+              selectedNodeExecutionId={selectedNodeExec?.node_execution_id
+                ? String(selectedNodeExec.node_execution_id) : null}
+              onSelectExec={(exec) => {
+                handleTimelineSelectExec(exec);
+                setDetailTabKey(exec.status === 'failed' ? 'audit' : 'log');
+                setVisiblePanels((current) => current.includes('info') ? current : [...current, 'info']);
+                if (exec.node_id && selectedRunId) {
+                  setGraphFocusRequest({
+                    runId: selectedRunId,
+                    nodeId: exec.node_id,
+                    requestId: ++graphFocusSequenceRef.current,
+                  });
+                  setVisiblePanels((current) => current.includes('graph') ? current : [...current, 'graph']);
+                  setCenterTab('graph');
+                }
+              }}
+              onHide={() => hidePanel('timeline')}
+            />
+          </div>
         )}
       </div>
+
+      {launchForm}
 
       <DebugContinuationModal
         open={Boolean(continuationNodeId) || restoreModalOpen}

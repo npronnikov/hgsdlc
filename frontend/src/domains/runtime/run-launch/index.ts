@@ -9,7 +9,7 @@ export { useRunLaunch, type UseRunLaunchResult, type RepositoryOption } from './
 export { useRunModelPreflight } from './hooks/useRunModelPreflight';
 export { useExternalGatePreflight } from './hooks/useExternalGatePreflight';
 export { ExternalGateSection, externalGateLaunchReady } from './ui/ExternalGateSection';
-export { userFilesValidator } from './ui/ParamsSection';
+export { UserFilesUploadControl, userFilesValidator } from './ui/ParamsSection';
 export {
   fetchProjects,
   fetchFlows,

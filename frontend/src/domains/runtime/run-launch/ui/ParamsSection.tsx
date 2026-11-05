@@ -167,7 +167,7 @@ interface UserFilesUploadControlProps {
   'aria-required'?: boolean | 'true' | 'false';
 }
 
-function UserFilesUploadControl({
+export function UserFilesUploadControl({
   fileList = [],
   onChange,
   id,

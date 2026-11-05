@@ -1962,10 +1962,6 @@ body {
   flex: 1 1 auto;
 }
 
-.flow-debugger-side-card--versions {
-  flex: 0 0 34%;
-}
-
 .flow-debugger-side-card--runs {
   flex: 1 1 auto;
 }
@@ -6540,6 +6536,111 @@ textarea.ant-input.instruction-textarea {
   gap: 0;
 }
 
+.debug-launch-modal {
+  top: 24px;
+}
+
+.debug-launch-modal .ant-modal-body {
+  max-height: min(76vh, 760px);
+  overflow-y: auto;
+}
+
+.debug-launch-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.debug-launch-form {
+  display: grid;
+  gap: 16px;
+}
+
+.debug-launch-context {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+
+.debug-launch-context-label {
+  color: var(--text-muted);
+  font-size: var(--fs-12);
+}
+
+.debug-launch-context-name {
+  color: var(--text);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.debug-launch-context-tags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.debug-launch-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.debug-launch-column {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.debug-launch-section {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.debug-launch-section h3 {
+  margin: 0 0 2px;
+  color: var(--text);
+  font-size: var(--fs-14);
+  font-weight: 650;
+}
+
+.debug-launch-section .ant-form-item {
+  margin-bottom: 0;
+}
+
+.debug-launch-section .ant-alert {
+  overflow-wrap: anywhere;
+}
+
+.debug-launch-publication-note {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 4px;
+  font-size: var(--fs-12);
+}
+
+@media (max-width: 760px) {
+  .debug-launch-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .debug-launch-context {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
 .run-console-debug-body {
   padding-top: 0;
 }
@@ -6552,6 +6653,65 @@ textarea.ant-input.instruction-textarea {
 .run-console-debug-left-column {
   width: 280px;
   min-width: 240px;
+}
+
+.run-console-debug-run-card.debug-run-tabs-card .ant-card-body {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.debug-run-tabs {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.debug-run-tabs .ant-tabs-nav {
+  flex: 0 0 auto;
+  margin: 0 12px 4px;
+}
+
+.debug-run-tabs .ant-tabs-content-holder,
+.debug-run-tabs .ant-tabs-content,
+.debug-run-tabs .ant-tabs-tabpane {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.debug-draft-tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.debug-draft-unsaved-dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+
+.debug-draft-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.debug-draft-unsaved-status {
+  color: var(--warning);
+  font-size: 12px;
+}
+
+.debug-draft-save-control {
+  margin-left: auto;
 }
 
 .run-console-debug-run-card {
@@ -6694,6 +6854,12 @@ textarea.ant-input.instruction-textarea {
   border-radius: 999px;
   margin-top: 5px;
   flex: 0 0 8px;
+}
+
+.debug-run-status-dot .ant-badge-status-dot {
+  width: 8px;
+  height: 8px;
+  margin: 0;
 }
 
 .run-console-debug-exec-main {
@@ -7912,15 +8078,6 @@ a.publish-cube:hover {
   background: var(--surface-hover-strong) !important;
   box-shadow: inset 0 0 0 1px var(--surface-hover-strong-border) !important;
   color: var(--btn-default-text) !important;
-}
-
-/* Debugger — run list selected item */
-.debugger-run-item--selected {
-  background: rgba(15, 118, 110, 0.08) !important;
-}
-
-:root[data-theme="dark"] .debugger-run-item--selected {
-  background: rgba(20, 184, 166, 0.12) !important;
 }
 
 :root[data-theme="dark"] .ant-dropdown .ant-dropdown-menu-item-divider {

@@ -275,9 +275,10 @@ public class RuntimeController {
             @RequestParam(name = "status", required = false) String status,
             @RequestParam(name = "project_id", required = false) UUID projectId,
             @RequestParam(name = "search", required = false) String search,
+            @RequestParam(name = "debug_mode", required = false) Boolean debugMode,
             @AuthenticationPrincipal User user
     ) {
-        RunListFilter filter = toRunListFilter(createdBy, status, projectId, search);
+        RunListFilter filter = toRunListFilter(createdBy, status, projectId, search, debugMode);
         int effectivePage = page == null ? 0 : Math.max(page, 0);
         // общий потолок 200 и для size, и для legacy-параметра limit
         int effectiveSize = size == null
@@ -293,9 +294,10 @@ public class RuntimeController {
             @RequestParam(name = "status", required = false) String status,
             @RequestParam(name = "project_id", required = false) UUID projectId,
             @RequestParam(name = "search", required = false) String search,
+            @RequestParam(name = "debug_mode", required = false) Boolean debugMode,
             @AuthenticationPrincipal User user
     ) {
-        RunListFilter filter = toRunListFilter(createdBy, status, projectId, search);
+        RunListFilter filter = toRunListFilter(createdBy, status, projectId, search, debugMode);
         RunListCounts counts = authorizationService.accessibleRunCounts(user, filter);
         Map<String, Long> byStatus = new java.util.LinkedHashMap<>();
         counts.byStatus().forEach((runStatus, count) -> byStatus.put(runStatus.name().toLowerCase(), count));
@@ -303,11 +305,15 @@ public class RuntimeController {
     }
 
     @GetMapping("/runs/creators")
-    public List<String> listRunCreators(@AuthenticationPrincipal User user) {
-        return authorizationService.listAccessibleRunCreators(user);
+    public List<String> listRunCreators(
+            @RequestParam(name = "debug_mode", required = false) Boolean debugMode,
+            @AuthenticationPrincipal User user
+    ) {
+        return authorizationService.listAccessibleRunCreators(user, debugMode);
     }
 
-    private RunListFilter toRunListFilter(String createdBy, String status, UUID projectId, String search) {
+    private RunListFilter toRunListFilter(String createdBy, String status, UUID projectId,
+                                          String search, Boolean debugMode) {
         Set<RunStatus> statuses = null;
         if (status != null && !status.isBlank()) {
             statuses = new java.util.LinkedHashSet<>();
@@ -328,7 +334,8 @@ public class RuntimeController {
                 projectId,
                 TextUtil.trimToNull(createdBy),
                 statuses == null || statuses.isEmpty() ? null : statuses,
-                TextUtil.trimToNull(search)
+                TextUtil.trimToNull(search),
+                debugMode
         );
     }
 

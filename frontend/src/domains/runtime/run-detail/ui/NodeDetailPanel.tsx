@@ -10,7 +10,7 @@
  *   - nodeMode (nodeModel задан, runId может быть null): табы Node Instruction /
  *     Prompt / Artifacts / Summary / Log / Info / Audit.
  *   - runMode (nodeModel = null, runId задан): табы Run Info / Takeover /
- *     Publish / Audit / Hooks (через useRunHooksPolling).
+ *     Publish (опционально) / Audit / Hooks (через useRunHooksPolling).
  *
  * Контракт DOM/className 1:1 с v1. Машиная граница: композитор НЕ вызывает apiRequest,
  * только делегирует в hooks/use*.
@@ -120,6 +120,7 @@ function NodeDetailPanelImpl({
   nodeExecutions = [],
   activeTabKey = null,
   onTabChange = null,
+  showPublicationTab = true,
   onRunUpdated,
 }: NodeDetailPanelProps): JSX.Element {
   const { isDark } = useThemeMode();
@@ -153,7 +154,7 @@ function NodeDetailPanelImpl({
   // мёрджа (awaiting_merge); после флипа в completed шедулером состояние гасится.
   const { prStates } = usePrStates({
     runId,
-    enabled: run?.status === 'awaiting_merge',
+    enabled: showPublicationTab && run?.status === 'awaiting_merge',
   });
 
   const { outboundRecords, loading: hooksLoading } = useRunHooksPolling(runId, {
@@ -215,7 +216,7 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
             children: <RunTakeoverTab takeoverPayload={takeoverPayload} />,
           }]
         : []),
-      {
+      ...(showPublicationTab ? [{
         key: 'publish',
         label: t('runDetail.tabPublish'),
         children: (
@@ -228,7 +229,7 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
             onRetryPublish={retryPublish}
           />
         ),
-      },
+      }] : []),
       {
         key: 'audit',
         label: t('runDetail.tabAudit'),

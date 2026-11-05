@@ -1,8 +1,7 @@
 /**
- * TimelineSidePanel — правая боковая панель с execution-timeline. Порт строк
- * 1390-1418 v1 (Card flow-debugger-right-card).
+ * TimelineSidePanel — карточка execution-timeline под списком версий.
  *
- * Не владеет state — все props из композитора. DOM/className 1:1 с v1.
+ * Не владеет state — все props из композитора.
  */
 
 import { Button, Card, Typography } from 'antd';
@@ -16,24 +15,25 @@ const { Text } = Typography;
 
 export interface TimelineSidePanelProps {
   nodeExecutions: NodeExecutionLike[];
+  selectedNodeExecutionId?: string | null;
   onSelectExec: (exec: NodeExecutionLike) => void;
   onHide: () => void;
 }
 
 export function TimelineSidePanel({
   nodeExecutions,
+  selectedNodeExecutionId,
   onSelectExec,
   onHide,
 }: TimelineSidePanelProps): JSX.Element {
   const { t } = useTranslation();
   return (
-    <div className="flow-debugger-right-column">
       <Card
         className="flow-debugger-right-card"
         size="small"
         title={(
           <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
-            <Text strong style={{ fontSize: 12 }}>{t('flowDebug.panelTimeline')}</Text>
+            <Text strong style={{ fontSize: 12 }}>{t('runConsole.executionTimeline')}</Text>
             <Button
               className="flow-debugger-hide-btn"
               type="text"
@@ -46,10 +46,10 @@ export function TimelineSidePanel({
           </div>
         )}
       >
-        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 12px' }}>
-          <ExecutionTimeline nodeExecutions={nodeExecutions} onSelectExec={onSelectExec} />
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+          <ExecutionTimeline nodeExecutions={nodeExecutions} selectedNodeExecutionId={selectedNodeExecutionId}
+            onSelectExec={onSelectExec} />
         </div>
       </Card>
-    </div>
   );
 }

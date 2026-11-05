@@ -196,6 +196,8 @@ export interface NodeDetailPanelProps {
   nodeExecutions?: NodeExecutionLike[];
   activeTabKey?: string | null;
   onTabChange?: ((key: string) => void) | null;
+  /** Debug не показывает публикацию в виджете информации о run. */
+  showPublicationTab?: boolean;
   onRunUpdated?: () => void | Promise<void>;
 }
 

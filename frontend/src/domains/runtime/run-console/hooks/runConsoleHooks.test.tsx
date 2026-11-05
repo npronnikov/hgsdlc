@@ -1016,9 +1016,10 @@ describe('useRunList.test', () => {
       projectId: null,
       statuses: null,
       search: null,
+      debugMode: false,
     });
-    expect(fetchRunListCountsMock).toHaveBeenCalledTimes(1);
-    expect(fetchRunCreatorsMock).toHaveBeenCalledTimes(1);
+    expect(fetchRunListCountsMock).toHaveBeenCalledWith(expect.objectContaining({ debugMode: false }));
+    expect(fetchRunCreatorsMock).toHaveBeenCalledWith(false);
     expect(result.current.total).toBe(12);
     expect(result.current.creators).toEqual(['admin', 'igor']);
     expect(result.current.stats).toEqual({

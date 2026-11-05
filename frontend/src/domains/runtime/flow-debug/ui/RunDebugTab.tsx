@@ -26,6 +26,8 @@ export interface RunDebugTabProps {
   nodeExecutions: NodeExecutionLike[];
   isActive: boolean;
   selectedRunId: string | null;
+  selectedNodeId: string | null;
+  graphFocusRequest?: { runId: string; nodeId: string; requestId: number } | null;
   onNodeClick: (node: { id?: string | null } | null) => void;
 }
 
@@ -34,6 +36,8 @@ export function RunDebugTab({
   nodeExecutions,
   isActive,
   selectedRunId,
+  selectedNodeId,
+  graphFocusRequest,
   onNodeClick,
 }: RunDebugTabProps): JSX.Element {
   const { t } = useTranslation();
@@ -45,6 +49,8 @@ export function RunDebugTab({
             flowSnapshot={run.flow_snapshot}
             nodeExecutions={nodeExecutions as never}
             activeNodeId={run.current_node_id}
+            selectedNodeId={selectedNodeId}
+            focusRequest={graphFocusRequest?.runId === selectedRunId ? graphFocusRequest : null}
             isActive={isActive}
             onNodeClick={onNodeClick}
           />

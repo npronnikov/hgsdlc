@@ -1824,6 +1824,58 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void runListDebugModeFilterKeepsPaginationCountsAndCreatorsConsistent() throws Exception {
+        RunEntity regularRun = persistRun(project, "regular-filter-flow@1.0",
+                Instant.now().minusSeconds(300), RunStatus.COMPLETED, false);
+        regularRun.setCreatedBy("regular-filter-user");
+        runRepository.save(regularRun);
+        RunEntity debugRun = persistRun(project, "debug-filter-flow@1.0",
+                Instant.now().minusSeconds(200), RunStatus.FAILED, true);
+        debugRun.setCreatedBy("debug-filter-user");
+        runRepository.save(debugRun);
+
+        mockMvc.perform(get("/api/runs")
+                        .param("page", "0").param("size", "1")
+                        .param("debug_mode", "false")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].run_id").value(regularRun.getId().toString()));
+
+        mockMvc.perform(get("/api/runs/count")
+                        .param("debug_mode", "false")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.count").value(1))
+                .andExpect(jsonPath("$.data.by_status.completed").value(1))
+                .andExpect(jsonPath("$.data.by_status.failed").doesNotExist());
+
+        mockMvc.perform(get("/api/runs")
+                        .param("debug_mode", "true")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].run_id").value(debugRun.getId().toString()));
+
+        mockMvc.perform(get("/api/runs/count")
+                        .param("debug_mode", "true")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.count").value(1))
+                .andExpect(jsonPath("$.data.by_status.failed").value(1));
+
+        MvcResult creatorsResult = mockMvc.perform(get("/api/runs/creators")
+                        .param("debug_mode", "false")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn();
+        String creators = objectMapper.readTree(creatorsResult.getResponse().getContentAsString())
+                .path("data").toString();
+        assertTrue(creators.contains("regular-filter-user"));
+        assertFalse(creators.contains("debug-filter-user"));
+    }
+
+    @Test
     void runListCountAndCreatorsAreTeamScopedForTeamUser() throws Exception {
         var team = createTeam("run-list-scope");
         String teamToken = teamUserToken(team.getId(), TeamRole.TEAM_MEMBER);

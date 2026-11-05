@@ -854,7 +854,7 @@ describe('FlowEditorPage graph canvas', () => {
     render(<FlowEditorPage />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: /Actions/ })).toBeInTheDocument());
     const options = saveFlow.mock.calls[0]?.[0] as {
       shouldApplyResult?: () => boolean;
       shouldApplyVersionsResult?: () => boolean;
@@ -1143,7 +1143,8 @@ describe('FlowEditorPage graph canvas', () => {
       setIsEditing,
     });
     const { rerender } = render(<FlowEditorPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
+    fireEvent.click(screen.getByRole('button', { name: /Actions/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Publish/ }));
     await waitFor(() => expect(saveFlow).toHaveBeenCalledTimes(1));
 
     testState.editor = buildEditor('TB', {

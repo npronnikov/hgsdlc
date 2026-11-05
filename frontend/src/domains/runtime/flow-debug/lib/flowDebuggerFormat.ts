@@ -21,8 +21,7 @@ export { ACTIVE_RUN_STATUSES };
 
 /** Список панелей в dropdown Views (R9: порядок и ключи 1:1). */
 export const DEBUG_VIEW_PANELS = [
-  { key: 'versions', labelKey: 'flowDebug.panelVersions' },
-  { key: 'runs', labelKey: 'flowDebug.panelRuns' },
+  { key: 'runs', labelKey: 'runConsole.panelRun' },
   { key: 'graph', labelKey: 'flowDebug.panelGraph' },
   { key: 'timeline', labelKey: 'flowDebug.panelTimeline' },
   { key: 'info', labelKey: 'flowDebug.panelInformation' },
