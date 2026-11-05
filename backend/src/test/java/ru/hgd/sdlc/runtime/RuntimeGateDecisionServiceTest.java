@@ -133,7 +133,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 gate = gateInstanceRepository.save(gate);
             }
             gateDecisionService.requestRework(gate.getId(), new ReworkGateCommand(gate.getResourceVersion(),
-                    "Explicit comment", "Explicit instruction", false,
+                    "Explicit comment", "Explicit instruction", true,
                     mode.equals("final") ? "resume_previous_session" : "new_session", List.of()), techApprover);
         }
         var payload = objectMapper.readTree(gateInstanceRepository.findById(gate.getId()).orElseThrow().getPayloadJson());
@@ -149,7 +149,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         Assertions.assertTrue(instruction.contains("src/removed.ts"));
         Assertions.assertTrue(instruction.contains("BASE"));
         Assertions.assertTrue(instruction.contains("historical selection"));
-        Assertions.assertEquals(mode.equals("automatic") ? "keep" : "discard", payload.path("mode").asText());
+        Assertions.assertEquals("keep", payload.path("mode").asText());
         Assertions.assertEquals(mode.equals("final") ? "resume_previous_session" : "new_session",
                 payload.path("session_policy_effective").asText());
         Assertions.assertEquals(mode.equals("direct") ? 1 : 2, reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gate.getId()).size());
