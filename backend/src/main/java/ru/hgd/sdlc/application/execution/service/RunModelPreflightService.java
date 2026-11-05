@@ -54,7 +54,8 @@ public class RunModelPreflightService implements RunModelPreflightUseCase {
         }
         FlowVersion flow = workflowRepository.findFirstByCanonicalName(command.flowCanonicalName())
                 .orElseThrow(() -> new NotFoundException("Flow not found: " + command.flowCanonicalName()));
-        if (flow.getStatus() != FlowStatus.PUBLISHED) {
+        if (flow.getStatus() != FlowStatus.PUBLISHED
+                && !(command.debugMode() && flow.getStatus() == FlowStatus.DRAFT)) {
             throw new ValidationException("Flow is not published: " + command.flowCanonicalName());
         }
         if (flow.getLifecycleStatus() != null && flow.getLifecycleStatus() != FlowLifecycleStatus.ACTIVE) {

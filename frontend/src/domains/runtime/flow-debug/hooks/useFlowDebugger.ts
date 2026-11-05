@@ -15,8 +15,8 @@
  */
 
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Form, type FormInstance } from 'antd';
+import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Form, type FormInstance, type UploadFile } from 'antd';
 import { parse as parseYaml } from 'yaml';
 import { useTranslation } from 'react-i18next';
 import { isRunActive, message, isFormValidationError } from '@shared/index';
@@ -40,7 +40,7 @@ import {
   type DebugContinuationOperation,
 } from '../api/flowDebugApi';
 import { cancelRun, recoverRun, retryRun } from '@domains/runtime/run-console';
-import { fetchProjects } from '@domains/runtime/run-launch';
+import { fetchProjects, type RunModelPreflightResponse } from '@domains/runtime/run-launch';
 import { repositoryAliases, type PipelineProject } from '@domains/project/pipeline';
 import {
   buildRepositoryMappingState,
@@ -112,6 +112,19 @@ export interface RunDraftRepoSelection {
   missingFlowAliases: string[];
   duplicateTargets: string[];
   contextOnlyAliases: string[];
+  onMappingChange?: (flowAlias: string, projectAlias: string) => void;
+  repositoryBranches?: Array<{ alias: string; defaultBranch: string }>;
+}
+
+export interface DebugLaunchFormValues {
+  feature_request: string;
+  env: Record<string, string>;
+  gate_mode?: string;
+  run_model?: string;
+  external_gate_bindings?: Record<string, string>;
+  repository_branch_overrides?: Record<string, string>;
+  flow_repository_alias?: string;
+  user_files?: UploadFile[];
 }
 
 export interface UseFlowDebuggerArgs {
@@ -168,7 +181,7 @@ export interface UseFlowDebuggerResult {
   runDraftModalOpen: boolean;
   setRunDraftModalOpen: (open: boolean) => void;
   runDraftRequiredEnvVars: string[];
-  runDraftForm: FormInstance<{ feature_request: string; env: Record<string, string> }>;
+  runDraftForm: FormInstance<DebugLaunchFormValues>;
   // Selected node info.
   selectedNodeId: string | null;
   setSelectedNodeId: (id: string | null) => void;
@@ -185,7 +198,7 @@ export interface UseFlowDebuggerResult {
   breadcrumbProjectText: string | null;
   // Actions.
   openRunDraftDialog: () => Promise<void>;
-  confirmRunDraft: () => Promise<void>;
+  confirmRunDraft: (modelPreflight?: RunModelPreflightResponse | null) => Promise<void>;
   publishDraftAction: (opts?: { release?: boolean }) => Promise<void>;
   retryRunAction: () => Promise<void>;
   stopRunAction: () => Promise<void>;
@@ -253,7 +266,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
   const operationRunIdRef = useRef(selectedRunId);
   operationRunIdRef.current = selectedRunId;
 
-  const [runDraftForm] = Form.useForm<{ feature_request: string; env: Record<string, string> }>();
+  const [runDraftForm] = Form.useForm<DebugLaunchFormValues>();
 
   // @version-часть flowId и preferredRunId приходят из URL, но их смена (в т.ч. наша
   // собственной синхронизацией) не перезагружает данные — база (baseFlowId) та же.
@@ -601,8 +614,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       : null
   ), [draftIsMultirepository, draftFlowAliases, selectedRepositoryAliases, repositoryAliasMapping]);
 
-  // Single-repo драфт: flow_repository_alias не вводится — автодефолт «первый выбранный»
-  // (паритет со скрытым полем flow_repository_alias на странице запуска).
+  // Single-repo драфт: первый выбранный репозиторий служит дефолтом артефактов.
   const flowRepositoryAlias = selectedRepositoryAliases[0] ?? null;
 
   // Жёсткие блоки (не чинятся в модалке Run Draft) — гейтят кнопку в header и openRunDraftDialog.
@@ -643,9 +655,8 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectAliasSignature]);
 
-  // Дефолты маппинга при смене алиасов драфта или выбора репо. Маппинг не вводится
-  // юзером (паритет со страницей запуска): merge всегда даёт identity-приоритет +
-  // первый свободный таргет без дублей.
+  // При смене состава репозиториев сохраняем допустимые ручные соответствия и
+  // заполняем только отсутствующие значения.
   useEffect(() => {
     setRepositoryAliasMapping((current) => mergeRepositoryAliasMappingForSelection({
       flowAliases: draftFlowAliases,
@@ -671,9 +682,16 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       missingFlowAliases: repositoryMappingState?.missingFlowAliases ?? [],
       duplicateTargets: repositoryMappingState?.duplicateTargets ?? [],
       contextOnlyAliases: repositoryMappingState?.contextOnlyAliases ?? [],
+      onMappingChange: (flowAlias, projectAlias) => {
+        setRepositoryAliasMapping((current) => ({ ...current, [flowAlias]: projectAlias }));
+      },
+      repositoryBranches: (selectedProject?.repositories || []).map((repo) => ({
+        alias: String(repo.alias || ''),
+        defaultBranch: String(repo.default_branch || ''),
+      })),
     };
   }, [draftFlowAliases, draftIsMultirepository, handleRepositoryAliasesChange, projectIsMultirepo,
-    projectRepositoryAliasList, repositoryMappingState, selectedRepositoryAliases]);
+    projectRepositoryAliasList, repositoryMappingState, selectedRepositoryAliases, selectedProject]);
 
   const projectNameById = useMemo(
     () => new Map(projects.map((project) => [project.id, project.name ?? ''])),
@@ -687,8 +705,8 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
   }, [projectNameById, run, selectedProjectId, t]);
 
   const runDraft = useCallback(async (
-    featureRequest: string,
-    envValues: Record<string, string>,
+    values: DebugLaunchFormValues,
+    confirmedModelReplacements: Array<{ node_id: string; configured_model: string; effective_model: string }>,
   ): Promise<boolean> => {
     if (!flow || !selectedProjectId) {
       message.error(t('flowDebug.toastSelectProjectBeforeRun'));
@@ -712,8 +730,8 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       const created = await startDebugRun({
         projectId: selectedProject.id,
         flowCanonicalName: debugCanonicalName,
-        featureRequest,
-        envValues,
+        featureRequest: values.feature_request,
+        envValues: values.env,
         repositoryAliases: selectedRepositoryAliases,
         // effectiveMapping уже полный (ключи = flow aliases, таргеты уникальны) —
         // ровно то, что ждёт бэкенд validateAliasMapping; шлём только для multirepo-драфта
@@ -721,8 +739,16 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
         repositoryAliasMapping: draftIsMultirepository
           ? repositoryMappingState?.effectiveMapping
           : undefined,
-        // run-launch parity: скрытый автодефолт «первый выбранный» (single-repo драфт).
-        flowRepositoryAlias: draftIsMultirepository ? undefined : (flowRepositoryAlias ?? undefined),
+        // Для single-repo Flow пользователь может выбрать репозиторий артефактов.
+        flowRepositoryAlias: draftIsMultirepository ? undefined
+          : (values.flow_repository_alias || flowRepositoryAlias || undefined),
+        repositoryBranchOverrides: values.repository_branch_overrides,
+        gateMode: values.gate_mode,
+        runModel: values.run_model,
+        externalGateBindings: values.external_gate_bindings,
+        confirmedModelReplacements,
+        userFiles: values.user_files,
+        expectedDraftResourceVersion: draftVersion?.resource_version,
       });
       const newRunId = created.run_id;
       const runsData = await loadDebugRuns(debugCanonicalName);
@@ -737,7 +763,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     } finally {
       setStarting(false);
     }
-  }, [debugCanonicalName, draftIsMultirepository, flow, flowRepositoryAlias,
+  }, [debugCanonicalName, draftIsMultirepository, draftVersion?.resource_version, flow, flowRepositoryAlias,
     projects, repositoryMappingState, runDraftReposReady, selectRun, selectedProjectId,
     selectedRepositoryAliases, setCenterTab, t]);
 
@@ -794,22 +820,38 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       handleRepositoryAliasesChange(projectRepositoryAliasList);
     }
     setRunDraftRequiredEnvVars(envKeys);
-    runDraftForm.setFieldsValue({
-      feature_request: '',
-      env: {},
-    });
+    if (runDraftForm.getFieldValue('feature_request') === undefined) {
+      runDraftForm.setFieldsValue({ feature_request: '', env: {}, gate_mode: 'require_all_gates' });
+    }
     setRunDraftModalOpen(true);
   }, [baseFlowId, debugCanonicalName, draftFlowAliases, draftIsMultirepository, draftVersion?.version,
     flow, handleRepositoryAliasesChange, isDraftDirty, projectRepositoryAliasList, runDraftForm,
     selectedRepositoryAliases.length, setCenterTab, t]);
 
-  const confirmRunDraft = useCallback(async () => {
+  const confirmRunDraft = useCallback(async (modelPreflight?: RunModelPreflightResponse | null) => {
     try {
       const values = await runDraftForm.validateFields();
-      const started = await runDraft(
-        values.feature_request,
-        values.env || {},
-      );
+      const selectedModel = values.run_model || modelPreflight?.selected_model;
+      const replacements = (modelPreflight?.unavailable_model_nodes || []).map((item) => ({
+        node_id: item.node_id,
+        configured_model: item.configured_model,
+        effective_model: selectedModel || item.effective_model,
+      }));
+      if (replacements.length > 0) {
+        const confirmed = await new Promise<boolean>((resolve) => {
+          modal.confirm({
+            title: t('runLaunch.replaceModelsTitle'),
+            content: createElement('div', null, replacements.map((item) => createElement(
+              'div', { key: item.node_id },
+              `${item.node_id}: ${item.configured_model} → ${item.effective_model}`,
+            ))),
+            onOk: () => resolve(true),
+            onCancel: () => resolve(false),
+          });
+        });
+        if (!confirmed) return;
+      }
+      const started = await runDraft(values, replacements);
       if (started) {
         setRunDraftModalOpen(false);
         runDraftForm.resetFields();
@@ -820,7 +862,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
         message.errorFrom(err, t('flowDebug.toastFailedStartDebugRun'));
       }
     }
-  }, [runDraft, runDraftForm, t]);
+  }, [modal, runDraft, runDraftForm, t]);
 
   const publishDraftAction = useCallback(async (opts: { release?: boolean } = {}): Promise<void> => {
     const release = opts.release === true;

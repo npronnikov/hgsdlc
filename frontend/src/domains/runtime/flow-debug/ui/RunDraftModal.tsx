@@ -1,34 +1,21 @@
-/**
- * RunDraftModal — модалка "Run Draft".
- *
- * Форма запуска debug-run как на странице запуска: проект выбирается здесь же
- * (селект с поиском), feature_request / env-переменные из YAML draft'а и для
- * мультирепо-проекта — репо-секция: просто выбор репозиториев. Соответствие репо ↔
- * псевдоним сценария не настраивается — оно вычисляется автоматически (identity +
- * первый свободный) и показывается сводкой текстом; flow_repository_alias — скрытый
- * автодефолт «первый выбранный» (useFlowDebugger). Жёсткие блоки (нет репо у проекта,
- * мультирепо-драфт в одноколоночном проекте и т.п.) — алертом, OK гейтится ими и
- * мягкой готовностью репо-выбора. Состояние живёт в useFlowDebugger (переживает close),
- * модалка чисто презентационная. publish_mode и work_branch не вводятся: debug-run
- * всегда идёт publish_mode=branch, ветку debug/<runId> назначает сервер.
- */
+/** Форма запуска draft Flow внутри Debug; modal-режим оставлен для совместимости. */
 
 import type { FormInstance } from 'antd';
-import { Alert, Card, Form, Input, Modal, Select, Typography } from 'antd';
+import { Alert, Button, Card, Form, Input, Modal, Select, Space, Typography, Upload } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
-import type { FlowDebugLaunchBlock, RunDraftRepoSelection } from '../hooks/useFlowDebugger';
+import { ExternalGateSection, userFilesValidator, type ExternalGatePreflightNode, type RunModelPreflightResponse } from '@domains/runtime/run-launch';
+import type { DebugLaunchFormValues, FlowDebugLaunchBlock, RunDraftRepoSelection } from '../hooks/useFlowDebugger';
 
 export interface RunDraftModalProps {
   open: boolean;
   starting: boolean;
-  runDraftForm: FormInstance<{
-    feature_request: string;
-    env: Record<string, string>;
-  }>;
+  runDraftForm: FormInstance<DebugLaunchFormValues>;
   runDraftRequiredEnvVars: string[];
   /** Проект выбирается в модалке (паритет со страницей запуска). */
-  projects: Array<{ id: string; name?: string }>;
+  projects: Array<{ id: string; name?: string; repositories?: Array<{
+    alias?: string; default_branch?: string;
+  }> | null }>;
   selectedProjectId: string | null;
   onSelectedProjectIdChange: (id: string | null) => void;
   /** Жёсткая причина блока (ключ i18n + интерполяция) — алерт в модалке, гейтит OK. */
@@ -37,6 +24,17 @@ export interface RunDraftModalProps {
   reposReady: boolean;
   /** Репо-секция: null — проект одноколоночный, секция не рендерится. */
   repoSelection?: RunDraftRepoSelection | null;
+  draftLabel?: string;
+  modelPreflight?: RunModelPreflightResponse | null;
+  modelLoading?: boolean;
+  modelError?: string | null;
+  onRetryModelPreflight?: () => void;
+  externalGateNodes?: ExternalGatePreflightNode[];
+  externalGateLoading?: boolean;
+  externalGateError?: string | null;
+  onRetryExternalGatePreflight?: () => void;
+  preflightReady?: boolean;
+  embedded?: boolean;
   onOk: () => void;
   onCancel: () => void;
 }
@@ -48,9 +46,7 @@ function repoSelectOptions(aliases: string[]): Array<{ value: string; label: str
 function RepoSelectionCard({ repoSelection }: { repoSelection: RunDraftRepoSelection }): JSX.Element {
   const { t } = useTranslation();
   const selected = repoSelection.selectedRepositoryAliases;
-  // Сводка «репозиторий → псевдоним сценария» (паритет со summary страницы запуска):
-  // соответствие вычисляется автоматически (identity + первый свободный), репо без
-  // таргета — «только контекст». Никаких настраиваемых полей маппинга.
+  // Сводка «репозиторий → псевдоним сценария»; маппинг можно изменить ниже.
   const flowAliasByRepo = new Map(
     Object.entries(repoSelection.effectiveMapping).map(([flowAlias, repo]) => [repo, flowAlias]),
   );
@@ -77,6 +73,15 @@ function RepoSelectionCard({ repoSelection }: { repoSelection: RunDraftRepoSelec
       </Form.Item>
       {repoSelection.draftIsMultirepository && (
         <>
+          {repoSelection.draftFlowAliases.map((alias) => (
+            <Form.Item key={alias} label={`${alias} →`} style={{ marginBottom: 8 }}>
+              <Select
+                value={repoSelection.effectiveMapping[alias]}
+                options={repoSelectOptions(selected)}
+                onChange={(projectAlias) => repoSelection.onMappingChange?.(alias, projectAlias)}
+              />
+            </Form.Item>
+          ))}
           <Typography.Text
             type="secondary"
             data-testid={TESTIDS.flowDebug.runDraftMappingSummary}
@@ -106,26 +111,34 @@ export function RunDraftModal({
   launchBlock,
   reposReady,
   repoSelection,
+  draftLabel,
+  modelPreflight,
+  modelLoading = false,
+  modelError,
+  onRetryModelPreflight,
+  externalGateNodes = [],
+  externalGateLoading = false,
+  externalGateError,
+  onRetryExternalGatePreflight,
+  preflightReady = true,
+  embedded = false,
   onOk,
   onCancel,
 }: RunDraftModalProps): JSX.Element {
   const { t } = useTranslation();
-  return (
-    <Modal
-      title={t('flowDebug.runDraft')}
-      open={open}
-      okText={t('flowDebug.runDraft')}
-      cancelText={t('common.cancel')}
-      okButtonProps={{
-        'data-testid': TESTIDS.flowDebug.runDraftConfirm,
-        disabled: !reposReady || !!launchBlock,
-      }}
-      confirmLoading={starting}
-      onOk={onOk}
-      onCancel={onCancel}
-      destroyOnHidden
-    >
-      <Form form={runDraftForm} layout="vertical">
+  const project = projects.find((item) => item.id === selectedProjectId);
+  const repositories = (project?.repositories || []).filter((item) => item.alias);
+  const selectedAliases = repoSelection?.selectedRepositoryAliases || repositories.map((item) => item.alias || '');
+  const featureRequest = Form.useWatch('feature_request', runDraftForm) as string | undefined;
+  const envValues = Form.useWatch('env', runDraftForm) as Record<string, string> | undefined;
+  const selectedRunModel = Form.useWatch('run_model', runDraftForm) as string | undefined;
+  const missingEnv = runDraftRequiredEnvVars.filter((key) => !String(envValues?.[key] || '').trim());
+  const canLaunch = reposReady && !launchBlock && preflightReady
+    && Boolean(featureRequest?.trim()) && missingEnv.length === 0
+    && (!modelPreflight?.available_models.length || Boolean(selectedRunModel));
+  const content = (
+    <Form form={runDraftForm} layout="vertical">
+        {draftLabel && <Typography.Text type="secondary">{draftLabel}</Typography.Text>}
         <Form.Item label={t('runLaunch.fieldProject')}>
           <Select
             showSearch
@@ -157,7 +170,32 @@ export function RunDraftModal({
             placeholder={t('flowDebug.phFeatureRequest')}
           />
         </Form.Item>
+        <Form.Item
+          label={t('runLaunch.fieldUserFiles')}
+          name="user_files"
+          valuePropName="fileList"
+          getValueFromEvent={(event: { fileList?: unknown[] }) => event?.fileList || []}
+          rules={[userFilesValidator(t)]}
+        >
+          <Upload beforeUpload={() => false} multiple accept=".md,.txt,.json,.xml,.xsd,.yaml,.yml,.docx,.doc,.xlsx,.xls">
+            <Typography.Link>{t('runLaunch.attachUserFiles')}</Typography.Link>
+          </Upload>
+        </Form.Item>
         {repoSelection && <RepoSelectionCard repoSelection={repoSelection} />}
+        {repoSelection && !repoSelection.draftIsMultirepository && selectedAliases.length > 1 && (
+          <Form.Item name="flow_repository_alias" label={t('runLaunch.artifactsRepositoryLabel')}>
+            <Select options={repoSelectOptions(selectedAliases)} placeholder={selectedAliases[0]} />
+          </Form.Item>
+        )}
+        {repositories.filter((repo) => selectedAliases.includes(repo.alias || '')).map((repo) => (
+          <Form.Item
+            key={repo.alias}
+            name={['repository_branch_overrides', repo.alias || '']}
+            label={t('runLaunch.checkoutBranchOverride', { alias: repo.alias })}
+          >
+            <Input placeholder={repo.default_branch || 'main'} />
+          </Form.Item>
+        ))}
         {runDraftRequiredEnvVars.length > 0 && (
           <Card size="small" title={t('flowDebug.cardTitleEnvVars')} style={{ marginBottom: 8 }}>
             {runDraftRequiredEnvVars.map((key) => (
@@ -172,7 +210,77 @@ export function RunDraftModal({
             ))}
           </Card>
         )}
-      </Form>
+        {missingEnv.length > 0 && (
+          <Alert type="warning" showIcon style={{ marginBottom: 12 }}
+            message={t('flowDebug.missingLaunchEnv', { names: missingEnv.join(', ') })} />
+        )}
+        <Form.Item name="gate_mode" label={t('runLaunch.fieldGateMode')} initialValue="require_all_gates">
+          <Select options={[
+            { value: 'require_all_gates', label: t('runLaunch.gateModeRequireAll') },
+            { value: 'skip_all_gates', label: t('runLaunch.gateModeSkipAll') },
+            { value: 'require_po_gates_only', label: t('runLaunch.gateModeRequirePoOnly') },
+          ]} />
+        </Form.Item>
+        <Alert type="info" showIcon message={`${t('runLaunch.fieldPublishMode')}: local · debug/<runId>`} style={{ marginBottom: 12 }} />
+        {modelError && <Alert type="error" showIcon message={t('runLaunch.modelsUnavailable')}
+          description={modelError} action={onRetryModelPreflight && <Button size="small" onClick={onRetryModelPreflight}>{t('common.retry')}</Button>} />}
+        {modelLoading && <Typography.Text type="secondary">{t('runLaunch.modelsLoading')}</Typography.Text>}
+        {modelPreflight && modelPreflight.available_models.length > 0 && (
+          <Form.Item name="run_model" label={t('runLaunch.fieldRunModel')}
+            rules={[{ required: true, message: t('runLaunch.validationSelectRunModel') }]}>
+            <Select options={modelPreflight.available_models.map((model) => ({
+              value: model.model_id, label: model.name ? `${model.name} (${model.model_id})` : model.model_id,
+            }))} />
+          </Form.Item>
+        )}
+        {(modelPreflight?.unavailable_model_nodes.length || 0) > 0 && (
+          <Alert type="warning" showIcon message={t('runLaunch.modelsUnavailableNodes', {
+            count: modelPreflight?.unavailable_model_nodes.length,
+          })} style={{ marginBottom: 12 }} />
+        )}
+        {externalGateError && <Alert type="error" showIcon message={externalGateError}
+          action={onRetryExternalGatePreflight && <Button size="small" onClick={onRetryExternalGatePreflight}>{t('common.retry')}</Button>} />}
+        {externalGateLoading && externalGateNodes.length === 0 && (
+          <Typography.Text type="secondary">{t('runLaunch.externalGateLoading')}</Typography.Text>
+        )}
+        <ExternalGateSection nodes={externalGateNodes} loading={externalGateLoading} />
+    </Form>
+  );
+  if (embedded) {
+    return open ? (
+      <Card
+        className="flow-debugger-center-card run-launch-form-card"
+        title={t('flowDebug.runDraft')}
+        extra={<Space>
+          <Button onClick={onCancel}>{t('common.cancel')}</Button>
+          <Button type="primary" loading={starting} disabled={!canLaunch}
+            data-testid={TESTIDS.flowDebug.runDraftConfirm} onClick={onOk}>
+            {t('flowDebug.runDraft')}
+          </Button>
+        </Space>}
+        style={{ height: '100%', overflowY: 'auto' }}
+      >
+        {content}
+      </Card>
+    ) : <></>;
+  }
+  return (
+    <Modal
+      title={t('flowDebug.runDraft')}
+      open={open}
+      okText={t('flowDebug.runDraft')}
+      cancelText={t('common.cancel')}
+      okButtonProps={{
+        'data-testid': TESTIDS.flowDebug.runDraftConfirm,
+        disabled: !canLaunch,
+      }}
+      confirmLoading={starting}
+      onOk={onOk}
+      onCancel={onCancel}
+      destroyOnHidden
+      width={920}
+    >
+      {content}
     </Modal>
   );
 }

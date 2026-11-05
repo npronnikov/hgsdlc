@@ -211,6 +211,17 @@ class RunModelPreflightServiceTest {
     }
 
     @Test
+    void debugPreflightAcceptsDraftFlow() {
+        stubPublishedFlow(publishedFlow(FlowStatus.DRAFT, FlowLifecycleStatus.ACTIVE));
+
+        RunModelPreflightResult result = service.preflight(
+                new RunModelPreflightCommand(PROJECT_ID, CANONICAL_NAME, "model-b", true), user);
+
+        Assertions.assertEquals("model-b", result.selectedModel());
+        Assertions.assertEquals(1, result.unavailableModelNodes().size());
+    }
+
+    @Test
     void preflightRejectsDeprecatedFlow() {
         FlowVersion deprecated = publishedFlow(FlowStatus.PUBLISHED, FlowLifecycleStatus.DEPRECATED);
         stubPublishedFlow(deprecated);

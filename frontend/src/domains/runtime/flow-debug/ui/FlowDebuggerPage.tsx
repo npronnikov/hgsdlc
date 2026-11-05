@@ -28,7 +28,7 @@
 
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { Alert, Badge, Button, Spin, Tag, Typography, Space } from 'antd';
+import { Alert, Badge, Button, Form, Spin, Tag, Typography, Space } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -39,6 +39,7 @@ import {
   storeVisiblePanels,
 } from '@shared/index';
 import { HeaderBreadcrumbChipsPortal } from '@app/shell';
+import { externalGateLaunchReady, useExternalGatePreflight, useRunModelPreflight } from '@domains/runtime/run-launch';
 
 import { useFlowDebugger } from '../hooks/useFlowDebugger';
 import {
@@ -133,6 +134,28 @@ export function FlowDebuggerPage(): JSX.Element {
     continuationNodeId, continuationOptions, continuationOperation, continuationLoading, continuationSubmitting,
     openContinuation, closeContinuation, confirmContinuation, retryContinuation, draftSaveConfirmed,
   } = dbg;
+
+  const modelPreflight = useRunModelPreflight({
+    form: runDraftForm,
+    projectId: runDraftModalOpen ? selectedProjectId : null,
+    flowCanonicalName: runDraftModalOpen ? debugCanonicalName : null,
+    flowRevision: draftVersion?.resource_version,
+    debugMode: true,
+  });
+  const externalGatePreflight = useExternalGatePreflight(
+    runDraftModalOpen ? selectedProjectId : null,
+    runDraftModalOpen ? debugCanonicalName : null,
+    true,
+    draftVersion?.resource_version,
+  );
+  const externalGateBindings = Form.useWatch('external_gate_bindings', runDraftForm) as
+    | Record<string, string> | undefined;
+  const externalGateReady = Boolean(selectedProjectId && debugCanonicalName
+    && externalGatePreflight.resolvedFor === `${selectedProjectId}\u0000${debugCanonicalName}`
+    && externalGatePreflight.resolvedRevision === draftVersion?.resource_version
+    && !externalGatePreflight.loading && !externalGatePreflight.error
+    && externalGateLaunchReady(externalGatePreflight.nodes, externalGateBindings));
+  const debugLaunchReady = modelPreflight.ready && externalGateReady;
 
   const continuationPending = continuationOperation?.status === 'NEEDS_RESTORE'
     || continuationOperation?.status === 'RESTORING' || continuationOperation?.status === 'PREPARED'
@@ -235,6 +258,43 @@ export function FlowDebuggerPage(): JSX.Element {
     ? `${draftVersion.version}:${draftVersion.resource_version ?? draftVersion.saved_at ?? ''}`
     : 'none';
   if (!isDraftDirty) mountedDraftContentKeyRef.current = draftContentKey;
+
+  const launchForm = (
+    <RunDraftModal
+      embedded
+      open={runDraftModalOpen}
+      starting={starting}
+      runDraftForm={runDraftForm}
+      runDraftRequiredEnvVars={runDraftRequiredEnvVars}
+      projects={projects}
+      selectedProjectId={selectedProjectId}
+      onSelectedProjectIdChange={(id) => {
+        runDraftForm.setFieldsValue({
+          run_model: undefined,
+          external_gate_bindings: {},
+          repository_branch_overrides: {},
+          flow_repository_alias: undefined,
+        });
+        setSelectedProjectId(id);
+      }}
+      launchBlock={launchBlockReason}
+      reposReady={runDraftReposReady}
+      repoSelection={runDraftRepoSelection}
+      draftLabel={draftVersion?.version ? `${debugCanonicalName || ''} · v${draftVersion.version}` : undefined}
+      modelPreflight={modelPreflight.data}
+      modelLoading={modelPreflight.loading}
+      modelError={modelPreflight.error instanceof Error ? modelPreflight.error.message : null}
+      onRetryModelPreflight={modelPreflight.retry}
+      externalGateNodes={externalGatePreflight.nodes}
+      externalGateLoading={externalGatePreflight.loading}
+      externalGateError={externalGatePreflight.error instanceof Error
+        ? externalGatePreflight.error.message : null}
+      onRetryExternalGatePreflight={externalGatePreflight.retry}
+      preflightReady={debugLaunchReady}
+      onOk={() => { if (debugLaunchReady) void confirmRunDraft(modelPreflight.data); }}
+      onCancel={() => setRunDraftModalOpen(false)}
+    />
+  );
 
   return (
     <div className="flow-debugger-page">
@@ -353,13 +413,14 @@ export function FlowDebuggerPage(): JSX.Element {
           </div>
         )}
 
-        {(isGraphPanelVisible || isInfoPanelVisible) && (
+        {(isGraphPanelVisible || isInfoPanelVisible || runDraftModalOpen) && (
           <div
             ref={centerColumnRef}
             className={`flow-debugger-center-column${isInfoOnlyLayout ? ' flow-debugger-center-column--info-only' : ''}${hasResizableCenterPanels ? ' flow-debugger-center-column--resizable' : ''}`}
             style={centerColumnStyle}
           >
-            {isGraphPanelVisible && (
+            {runDraftModalOpen && launchForm}
+            {!runDraftModalOpen && isGraphPanelVisible && (
               <GraphCenterPanel
                 graphPanelRef={graphPanelRef}
                 isGraphFullscreen={isGraphFullscreen}
@@ -386,7 +447,7 @@ export function FlowDebuggerPage(): JSX.Element {
               />
             )}
 
-            {isInfoPanelVisible && (
+            {!runDraftModalOpen && isInfoPanelVisible && (
               <ExecutionInfoPanel
                 centerColumnRef={centerColumnRef}
                 infoPanelRef={infoPanelRef}
@@ -422,20 +483,6 @@ export function FlowDebuggerPage(): JSX.Element {
         )}
       </div>
 
-      <RunDraftModal
-        open={runDraftModalOpen}
-        starting={starting}
-        runDraftForm={runDraftForm}
-        runDraftRequiredEnvVars={runDraftRequiredEnvVars}
-        projects={projects}
-        selectedProjectId={selectedProjectId}
-        onSelectedProjectIdChange={setSelectedProjectId}
-        launchBlock={launchBlockReason}
-        reposReady={runDraftReposReady}
-        repoSelection={runDraftRepoSelection}
-        onOk={() => { void confirmRunDraft(); }}
-        onCancel={() => setRunDraftModalOpen(false)}
-      />
       <DebugContinuationModal
         open={Boolean(continuationNodeId) || restoreModalOpen}
         nodeId={continuationNodeId}

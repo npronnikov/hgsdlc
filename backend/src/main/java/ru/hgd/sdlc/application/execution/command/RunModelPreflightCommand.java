@@ -5,6 +5,10 @@ import java.util.UUID;
 public record RunModelPreflightCommand(
         UUID projectId,
         String flowCanonicalName,
-        String selectedModel
+        String selectedModel,
+        boolean debugMode
 ) {
+    public RunModelPreflightCommand(UUID projectId, String flowCanonicalName, String selectedModel) {
+        this(projectId, flowCanonicalName, selectedModel, false);
+    }
 }

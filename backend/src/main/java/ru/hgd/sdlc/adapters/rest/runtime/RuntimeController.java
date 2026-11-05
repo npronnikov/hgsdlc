@@ -85,7 +85,8 @@ public class RuntimeController {
             throw new ValidationException("Request body is required");
         }
         RunModelPreflightResult result = executionCommandUseCase.preflight(
-                new RunModelPreflightCommand(request.projectId(), request.flowCanonicalName(), request.selectedModel()),
+                new RunModelPreflightCommand(request.projectId(), request.flowCanonicalName(),
+                        request.selectedModel(), Boolean.TRUE.equals(request.debugMode())),
                 user
         );
         return new RunModelPreflightResponse(
@@ -942,8 +943,24 @@ public class RuntimeController {
             @JsonProperty("confirm_model_replacements") Boolean confirmModelReplacements,
             @JsonProperty("confirmed_model_replacements") List<ConfirmedModelReplacementRequest> confirmedModelReplacements,
             @JsonProperty("user_files") List<UserFileRequest> userFiles,
-            @JsonProperty("external_gate_bindings") Map<String, String> externalGateBindings
+            @JsonProperty("external_gate_bindings") Map<String, String> externalGateBindings,
+            @JsonProperty("expected_draft_resource_version") Long expectedDraftResourceVersion
     ) {
+        public RunCreateRequest(
+                UUID projectId, String flowCanonicalName, String featureRequest,
+                String aiSessionMode, String publishMode, String gateMode, String workBranch,
+                Map<String, Object> env, List<RunOutboundHookRequest> outboundHooks, Boolean debugMode,
+                List<String> repositoryAliases, Map<String, String> repositoryAliasMapping,
+                String flowRepositoryAlias, Map<String, String> repositoryBranchOverrides,
+                String runModel, Boolean confirmModelReplacements,
+                List<ConfirmedModelReplacementRequest> confirmedModelReplacements,
+                List<UserFileRequest> userFiles, Map<String, String> externalGateBindings
+        ) {
+            this(projectId, flowCanonicalName, featureRequest, aiSessionMode, publishMode, gateMode,
+                    workBranch, env, outboundHooks, debugMode, repositoryAliases, repositoryAliasMapping,
+                    flowRepositoryAlias, repositoryBranchOverrides, runModel, confirmModelReplacements,
+                    confirmedModelReplacements, userFiles, externalGateBindings, null);
+        }
         public RunCreateRequest(
                 UUID projectId,
                 String flowCanonicalName,
@@ -1154,8 +1171,13 @@ public class RuntimeController {
     public record RunModelPreflightRequest(
             @JsonProperty("project_id") UUID projectId,
             @JsonProperty("flow_canonical_name") String flowCanonicalName,
-            @JsonProperty("selected_model") String selectedModel
-    ) {}
+            @JsonProperty("selected_model") String selectedModel,
+            @JsonProperty("debug_mode") Boolean debugMode
+    ) {
+        public RunModelPreflightRequest(UUID projectId, String flowCanonicalName, String selectedModel) {
+            this(projectId, flowCanonicalName, selectedModel, false);
+        }
+    }
 
     public record RunModelPreflightResponse(
             @JsonProperty("available_models") List<RunModelResponse> availableModels,

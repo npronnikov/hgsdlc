@@ -6,6 +6,7 @@ export {
   fetchRunLaunchParams,
   preflightRunModels,
   createRun,
+  fileToBase64,
   fetchExternalGatePreflight,
   type CreateRunArgs,
   type ExternalGatePreflightNode,

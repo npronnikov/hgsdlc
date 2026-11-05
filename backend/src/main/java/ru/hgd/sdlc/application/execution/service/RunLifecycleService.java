@@ -127,6 +127,11 @@ public class RunLifecycleService {
         FlowVersion flowVersion = flowVersionRepository.findFirstByCanonicalName(command.flowCanonicalName())
                 .orElseThrow(() -> new NotFoundException("Flow not found: " + command.flowCanonicalName()));
         boolean debugMode = Boolean.TRUE.equals(command.debugMode());
+        if (debugMode && command.expectedDraftResourceVersion() != null
+                && (flowVersion.getStatus() != FlowStatus.DRAFT
+                || flowVersion.getResourceVersion() != command.expectedDraftResourceVersion())) {
+            throw new ru.hgd.sdlc.domain.shared.ConflictException("Draft changed before debug launch; refresh launch parameters");
+        }
         if (flowVersion.getStatus() != FlowStatus.PUBLISHED) {
             boolean draftDebugOk = debugMode && flowVersion.getStatus() == FlowStatus.DRAFT;
             if (!draftDebugOk) {
@@ -150,7 +155,8 @@ public class RunLifecycleService {
         flowModel.setCodingAgent(flowVersion.getCodingAgent());
         String modelResolutionJson = null;
         if (runModelResolutionService != null && hasAiNodes(flowModel)) {
-            boolean interactiveRunConsoleLaunch = launchSource == RunLaunchSource.RUN_CONSOLE && user != null;
+            boolean interactiveRunConsoleLaunch = (launchSource == RunLaunchSource.RUN_CONSOLE
+                    || launchSource == RunLaunchSource.FLOW_DEBUGGER) && user != null;
             RunModelResolution modelResolution = runModelResolutionService.resolve(
                     flowModel,
                     flowVersion.getCodingAgent(),
@@ -160,7 +166,9 @@ public class RunLifecycleService {
             if (interactiveRunConsoleLaunch) {
                 modelResolution = runModelResolutionService.confirmReplacements(
                         modelResolution,
-                        Boolean.TRUE.equals(command.confirmModelReplacements())
+                        launchSource == RunLaunchSource.FLOW_DEBUGGER
+                                ? command.confirmedModelReplacements()
+                                : Boolean.TRUE.equals(command.confirmModelReplacements())
                                 ? allReplacements(modelResolution)
                                 : command.confirmedModelReplacements()
                 );
@@ -184,9 +192,9 @@ public class RunLifecycleService {
         }
         List<ProjectRepositoryEntity> selectedRepositories =
                 runRepositorySelectionService.resolveSelectedRepositories(project.getId(), command.repositoryAliases());
-        // debug-run всегда публикуется веткой (branch) — режим не выбирается клиентом
+        // Debug keeps its own local work branch for checkpoints, without remote publication.
         RunPublishMode publishMode = debugMode
-                ? RunPublishMode.BRANCH
+                ? RunPublishMode.LOCAL
                 : createRunValidator.resolvePublishMode(command.publishMode());
         scmProviderUsageService.validateProjectRun(project, selectedRepositories, publishMode);
         Set<String> selectedAliases = selectedRepositories.stream()

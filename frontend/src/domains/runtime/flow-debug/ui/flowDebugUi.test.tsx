@@ -112,6 +112,13 @@ vi.mock('@domains/runtime/run-console', () => ({
 }));
 vi.mock('@domains/runtime/run-launch', () => ({
   fetchProjects: vi.fn(),
+  useRunModelPreflight: () => ({ data: null, loading: false, error: null, ready: false, retry: vi.fn() }),
+  useExternalGatePreflight: () => ({
+    nodes: [], loading: false, error: null, resolvedFor: null, launchable: true, retry: vi.fn(),
+  }),
+  externalGateLaunchReady: () => true,
+  ExternalGateSection: () => null,
+  userFilesValidator: () => ({ validator: async () => undefined }),
 }));
 vi.mock('@domains/runtime/flow-editor/api/flowApi', () => ({
   loadFlow: vi.fn(),
@@ -427,7 +434,7 @@ describe('RunDraftModal — выбор проекта и репо-секция',
     expect(screen.queryByTestId(TESTIDS.flowDebug.runDraftMappingError)).toBeNull();
   });
 
-  it('multirepo драфт: сводка «репозиторий → псевдоним» текстом, OK активен', () => {
+  it('multirepo драфт: сводка «репозиторий → псевдоним» и запуск после ввода задачи', async () => {
     render(<ModalHost repoSelection={makeRepoSelection({
       draftIsMultirepository: true,
       draftFlowAliases: ['x', 'y'],
@@ -437,7 +444,11 @@ describe('RunDraftModal — выбор проекта и репо-секция',
     expect(summary).toHaveTextContent('a → x');
     expect(summary).toHaveTextContent('b → y');
     expect(screen.queryByTestId(TESTIDS.flowDebug.runDraftMappingError)).toBeNull();
-    expect(screen.getByTestId(TESTIDS.flowDebug.runDraftConfirm)).toBeEnabled();
+    expect(screen.getByTestId(TESTIDS.flowDebug.runDraftConfirm)).toBeDisabled();
+    fireEvent.change(screen.getByTestId(TESTIDS.flowDebug.runDraftFeatureRequest), {
+      target: { value: 'Debug this flow' },
+    });
+    await waitFor(() => expect(screen.getByTestId(TESTIDS.flowDebug.runDraftConfirm)).toBeEnabled());
   });
 
   it('multirepo драфт: невыбранный в таргеты репо помечается «только контекст»', () => {

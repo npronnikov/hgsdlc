@@ -1260,11 +1260,12 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .asText());
         var run = runRepository.findById(runId).orElseThrow();
         Assertions.assertTrue(run.isDebugMode());
+        Assertions.assertEquals(RunPublishMode.LOCAL, run.getPublishMode());
         Assertions.assertEquals("debug/" + runId, run.getWorkBranch());
     }
 
     @Test
-    void debugRunForcesBranchModeAndServerNamedWorkBranch() throws Exception {
+    void debugRunForcesLocalModeAndServerNamedWorkBranch() throws Exception {
         var draft = createDraftFlow(
                 "ctrl-debug-invariants-flow",
                 terminalOnlyFlowYaml("ctrl-debug-invariants-flow"),
@@ -1293,8 +1294,33 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .path("run_id")
                 .asText());
         var run = runRepository.findById(runId).orElseThrow();
-        Assertions.assertEquals(RunPublishMode.BRANCH, run.getPublishMode());
+        Assertions.assertEquals(RunPublishMode.LOCAL, run.getPublishMode());
         Assertions.assertEquals("debug/" + runId, run.getWorkBranch());
+    }
+
+    @Test
+    void debugRunRejectsStaleDraftResourceVersion() throws Exception {
+        var draft = createDraftFlow(
+                "ctrl-debug-stale-draft",
+                terminalOnlyFlowYaml("ctrl-debug-stale-draft"),
+                "complete"
+        );
+
+        mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "project_id", project.getId(),
+                                "flow_canonical_name", draft.getCanonicalName(),
+                                "feature_request", "Stale draft",
+                                "debug_mode", true,
+                                "target_branch", "main",
+                                "ai_session_mode", "isolated_attempt_sessions",
+                                "publish_mode", "local",
+                                "expected_draft_resource_version", draft.getResourceVersion() + 1
+                        ))))
+                .andExpect(status().isConflict());
     }
 
     @Test
