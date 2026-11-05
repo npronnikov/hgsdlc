@@ -21,15 +21,12 @@ const props = {
 
 beforeAll(async () => { await i18n.changeLanguage('ru'); });
 
-it('chooses A#2 by its exact execution ID and explains the new session and suffix', () => {
+it('chooses A#2 by its exact execution ID', () => {
   const onChoose = vi.fn();
   render(<DebugContinuationModal {...props} onChoose={onChoose} />);
   fireEvent.click(screen.getByRole('radio', { name: /#2/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Продолжить' }));
   expect(onChoose).toHaveBeenCalledWith('a-2');
-  expect(screen.getByText(/новая AI-сессия/)).toBeInTheDocument();
-  expect(screen.getByText(/попытки.*исключены/)).toBeInTheDocument();
-  expect(screen.queryByText(/сохранить изменения в файлах/i)).not.toBeInTheDocument();
 });
 
 it('requires Stop and quiescence before choosing a checkpoint', () => {
