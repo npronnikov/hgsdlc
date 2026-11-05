@@ -623,6 +623,10 @@ public class AiNodeExecutionService {
         AiSessionMode runSessionMode = run.getAiSessionMode() == null
                 ? AiSessionMode.ISOLATED_ATTEMPT_SESSIONS
                 : run.getAiSessionMode();
+        if (run.isDebugNewSessionPending()) {
+            return new AgentSessionSelection(runSessionMode, AcpSessionOperation.NEW_SESSION,
+                    null, null, "debug_continuation");
+        }
         if (runSessionMode == AiSessionMode.SHARED_RUN_SESSION) {
             String runSessionId = TextUtil.trimToNull(run.getRunSessionId());
             return new AgentSessionSelection(

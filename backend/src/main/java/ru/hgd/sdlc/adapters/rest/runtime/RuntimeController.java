@@ -471,7 +471,7 @@ public class RuntimeController {
                 mapper.toSubmitInputCommand(request),
                 user
         );
-        executionCommandUseCase.dispatchProcessRunStep(result.run().getId());
+        executionCommandUseCase.dispatchProcessRunStep(result.run().getId(), result.run().getDebugContinuationEpoch());
         return mapper.toGateActionResponse(result, "on_submit");
     }
 
@@ -486,7 +486,7 @@ public class RuntimeController {
         GateActionResult result = approval
                 ? executionCommandUseCase.approveGate(gateId, mapper.toApproveGateCommand(request), GateReviewController.requireUuid(key), user)
                 : executionCommandUseCase.approveGate(gateId, mapper.toApproveGateCommand(request), user);
-        if (!approval) executionCommandUseCase.dispatchProcessRunStep(result.run().getId());
+        if (!approval) executionCommandUseCase.dispatchProcessRunStep(result.run().getId(), result.run().getDebugContinuationEpoch());
         return mapper.toGateActionResponse(result, "on_approve");
     }
 
@@ -501,7 +501,7 @@ public class RuntimeController {
         GateActionResult result = approval
                 ? executionCommandUseCase.requestRework(gateId, mapper.toReworkGateCommand(request), GateReviewController.requireUuid(key), user)
                 : executionCommandUseCase.requestRework(gateId, mapper.toReworkGateCommand(request), user);
-        if (!approval) executionCommandUseCase.dispatchProcessRunStep(result.run().getId());
+        if (!approval) executionCommandUseCase.dispatchProcessRunStep(result.run().getId(), result.run().getDebugContinuationEpoch());
         return mapper.toGateActionResponse(result, "on_rework");
     }
 
@@ -540,7 +540,7 @@ public class RuntimeController {
                 user
         );
         if (result.run().getStatus() == RunStatus.RUNNING) {
-            executionCommandUseCase.dispatchProcessRunStep(result.run().getId());
+            executionCommandUseCase.dispatchProcessRunStep(result.run().getId(), result.run().getDebugContinuationEpoch());
         }
         return mapper.toGateActionResponse(
                 result,

@@ -1986,6 +1986,7 @@ class RunLifecycleServiceTest {
                 .build();
 
         Mockito.when(identityPort.resolveActorId(user)).thenReturn("dev");
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(cancelled));
         Mockito.when(runStateTxService.cancelRun(runId, "dev")).thenReturn(cancelled);
 
         RunEntity result = service.cancelRun(runId, user);

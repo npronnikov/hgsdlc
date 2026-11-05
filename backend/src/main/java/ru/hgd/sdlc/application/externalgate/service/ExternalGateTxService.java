@@ -89,6 +89,7 @@ public class ExternalGateTxService {
                 .id(executionId)
                 .runId(run.getId())
                 .nodeExecutionId(nodeExecution.getId())
+                .debugContinuationEpoch(run.getDebugContinuationEpoch())
                 .nodeId(nodeExecution.getNodeId())
                 .bindingId(binding.getId())
                 .adapterId(binding.getAdapterId())

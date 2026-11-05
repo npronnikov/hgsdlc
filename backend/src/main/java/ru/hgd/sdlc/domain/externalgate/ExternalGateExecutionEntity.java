@@ -41,6 +41,11 @@ public class ExternalGateExecutionEntity {
     @Column(name = "node_execution_id", nullable = false, updatable = false)
     private UUID nodeExecutionId;
 
+    /** Epoch captured when this gate attempt was opened; old callbacks retain it after restart. */
+    @Column(name = "debug_continuation_epoch", nullable = false, updatable = false)
+    @Builder.Default
+    private long debugContinuationEpoch = 0;
+
     @Column(name = "node_id", nullable = false, updatable = false, length = 160)
     private String nodeId;
 

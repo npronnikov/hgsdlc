@@ -64,6 +64,10 @@ public class NodeExecutionTxService {
                 .startedAt(Instant.now())
                 .build();
         nodeExecutionRepository.save(execution);
+        if ("ai".equals(nodeKind) && run.isDebugNewSessionPending()) {
+            run.setDebugNewSessionPending(false);
+            runRepository.save(run);
+        }
         appendAuditInternal(
                 runId,
                 execution.getId(),

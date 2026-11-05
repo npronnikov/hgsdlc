@@ -19,6 +19,8 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.service.RevisitOrchestrationService;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService;
+import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
 import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
@@ -70,6 +72,21 @@ public class ExternalGateResolutionService {
     private final JsonPayloads jsonPayloads;
     private final ObjectMapper objectMapper;
     private final ExternalGateProperties properties;
+    private DebugWorkerEpochService workerEpochs;
+    private RunWorkflowLockService workflowLocks;
+    private ru.hgd.sdlc.application.execution.service.DebugContinuationTxService continuationTx;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setEpochCoordination(DebugWorkerEpochService workerEpochs, RunWorkflowLockService workflowLocks) {
+        this.workerEpochs = workerEpochs;
+        this.workflowLocks = workflowLocks;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setDebugContinuationGuard(
+            ru.hgd.sdlc.application.execution.service.DebugContinuationTxService continuationTx) {
+        this.continuationTx = continuationTx;
+    }
 
     public ExternalGateResolutionService(
             ExternalGateExecutionRepository executionRepository,
@@ -114,6 +131,11 @@ public class ExternalGateResolutionService {
      * завершитель получает пустой claim и выходит (позднее событие — только аудит).
      */
     public void resolveTerminal(UUID executionId, ExternalGateProviderPort.TerminalResult terminal,
+                                String resolutionSource, UUID terminalExchangeId) {
+        withCallback(executionId, () -> resolveTerminalActive(executionId, terminal, resolutionSource, terminalExchangeId));
+    }
+
+    private void resolveTerminalActive(UUID executionId, ExternalGateProviderPort.TerminalResult terminal,
                                 String resolutionSource, UUID terminalExchangeId) {
         Optional<ExternalGateExecutionEntity> claimed = txService.claimForResolving(executionId);
         if (claimed.isEmpty()) {
@@ -244,8 +266,8 @@ public class ExternalGateResolutionService {
      * deadline гарантированно завершит ожидание.
      */
     public void recoverOrphanedTerminal(UUID executionId) {
-        recoverFromResolutionFailure(executionId,
-                new IllegalStateException("terminal gate without flow transition (orphaned after restart)"));
+        withCallback(executionId, () -> recoverFromResolutionFailure(executionId,
+                new IllegalStateException("terminal gate without flow transition (orphaned after restart)")));
     }
 
     private void recoverFromResolutionFailure(UUID executionId, RuntimeException cause) {
@@ -294,6 +316,10 @@ public class ExternalGateResolutionService {
 
     /** Техническая ошибка (auth/секрет/битый ответ): implicit failure в failure_node_id. */
     public void technicalFailure(UUID executionId, String errorCode, String message) {
+        withCallback(executionId, () -> technicalFailureActive(executionId, errorCode, message));
+    }
+
+    private void technicalFailureActive(UUID executionId, String errorCode, String message) {
         Optional<ExternalGateExecutionEntity> claimed = txService.claimForResolving(executionId);
         if (claimed.isEmpty()) {
             return;
@@ -318,6 +344,10 @@ public class ExternalGateResolutionService {
      * и применить on_timeout поверх чужого on_success (двойной переход рана).
      */
     public void applyTimeout(UUID executionId) {
+        withCallback(executionId, () -> applyTimeoutActive(executionId));
+    }
+
+    private void applyTimeoutActive(UUID executionId) {
         Optional<ExternalGateExecutionEntity> claimed = txService.claimForResolving(executionId);
         if (claimed.isEmpty()) {
             // Гейт параллельно разрешён (poll/callback) — deadline проиграл гонку
@@ -395,6 +425,40 @@ public class ExternalGateResolutionService {
                         "error_message", message,
                         "failed_node_id", execution.getNodeId()));
         runtimeCommandService.dispatchProcessRunStep(run.getId());
+    }
+
+    private void withCallback(UUID executionId, Runnable action) {
+        if (workerEpochs == null || workflowLocks == null) {
+            action.run();
+            return;
+        }
+        ExternalGateExecutionEntity external = executionRepository.findById(executionId).orElse(null);
+        if (external == null) return;
+        UUID runId = external.getRunId();
+        boolean accepted = workflowLocks.withLock(runId, () -> {
+            if (continuationTx != null) {
+                try {
+                    continuationTx.requireNoPendingIntent(runId);
+                } catch (ru.hgd.sdlc.domain.shared.ConflictException ex) {
+                    return false;
+                }
+            }
+            RunEntity run = runRepository.findById(runId).orElse(null);
+            if (run == null) return false;
+            if (external.getDebugContinuationEpoch() != run.getDebugContinuationEpoch()) return false;
+            if (run.usesPerAttemptCheckpoints()) {
+                var nodeExecution = nodeExecutionRepository.findByIdAndRunId(external.getNodeExecutionId(), runId);
+                if (nodeExecution.isEmpty() || !Boolean.TRUE.equals(nodeExecution.get().getCurrentLine())) return false;
+            }
+            workerEpochs.register(runId);
+            return true;
+        });
+        if (!accepted) return;
+        try {
+            action.run();
+        } finally {
+            workerEpochs.complete(runId);
+        }
     }
 
     private Map<String, ExternalGateProviderPort.ExternalGateHttpResponse> collectEvidence(

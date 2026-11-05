@@ -71,7 +71,13 @@ public class RunPublishService {
     private final AcpProcessLifecyclePort acpProcessLifecyclePort;
     private final ScmProviderConfigService scmProviderConfigService;
     private final RunWorkflowLockService runWorkflowLockService;
+    private ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService workerEpochs;
     private final ConcurrentMap<UUID, Object> publishLocks = new ConcurrentHashMap<>();
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setEpochCoordination(ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService workerEpochs) {
+        this.workerEpochs = workerEpochs;
+    }
 
     public RunPublishService(
             ExecutionRunRepository runRepository,
@@ -118,7 +124,26 @@ public class RunPublishService {
     }
 
     public void dispatchPublish(UUID runId) {
-        taskExecutor.execute(() -> publishRun(runId));
+        if (workerEpochs == null) {
+            taskExecutor.execute(() -> publishRun(runId));
+            return;
+        }
+        runWorkflowLockService.withLock(runId, () -> {
+            long epoch = workerEpochs.currentEpoch(runId);
+            workerEpochs.register(runId);
+            try {
+                taskExecutor.execute(() -> {
+                    try {
+                        if (workerEpochs.isCurrent(runId, epoch)) publishRun(runId);
+                    } finally {
+                        workerEpochs.complete(runId);
+                    }
+                });
+            } catch (RuntimeException ex) {
+                workerEpochs.complete(runId);
+                throw ex;
+            }
+        });
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -171,20 +196,8 @@ public class RunPublishService {
     }
 
     private void publishRunInternal(UUID runId) {
-        RunEntity run = getRun(runId);
-        if (run.getStatus() == RunStatus.COMPLETED || run.getStatus() == RunStatus.CANCELLED || run.getStatus() == RunStatus.FAILED) {
-            return;
-        }
-        if (run.getStatus() != RunStatus.WAITING_PUBLISH && run.getStatus() != RunStatus.PUBLISH_FAILED) {
-            return;
-        }
-        if (run.getClearedAt() != null) {
-            publishPipelineTxService.markPublishFailed(runId, "publish", "WORKSPACE_CLEARED",
-                    "Run workspace was cleaned: publish continuation is unavailable, restart the whole flow instead");
-            return;
-        }
-
-        publishPipelineTxService.markPublishRunning(runId);
+        RunEntity run = runWorkflowLockService.withLock(runId, () -> beginPublishLocked(runId));
+        if (run == null) return;
         try {
             run = getRun(runId);
             List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
@@ -203,6 +216,36 @@ public class RunPublishService {
                     );
                 }
             }
+            publishRunAfterWorkspaceCheck(runId, run, repositories);
+        } catch (PublishException ex) {
+            markRepositoryPublishFailed(runId, ex.step());
+            publishPipelineTxService.markPublishFailed(runId, ex.step(), ex.errorCode(), ex.getMessage());
+        } catch (Exception ex) {
+            publishPipelineTxService.markPublishFailed(runId, "publish", "PUBLISH_FAILED", ex.getMessage());
+            log.error("Publish failed for run {}", runId, ex);
+        }
+    }
+
+    private RunEntity beginPublishLocked(UUID runId) {
+        RunEntity run = getRun(runId);
+        if (run.getStatus() == RunStatus.COMPLETED || run.getStatus() == RunStatus.CANCELLED || run.getStatus() == RunStatus.FAILED) {
+            return null;
+        }
+        if (run.getStatus() != RunStatus.WAITING_PUBLISH && run.getStatus() != RunStatus.PUBLISH_FAILED) {
+            return null;
+        }
+        if (run.getClearedAt() != null) {
+            publishPipelineTxService.markPublishFailed(runId, "publish", "WORKSPACE_CLEARED",
+                    "Run workspace was cleaned: publish continuation is unavailable, restart the whole flow instead");
+            return null;
+        }
+
+        publishPipelineTxService.markPublishRunning(runId);
+        return run;
+    }
+
+    private void publishRunAfterWorkspaceCheck(UUID runId, RunEntity run,
+            List<RunRepositoryWorkspace> repositories) {
             Map<String, String> publishCommitShas = new LinkedHashMap<>();
             ensureOnWorkBranch(run, repositories);
             configureLocalGitIdentity(run, repositories);
@@ -244,13 +287,6 @@ public class RunPublishService {
             }
 
             markPublishCompletedAndStop(runId);
-        } catch (PublishException ex) {
-            markRepositoryPublishFailed(runId, ex.step());
-            publishPipelineTxService.markPublishFailed(runId, ex.step(), ex.errorCode(), ex.getMessage());
-        } catch (Exception ex) {
-            publishPipelineTxService.markPublishFailed(runId, "publish", "PUBLISH_FAILED", ex.getMessage());
-            log.error("Publish failed for run {}", runId, ex);
-        }
     }
 
     private void markPublishCompletedAndStop(UUID runId) {

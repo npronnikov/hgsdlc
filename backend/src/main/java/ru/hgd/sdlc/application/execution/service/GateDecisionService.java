@@ -498,7 +498,9 @@ public class GateDecisionService {
         // Completed receipt replays return above and never schedule execution again.
         if (recovering || !(intent.execution().actorType() == ActorType.SYSTEM
                 && BenchGatePolicyService.SYSTEM_USERNAME.equals(intent.execution().actorId()))) {
-            runWorkflowLockService.afterUnlock(() -> events.publishEvent(new GateReviewFinalizationService.Finalized(result.run().getId())));
+            long callbackEpoch = result.run().getDebugContinuationEpoch();
+            runWorkflowLockService.afterUnlock(() -> events.publishEvent(
+                    new GateReviewFinalizationService.Finalized(result.run().getId(), callbackEpoch)));
         }
         return result;
     }

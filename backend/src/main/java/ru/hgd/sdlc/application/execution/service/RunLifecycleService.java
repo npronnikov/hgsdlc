@@ -11,6 +11,8 @@ import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
@@ -91,6 +93,17 @@ public class RunLifecycleService {
     private final RunUserFileService runUserFileService;
     private final WorkspacePort workspacePort;
     private final RunWorkflowLockService runWorkflowLockService;
+    private ExecutionAuditEventRepository continuationAudits;
+    private RunRepositoryRepository continuationRepositories;
+    private DebugContinuationTxService continuationTx;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setDebugPublishStopGuard(ExecutionAuditEventRepository continuationAudits,
+            RunRepositoryRepository continuationRepositories, DebugContinuationTxService continuationTx) {
+        this.continuationAudits = continuationAudits;
+        this.continuationRepositories = continuationRepositories;
+        this.continuationTx = continuationTx;
+    }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RunEntity createRun(CreateRunCommand command, User user) {
@@ -540,6 +553,21 @@ public class RunLifecycleService {
     }
 
     private RunEntity cancelRunLocked(UUID runId, User user) {
+        RunEntity beforeStop = getRunEntity(runId);
+        if (beforeStop.isDebugMode()) {
+            if (continuationTx != null) {
+                continuationTx.requireNoPendingIntent(runId);
+            }
+        }
+        if (beforeStop.isDebugMode() && continuationAudits != null && continuationRepositories != null) {
+            boolean started = continuationAudits.existsByRunIdAndEventType(runId, "publish_started")
+                    || continuationAudits.existsByRunIdAndEventType(runId, "publish_target_push_started")
+                    || beforeStop.getPublishStatus() == RunPublishStatus.RUNNING
+                    || continuationRepositories.findByRunIdOrderBySelectionOrderAscAliasAsc(runId).stream()
+                            .anyMatch(repository -> repository.getPushStatus() != RunPublishStatus.PENDING
+                                    && repository.getPushStatus() != RunPublishStatus.SKIPPED);
+            if (started) throw new ConflictException("PUBLISH_ALREADY_STARTED");
+        }
         RunEntity run = runStateTxService.cancelRun(runId, identityPort.resolveActorId(user));
         if (run.getStatus() == RunStatus.CANCELLED) {
             acpProcessLifecyclePort.stop(runId, "run cancelled");
@@ -555,6 +583,9 @@ public class RunLifecycleService {
 
     private RunEntity retryRunLocked(UUID runId, User user) {
         RunEntity run = getRunEntity(runId);
+        if (run.isDebugMode()) {
+            throw new ConflictException("DEBUG_CONTINUATION_REQUIRED");
+        }
         if (run.getStatus() != RunStatus.FAILED) {
             throw new ConflictException("Retry is allowed only for failed runs");
         }
@@ -662,6 +693,9 @@ public class RunLifecycleService {
 
     private RunEntity recoverCrashedRunLocked(UUID runId, User user) {
         RunEntity run = getRunEntity(runId);
+        if (run.isDebugMode()) {
+            throw new ConflictException("DEBUG_CONTINUATION_REQUIRED");
+        }
         if (run.getStatus() != RunStatus.CRASHED) {
             throw new ConflictException("Recovery is allowed only for crashed runs");
         }

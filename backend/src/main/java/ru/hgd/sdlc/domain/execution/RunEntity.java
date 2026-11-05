@@ -33,6 +33,14 @@ public class RunEntity {
     @Column(name = "debug_flow_baseline_json", columnDefinition = "TEXT")
     private String debugFlowBaselineJson;
 
+    @Column(name = "debug_continuation_epoch", nullable = false)
+    @Builder.Default
+    private long debugContinuationEpoch = 0;
+
+    @Column(name = "debug_new_session_pending", nullable = false)
+    @Builder.Default
+    private boolean debugNewSessionPending = false;
+
     @Column(name = "model_resolution_json", columnDefinition = "TEXT")
     private String modelResolutionJson;
 
