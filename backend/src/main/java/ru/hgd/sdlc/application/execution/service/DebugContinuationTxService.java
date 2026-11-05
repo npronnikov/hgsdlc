@@ -210,14 +210,24 @@ public class DebugContinuationTxService {
         return false;
     }
 
-    public boolean isAwaitingInitialDispatch(RunEntity run) {
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean reopenUnstartedDispatch(UUID runId) {
+        RunEntity run = lockedRun(runId);
         if (run.getStatus() != RunStatus.RUNNING) return false;
-        return continuations.findLatestByRunId(run.getId())
-                .filter(operation -> operation.getStatus() == DebugContinuationStatus.NEEDS_DISPATCH
-                        && operation.getDispatchEpoch() != null
-                        && operation.getDispatchEpoch() == run.getDebugContinuationEpoch())
-                .filter(operation -> !hasWorkerProgress(run.getId(), operation.getId()))
-                .isPresent();
+        DebugContinuationEntity operation = continuations.findLatestByRunId(runId).orElse(null);
+        if (operation == null
+                || (operation.getStatus() != DebugContinuationStatus.NEEDS_DISPATCH
+                    && operation.getStatus() != DebugContinuationStatus.COMMITTED)
+                || operation.getDispatchEpoch() == null
+                || operation.getDispatchEpoch() != run.getDebugContinuationEpoch()
+                || hasWorkerProgress(runId, operation.getId())) return false;
+        if (operation.getStatus() == DebugContinuationStatus.COMMITTED) {
+            operation.setStatus(DebugContinuationStatus.NEEDS_DISPATCH);
+            operation.setFailureCode("DISPATCH_RETRY_REQUIRED");
+            operation.setUpdatedAt(Instant.now());
+            continuations.save(operation);
+        }
+        return true;
     }
 
     private void requireDispatchEpoch(RunEntity run, DebugContinuationEntity operation) {

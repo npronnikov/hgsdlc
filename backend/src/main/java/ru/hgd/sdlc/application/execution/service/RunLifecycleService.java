@@ -648,7 +648,7 @@ public class RunLifecycleService {
         );
         for (RunEntity run : activeRuns) {
             if (run.getStatus() == RunStatus.RUNNING) {
-                if (continuationTx != null && continuationTx.isAwaitingInitialDispatch(run)) continue;
+                if (continuationTx != null && continuationTx.reopenUnstartedDispatch(run.getId())) continue;
                 runStateTxService.markRunCrashed(run.getId(), "backend_restart_reconciliation");
             } else if (run.getStatus() == RunStatus.WAITING_PUBLISH) {
                 runPublishService.markInterruptedPublishFailed(run.getId());

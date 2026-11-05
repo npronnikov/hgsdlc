@@ -2384,7 +2384,7 @@ class RunLifecycleServiceTest {
         ReflectionTestUtils.setField(service, "continuationTx", continuationTx);
         Mockito.when(runRepository.findByStatusInOrderByCreatedAtAsc(RunStatus.restartRecoveryStatuses()))
                 .thenReturn(List.of(runningRun));
-        Mockito.when(continuationTx.isAwaitingInitialDispatch(runningRun)).thenReturn(true);
+        Mockito.when(continuationTx.reopenUnstartedDispatch(runId)).thenReturn(true);
 
         service.recoverActiveRuns();
 
