@@ -1462,6 +1462,7 @@
     "reworkTargetCheckpointNotFound": "Checkpoint is not available yet for the rework target node.",
     "discardUnavailable": "Discard to checkpoint is currently unavailable.",
     "rollbackDisabledByRequests": "Rollback is disabled because there are pending rework requests. Select \"Keep changes\" and run rework to apply the requested edits.",
+    "rollbackDisabledByFileComments": "Rollback is unavailable while this gate has file comments. Keep changes to apply the requested edits.",
     "editable": "Editable",
     "onlyRoleCanContinue": "Only {{role}} can continue this gate.",
     "waitingForRoleAction": "This gate is waiting for {{role}} {{action}}",

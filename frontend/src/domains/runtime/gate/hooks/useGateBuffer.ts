@@ -43,6 +43,7 @@ export interface UseGateBufferArgs {
   isInput: boolean;
   isApproval: boolean;
   persistedCommentCount?: number;
+  hasFileComments?: boolean;
   canUseRework: boolean;
   editablePaths: string[];
   requiredPaths: string[];
@@ -85,6 +86,7 @@ export interface UseGateBufferResult {
   effectiveSessionPolicy: string;
   showSessionPolicySelector: boolean;
   forceKeepChanges: boolean;
+  keepChangesForcedByFileComments: boolean;
   reworkDiscardBlocked: boolean;
   reworkDiscardBlockedReason: string;
   handleKeepChangesToggle: (checked: boolean) => void;
@@ -120,6 +122,7 @@ export function useGateBuffer({
   runScopeChanges,
   isInput,
   persistedCommentCount = 0,
+  hasFileComments = false,
   canUseRework,
   editablePaths,
   requiredPaths,
@@ -162,17 +165,16 @@ export function useGateBuffer({
 
   // ── derived rework-policy ─────────────────────────────────────────────────────
 
-  const forceKeepChanges = reworkDiscardUnavailableReason === 'rework_target_checkpoint_disabled';
+  const forceKeepChanges = reworkDiscardUnavailableReason === 'rework_target_checkpoint_disabled' || hasFileComments;
   const effectiveKeepChanges = forceKeepChanges ? true : keepChanges;
   const reworkMode = effectiveKeepChanges ? 'keep' : 'discard';
   const isDiscardPolicy = reworkMode === 'discard';
   const hasAnyReworkRequests = isInput && reworkRequests.length > 0;
   const discardBlockedByRequests = reworkDiscardAvailable && hasAnyReworkRequests;
-  const effectiveDiscardAvailable = reworkDiscardAvailable && !discardBlockedByRequests;
-  const reworkDiscardBlockedReason = resolveReworkDiscardBlockedReason(
-    reworkDiscardUnavailableReason,
-    discardBlockedByRequests,
-  );
+  const effectiveDiscardAvailable = reworkDiscardAvailable && !discardBlockedByRequests && !hasFileComments;
+  const reworkDiscardBlockedReason = hasFileComments
+    ? 'gate.rollbackDisabledByFileComments'
+    : resolveReworkDiscardBlockedReason(reworkDiscardUnavailableReason, discardBlockedByRequests);
   const reworkDiscardBlocked = isDiscardPolicy && !effectiveDiscardAvailable;
   const showSessionPolicySelector = effectiveKeepChanges && isIsolatedAttemptSessionMode;
   const effectiveSessionPolicy = !effectiveKeepChanges
@@ -396,6 +398,7 @@ export function useGateBuffer({
     effectiveSessionPolicy,
     showSessionPolicySelector,
     forceKeepChanges,
+    keepChangesForcedByFileComments: hasFileComments,
     reworkDiscardBlocked,
     reworkDiscardBlockedReason,
     handleKeepChangesToggle,

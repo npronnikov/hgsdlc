@@ -18,6 +18,7 @@ import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.GateReviewCommentEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -176,6 +177,24 @@ public class GateDecisionPolicyService {
         }
 
         return new ReworkPlan(keepChanges, effectiveMode, sessionPolicyRaw, sessionPolicyEffective);
+    }
+
+    public void requireKeepChangesForFileComments(ReworkGateCommand command,
+            List<GateReviewCommentEntity> comments) {
+        if (Boolean.FALSE.equals(command.keepChanges()) && hasFileComments(comments)) {
+            throw new ValidationException("keep_changes must be true when the gate has file review comments");
+        }
+    }
+
+    public ReworkGateCommand keepChangesForFileComments(ReworkGateCommand command,
+            List<GateReviewCommentEntity> comments) {
+        if (!Boolean.FALSE.equals(command.keepChanges()) || !hasFileComments(comments)) return command;
+        return new ReworkGateCommand(command.expectedGateVersion(), command.comment(), command.instruction(),
+                true, command.sessionPolicy(), command.reviewedArtifactVersionIds(), command.reviewCommentsIncluded());
+    }
+
+    private boolean hasFileComments(List<GateReviewCommentEntity> comments) {
+        return comments.stream().anyMatch(comment -> TextUtil.trimToNull(comment.getFilePath()) != null);
     }
 
     public void validateSubmitInputCommand(SubmitInputCommand command) {

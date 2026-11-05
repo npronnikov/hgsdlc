@@ -273,8 +273,9 @@ public class GateDecisionService {
     }
 
     private GateActionResult executeRework(GateContext ctx, ReworkGateCommand command, GateDecisionExecution actor) {
-        String instruction = reworkInstructions.build(ctx.gate(), command, actor,
-                reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(ctx.gate().getId()));
+        var comments = reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(ctx.gate().getId());
+        gateDecisionPolicyService.requireKeepChangesForFileComments(command, comments);
+        String instruction = reworkInstructions.build(ctx.gate(), command, actor, comments);
         return executeRework(ctx, command, actor, instruction);
     }
 
@@ -400,6 +401,10 @@ public class GateDecisionService {
                             if (verdict == GateReviewVerdict.APPROVE) gateDecisionPolicyService.validateApproveGateState(candidate, ((ApproveGateCommand) command).expectedGateVersion());
                             else gateDecisionPolicyService.validateReworkGateState(candidate, ((ReworkGateCommand) command).expectedGateVersion());
                         });
+                        if (verdict == GateReviewVerdict.REWORK) {
+                            gateDecisionPolicyService.requireKeepChangesForFileComments((ReworkGateCommand) command,
+                                    reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gateId));
+                        }
                         approvalContract.requireNoFinalizationIntent(locked);
                         var attribution = directExecution(ctx.run(), user);
                         var actor = new GateDecisionExecution(attribution.actorType(), attribution.actorId(), null, null,
@@ -428,7 +433,10 @@ public class GateDecisionService {
         String instruction = null;
         ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.RevisitCheckpoint checkpoint = null;
         if (verdict == GateReviewVerdict.REWORK) {
-            var command = jsonPayloads.parse(commandJson, ReworkGateCommand.class);
+            // File comments can arrive after review starts. Keep the reviewed payload immutable,
+            // but apply its rework with changes retained once those comments exist.
+            var command = gateDecisionPolicyService.keepChangesForFileComments(
+                    jsonPayloads.parse(commandJson, ReworkGateCommand.class), included);
             gateDecisionPolicyService.resolveReworkPlan(ctx.run(), ctx.flowModel(), ctx.node().getHandlerTransition(route), command);
             instruction = reworkInstructions.build(ctx.gate(), command, actor, included);
             checkpoint = revisitOrchestrationService.freezeRework(ctx.run(), ctx.node().getHandlerTransition(route), command.keepChanges());
@@ -490,8 +498,10 @@ public class GateDecisionService {
                     intent.approvalIdentity() == null ? gateCommitIdentityResolver.resolveTechnical() : intent.approvalIdentity());
         } else {
             var initial = jsonPayloads.parse(intent.commandJson(), ReworkGateCommand.class);
-            result = executeRework(ctx, new ReworkGateCommand(gate.getResourceVersion(), initial.comment(), initial.instruction(),
-                initial.keepChanges(), initial.sessionPolicy(), initial.reviewedArtifactVersionIds(), initial.reviewCommentsIncluded()),
+            var effective = gateDecisionPolicyService.keepChangesForFileComments(initial,
+                    reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gate.getId()));
+            result = executeRework(ctx, new ReworkGateCommand(gate.getResourceVersion(), effective.comment(), effective.instruction(),
+                effective.keepChanges(), effective.sessionPolicy(), effective.reviewedArtifactVersionIds(), effective.reviewCommentsIncluded()),
                     intent.execution(), intent.instruction());
         }
         // Ordinary benchmark ticks dispatch themselves; recovery must continue the run after unlocking.

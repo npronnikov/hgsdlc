@@ -81,6 +81,7 @@ export function GatePanel({
     reworkMode,
     reworkDiscardBlocked,
     reworkDiscardBlockedReason,
+    keepChangesForcedByFileComments,
     takeoverPayload,
     activeTakeoverMode,
     takeoverStartMode,
@@ -256,6 +257,7 @@ export function GatePanel({
           reworkMode={reworkMode}
           reworkDiscardBlocked={reworkDiscardBlocked}
           reworkDiscardBlockedReason={reworkDiscardBlockedReason}
+          keepChangesForcedByFileComments={keepChangesForcedByFileComments}
           showSessionPolicySelector={showSessionPolicySelector}
           reworkSessionPolicy={reworkSessionPolicy}
           onSessionPolicyChange={setReworkSessionPolicy}
