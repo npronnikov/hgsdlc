@@ -157,6 +157,36 @@ class CurrentRunLineServiceTest {
         assertThrows(ConflictException.class, () -> service.failedRetrySuffix(runId, failed.getId()));
     }
 
+    @Test
+    void debugSuffixStartsAtExactActiveAttemptAndUsesAuditOrder() {
+        NodeExecutionEntity firstA = addAttempt("A", 1, NodeExecutionStatus.SUCCEEDED, true);
+        NodeExecutionEntity firstB = addAttempt("B", 1, NodeExecutionStatus.SUCCEEDED, true);
+        NodeExecutionEntity secondA = addAttempt("A", 2, NodeExecutionStatus.FAILED, true);
+        NodeExecutionEntity excluded = addAttempt("X", 1, NodeExecutionStatus.SUCCEEDED, false);
+        NodeExecutionEntity firstC = addAttempt("C", 1, NodeExecutionStatus.CANCELLED, true);
+        addStartedEvents(firstA, firstB, secondA, excluded, firstC);
+
+        assertEquals(List.of(firstA.getId(), firstB.getId(), secondA.getId(), firstC.getId()),
+                service.activeSuffixFromAnchor(runId, firstA.getId()));
+        assertEquals(List.of(secondA.getId(), firstC.getId()),
+                service.activeSuffixFromAnchor(runId, secondA.getId()));
+        excluded.setCurrentLine(true);
+        assertEquals(List.of(secondA.getId(), excluded.getId(), firstC.getId()),
+                service.activeSuffixFromAnchor(runId, secondA.getId()));
+    }
+
+    @Test
+    void debugSuffixRejectsExcludedForeignOrUnstartedAnchor() {
+        NodeExecutionEntity active = addAttempt("A", 1, NodeExecutionStatus.SUCCEEDED, true);
+        NodeExecutionEntity excluded = addAttempt("A", 2, NodeExecutionStatus.SUCCEEDED, false);
+        addStartedEvents(active, excluded);
+
+        assertThrows(ConflictException.class, () -> service.activeSuffixFromAnchor(runId, excluded.getId()));
+        assertThrows(ConflictException.class, () -> service.activeSuffixFromAnchor(runId, UUID.randomUUID()));
+        events.clear();
+        assertThrows(ConflictException.class, () -> service.activeSuffixFromAnchor(runId, active.getId()));
+    }
+
     private NodeExecutionEntity addAttempt(String nodeId, int attemptNo, NodeExecutionStatus status, boolean currentLine) {
         NodeExecutionEntity execution = NodeExecutionEntity.builder()
                 .id(UUID.randomUUID()).runId(runId).nodeId(nodeId).nodeKind("ai")

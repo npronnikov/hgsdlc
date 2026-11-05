@@ -123,6 +123,55 @@ public class RevisitWorkspaceService {
         return freezeCheckpoint(run, target, targetNodeId, keepChanges);
     }
 
+    /** Verify an exact active attempt without choosing a newer attempt or changing project files. */
+    public RevisitCheckpoint verifyCheckpoint(RunEntity run, UUID executionId) {
+        if (!run.usesPerAttemptCheckpoints()) {
+            throw new ConflictException("Per-attempt checkpoint is required");
+        }
+        NodeExecutionEntity target = nodeExecutionRepository.findByIdAndRunId(executionId, run.getId())
+                .orElseThrow(() -> new ConflictException("Checkpoint execution is not in this run"));
+        if (!Boolean.TRUE.equals(target.getCurrentLine())) {
+            throw new ConflictException("Checkpoint execution is not in the current line");
+        }
+        requireWorkspace(run);
+        RevisitCheckpoint frozen = freezeCheckpoint(run, target, target.getNodeId(), false);
+        verifyFrozenRepositories(run, target.getNodeId(), frozen);
+        return frozen;
+    }
+
+    /** Restore only the frozen checkpoint. The caller owns the durable intent and DB transition. */
+    public List<java.util.Map<String, Object>> restoreCheckpoint(RunEntity run, RevisitCheckpoint frozen) {
+        if (!run.usesPerAttemptCheckpoints()) {
+            throw new ConflictException("Per-attempt checkpoint is required");
+        }
+        NodeExecutionEntity target = nodeExecutionRepository.findByIdAndRunId(frozen.executionId(), run.getId())
+                .orElseThrow(() -> new ConflictException("Frozen checkpoint execution is not in this run"));
+        if (!Boolean.TRUE.equals(target.getCurrentLine())
+                || !target.getNodeId().equals(frozen.targetNodeId())
+                || target.getResourceVersion() != frozen.version()
+                || !java.util.Objects.equals(target.getPreAttemptSha(), frozen.preAttemptSha())
+                || !java.util.Objects.equals(target.getCheckpointRef(), frozen.checkpointRef())) {
+            throw new ConflictException("Frozen checkpoint execution changed");
+        }
+        requireWorkspace(run);
+        verifyFrozenRepositories(run, target.getNodeId(), frozen);
+        Path operationRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
+                .resolve(".runtime/revisit-reset");
+        return restoreRepositoriesFromCheckpoint(run, target, frozen.preAttemptSha(), frozen.checkpointRef(),
+                operationRoot, target.getNodeId(), frozen);
+    }
+
+    private void requireWorkspace(RunEntity run) {
+        if (!Files.isDirectory(runWorkspacePaths.resolveRunWorkspaceRoot(run))) {
+            throw new ConflictException("WORKSPACE_MISSING: run workspace is absent");
+        }
+        for (var repository : repositoriesForRun(run)) {
+            if (!Files.isDirectory(repository.root())) {
+                throw new ConflictException("WORKSPACE_MISSING: repository is absent: " + repository.alias());
+            }
+        }
+    }
+
     private RevisitCheckpoint freezeCheckpoint(RunEntity run, NodeExecutionEntity target,
             String targetNodeId, boolean keepChanges) {
         var checkpoints = new ArrayList<RepositoryCheckpoint>();
