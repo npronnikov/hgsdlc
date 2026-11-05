@@ -6,7 +6,7 @@
  */
 
 import type { ColumnsType } from 'antd/es/table';
-import { Button, Dropdown, Space, Tag, Tooltip, Typography } from 'antd';
+import { Button, Dropdown, Space, Tag, Typography } from 'antd';
 import {
   DeleteOutlined,
   EditOutlined,
@@ -103,13 +103,7 @@ export function ScheduleColumns({
       key: 'last_run',
       render: (_: unknown, row: ScheduleRecord) => {
         if (row.last_run_status === 'failed_to_create') {
-          // O01: code + безопасная причина последней попытки (переживает reload);
-          // старый backend без last_launch_error показывает только code, как раньше.
-          return (
-            <Tooltip title={row.last_launch_error?.message || undefined}>
-              <Tag color="error">{row.last_launch_error_code || 'SCHEDULE_RUN_CREATE_FAILED'}</Tag>
-            </Tooltip>
-          );
+          return <Tag color="error">{row.last_launch_error_code || 'SCHEDULE_RUN_CREATE_FAILED'}</Tag>;
         }
         if (!row.last_run_id) return '—';
         return (

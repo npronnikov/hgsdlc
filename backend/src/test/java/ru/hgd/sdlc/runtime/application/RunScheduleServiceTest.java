@@ -11,7 +11,6 @@ import ru.hgd.sdlc.application.execution.command.CreateRunScheduleCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
-import ru.hgd.sdlc.application.execution.result.ScheduleTriggerOutcome;
 import ru.hgd.sdlc.application.execution.service.RunScheduleService;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -30,7 +29,6 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -77,8 +75,7 @@ class RunScheduleServiceTest {
                 identityPort,
                 projectRepository,
                 scmProviderUsageService,
-                bindingService,
-                new ru.hgd.sdlc.application.execution.service.RunScheduleOutcomeTxService(scheduleRepository)
+                bindingService
         );
     }
 
@@ -265,102 +262,6 @@ class RunScheduleServiceTest {
         Assertions.assertNotNull(schedule.getLastRunId());
     }
 
-
-    // === O01: достоверный исход trigger (readable-validation-errors 10.2) ===
-
-    private RunScheduleEntity activeSchedule(UUID scheduleId, UUID projectId) {
-        return RunScheduleEntity.builder().id(scheduleId).projectId(projectId)
-                .targetBranch("main").flowCanonicalName("flow@test").featureRequest("Scheduled work")
-                .aiSessionMode(AiSessionMode.ISOLATED_ATTEMPT_SESSIONS)
-                .publishMode(RunPublishMode.LOCAL).gateMode(RunGateMode.REQUIRE_ALL_GATES)
-                .status(RunScheduleStatus.ACTIVE).build();
-    }
-
-    @Test
-    void triggerNowValidationFailureReportsFailedOutcomeWithViolationsAndKeepsOldRunId() {
-        UUID scheduleId = UUID.randomUUID();
-        UUID previousRunId = UUID.randomUUID();
-        RunScheduleEntity schedule = activeSchedule(scheduleId, UUID.randomUUID());
-        schedule.setLastRunId(previousRunId);
-        schedule.setLastRunStatus("succeeded");
-        Mockito.when(scheduleRepository.findById(scheduleId)).thenReturn(java.util.Optional.of(schedule));
-        Mockito.when(scheduleRepository.save(Mockito.any())).thenAnswer(inv -> inv.getArgument(0));
-        Mockito.when(executionStartUseCase.createRun(Mockito.any(), Mockito.isNull()))
-                .thenThrow(ValidationException.ofViolations(List.of(new ru.hgd.sdlc.domain.shared.ValidationViolation(
-                        "required", ru.hgd.sdlc.domain.shared.ValidationViolation.Location.BODY,
-                        "/env/REQUIRED_TOKEN", "is required", Map.of())), false));
-
-        ScheduleTriggerOutcome outcome = service.triggerNow(scheduleId);
-
-        Assertions.assertFalse(outcome.result().created());
-        Assertions.assertEquals("validation_error", outcome.result().errorCode());
-        Assertions.assertEquals("failed_to_create", schedule.getLastRunStatus());
-        Assertions.assertEquals("validation_error", schedule.getLastLaunchErrorCode());
-        Assertions.assertTrue(schedule.getLastLaunchErrorJson().contains("/env/REQUIRED_TOKEN"));
-        // старый run не выдаётся за результат нового trigger
-        Assertions.assertEquals(previousRunId, schedule.getLastRunId());
-        Mockito.verify(executionStartUseCase, Mockito.times(1)).createRun(Mockito.any(), Mockito.isNull());
-    }
-
-    @Test
-    void triggerNowTechnicalFailureKeepsGenericCodeAndHidesRawMessage() {
-        UUID scheduleId = UUID.randomUUID();
-        RunScheduleEntity schedule = activeSchedule(scheduleId, UUID.randomUUID());
-        Mockito.when(scheduleRepository.findById(scheduleId)).thenReturn(java.util.Optional.of(schedule));
-        Mockito.when(scheduleRepository.save(Mockito.any())).thenAnswer(inv -> inv.getArgument(0));
-        Mockito.when(executionStartUseCase.createRun(Mockito.any(), Mockito.isNull()))
-                .thenThrow(new IllegalStateException("jdbc connect to secret-host:5432 failed"));
-
-        ScheduleTriggerOutcome outcome = service.triggerNow(scheduleId);
-
-        Assertions.assertFalse(outcome.result().created());
-        Assertions.assertEquals("SCHEDULE_RUN_CREATE_FAILED", outcome.result().errorCode());
-        Assertions.assertFalse(schedule.getLastLaunchErrorJson().contains("secret-host"));
-        Assertions.assertFalse(schedule.getLastLaunchErrorJson().contains("jdbc"));
-        Assertions.assertTrue(schedule.getLastLaunchErrorJson().contains("Scheduled run could not be created"));
-    }
-
-    @Test
-    void triggerNowSuccessClearsStoredDiagnostics() {
-        UUID scheduleId = UUID.randomUUID();
-        RunScheduleEntity schedule = activeSchedule(scheduleId, UUID.randomUUID());
-        schedule.setLastRunStatus("failed_to_create");
-        schedule.setLastLaunchErrorCode("SCHEDULE_RUN_CREATE_FAILED");
-        schedule.setLastLaunchErrorJson("{\"code\":\"SCHEDULE_RUN_CREATE_FAILED\"}");
-        Mockito.when(scheduleRepository.findById(scheduleId)).thenReturn(java.util.Optional.of(schedule));
-        Mockito.when(scheduleRepository.save(Mockito.any())).thenAnswer(inv -> inv.getArgument(0));
-        Mockito.when(executionStartUseCase.createRun(Mockito.any(), Mockito.isNull()))
-                .thenReturn(RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.CREATED).build());
-
-        ScheduleTriggerOutcome outcome = service.triggerNow(scheduleId);
-
-        Assertions.assertTrue(outcome.result().created());
-        Assertions.assertNull(schedule.getLastLaunchErrorCode());
-        Assertions.assertNull(schedule.getLastLaunchErrorJson());
-        Assertions.assertNotEquals("failed_to_create", schedule.getLastRunStatus());
-    }
-
-    @Test
-    void diagnosticsCommitConflictDoesNotRetryCreateRunOrFakeSuccess() {
-        UUID scheduleId = UUID.randomUUID();
-        UUID previousRunId = UUID.randomUUID();
-        RunScheduleEntity schedule = activeSchedule(scheduleId, UUID.randomUUID());
-        schedule.setLastRunId(previousRunId);
-        Mockito.when(scheduleRepository.findById(scheduleId)).thenReturn(java.util.Optional.of(schedule));
-        Mockito.when(executionStartUseCase.createRun(Mockito.any(), Mockito.isNull()))
-                .thenThrow(new ValidationException("flow is not published"));
-        // фиксация диагностик конфликтует (optimistic lock) — исход остаётся failed
-        Mockito.when(scheduleRepository.save(Mockito.any()))
-                .thenThrow(new org.springframework.orm.ObjectOptimisticLockingFailureException(
-                        RunScheduleEntity.class, scheduleId));
-
-        ScheduleTriggerOutcome outcome = service.triggerNow(scheduleId);
-
-        Mockito.verify(executionStartUseCase, Mockito.times(1)).createRun(Mockito.any(), Mockito.isNull());
-        Assertions.assertFalse(outcome.result().created());
-        Assertions.assertEquals("validation_error", outcome.result().errorCode());
-        Assertions.assertEquals(previousRunId, outcome.schedule().getLastRunId());
-    }
     @Test
     void updateWithoutBindingFieldKeepsPinnedAdapter() {
         UUID projectId = UUID.randomUUID();

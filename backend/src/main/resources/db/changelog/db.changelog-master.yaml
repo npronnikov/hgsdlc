@@ -235,5 +235,3 @@ databaseChangeLog:
       file: db/changelog/121-project-outbound-webhooks.sql
   - include:
       file: db/changelog/122-product-owner-launch-profiles.sql
-  - include:
-      file: db/changelog/123-schedule-launch-diagnostics.sql

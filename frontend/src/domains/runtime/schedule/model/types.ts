@@ -47,11 +47,6 @@ export interface SchedulePayload {
   [key: string]: unknown;
 }
 
-/** Исход ручного trigger (O01): created — run закоммичен (не завершён), failed — с safe-причиной. */
-export type ScheduleTriggerResult =
-  | { status: 'created'; run_id?: string | null }
-  | { status: 'failed'; error?: { code?: string; message?: string; violations?: unknown; errors?: unknown } };
-
 /** Запись расписания из GET /run-schedules. */
 export interface ScheduleRecord {
   id: string;
@@ -65,10 +60,6 @@ export interface ScheduleRecord {
   last_run_id?: string | null;
   last_run_status?: string | null;
   last_launch_error_code?: string | null;
-  /** Safe-проекция диагностики последней попытки (O01); null — ошибок не было. */
-  last_launch_error?: { code?: string; message?: string; violations?: unknown; errors?: unknown } | null;
-  /** Достоверный исход ручного trigger (O01): присутствует только в ответе trigger. */
-  trigger_result?: ScheduleTriggerResult;
   external_gate_bindings?: Record<string, string>;
   next_fire_at?: string | null;
   repository_aliases?: string[];

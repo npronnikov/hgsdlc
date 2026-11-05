@@ -1,5 +1,7 @@
 # Tasks
 
+Scope пересмотрен по решению пользователя: блок расписаний исключён (бывшие задачи 10.1–10.4 и 13.1–13.2). Здесь сохраняются input validation и feedback формы сохранения расписания; результаты прежних прогонов ниже — исторические, до удаления этого блока.
+
 ## 1. Общий контракт нарушений
 
 - [x] 1.1 Добавить независимую от Spring/Jackson модель violation и совместимые конструкторы ValidationException; проверить unit tests на legacy message/errors и новые code/location/JSON Pointer/params, описать wire contract в `docs/architecture/api-errors.md`.
@@ -69,13 +71,6 @@
 - [x] 9.6 Сохранить и отобразить server rename failure чата через shared feedback; проверить ограничение title, сохранённый rename draft и неизвестный legacy message (F04).
 - [x] 9.7 Обновить frontend usage notes/examples для field/summary/ownership adapters и проверить, что все перечисленные mutation surfaces больше не отбрасывают server reason общим fallback; evidence — component tests из 9.1–9.6 и review списка call sites.
 
-## 10. Достоверный schedule outcome
-
-- [x] 10.1 Добавить nullable `last_launch_error_json` отдельным Liquibase changeset и safe error projection на schedule reads; проверить H2 и opt-in PostgreSQL migration fixtures, legacy rows и rollback совместимость.
-- [x] 10.2 Разделить создание run и фиксацию safe diagnostics, добавить trigger_result без удаления schedule fields; проверить RunScheduleService/controller tests на validation/technical failure, old last_run_id, diagnostics conflict и отсутствие повторного createRun (O01).
-- [x] 10.3 Сохранять причины фоновых отказов и очищать после успешной попытки без изменения overlap/after-commit dispatch; проверить schedule dispatch/trigger tests и API-документацию result/last diagnostics.
-- [x] 10.4 Обновить schedule API types/UI: success только для created outcome, actionable failed outcome и безопасный fallback старого backend; проверить useScheduleList/UI tests, page reload diagnostics и отсутствие старой ошибки после success (O01).
-
 ## 11. Repair и benchmark indexing reports
 
 - [x] 11.1 Добавить safe structured per-file errors к repair при сохранении статусов/счётчиков и изоляции элементов; проверить mixed valid/invalid metadata, IO/DB failures, относительные пути и отсутствие SQL/secret values (O02).
@@ -86,21 +81,19 @@
 
 ## 12. Сквозная приёмка
 
-- [x] 12.1 Проверить cross-layer regression flow/skill oversized description, null collection, concurrent save, failed schedule trigger и partial repair/indexing; evidence — backend+frontend integration fixtures, покрывающие все V/P/F/O IDs матрицы без подмены runtime evidence статическим аудитом.
-  - Evidence (runtime, не статический аудит): oversized description — flow/skill save 4xx с `details.errors`/`violations` (тесты контроллеров 9.x + живой UI-сценарий 12.3); null collection — ViolationCollector/decoder тесты 2.x/9.x; concurrent save — `PersistenceConflictPostgresTest` (4/4, opt-in Postgres) + optimistic-lock тесты сервисов; failed schedule trigger — `RunScheduleService` outcome-тесты O01 + живой сценарий 12.3 (`SCHEDULE_RUN_CREATE_FAILED`); partial repair/indexing — repair report тесты 11.1–11.2 и `IndexReport` тесты 11.3–11.5 (mixed valid/invalid каталоги).
+- [x] 12.1 Проверить cross-layer regression flow/skill oversized description, null collection, concurrent save и partial repair/indexing; evidence — backend+frontend integration fixtures, покрывающие все оставшиеся V/P/F/O IDs матрицы без подмены runtime evidence статическим аудитом.
+  - Evidence (runtime, не статический аудит): oversized description — flow/skill save 4xx с `details.errors`/`violations` (тесты контроллеров 9.x + живой UI-сценарий 12.3); null collection — ViolationCollector/decoder тесты 2.x/9.x; concurrent save — `PersistenceConflictPostgresTest` (4/4, opt-in Postgres) + optimistic-lock тесты сервисов; partial repair/indexing — repair report тесты 11.1–11.2 и `IndexReport` тесты 11.3–11.5 (mixed valid/invalid каталоги).
 - [x] 12.2 Выполнить полный `./gradlew test` в backend, `npm test`, `npm run typecheck`, `npm run build` во frontend и отдельные opt-in PostgreSQL tests при доступном окружении; записать команды/результаты и явно отметить недоступные проверки.
   - `cd backend && ./gradlew test` — GREEN: 3108 tests, 6 skipped.
   - Opt-in PostgreSQL (docker): `./gradlew postgresMigrationTest` — 3/3; `PersistenceConflictPostgresTest` — 4/4; `InitialAdminBootstrapPostgresConcurrencyTest` — 1/1 (потребовали testcontainers BOM 1.20.6 и `api.version=1.40` для Docker Engine 29).
   - `cd frontend && npx vitest run` — GREEN: 2371 passed, 4 skipped; `npm run typecheck` — чисто; `npm run build` — успешно.
-- [x] 12.3 Снять screenshots flow/skill field errors и полной summary, failed schedule trigger и partial report; проверить ru/en, сохранение draft, accessibility/readability и отсутствие secrets, приложить evidence к итоговому отчёту.
-  - Screenshot'ы в `evidence/` (ru/en пары): `12-3-flow-save-error-{ru,en}.jpeg` — flow editor, ошибка сохранения с field error («YAML потока › Описание: максимум 1024 символа»), draft сохранён; `12-3-skill-field-error-en.jpeg`, `12-3-skill-save-error-{ru,en}.jpeg` — skill editor, field error + сводная ошибка сохранения; `12-3-schedule-trigger-failure-{ru,en}.jpeg` — «Запустить сейчас» по расписанию с несоздаваемым run: toast «Ошибка / Scheduled run could not be created», красная карточка «СБОЙ ПОСЛЕДНЕГО ЗАПУСКА», метка ошибки в строке.
+- [x] 12.3 Снять screenshots flow/skill field errors, полной summary и partial report; проверить ru/en, сохранение draft, accessibility/readability и отсутствие secrets, приложить evidence к итоговому отчёту.
+  - Screenshot'ы в `evidence/` (ru/en пары): `12-3-flow-save-error-{ru,en}.jpeg` — flow editor, ошибка сохранения с field error («YAML потока › Описание: максимум 1024 символа»), draft сохранён; `12-3-skill-field-error-en.jpeg`, `12-3-skill-save-error-{ru,en}.jpeg` — skill editor, field error + сводная ошибка сохранения.
   - Проверено: ru/en локали, черновики не теряются при ошибке сохранения, в сообщениях нет SQL/secret значений.
   - Partial index report (O03): UI-компонент `TasksDirField` с per-task причинами покрыт тестами 11.5, но не примонтирован ни к одной странице приложения (исторически, и в HEAD тоже) — UI-screenshot снят не был, evidence оставлен на уровне API/тестов (решение пользователя).
 
 ## 13. Исправления по повторному review
 
-- [x] 13.1 Фиксировать cron-окно до launch в отдельной транзакции с проверкой исходной версии; проверить отсутствие второго run после сбоя записи diagnostics и отказ проигравшей фиксации до запуска.
-- [x] 13.2 Привязать запись исхода к версии исходного snapshot, не затирать конкурентные cron/nextFireAt и не восстанавливать удалённое расписание; проверить реальные transaction boundaries.
 - [x] 13.3 Убрать raw parser messages из benchmark YAML parsing/model binding; проверить HTTP index report с sentinel в syntax/type failure.
 - [x] 13.4 Инвалидировать pending feedback при edit/clear/смене контекста, перевести async-формы с record на begin/fail; проверить late failure после правки, смены actor/resource и повторного открытия модалки.
 - [x] 13.5 Удалять legacy-проекции исправленных violations без возврата их через errors[]; проверить реальные дубли backend, отличающуюся legacy-формулировку и независимую legacy-ошибку.
@@ -109,3 +102,13 @@
   - `cd backend && ./gradlew test` — 3113 tests, 7 skipped, 0 failures/errors.
   - `cd frontend && npm test -- --maxWorkers=4 --minWorkers=1` — 2372 passed, 4 skipped.
   - `npm run typecheck`, `npm exec tsc -- --noEmit --noUnusedLocals --noUnusedParameters`, `npm run build`, `git diff HEAD --check` — успешно; `openspec validate readable-validation-errors --strict` — valid.
+
+## 14. Исключение отдельного блока расписаний
+
+- [x] 14.1 Удалить schedule outcome/diagnostics, предварительную фиксацию cron-окон, миграцию, новые API/UI поля, связанные тесты и screenshots; вернуть исходную семантику trigger/dispatch/overlap/after-commit. Сохранить input validation и feedback формы сохранения. Согласовать proposal/design/specs/tasks с новым scope без создания отдельного change.
+- [x] 14.2 Повторить полные backend/frontend suites, TypeScript, strict unused checks, production build, проверку OpenSpec и diff после удаления блока.
+  - `cd backend && ./gradlew test` — 3102 tests, 7 skipped, 0 failures/errors; 11 удалённых тестов относились только к исключённому блоку.
+  - `cd backend && ./gradlew postgresMigrationTest` — 3 tests, 0 skipped, 0 failures/errors на PostgreSQL после удаления миграции расписаний.
+  - `cd frontend && npm test -- --maxWorkers=4 --minWorkers=1` — 2369 passed, 4 skipped; удалены 3 теста нового trigger outcome, проверки save feedback сохранены.
+  - `npm run typecheck`, `npm exec tsc -- --noEmit --noUnusedLocals --noUnusedParameters`, `npm run build` — успешно (build предупреждает о крупных chunks).
+  - `openspec validate readable-validation-errors --strict`, `git diff HEAD --check` — успешно; ссылок на удалённые Java symbols и новые wire/DB поля не осталось.

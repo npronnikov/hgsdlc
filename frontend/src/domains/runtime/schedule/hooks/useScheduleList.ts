@@ -10,7 +10,7 @@
 
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { errorTexts, message, isFormValidationError, useServerFeedback } from '@shared/index';
+import { message, isFormValidationError, useServerFeedback } from '@shared/index';
 import type { ServerFeedback } from '@shared/index';
 import type { FormInstance } from 'antd';
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
@@ -324,19 +324,8 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
         await resumeSchedule(row.id);
         message.success(t('schedule.scheduleResumed'));
       } else if (action === 'trigger') {
-        const result = await triggerSchedule(row.id);
-        const outcome = result?.trigger_result;
-        if (outcome?.status === 'failed') {
-          // O01: 2xx ≠ запуск. Причина — из safe-проекции ответа; после
-          // loadData строка покажет персистентную last_launch_error.
-          const reason = outcome.error ?? null;
-          const lines = errorTexts(reason).lines;
-          message.error(lines.length > 0 ? lines.join('\n') : t('schedule.triggerFailed'));
-        } else {
-          // 'created' — новый run закоммичен; старый backend без trigger_result
-          // сохраняет прежнюю семантику успеха.
-          message.success(t('schedule.runTriggered'));
-        }
+        await triggerSchedule(row.id);
+        message.success(t('schedule.runTriggered'));
       } else if (action === 'delete') {
         const confirmed = await new Promise<boolean>((resolve) => {
           modal.confirm({

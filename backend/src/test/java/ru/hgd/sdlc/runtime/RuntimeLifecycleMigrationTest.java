@@ -101,28 +101,6 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
      * зелёным, если бы include в master-чейнджлоге забыли (Hibernate в режиме validate лишнюю
      * колонку не замечает, приложение стартует как ни в чём не бывало).
      */
-
-    /**
-     * O01 (10.1): changeset 123 добавляет nullable last_launch_error_json —
-     * legacy rows остаются валидны (NULL), колонка ровно одна в применённой схеме.
-     */
-    @Test
-    void scheduleLaunchDiagnosticsColumnIsNullable() {
-        assertEquals(1, jdbcTemplate.queryForObject(
-                """
-                select count(*) from information_schema.columns
-                where lower(table_name) = 'run_schedules'
-                  and lower(column_name) = 'last_launch_error_json'
-                """,
-                Integer.class));
-        assertEquals("YES", jdbcTemplate.queryForObject(
-                """
-                select is_nullable from information_schema.columns
-                where lower(table_name) = 'run_schedules'
-                  and lower(column_name) = 'last_launch_error_json'
-                """,
-                String.class));
-    }
     @Test
     void strategyColumnsAreAbsentFromAppliedSchema() {
         assertEquals(0, jdbcTemplate.queryForObject(

@@ -95,18 +95,6 @@ SELECT * FROM run_schedules WHERE status = 'ACTIVE' AND next_fire_at <= :now
 
 ## Алгоритмы стратегий перекрытия
 
-Перед созданием run диспетчер фиксирует `last_fire_at`, `next_fire_at` и
-`queue_one_pending` в отдельной транзакции с optimistic-lock проверкой версии
-исходного snapshot. Только успешно зафиксировавший окно обработчик вызывает
-`createRun`. Проигравшая фиксация не создаёт run. Диагностика исхода пишется
-после создания, с версией зафиксированного snapshot: конкурентное изменение
-cron/статуса не перечитывается для перезаписи старыми значениями.
-
-Сбой записи диагностики не возвращает уже обработанное окно в очередь, поэтому
-следующий тик не повторяет `createRun` для того же окна. Это at-most-once
-обработка окна, не durable launch queue: падение процесса между фиксацией окна
-и созданием run может пропустить это окно; автоматического backfill нет.
-
 ### SKIP
 ```
 если есть активный запуск:
@@ -125,18 +113,16 @@ cron/статуса не перечитывается для перезапис�
 
 если нет активного запуска:
   scheduledFor = queueOnePending ? now : window
+  launchAndMark(scheduledFor)
   queueOnePending = false
   nextFireAt = computeNext(now, cron, timezone)
-  commitWindow()
-  launchAndRecordOutcome(scheduledFor)
 ```
 
 ### START_ANYWAY
 ```
+launchAndMark(window)
 lastFireAt = window
-nextFireAt = computeNext(now, cron, timezone)
-commitWindow()
-launchAndRecordOutcome(window)
+nextFireAt = computeNext(window, cron, timezone)
 ```
 
 ---
@@ -192,22 +178,7 @@ schedule.lastRunId = run.id
 `status = ACTIVE`, `nextFireAt = cron.next(now, timezone)`. Часы перезапускаются от текущего момента — без ретроспективного заполнения.
 
 ### triggerNow
-Одна попытка `createRun` вне транзакции расписания; её исход фиксируется в
-собственной транзакции (`RunScheduleOutcomeTxService`, REQUIRES_NEW) и
-возвращается как `trigger_result` (O01):
-
-- `{status: "created", run_id}` — run закоммичен (это не завершение исполнения);
-- `{status: "failed", error: {code, message, violations?}}` — run не создан,
-  `last_run_id` остаётся прежним (старый run не выдаётся за результат).
-
-HTTP 2xx означает доставленный `trigger_result`, не подтверждённый запуск;
-frontend считает успехом только `status === "created"` (ответы старых backend
-без поля трактуются по-старому). При отказе `last_run_status = failed_to_create`,
-а безопасная причина сохраняется в `last_launch_error_code` и
-`last_launch_error_json` (safe-проекция: публичный code, redacted/truncated
-message, violations; технические детали — только в серверном логе). Успешная
-попытка очищает оба поля; `update()` — тоже. Конфликт фиксации диагностик
-логируется отдельно, `createRun` не повторяется и ложный success не сообщается.
+`launchAndMark(schedule, now, scheduledFor=now)`.
 
 ### delete
 Жёсткое удаление из `run_schedules`. Связанные запуски сохраняют FK `schedule_id` (допускается висячая ссылка для исторической справки).

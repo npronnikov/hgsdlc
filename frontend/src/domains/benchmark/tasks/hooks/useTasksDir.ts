@@ -1,7 +1,7 @@
 /**
  * useTasksDir — каталог задач проекта (bench.tasks_dir): подгружает сохранённое
  * значение (GET), сохраняет через PUT /api/benchmark/projects/{id}/tasks-dir
- * с opt-in отчётом индексации (O01/O03): success только для полного успеха,
+ * с opt-in отчётом индексации (O03): success только для полного успеха,
  * partial/failure различаются и показывают per-task причины.
  */
 

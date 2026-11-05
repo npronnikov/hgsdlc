@@ -29,7 +29,6 @@ class ExternalAdapterProjectMigrationPostgresTest {
             assertThat(columnNullable(connection, "external_adapter_config", "project_id")).isEqualTo("NO");
             assertThat(columnNullable(connection, "run_schedules", "external_gate_bindings_json")).isEqualTo("YES");
             assertThat(columnNullable(connection, "run_schedules", "last_launch_error_code")).isEqualTo("YES");
-            assertThat(columnNullable(connection, "run_schedules", "last_launch_error_json")).isEqualTo("YES");
             assertThat(columnNullable(connection, "external_adapter_config", "deleted_at")).isEqualTo("YES");
             assertThat(columnNullable(connection, "external_adapter_config", "active_display_name")).isEqualTo("YES");
             assertThat(columnNullable(connection, "runs", "external_gate_retry_reserved_at")).isEqualTo("YES");

@@ -2,8 +2,6 @@ package ru.hgd.sdlc.application.execution.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -15,12 +13,8 @@ import ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
-import ru.hgd.sdlc.application.execution.result.ScheduleLaunchOutcome;
-import ru.hgd.sdlc.application.execution.result.ScheduleTriggerOutcome;
-import ru.hgd.sdlc.application.shared.security.SecretRedactor;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
-import ru.hgd.sdlc.application.shared.validation.ViolationWire;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.shared.validation.CatalogStorageRules;
 import ru.hgd.sdlc.application.shared.validation.ViolationCollector;
@@ -39,16 +33,13 @@ import ru.hgd.sdlc.domain.execution.RunScheduleOverlapStrategy;
 import ru.hgd.sdlc.domain.execution.RunScheduleStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
-import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
-import ru.hgd.sdlc.domain.shared.ValidationViolation;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -56,7 +47,6 @@ import java.util.UUID;
 
 @Service
 public class RunScheduleService {
-    private static final Logger log = LoggerFactory.getLogger(RunScheduleService.class);
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
     private static final TypeReference<List<Map<String, String>>> OUTBOUND_HOOKS_TYPE = new TypeReference<>() {
@@ -77,7 +67,6 @@ public class RunScheduleService {
     private final ProjectRepository projectRepository;
     private final ScmProviderUsageService scmProviderUsageService;
     private final ExternalGateScheduleBindingService externalGateBindings;
-    private final RunScheduleOutcomeTxService outcomeTxService;
 
     public RunScheduleService(
             ExecutionRunScheduleRepository scheduleRepository,
@@ -90,8 +79,7 @@ public class RunScheduleService {
             IdentityPort identityPort,
             ProjectRepository projectRepository,
             ScmProviderUsageService scmProviderUsageService,
-            ExternalGateScheduleBindingService externalGateBindings,
-            RunScheduleOutcomeTxService outcomeTxService
+            ExternalGateScheduleBindingService externalGateBindings
     ) {
         this.scheduleRepository = scheduleRepository;
         this.runRepository = runRepository;
@@ -104,7 +92,6 @@ public class RunScheduleService {
         this.projectRepository = projectRepository;
         this.scmProviderUsageService = scmProviderUsageService;
         this.externalGateBindings = externalGateBindings;
-        this.outcomeTxService = outcomeTxService;
     }
 
     @Transactional
@@ -200,7 +187,6 @@ public class RunScheduleService {
         schedule.setRepositoryBranchOverridesJson(jsonPayloads.toJson(command.repositoryBranchOverrides()));
         schedule.setExternalGateBindingsJson(jsonPayloads.toJson(bindings));
         schedule.setLastLaunchErrorCode(null);
-        schedule.setLastLaunchErrorJson(null);
         schedule.setDebugMode(Boolean.TRUE.equals(command.debugMode()));
         schedule.setCronExpr(cronExpr);
         schedule.setTimezone(zoneId.getId());
@@ -245,20 +231,19 @@ public class RunScheduleService {
         scheduleRepository.deleteById(scheduleId);
     }
 
-    public ScheduleTriggerOutcome triggerNow(UUID scheduleId) {
+    @Transactional
+    public RunScheduleEntity triggerNow(UUID scheduleId) {
         RunScheduleEntity schedule = getSchedule(scheduleId);
         if (schedule.getStatus() != RunScheduleStatus.ACTIVE) {
             throw new ValidationException("Schedule is paused");
         }
         Instant now = clockPort.now();
-        ScheduleLaunchOutcome outcome = attemptLaunch(schedule, now);
-        RunScheduleEntity saved = recordOutcome(schedule, outcome, now);
-        if (outcome.created() && outcome.runId() != null) {
-            dispatchRunAfterCommit(outcome.runId());
-        }
-        return new ScheduleTriggerOutcome(saved, outcome);
+        launchAndMark(schedule, now, now);
+        schedule.setUpdatedAt(now);
+        return scheduleRepository.save(schedule);
     }
 
+    @Transactional
     public RunScheduleEntity dispatchDueSchedule(UUID scheduleId, Instant now) {
         RunScheduleEntity schedule = getSchedule(scheduleId);
         if (schedule.getStatus() != RunScheduleStatus.ACTIVE) {
@@ -277,137 +262,64 @@ public class RunScheduleService {
     }
 
     private RunScheduleEntity dispatchSkip(RunScheduleEntity schedule, Instant now, Instant window) {
-        Instant nextFireAt = computeNextFire(schedule.getCronExpr(), schedule.getTimezone(), now);
         if (hasActiveRun(schedule.getId())) {
-            return outcomeTxService.advance(schedule, window, nextFireAt, schedule.isQueueOnePending(), now);
+            schedule.setLastFireAt(window);
+            schedule.setNextFireAt(computeNextFire(schedule.getCronExpr(), schedule.getTimezone(), now));
+            schedule.setUpdatedAt(now);
+            return scheduleRepository.save(schedule);
         }
-        schedule = outcomeTxService.advance(schedule, window, nextFireAt, false, now);
-        ScheduleLaunchOutcome outcome = attemptLaunch(schedule, window);
-        RunScheduleEntity saved = recordOutcome(schedule, outcome, now);
-        dispatchIfCreated(outcome);
-        return saved;
+        launchAndMark(schedule, now, window);
+        schedule.setLastFireAt(window);
+        schedule.setNextFireAt(computeNextFire(schedule.getCronExpr(), schedule.getTimezone(), now));
+        schedule.setQueueOnePending(false);
+        schedule.setUpdatedAt(now);
+        return scheduleRepository.save(schedule);
     }
 
     private RunScheduleEntity dispatchQueueOne(RunScheduleEntity schedule, Instant now, Instant window) {
         if (hasActiveRun(schedule.getId())) {
-            return outcomeTxService.advance(schedule, window, schedule.getNextFireAt(), true, now);
+            if (!schedule.isQueueOnePending()) {
+                schedule.setQueueOnePending(true);
+            }
+            schedule.setLastFireAt(window);
+            schedule.setUpdatedAt(now);
+            return scheduleRepository.save(schedule);
         }
         Instant scheduledFor = schedule.isQueueOnePending() ? now : window;
-        schedule = outcomeTxService.advance(schedule, window,
-                computeNextFire(schedule.getCronExpr(), schedule.getTimezone(), now), false, now);
-        ScheduleLaunchOutcome outcome = attemptLaunch(schedule, scheduledFor);
-        RunScheduleEntity saved = recordOutcome(schedule, outcome, now);
-        dispatchIfCreated(outcome);
-        return saved;
+        launchAndMark(schedule, now, scheduledFor);
+        schedule.setQueueOnePending(false);
+        schedule.setLastFireAt(window);
+        schedule.setNextFireAt(computeNextFire(schedule.getCronExpr(), schedule.getTimezone(), now));
+        schedule.setUpdatedAt(now);
+        return scheduleRepository.save(schedule);
     }
 
     private RunScheduleEntity dispatchStartAnyway(RunScheduleEntity schedule, Instant now, Instant window) {
-        schedule = outcomeTxService.advance(schedule, window,
-                computeNextFire(schedule.getCronExpr(), schedule.getTimezone(), now), false, now);
-        ScheduleLaunchOutcome outcome = attemptLaunch(schedule, window);
-        RunScheduleEntity saved = recordOutcome(schedule, outcome, now);
-        dispatchIfCreated(outcome);
-        return saved;
-    }
-
-    private void dispatchIfCreated(ScheduleLaunchOutcome outcome) {
-        if (outcome != null && outcome.created() && outcome.runId() != null) {
-            dispatchRunAfterCommit(outcome.runId());
-        }
-    }
-
-    /**
-     * Фиксация исхода в отдельной транзакции (design §6). Конфликт/сбой фиксации
-     * диагностик не повторяет createRun и не превращает отказ в success: исход
-     * остаётся достоверным в ответе, сбой логируется отдельно. Окно уже зафиксировано
-     * до launch, поэтому сбой diagnostics не оставляет его доступным следующему тику.
-     */
-    private RunScheduleEntity recordOutcome(RunScheduleEntity schedule,
-                                            ScheduleLaunchOutcome outcome,
-                                            Instant now) {
-        try {
-            RunScheduleEntity saved = outcomeTxService.record(schedule, outcome, now);
-            if (saved != null) {
-                return saved;
-            }
-            log.warn("schedule_row_missing_on_outcome_record scheduleId={}", schedule.getId());
-        } catch (RuntimeException diagEx) {
-            log.error("schedule_diagnostics_persist_failed scheduleId={} outcome={}",
-                    schedule.getId(), outcome.created() ? "created" : "failed", diagEx);
-        }
-        return applyOutcomeInMemory(schedule, outcome, now);
-    }
-
-    private RunScheduleEntity applyOutcomeInMemory(RunScheduleEntity schedule,
-                                                   ScheduleLaunchOutcome outcome,
-                                                   Instant now) {
-        if (outcome != null) {
-            if (outcome.created()) {
-                schedule.setLastRunId(outcome.runId());
-                schedule.setLastRunStatus(outcome.runStatus());
-                schedule.setLastLaunchErrorCode(null);
-                schedule.setLastLaunchErrorJson(null);
-            } else {
-                schedule.setLastRunStatus("failed_to_create");
-                schedule.setLastLaunchErrorCode(outcome.errorCode());
-                schedule.setLastLaunchErrorJson(outcome.errorJson());
-            }
-        }
+        launchAndMark(schedule, now, window);
+        schedule.setQueueOnePending(false);
+        schedule.setLastFireAt(window);
+        schedule.setNextFireAt(computeNextFire(schedule.getCronExpr(), schedule.getTimezone(), now));
         schedule.setUpdatedAt(now);
-        return schedule;
+        return scheduleRepository.save(schedule);
     }
 
-    /**
-     * Одна попытка createRun вне транзакции расписания: отказ не откатывает и не
-     * мутирует schedule — только достоверный {@link ScheduleLaunchOutcome} с
-     * безопасной публичной причиной.
-     */
-    private ScheduleLaunchOutcome attemptLaunch(RunScheduleEntity schedule, Instant scheduledFor) {
+    private void launchAndMark(RunScheduleEntity schedule, Instant now, Instant scheduledFor) {
         try {
             externalGateBindings.validateStored(schedule.getProjectId(), schedule.getFlowCanonicalName(),
                     parseStringMapJson(schedule.getExternalGateBindingsJson()));
             RunEntity run = executionStartUseCase.createRun(toCreateRunCommand(schedule, scheduledFor), null);
-            return ScheduleLaunchOutcome.created(run.getId(), run.getStatus().name().toLowerCase(Locale.ROOT));
+            schedule.setLastRunId(run.getId());
+            schedule.setLastRunStatus(run.getStatus().name().toLowerCase(Locale.ROOT));
+            schedule.setLastLaunchErrorCode(null);
+            dispatchRunAfterCommit(run.getId());
         } catch (ExternalGateScheduleBindingService.BindingException ex) {
-            return ScheduleLaunchOutcome.failed(ex.getErrorCode(), safeErrorJson(ex.getErrorCode(), ex.getMessage(), ex));
-        } catch (ValidationException ex) {
-            return ScheduleLaunchOutcome.failed("validation_error", safeErrorJson("validation_error", ex.getMessage(), ex));
-        } catch (ConflictException ex) {
-            return ScheduleLaunchOutcome.failed("conflict", safeErrorJson("conflict", ex.getMessage(), ex));
-        } catch (NotFoundException ex) {
-            return ScheduleLaunchOutcome.failed("not_found", safeErrorJson("not_found", ex.getMessage(), ex));
+            schedule.setLastRunStatus("failed_to_create");
+            schedule.setLastLaunchErrorCode(ex.getErrorCode());
         } catch (RuntimeException ex) {
-            log.error("schedule_run_create_failed scheduleId={}", schedule.getId(), ex);
-            return ScheduleLaunchOutcome.failed("SCHEDULE_RUN_CREATE_FAILED",
-                    safeErrorJson("SCHEDULE_RUN_CREATE_FAILED", "Scheduled run could not be created", ex));
+            schedule.setLastRunStatus("failed_to_create");
+            schedule.setLastLaunchErrorCode("SCHEDULE_RUN_CREATE_FAILED");
         }
-    }
-
-    /**
-     * Safe error projection для last_launch_error_json: публичный code +
-     * redacted/truncated message + violations (форма как в error envelope).
-     * Технические причины в message не попадают — только серверный лог.
-     */
-    private String safeErrorJson(String code, String message, RuntimeException ex) {
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put("code", code);
-        String safeMessage = message == null || message.isBlank()
-                ? "Scheduled run could not be created"
-                : SecretRedactor.redact(TextUtil.truncate(message, 512));
-        payload.put("message", safeMessage);
-        if (ex instanceof ValidationException validation) {
-            List<ValidationViolation> violations = validation.getViolations();
-            if (violations != null && !violations.isEmpty()) {
-                payload.put("violations", ViolationWire.wire(violations));
-            } else if (validation.getErrors() != null && !validation.getErrors().isEmpty()) {
-                payload.put("errors", validation.getErrors().stream().map(SecretRedactor::redact).toList());
-            }
-        }
-        try {
-            return SecretRedactor.redactJson(objectMapper.writeValueAsString(payload));
-        } catch (Exception jsonEx) {
-            return "{\"code\":\"" + code + "\",\"message\":\"Scheduled run could not be created\"}";
-        }
+        schedule.setUpdatedAt(now);
     }
 
     private void dispatchRunAfterCommit(UUID runId) {

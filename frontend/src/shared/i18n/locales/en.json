@@ -2491,7 +2491,6 @@
     "schedulePaused": "Schedule paused",
     "scheduleResumed": "Schedule resumed",
     "runTriggered": "Run triggered",
-    "triggerFailed": "The run was not started",
     "deleteConfirmTitle": "Delete schedule permanently?",
     "deleteConfirmContent": "This action removes schedule configuration and cannot be undone.",
     "scheduleDeleted": "Schedule deleted",
