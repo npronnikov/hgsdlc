@@ -248,6 +248,10 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
   const [continuationLoading, setContinuationLoading] = useState(false);
   const [continuationSubmitting, setContinuationSubmitting] = useState(false);
   const continuationRequestEpoch = useRef(0);
+  const operationGenerationRef = useRef(0);
+  const operationRequestSequenceRef = useRef(0);
+  const operationRunIdRef = useRef(selectedRunId);
+  operationRunIdRef.current = selectedRunId;
 
   const [runDraftForm] = Form.useForm<{ feature_request: string; env: Record<string, string> }>();
 
@@ -367,19 +371,35 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
 
   const { run, nodeExecutions, isActive, refresh } = useRunPolling(selectedRunId);
 
+  const loadCurrentOperation = useCallback(async (runId: string, showError = false): Promise<void> => {
+    const generation = operationGenerationRef.current;
+    const sequence = ++operationRequestSequenceRef.current;
+    const isCurrent = () => operationRunIdRef.current === runId
+      && operationGenerationRef.current === generation
+      && operationRequestSequenceRef.current === sequence;
+    try {
+      const operation = await getCurrentDebugContinuation(runId);
+      if (isCurrent()) setContinuationOperation(operation);
+    } catch (err: unknown) {
+      if (showError && isCurrent()) message.errorFrom(err, t('flowDebug.continuationLoadOperationFailed'));
+    }
+  }, [t]);
+
   useEffect(() => {
     const runId = selectedRunId;
     ++continuationRequestEpoch.current;
+    ++operationGenerationRef.current;
+    ++operationRequestSequenceRef.current;
     setContinuationNodeId(null);
     setContinuationOptions(null);
     setContinuationOperation(null);
     if (!runId) return;
-    let live = true;
-    getCurrentDebugContinuation(runId)
-      .then((operation) => { if (live) setContinuationOperation(operation); })
-      .catch((err: unknown) => { if (live) message.errorFrom(err, t('flowDebug.continuationLoadOperationFailed')); });
-    return () => { live = false; };
-  }, [selectedRunId, t]);
+    void loadCurrentOperation(runId, true);
+    return () => {
+      ++operationGenerationRef.current;
+      ++operationRequestSequenceRef.current;
+    };
+  }, [selectedRunId, loadCurrentOperation]);
 
   const refreshContinuationOptions = useCallback(async () => {
     if (!selectedRunId) return;
@@ -432,42 +452,56 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     if (!selectedRunId || !continuationOptions?.compatible || isDraftDirty) return;
     const draftVersion = continuationOptions.draft_resource_version;
     if (draftVersion == null) return;
+    const runId = selectedRunId;
+    const generation = ++operationGenerationRef.current;
+    ++operationRequestSequenceRef.current;
     setContinuationSubmitting(true);
     try {
-      const operation = await postDebugContinuation(selectedRunId, nodeExecutionId,
+      const operation = await postDebugContinuation(runId, nodeExecutionId,
         draftVersion, continuationOptions.run_resource_version);
+      if (operationRunIdRef.current !== runId || operationGenerationRef.current !== generation) return;
+      ++operationGenerationRef.current;
+      ++operationRequestSequenceRef.current;
       setContinuationOperation(operation);
       if (operation.status === 'COMMITTED') {
         setContinuationNodeId(null);
         await refresh();
       }
     } catch (err: unknown) {
+      if (operationRunIdRef.current !== runId || operationGenerationRef.current !== generation) return;
       message.errorFrom(err, t('flowDebug.continuationPostFailed'));
-      try {
-        setContinuationOperation(await getCurrentDebugContinuation(selectedRunId));
-      } catch { /* Keep the original POST error visible. */ }
+      await loadCurrentOperation(runId);
       await refreshContinuationOptions();
     } finally {
       setContinuationSubmitting(false);
     }
-  }, [selectedRunId, continuationOptions, isDraftDirty, refresh, refreshContinuationOptions, t]);
+  }, [selectedRunId, continuationOptions, isDraftDirty, loadCurrentOperation, refresh, refreshContinuationOptions, t]);
 
   const retryContinuation = useCallback(async () => {
     if (!selectedRunId || !continuationOperation?.operation_id) return;
+    const runId = selectedRunId;
+    const generation = ++operationGenerationRef.current;
+    ++operationRequestSequenceRef.current;
     setContinuationSubmitting(true);
     try {
-      const operation = await retryDebugContinuation(selectedRunId, continuationOperation.operation_id);
+      const operation = await retryDebugContinuation(runId, continuationOperation.operation_id);
+      if (operationRunIdRef.current !== runId || operationGenerationRef.current !== generation) return;
+      ++operationGenerationRef.current;
+      ++operationRequestSequenceRef.current;
       setContinuationOperation(operation);
       if (operation.status === 'COMMITTED') {
         setContinuationNodeId(null);
         await refresh();
       }
     } catch (err: unknown) {
-      message.errorFrom(err, t('flowDebug.continuationRetryFailed'));
+      if (operationRunIdRef.current === runId && operationGenerationRef.current === generation) {
+        message.errorFrom(err, t('flowDebug.continuationRetryFailed'));
+        await loadCurrentOperation(runId);
+      }
     } finally {
       setContinuationSubmitting(false);
     }
-  }, [selectedRunId, continuationOperation, refresh, t]);
+  }, [selectedRunId, continuationOperation, loadCurrentOperation, refresh, t]);
 
   useEffect(() => {
     if (!selectedRunId || (!continuationNodeId && !continuationOperation)) return;
@@ -478,11 +512,11 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       void refresh();
       if (continuationNodeId) void refreshContinuationOptions();
       if (continuationOperation && continuationOperation.status !== 'COMMITTED') {
-        void getCurrentDebugContinuation(selectedRunId).then(setContinuationOperation).catch(() => undefined);
+        void loadCurrentOperation(selectedRunId);
       }
     }, 2000);
     return () => window.clearInterval(timer);
-  }, [selectedRunId, continuationNodeId, continuationOptions, continuationOperation, run?.status, refresh, refreshContinuationOptions]);
+  }, [selectedRunId, continuationNodeId, continuationOptions, continuationOperation, run?.status, loadCurrentOperation, refresh, refreshContinuationOptions]);
 
   // Auto-switch center tab on gate open/close. При несохранённом драфте не дёргаем табы —
   // пользователь правит YAML (в т.ч. по подсказке после неудачного прогона).

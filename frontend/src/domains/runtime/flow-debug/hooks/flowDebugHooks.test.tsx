@@ -3,6 +3,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import * as debugApi from '../api/flowDebugApi';
+import type { DebugContinuationOperation } from '../api/flowDebugApi';
 import * as flowApi from '@domains/runtime/flow-editor/api/flowApi';
 import type { FlowApiResponse } from '@domains/runtime/flow-editor/api/flowApi';
 import { useDraftYaml } from './useDraftYaml';
@@ -416,6 +417,51 @@ describe('useFlowDebugger — characterization', () => {
     expect(debugApi.postDebugContinuation).not.toHaveBeenCalled();
     expect(result.current.continuationOperation?.status).toBe('COMMITTED');
   });
+
+  it('ignores a late current-operation poll from a previously selected run', async () => {
+    vi.mocked(debugApi.loadDebugRuns).mockResolvedValue([
+      { run_id: 'run-a', status: 'running' }, { run_id: 'run-b', status: 'failed' },
+    ]);
+    vi.mocked(useRunPolling).mockReturnValue({
+      run: { run_id: 'run-a', status: 'running' }, nodeExecutions: [], isActive: true,
+      loading: false, error: null, refresh: vi.fn(),
+    } as never);
+    let resolveOldPoll!: (value: DebugContinuationOperation | null) => void;
+    vi.mocked(debugApi.getCurrentDebugContinuation)
+      .mockResolvedValueOnce({ operation_id: 'op-a', checkpoint_node_execution_id: 'a-1', status: 'RESTORING', error: null })
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveOldPoll = resolve; }))
+      .mockResolvedValueOnce({ operation_id: 'op-b', checkpoint_node_execution_id: 'b-1', status: 'NEEDS_RESTORE', error: null });
+    const { result } = renderHook(() => useFlowDebugger(makeArgs()));
+    await waitFor(() => expect(result.current.selectedRunId).toBe('run-a'));
+    await waitFor(() => expect(result.current.continuationOperation?.status).toBe('RESTORING'));
+    await waitFor(() => expect(debugApi.getCurrentDebugContinuation).toHaveBeenCalledTimes(2), { timeout: 3500 });
+    await act(async () => { result.current.setSelectedRunId('run-b'); });
+    await waitFor(() => expect(result.current.continuationOperation?.operation_id).toBe('op-b'));
+    await act(async () => { resolveOldPoll({ operation_id: 'op-a', checkpoint_node_execution_id: 'a-1', status: 'RESTORING', error: null }); });
+    expect(result.current.continuationOperation?.operation_id).toBe('op-b');
+  }, 10000);
+
+  it('keeps COMMITTED after an earlier RESTORING poll resolves late', async () => {
+    vi.mocked(useRunPolling).mockReturnValue({
+      run: { run_id: 'run-1', status: 'running' }, nodeExecutions: [], isActive: true,
+      loading: false, error: null, refresh: vi.fn(),
+    } as never);
+    let resolveOldPoll!: (value: DebugContinuationOperation | null) => void;
+    vi.mocked(debugApi.getCurrentDebugContinuation)
+      .mockResolvedValueOnce({ operation_id: 'op-1', checkpoint_node_execution_id: 'attempt-a-2', status: 'RESTORING', error: null })
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveOldPoll = resolve; }));
+    vi.mocked(debugApi.retryDebugContinuation).mockResolvedValue({
+      operation_id: 'op-1', checkpoint_node_execution_id: 'attempt-a-2', status: 'COMMITTED', error: null,
+    });
+    const { result } = renderHook(() => useFlowDebugger(makeArgs()));
+    await waitFor(() => expect(result.current.selectedRunId).toBe('run-1'));
+    await waitFor(() => expect(result.current.continuationOperation?.status).toBe('RESTORING'));
+    await waitFor(() => expect(debugApi.getCurrentDebugContinuation).toHaveBeenCalledTimes(2), { timeout: 3500 });
+    await act(async () => { await result.current.retryContinuation(); });
+    expect(result.current.continuationOperation?.status).toBe('COMMITTED');
+    await act(async () => { resolveOldPoll({ operation_id: 'op-1', checkpoint_node_execution_id: 'attempt-a-2', status: 'RESTORING', error: null }); });
+    expect(result.current.continuationOperation?.status).toBe('COMMITTED');
+  }, 10000);
 
   it('actions/functions are functions', async () => {
     const { result } = renderHook(() => useFlowDebugger(makeArgs()));
