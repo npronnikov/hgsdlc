@@ -40,7 +40,7 @@ The availability of a specific action also depends on the Run's state.
 | Retry | The error allows a retry | The step eligible for another attempt is retried. |
 | Recover | The Run is `CRASHED` and its working directory has not been cleaned up | Your action starts Run recovery. |
 | Publish retry | The Run is `PUBLISH_FAILED` | Only publication is retried. |
-| Save to `failure/<runId>` | The Run is `FAILED`, the mode is not `local`, the Run directory exists and has not been cleaned up, and at least one selected repository has a `repoUrl` | On confirmation, a separate snapshot is captured and pushed to a remote branch; the outcome is shown per repository. |
+| Save to `failure/<runId>` | The Run is `FAILED`, the mode is not `local`, the Run directory exists and has not been cleaned up, and at least one selected repository has a `repoUrl` | On confirmation, a separate snapshot is captured and pushed to a remote branch; when the saved Run baseline is available, committed but unpublished changes (for example, approved at a gate) are also detected. The outcome is shown per repository. |
 
 ## Things to consider
 

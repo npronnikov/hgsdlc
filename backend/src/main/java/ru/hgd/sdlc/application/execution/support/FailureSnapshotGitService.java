@@ -7,6 +7,7 @@ import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.execution.service.StepContextResolver;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -54,7 +55,11 @@ public class FailureSnapshotGitService {
     public record CaptureResult(String sourceHeadSha, String snapshotSha) {
     }
 
-    public record CurrentTreeComparison(boolean sameAsHead, boolean sameAsSnapshot) {
+    public record CurrentTreeComparison(boolean sameAsHead, boolean sameAsSnapshot, boolean sameAsBase) {
+        /** Comparison without a run baseline: the base check is treated as equal (legacy behavior). */
+        public CurrentTreeComparison(boolean sameAsHead, boolean sameAsSnapshot) {
+            this(sameAsHead, sameAsSnapshot, true);
+        }
     }
 
     public enum PushStatus { PUSHED, FAILED, UNVERIFIED }
@@ -66,7 +71,11 @@ public class FailureSnapshotGitService {
         private final String errorCode;
 
         public SnapshotException(String errorCode, String message) {
-            super(message);
+            this(errorCode, message, null);
+        }
+
+        public SnapshotException(String errorCode, String message, Throwable cause) {
+            super(message, cause);
             this.errorCode = errorCode;
         }
 
@@ -158,7 +167,11 @@ public class FailureSnapshotGitService {
         }
     }
 
-    /** Compares the same tree that capture would commit without touching HEAD or the real index. */
+    /**
+     * Compares the same tree that capture would commit without touching HEAD or the real index.
+     * The baseline check is only needed for a first snapshot of a clean worktree; otherwise its
+     * result is neutral ({@code true}), as it is when the baseline is unavailable.
+     */
     public CurrentTreeComparison compareCurrentTree(RunEntity run, RunRepositoryWorkspace repository,
                                                     String snapshotSha) {
         if (run == null || run.getId() == null || repository == null
@@ -185,9 +198,35 @@ public class FailureSnapshotGitService {
             if (sourceHead != null && headTree == null) {
                 throw failure("FAILURE_SNAPSHOT_REF_INVALID");
             }
-            return new CurrentTreeComparison(currentTree.equals(headTree), currentTree.equals(snapshotTree));
+            boolean sameAsHead = currentTree.equals(headTree);
+            boolean sameAsBase = snapshotSha != null || !sameAsHead
+                    || sameAsBase(run, repository, currentTree, temporary);
+            return new CurrentTreeComparison(sameAsHead, currentTree.equals(snapshotTree), sameAsBase);
         } finally {
             deleteTemporaryDirectory(temporary);
+        }
+    }
+
+    /**
+     * Compares the captured tree with the run baseline tree. A missing, malformed or locally unavailable
+     * baseline keeps the legacy behavior and reports equality, so it can never hide a capture.
+     */
+    private boolean sameAsBase(RunEntity run, RunRepositoryWorkspace repository, String currentTree, Path temporary) {
+        String baseSha = TextUtil.trimToNull(repository.baseHeadSha());
+        if (baseSha == null || !isObjectId(baseSha)) {
+            return true;
+        }
+        try {
+            String baseTree = resolveRef(run, repository, baseSha + "^{tree}", temporary);
+            return baseTree == null || currentTree.equals(baseTree);
+        } catch (SnapshotException ex) {
+            if (!"FAILURE_SNAPSHOT_GIT_IO".equals(ex.errorCode())
+                    || ex.getCause() instanceof ProcessCancelledException
+                    || Thread.currentThread().isInterrupted()) {
+                throw ex;
+            }
+            // An optional baseline read must not turn an I/O outage into a capture failure.
+            return true;
         }
     }
 
@@ -622,7 +661,8 @@ public class FailureSnapshotGitService {
             return gitCommandRunner.runGitCommand(run.getId(), command, repository.root(), environment,
                     remote ? REMOTE_TIMEOUT_SECONDS : LOCAL_TIMEOUT_SECONDS, stdout, stderr);
         } catch (IOException ex) {
-            throw failure(remote ? "FAILURE_SNAPSHOT_REMOTE_IO" : "FAILURE_SNAPSHOT_GIT_IO");
+            String code = remote ? "FAILURE_SNAPSHOT_REMOTE_IO" : "FAILURE_SNAPSHOT_GIT_IO";
+            throw new SnapshotException(code, code, ex);
         } catch (RuntimeException ex) {
             throw failure(remote ? "FAILURE_SNAPSHOT_REMOTE_FAILED" : "FAILURE_SNAPSHOT_GIT_FAILED");
         }

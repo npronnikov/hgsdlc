@@ -138,6 +138,41 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void committedOnlyApprovalChangesArePublishedAndRepeatIsAlreadyPushed() throws Exception {
+        RunEntity failed = failedAiRun("snapshot-committed-only");
+        Path checkout = Path.of(failed.getWorkspaceRoot(), "main");
+        failed.setStatus(RunStatus.RUNNING);
+        failed.setErrorCode(null);
+        failed = runRepository.save(failed);
+        Files.writeString(checkout.resolve("approved-only.txt"), "approved without edits\n");
+        GateInstanceEntity gate = GateInstanceEntity.builder().id(UUID.randomUUID()).runId(failed.getId())
+                .nodeId("approval").status(GateStatus.APPROVED).build();
+        String approvalSha = approvalCommits.commitApprove(failed, gate, "approved", "tester",
+                identities.resolveTechnical());
+        failed.setStatus(RunStatus.FAILED);
+        failed.setErrorCode("FAILURE_AFTER_APPROVAL");
+        failed = runRepository.save(failed);
+
+        var outcome = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester");
+        var captured = outcome.snapshot();
+        String snapshotSha = captured.repositories().getFirst().snapshotSha();
+
+        assertEquals(ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome.Kind.PROCESSED,
+                outcome.kind());
+        assertEquals(FailureSnapshotStatus.SUCCEEDED, captured.status());
+        assertEquals(approvalSha, git(checkout, "rev-parse", snapshotSha + "^"));
+        assertEquals(snapshotSha, git(remote, "rev-parse", "refs/heads/failure/" + failed.getId()));
+        assertEquals("approved without edits", git(remote, "show", snapshotSha + ":approved-only.txt"));
+
+        var repeated = snapshots.capture(failed.getId(), UUID.randomUUID().toString(), "tester");
+
+        assertEquals(ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome.Kind.ALREADY_PUSHED,
+                repeated.kind());
+        assertEquals(captured.operationId(), repeated.snapshot().operationId());
+        assertEquals(snapshotSha, git(remote, "rev-parse", "refs/heads/failure/" + failed.getId()));
+    }
+
+    @Test
     void partialMultiRepositoryPushIsReconciledBeforeNewKeyCapturesOwnSnapshot() throws Exception {
         RunEntity failed = failedAiRun("snapshot-multi-repo");
         Path otherRemote = initGitRemoteRepo(tempDir.resolve("other-remote"));
