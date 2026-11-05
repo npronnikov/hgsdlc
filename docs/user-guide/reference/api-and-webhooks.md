@@ -44,6 +44,71 @@ Content-Type: application/json
 
 Используйте новый `Idempotency-Key` для нового бизнес-запроса и тот же ключ для безопасного повтора потерянного HTTP-ответа.
 
+## Продолжение Flow Debug
+
+Эти UI endpoints требуют session authentication и одновременно прав на управление Run (`requireRunOperate`) и редактирование каталога (`requireCatalogEdit`). Они не входят во внешний API с `ApiKey`. Сервер берёт сохранённый draft по Flow данного run; YAML и Git refs/SHA в запросе не принимаются.
+
+```http
+GET /api/runs/{runId}/debug-continuation/options?node_id=<node-id>
+```
+
+Без `node_id` ответ проверяет совместимость сохранённого draft и версии; поле `attempts` отсутствует. С `node_id` возвращаются попытки этой ноды, включая недоступные. Пример содержимого `data` успешного ответа:
+
+```json
+{
+  "compatible": true,
+  "reason": null,
+  "changed_paths": [],
+  "draft_resource_version": 4,
+  "run_resource_version": 7,
+  "attempts": [{
+    "node_execution_id": "00000000-0000-0000-0000-000000000001",
+    "attempt_no": 2,
+    "status": "FAILED",
+    "started_at": "2026-11-05T00:00:00Z",
+    "pre_attempt_sha": "abc123",
+    "available": true,
+    "reason": null
+  }]
+}
+```
+
+`compatible=false` сопровождается безопасным кодом `reason`; при структурной несовместимости `changed_paths` содержит пути изменённых полей. `available=false` и `reason` объясняют недоступность конкретной попытки. Выбирать надо `node_execution_id` доступной попытки.
+
+```http
+POST /api/runs/{runId}/debug-continuations
+Idempotency-Key: <unique-request-id>
+Content-Type: application/json
+
+{
+  "checkpoint_node_execution_id": "00000000-0000-0000-0000-000000000001",
+  "expected_draft_resource_version": 4,
+  "expected_run_resource_version": 7
+}
+```
+
+Успешный ответ `data` имеет вид:
+
+```json
+{
+  "operation_id": "00000000-0000-0000-0000-000000000002",
+  "checkpoint_node_execution_id": "00000000-0000-0000-0000-000000000001",
+  "status": "COMMITTED",
+  "error": null
+}
+```
+
+Статусы операции: `PREPARED`, `RESTORING`, `NEEDS_RESTORE`, `COMMITTED`; `error` содержит безопасный код сбоя восстановления. Повторяйте потерянный ответ с тем же ключом и тем же телом; другой запрос с этим ключом получает `409 IDEMPOTENCY_KEY_REUSED`. Пока восстановление не завершено, новый выбор checkpoint заблокирован.
+
+```http
+GET /api/runs/{runId}/debug-continuations/current
+POST /api/runs/{runId}/debug-continuations/{operationId}/retry
+```
+
+`current` возвращает последнюю операцию в том же формате (или `null`), чтобы восстановить состояние после reload. `retry` не требует тела и возвращает тот же формат: он повторяет уже зафиксированный checkpoint при `NEEDS_RESTORE` или прерванном `PREPARED`/`RESTORING`; новый checkpoint и новый draft не передаются. `COMMITTED` также возвращается без повторного отката.
+
+`POST` возвращает `409` при несовместимом draft (`FLOW_CHANGED_NEW_RUN_REQUIRED`), устаревшей версии draft/run (`FLOW_DRAFT_VERSION_CHANGED` / `RUN_VERSION_CHANGED`), недоступном checkpoint (`CHECKPOINT_INVALID`), отсутствии workspace (`WORKSPACE_MISSING`), активном worker (`WORKER_ACTIVE`), неподходящем run (`RUN_NOT_ELIGIBLE` / `RUN_ACTIVE`) или начавшейся публикации (`PUBLISH_ALREADY_STARTED`). Неверный payload, включая лишние поля, даёт `400`; неизвестный run — `404`, отсутствие прав — `403`. Старые Debug `/retry` и `/recover` возвращают `409 DEBUG_CONTINUATION_REQUIRED`. Ответы не содержат YAML, env-значения, полный snapshot операции и секреты.
+
 ## Outbound webhook
 
 Создайте получателя в настройках проекта → «Вебхуки» и включите отправку для этого проекта. По умолчанию она выключена. События запуска автоматически доставляются подходящим получателям этого проекта; отдельный выбор при запуске не нужен. Выключение отправки прекращает уведомления, включая события гейтов, но не влияет на работу самих гейтов. Платформа сохраняет записи доставки на уровне Run. Используйте HTTPS, проверяйте authentication header на принимающей стороне и делайте consumer идемпотентным.
