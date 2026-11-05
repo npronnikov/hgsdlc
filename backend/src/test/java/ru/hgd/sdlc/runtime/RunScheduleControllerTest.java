@@ -210,6 +210,21 @@ class RunScheduleControllerTest extends RuntimeIntegrationTestBase {
         );
     }
 
+
+    // O01 (10.2): trigger сообщает достоверный исход; 2xx ≠ запуск.
+
+    @Test
+    void triggerResponseCarriesCreatedTriggerResult() throws Exception {
+        UUID scheduleId = createSchedule();
+
+        mockMvc.perform(post("/api/run-schedules/{scheduleId}/trigger", scheduleId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.trigger_result.status").value("created"))
+                .andExpect(jsonPath("$.data.trigger_result.run_id").isString())
+                .andExpect(jsonPath("$.data.last_launch_error").doesNotExist());
+    }
+
     @Test
     void pausedScheduleTriggerStillRejectsWithValidationError() throws Exception {
         UUID scheduleId = createSchedule();

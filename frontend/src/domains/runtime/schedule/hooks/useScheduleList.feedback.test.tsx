@@ -6,8 +6,8 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiRequestError } from '@shared/index';
-import { createSchedule } from '../api';
+import { ApiRequestError, message } from '@shared/index';
+import { createSchedule, triggerSchedule } from '../api';
 import { useScheduleList } from './useScheduleList';
 
 vi.mock('@shared/index', async () => ({
@@ -122,5 +122,54 @@ describe('useScheduleList save feedback', () => {
 
     expect(result.current.saveFeedback.summaryError).toBeNull();
     expect(closeDialog).toHaveBeenCalled();
+  });
+});
+
+// Фикстуры readable-validation-errors 10.4: достоверный исход trigger (O01).
+describe('useScheduleList trigger outcome', () => {
+  const row = { id: 's1', project_id: 'p1', flow_canonical_name: 'flow-a' } as never;
+
+  it('failed trigger_result is reported as failure, not success', async () => {
+    vi.mocked(triggerSchedule).mockResolvedValue({
+      id: 's1',
+      trigger_result: { status: 'failed', error: { code: 'validation_error', message: 'flow is not published' } },
+    } as never);
+    const { result } = renderList();
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(async () => {
+      await result.current.runAction('trigger', row);
+    });
+
+    expect(message.success).not.toHaveBeenCalled();
+    expect(message.error).toHaveBeenCalledWith('flow is not published');
+  });
+
+  it('created trigger_result reports success', async () => {
+    vi.mocked(triggerSchedule).mockResolvedValue({
+      id: 's1',
+      trigger_result: { status: 'created', run_id: 'r-9' },
+    } as never);
+    const { result } = renderList();
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(async () => {
+      await result.current.runAction('trigger', row);
+    });
+
+    expect(message.error).not.toHaveBeenCalled();
+    expect(message.success).toHaveBeenCalledWith('Run triggered');
+  });
+
+  it('legacy backend without trigger_result keeps the old success behavior', async () => {
+    vi.mocked(triggerSchedule).mockResolvedValue({ id: 's1' } as never);
+    const { result } = renderList();
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    await act(async () => {
+      await result.current.runAction('trigger', row);
+    });
+
+    expect(message.success).toHaveBeenCalledWith('Run triggered');
   });
 });

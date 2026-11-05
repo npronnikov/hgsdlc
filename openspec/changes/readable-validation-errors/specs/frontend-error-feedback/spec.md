@@ -56,7 +56,7 @@ Frontend SHALL сохранять введённые значения, YAML, ф�
 
 ### Requirement: Shared feedback covers existing operation surfaces
 
-Единый feedback SHALL применяться к сохранению/публикации/удалению draft/отзыву публикации каталога; проектам, репозиториям и project settings; пользователям/командам; SCM/API keys/MCP/webhooks/external adapters/runtime settings; форме запуска и форме сохранения расписания; benchmark validation/override/export; repair и переименованию чата. Existing error codes и специфические UI recovery actions SHALL сохраняться, но причина отказа SHALL NOT отбрасываться только из-за использования другой формы. Изменение результата ручного trigger расписания и диагностики фоновых попыток не входит в этот change.
+Единый feedback SHALL применяться к сохранению/публикации/удалению draft/отзыву публикации каталога; проектам, репозиториям и project settings; пользователям/командам; SCM/API keys/MCP/webhooks/external adapters/runtime settings; запуску/расписаниям; benchmark validation/override/export; repair и переименованию чата. Existing error codes и специфические UI recovery actions SHALL сохраняться, но причина отказа SHALL NOT отбрасываться только из-за использования другой формы.
 
 #### Scenario: Chat rename exceeds the title limit
 - **WHEN** сервер отклоняет переименование чата по ограничению title

@@ -2,7 +2,7 @@
 
 ## Context
 
-Мотивация и scope определены в `proposal.md`; observable contracts — в четырёх delta specs. Это cross-cutting изменение backend/frontend/API с требованиями безопасности и совместимости, поэтому design обязателен.
+Мотивация и scope определены в `proposal.md`; observable contracts — в четырёх delta specs. Это cross-cutting изменение backend/frontend/API с требованиями безопасности и аддитивной миграции, поэтому design обязателен.
 
 Наблюдения по текущему коду:
 
@@ -11,7 +11,7 @@
 - Flow/skill/subagent save используют application services, import идёт отдельно через `application/settings/CatalogValidationService.java` и `CatalogUpsertService.java`. Проверенный frontmatter не всегда является источником фактически сохраняемой metadata.
 - `frontend/src/shared/api/request.ts` сохраняет code/status/string errors, но не field details; blob читает ошибку как текст, JSON fallback может повторно читать body. Тесты `request.test.ts` явно закрепляют строку `code: message`.
 - `shared/ui/notifications.ts` переводит только списки, обрезает reason до 100 символов и список до 10. Skill/default catalog save заменяет неизвестный message fallback; flow save использует другой путь. Ошибки query, metadata и публикации поэтому отображаются неоднородно.
-- `BenchTaskService.parseTaskDir` пишет warn и возвращает null; tasks-dir PUT отвечает 204. Repair уже имеет partial result, но item errors содержат сырой `ex.getMessage()`.
+- `RunScheduleService.launchAndMark` поглощает RuntimeException; trigger возвращает schedule, а `useScheduleList` считает любой resolved request успехом. `BenchTaskService.parseTaskDir` пишет warn и возвращает null; tasks-dir PUT отвечает 204. Repair уже имеет partial result, но item errors содержат сырой `ex.getMessage()`.
 - Ограничения колонок определяются действующими Liquibase migrations, а не только JPA annotations. Например, unique index MCP secret binding удалён миграцией `089-mcp-secret-history.sql`: его нельзя ошибочно объявлять актуальной причиной 500.
 - Основные тесты используют JUnit/MockMvc/H2 и Vitest. В `backend/build.gradle.kts` уже есть opt-in `postgresMigrationTest` и PostgreSQL-specific tests; этот актуальный код уточняет устаревшую заметку AGENTS про отсутствие использования Testcontainers. Новый обязательный Docker dependency для обычного `test` не вводится.
 
@@ -30,7 +30,6 @@
 - Не считать всякий NPE/IllegalArgumentException/persistence exception пользовательской ошибкой.
 - Не повышать лимиты колонок, не переписывать старые миграции, snapshots, версии и idempotent receipts.
 - Не менять успешные list endpoints на новый incompatible response shape; не переписывать ACP in-band errors.
-- Не менять trigger outcome, persisted diagnostics, обработку cron-окон и гарантии исполнения расписаний: этот блок исключён по решению пользователя. Input validation и feedback формы сохранения расписания остаются в scope.
 
 ## Decisions
 
@@ -109,6 +108,7 @@ Null elements/values проверяются до mapper dereference и `List.cop
 | F02 | `frontend/src/shared/lib/errorMessages.ts`, `shared/ui/notifications.ts` | один и много errors локализуются одинаково; safe unknown fallback; field errors; >10/>100 полная доступная сводка |
 | F03 | Catalog/flow editors и resource forms | field binding, draft/revision ownership, no stale errors/silent conflict retry; delete/withdraw и metadata не теряют reason |
 | F04 | `frontend/src/domains/assistant/hooks/useAssistantThreads.ts` | rename error показывает лимит/причину, draft title остаётся доступен |
+| O01 | RunScheduleService и schedule frontend | явный trigger outcome, persisted safe last diagnostics, no false success; очистка после удачной попытки |
 | O02 | CatalogService и settings repair UI | safe structured per-file errors, partial status/counters, все возвращённые ошибки доступны |
 | O03 | BenchTaskService и tasks-dir UI | invalid YAML/reference/attachments/limits не пропадают молча; opt-in report при сохранении каталога, legacy PUT 204 |
 
@@ -134,20 +134,24 @@ Optimistic locking и известные unique/FK constraints классифи�
 
 ### 6. Explicit operation results without breaking successful shapes
 
+**Schedule:** trigger возвращает прежние schedule fields плюс `trigger_result: {status: created|failed, run_id?, error?}`. HTTP 2xx обозначает доставленный operation result, не подтверждение launch; новый UI проверяет `trigger_result`. `created` означает committed run, не завершение Git/agent исполнения. Не использовать старый last_run_id как результат новой неудачной попытки. Background/manual last diagnostics сохраняются в новом nullable TEXT `run_schedules.last_launch_error_json` (только безопасный error projection); старый `last_launch_error_code` остаётся. На success оба очищаются.
+
+Отделить outcome создания от записи schedule diagnostics: не сохранять diagnostics в transaction, уже rollback-only из-за вложенного createRun. Использовать существующие transaction-service boundaries с отдельной фиксацией диагностического результата. При конфликте фиксации не повторять createRun и не сообщать ложный success; логировать исходный failure и diagnostics failure раздельно. Overlap и after-commit dispatch не перепроектируются.
+
 **Repair:** сохранить `RepairError.path/message`, добавить code/violations; путь относителен mirror root, raw ex.getMessage не является client-safe API. Непредвиденный DB/IO failure получает общий безопасный code/message и server log. UI позволяет раскрыть весь возвращённый список, не только первые 20.
 
 **Benchmark:** внутренний reindex возвращает `IndexReport {status, scanned, indexed, skipped, errors}` вместо потери причин в `parseTaskDir`. Существующий PUT `/api/benchmark/projects/{id}/tasks-dir` без `include_report` сохраняет 204; с `?include_report=true` возвращает 200 с `benchTasksDir` и `index_report` в штатном envelope. Frontend API wrapper запрашивает report, различает completed/completed_with_errors/failed и показывает per-task diagnostics. Пустой каталог имеет completed с нулевыми counters; непустой каталог с одними invalid tasks — failed report. Top-level invalid/unreadable directory по-прежнему HTTP error. Существующая partial indexing и защита task rows, связанных с historical cells, сохраняются; report не объявляет retained stale index row вновь валидным. Дополнительная persistence benchmark reports не требуется: отчёт доступен caller операции.
 
-Замена benchmark tasks list на объект с diagnostics отклонена из-за несовместимости list consumers.
+Альтернатива throw после caught schedule failure отклонена: можно потерять диагностический update на rollback. Замена benchmark tasks list на объект с diagnostics отклонена из-за несовместимости list consumers.
 
 ### 7. Verification and evidence
 
 - Parameterized JUnit tests на V01–V17: границы, Unicode/UTF-8, null elements, derived values, U+0000, safe params, no writes/secret/workspace side effects. Для import дополнительно fixture с коротким frontmatter и длинной metadata.
 - MockMvc tests на envelope/legacy projections, malformed body/query/header, 400/404/409/405/415/413, supported headers и genuine 500. На read-only validation проверить отсутствие mutations и неизменные role/default contracts.
-- Focused H2 integration tests на transactional rollback и known constraints; opt-in PostgreSQL fixtures на SQLState/constraint classification и varchar/U+0000. Использовать существующий opt-in pattern, не добавлять Docker к обычному test.
+- Focused H2 integration tests на transactional rollback и known constraints; opt-in PostgreSQL fixtures на SQLState/constraint classification, varchar/U+0000 и diagnostic-column migration. Использовать существующий opt-in pattern, не добавлять Docker к обычному test.
 - Deterministic concurrency tests на optimistic conflict, concurrent create и tag creation; не считать предварительную SELECT-проверку доказательством отсутствия гонки.
-- Vitest/Testing Library: JSON/blob/stream HTTP errors/one-read, legacy/new messages, field map, unknown code/path, single/multi ru/en, 12 длинных сообщений, draft/row/revision ownership, rename, schedule save feedback, repair/index partial outcome.
-- При реализации выполнить `./gradlew test`, frontend `npm test`, `npm run typecheck`, `npm run build`; opt-in PG suite отдельно при доступном окружении. Снять UI screenshots для flow/skill field errors и summary. Не выдавать static audit за уже выполненный runtime test.
+- Vitest/Testing Library: JSON/blob/stream HTTP errors/one-read, legacy/new messages, field map, unknown code/path, single/multi ru/en, 12 длинных сообщений, draft/row/revision ownership, rename, schedule false success, repair/index partial outcome.
+- При реализации выполнить `./gradlew test`, frontend `npm test`, `npm run typecheck`, `npm run build`; opt-in PG suite отдельно при доступном окружении. Снять UI screenshots для flow/skill field errors, summary и failed schedule trigger. Не выдавать static audit за уже выполненный runtime test.
 
 ## Risks / Trade-offs
 
@@ -163,7 +167,8 @@ Optimistic locking и известные unique/FK constraints классифи�
 ## Migration Plan
 
 1. Ввести model/projections и backward-compatible decoders; закрепить старые contract tests до перевода отдельных validation branches.
-2. Подключить per-resource validators, parser/protocol/persistence classifiers и импорт; старые receipts не мигрируются и не инвалидируются новыми проверками уже выполненного запроса.
-3. Подключить frontend field feedback/summary/локали. Новый frontend работает со старым backend через legacy fallbacks; старый frontend игнорирует новые поля.
-4. Включить operation reports: repair item violations и benchmark opt-in report. Legacy PUT benchmark по-прежнему 204.
-5. Выполнить regression suites и сохранить результаты/screenshots. Изменений схемы БД в этом change нет; receipts и исторические snapshots автоматически не откатывать.
+2. Добавить новый nullable diagnostics column отдельной Liquibase migration и поддержку legacy schedule rows без error JSON. Миграция не меняет лимиты/данные существующих ресурсов.
+3. Подключить per-resource validators, parser/protocol/persistence classifiers и импорт; старые receipts не мигрируются и не инвалидируются новыми проверками уже выполненного запроса.
+4. Подключить frontend field feedback/summary/локали. Новый frontend работает со старым backend через legacy fallbacks; старый frontend игнорирует новые поля. Для schedule result без trigger_result новый frontend использует существующий last_run_status/last_launch_error_code и показывает неопределённость, а не выдуманный успех.
+5. Включить operation reports: schedule outcome + persisted diagnostics, repair item violations и benchmark opt-in report. Legacy PUT benchmark по-прежнему 204.
+6. Выполнить regression suites и сохранить результаты/screenshots. На rollback можно откатить приложение без удаления nullable diagnostics column; оставленные данные не мешают старому коду. Схему, receipts и исторические snapshots автоматически не откатывать.

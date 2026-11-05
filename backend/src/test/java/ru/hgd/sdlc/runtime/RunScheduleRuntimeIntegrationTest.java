@@ -37,6 +37,12 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
     private RunScheduleDispatchJob dispatchJob;
     @Autowired
     private RunScheduleJpaRepository runScheduleRepository;
+    @Autowired
+    private ru.hgd.sdlc.application.execution.service.RunScheduleService scheduleService;
+    @org.springframework.boot.test.mock.mockito.SpyBean
+    private ru.hgd.sdlc.application.execution.service.RunScheduleOutcomeTxService outcomeTxService;
+    @Autowired
+    private org.springframework.transaction.PlatformTransactionManager transactionManager;
 
     private Project project;
     private FlowVersion flow;
@@ -176,6 +182,113 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
         Assertions.assertTrue(runRepository.findFirstByScheduleIdOrderByCreatedAtDesc(schedule.getId()).isPresent());
     }
 
+
+    // O01 (10.2/10.3): достоверный исход и персистентная safe-диагностика.
+
+    @Test
+    void failedBackgroundLaunchPersistsSafeDiagnosticsAndSuccessClearsThem() {
+        RunScheduleEntity schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
+        UUID previousRunId = UUID.randomUUID();
+        schedule.setLastRunId(previousRunId);
+        schedule.setLastRunStatus("succeeded");
+        runScheduleRepository.save(schedule);
+
+        // отказ валидации до создания run (съехевший flow) — причина сохраняется
+        schedule = runScheduleRepository.findById(schedule.getId()).orElseThrow();
+        schedule.setFlowCanonicalName("flow/that-does-not-exist@9.9");
+        runScheduleRepository.save(schedule);
+        dispatchJob.dispatchDueSchedules();
+
+        RunScheduleEntity failed = runScheduleRepository.findById(schedule.getId()).orElseThrow();
+        Assertions.assertEquals("failed_to_create", failed.getLastRunStatus());
+        Assertions.assertNotNull(failed.getLastLaunchErrorCode());
+        Assertions.assertNotNull(failed.getLastLaunchErrorJson());
+        Assertions.assertTrue(failed.getLastLaunchErrorJson().contains("code"));
+        // старый run не выдаётся за результат неудачной попытки
+        Assertions.assertEquals(previousRunId, failed.getLastRunId());
+        Assertions.assertTrue(runRepository.findFirstByScheduleIdOrderByCreatedAtDesc(schedule.getId()).isEmpty());
+
+        // успешная попытка после исправления конфигурации очищает диагностику
+        failed.setFlowCanonicalName(flow.getCanonicalName());
+        failed.setNextFireAt(Instant.now().minusSeconds(30));
+        runScheduleRepository.save(failed);
+        dispatchJob.dispatchDueSchedules();
+
+        RunScheduleEntity ok = runScheduleRepository.findById(schedule.getId()).orElseThrow();
+        Assertions.assertNull(ok.getLastLaunchErrorCode());
+        Assertions.assertNull(ok.getLastLaunchErrorJson());
+        Assertions.assertNotNull(ok.getLastRunId());
+        Assertions.assertNotEquals(previousRunId, ok.getLastRunId());
+    }
+
+    @Test
+    void diagnosticsFailureDoesNotLaunchTheSameWindowAgain() {
+        RunScheduleEntity schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.START_ANYWAY);
+        Instant now = Instant.now();
+        org.mockito.Mockito.doThrow(new org.springframework.dao.DataAccessResourceFailureException("diagnostics unavailable"))
+                .doCallRealMethod().when(outcomeTxService)
+                .record(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+
+        scheduleService.dispatchDueSchedule(schedule.getId(), now);
+        scheduleService.dispatchDueSchedule(schedule.getId(), now.plusSeconds(1));
+
+        Assertions.assertEquals(1, jdbcTemplate.queryForObject(
+                "select count(*) from runs where schedule_id = ?", Integer.class, schedule.getId()));
+        Assertions.assertTrue(runScheduleRepository.findById(schedule.getId()).orElseThrow()
+                .getNextFireAt().isAfter(now.plusSeconds(1)));
+    }
+
+    @Test
+    void oldLaunchOutcomeDoesNotOverwriteConcurrentCronEdit() {
+        RunScheduleEntity schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.START_ANYWAY);
+        Instant editedNextFire = Instant.parse("2030-01-01T00:00:00Z");
+        org.mockito.Mockito.doAnswer(invocation -> {
+            var editTx = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+            editTx.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            editTx.executeWithoutResult(status -> {
+                RunScheduleEntity edited = runScheduleRepository.findById(schedule.getId()).orElseThrow();
+                edited.setCronExpr("0 0 0 * * *");
+                edited.setNextFireAt(editedNextFire);
+                runScheduleRepository.saveAndFlush(edited);
+            });
+            return invocation.callRealMethod();
+        }).when(outcomeTxService).record(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+
+        scheduleService.dispatchDueSchedule(schedule.getId(), Instant.now());
+
+        RunScheduleEntity stored = runScheduleRepository.findById(schedule.getId()).orElseThrow();
+        Assertions.assertEquals("0 0 0 * * *", stored.getCronExpr());
+        Assertions.assertEquals(editedNextFire, stored.getNextFireAt());
+        Assertions.assertEquals(1, jdbcTemplate.queryForObject(
+                "select count(*) from runs where schedule_id = ?", Integer.class, schedule.getId()));
+    }
+
+    @Test
+    void concurrentWindowClaimsRejectTheStaleVersionBeforeLaunch() {
+        RunScheduleEntity first = createActiveDueSchedule(RunScheduleOverlapStrategy.START_ANYWAY);
+        RunScheduleEntity stale = runScheduleRepository.findById(first.getId()).orElseThrow();
+        Instant now = Instant.now();
+        Instant next = now.plusSeconds(3600);
+        outcomeTxService.advance(first, first.getNextFireAt(), next, false, now);
+
+        Assertions.assertThrows(org.springframework.dao.OptimisticLockingFailureException.class,
+                () -> outcomeTxService.advance(stale, stale.getNextFireAt(), next, false, now));
+        Assertions.assertEquals(0, jdbcTemplate.queryForObject(
+                "select count(*) from runs where schedule_id = ?", Integer.class, first.getId()));
+    }
+
+    @Test
+    void oldOutcomeCannotRecreateADeletedSchedule() {
+        RunScheduleEntity schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.START_ANYWAY);
+        runScheduleRepository.deleteById(schedule.getId());
+
+        Assertions.assertThrows(org.springframework.dao.OptimisticLockingFailureException.class,
+                () -> outcomeTxService.record(schedule,
+                        ru.hgd.sdlc.application.execution.result.ScheduleLaunchOutcome.created(
+                                UUID.randomUUID(), "created"), Instant.now()));
+        Assertions.assertFalse(runScheduleRepository.existsById(schedule.getId()));
+    }
     private RunScheduleEntity createActiveDueSchedule(RunScheduleOverlapStrategy overlapStrategy) {
         Instant now = Instant.now();
         return runScheduleRepository.save(RunScheduleEntity.builder()

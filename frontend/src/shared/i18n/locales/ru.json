@@ -2499,6 +2499,7 @@
     "schedulePaused": "Расписание приостановлено",
     "scheduleResumed": "Расписание возобновлено",
     "runTriggered": "Запуск инициирован",
+    "triggerFailed": "Запуск не выполнен",
     "deleteConfirmTitle": "Удалить расписание навсегда?",
     "deleteConfirmContent": "Это действие удаляет конфигурацию расписания и не может быть отменено.",
     "scheduleDeleted": "Расписание удалено",
