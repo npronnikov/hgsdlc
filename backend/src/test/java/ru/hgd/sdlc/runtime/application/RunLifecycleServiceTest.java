@@ -22,6 +22,7 @@ import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
+import ru.hgd.sdlc.application.execution.service.DebugContinuationTxService;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
 import ru.hgd.sdlc.application.execution.service.RunUserFileService;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupService;
@@ -2372,6 +2373,41 @@ class RunLifecycleServiceTest {
         Mockito.verify(runStateTxService).markRunCrashed(runId, "backend_restart_reconciliation");
         Mockito.verifyNoInteractions(runStepService);
         Mockito.verifyNoInteractions(runPublishService);
+    }
+
+    @Test
+    void recoverActiveRunsPreservesUnstartedContinuationForDispatchRetry() {
+        UUID runId = UUID.randomUUID();
+        RunEntity runningRun = RunEntity.builder().id(runId).status(RunStatus.RUNNING)
+                .debugMode(true).debugContinuationEpoch(1).build();
+        DebugContinuationTxService continuationTx = Mockito.mock(DebugContinuationTxService.class);
+        ReflectionTestUtils.setField(service, "continuationTx", continuationTx);
+        Mockito.when(runRepository.findByStatusInOrderByCreatedAtAsc(RunStatus.restartRecoveryStatuses()))
+                .thenReturn(List.of(runningRun));
+        Mockito.when(continuationTx.isAwaitingInitialDispatch(runningRun)).thenReturn(true);
+
+        service.recoverActiveRuns();
+
+        Mockito.verify(runStateTxService, Mockito.never())
+                .markRunCrashed(runId, "backend_restart_reconciliation");
+    }
+
+    @Test
+    void cancelRunRejectsPendingContinuationDispatch() {
+        UUID runId = UUID.randomUUID();
+        RunEntity runningRun = RunEntity.builder().id(runId).status(RunStatus.RUNNING)
+                .debugMode(true).build();
+        DebugContinuationTxService continuationTx = Mockito.mock(DebugContinuationTxService.class);
+        ReflectionTestUtils.setField(service, "continuationTx", continuationTx);
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(runningRun));
+        Mockito.doThrow(new ConflictException("DEBUG_CONTINUATION_PENDING"))
+                .when(continuationTx).requireNoPendingIntent(runId);
+
+        ConflictException error = Assertions.assertThrows(ConflictException.class,
+                () -> service.cancelRun(runId, User.builder().username("dev").build()));
+
+        Assertions.assertEquals("DEBUG_CONTINUATION_PENDING", error.getMessage());
+        Mockito.verify(runStateTxService, Mockito.never()).cancelRun(Mockito.any(), Mockito.any());
     }
 
     @Test

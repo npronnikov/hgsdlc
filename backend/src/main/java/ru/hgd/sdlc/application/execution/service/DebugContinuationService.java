@@ -143,10 +143,11 @@ public class DebugContinuationService implements ExecutionDebugContinuationUseCa
                 || operation.getDispatchEpoch() != run.getDebugContinuationEpoch()) {
             throw new ConflictException("CONTINUATION_NOT_RETRYABLE");
         }
-        if (run.getStatus() != ru.hgd.sdlc.domain.execution.RunStatus.RUNNING
-                || !workers.isQuiescent(runId)
-                || tx.hasWorkerProgress(runId, operation.getId())) {
+        if (!workers.isQuiescent(runId) || tx.hasWorkerProgress(runId, operation.getId())) {
             return tx.markDispatched(runId, operation.getId());
+        }
+        if (run.getStatus() != ru.hgd.sdlc.domain.execution.RunStatus.RUNNING) {
+            throw new ConflictException("CONTINUATION_NOT_RETRYABLE");
         }
         if (runtime.tryDispatchContinuationStep(runId, operation.getDispatchEpoch())) {
             return tx.markDispatched(runId, operation.getId());

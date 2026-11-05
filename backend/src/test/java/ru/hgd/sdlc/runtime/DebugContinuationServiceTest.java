@@ -84,10 +84,16 @@ class DebugContinuationServiceTest {
                         resumed.getResourceVersion(), "payload"));
         assertEquals("DEBUG_CONTINUATION_PENDING", secondIntent.getMessage());
         assertFalse(continuationTx.hasWorkerProgress(run.getId(), operation.getId()));
+        assertTrue(continuationTx.isAwaitingInitialDispatch(resumed));
+        audits.save(AuditEventEntity.builder().id(UUID.randomUUID()).runId(run.getId())
+                .eventType(AuditEvent.RUN_CRASHED).eventTime(Instant.now())
+                .actorType(ActorType.SYSTEM).actorId("runtime").payloadJson("{}").build());
+        assertFalse(continuationTx.hasWorkerProgress(run.getId(), operation.getId()));
         audits.save(AuditEventEntity.builder().id(UUID.randomUUID()).runId(run.getId())
                 .eventType("node_execution_started").eventTime(Instant.now())
                 .actorType(ActorType.SYSTEM).actorId("runtime").payloadJson("{}").build());
         assertTrue(continuationTx.hasWorkerProgress(run.getId(), operation.getId()));
+        assertFalse(continuationTx.isAwaitingInitialDispatch(resumed));
     }
 
     @Test

@@ -200,9 +200,24 @@ public class DebugContinuationTxService {
                 continue;
             }
             if (afterCommit && event.getActorType() == ActorType.SYSTEM
-                    && "runtime".equals(event.getActorId())) return true;
+                    && "runtime".equals(event.getActorId())
+                    && ("node_execution_started".equals(event.getEventType())
+                    || "transition_applied".equals(event.getEventType())
+                    || "publish_started".equals(event.getEventType())
+                    || AuditEvent.RUN_COMPLETED.equals(event.getEventType())
+                    || AuditEvent.RUN_FAILED.equals(event.getEventType()))) return true;
         }
         return false;
+    }
+
+    public boolean isAwaitingInitialDispatch(RunEntity run) {
+        if (run.getStatus() != RunStatus.RUNNING) return false;
+        return continuations.findLatestByRunId(run.getId())
+                .filter(operation -> operation.getStatus() == DebugContinuationStatus.NEEDS_DISPATCH
+                        && operation.getDispatchEpoch() != null
+                        && operation.getDispatchEpoch() == run.getDebugContinuationEpoch())
+                .filter(operation -> !hasWorkerProgress(run.getId(), operation.getId()))
+                .isPresent();
     }
 
     private void requireDispatchEpoch(RunEntity run, DebugContinuationEntity operation) {

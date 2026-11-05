@@ -174,6 +174,20 @@ class DebugContinuationOperationTest {
     }
 
     @Test
+    void crashedPendingRunWithoutWorkerProgressDoesNotPretendDispatchSucceeded() {
+        when(runtime.tryDispatchContinuationStep(runId, 1)).thenReturn(false);
+        DebugContinuationEntity pending = service.continueRun(runId, "key", anchorId, 4, 7, user);
+        run.setStatus(RunStatus.CRASHED);
+
+        ConflictException error = assertThrows(ConflictException.class,
+                () -> service.retryRestore(runId, pending.getId(), user));
+
+        assertEquals("CONTINUATION_NOT_RETRYABLE", error.getMessage());
+        verify(tx, never()).markDispatched(runId, pending.getId());
+        verify(runtime, times(1)).tryDispatchContinuationStep(runId, 1);
+    }
+
+    @Test
     void stoppedRunWaitsForWorkerQuiescenceBeforeFreezingGit() {
         run.setStatus(RunStatus.CANCELLED);
         when(workers.isQuiescent(runId)).thenReturn(false);

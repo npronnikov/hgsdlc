@@ -556,7 +556,7 @@ public class RunLifecycleService {
         RunEntity beforeStop = getRunEntity(runId);
         if (beforeStop.isDebugMode()) {
             if (continuationTx != null) {
-                continuationTx.requireNoPendingGitRestore(runId);
+                continuationTx.requireNoPendingIntent(runId);
             }
         }
         if (beforeStop.isDebugMode() && continuationAudits != null && continuationRepositories != null) {
@@ -648,6 +648,7 @@ public class RunLifecycleService {
         );
         for (RunEntity run : activeRuns) {
             if (run.getStatus() == RunStatus.RUNNING) {
+                if (continuationTx != null && continuationTx.isAwaitingInitialDispatch(run)) continue;
                 runStateTxService.markRunCrashed(run.getId(), "backend_restart_reconciliation");
             } else if (run.getStatus() == RunStatus.WAITING_PUBLISH) {
                 runPublishService.markInterruptedPublishFailed(run.getId());
