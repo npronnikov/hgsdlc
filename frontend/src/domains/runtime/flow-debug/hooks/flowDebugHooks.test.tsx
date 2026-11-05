@@ -402,15 +402,15 @@ describe('useFlowDebugger — characterization', () => {
     expect(debugApi.postDebugContinuation).toHaveBeenCalledWith('run-1', 'a-1', 4, 8);
   });
 
-  it('retries the restored operation ID after reload without choosing another checkpoint', async () => {
+  it.each(['NEEDS_RESTORE', 'PREPARED', 'RESTORING'] as const)('retries a reloaded %s operation ID without choosing another checkpoint', async (status) => {
     vi.mocked(debugApi.getCurrentDebugContinuation).mockResolvedValue({
-      operation_id: 'op-1', checkpoint_node_execution_id: 'a-2', status: 'NEEDS_RESTORE', error: 'CHECKPOINT_INVALID',
+      operation_id: 'op-1', checkpoint_node_execution_id: 'a-2', status, error: 'CHECKPOINT_INVALID',
     });
     vi.mocked(debugApi.retryDebugContinuation).mockResolvedValue({
       operation_id: 'op-1', checkpoint_node_execution_id: 'a-2', status: 'COMMITTED', error: null,
     });
     const { result } = renderHook(() => useFlowDebugger(makeArgs()));
-    await waitFor(() => expect(result.current.continuationOperation?.status).toBe('NEEDS_RESTORE'));
+    await waitFor(() => expect(result.current.continuationOperation?.status).toBe(status));
     await act(async () => { await result.current.retryContinuation(); });
     expect(debugApi.retryDebugContinuation).toHaveBeenCalledWith('run-1', 'op-1');
     expect(debugApi.postDebugContinuation).not.toHaveBeenCalled();

@@ -47,6 +47,21 @@ it('offers the same restore intent after reload', () => {
   expect(props.onChoose).not.toHaveBeenCalled();
 });
 
+it.each(['PREPARED', 'RESTORING'] as const)('allows retrying a reloaded %s intent without selecting a new checkpoint', (status) => {
+  const onRetry = vi.fn();
+  const { rerender } = render(<DebugContinuationModal {...props} operation={{
+    operation_id: 'op-1', checkpoint_node_execution_id: 'a-2', status, error: null,
+  }} onRetry={onRetry} />);
+  expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+  const retry = screen.getByRole('button', { name: 'Повторить восстановление' });
+  fireEvent.click(retry);
+  expect(onRetry).toHaveBeenCalledOnce();
+  rerender(<DebugContinuationModal {...props} operation={{
+    operation_id: 'op-1', checkpoint_node_execution_id: 'a-2', status, error: null,
+  }} onRetry={onRetry} submitting />);
+  expect(screen.getByRole('button', { name: /Повторить восстановление/ })).toBeDisabled();
+});
+
 it('routes incompatible draft to the existing new-run flow', () => {
   const onNewRun = vi.fn();
   render(<DebugContinuationModal {...props} options={{ ...options, compatible: false, reason: 'FLOW_CHANGED_NEW_RUN_REQUIRED', changed_paths: ['nodes[0].model'] }} onNewRun={onNewRun} />);

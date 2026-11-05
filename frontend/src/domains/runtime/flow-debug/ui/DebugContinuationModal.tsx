@@ -49,8 +49,8 @@ export function DebugContinuationModal(props: DebugContinuationModalProps): JSX.
       footer={(
         <Space>
           <Button onClick={onClose}>{t('flowDebug.continuationClose')}</Button>
-          {pendingRestore && operation?.status === 'NEEDS_RESTORE' && (
-            <Button type="primary" loading={submitting} onClick={onRetry}>{t('flowDebug.continuationRetryRestore')}</Button>
+          {pendingRestore && (
+            <Button type="primary" loading={submitting} disabled={submitting} onClick={onRetry}>{t('flowDebug.continuationRetryRestore')}</Button>
           )}
           {incompatible && <Button type="primary" onClick={onNewRun}>{t('flowDebug.continuationNewRun')}</Button>}
           {!pendingRestore && !incompatible && !active && (
