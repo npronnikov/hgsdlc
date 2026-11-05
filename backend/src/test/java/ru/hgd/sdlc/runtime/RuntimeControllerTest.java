@@ -254,7 +254,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 })
                 .count());
         org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.times(1))
-                .dispatchProcessRunStep(runId);
+                .dispatchProcessRunStep(runId, run.getDebugContinuationEpoch());
 
         String approvalOperationMarkers = runCommand(
                 Path.of(run.getWorkspaceRoot()).resolve("main"),
@@ -308,6 +308,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         Assertions.assertEquals(auditCountBefore, auditEventRepository.countByRunId(runId));
         org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
                 .dispatchProcessRunStep(runId);
+        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
+                .dispatchProcessRunStep(org.mockito.ArgumentMatchers.eq(runId), org.mockito.ArgumentMatchers.anyLong());
     }
 
     @Test
@@ -506,6 +508,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         Assertions.assertEquals(auditCountBefore, auditEventRepository.countByRunId(runId));
         org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
                 .dispatchProcessRunStep(runId);
+        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
+                .dispatchProcessRunStep(org.mockito.ArgumentMatchers.eq(runId), org.mockito.ArgumentMatchers.anyLong());
     }
 
     @Test
@@ -2042,7 +2046,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.completion_mode").value("approve_and_continue"));
 
         org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.times(1))
-                .dispatchProcessRunStep(runId);
+                .dispatchProcessRunStep(runId, run.getDebugContinuationEpoch());
         JsonNode completionAuditPayload = objectMapper.readTree(auditEventRepository
                 .findByRunIdOrderBySequenceNoAsc(runId).stream()
                 .filter(event -> AuditEvent.HUMAN_TAKEOVER_COMPLETED.equals(event.getEventType()))
@@ -2158,6 +2162,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
                 .dispatchProcessRunStep(runId);
+        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
+                .dispatchProcessRunStep(org.mockito.ArgumentMatchers.eq(runId), org.mockito.ArgumentMatchers.anyLong());
 
         GateInstanceEntity awaitingGate = gateInstanceRepository.findById(gate.getId()).orElseThrow();
         Assertions.assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, awaitingGate.getStatus());
@@ -2224,6 +2230,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
         org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
                 .dispatchProcessRunStep(runId);
+        org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.never())
+                .dispatchProcessRunStep(org.mockito.ArgumentMatchers.eq(runId), org.mockito.ArgumentMatchers.anyLong());
         JsonNode completionAuditPayload = objectMapper.readTree(auditEventRepository
                 .findByRunIdOrderBySequenceNoAsc(runId).stream()
                 .filter(event -> AuditEvent.HUMAN_TAKEOVER_COMPLETED.equals(event.getEventType()))
@@ -2456,7 +2464,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.transition").value("on_approve"));
 
         org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.times(1))
-                .dispatchProcessRunStep(runId);
+                .dispatchProcessRunStep(runId, run.getDebugContinuationEpoch());
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
         String approvalOperationMarkers = runCommand(
                 repositoryRoot,

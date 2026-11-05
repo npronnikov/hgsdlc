@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionDebugContinuationUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.*;
 import ru.hgd.sdlc.domain.auth.User;
@@ -23,7 +24,7 @@ import java.util.Map;
 import java.util.UUID;
 
 @Service
-public class DebugContinuationService {
+public class DebugContinuationService implements ExecutionDebugContinuationUseCase {
     private final AuthorizationService authorization;
     private final ExecutionRunRepository runs;
     private final DebugContinuationRepository continuations;

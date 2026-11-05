@@ -14,16 +14,13 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionDebugContinuationUseCase;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionDebugContinuationQueryUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.command.RunModelPreflightCommand;
 import ru.hgd.sdlc.application.execution.result.*;
-import ru.hgd.sdlc.application.execution.service.DebugContinuationService;
-import ru.hgd.sdlc.application.execution.support.DebugContinuationOptionsService;
-import ru.hgd.sdlc.application.execution.support.DebugFlowCompatibilityService;
-import ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
@@ -57,11 +54,8 @@ public class RuntimeController {
     private final ServerMetricSamplerService serverMetricSamplerService;
     private final ExecutionGateReviewUseCase gateReviews;
     private final RunCreationFacade runCreationFacade;
-    private final DebugContinuationService debugContinuations;
-    private final DebugContinuationOptionsService debugContinuationOptions;
-    private final DebugFlowCompatibilityService debugFlowCompatibility;
-    private final DebugWorkerEpochService debugWorkers;
-    private final WorkflowRepository workflows;
+    private final ExecutionDebugContinuationUseCase debugContinuations;
+    private final ExecutionDebugContinuationQueryUseCase debugContinuationQueries;
 
     @GetMapping("/runtime/gates/{gateId}/permissions")
     public InputGatePermissionsResponse getInputGatePermissions(@PathVariable UUID gateId,
@@ -162,38 +156,14 @@ public class RuntimeController {
     public DebugContinuationOptionsResponse getDebugContinuationOptions(@PathVariable UUID runId,
             @RequestParam(name = "node_id", required = false) String nodeId,
             @AuthenticationPrincipal User user) {
-        RunEntity run = requireDebugContinuationRights(runId, user);
-        Long draftVersion = workflows.findFirstByCanonicalName(run.getFlowCanonicalName())
-                .map(flow -> flow.getResourceVersion()).orElse(null);
-        boolean compatible = true;
-        String reason = null;
-        List<String> changedPaths = List.of();
-        try {
-            debugFlowCompatibility.check(run, draftVersion == null ? -1 : draftVersion);
-        } catch (ValidationException | NotFoundException ex) {
-            compatible = false;
-            reason = safeCompatibilityReason(ex.getMessage());
-            if ("FLOW_CHANGED_NEW_RUN_REQUIRED".equals(ex.getMessage())
-                    && ex instanceof ValidationException validation && validation.getErrors() != null) {
-                changedPaths = validation.getErrors();
-            }
-        }
-        List<DebugContinuationAttemptResponse> attempts = null;
-        if (nodeId != null && !nodeId.isBlank()) {
-            boolean quiescent = debugWorkers.isQuiescent(runId);
-            if (reason == null) {
-                reason = debugContinuationOptions.runUnavailableReason(run, quiescent);
-            }
-            final String unavailableReason = compatible ? null : reason;
-            attempts = debugContinuationOptions.options(run, nodeId, quiescent).stream()
-                    .map(option -> new DebugContinuationAttemptResponse(option.nodeExecutionId(),
-                            option.attemptNo(), option.status().name(), option.startedAt(),
-                            option.preAttemptSha(), unavailableReason == null && option.available(),
-                            unavailableReason == null ? option.reason() : unavailableReason))
-                    .toList();
-        }
-        return new DebugContinuationOptionsResponse(compatible, reason, changedPaths, draftVersion,
-                run.getResourceVersion(), attempts);
+        var result = debugContinuationQueries.options(requireDebugContinuationRights(runId, user), nodeId);
+        return new DebugContinuationOptionsResponse(result.compatible(), result.reason(), result.changedPaths(),
+                result.draftResourceVersion(), result.runResourceVersion(),
+                result.attempts() == null ? null : result.attempts().stream()
+                        .map(attempt -> new DebugContinuationAttemptResponse(attempt.nodeExecutionId(),
+                                attempt.attemptNo(), attempt.status(), attempt.startedAt(),
+                                attempt.preAttemptSha(), attempt.available(), attempt.reason()))
+                        .toList());
     }
 
     @PostMapping("/runs/{runId}/debug-continuations")
