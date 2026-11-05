@@ -6541,7 +6541,7 @@ textarea.ant-input.instruction-textarea {
 }
 
 .debug-launch-modal .ant-modal-body {
-  max-height: min(76vh, 760px);
+  max-height: min(78vh, 780px);
   overflow-y: auto;
 }
 
@@ -6553,64 +6553,66 @@ textarea.ant-input.instruction-textarea {
 
 .debug-launch-form {
   display: grid;
-  gap: 16px;
+  gap: 0;
 }
 
 .debug-launch-context {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  display: grid;
   gap: 12px;
-  padding: 12px 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  padding: 16px 18px;
+  border-left: 3px solid var(--primary);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
   background: var(--surface-2);
 }
 
-.debug-launch-context-label {
+.debug-launch-context-heading {
+  color: var(--text);
+  font-size: var(--fs-14);
+  font-weight: 650;
+}
+
+.debug-launch-context-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.debug-launch-context-item {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  min-width: 0;
+}
+
+.debug-launch-context-item span,
+.debug-launch-context-hint {
   color: var(--text-muted);
   font-size: var(--fs-12);
 }
 
-.debug-launch-context-name {
+.debug-launch-context-item strong {
   color: var(--text);
+  font-size: var(--fs-13);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 
-.debug-launch-context-tags {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-
-.debug-launch-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-}
-
-.debug-launch-column {
-  display: grid;
-  gap: 16px;
-  min-width: 0;
-}
-
 .debug-launch-section {
   display: grid;
-  gap: 10px;
+  gap: 14px;
   min-width: 0;
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
+  padding: 20px 2px;
+  border-bottom: 1px solid var(--border);
+}
+
+.debug-launch-section:last-child {
+  border-bottom: 0;
 }
 
 .debug-launch-section h3 {
-  margin: 0 0 2px;
+  margin: 0;
   color: var(--text);
-  font-size: var(--fs-14);
+  font-size: var(--fs-16);
   font-weight: 650;
 }
 
@@ -6622,22 +6624,69 @@ textarea.ant-input.instruction-textarea {
   overflow-wrap: anywhere;
 }
 
-.debug-launch-publication-note {
-  display: flex;
+.debug-launch-subsection {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.debug-launch-subsection h4 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-14);
+  font-weight: 600;
+}
+
+.debug-launch-repositories,
+.debug-launch-mapping {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.debug-launch-mapping-row {
+  display: grid;
+  grid-template-columns: minmax(80px, 160px) 16px minmax(0, 1fr);
   align-items: center;
-  gap: 4px;
-  padding: 8px 4px;
-  font-size: var(--fs-12);
+  gap: 10px;
+}
+
+.debug-launch-mapping-alias {
+  overflow-wrap: anywhere;
+}
+
+.debug-launch-project-row .ant-form-item {
+  min-width: 0;
+}
+
+.debug-launch-repository-select {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.debug-launch-env-fields,
+.debug-launch-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
 }
 
 @media (max-width: 760px) {
-  .debug-launch-grid {
+  .debug-launch-env-fields,
+  .debug-launch-settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 520px) {
+  .debug-launch-context-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .debug-launch-context {
-    align-items: flex-start;
-    flex-direction: column;
+  .debug-launch-mapping-row {
+    grid-template-columns: minmax(60px, 100px) 12px minmax(0, 1fr);
+    gap: 6px;
   }
 }
 
@@ -6817,11 +6866,33 @@ textarea.ant-input.instruction-textarea {
   height: 100%;
 }
 
+.run-console-debug-timeline-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.run-console-debug-timeline-scroll.is-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  text-align: center;
+}
+
 .run-console-debug-timeline-body {
   padding: 8px 10px;
   display: grid;
   gap: 4px;
   overflow: auto;
+}
+
+.run-console-debug-timeline-body.is-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
 }
 
 .run-console-debug-exec-item {
@@ -9109,6 +9180,11 @@ a.publish-cube:hover {
 
   .run-console-debug-timeline-body {
     max-height: 320px;
+  }
+
+  .run-console-debug-timeline-scroll.is-empty,
+  .run-console-debug-timeline-body.is-empty {
+    min-height: 220px;
   }
 
   .run-console-header {

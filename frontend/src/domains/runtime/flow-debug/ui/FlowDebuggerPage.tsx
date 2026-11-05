@@ -27,7 +27,7 @@
 
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { Alert, Badge, Button, Form, Spin, Tag, Typography, Space } from 'antd';
+import { Alert, Badge, Button, Form, Spin, Space } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -37,14 +37,10 @@ import {
   readStoredVisiblePanels,
   storeVisiblePanels,
 } from '@shared/index';
-import { HeaderBreadcrumbChipsPortal } from '@app/shell';
 import { externalGateLaunchReady, useExternalGatePreflight, useRunModelPreflight } from '@domains/runtime/run-launch';
 
 import { useFlowDebugger } from '../hooks/useFlowDebugger';
-import {
-  FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY,
-  runStatusColor,
-} from '../lib/flowDebuggerFormat';
+import { FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY } from '../lib/flowDebuggerFormat';
 import { readStoredInfoPanelHeight } from '@domains/runtime/lib';
 import { FlowDebuggerHeader } from './FlowDebuggerHeader';
 import { GraphCenterPanel } from './GraphCenterPanel';
@@ -54,8 +50,6 @@ import { DebugRunSidePanel } from './DebugRunSidePanel';
 import { TimelineSidePanel } from './TimelineSidePanel';
 import { RunDraftModal } from './RunDraftModal';
 import { DebugContinuationModal } from './DebugContinuationModal';
-
-const { Text } = Typography;
 
 type CenterTab = 'graph' | 'code' | 'gate' | 'edit';
 
@@ -131,7 +125,7 @@ export function FlowDebuggerPage(): JSX.Element {
     runDraftForm,
     infoScope, setInfoScope, selectedNodeId,
     selectedNode, selectedNodeExec,
-    setSelectedProjectId, projectNameById, breadcrumbProjectText,
+    setSelectedProjectId, projectNameById,
     openRunDraftDialog, confirmRunDraft, publishDraftAction,
     retryRunAction, stopRunAction, recoverRunAction,
     refreshDebugRuns, handleNodeClick, handleTimelineSelectExec,
@@ -171,7 +165,7 @@ export function FlowDebuggerPage(): JSX.Element {
     || continuationOperation?.status === 'RESTORING' || continuationOperation?.status === 'PREPARED'
     || continuationOperation?.status === 'NEEDS_DISPATCH';
   const openNodeContinuation = (): void => {
-    if (selectedNodeId) void openContinuation(selectedNodeId);
+    if (!runIsActive && selectedNodeId) void openContinuation(selectedNodeId);
   };
 
   const hidePanel = (panelKey: string): void => {
@@ -295,7 +289,9 @@ export function FlowDebuggerPage(): JSX.Element {
       launchBlock={launchBlockReason}
       reposReady={runDraftReposReady}
       repoSelection={runDraftRepoSelection}
-      draftLabel={draftVersion?.version ? `${debugCanonicalName || ''} · v${draftVersion.version}` : undefined}
+      flowName={baseFlowId}
+      draftVersion={draftVersion?.version}
+      publicationStatus={draftVersion?.publication_status}
       modelPreflight={modelPreflight.data}
       modelLoading={modelPreflight.loading}
       modelError={modelPreflight.error instanceof Error ? modelPreflight.error.message : null}
@@ -346,15 +342,6 @@ export function FlowDebuggerPage(): JSX.Element {
           style={{ margin: 12 }}
         />
       )}
-      <HeaderBreadcrumbChipsPortal>
-        {breadcrumbProjectText && (
-          <Text type="secondary" style={{ whiteSpace: 'nowrap' }}>{breadcrumbProjectText}</Text>
-        )}
-        {run && (
-          <Tag color={runStatusColor(run.status)}>{run.status}</Tag>
-        )}
-      </HeaderBreadcrumbChipsPortal>
-
       <FlowDebuggerHeader
         selectedProjectId={selectedProjectId}
         selectedRunId={selectedRunId}
@@ -377,7 +364,21 @@ export function FlowDebuggerPage(): JSX.Element {
         publishLabel={publishLabel}
         releaseLabel={releaseLabel}
         visiblePanels={visiblePanels}
-        onOpenRunDraft={() => { void openRunDraftDialog(); }}
+        onOpenRunDraft={() => {
+          if (runIsActive) {
+            modal.confirm({
+              title: t('flowDebug.confirmNewRunTitle'),
+              content: t('flowDebug.confirmNewRunBody'),
+              okText: t('flowDebug.confirmNewRunOk'),
+              okButtonProps: { danger: true },
+              onOk: async () => {
+                if (await stopRunAction()) await openRunDraftDialog();
+              },
+            });
+            return;
+          }
+          void openRunDraftDialog();
+        }}
         onStopRun={() => { void stopRunAction(); }}
         onPublishDraft={(opts) => {
           if (isDraftDirty) {
@@ -518,7 +519,6 @@ export function FlowDebuggerPage(): JSX.Element {
         loading={continuationLoading}
         submitting={continuationSubmitting}
         onClose={() => { closeContinuation(); setRestoreModalOpen(false); }}
-        onStop={() => { void stopRunAction(); }}
         onChoose={(executionId) => { void confirmContinuation(executionId); }}
         onRetry={() => { void retryContinuation(); }}
         onNewRun={() => { closeContinuation(); setRestoreModalOpen(false); void openRunDraftDialog(); }}

@@ -46,7 +46,7 @@ export function TimelineSidePanel({
           </div>
         )}
       >
-        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
+        <div className={`run-console-debug-timeline-scroll${nodeExecutions.length === 0 ? ' is-empty' : ''}`}>
           <ExecutionTimeline nodeExecutions={nodeExecutions} selectedNodeExecutionId={selectedNodeExecutionId}
             onSelectExec={onSelectExec} />
         </div>

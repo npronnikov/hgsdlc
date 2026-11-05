@@ -15,7 +15,7 @@ const options: DebugContinuationOptions = {
 
 const props = {
   open: true, nodeId: 'A', options, operation: null, active: false, dirty: false,
-  loading: false, submitting: false, onClose: vi.fn(), onStop: vi.fn(),
+  loading: false, submitting: false, onClose: vi.fn(),
   onChoose: vi.fn(), onRetry: vi.fn(), onNewRun: vi.fn(),
 };
 
@@ -29,12 +29,10 @@ it('chooses A#2 by its exact execution ID', () => {
   expect(onChoose).toHaveBeenCalledWith('a-2');
 });
 
-it('requires Stop and quiescence before choosing a checkpoint', () => {
-  const onStop = vi.fn();
-  const { rerender } = render(<DebugContinuationModal {...props} active onStop={onStop} />);
-  expect(screen.queryByRole('radio')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Остановить run' }));
-  expect(onStop).toHaveBeenCalledOnce();
+it('does not offer a stop action inside the continuation dialog', () => {
+  const { rerender } = render(<DebugContinuationModal {...props} active />);
+  expect(screen.queryByRole('button', { name: 'Остановить run' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Продолжить' })).not.toBeInTheDocument();
   rerender(<DebugContinuationModal {...props} active={false} options={{ ...options, attempts: options.attempts?.map((attempt) => ({ ...attempt, available: false, reason: 'WORKER_ACTIVE' })) }} />);
   expect(screen.getByRole('button', { name: 'Продолжить' })).toBeDisabled();
 });

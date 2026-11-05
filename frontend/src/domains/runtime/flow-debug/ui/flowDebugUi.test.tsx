@@ -11,11 +11,13 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import * as debugApi from '../api/flowDebugApi';
 import * as flowApi from '@domains/runtime/flow-editor/api/flowApi';
 import * as runLaunchApi from '@domains/runtime/run-launch';
+import * as runConsoleApi from '@domains/runtime/run-console';
+import { useRunPolling } from '@domains/runtime/run-detail';
 import { TESTIDS } from '@shared/index';
 import { FlowDebuggerPage } from './FlowDebuggerPage';
 import { FlowDebuggerHeader } from './FlowDebuggerHeader';
 import type { PolledRunLike as RunLike } from '@domains/runtime/run-detail';
-import { Form } from 'antd';
+import { Form, Modal } from 'antd';
 import type { FlowDebugLaunchBlock, RunDraftRepoSelection } from '../hooks/useFlowDebugger';
 
 // Канонический мок-харнесс flow-debug/ui (конфликтные модули исходников объединены).
@@ -183,6 +185,9 @@ function searchParam(captured: { current: string | null }, key: string): string 
 describe('FlowDebuggerPage — URL sync of panel selections', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(useRunPolling).mockReset().mockReturnValue({
+      run: null, nodeExecutions: [], isActive: false, loading: false, error: null, refresh: vi.fn(),
+    } as never);
     vi.mocked(flowApi.loadFlow).mockResolvedValue({ canonical_name: 'my-flow@1.0' } as never);
     vi.mocked(flowApi.fetchVersions).mockResolvedValue([
       { version: '1.0', status: 'published', canonical_name: 'my-flow@1.0' },
@@ -196,6 +201,8 @@ describe('FlowDebuggerPage — URL sync of panel selections', () => {
     ] as never);
     vi.mocked(debugApi.getCurrentDebugContinuation).mockResolvedValue(null);
   });
+
+  afterEach(() => { vi.restoreAllMocks(); });
 
   it('auto-select on load does not write runId to URL; explicit run click does, keeping other params', async () => {
     const captured: { current: string | null } = { current: null };
@@ -277,30 +284,136 @@ describe('FlowDebuggerPage — URL sync of panel selections', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Runs' }));
     expect(screen.getAllByTestId(TESTIDS.flowDebug.runsRow)).toHaveLength(2);
   });
+
+  it('opens the new run form directly when the selected run is inactive', async () => {
+    runDraftModalMock.Component = ({ open }) => open ? <div data-testid="new-run-form" /> : null;
+    const confirm = vi.spyOn(Modal, 'confirm');
+    renderPage('/flow-debug?flowId=my-flow', { current: null });
+    await waitFor(() => screen.getAllByTestId(TESTIDS.flowDebug.runsRow));
+
+    fireEvent.click(screen.getByRole('button', { name: /Actions/i }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /New run/i }));
+
+    expect(await screen.findByTestId('new-run-form')).toBeInTheDocument();
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it('stops an active run before opening the new run form', async () => {
+    runDraftModalMock.Component = ({ open }) => open ? <div data-testid="new-run-form" /> : null;
+    vi.mocked(debugApi.loadDebugRuns).mockResolvedValue([{ run_id: 'run-1', status: 'running' }] as never);
+    vi.mocked(useRunPolling).mockReturnValue({
+      run: { run_id: 'run-1', status: 'running' }, nodeExecutions: [], isActive: true,
+      loading: false, error: null, refresh: vi.fn(),
+    } as never);
+    vi.mocked(runConsoleApi.cancelRun).mockResolvedValue(undefined);
+    const confirm = vi.spyOn(Modal, 'confirm').mockReturnValue({ destroy: vi.fn(), update: vi.fn() } as never);
+    renderPage('/flow-debug?flowId=my-flow', { current: null });
+    await waitFor(() => screen.getByTestId(TESTIDS.flowDebug.runsRow));
+
+    fireEvent.click(screen.getByRole('button', { name: /Actions/i }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /New run/i }));
+
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Stop the current run?',
+      okText: 'Stop and start a new run',
+    }));
+    expect(runConsoleApi.cancelRun).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('new-run-form')).not.toBeInTheDocument();
+
+    await act(async () => { await confirm.mock.calls[0]![0].onOk?.(); });
+    expect(runConsoleApi.cancelRun).toHaveBeenCalledWith('run-1');
+    expect(screen.getByTestId('new-run-form')).toBeInTheDocument();
+  });
+
+  it('keeps the new run form closed when stopping fails', async () => {
+    runDraftModalMock.Component = ({ open }) => open ? <div data-testid="new-run-form" /> : null;
+    vi.mocked(debugApi.loadDebugRuns).mockResolvedValue([{ run_id: 'run-1', status: 'running' }] as never);
+    vi.mocked(useRunPolling).mockReturnValue({
+      run: { run_id: 'run-1', status: 'running' }, nodeExecutions: [], isActive: true,
+      loading: false, error: null, refresh: vi.fn(),
+    } as never);
+    vi.mocked(runConsoleApi.cancelRun).mockRejectedValue(new Error('stop failed'));
+    const confirm = vi.spyOn(Modal, 'confirm').mockReturnValue({ destroy: vi.fn(), update: vi.fn() } as never);
+    renderPage('/flow-debug?flowId=my-flow', { current: null });
+    await waitFor(() => screen.getByTestId(TESTIDS.flowDebug.runsRow));
+
+    fireEvent.click(screen.getByRole('button', { name: /Actions/i }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /New run/i }));
+    await act(async () => { await confirm.mock.calls[0]![0].onOk?.(); });
+
+    expect(runConsoleApi.cancelRun).toHaveBeenCalledWith('run-1');
+    expect(screen.queryByTestId('new-run-form')).not.toBeInTheDocument();
+  });
 });
 });
 
-it('keeps stop and continuation inside the Run Console-style Actions menu', async () => {
+it('disables continuation while the selected run is active', async () => {
+  const onOpenRunDraft = vi.fn();
   const onStopRun = vi.fn();
   const onOpenContinuation = vi.fn();
   render(<MemoryRouter><FlowDebuggerHeader
-    selectedProjectId="p1" selectedRunId="run-1" debugCanonicalName="my-flow" hasDraft={false}
+    selectedProjectId="p1" selectedRunId="run-1" debugCanonicalName="my-flow" hasDraft
     baseFlowId="my-flow" draftPublishedEndState={false} runIsActive runCompleted={false}
     runFailed={false} runCrashed={false}
     canContinueFromNode starting={false} stopping={false} recovering={false} publishing={false}
     hasPublicationRequest={false} launchBlocked={false} launchBlockReason={null}
     publishLabel="Publish" releaseLabel="Release" visiblePanels={['runs', 'graph', 'timeline', 'info']}
-    onOpenRunDraft={vi.fn()} onStopRun={onStopRun} onPublishDraft={vi.fn()}
+    onOpenRunDraft={onOpenRunDraft} onStopRun={onStopRun} onPublishDraft={vi.fn()}
     onRetryRun={vi.fn()} onRecoverRun={vi.fn()} onOpenContinuation={onOpenContinuation}
     onTogglePanel={vi.fn()}
   /></MemoryRouter>);
   expect(screen.queryByRole('button', { name: 'Stop' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: /Actions/i }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: /New run/i }));
+  expect(onOpenRunDraft).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole('button', { name: /Actions/i }));
   fireEvent.click(await screen.findByRole('menuitem', { name: /Stop/i }));
   expect(onStopRun).toHaveBeenCalledOnce();
   fireEvent.click(screen.getByRole('button', { name: /Actions/i }));
-  fireEvent.click(await screen.findByRole('menuitem', { name: /Continue from node/i }));
-  expect(onOpenContinuation).toHaveBeenCalledOnce();
+  const continueAction = await screen.findByRole('menuitem', { name: /Continue from selected node/i });
+  expect(continueAction).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(continueAction);
+  expect(onOpenContinuation).not.toHaveBeenCalled();
+});
+
+it('offers a new run inside Actions after the selected run stops', async () => {
+  const onOpenRunDraft = vi.fn();
+  const onOpenContinuation = vi.fn();
+  render(<MemoryRouter><FlowDebuggerHeader
+    selectedProjectId="p1" selectedRunId="run-1" debugCanonicalName="my-flow" hasDraft
+    baseFlowId="my-flow" draftPublishedEndState={false} runIsActive={false} runCompleted={false}
+    runFailed={false} runCrashed={false}
+    canContinueFromNode starting={false} stopping={false} recovering={false} publishing={false}
+    hasPublicationRequest={false} launchBlocked={false} launchBlockReason={null}
+    publishLabel="Publish" releaseLabel="Release" visiblePanels={['runs', 'graph', 'timeline', 'info']}
+    onOpenRunDraft={onOpenRunDraft} onStopRun={vi.fn()} onPublishDraft={vi.fn()}
+    onRetryRun={vi.fn()} onRecoverRun={vi.fn()} onOpenContinuation={onOpenContinuation}
+    onTogglePanel={vi.fn()}
+  /></MemoryRouter>);
+  expect(screen.queryByRole('button', { name: /New run/i })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Actions/i }));
+  expect(await screen.findByRole('menuitem', { name: /Continue from selected node/i })).not.toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(screen.getByRole('menuitem', { name: /New run/i }));
+  expect(onOpenRunDraft).toHaveBeenCalledOnce();
+  expect(onOpenContinuation).not.toHaveBeenCalled();
+});
+
+it('offers the first run through Actions when no run is selected', async () => {
+  const onOpenRunDraft = vi.fn();
+  render(<MemoryRouter><FlowDebuggerHeader
+    selectedProjectId={null} selectedRunId={null} debugCanonicalName="my-flow" hasDraft
+    baseFlowId="my-flow" draftPublishedEndState={false} runIsActive={false} runCompleted={false}
+    runFailed={false} runCrashed={false}
+    canContinueFromNode={false} starting={false} stopping={false} recovering={false} publishing={false}
+    hasPublicationRequest={false} launchBlocked={false} launchBlockReason={null}
+    publishLabel="Publish" releaseLabel="Release" visiblePanels={['runs', 'graph', 'timeline', 'info']}
+    onOpenRunDraft={onOpenRunDraft} onStopRun={vi.fn()} onPublishDraft={vi.fn()}
+    onRetryRun={vi.fn()} onRecoverRun={vi.fn()} onOpenContinuation={vi.fn()}
+    onTogglePanel={vi.fn()}
+  /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: /Actions/i }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: /New run/i }));
+  expect(onOpenRunDraft).toHaveBeenCalledOnce();
 });
 
 describe('GraphCenterPanel.test', () => {
@@ -409,7 +522,7 @@ describe('RunDraftModal.test', () => {
  */
 
 
-const PROJECTS = [
+const PROJECTS: RunDraftModalProps['projects'] = [
   { id: 'p1', name: 'Alpha Multi' },
   { id: 'p2', name: 'Beta Single' },
 ];
@@ -434,11 +547,13 @@ function ModalHost({
   selectedProjectId = 'p1',
   launchBlock = null,
   reposReady = true,
+  projects = PROJECTS,
 }: {
   repoSelection?: RunDraftRepoSelection | null;
   selectedProjectId?: string | null;
   launchBlock?: FlowDebugLaunchBlock | null;
   reposReady?: boolean;
+  projects?: RunDraftModalProps['projects'];
 }): JSX.Element {
   const [form] = Form.useForm<{ feature_request: string; env: Record<string, string> }>();
   return (
@@ -447,12 +562,15 @@ function ModalHost({
       starting={false}
       runDraftForm={form}
       runDraftRequiredEnvVars={[]}
-      projects={PROJECTS}
+      projects={projects}
       selectedProjectId={selectedProjectId}
       onSelectedProjectIdChange={vi.fn()}
       launchBlock={launchBlock}
       reposReady={reposReady}
       repoSelection={repoSelection}
+      flowName="my-flow"
+      draftVersion="1.1"
+      publicationStatus="none"
       onOk={vi.fn()}
       onCancel={vi.fn()}
     />
@@ -470,7 +588,12 @@ describe('RunDraftModal — выбор проекта и репо-секция',
     render(<ModalHost repoSelection={null} />);
     const dialog = screen.getByRole('dialog');
     expect(dialog).toHaveClass('debug-launch-modal');
-    expect(dialog.querySelector('.debug-launch-grid')).toBeInTheDocument();
+    expect(dialog.querySelector('.debug-launch-context-grid')).toBeInTheDocument();
+    expect(dialog).toHaveTextContent('my-flow');
+    expect(dialog).toHaveTextContent('v1.1');
+    expect(dialog).toHaveTextContent('Not requested');
+    expect(dialog).toHaveTextContent('Local commit');
+    expect(screen.getByTestId(TESTIDS.flowDebug.runDraftConfirm)).toHaveTextContent('Launch');
     expect(screen.getByRole('heading', { name: 'Execution' })).toBeInTheDocument();
     const projectSelect = screen.getByTestId(TESTIDS.flowDebug.projectSelect);
     expect(projectSelect).toBeInTheDocument();
@@ -480,6 +603,40 @@ describe('RunDraftModal — выбор проекта и репо-секция',
   it('OK задизейблен, пока проект не выбран (reposReady=false)', () => {
     render(<ModalHost repoSelection={null} selectedProjectId={null} reposReady={false} />);
     expect(screen.getByTestId(TESTIDS.flowDebug.runDraftConfirm)).toBeDisabled();
+    expect(screen.getByTestId(TESTIDS.flowDebug.projectSelect)).toBeInTheDocument();
+    expect(screen.queryByText('Repositories to be used for this launch')).not.toBeInTheDocument();
+  });
+
+  it('places branch overrides beside the project, before repository selection', () => {
+    render(<ModalHost
+      repoSelection={null}
+      projects={[{ id: 'p1', name: 'Alpha', repositories: [{ alias: 'api', default_branch: 'develop' }] }]}
+    />);
+    const projectSelect = screen.getByTestId(TESTIDS.flowDebug.projectSelect);
+    const branchButton = screen.getByRole('button', { name: 'Branch overrides' });
+    const repositorySelect = screen.getByRole('combobox', { name: 'Repositories to be used for this launch' });
+    expect(projectSelect.compareDocumentPosition(branchButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(branchButton.compareDocumentPosition(repositorySelect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(repositorySelect).toBeDisabled();
+    expect(repositorySelect.closest('.ant-select')).toHaveTextContent('api');
+    expect(screen.queryByLabelText("Checkout branch override for repo 'api'")).not.toBeInTheDocument();
+    fireEvent.click(branchButton);
+    expect(branchButton).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText("Checkout branch override for repo 'api'")).toBeInTheDocument();
+  });
+
+  it('offers branch overrides for every project repository before selecting run repositories', () => {
+    render(<ModalHost
+      repoSelection={makeRepoSelection({ selectedRepositoryAliases: ['a'] })}
+      projects={[{ id: 'p1', name: 'Alpha', repositories: [
+        { alias: 'a', default_branch: 'main' },
+        { alias: 'b', default_branch: 'develop' },
+      ] }]}
+    />);
+    fireEvent.click(screen.getByRole('button', { name: 'Branch overrides' }));
+    expect(screen.getByLabelText("Checkout branch override for repo 'a'")).toHaveAttribute('placeholder', 'main');
+    expect(screen.getByLabelText("Checkout branch override for repo 'b'")).toHaveAttribute('placeholder', 'develop');
+    expect(screen.getByTestId(TESTIDS.flowDebug.runDraftRepoSelect)).toHaveTextContent('a');
   });
 
   it('жёсткий блок: алерт с причиной и OK disabled', () => {

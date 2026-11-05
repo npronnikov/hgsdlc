@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, Button, Modal, Radio, Space, Spin, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
-import type { DebugContinuationOperation, DebugContinuationOptions } from '../api/flowDebugApi';
+import type { DebugContinuationOperation, DebugContinuationOptions } from '@domains/runtime/flow-debug';
 
 const { Text } = Typography;
 
@@ -15,7 +15,6 @@ export interface DebugContinuationModalProps {
   loading: boolean;
   submitting: boolean;
   onClose: () => void;
-  onStop: () => void;
   onChoose: (nodeExecutionId: string) => void;
   onRetry: () => void;
   onNewRun: () => void;
@@ -24,7 +23,7 @@ export interface DebugContinuationModalProps {
 export function DebugContinuationModal(props: DebugContinuationModalProps): JSX.Element {
   const {
     open, nodeId, options, operation, active, dirty, loading, submitting,
-    onClose, onStop, onChoose, onRetry, onNewRun,
+    onClose, onChoose, onRetry, onNewRun,
   } = props;
   const { t } = useTranslation();
   const [selected, setSelected] = useState<string | null>(null);
@@ -88,13 +87,6 @@ export function DebugContinuationModal(props: DebugContinuationModalProps): JSX.
             showIcon
             message={t('flowDebug.continuationIncompatible')}
             description={reasons || t('flowDebug.continuationIncompatibleHint')}
-          />
-        ) : active ? (
-          <Alert
-            type="info"
-            showIcon
-            message={t('flowDebug.continuationStopFirst')}
-            action={<Button size="small" danger onClick={onStop}>{t('flowDebug.continuationStopRun')}</Button>}
           />
         ) : (
           <>

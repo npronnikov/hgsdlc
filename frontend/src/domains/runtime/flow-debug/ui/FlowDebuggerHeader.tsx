@@ -1,5 +1,5 @@
 /**
- * FlowDebuggerHeader — запуск draft, меню действий над run, публикация,
+ * FlowDebuggerHeader — запуск draft и операции над run в меню действий, публикация,
  * Views dropdown и post-publish end-state для страницы FlowDebugger.
  * (HeaderActionsPortal + всё, что внутри). Проект выбирается в модале Run Draft
  * (паритет со страницей запуска).
@@ -16,6 +16,7 @@ import {
   AppstoreOutlined,
   DownOutlined,
   HolderOutlined,
+  LoadingOutlined,
   MinusCircleOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
@@ -48,7 +49,7 @@ export interface FlowDebuggerHeaderProps {
   publishing: boolean;
   hasPublicationRequest: boolean;
   launchBlocked: boolean;
-  /** Жёсткая причина блока (ключ i18n + интерполяция) — в tooltip кнопки Run Draft. */
+  /** Жёсткая причина блока (ключ i18n + интерполяция) — в tooltip действия запуска. */
   launchBlockReason: FlowDebugLaunchBlock | null;
   publishLabel: string;
   releaseLabel: string;
@@ -67,7 +68,7 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
   const navigate = useNavigate();
   const {
     selectedProjectId,
-    selectedRunId, debugCanonicalName, hasDraft, baseFlowId, draftPublishedEndState,
+    debugCanonicalName, hasDraft, baseFlowId, draftPublishedEndState,
     runIsActive, runCompleted, runFailed, runCrashed, canContinueFromNode,
     starting, stopping, recovering, publishing, hasPublicationRequest, launchBlocked,
     launchBlockReason, publishLabel, releaseLabel, visiblePanels,
@@ -83,8 +84,21 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
     onToggle: onTogglePanel,
   });
   const runActions: MenuProps['items'] = [
+    ...(hasDraft ? [{ key: 'start-new',
+      icon: starting ? <LoadingOutlined spin /> : <PlayCircleOutlined />,
+      label: (
+        <Tooltip title={selectedProjectId && launchBlocked && launchBlockReason
+          ? t(launchBlockReason.key, launchBlockReason.values)
+          : undefined}>
+          <span data-testid={TESTIDS.flowDebug.runDraftOpen}>
+            {t('flowDebug.btnNewRun')}
+          </span>
+        </Tooltip>
+      ),
+      disabled: starting || stopping || !debugCanonicalName,
+    }] : []),
     ...(canContinueFromNode ? [{ key: 'continue', icon: <RollbackOutlined />,
-      label: t('flowDebug.continueFromNode') }] : []),
+      label: t('flowDebug.continueFromNode'), disabled: runIsActive }] : []),
     ...(runFailed ? [{ key: 'retry', icon: <ReloadOutlined />,
       label: t('runConsole.retryNode') }] : []),
     ...(runCrashed ? [{ key: 'recover', icon: <ReloadOutlined />,
@@ -93,6 +107,7 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
       label: t('runConsole.stop'), disabled: stopping }] : []),
   ];
   const onRunAction: MenuProps['onClick'] = ({ key }) => {
+    if (key === 'start-new') onOpenRunDraft();
     if (key === 'continue') onOpenContinuation();
     if (key === 'retry') onRetryRun();
     if (key === 'recover') onRecoverRun();
@@ -103,25 +118,7 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
     <HeaderActionsPortal>
       <div className="page-header page-header-controls">
         <Space>
-          {!runIsActive && hasDraft && (
-            <Tooltip title={selectedProjectId && launchBlocked && launchBlockReason
-              ? t(launchBlockReason.key, launchBlockReason.values)
-              : undefined}>
-              <span>
-                <Button
-                  type="primary"
-                  icon={<PlayCircleOutlined />}
-                  data-testid={TESTIDS.flowDebug.runDraftOpen}
-                  onClick={onOpenRunDraft}
-                  loading={starting}
-                  disabled={starting || !debugCanonicalName}
-                >
-                  {t('flowDebug.btnRunDraft')}
-                </Button>
-              </span>
-            </Tooltip>
-          )}
-          {selectedRunId && runActions.length > 0 && (
+          {runActions.length > 0 && (
             <Dropdown trigger={['click']} menu={{ items: runActions, onClick: onRunAction }}>
               <Button type="primary" icon={<HolderOutlined aria-hidden="true" />}>
                 {t('runConsole.actions')} <DownOutlined />

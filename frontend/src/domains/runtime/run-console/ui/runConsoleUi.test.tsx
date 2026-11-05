@@ -1076,6 +1076,7 @@ describe('RunListView search debounce', () => {
     expect(fetchRunsMock).toHaveBeenLastCalledWith({
       page: 0,
       size: 10,
+      debugMode: false,
       createdBy: null,
       projectId: null,
       statuses: null,
@@ -1093,6 +1094,7 @@ describe('RunListView search debounce', () => {
     expect(fetchRunsMock).toHaveBeenCalledWith({
       page: 0,
       size: 10,
+      debugMode: false,
       createdBy: null,
       projectId: null,
       statuses: null,

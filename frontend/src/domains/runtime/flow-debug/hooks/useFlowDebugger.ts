@@ -201,7 +201,7 @@ export interface UseFlowDebuggerResult {
   confirmRunDraft: (modelPreflight?: RunModelPreflightResponse | null) => Promise<void>;
   publishDraftAction: (opts?: { release?: boolean }) => Promise<void>;
   retryRunAction: () => Promise<void>;
-  stopRunAction: () => Promise<void>;
+  stopRunAction: () => Promise<boolean>;
   recoverRunAction: () => Promise<void>;
   refreshDebugRuns: () => Promise<void>;
   handleVersionClick: (versionItem: { version: string; status: string } | null) => void;
@@ -429,7 +429,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
   }, [selectedRunId, continuationNodeId, t]);
 
   const openContinuation = useCallback(async (nodeId: string) => {
-    if (!selectedRunId) return;
+    if (!selectedRunId || isRunActive(run?.status)) return;
     setContinuationNodeId(nodeId);
     setContinuationOptions(null);
     const epoch = ++continuationRequestEpoch.current;
@@ -442,7 +442,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     } finally {
       if (epoch === continuationRequestEpoch.current) setContinuationLoading(false);
     }
-  }, [selectedRunId, t]);
+  }, [selectedRunId, run?.status, t]);
 
   const closeContinuation = useCallback(() => {
     ++continuationRequestEpoch.current;
@@ -897,7 +897,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
   }, [refresh, selectedRunId, t]);
 
   const stopRunAction = useCallback(async () => {
-    if (!selectedRunId) return;
+    if (!selectedRunId) return false;
     setStopping(true);
     try {
       await cancelRun(selectedRunId);
@@ -905,8 +905,10 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       await refresh();
       await refreshDebugRuns();
       if (continuationNodeId) await refreshContinuationOptions();
+      return true;
     } catch (err) {
       message.errorFrom(err, t('flowDebug.toastFailedStopRun'));
+      return false;
     } finally {
       setStopping(false);
     }

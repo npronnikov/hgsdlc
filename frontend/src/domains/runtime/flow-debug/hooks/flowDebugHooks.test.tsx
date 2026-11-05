@@ -376,28 +376,27 @@ describe('useFlowDebugger — characterization', () => {
     expect(debugApi.getDebugContinuationOptions).toHaveBeenCalledWith('run-1', undefined);
   });
 
-  it('stops an active run, reloads checkpoint availability, then posts an earlier exact attempt in the same run', async () => {
+  it('opens continuation only after an active run stops', async () => {
     vi.mocked(useRunPolling).mockReturnValue({
       run: { run_id: 'run-1', status: 'running' }, nodeExecutions: [], isActive: true,
       loading: false, error: null, refresh: vi.fn(),
     } as never);
     vi.mocked(debugApi.getDebugContinuationOptions)
-      .mockResolvedValueOnce({ compatible: true, reason: 'RUN_ACTIVE', changed_paths: [], draft_resource_version: 4, run_resource_version: 8,
-        attempts: [{ node_execution_id: 'a-1', attempt_no: 1, status: 'FAILED', started_at: null, pre_attempt_sha: 'abc', available: false, reason: 'WORKER_ACTIVE' }],
-      })
-      .mockResolvedValueOnce({ compatible: true, reason: null, changed_paths: [], draft_resource_version: 4, run_resource_version: 8,
+      .mockResolvedValue({ compatible: true, reason: null, changed_paths: [], draft_resource_version: 4, run_resource_version: 8,
         attempts: [{ node_execution_id: 'a-1', attempt_no: 1, status: 'FAILED', started_at: null, pre_attempt_sha: 'abc', available: true, reason: null }],
       });
     const { result, rerender } = renderHook(() => useFlowDebugger(makeArgs()));
     await waitFor(() => expect(result.current.selectedRunId).toBe('run-1'));
     await act(async () => { await result.current.openContinuation('A'); });
-    expect(result.current.continuationOptions?.attempts?.[0]?.available).toBe(false);
+    expect(result.current.continuationNodeId).toBeNull();
+    expect(debugApi.getDebugContinuationOptions).not.toHaveBeenCalledWith('run-1', 'A');
     await act(async () => { await result.current.stopRunAction(); });
     vi.mocked(useRunPolling).mockReturnValue({
       run: { run_id: 'run-1', status: 'cancelled' }, nodeExecutions: [], isActive: false,
       loading: false, error: null, refresh: vi.fn(),
     } as never);
     rerender();
+    await act(async () => { await result.current.openContinuation('A'); });
     await waitFor(() => expect(result.current.continuationOptions?.attempts?.[0]?.available).toBe(true));
     await act(async () => { await result.current.confirmContinuation('a-1'); });
     expect(debugApi.postDebugContinuation).toHaveBeenCalledWith('run-1', 'a-1', 4, 8);
@@ -749,7 +748,7 @@ describe('useFlowDebugger — characterization', () => {
 
     // протухшая мета НЕ перетёрла свежую: модалка не открылась, юзер предупреждён
     expect(result.current.runDraftModalOpen).toBe(false);
-    expect(message.warning).toHaveBeenCalledWith('The draft was updated while opening — click Run Draft again');
+    expect(message.warning).toHaveBeenCalledWith('The draft changed while the dialog opened — choose New run again');
     expect(result.current.runDraftRepoSelection?.draftIsMultirepository).toBe(true);
     expect(result.current.runDraftRepoSelection?.draftFlowAliases).toEqual(['x', 'y']);
   });
