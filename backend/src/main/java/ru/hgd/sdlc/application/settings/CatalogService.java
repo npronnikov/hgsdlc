@@ -3,13 +3,20 @@ package ru.hgd.sdlc.application.settings;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
 import ru.hgd.sdlc.application.settings.command.RepairCatalogCommand;
+import ru.hgd.sdlc.application.shared.security.SecretRedactor;
 import ru.hgd.sdlc.application.settings.port.in.CatalogRepairUseCase;
+import ru.hgd.sdlc.application.shared.validation.ViolationWire;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.ValidationViolation;
+import ru.hgd.sdlc.domain.shared.ViolationCodes;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -22,6 +29,7 @@ import java.util.concurrent.locks.ReentrantLock;
 @Service
 public class CatalogService implements CatalogRepairUseCase {
 
+    private static final Logger log = LoggerFactory.getLogger(CatalogService.class);
     private static final ObjectMapper YAML = new ObjectMapper(new YAMLFactory());
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
 
@@ -87,8 +95,9 @@ public class CatalogService implements CatalogRepairUseCase {
                     forceReclone
             );
         } catch (Exception ex) {
+            log.error("catalog_repair_sync_failed", ex);
             return RepairResult.failed(
-                    "Catalog sync failed: " + ex.getMessage(),
+                    "Catalog sync failed",
                     startedAt, Instant.now(), requestedBy, errors, mode
             );
         }
@@ -98,8 +107,9 @@ public class CatalogService implements CatalogRepairUseCase {
                 purgePublicationPipelineIndex();
                 purgeCatalogIndex();
             } catch (Exception ex) {
+                log.error("catalog_repair_cleanup_failed", ex);
                 return RepairResult.failed(
-                        "Catalog cleanup failed: " + ex.getMessage(),
+                        "Catalog cleanup failed",
                         startedAt, Instant.now(), requestedBy, errors, mode
                 );
             }
@@ -142,11 +152,13 @@ public class CatalogService implements CatalogRepairUseCase {
                     }
                     default -> errors.add(new RepairError(
                             relativizeOrAbsolute(mirrorRoot, metadataPath),
-                            "Unsupported entity_type: " + metadata.entityType()
+                            "Unsupported entity_type: " + metadata.entityType(),
+                            ViolationCodes.INVALID_VALUE,
+                            List.of()
                     ));
                 }
             } catch (Exception ex) {
-                errors.add(new RepairError(relativizeOrAbsolute(mirrorRoot, metadataPath), ex.getMessage()));
+                errors.add(toSafeRepairError(relativizeOrAbsolute(mirrorRoot, metadataPath), ex));
             }
         }
 
@@ -171,17 +183,18 @@ public class CatalogService implements CatalogRepairUseCase {
             try (var stream = Files.walk(root)) {
                 stream.filter(path -> path.getFileName().toString().equals("metadata.yaml")).forEach(result::add);
             } catch (IOException ex) {
-                throw new ValidationException("Failed to scan " + entityType + ": " + ex.getMessage());
+                log.error("catalog_repair_scan_failed entity_type={}", entityType, ex);
+                throw new ValidationException("Failed to scan catalog directory: " + entityType);
             }
         }
         return result;
     }
 
     private ParsedMetadata parseMetadata(Path mirrorRoot, Path metadataPath, boolean verifyChecksum) {
-        Map<String, Object> metadata = parseYamlMap(readText(metadataPath), "metadata.yaml is not valid: " + metadataPath);
+        Map<String, Object> metadata = parseYamlMap(readText(metadataPath), "metadata.yaml is not valid");
         Path versionDir = metadataPath.getParent();
         if (versionDir == null || versionDir.getParent() == null || versionDir.getParent().getParent() == null) {
-            throw new ValidationException("Invalid catalog path: " + metadataPath);
+            throw new ValidationException("Invalid catalog structure: metadata.yaml must be under <entity>/<id>/<version>/");
         }
         String folderEntity = versionDir.getParent().getParent().getFileName().toString();
         String entityType = stringValue(metadata.get("entity_type"));
@@ -401,7 +414,9 @@ public class CatalogService implements CatalogRepairUseCase {
         try {
             return YAML.readValue(yaml, MAP_TYPE);
         } catch (IOException ex) {
-            throw new ValidationException(errorMessage + ": " + ex.getMessage());
+            // сырой текст snakeyaml (маркеры, фрагменты документа) — только в лог
+            log.warn("catalog_repair_yaml_parse_failed: {}", ex.getMessage());
+            throw new ValidationException(errorMessage);
         }
     }
 
@@ -409,8 +424,33 @@ public class CatalogService implements CatalogRepairUseCase {
         try {
             return Files.readString(path, StandardCharsets.UTF_8);
         } catch (IOException ex) {
-            throw new ValidationException("Failed to read file: " + path + " (" + ex.getMessage() + ")");
+            // путь уже отдаётся отдельным полем ошибки (относительный), абсолютный путь не раскрываем
+            log.warn("catalog_repair_read_failed path={} error={}", path, ex.getMessage());
+            throw new ValidationException("File cannot be read as UTF-8 text");
         }
+    }
+
+    /**
+     * Safe-проекция отказа элемента каталога (O02): публичный code + safe message
+     * (+ violations для структурированных нарушений); технические причины — только
+     * в серверный лог, абсолютные пути и сырые сообщения драйверов не раскрываются.
+     */
+    private RepairError toSafeRepairError(String path, Exception ex) {
+        if (ex instanceof ValidationException validation) {
+            List<ValidationViolation> violations = validation.getViolations();
+            String code = violations != null && !violations.isEmpty()
+                    ? violations.get(0).code()
+                    : ViolationCodes.VALIDATION_FAILED;
+            List<Map<String, Object>> wired = violations != null && !violations.isEmpty()
+                    ? ViolationWire.wire(violations)
+                    : List.of();
+            String message = validation.getMessage() == null || validation.getMessage().isBlank()
+                    ? "Validation failed"
+                    : TextUtil.truncate(SecretRedactor.redact(validation.getMessage()), 512);
+            return new RepairError(path, message, code, wired);
+        }
+        log.error("catalog_repair_item_failed path={}", path, ex);
+        return new RepairError(path, "Internal error while processing this item", "internal_error", List.of());
     }
 
     private String normalizeChecksum(String rawChecksum) {
@@ -428,7 +468,8 @@ public class CatalogService implements CatalogRepairUseCase {
         try {
             return root.relativize(path).toString().replace('\\', '/');
         } catch (Exception ex) {
-            return path.toAbsolutePath().normalize().toString();
+            // абсолютный путь сервера не раскрываем — только имя файла
+            return path.getFileName() == null ? "metadata.yaml" : path.getFileName().toString();
         }
     }
 
@@ -477,7 +518,18 @@ public class CatalogService implements CatalogRepairUseCase {
         }
     }
 
-    public record RepairError(String path, String message) {}
+    /**
+     * Ошибка элемента каталога: путь относителен корню зеркала (без внутреннего
+     * абсолютного пути), message — safe-проекция, code — стабильный rule code
+     * (ViolationCodes или internal_error), violations — wire-форма (может быть пусто).
+     */
+    public record RepairError(
+            String path,
+            String message,
+            String code,
+            List<Map<String, Object>> violations
+    ) {
+    }
 
     public enum RepairMode {
         PULL_REMOTE("pull_remote"),

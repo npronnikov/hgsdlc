@@ -9,8 +9,9 @@
  */
 
 import { useParams, useLocation } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
-import { StatusTag } from '@shared/index';
+import { StatusTag, ErrorSummary } from '@shared/index';
 import { useSkillEditor } from '../hooks/useSkillEditor';
 import { SkillBasicFields } from './SkillBasicFields';
 import { SkillContentEditor } from './SkillContentEditor';
@@ -21,6 +22,7 @@ import { SkillPublicationActions } from './SkillPublicationActions';
 export function SkillEditorPage(): JSX.Element {
   const params = useParams();
   const location = useLocation();
+  const { t } = useTranslation();
   const isCreateRoute = location.pathname.endsWith('/skills/create');
   const skillIdParam = params.skillId;
 
@@ -91,6 +93,12 @@ export function SkillEditorPage(): JSX.Element {
           onEditorValueChange={editor.setEditorValue}
         />
         <div className="side-panel skill-side-stack">
+          {editor.saveFeedback.hasErrors && (
+            <ErrorSummary
+              error={editor.saveFeedback.summaryError}
+              fallback={t('catalog.failedSave')}
+            />
+          )}
           <SkillFilesPanel
             isEditing={editor.isEditing}
             packageFiles={editor.packageFiles}
@@ -139,6 +147,7 @@ export function SkillEditorPage(): JSX.Element {
             onSkillKindChange={editor.setSkillKind}
             versionSelectNode={versionSelectNode}
             statusNode={statusNode}
+            fieldErrors={editor.saveFeedback.fieldErrors}
           />
         </div>
       </div>

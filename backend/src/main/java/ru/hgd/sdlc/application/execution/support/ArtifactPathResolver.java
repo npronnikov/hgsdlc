@@ -86,16 +86,21 @@ public class ArtifactPathResolver {
         int dot = fileName.lastIndexOf('.');
         String key = dot > 0 ? fileName.substring(0, dot) : fileName;
         String trimmed = TextUtil.trimToNull(key);
-        return trimmed == null ? "artifact" : trimmed;
+        // V14: artifact_key — VARCHAR(255); ключ усекается с хешем до записи
+        return trimmed == null ? "artifact" : capKey(trimmed);
     }
 
     public String artifactKeyForGlobMatch(String relativePath) {
-        String normalized = relativePath.replace('\\', '/');
-        if (normalized.length() <= 255) {
-            return normalized;
+        return capKey(relativePath.replace('\\', '/'));
+    }
+
+    /** Ключ не длиннее 255: при переполнении — префикс + контрольная сумма вместо коллизий. */
+    private static String capKey(String value) {
+        if (value.length() <= 255) {
+            return value;
         }
-        String hash = ChecksumUtil.sha256(normalized).substring(0, 8);
-        return normalized.substring(0, 255 - 1 - hash.length()) + "#" + hash;
+        String hash = ChecksumUtil.sha256(value).substring(0, 8);
+        return value.substring(0, 255 - 1 - hash.length()) + "#" + hash;
     }
 
     public Path resolveProducedArtifactPath(RunEntity run, NodeExecutionEntity execution, String scopeRaw,
@@ -107,6 +112,11 @@ public class ArtifactPathResolver {
         Path resolved = nodeDir.resolve(fileName).normalize();
         if (!resolved.startsWith(nodeDir)) {
             throw new RunStepService.NodeFailureException("PATH_POLICY_VIOLATION", "Path escapes node dir: " + fileName, false);
+        }
+        // V14: artifact_versions.path — VARCHAR(2048); доменный отказ до записи в БД
+        if (resolved.toString().length() > 2048) {
+            throw new RunStepService.NodeFailureException("PATH_POLICY_VIOLATION",
+                    "Resolved artifact path exceeds 2048 characters", false);
         }
         return resolved;
     }

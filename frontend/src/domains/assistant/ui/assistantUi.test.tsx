@@ -247,6 +247,17 @@ function chatMock(conversations: ConversationSummary[], selectConversation: (id:
     selectConversation,
     newChat: vi.fn(),
     renameConversation: vi.fn(),
+    renameFeedback: {
+      begin: () => 0,
+      isCurrent: () => true,
+      fail: () => true,
+      record: vi.fn(),
+      clear: vi.fn(),
+      onFieldEdit: vi.fn(),
+      hasErrors: false,
+      summaryError: null,
+      fieldErrors: {},
+    },
     activeThreadKey: 'chat:none@run:r1',
   };
 }

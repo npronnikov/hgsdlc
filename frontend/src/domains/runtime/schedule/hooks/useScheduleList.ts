@@ -10,7 +10,8 @@
 
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { message, isFormValidationError } from '@shared/index';
+import { errorTexts, message, isFormValidationError, useServerFeedback } from '@shared/index';
+import type { ServerFeedback } from '@shared/index';
 import type { FormInstance } from 'antd';
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
@@ -99,12 +100,15 @@ export interface UseScheduleListResult {
   // actions
   loadData: () => Promise<void>;
   submitSchedule: () => Promise<void>;
+  /** Персистентная обратная связи сохранения расписания (тост + summary + поля). */
+  saveFeedback: ServerFeedback;
   runAction: (action: string, row: ScheduleRecord) => Promise<void>;
   toRequestRowStatus: (status: string | undefined) => string;
 }
 
 export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResult {
   const { t } = useTranslation();
+  const saveFeedback = useServerFeedback();
   const visible = usePermissionVisibility();
   const permissionVisible = useRef(visible);
   permissionVisible.current = visible;
@@ -212,6 +216,7 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
 
   // ───────── submitSchedule ─────────
   const submitSchedule = async (): Promise<void> => {
+    const feedbackToken = saveFeedback.begin();
     try {
       const values = (await form.validateFields()) as SchedulePayload & {
         repository_branch_overrides?: RepositoryBranchOverrides;
@@ -290,12 +295,14 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
         });
         message.success(t('schedule.scheduleCreated'));
       }
+      saveFeedback.clear();
       // buildRepositoryLaunchPayload is invoked inside api/createSchedule — keep import referenced.
       void buildRepositoryLaunchPayload;
       closeDialog();
       await loadData();
     } catch (err) {
       if (isFormValidationError(err)) return;
+      saveFeedback.fail(feedbackToken, err);
       message.errorFrom(err, t('schedule.errorCreateSchedule'));
     } finally {
       setSubmitting(false);
@@ -317,8 +324,19 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
         await resumeSchedule(row.id);
         message.success(t('schedule.scheduleResumed'));
       } else if (action === 'trigger') {
-        await triggerSchedule(row.id);
-        message.success(t('schedule.runTriggered'));
+        const result = await triggerSchedule(row.id);
+        const outcome = result?.trigger_result;
+        if (outcome?.status === 'failed') {
+          // O01: 2xx ≠ запуск. Причина — из safe-проекции ответа; после
+          // loadData строка покажет персистентную last_launch_error.
+          const reason = outcome.error ?? null;
+          const lines = errorTexts(reason).lines;
+          message.error(lines.length > 0 ? lines.join('\n') : t('schedule.triggerFailed'));
+        } else {
+          // 'created' — новый run закоммичен; старый backend без trigger_result
+          // сохраняет прежнюю семантику успеха.
+          message.success(t('schedule.runTriggered'));
+        }
       } else if (action === 'delete') {
         const confirmed = await new Promise<boolean>((resolve) => {
           modal.confirm({
@@ -361,6 +379,7 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
     stats,
     loadData,
     submitSchedule,
+    saveFeedback,
     runAction,
     toRequestRowStatus,
   };

@@ -237,7 +237,8 @@ class ExternalAdapterConfigServiceSecretLifecycleTest {
                 failNextSave = false;
                 failNextSaveWithRuntime = false;
                 throw integrity
-                        ? new DataIntegrityViolationException("duplicate")
+                        ? new DataIntegrityViolationException(
+                                "duplicate key value violates unique constraint \"uq_external_adapter_name\"")
                         : new IllegalStateException("boom");
             }
             rows.put(entity.getId(), entity);

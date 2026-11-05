@@ -9,11 +9,12 @@
  */
 
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
-import { createElement, useRef, useState } from 'react';
+import { createElement, useMemo, useRef, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { FormInstance } from 'antd';
-import { message, isFormValidationError, writeLastRunId } from '@shared/index';
+import { createFieldFeedback, message, isFormValidationError, useServerFeedback, writeLastRunId } from '@shared/index';
+import type { ServerFeedback } from '@shared/index';
 import type { PipelineProject } from '@domains/project/pipeline';
 import {
   buildRepositoryMappingState,
@@ -43,6 +44,8 @@ export interface UseRunLaunchActionsArgs {
 
 export interface UseRunLaunchActionsResult {
   launching: boolean;
+  /** Персистентная обратная связь запуска (тост + summary + поля формы). */
+  saveFeedback: ServerFeedback;
   handleLaunch: () => Promise<void>;
   handleLaunchShortcut: (
     event: {
@@ -71,6 +74,16 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
   const { t } = useTranslation();
   const [launching, setLaunching] = useState(false);
   const launchInFlight = useRef(false);
+  const saveFeedback = useServerFeedback();
+  const fieldFeedback = useMemo(() => createFieldFeedback(form), [form]);
+  // Серверные ошибки видимых полей формы запуска; черновик сохраняется
+  useEffect(() => {
+    if (saveFeedback.summaryError) {
+      fieldFeedback.apply(saveFeedback.summaryError);
+    } else {
+      fieldFeedback.clearAll();
+    }
+  }, [saveFeedback.summaryError, fieldFeedback]);
 
   const prepareRepositoryMapping = (
     repositoryAliasesValue: string[] | undefined,
@@ -94,6 +107,7 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
     if (launchInFlight.current) return;
     launchInFlight.current = true;
     setLaunching(true);
+    const feedbackToken = saveFeedback.begin();
     try {
       // validateFields возвращает значения формы; типизируем как Record<string, unknown>.
       const values = (await form.validateFields()) as {
@@ -153,6 +167,7 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
         confirmModelReplacements: replacements.length > 0,
         confirmedModelReplacements: replacements,
       });
+      saveFeedback.clear();
       writeLastRunId(response.run_id);
       message.success(t('runLaunch.flowStarted', { runId: response.run_id }));
       navigate(`/run-console?runId=${response.run_id}`);
@@ -162,6 +177,7 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
       if (code === 'RUN_MODEL_UNAVAILABLE' || code === 'RUN_MODEL_CONFIRMATION_STALE') {
         modelPreflight.retry();
       }
+      saveFeedback.fail(feedbackToken, err);
       message.errorFrom(err, t('runLaunch.errorStartRun'));
     } finally {
       launchInFlight.current = false;
@@ -185,6 +201,7 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
 
   return {
     launching,
+    saveFeedback,
     handleLaunch,
     handleLaunchShortcut,
   };

@@ -153,6 +153,110 @@ class BenchTaskControllerTest extends BenchmarkRestTestBase {
                 .andExpect(jsonPath("$.data[0].taskKey").value("healthy-task"));
     }
 
+
+    // O03 (11.4): opt-in отчёт переиндексации; legacy 204 сохранён (см. putTasksDir).
+
+    @Test
+    void putTasksDirWithIncludeReportReturns200WithCountersAndPerTaskReasons() throws Exception {
+        Project project = createProject("https://github.com/example/bench-repo-report.git");
+        java.nio.file.Path tasksDir = tempDir.resolve("bench-tasks-report");
+        writeTaskYaml(tasksDir, "good-task", "easy", List.of());
+        java.nio.file.Path broken = tasksDir.resolve("broken-yaml");
+        java.nio.file.Files.createDirectories(broken);
+        java.nio.file.Files.writeString(broken.resolve("task.yaml"), "schema: bench-task/1\n  bad: : :\n");
+
+        mockMvc.perform(put("/api/benchmark/projects/{id}/tasks-dir", project.getId())
+                        .param("include_report", "true")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("benchTasksDir", tasksDir.toString()))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.benchTasksDir").value(tasksDir.toString()))
+                .andExpect(jsonPath("$.data.indexReport.status").value("completed_with_errors"))
+                .andExpect(jsonPath("$.data.indexReport.scanned").value(2))
+                .andExpect(jsonPath("$.data.indexReport.indexed").value(1))
+                .andExpect(jsonPath("$.data.indexReport.skipped").value(1))
+                .andExpect(jsonPath("$.data.indexReport.errors[0].taskKey").value("broken-yaml"))
+                .andExpect(jsonPath("$.data.indexReport.errors[0].code").isString())
+                .andExpect(jsonPath("$.data.indexReport.errors[0].message").isString());
+    }
+
+    @Test
+    void putTasksDirWithIncludeReportFailsWhenAllTasksInvalid() throws Exception {
+        Project project = createProject("https://github.com/example/bench-repo-allbad.git");
+        java.nio.file.Path tasksDir = tempDir.resolve("bench-tasks-allbad");
+        java.nio.file.Path broken = tasksDir.resolve("only-task");
+        java.nio.file.Files.createDirectories(broken);
+        java.nio.file.Files.writeString(broken.resolve("task.yaml"), "schema: bench-task/1\n  bad: : :\n");
+
+        mockMvc.perform(put("/api/benchmark/projects/{id}/tasks-dir", project.getId())
+                        .param("include_report", "true")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("benchTasksDir", tasksDir.toString()))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.indexReport.status").value("failed"))
+                .andExpect(jsonPath("$.data.indexReport.indexed").value(0))
+                .andExpect(jsonPath("$.data.indexReport.skipped").value(1));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "instruction: [PRIVATE-42\n",
+            "schema: bench-task/1\nid: broken-yaml\ninstruction: [PRIVATE-42]\n"
+    })
+    void indexReportNeverExposesYamlParserSourceOrRejectedValues(String yaml) throws Exception {
+        Project project = createProject("https://github.com/example/bench-safe-report.git");
+        java.nio.file.Path tasksDir = tempDir.resolve("bench-safe-report");
+        java.nio.file.Path broken = tasksDir.resolve("broken-yaml");
+        java.nio.file.Files.createDirectories(broken);
+        java.nio.file.Files.writeString(broken.resolve("task.yaml"), yaml);
+
+        String body = mockMvc.perform(put("/api/benchmark/projects/{id}/tasks-dir", project.getId())
+                        .param("include_report", "true")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("benchTasksDir", tasksDir.toString()))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.indexReport.status").value("failed"))
+                .andExpect(jsonPath("$.data.indexReport.errors[0].code").value("invalid_format"))
+                .andExpect(jsonPath("$.data.indexReport.errors[0].violations[0].path").value("/task_yaml"))
+                .andReturn().getResponse().getContentAsString();
+        org.assertj.core.api.Assertions.assertThat(body)
+                .doesNotContain("PRIVATE-42", "StringReader", "Source:", "instruction:");
+    }
+
+    @Test
+    void putTasksDirWithIncludeReportEmptyDirectoryIsCompletedWithZeroCounters() throws Exception {
+        Project project = createProject("https://github.com/example/bench-repo-empty.git");
+        java.nio.file.Path tasksDir = tempDir.resolve("bench-tasks-empty");
+        java.nio.file.Files.createDirectories(tasksDir);
+
+        mockMvc.perform(put("/api/benchmark/projects/{id}/tasks-dir", project.getId())
+                        .param("include_report", "true")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("benchTasksDir", tasksDir.toString()))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.indexReport.status").value("completed"))
+                .andExpect(jsonPath("$.data.indexReport.scanned").value(0))
+                .andExpect(jsonPath("$.data.indexReport.errors.length()").value(0));
+    }
+
+    @Test
+    void putTasksDirWithIncludeReportMissingDirectoryStaysHttpError() throws Exception {
+        Project project = createProject("https://github.com/example/bench-repo-missing.git");
+
+        mockMvc.perform(put("/api/benchmark/projects/{id}/tasks-dir", project.getId())
+                        .param("include_report", "true")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(
+                                Map.of("benchTasksDir", tempDir.resolve("nope").toString()))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("validation_error"));
+    }
+
     private void putTasksDir(UUID projectId, java.nio.file.Path tasksDir) throws Exception {
         mockMvc.perform(put("/api/benchmark/projects/{id}/tasks-dir", projectId)
                         .header("Authorization", "Bearer " + token)

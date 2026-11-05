@@ -5,6 +5,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.execution.result.ScheduleTriggerOutcome;
 import ru.hgd.sdlc.application.execution.service.RunScheduleService;
 import ru.hgd.sdlc.domain.auth.User;
 
@@ -76,7 +77,8 @@ public class RunScheduleController {
     @PostMapping("/run-schedules/{scheduleId}/trigger")
     public RunScheduleResponse triggerNow(@PathVariable UUID scheduleId, @AuthenticationPrincipal User user) {
         authorizationService.requireScheduleOperate(scheduleId, user);
-        return mapper.toResponse(runScheduleService.triggerNow(scheduleId));
+        ScheduleTriggerOutcome outcome = runScheduleService.triggerNow(scheduleId);
+        return mapper.toResponse(outcome.schedule(), outcome.result());
     }
 
     @DeleteMapping("/run-schedules/{scheduleId}")
@@ -139,7 +141,11 @@ public class RunScheduleController {
             @JsonProperty("flow_repository_alias") String flowRepositoryAlias,
             @JsonProperty("repository_branch_overrides") Map<String, String> repositoryBranchOverrides,
             @JsonProperty("external_gate_bindings") Map<String, String> externalGateBindings,
-            @JsonProperty("last_launch_error_code") String lastLaunchErrorCode
+            @JsonProperty("last_launch_error_code") String lastLaunchErrorCode,
+            /** Safe-проекция диагностики последней попытки (null — ошибок не было). */
+            @JsonProperty("last_launch_error") Object lastLaunchError,
+            /** Достоверный исход ручного trigger (O01): created|failed; null для reads. */
+            @JsonProperty("trigger_result") Map<String, Object> triggerResult
     ) {
     }
 }

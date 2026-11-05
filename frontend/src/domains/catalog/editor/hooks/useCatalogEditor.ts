@@ -23,6 +23,7 @@ import {
   canEditCatalog,
   message,
   toRussianError,
+  useServerFeedback,
 } from '@shared/index';
 import { applyCatalogIdInput, applyCatalogScopeChange } from '../../lib/catalogIdScope';
 import { DEFAULT_VERSION, parseMajorMinor } from '../../lib/versionMath';
@@ -95,8 +96,18 @@ export function useCatalogEditor<Snapshot>(
   const versionOptionsRef = useRef(versionOptions); versionOptionsRef.current = versionOptions;
   const selectedResourceIdRef = useRef(selectedResourceId); selectedResourceIdRef.current = selectedResourceId;
 
+  // Персистентная диагностика save/publish (сводка + поля controlled-формы).
+  const saveFeedback = useServerFeedback();
+  const { begin: feedbackBegin, isCurrent: feedbackIsCurrent, fail: feedbackFail,
+    clear: feedbackClear, onFieldEdit } = saveFeedback;
+
+  useEffect(() => {
+    feedbackClear();
+  }, [resourceIdParam, isCreateRoute, s.kind, user?.id, user?.username, canManageCatalog, feedbackClear]);
+
   // === helpers =========================================================
   const applyLoadedFields = useCallback((fields: CatalogLoadedFields): void => {
+    feedbackClear();
     setSelectedResourceId(fields.resourceId);
     setResourceId(fields.resourceId);
     setName(fields.name);
@@ -114,7 +125,7 @@ export function useCatalogEditor<Snapshot>(
     setPublicationStatus(normalizePublicationStatus(fields.publicationStatus, fields.status));
     setIsNew(false);
     setIsEditing(false);
-  }, [s]);
+  }, [s, feedbackClear]);
 
   const applySnapshot = useCallback((snapshot: Snapshot): void => {
     s.onApplySnapshot?.(snapshot);
@@ -176,13 +187,15 @@ export function useCatalogEditor<Snapshot>(
 
   // === scope / id change ==============================================
   const handleResourceIdChange = useCallback((value: string): void => {
+    onFieldEdit(s.kind === 'skill' ? 'skill_id' : 'subagent_id');
     setResourceId(applyCatalogIdInput(value));
-  }, []);
+  }, [onFieldEdit, s.kind]);
   const handleScopeChange = useCallback((value: string): void => {
+    onFieldEdit('scope');
     const result = applyCatalogScopeChange(value, resourceIdRef.current);
     setScope(result.scope);
     setResourceId(result.id);
-  }, []);
+  }, [onFieldEdit]);
 
   // === derived values ==================================================
   const latestPublishedVersion = useMemo(
@@ -236,10 +249,13 @@ export function useCatalogEditor<Snapshot>(
     ) {
       return false;
     }
+    const feedbackToken = feedbackBegin();
     try {
       const snapshot = await s.saveResource(currentResourceId, {
         publish, release, baseVersion: baseVersionValue, resourceVersion: resourceVersionRef.current,
       });
+      if (!feedbackIsCurrent(feedbackToken)) return false;
+      feedbackClear();
       message.success(publish ? s.publishSuccessMessage(scopeRef.current) : s.saveSuccessMessage);
       s.onSaveSuccess?.(snapshot, {
         publish, release, baseVersion: baseVersionValue, resourceVersion: resourceVersionRef.current,
@@ -249,6 +265,9 @@ export function useCatalogEditor<Snapshot>(
       setPublishDialogOpen(false);
       return true;
     } catch (err) {
+      if (!feedbackIsCurrent(feedbackToken)) return false;
+      // черновик (поля/YAML/файлы) остаётся нетронутым; причина — в сводке и полях
+      feedbackFail(feedbackToken, err);
       if (s.onSaveError) {
         s.onSaveError(err, publish);
       } else if (s.saveErrorRussianTitle) {
@@ -258,10 +277,12 @@ export function useCatalogEditor<Snapshot>(
       }
       return false;
     }
-  }, [applySnapshot, latestPublishedVersion, loadVersions, s, t]);
+  }, [applySnapshot, latestPublishedVersion, loadVersions, s, t,
+    feedbackBegin, feedbackIsCurrent, feedbackFail, feedbackClear]);
 
   // === start new / draft ==============================================
   const startCreate = useCallback((): void => {
+    feedbackClear();
     setSelectedResourceId(null);
     setResourceVersion(0);
     setVersionNumber('');
@@ -282,7 +303,7 @@ export function useCatalogEditor<Snapshot>(
     setIsNew(true);
     setIsEditing(true);
     s.resetResourceState?.();
-  }, [s]);
+  }, [s, feedbackClear]);
 
   const beginEditDraft = useCallback((): void => {
     if (!canEditCurrentDraft) return;
@@ -295,6 +316,7 @@ export function useCatalogEditor<Snapshot>(
       message.error(t('catalog.publishedRequired', { kind: s.kind }));
       return;
     }
+    feedbackClear();
     const sourceId = selectedResourceIdRef.current || resourceIdRef.current;
     if (sourceId && latestPublishedVersion) setForkedFrom(`${sourceId}@${latestPublishedVersion}`);
     setBaseVersion(latestPublishedVersion);
@@ -308,7 +330,7 @@ export function useCatalogEditor<Snapshot>(
     }
     setResourceVersion(0);
     setVersionNumber(nextDraftVersion);
-  }, [canManageCatalog, draftForMajor, latestPublishedVersion, nextDraftVersion, s, t]);
+  }, [canManageCatalog, draftForMajor, latestPublishedVersion, nextDraftVersion, s, t, feedbackClear]);
 
   // === publish dialog ==================================================
   const openPublishDialog = useCallback((): void => {
@@ -322,6 +344,15 @@ export function useCatalogEditor<Snapshot>(
     await saveInternal({ publish: true, release: publishVariant === 'major' });
   }, [publishVariant, saveInternal]);
 
+  const setNameTracked = useCallback((value: string): void => {
+    onFieldEdit('name');
+    setName(value);
+  }, [onFieldEdit]);
+  const setDescriptionTracked = useCallback((value: string): void => {
+    onFieldEdit('description');
+    setDescription(value);
+  }, [onFieldEdit]);
+
   return {
     canManageCatalog, selectedResourceId, resourceVersion, versionNumber, baseVersion,
     versionOptions, currentStatus, name, description, resourceId, codingAgent, teamCode,
@@ -330,9 +361,15 @@ export function useCatalogEditor<Snapshot>(
     maxPublishedMajor, releaseVersion, hasPublicationRequest, canEditCurrentDraft,
     canWithdrawPublication,
     publishDialogOpen, publishVariant,
-    setName, setDescription, setResourceId: handleResourceIdChange, setCodingAgent,
-    setTeamCode, setScope: handleScopeChange, setPlatformCode, setTags, setLifecycleStatus,
+    setName: setNameTracked, setDescription: setDescriptionTracked, setResourceId: handleResourceIdChange,
+    setCodingAgent: (value) => { onFieldEdit('coding_agent'); setCodingAgent(value); },
+    setTeamCode: (value) => { onFieldEdit('team_code'); setTeamCode(value); },
+    setScope: handleScopeChange,
+    setPlatformCode: (value) => { onFieldEdit('platform_code'); setPlatformCode(value); },
+    setTags: (value) => { onFieldEdit('tags'); setTags(value); },
+    setLifecycleStatus: (value) => { onFieldEdit('lifecycle_status'); setLifecycleStatus(value); },
     applySnapshot, loadVersion, beginEditDraft, startDraftFromPublished, startCreate,
     save: saveInternal, openPublishDialog, closePublishDialog, setPublishVariant, confirmPublish,
+    saveFeedback,
   };
 }

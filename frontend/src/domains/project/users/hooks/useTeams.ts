@@ -7,7 +7,7 @@
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { message } from '@shared/index';
+import { message, useServerFeedback, type ServerFeedback } from '@shared/index';
 import {
   type AdminTeam,
   type CreateTeamPayload,
@@ -27,17 +27,21 @@ export interface UseTeamsApi {
   load: () => Promise<AdminTeam[]>;
   submit: (team: AdminTeam | null, values: TeamFormValues) => Promise<void>;
   confirmStatusChange: (team: AdminTeam, status: string) => Promise<void>;
+  /** Персистентная диагностика save team (сводка + поля модалки). */
+  saveFeedback: ServerFeedback;
 }
 
 export function useTeamsApi(reload: () => Promise<void>): UseTeamsApi {
   const modal = usePermissionModal();
   const { t } = useTranslation();
+  const saveFeedback = useServerFeedback();
   const load = useCallback(async (): Promise<AdminTeam[]> => {
     return listAdminTeams();
   }, []);
 
   const submit = useCallback(
     async (team: AdminTeam | null, values: TeamFormValues) => {
+      const feedbackToken = saveFeedback.begin();
       try {
         if (team) {
           await apiUpdateTeam(team.id, {
@@ -52,16 +56,18 @@ export function useTeamsApi(reload: () => Promise<void>): UseTeamsApi {
           });
           message.success(t('users.teamCreated'));
         }
+        saveFeedback.clear();
         await reload();
       } catch (err) {
         // Серверная ошибка (конфликт resource_version при rename и т.п.):
         // показываем тост (порт Users.jsx:425) и пробрасываем, чтобы
         // страница не закрывала модал и не звала reload.
+        saveFeedback.fail(feedbackToken, err);
         message.errorFrom(err as Error, t('users.failedSaveTeam'));
         throw err;
       }
     },
-    [reload, t],
+    [reload, t, saveFeedback],
   );
 
   const confirmStatusChange = useCallback(
@@ -94,7 +100,7 @@ export function useTeamsApi(reload: () => Promise<void>): UseTeamsApi {
     [modal, reload, t],
   );
 
-  return { load, submit, confirmStatusChange };
+  return { load, submit, confirmStatusChange, saveFeedback };
 }
 
 export type { CreateTeamPayload, UpdateTeamPayload };

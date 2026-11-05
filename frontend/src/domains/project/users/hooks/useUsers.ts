@@ -8,7 +8,7 @@
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { message } from '@shared/index';
+import { message, useServerFeedback, type ServerFeedback } from '@shared/index';
 import {
   type AdminUser,
   type CreateUserPayload,
@@ -53,17 +53,21 @@ export interface UseUsersApi {
   submit: (userId: string | null, values: UserFormValues) => Promise<void>;
   changePassword: (userId: string, values: PasswordFormValues) => Promise<void>;
   confirmDelete: (user: AdminUser) => Promise<void>;
+  /** Персистентная диагностика save/password (сводка + поля модалки). */
+  saveFeedback: ServerFeedback;
 }
 
 export function useUsersApi(reload: () => Promise<void>): UseUsersApi {
   const modal = usePermissionModal();
   const { t } = useTranslation();
+  const saveFeedback = useServerFeedback();
   const load = useCallback(async (): Promise<AdminUser[]> => {
     return listUsers();
   }, []);
 
   const submit = useCallback(
     async (userId: string | null, values: UserFormValues) => {
+      const feedbackToken = saveFeedback.begin();
       const payload = normalizePayload(values);
       try {
         if (userId) {
@@ -80,30 +84,35 @@ export function useUsersApi(reload: () => Promise<void>): UseUsersApi {
           });
           message.success(t('users.userCreated'));
         }
+        saveFeedback.clear();
         await reload();
       } catch (err) {
         // Серверная ошибка (дубликат username, слабый пароль и т.п.):
         // показываем тост (порт Users.jsx:396) и пробрасываем, чтобы
         // страница не закрывала модал и не звала reload.
+        saveFeedback.fail(feedbackToken, err);
         message.errorFrom(err as Error, t('users.failedSaveUser'));
         throw err;
       }
     },
-    [reload, t],
+    [reload, t, saveFeedback],
   );
 
   const changePassword = useCallback(
     async (userId: string, values: PasswordFormValues) => {
+      const feedbackToken = saveFeedback.begin();
       try {
         await apiChangePassword(userId, values.password);
+        saveFeedback.clear();
         message.success(t('users.passwordChanged'));
       } catch (err) {
         // Порт Users.jsx:444. Пробрасываем, чтобы модал смены пароля не закрылся.
+        saveFeedback.fail(feedbackToken, err);
         message.errorFrom(err as Error, t('users.failedChangePassword'));
         throw err;
       }
     },
-    [t],
+    [t, saveFeedback],
   );
 
   const confirmDelete = useCallback(
@@ -128,5 +137,5 @@ export function useUsersApi(reload: () => Promise<void>): UseUsersApi {
     [modal, reload, t],
   );
 
-  return { load, submit, changePassword, confirmDelete };
+  return { load, submit, changePassword, confirmDelete, saveFeedback };
 }

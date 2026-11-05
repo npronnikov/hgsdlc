@@ -85,6 +85,24 @@ export interface CatalogBasicFieldsProps {
   // subnodes
   versionSelectNode: JSX.Element;
   statusNode: JSX.Element | null;
+  /**
+   * Серверные диагностики по wire-именам полей (useCatalogEditor.saveFeedback.fieldErrors):
+   * показываются под соответствующим инпутом, сводка остаётся полной.
+   */
+  fieldErrors?: Record<string, string[]>;
+}
+
+function FieldErrorLine({ texts }: { texts?: string[] }): JSX.Element | null {
+  if (!texts || texts.length === 0) {
+    return null;
+  }
+  return (
+    <div role="alert" style={{ color: '#cf1322', fontSize: 12, marginTop: 4, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
+      {texts.map((text, index) => (
+        <div key={`${index}:${text.slice(0, 24)}`}>{text}</div>
+      ))}
+    </div>
+  );
 }
 
 export function CatalogBasicFields(props: CatalogBasicFieldsProps): JSX.Element {
@@ -115,9 +133,11 @@ export function CatalogBasicFields(props: CatalogBasicFieldsProps): JSX.Element 
     onSkillKindChange,
     versionSelectNode,
     statusNode,
+    fieldErrors,
   } = props;
   const { t } = useTranslation();
   const isSkill = kind === 'skill';
+  const idWireKey = isSkill ? 'skill_id' : 'subagent_id';
   const titleText = isSkill ? t('catalog.skillFields') : t('catalog.subagentFields');
   const idLabel = isSkill ? t('catalog.idSkill') : t('catalog.idSubagent');
   const idPlaceholder = isSkill ? 'update-requirements' : 'reviewer';
@@ -164,6 +184,7 @@ export function CatalogBasicFields(props: CatalogBasicFieldsProps): JSX.Element 
           style={{ width: '100%', marginTop: 4 }}
           disabled={!isEditing}
         />
+        <FieldErrorLine texts={fieldErrors?.coding_agent} />
       </div>
       <div style={{ marginTop: 12 }}>
         <Text className="muted">{requiredLabel(t('catalog.name'))}</Text>
@@ -175,6 +196,7 @@ export function CatalogBasicFields(props: CatalogBasicFieldsProps): JSX.Element 
           style={{ marginTop: 4 }}
           disabled={!isEditing}
         />
+        <FieldErrorLine texts={fieldErrors?.name} />
       </div>
       <div style={{ marginTop: 12 }}>
         <Text className="muted">{requiredLabel(idLabel)}</Text>
@@ -186,6 +208,7 @@ export function CatalogBasicFields(props: CatalogBasicFieldsProps): JSX.Element 
           style={{ marginTop: 4 }}
           disabled={!isEditing || !!selectedResourceId}
         />
+        <FieldErrorLine texts={fieldErrors?.[idWireKey]} />
       </div>
       <div style={{ marginTop: 12 }}>
         <Text className="muted">{requiredLabel(t('catalog.description'))}</Text>
@@ -199,6 +222,7 @@ export function CatalogBasicFields(props: CatalogBasicFieldsProps): JSX.Element 
           style={{ marginTop: 4 }}
           disabled={!isEditing}
         />
+        <FieldErrorLine texts={fieldErrors?.description} />
       </div>
       <div style={{ marginTop: 12 }}>
         <Text className="muted">{requiredLabel(t('catalog.teamCode'))}</Text>
@@ -210,6 +234,7 @@ export function CatalogBasicFields(props: CatalogBasicFieldsProps): JSX.Element 
           style={{ marginTop: 4 }}
           disabled={!isEditing}
         />
+        <FieldErrorLine texts={fieldErrors?.team_code} />
       </div>
       <div style={{ marginTop: 12 }}>
         <Text className="muted">{requiredLabel(t('catalog.scope'))}</Text>

@@ -8,7 +8,11 @@ import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
+import ru.hgd.sdlc.application.shared.validation.GitRefRules;
+import ru.hgd.sdlc.application.shared.validation.StorageConstraints;
+import ru.hgd.sdlc.application.shared.validation.ViolationCollector;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.ValidationViolation;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.util.UUID;
@@ -41,6 +45,19 @@ public class CreateRunValidator {
         if (command.env() != null && command.env().size() > 100) {
             throw new ValidationException("env supports up to 100 keys");
         }
+        // V10: Git-правила и длина веток — до любых side effects запуска.
+        ViolationCollector branches = new ViolationCollector();
+        GitRefRules.branch(branches, ValidationViolation.Location.BODY, "/target_branch",
+                "target_branch", TextUtil.trimToNull(command.targetBranch()));
+        GitRefRules.branch(branches, ValidationViolation.Location.BODY, "/work_branch",
+                "work_branch", TextUtil.trimToNull(command.workBranch()));
+        if (command.repositoryBranchOverrides() != null) {
+            command.repositoryBranchOverrides().forEach((alias, branch) -> GitRefRules.branch(branches,
+                    ValidationViolation.Location.BODY,
+                    "/repository_branch_overrides/" + StorageConstraints.escapeSegment(String.valueOf(alias)),
+                    "branch override for " + alias, branch));
+        }
+        branches.throwIfAny();
         // Мультирепо PR-группа опирается на детерминированные work-ветки run/<runId>: кастомный
         // work_branch на нескольких репо дал бы общую head-ветку и сломал find-or-create PR при
         // retry. Покрывает и прямой запуск, и расписания (валидация командой едина).

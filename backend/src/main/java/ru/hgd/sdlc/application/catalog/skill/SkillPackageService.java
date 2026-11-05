@@ -2,8 +2,12 @@ package ru.hgd.sdlc.application.catalog.skill;
 
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.skill.result.SkillFilePayload;
+import ru.hgd.sdlc.application.shared.validation.CatalogStorageRules;
+import ru.hgd.sdlc.application.shared.validation.StorageConstraints;
 import ru.hgd.sdlc.domain.catalog.skill.SkillFileRole;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.ValidationViolation;
+import ru.hgd.sdlc.domain.shared.ViolationCodes;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import java.nio.charset.StandardCharsets;
@@ -14,6 +18,10 @@ public class SkillPackageService {
     private static final long DEFAULT_MAX_FILE_BYTES = 300L * 1024L;
     private static final String SKILL_ENTRYPOINT = "SKILL.md";
 
+    private static ValidationException structured(String legacyMessage, ValidationViolation... violations) {
+        return new ValidationException(legacyMessage, List.of(legacyMessage), List.of(violations), false);
+    }
+
     public PreparedPackage prepareForSave(List<SkillFilePayload> requestFiles) {
         if (requestFiles == null || requestFiles.isEmpty()) {
             throw new ValidationException("files are required");
@@ -23,9 +31,22 @@ public class SkillPackageService {
         Set<String> paths = new HashSet<>();
         int skillMdCount = 0;
 
-        for (SkillFilePayload requestFile : requestFiles) {
+        for (int index = 0; index < requestFiles.size(); index++) {
+            SkillFilePayload requestFile = requestFiles.get(index);
+            String itemPath = StorageConstraints.pointer("files", String.valueOf(index));
             if (requestFile == null) {
-                throw new ValidationException("file item is required");
+                // V12: null внутри обязательного списка — 400 с индексом элемента, не NPE.
+                throw structured("file item is required", ValidationViolation.body(
+                        ViolationCodes.REQUIRED, itemPath, "files[" + index + "] is required"));
+            }
+            if (requestFile.path() != null
+                    && requestFile.path().trim().length() > CatalogStorageRules.SKILL_FILE_PATH_MAX) {
+                throw structured("file path must be at most " + CatalogStorageRules.SKILL_FILE_PATH_MAX + " characters",
+                        ValidationViolation.body(ViolationCodes.MAX_LENGTH, itemPath + "/path",
+                                "file path must be at most " + CatalogStorageRules.SKILL_FILE_PATH_MAX
+                                        + " " + StorageConstraints.UNIT_CHARACTERS,
+                                Map.of("max", CatalogStorageRules.SKILL_FILE_PATH_MAX,
+                                        "unit", StorageConstraints.UNIT_CHARACTERS)));
             }
             String path = normalizePath(requestFile.path());
             if ("metadata.yaml".equals(path)) {

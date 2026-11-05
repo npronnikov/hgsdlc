@@ -25,6 +25,10 @@ function renderNewProject(scmProviders: ScmProviderConfig[]) {
     load: vi.fn().mockResolvedValue(undefined),
     setStatusFilter: vi.fn(), openCreate: vi.fn(), openEdit: vi.fn(), closeModal: vi.fn(),
     submit: vi.fn(), archive: vi.fn(),
+    saveFeedback: {
+      begin: () => 0, isCurrent: () => true, fail: () => undefined, record: () => undefined, clear: () => undefined,
+      onFieldEdit: () => undefined, hasErrors: false, summaryError: null, fieldErrors: {},
+    },
   });
   return render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><ProjectsPage /></MemoryRouter>);
 }

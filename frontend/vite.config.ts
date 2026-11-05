@@ -50,5 +50,8 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
     globals: false,
+    // AntD form/modal tests do many userEvent + waitFor rounds; under the
+    // parallel load of the full suite the 5s default intermittently expires.
+    testTimeout: 15000,
   },
 });

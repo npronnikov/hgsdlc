@@ -28,6 +28,16 @@ vi.mock('../hooks', () => ({
     providerModalOpen: false,
     repairModalOpen: false,
     deleteProviderUsage: { projects: [], catalog: false },
+    saveFeedback: {
+      begin: () => 0,
+      fail: () => true,
+      record: () => undefined,
+      clear: () => undefined,
+      onFieldEdit: () => undefined,
+      hasErrors: false,
+      summaryError: null,
+      fieldErrors: {},
+    },
   }),
 }));
 

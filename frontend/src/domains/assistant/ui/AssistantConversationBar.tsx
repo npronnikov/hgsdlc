@@ -3,7 +3,7 @@ import { Button, Input, Modal, Select, Space, theme } from 'antd';
 import type { DefaultOptionType } from 'antd/es/select';
 import { DownOutlined, EditOutlined, PlusOutlined, RobotOutlined, SafetyOutlined, SwapOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
-import { TESTIDS } from '@shared/index';
+import { ErrorSummary, TESTIDS, type ServerFeedback } from '@shared/index';
 import type { ConversationKind, ConversationSummary } from '../model';
 import type { AssistantScope, GateRow } from '../hooks';
 
@@ -17,6 +17,8 @@ interface Props {
   onNew: () => void;
   /** Rename affordance (ASSISTANT conversations only). Omit to hide the control. */
   onRename?: (id: string, title: string) => Promise<boolean>;
+  /** Персистентная обратная связь отказа rename: server reason в модалке вместо generic. */
+  renameFeedback?: ServerFeedback;
   /** A next page of conversations exists on the server (#18). When true (and
    *  onLoadMore provided), a "Load more" footer is appended to the dropdown. */
   hasMore?: boolean;
@@ -52,6 +54,7 @@ export function AssistantConversationBar({
   onSelect,
   onNew,
   onRename,
+  renameFeedback,
   hasMore = false,
   loadingMore = false,
   onLoadMore,
@@ -104,7 +107,13 @@ export function AssistantConversationBar({
     if (!activeConv) return;
     setRenameValue(activeConv.title ?? '');
     setRenameError(null);
+    renameFeedback?.clear();
     setRenameOpen(true);
+  };
+
+  const closeRename = () => {
+    setRenameOpen(false);
+    renameFeedback?.clear();
   };
 
   const submitRename = async () => {
@@ -117,7 +126,9 @@ export function AssistantConversationBar({
     setRenameBusy(false);
     if (ok) {
       setRenameOpen(false);
-    } else {
+    } else if (!renameFeedback) {
+      // Фолбэк только для вызывающих без shared feedback: причина сервера
+      // иначе теряется; с renameFeedback её показывает ErrorSummary.
       setRenameError(t('assistant.rename_error'));
     }
   };
@@ -237,7 +248,7 @@ export function AssistantConversationBar({
         okText={t('common.save')}
         cancelText={t('common.cancel')}
         okButtonProps={{ loading: renameBusy, disabled: renameValue.trim().length === 0 }}
-        onCancel={() => setRenameOpen(false)}
+        onCancel={closeRename}
         onOk={submitRename}
         destroyOnClose
         maskClosable={!renameBusy}
@@ -245,13 +256,30 @@ export function AssistantConversationBar({
         <Input
           data-testid={TESTIDS.assistant.renameInput}
           value={renameValue}
-          onChange={(e) => setRenameValue(e.target.value)}
+          onChange={(e) => {
+            // правка заголовка снимает stale-диагностику поля (черновик цел)
+            renameFeedback?.onFieldEdit('title');
+            setRenameValue(e.target.value);
+          }}
           placeholder={t('assistant.rename_placeholder')}
           maxLength={120}
           onPressEnter={submitRename}
           disabled={renameBusy}
+          status={renameFeedback?.fieldErrors.title?.length ? 'error' : undefined}
         />
-        {renameError && (
+        {renameFeedback?.fieldErrors.title?.length ? (
+          <div style={{ marginTop: 4, fontSize: token.fontSizeSM, color: token.colorError }}>
+            {renameFeedback.fieldErrors.title[0]}
+          </div>
+        ) : null}
+        {renameFeedback && (
+          <ErrorSummary
+            error={renameFeedback.summaryError}
+            fallback={t('assistant.rename_error')}
+            style={{ marginTop: 8 }}
+          />
+        )}
+        {!renameFeedback && renameError && (
           <div style={{ marginTop: 8, fontSize: token.fontSizeSM, color: token.colorError }}>
             {renameError}
           </div>

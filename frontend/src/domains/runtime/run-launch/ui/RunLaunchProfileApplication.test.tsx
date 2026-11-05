@@ -32,7 +32,7 @@ vi.mock('@shared/index', async () => ({
   ...(await vi.importActual('@shared/index')), usePublishModes: () => mocks.modes,
 }));
 vi.mock('../hooks/useRunModelPreflight', () => ({ useRunModelPreflight: () => ({ ready: true, data: null, retry: vi.fn() }) }));
-vi.mock('../hooks/useRunLaunchActions', () => ({ useRunLaunchActions: () => ({ launching: false, handleLaunch: mocks.launch, handleLaunchShortcut: mocks.shortcut }) }));
+vi.mock('../hooks/useRunLaunchActions', () => ({ useRunLaunchActions: () => ({ launching: false, saveFeedback: { begin: () => 0, fail: () => true, record: () => undefined, clear: () => undefined, onFieldEdit: () => undefined, hasErrors: false, summaryError: null, fieldErrors: {} }, handleLaunch: mocks.launch, handleLaunchShortcut: mocks.shortcut }) }));
 vi.mock('../hooks', async () => ({
   ...(await vi.importActual('../hooks')),
   useExternalGatePreflight: (projectId: string | undefined, flowCanonicalName: string | undefined) => ({

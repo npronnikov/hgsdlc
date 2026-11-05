@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
+import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.ArtifactKind;
@@ -211,6 +212,48 @@ class ArtifactPathResolverTest {
                 .versionNo(1)
                 .createdAt(createdAt)
                 .build();
+    }
+
+    // V14: artifact_key VARCHAR(255) — ключ усекается с хешем до записи
+    @Test
+    void overlongArtifactKeyIsCappedWithHashSuffix() {
+        ArtifactPathResolver resolver = resolver(
+                Mockito.mock(ExecutionArtifactVersionRepository.class),
+                Mockito.mock(ExecutionNodeExecutionRepository.class));
+        String longName = "x".repeat(300);
+        String key = resolver.artifactKeyForPath("dir/" + longName + ".md");
+        Assertions.assertTrue(key.length() <= 255);
+        Assertions.assertTrue(key.contains("#"));
+        Assertions.assertEquals(key, resolver.artifactKeyForPath("dir/" + longName + ".md"));
+        String globKey = resolver.artifactKeyForGlobMatch("a/".repeat(60) + "deep.md");
+        Assertions.assertTrue(globKey.length() <= 255);
+    }
+
+    @Test
+    void producedPathOverColumnLimitRejectedAsPolicyViolation() {
+        UUID runId = UUID.randomUUID();
+        ArtifactPathResolver resolver = resolver(
+                Mockito.mock(ExecutionArtifactVersionRepository.class),
+                Mockito.mock(ExecutionNodeExecutionRepository.class));
+        RunEntity run = RunEntity.builder()
+                .id(runId)
+                .projectId(UUID.randomUUID())
+                .targetBranch("main")
+                .flowCanonicalName("test-flow@1.0")
+                .flowSnapshotJson("{}")
+                .status(RunStatus.RUNNING)
+                .currentNodeId("n")
+                .featureRequest("test")
+                .workspaceRoot(tempDir.resolve(runId.toString()).toString())
+                .createdBy("test")
+                .createdAt(Instant.now())
+                .build();
+        NodeExecutionEntity execution = nodeExecution(runId, "n", 1, Instant.now(), Instant.now());
+
+        RunStepService.NodeFailureException ex = Assertions.assertThrows(
+                RunStepService.NodeFailureException.class,
+                () -> resolver.resolveProducedArtifactPath(run, execution, "node", "d".repeat(2100) + ".md"));
+        Assertions.assertEquals("PATH_POLICY_VIOLATION", ex.getErrorCode());
     }
 
     private NodeExecutionEntity nodeExecution(

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { message } from '@shared/index';
+import { message, useServerFeedback } from '@shared/index';
+import type { ServerFeedback } from '@shared/index';
 import {
   deleteProjectOutboundWebhook,
   getProjectWebhookSettings,
@@ -20,6 +21,8 @@ export interface UseProjectWebhooksResult {
   outboundHooks: ProjectOutboundWebhook[];
   loading: boolean;
   settingsSaving: boolean;
+  /** Персистентная обратная связь мутаций вебхуков (тост + summary + поля). */
+  saveFeedback: ServerFeedback;
   saveSettings: () => Promise<void>;
   submitOutbound: (values: OutboundHookFormValues, existingId: string | null) => Promise<void>;
   removeOutbound: (record: ProjectOutboundWebhook) => Promise<void>;
@@ -31,6 +34,7 @@ export function useProjectWebhooks(projectId: string): UseProjectWebhooksResult 
   const [outboundHooks, setOutboundHooks] = useState<ProjectOutboundWebhook[]>([]);
   const [loading, setLoading] = useState(true);
   const [settingsSaving, setSettingsSaving] = useState(false);
+  const saveFeedback = useServerFeedback();
   const loadHooks = useCallback(async () => {
     const data = await listProjectOutboundWebhooks(projectId);
     setOutboundHooks(data);
@@ -59,22 +63,32 @@ export function useProjectWebhooks(projectId: string): UseProjectWebhooksResult 
   }, [projectId, t]);
 
   const saveSettings = useCallback(async () => {
+    const feedbackToken = saveFeedback.begin();
     setSettingsSaving(true);
     try {
       const saved = await updateProjectWebhookSettings(projectId, settings);
       setSettings({ outbound_enabled: Boolean(saved.outbound_enabled) });
+      saveFeedback.clear();
       message.success(t('projectSettings.webhooks.webhookSettingsSaved'));
     } catch (err) {
+      saveFeedback.fail(feedbackToken, err);
       message.errorFrom(err as Error, t('projectSettings.webhooks.failedSaveWebhookSettings'));
     } finally {
       setSettingsSaving(false);
     }
-  }, [projectId, settings, t]);
+  }, [projectId, saveFeedback, settings, t]);
 
   const submitOutbound = useCallback(async (values: OutboundHookFormValues, existingId: string | null) => {
-    await saveProjectOutboundWebhook(projectId, values, existingId);
+    const feedbackToken = saveFeedback.begin();
+    try {
+      await saveProjectOutboundWebhook(projectId, values, existingId);
+    } catch (err) {
+      saveFeedback.fail(feedbackToken, err);
+      throw err;
+    }
+    saveFeedback.clear();
     await loadHooks();
-  }, [projectId, loadHooks]);
+  }, [projectId, loadHooks, saveFeedback]);
 
   const removeOutbound = useCallback(async (record: ProjectOutboundWebhook) => {
     await deleteProjectOutboundWebhook(projectId, record.id);
@@ -87,6 +101,7 @@ export function useProjectWebhooks(projectId: string): UseProjectWebhooksResult 
     outboundHooks,
     loading,
     settingsSaving,
+    saveFeedback,
     saveSettings,
     submitOutbound,
     removeOutbound,

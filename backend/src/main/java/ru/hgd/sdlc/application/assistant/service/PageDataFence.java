@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.assistant.service;
 
+import ru.hgd.sdlc.application.shared.security.SecretRedactor;
+
 public final class PageDataFence {
 
     public static final int PER_BLOCK_CEILING = 24 * 1024;

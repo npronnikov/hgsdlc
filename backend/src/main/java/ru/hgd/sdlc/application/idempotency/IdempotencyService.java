@@ -11,6 +11,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
@@ -84,6 +85,14 @@ public class IdempotencyService {
     private void validateInput(String idempotencyKey, String scope, String requestHash) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             throw new ValidationException("Idempotency-Key is required");
+        }
+        // V11: колонка idempotency_key — VARCHAR(128); отказ до reservation, не 500 на вставке
+        if (idempotencyKey.length() > 128) {
+            throw ValidationException.ofViolations(List.of(new ru.hgd.sdlc.domain.shared.ValidationViolation(
+                    ru.hgd.sdlc.domain.shared.ViolationCodes.MAX_LENGTH,
+                    ru.hgd.sdlc.domain.shared.ValidationViolation.Location.HEADER, "/Idempotency-Key",
+                    "Idempotency-Key must be at most 128 characters",
+                    java.util.Map.of("max", 128, "unit", "characters"))), false);
         }
         if (scope == null || scope.isBlank()) {
             throw new ValidationException("Idempotency scope is required");

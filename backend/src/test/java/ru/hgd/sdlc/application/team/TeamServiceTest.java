@@ -31,6 +31,34 @@ class TeamServiceTest {
     }
 
     @Test
+    void createAcceptsNameAtLimitAndRejectsOverflowWithoutSave() {
+        TeamRepository repository = Mockito.mock(TeamRepository.class);
+        Mockito.when(repository.save(Mockito.any(Team.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        TeamService service = new TeamService(repository);
+
+        service.create(new CreateTeamCommand("t".repeat(255)));
+        Mockito.verify(repository).save(Mockito.any(Team.class));
+
+        Mockito.reset(repository);
+        ValidationException error = Assertions.assertThrows(ValidationException.class,
+                () -> service.create(new CreateTeamCommand("t".repeat(256))));
+        Assertions.assertEquals("max_length", error.getViolations().get(0).code());
+        Assertions.assertEquals("/name", error.getViolations().get(0).path());
+        Mockito.verify(repository, Mockito.never()).save(Mockito.any(Team.class));
+    }
+
+    @Test
+    void createRejectsNameWithNullCharacter() {
+        TeamRepository repository = Mockito.mock(TeamRepository.class);
+        TeamService service = new TeamService(repository);
+
+        ValidationException error = Assertions.assertThrows(ValidationException.class,
+                () -> service.create(new CreateTeamCommand("ok\u0000bad")));
+        Assertions.assertEquals("invalid_text", error.getViolations().get(0).code());
+    }
+
+    @Test
     void updateRejectsArchivingDefaultTeam() {
         UUID teamId = UUID.randomUUID();
         TeamRepository repository = Mockito.mock(TeamRepository.class);

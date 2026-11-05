@@ -19,6 +19,7 @@ import {
   getMonacoThemeName,
   useAuth,
   useThemeMode,
+  ErrorSummary,
 } from '@shared/index';
 import { validateRepositoryMatchesProvider } from '../../lib';
 import {
@@ -424,6 +425,9 @@ function EditableProjectSettingsPage(): JSX.Element {
     isTemplateFieldDirty,
     saveRepositories,
     onRulesSaved,
+    saveFeedback,
+    settingsFields,
+    repositoryFields,
   } = useProjectSettingsSettings(projectId);
 
   const isCommitTemplatesSection = activeSection === COMMIT_TEMPLATES_SECTION;
@@ -482,6 +486,14 @@ function EditableProjectSettingsPage(): JSX.Element {
             <p>{sectionMeta ? t(sectionMeta.descKey) : ''}</p>
           </div>
 
+          {saveFeedback.hasErrors && (
+            <ErrorSummary
+              error={saveFeedback.summaryError}
+              fallback={t('projectSettings.failedSaveSettings')}
+              style={{ marginBottom: 12 }}
+            />
+          )}
+
           {isRepositoriesSection ? (
             loading ? (
               <div style={{ minHeight: 260, display: 'grid', placeItems: 'center' }}>
@@ -491,6 +503,12 @@ function EditableProjectSettingsPage(): JSX.Element {
               <Form
                 form={repositoryForm}
                 layout="vertical"
+                onValuesChange={(changed) => {
+                  Object.keys(changed).forEach((key) => {
+                    saveFeedback.onFieldEdit(key);
+                    repositoryFields.clear(key);
+                  });
+                }}
                 onFinish={(values) => {
                   void saveRepositories(
                     values as {
@@ -547,6 +565,12 @@ function EditableProjectSettingsPage(): JSX.Element {
                       <Form
                         form={form}
                         component={false}
+                        onValuesChange={(changed) => {
+                          Object.keys(changed).forEach((key) => {
+                            saveFeedback.onFieldEdit(key);
+                            settingsFields.clear(key);
+                          });
+                        }}
                         onFinish={(values) => {
                           void saveTemplates(values as Record<string, string>);
                         }}

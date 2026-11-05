@@ -14,6 +14,8 @@ import ru.hgd.sdlc.application.catalog.skill.result.*;
 import ru.hgd.sdlc.application.publication.PublicationService;
 import ru.hgd.sdlc.application.shared.content.MarkdownFrontmatterParser;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.application.shared.validation.CatalogStorageRules;
+import ru.hgd.sdlc.application.shared.validation.ViolationCollector;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.skill.*;
@@ -22,6 +24,8 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.ValidationViolation;
+import ru.hgd.sdlc.domain.shared.ViolationCodes;
 import ru.hgd.sdlc.domain.shared.util.InstantUuidCursor;
 
 import java.time.Instant;
@@ -330,7 +334,11 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         }
         String description = command.description().trim();
         if (description.length() > MAX_DESCRIPTION_LENGTH) {
-            throw new ValidationException("description must be at most " + MAX_DESCRIPTION_LENGTH + " characters");
+            // Существующий cap получает violation по общему контракту (V02).
+            String message = "description must be at most " + MAX_DESCRIPTION_LENGTH + " characters";
+            throw new ValidationException(message, List.of(message), List.of(
+                    ValidationViolation.body(ViolationCodes.MAX_LENGTH, "/description", message,
+                            Map.of("max", MAX_DESCRIPTION_LENGTH, "unit", "characters"))), false);
         }
         if (command.teamCode() == null || command.teamCode().isBlank()) {
             throw new ValidationException("team_code is required");
@@ -458,6 +466,19 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         entity.setApprovedBy(null);
         entity.setApprovedAt(null);
         entity.setPublishedAt(null);
+
+        // V02/V04: фактически записываемые значения проверяются до repository.save.
+        ViolationCollector storage = new ViolationCollector();
+        CatalogStorageRules.text(storage, "/name", "name", entity.getName(), CatalogStorageRules.IDENTIFIER_MAX);
+        CatalogStorageRules.text(storage, "/skill_id", "skill_id", entity.getSkillId(),
+                CatalogStorageRules.IDENTIFIER_MAX);
+        CatalogStorageRules.text(storage, "/description", "description", entity.getDescription(),
+                CatalogStorageRules.SKILL_DESCRIPTION_MAX);
+        CatalogStorageRules.canonicalName(storage, "/skill_id", command.skillId(), version);
+        CatalogStorageRules.sourceAndForkMetadata(storage, entity.getTeamCode(), entity.getSourceRef(),
+                entity.getSourcePath(), entity.getForkedFrom(), entity.getForkedBy());
+        CatalogStorageRules.tags(storage, normalizedTags);
+        storage.throwIfAny();
 
         SkillVersion saved = repository.save(entity);
         replaceSkillFiles(saved, preparedPackage.files());

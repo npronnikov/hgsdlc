@@ -8,9 +8,13 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
+import ru.hgd.sdlc.application.shared.validation.CatalogStorageRules;
+import ru.hgd.sdlc.application.shared.validation.ViolationCollector;
 import ru.hgd.sdlc.domain.auth.ApiKeyEntity;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.ValidationViolation;
+import ru.hgd.sdlc.domain.shared.ViolationCodes;
 
 import java.security.SecureRandom;
 import java.time.Instant;
@@ -47,6 +51,11 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
         if (expiresAt == null || !expiresAt.isAfter(Instant.now())) {
             throw new ValidationException("expires_at must be a future timestamp");
         }
+        // V07/V12: name 255 и валидность UUID проверяются до генерации секрета и записи.
+        ViolationCollector storage = new ViolationCollector();
+        CatalogStorageRules.text(storage, "/name", "name", name, 255);
+        validateAllowedProjectIds(storage, allowedProjectIds);
+        storage.throwIfAny();
 
         byte[] randomBytes = new byte[32];
         secureRandom.nextBytes(randomBytes);
@@ -93,13 +102,10 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
         if (allowedProjectIds == null || allowedProjectIds.isEmpty()) {
             throw new ValidationException("At least one allowed project must be specified");
         }
-        for (String projectId : allowedProjectIds) {
-            try {
-                UUID.fromString(projectId);
-            } catch (IllegalArgumentException ex) {
-                throw new ValidationException("allowed_project_ids must contain UUIDs: " + projectId);
-            }
-        }
+        // V12: null внутри множества — 400 вместо NPE из UUID.fromString.
+        ViolationCollector storage = new ViolationCollector();
+        validateAllowedProjectIds(storage, allowedProjectIds);
+        storage.throwIfAny();
         ApiKeyEntity entity = repository.findById(id)
                 .orElseThrow(() -> new NotFoundException("API key not found: " + id));
         if (!entity.isActive(Instant.now())) {
@@ -109,6 +115,22 @@ public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
         ApiKeyEntity saved = repository.save(entity);
         log.info("API key projects updated: id={} projects={} ", entity.getId(), allowedProjectIds.size());
         return saved;
+    }
+
+    private void validateAllowedProjectIds(ViolationCollector collector, Set<String> allowedProjectIds) {
+        for (String projectId : allowedProjectIds) {
+            if (projectId == null) {
+                collector.add(ValidationViolation.body(ViolationCodes.REQUIRED, "/allowed_project_ids",
+                        "allowed_project_ids must not contain null"));
+                continue;
+            }
+            try {
+                UUID.fromString(projectId);
+            } catch (IllegalArgumentException | NullPointerException ex) {
+                collector.add(ValidationViolation.body(ViolationCodes.INVALID_FORMAT, "/allowed_project_ids",
+                        "allowed_project_ids must contain UUIDs"));
+            }
+        }
     }
 
     // No TX here by design: BCrypt verification takes tens of milliseconds and used to hold

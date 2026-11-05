@@ -47,7 +47,9 @@ public class WebhookRepositoryImpl implements WebhookRepository {
 
     @Override
     public OutboundHookEntity saveOutboundHook(OutboundHookEntity entity) {
-        return outboundHooks.save(entity);
+        // flush на месте: гонка uq_outbound_hook_project_name должна всплывать
+        // внутри try/catch вызывающего, а не на commit
+        return outboundHooks.saveAndFlush(entity);
     }
 
     @Override

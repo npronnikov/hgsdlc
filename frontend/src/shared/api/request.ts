@@ -38,12 +38,41 @@ export interface ApiRequestOptions extends Omit<RequestInit, 'body'> {
   body?: BodyInit | Record<string, unknown> | null;
 }
 
+/**
+ * Структурное нарушение из error.details.violations (контракт —
+ * docs/architecture/api-errors.md). Заполняются только значимые для правила поля.
+ */
+export interface Violation {
+  code: string;
+  location?: string;
+  path?: string;
+  message?: string;
+  params?: Record<string, unknown>;
+}
+
 interface ApiErrorEnvelope {
   status?: string;
   error?: {
     code?: string;
     message?: string;
-    details?: { errors?: unknown } | null;
+    details?: { errors?: unknown; violations?: unknown } | null;
+  };
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function toViolation(value: unknown): Violation | null {
+  if (!isPlainObject(value) || typeof value.code !== 'string' || !value.code) {
+    return null;
+  }
+  return {
+    code: value.code,
+    location: typeof value.location === 'string' ? value.location : undefined,
+    path: typeof value.path === 'string' ? value.path : undefined,
+    message: typeof value.message === 'string' ? value.message : undefined,
+    params: isPlainObject(value.params) ? (value.params as Record<string, unknown>) : undefined,
   };
 }
 
@@ -51,29 +80,91 @@ interface ApiErrorEnvelope {
  * Ошибка конверта { status:'error', error:{...} }. message — дословно прежний
  * формат (`code: message` / `message`); errors[] — полный список ошибок валидации
  * из error.details.errors, когда бэкенд отдаёт все (например, FlowValidator).
+ * violations/details — структурированные нарушения (additive-контракт); legacy
+ * consumers читают только message/errors, новые — violations.
  */
 export class ApiRequestError extends Error {
   readonly code?: string;
   readonly status: number;
   readonly errors: string[];
+  readonly violations: Violation[];
+  readonly details: Record<string, unknown> | null;
 
-  constructor(message: string, code: string | undefined, errors: string[], status: number) {
+  constructor(
+    message: string,
+    code: string | undefined,
+    errors: string[],
+    status: number,
+    violations: Violation[] = [],
+    details: Record<string, unknown> | null = null,
+  ) {
     super(message);
     this.name = 'ApiRequestError';
     this.code = code;
     this.errors = errors;
     this.status = status;
+    this.violations = violations;
+    this.details = details;
   }
 }
 
 function envelopeError(payload: ApiErrorEnvelope, statusText: string, status: number): ApiRequestError {
   const code = payload?.error?.code;
   const message = payload?.error?.message || statusText;
-  const rawErrors = payload?.error?.details?.errors;
+  const details = isPlainObject(payload?.error?.details) ? payload.error.details : null;
+  const rawErrors = details?.errors;
   const errors = Array.isArray(rawErrors)
     ? rawErrors.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
     : [];
-  return new ApiRequestError(code ? `${code}: ${message}` : message, code, errors, status);
+  const violations = Array.isArray(details?.violations)
+    ? details.violations.map(toViolation).filter((v): v is Violation => v !== null)
+    : [];
+  return new ApiRequestError(
+    code ? `${code}: ${message}` : message,
+    code,
+    errors,
+    status,
+    violations,
+    details,
+  );
+}
+
+/** Конверт распознаём по структуре, а не по content-type: прокси иногда его «съедают». */
+function parseErrorEnvelope(text: string): ApiErrorEnvelope | null {
+  if (!text) return null;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (isPlainObject(parsed) && parsed.status === 'error') {
+      return parsed as ApiErrorEnvelope;
+    }
+  } catch {
+    // не-JSON (HTML-страница прокси, plain text) — трактуем как transport-отказ
+  }
+  return null;
+}
+
+/**
+ * Единый декодер HTTP-отказа для JSON-, blob- и stream-транспортов: тело читается
+ * ровно один раз (await response.text()), все ветки выводятся из прочитанного
+ * текста — повторное response.json()/text() бросило бы «body already read». Ветки:
+ *   - штатный конверт → ApiRequestError (code/status/errors/violations/details);
+ *   - 401 без конверта → unauthorizedError (контракт message.startsWith('401'));
+ *   - прочее (malformed JSON, HTML, plain text) → Error с legacy сообщением
+ *     `text || statusText` и статусом; presentation-слой решает, что показывать.
+ * Abort/network rejection сюда не доходит — fetch отклоняется до чтения тела.
+ */
+async function readApiError(response: Response): Promise<Error> {
+  const text = await response.text();
+  const payload = parseErrorEnvelope(text);
+  if (payload) {
+    return envelopeError(payload, response.statusText, response.status);
+  }
+  if (response.status === 401) {
+    return unauthorizedError(text);
+  }
+  const error = new Error(text || response.statusText) as Error & { status?: number };
+  error.status = response.status;
+  return error;
 }
 
 function toBody(body: ApiRequestOptions['body']): BodyInit | null {
@@ -106,18 +197,7 @@ export async function apiRequest<T = unknown>(
 
   if (!response.ok) {
     if (response.status === 401) notifyUnauthorized(path);
-
-    const contentType = response.headers.get('content-type') ?? '';
-    if (contentType.includes('application/json')) {
-      const payload = (await response.json()) as ApiErrorEnvelope;
-      if (payload?.status === 'error') {
-        throw envelopeError(payload, response.statusText, response.status);
-      }
-    }
-
-    const text = await response.text();
-    if (response.status === 401) throw unauthorizedError(text);
-    throw new Error(text || response.statusText);
+    throw await readApiError(response);
   }
 
   if (response.status === 204) return null as T;
@@ -158,12 +238,10 @@ export async function apiRequestBlob(
 
   if (!response.ok) {
     if (response.status === 401) notifyUnauthorized(path);
-    const text = await response.text();
-    if (response.status === 401) throw unauthorizedError(text);
-    // статус вешаем на ошибку: потребители (например, экспорт бенчмарка) классифицируют по нему
-    const err = new Error(text || response.statusText) as Error & { status: number };
-    err.status = response.status;
-    throw err;
+    // тот же декодер, что и у apiRequest: валидационный конверт в blob-ответе
+    // приходит нормализованным ApiRequestError, а не строкой JSON. Статус
+    // сохранён на ошибке: потребители (экспорт бенчмарка) классифицируют по нему.
+    throw await readApiError(response);
   }
 
   return response.blob();
@@ -221,16 +299,9 @@ export async function streamAssistantChat({
   if (!response.ok) {
     const path = url.startsWith(API_PREFIX) ? url.slice(API_PREFIX.length) : url;
     if (response.status === 401) notifyUnauthorized(path);
-    const contentType = response.headers.get('content-type') ?? '';
-    if (contentType.includes('application/json')) {
-      const payload = (await response.json()) as ApiErrorEnvelope;
-      if (payload?.status === 'error') {
-        throw envelopeError(payload, response.statusText, response.status);
-      }
-    }
-    const text = await response.text();
-    if (response.status === 401) throw unauthorizedError(text);
-    throw new Error(text || response.statusText);
+    // Отказ до начала стрима — тот же декодер, что и у rest-транспорта. In-band
+    // ошибки самого стрима ({"type":"error"}) живут в onEvent и здесь не проходят.
+    throw await readApiError(response);
   }
 
   const contentType = response.headers.get('content-type') ?? '';

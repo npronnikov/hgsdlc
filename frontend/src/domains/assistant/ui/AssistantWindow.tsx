@@ -192,6 +192,7 @@ export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Eleme
                 onSelect={selectConversation}
                 onNew={newChat}
                 onRename={chat.renameConversation}
+                renameFeedback={chat.renameFeedback}
                 hasMore={chat.hasMoreConversations}
                 loadingMore={chat.loadingMoreConversations}
                 onLoadMore={chat.loadMoreConversations}

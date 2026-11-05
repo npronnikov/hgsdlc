@@ -13,7 +13,7 @@ import { Alert, Button, Form, Input, Modal, Select, Switch } from 'antd';
 import { UserOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
-import { useAuth, hasPermission } from '@shared/index';
+import { useAuth, hasPermission, ErrorSummary, createFieldFeedback, type ServerFeedback } from '@shared/index';
 import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
 import type { AdminUser } from '../hooks';
 import {
@@ -35,6 +35,8 @@ interface UserFormSectionProps {
   isSelf: (target: AdminUser) => boolean;
   onSubmit: (values: UserFormValues) => Promise<void>;
   onClose: () => void;
+  /** Персистентная диагностика мутации (сводка в модалке + ошибки полей). */
+  saveFeedback?: ServerFeedback;
 }
 
 export function UserFormSection({
@@ -47,9 +49,18 @@ export function UserFormSection({
   isSelf,
   onSubmit,
   onClose,
+  saveFeedback,
 }: UserFormSectionProps): JSX.Element {
   const { t } = useTranslation();
   const [form] = Form.useForm<UserFormValues>();
+  const fieldFeedback = useMemo(() => createFieldFeedback(form), [form]);
+  useEffect(() => {
+    if (saveFeedback?.summaryError) {
+      fieldFeedback.apply(saveFeedback.summaryError);
+    } else {
+      fieldFeedback.clearAll();
+    }
+  }, [saveFeedback?.summaryError, fieldFeedback]);
   const { user, roleCatalog, roleCatalogLoading, roleCatalogError, reloadRoleCatalog } = useAuth();
   const canInteract = usePermissionVisibility();
   const canSubmit = canInteract && !!roleCatalog && hasPermission(user, 'users_manage');
@@ -109,10 +120,16 @@ export function UserFormSection({
       {!roleCatalog && <Alert type={roleCatalogError ? 'error' : 'info'} showIcon
         message={roleCatalogError || t('auth.roleCatalogLoading')}
         action={<Button loading={roleCatalogLoading} onClick={() => void reloadRoleCatalog()}>{t('common.retry')}</Button>} />}
+      {saveFeedback?.hasErrors && (
+        <ErrorSummary error={saveFeedback.summaryError} fallback={t('users.failedSaveUser')} style={{ marginBottom: 12 }} />
+      )}
       <Form
         form={form}
         layout="vertical"
         initialValues={initialValues}
+        onValuesChange={(changed) => {
+          Object.keys(changed).forEach((key) => saveFeedback?.onFieldEdit(key));
+        }}
         onFinish={(values) => {
           if (canSubmit) onSubmit(values as UserFormValues);
         }}
@@ -223,6 +240,8 @@ interface PasswordFormSectionProps {
   target: AdminUser | null;
   open: boolean;
   submitting: boolean;
+  /** Персистентная диагностика смены пароля (сводка + поля модалки). */
+  saveFeedback?: ServerFeedback;
   onSubmit: (values: PasswordFormValues) => Promise<void>;
   onClose: () => void;
 }
@@ -231,11 +250,20 @@ export function PasswordFormSection({
   target,
   open,
   submitting,
+  saveFeedback,
   onSubmit,
   onClose,
 }: PasswordFormSectionProps): JSX.Element {
   const { t } = useTranslation();
   const [pwdForm] = Form.useForm<PasswordFormValues>();
+  const fieldFeedback = useMemo(() => createFieldFeedback(pwdForm), [pwdForm]);
+  useEffect(() => {
+    if (saveFeedback?.summaryError) {
+      fieldFeedback.apply(saveFeedback.summaryError);
+    } else {
+      fieldFeedback.clearAll();
+    }
+  }, [saveFeedback?.summaryError, fieldFeedback]);
   const canInteract = usePermissionVisibility();
   return (
     <Modal
@@ -251,10 +279,22 @@ export function PasswordFormSection({
       <Form
         form={pwdForm}
         layout="vertical"
+        onValuesChange={(changed: Partial<PasswordFormValues>) => {
+          for (const name of Object.keys(changed)) {
+            saveFeedback?.onFieldEdit(name);
+          }
+        }}
         onFinish={(values) => {
           if (canInteract) onSubmit(values as PasswordFormValues);
         }}
       >
+        {saveFeedback?.hasErrors && (
+          <ErrorSummary
+            error={saveFeedback.summaryError}
+            fallback={t('users.failedChangePassword')}
+            style={{ marginBottom: 12 }}
+          />
+        )}
         <Form.Item
           label={t('users.newPasswordLabel')}
           name="password"

@@ -4,14 +4,19 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.ValidationViolation;
+import ru.hgd.sdlc.domain.shared.ViolationCodes;
 
 import java.nio.file.Path;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 
 @Component
 public class McpSettingsValidator {
+    private static final int CANONICAL_NAME_MAX = 255;
+    private static final int BINDING_KEY_MAX = 512;
     private static final Pattern CANONICAL_NAME = Pattern.compile("[a-z0-9](?:[a-z0-9_-]*[a-z0-9])?");
     private static final Pattern ENV_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
     private static final Set<String> ROOT_FIELDS = Set.of("server_name", "connection", "environment", "headers");
@@ -74,6 +79,14 @@ public class McpSettingsValidator {
 
     private void validateCanonicalName(String canonicalName) {
         String normalized = canonicalName == null ? "" : canonicalName.trim().toLowerCase();
+        if (normalized.length() > CANONICAL_NAME_MAX) {
+            throw new ValidationException("canonical_name must be at most " + CANONICAL_NAME_MAX + " characters",
+                    List.of("canonical_name must be at most " + CANONICAL_NAME_MAX + " characters"),
+                    List.of(ValidationViolation.body(ViolationCodes.MAX_LENGTH, "/canonical_name",
+                            "canonical_name must be at most " + CANONICAL_NAME_MAX + " characters",
+                            java.util.Map.of("max", CANONICAL_NAME_MAX, "unit", "characters"))),
+                    false);
+        }
         if (!CANONICAL_NAME.matcher(normalized).matches()) {
             throw new ValidationException("canonical_name must use lowercase letters, digits, '-' or '_'");
         }
@@ -119,13 +132,17 @@ public class McpSettingsValidator {
         if (!environment.isArray()) {
             throw new ValidationException("environment must be an array");
         }
-        environment.forEach(entry -> {
+        for (int i = 0; i < environment.size(); i++) {
+            JsonNode entry = environment.get(i);
             if (!entry.isObject()) {
                 throw new ValidationException("environment entries must be objects");
             }
             validateEnvName(entry.get("name"), "environment.name", true);
             validateValue(entry.get("value"), "environment.value", true);
-        });
+            // V09: итоговый SECRET binding key ("env:"+name) не длиннее 512 —
+            // имя отклоняется до записи server/secret store.
+            validateBindingKeyLength(entry, "env:", "/environment/" + i + "/name");
+        }
     }
 
     private void validateHeaders(JsonNode headers) {
@@ -135,13 +152,34 @@ public class McpSettingsValidator {
         if (!headers.isArray()) {
             throw new ValidationException("headers must be an array");
         }
-        headers.forEach(entry -> {
+        for (int i = 0; i < headers.size(); i++) {
+            JsonNode entry = headers.get(i);
             if (!entry.isObject()) {
                 throw new ValidationException("headers entries must be objects");
             }
             requireText(entry, "name");
             validateValue(entry.get("value"), "headers.value", true);
-        });
+            validateBindingKeyLength(entry, "header:", "/headers/" + i + "/name");
+        }
+    }
+
+    private void validateBindingKeyLength(JsonNode entry, String prefix, String namePath) {
+        JsonNode value = entry.get("value");
+        boolean secret = value != null && value.isObject()
+                && "SECRET".equalsIgnoreCase(value.path("kind").asText(""));
+        if (!secret) {
+            return;
+        }
+        String bindingKey = prefix + entry.path("name").asText("");
+        if (bindingKey.length() > BINDING_KEY_MAX) {
+            throw new ValidationException(
+                    "name must be at most " + (BINDING_KEY_MAX - prefix.length()) + " characters",
+                    List.of("name must be at most " + (BINDING_KEY_MAX - prefix.length()) + " characters"),
+                    List.of(ValidationViolation.body(ViolationCodes.MAX_LENGTH, namePath,
+                            "name must be at most " + (BINDING_KEY_MAX - prefix.length()) + " characters",
+                            java.util.Map.of("max", BINDING_KEY_MAX - prefix.length(), "unit", "characters"))),
+                    false);
+        }
     }
 
     private void validateValue(JsonNode value, String fieldName, boolean required) {

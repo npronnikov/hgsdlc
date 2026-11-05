@@ -3,11 +3,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { DRAFT_PREFIX, readDraft, removeDraft, setChatNoneContext, threadKey, writeDraft } from './assistantThreadStore';
 import { act, renderHook, waitFor, render } from '@testing-library/react';
-import { fetchCurrentGateId, fetchPendingProposals, createConversation, deleteConversation, fetchAssistantChatModels, fetchConversationMessages, listConversations, streamAssistantMessage, askGate, fetchGateChat, fetchGateChatModels, fetchRunGates } from '../api';
+import { fetchCurrentGateId, fetchPendingProposals, createConversation, deleteConversation, fetchAssistantChatModels, fetchConversationMessages, listConversations, renameConversation, streamAssistantMessage, askGate, fetchGateChat, fetchGateChatModels, fetchRunGates } from '../api';
 import type { ConversationCreated, ConversationSummary, RunGateSummary } from '../api';
 import { detectGateContext, useAssistantMode } from './useAssistantMode';
 import type { AssistantMode } from './useAssistantMode';
-import { streamAssistantEvents, type AssistantSseEvent } from '@shared/index';
+import { ApiRequestError, streamAssistantEvents, type AssistantSseEvent } from '@shared/index';
 import { getAssistantProposals, resetAssistantProposals, upsertAssistantProposal, type AssistantProposal, derivePageContext } from '../model';
 import type { ChatMessage, DerivedPageContext } from '../model';
 import { useAssistantProposalEvents } from './useAssistantProposalEvents';
@@ -34,6 +34,7 @@ vi.mock('../api', async (importOriginal) => ({
   listConversations: vi.fn(),
   createConversation: vi.fn(),
   deleteConversation: vi.fn(),
+  renameConversation: vi.fn(),
   fetchConversationMessages: vi.fn(),
   fetchAssistantChatModels: vi.fn(),
   streamAssistantMessage: vi.fn(),
@@ -455,6 +456,75 @@ beforeEach(() => {
     onEvent({ type: 'message', text: 'answer' });
     onEvent({ type: 'done' });
     return true;
+  });
+});
+// Фикстуры readable-validation-errors 9.6: отказ rename живёт в renameFeedback
+// (server reason), а не тонет в generic setError-фолбэке.
+describe('useAssistantThreads rename feedback', () => {
+  it('structured rejection records field+summary feedback without generic error', async () => {
+    vi.mocked(renameConversation).mockRejectedValue(new ApiRequestError(
+      'validation_error: Check the submitted values',
+      'validation_error',
+      [],
+      400,
+      [{ code: 'max_length', location: 'body', path: '/title', message: 'size must be <= 200', params: { max: 200, unit: 'characters' } }],
+    ));
+    const out = renderThreads();
+    await waitFor(() => expect(out.hook.conversationsLoading).toBe(false));
+
+    let ok: boolean | undefined;
+    await act(async () => {
+      ok = await out.hook.renameConversation('c1', 'x'.repeat(201));
+    });
+    expect(ok).toBe(false);
+    expect(out.hook.renameFeedback.summaryError).toBeTruthy();
+    expect(out.hook.renameFeedback.fieldErrors).toHaveProperty('title');
+    // generic-фолбэк больше не зовётся: причина сервера видна целиком
+    expect(out.error).toBeNull();
+  });
+
+  it('unknown legacy message is kept in feedback verbatim', async () => {
+    vi.mocked(renameConversation).mockRejectedValue(new ApiRequestError(
+      'conflict: Conversation is archived',
+      'conflict',
+      ['Conversation is archived'],
+      409,
+    ));
+    const out = renderThreads();
+    await waitFor(() => expect(out.hook.conversationsLoading).toBe(false));
+
+    await act(async () => {
+      await out.hook.renameConversation('c1', 'new title');
+    });
+    expect(out.hook.renameFeedback.summaryError).toBeTruthy();
+    expect(out.error).toBeNull();
+  });
+
+  it('success clears the recorded rejection', async () => {
+    vi.mocked(renameConversation).mockRejectedValue(new ApiRequestError(
+      'conflict: Gone', 'conflict', ['Gone'], 409,
+    ));
+    const out = renderThreads();
+    await waitFor(() => expect(out.hook.conversationsLoading).toBe(false));
+
+    await act(async () => {
+      await out.hook.renameConversation('c1', 'first');
+    });
+    expect(out.hook.renameFeedback.summaryError).toBeTruthy();
+
+    vi.mocked(renameConversation).mockResolvedValue({
+      id: 'c1',
+      title: 'second',
+      kind: 'ASSISTANT',
+      context_key: null,
+      created_at: '2026-08-20T00:00:00Z',
+      updated_at: '2026-08-20T00:00:01Z',
+    } as never);
+    await act(async () => {
+      await out.hook.renameConversation('c1', 'second');
+    });
+    expect(out.hook.renameFeedback.summaryError).toBeNull();
+    expect(out.hook.renameFeedback.fieldErrors).toEqual({});
   });
 });
 

@@ -30,6 +30,7 @@ export interface SubagentBasicFieldsProps {
   onTagsChange: (v: string[]) => void;
   versionSelectNode: JSX.Element;
   statusNode: JSX.Element | null;
+  fieldErrors?: Record<string, string[]>;
 }
 
 export function SubagentBasicFields(props: SubagentBasicFieldsProps): JSX.Element {

@@ -21,6 +21,7 @@
 import { useState } from 'react';
 import type { FormInstance } from 'antd';
 import type { toPublishModeSelectOptions } from '@shared/index';
+import type { ServerFeedback } from '@shared/index';
 import type { PipelineProject, PipelineFlow } from '@domains/project/pipeline';
 import { buildRepositoryLaunchPayload } from '@domains/project/pipeline';
 import type { RepositoryMappingState } from '@domains/runtime/lib';
@@ -57,6 +58,8 @@ export interface UseRunLaunchResult {
   branchOverridesOpen: boolean;
   repositoryMappingOpen: boolean;
   launching: boolean;
+  /** Персистентная обратная связь запуска (сводка + поля формы). */
+  saveFeedback: ServerFeedback;
   selectedProjectMissingProvider: boolean;
   selectedProjectIsMultirepo: boolean;
   selectedFlowIsMultirepository: boolean;
@@ -147,6 +150,7 @@ export function useRunLaunch(): UseRunLaunchResult {
     branchOverridesOpen: form.branchOverridesOpen,
     repositoryMappingOpen: form.repositoryMappingOpen,
     launching: actions.launching,
+    saveFeedback: actions.saveFeedback,
     selectedProjectMissingProvider: form.selectedProjectMissingProvider,
     selectedProjectIsMultirepo: form.selectedProjectIsMultirepo,
     selectedFlowIsMultirepository: form.selectedFlowIsMultirepository,

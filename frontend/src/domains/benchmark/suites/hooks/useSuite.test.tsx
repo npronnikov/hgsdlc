@@ -6,7 +6,8 @@
 
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { message } from '@shared/index';
+import { ApiRequestError, message } from '@shared/index';
+import { exportSuite, overrideCellMetric } from '../api/suitesApi';
 import { getSuite } from '../api/suitesApi';
 import type { SuiteDetails } from '../model/types';
 import { useSuite } from './useSuite';
@@ -16,7 +17,8 @@ vi.mock('react-i18next', async () => {
   return { useTranslation: () => ({ t: resolveRu }) };
 });
 
-vi.mock('@shared/index', () => ({
+vi.mock('@shared/index', async () => ({
+  ...await vi.importActual<typeof import('@shared/index')>('@shared/index'),
   message: { success: vi.fn(), errorFrom: vi.fn(), info: vi.fn() },
 }));
 
@@ -114,5 +116,69 @@ describe('useSuite', () => {
     await act(async () => {
       await expect(result.current.reload()).resolves.toBe(true);
     });
+  });
+
+  // Фикстуры readable-validation-errors 9.5: персистентная обратная связь
+  // override/export без ложного успеха.
+
+  it('override: failure records persistent feedback and returns no cell', async () => {
+    vi.mocked(getSuite).mockResolvedValue(suite());
+    vi.mocked(overrideCellMetric).mockRejectedValue(new ApiRequestError(
+      'validation_error: Check the submitted values',
+      'validation_error',
+      [],
+      400,
+      [{ code: 'invalid_value', location: 'body', path: '/score', message: 'x' }],
+    ));
+    const { result } = renderHook(() => useSuite('s1'));
+    await waitFor(() => expect(result.current.suite).not.toBeNull());
+
+    let updated: unknown;
+    await act(async () => {
+      updated = await result.current.override('c1', { metricKey: 'k', score: 4, comment: 'ok' });
+    });
+    expect(updated).toBeNull();
+    expect(result.current.saveFeedback.summaryError).toBeTruthy();
+    expect(result.current.saveFeedback.fieldErrors).toHaveProperty('score');
+  });
+
+  it('override: success clears feedback and returns the cell', async () => {
+    vi.mocked(getSuite).mockResolvedValue(suite());
+    vi.mocked(overrideCellMetric).mockRejectedValue(new ApiRequestError(
+      'conflict: Cell is locked', 'conflict', ['Cell is locked'], 409,
+    ));
+    const { result } = renderHook(() => useSuite('s1'));
+    await waitFor(() => expect(result.current.suite).not.toBeNull());
+
+    await act(async () => {
+      await result.current.override('c1', { metricKey: 'k', score: 4, comment: 'ok' });
+    });
+    expect(result.current.saveFeedback.hasErrors).toBe(true);
+
+    vi.mocked(overrideCellMetric).mockResolvedValue({ id: 'c1' } as never);
+    await act(async () => {
+      await result.current.override('c1', { metricKey: 'k', score: 4, comment: 'ok' });
+    });
+    expect(result.current.saveFeedback.summaryError).toBeNull();
+  });
+
+  it('export: transport failure records feedback, not-ready stays an info toast', async () => {
+    vi.mocked(getSuite).mockResolvedValue(suite());
+    const { result } = renderHook(() => useSuite('s1'));
+    await waitFor(() => expect(result.current.suite).not.toBeNull());
+
+    vi.mocked(exportSuite).mockRejectedValue(new ApiRequestError('server_error: Boom', 'server_error', [], 500));
+    await act(async () => {
+      await result.current.exportAs('judge_json');
+    });
+    expect(result.current.saveFeedback.summaryError).toBeTruthy();
+
+    vi.mocked(exportSuite).mockRejectedValue(Object.assign(new Error('not implemented'), { status: 501 }));
+    result.current.saveFeedback.clear();
+    await act(async () => {
+      await result.current.exportAs('summary_csv');
+    });
+    expect(vi.mocked(message.info)).toHaveBeenCalled();
+    expect(result.current.saveFeedback.summaryError).toBeNull();
   });
 });

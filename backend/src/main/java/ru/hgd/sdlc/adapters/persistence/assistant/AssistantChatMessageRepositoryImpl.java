@@ -30,10 +30,18 @@ public class AssistantChatMessageRepositoryImpl implements AssistantChatMessageR
         try {
             return repository.saveAndFlush(message);
         } catch (DataIntegrityViolationException ex) {
-            // Port boundary: translate the unique-constraint violation into a ConflictException.
-            ConflictException conflict = new ConflictException("Idempotency key already reserved");
-            conflict.initCause(ex);
-            throw conflict;
+            // P02: только известное ограничение ux_assistant_chat_messages_idem
+            // переводится в конфликт; неизвестные integrity-сбои пробрасываются.
+            Throwable root = ex.getMostSpecificCause();
+            String detail = root.getMessage() == null
+                    ? ""
+                    : root.getMessage().toLowerCase(java.util.Locale.ROOT);
+            if (detail.contains("ux_assistant_chat_messages_idem")) {
+                ConflictException conflict = new ConflictException("Idempotency key already reserved");
+                conflict.initCause(ex);
+                throw conflict;
+            }
+            throw ex;
         }
     }
 

@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.adapters.rest.ApiError;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.application.benchmark.BenchTaskService;
+import ru.hgd.sdlc.application.benchmark.IndexReport;
 import ru.hgd.sdlc.application.benchmark.port.in.command.StartBenchSuiteCommand;
 import ru.hgd.sdlc.application.benchmark.port.result.BenchProjectView;
 import ru.hgd.sdlc.application.benchmark.port.result.BenchTaskView;
@@ -150,15 +151,24 @@ public class BenchSuiteController {
                 .toList());
     }
 
-    /** Пустое значение сбрасывает каталог (валидация каталога и переиндексация — в сервисе). */
+    /**
+     * Пустое значение сбрасывает каталог (валидация каталога и переиндексация — в сервисе).
+     * Без {@code include_report} — прежний 204 (совместимость существующих клиентов);
+     * с {@code ?include_report=true} — 200 с {@code benchTasksDir} + {@code index_report}
+     * (O03): статус, счётчики и safe-причины пропущенных задач.
+     */
     @PutMapping("/projects/{id}/tasks-dir")
-    public ResponseEntity<Void> setProjectTasksDir(
+    public ResponseEntity<?> setProjectTasksDir(
             @PathVariable UUID id,
+            @RequestParam(name = "include_report", defaultValue = "false") boolean includeReport,
             @RequestBody TasksDirRequest request,
             @AuthenticationPrincipal User user
     ) {
-        taskService.setProjectTasksDir(id, request.benchTasksDir(), user.getUsername());
-        return ResponseEntity.noContent().build();
+        IndexReport report = taskService.setProjectTasksDir(id, request.benchTasksDir(), user.getUsername());
+        if (!includeReport) {
+            return ResponseEntity.noContent().build();
+        }
+        return ResponseEntity.ok(new TasksDirReportResponse(request.benchTasksDir(), report));
     }
 
     // ── маппинг ───────────────────────────────────────────────────────────────
@@ -195,6 +205,9 @@ public class BenchSuiteController {
     record OverrideRequest(String metricKey, Double score, String comment) {}
 
     record TasksDirRequest(String benchTasksDir) {}
+
+    /** Ответ PUT tasks-dir с opt-in отчётом (O03); index_report=null при сбросе каталога. */
+    record TasksDirReportResponse(String benchTasksDir, IndexReport indexReport) {}
 
     record ReferenceFileDto(String name, String content) {}
 

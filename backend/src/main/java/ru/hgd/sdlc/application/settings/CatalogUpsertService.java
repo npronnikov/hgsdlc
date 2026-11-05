@@ -9,9 +9,13 @@ import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.shared.validation.CatalogStorageRules;
+import ru.hgd.sdlc.application.shared.validation.ViolationCollector;
 import ru.hgd.sdlc.domain.catalog.skill.*;
 import ru.hgd.sdlc.domain.catalog.subagent.*;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.ValidationViolation;
+import ru.hgd.sdlc.domain.shared.ViolationCodes;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
@@ -149,8 +153,8 @@ public class CatalogUpsertService {
         target.setScope(parseCatalogScope(metadata.optional("scope"), metadata.id()));
         target.setApprovalStatus(SkillApprovalStatus.PUBLISHED);
         target.setApprovedBy(metadata.optional("approved_by"));
-        target.setApprovedAt(parseInstant(metadata.optional("approved_at")));
-        target.setPublishedAt(parseInstant(metadata.optional("published_at")));
+        target.setApprovedAt(parseInstant(metadata.optional("approved_at"), "/approved_at", "approved_at"));
+        target.setPublishedAt(parseInstant(metadata.optional("published_at"), "/published_at", "published_at"));
         target.setSourceRef(metadata.optional("source_ref"));
         target.setSourcePath(metadata.sourcePath());
         target.setForkedFrom(metadata.optional("forked_from"));
@@ -158,6 +162,7 @@ public class CatalogUpsertService {
         target.setLifecycleStatus(parseSkillLifecycle(metadata.optional("lifecycle_status")));
         target.setSavedBy(actorId);
         target.setSavedAt(Instant.now());
+        validateSkillStorage(target);
     }
 
     private void applySubagentFields(SubagentVersion target, ParsedMetadata metadata, SubagentProvider provider, String actorId) {
@@ -176,8 +181,8 @@ public class CatalogUpsertService {
         target.setScope(parseCatalogScope(metadata.optional("scope"), metadata.id()));
         target.setApprovalStatus(SubagentApprovalStatus.PUBLISHED);
         target.setApprovedBy(metadata.optional("approved_by"));
-        target.setApprovedAt(parseInstant(metadata.optional("approved_at")));
-        target.setPublishedAt(parseInstant(metadata.optional("published_at")));
+        target.setApprovedAt(parseInstant(metadata.optional("approved_at"), "/approved_at", "approved_at"));
+        target.setPublishedAt(parseInstant(metadata.optional("published_at"), "/published_at", "published_at"));
         target.setSourceRef(metadata.optional("source_ref"));
         target.setSourcePath(metadata.sourcePath());
         target.setForkedFrom(metadata.optional("forked_from"));
@@ -186,6 +191,7 @@ public class CatalogUpsertService {
         target.setPublicationStatus(ru.hgd.sdlc.domain.publication.PublicationStatus.PUBLISHED);
         target.setSavedBy(actorId);
         target.setSavedAt(Instant.now());
+        validateSubagentStorage(target);
     }
 
     private void applyFlowFields(FlowVersion target, ParsedMetadata metadata, String startNodeId, String actorId) {
@@ -207,8 +213,8 @@ public class CatalogUpsertService {
         target.setScope(parseCatalogScope(metadata.optional("scope"), metadata.id()));
         target.setApprovalStatus(FlowApprovalStatus.PUBLISHED);
         target.setApprovedBy(metadata.optional("approved_by"));
-        target.setApprovedAt(parseInstant(metadata.optional("approved_at")));
-        target.setPublishedAt(parseInstant(metadata.optional("published_at")));
+        target.setApprovedAt(parseInstant(metadata.optional("approved_at"), "/approved_at", "approved_at"));
+        target.setPublishedAt(parseInstant(metadata.optional("published_at"), "/published_at", "published_at"));
         target.setSourceRef(metadata.optional("source_ref"));
         target.setSourcePath(metadata.sourcePath());
         target.setForkedFrom(metadata.optional("forked_from"));
@@ -216,6 +222,59 @@ public class CatalogUpsertService {
         target.setLifecycleStatus(parseFlowLifecycle(metadata.optional("lifecycle_status")));
         target.setSavedBy(actorId);
         target.setSavedAt(Instant.now());
+        validateFlowStorage(target);
+    }
+
+    // V15: те же лимиты применяются к фактически сохраняемой metadata импорта,
+    // а не только к одноимённым frontmatter полям; ошибка элемента не содержит SQL.
+    private void validateSkillStorage(SkillVersion target) {
+        ViolationCollector storage = new ViolationCollector();
+        CatalogStorageRules.text(storage, "/name", "name", target.getName(), CatalogStorageRules.IDENTIFIER_MAX);
+        CatalogStorageRules.text(storage, "/skill_id", "skill_id", target.getSkillId(),
+                CatalogStorageRules.IDENTIFIER_MAX);
+        CatalogStorageRules.text(storage, "/description", "description", target.getDescription(),
+                CatalogStorageRules.SKILL_DESCRIPTION_MAX);
+        CatalogStorageRules.text(storage, "/canonical_name", "canonical_name", target.getCanonicalName(),
+                CatalogStorageRules.CANONICAL_NAME_MAX);
+        CatalogStorageRules.sourceAndForkMetadata(storage, target.getTeamCode(), target.getSourceRef(),
+                target.getSourcePath(), target.getForkedFrom(), target.getForkedBy());
+        CatalogStorageRules.tags(storage, target.getTags());
+        storage.throwIfAny();
+    }
+
+    private void validateSubagentStorage(SubagentVersion target) {
+        ViolationCollector storage = new ViolationCollector();
+        CatalogStorageRules.text(storage, "/name", "name", target.getName(), CatalogStorageRules.IDENTIFIER_MAX);
+        CatalogStorageRules.text(storage, "/subagent_id", "subagent_id", target.getSubagentId(),
+                CatalogStorageRules.IDENTIFIER_MAX);
+        CatalogStorageRules.text(storage, "/description", "description", target.getDescription(),
+                CatalogStorageRules.SUBAGENT_DESCRIPTION_MAX);
+        CatalogStorageRules.text(storage, "/canonical_name", "canonical_name", target.getCanonicalName(),
+                CatalogStorageRules.CANONICAL_NAME_MAX);
+        CatalogStorageRules.sourceAndForkMetadata(storage, target.getTeamCode(), target.getSourceRef(),
+                target.getSourcePath(), target.getForkedFrom(), target.getForkedBy());
+        CatalogStorageRules.tags(storage, target.getTags());
+        storage.throwIfAny();
+    }
+
+    private void validateFlowStorage(FlowVersion target) {
+        ViolationCollector storage = new ViolationCollector();
+        CatalogStorageRules.text(storage, "/id", "id", target.getFlowId(), CatalogStorageRules.IDENTIFIER_MAX);
+        CatalogStorageRules.text(storage, "/title", "title", target.getTitle(), CatalogStorageRules.TITLE_MAX);
+        CatalogStorageRules.text(storage, "/description", "description", target.getDescription(),
+                CatalogStorageRules.FLOW_DESCRIPTION_MAX);
+        CatalogStorageRules.text(storage, "/start_node_id", "start_node_id", target.getStartNodeId(),
+                CatalogStorageRules.TITLE_MAX);
+        CatalogStorageRules.text(storage, "/coding_agent", "coding_agent", target.getCodingAgent(),
+                CatalogStorageRules.CODING_AGENT_MAX);
+        CatalogStorageRules.text(storage, "/risk_level", "risk_level", target.getRiskLevel(),
+                CatalogStorageRules.RISK_LEVEL_MAX);
+        CatalogStorageRules.text(storage, "/canonical_name", "canonical_name", target.getCanonicalName(),
+                CatalogStorageRules.CANONICAL_NAME_MAX);
+        CatalogStorageRules.sourceAndForkMetadata(storage, target.getTeamCode(), target.getSourceRef(),
+                target.getSourcePath(), target.getForkedFrom(), target.getForkedBy());
+        CatalogStorageRules.tags(storage, target.getTags());
+        storage.throwIfAny();
     }
 
     private void replaceSkillFilesFromCatalog(SkillVersion skillVersion, List<ParsedSkillPackageFile> files) {
@@ -314,11 +373,21 @@ public class CatalogUpsertService {
         return kind;
     }
 
-    private Instant parseInstant(String value) {
+    private Instant parseInstant(String value, String fieldPath, String fieldName) {
         if (value == null || value.isBlank()) {
             return null;
         }
-        return Instant.parse(value.trim());
+        try {
+            return Instant.parse(value.trim());
+        } catch (java.time.format.DateTimeParseException ex) {
+            // V15: невалидная дата импорта — штатный 400 с путём поля, не 500.
+            throw new ValidationException(
+                    fieldName + " has invalid format: expected ISO-8601 instant",
+                    List.of(fieldName + " has invalid format: expected ISO-8601 instant"),
+                    List.of(ValidationViolation.body(ViolationCodes.INVALID_FORMAT, fieldPath,
+                            fieldName + " has invalid format: expected ISO-8601 instant")),
+                    false);
+        }
     }
 
     private String parseCatalogScope(String rawScope, String entityId) {

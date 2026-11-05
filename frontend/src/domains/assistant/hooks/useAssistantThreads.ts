@@ -12,6 +12,7 @@ import {
   renameConversation as renameConversationApi,
 } from '../api';
 import type { ConversationSummary } from '../api';
+import { useServerFeedback, type ServerFeedback } from '@shared/index';
 import type { ChatModelOption } from '@domains/runtime/gate';
 import type { ChatMessage, DerivedPageContext } from '../model';
 import { AssistantScreen, buildFlowEditorChanges, prependOlderMessages } from '../model';
@@ -63,6 +64,8 @@ export interface UseAssistantThreads {
   clear: () => Promise<boolean>;
   /** Owner-checked rename of a conversation; updates the local list. */
   renameConversation: (id: string, title: string) => Promise<boolean>;
+  /** Персистентная обратная связь отказа rename (server reason вместо generic). */
+  renameFeedback: ServerFeedback;
   ready: boolean;
   /** Chat-mode model selector: list from the conversation's agent session. */
   model: string;
@@ -90,6 +93,7 @@ export function useAssistantThreads({
   setError,
 }: UseAssistantThreadsArgs): UseAssistantThreads {
   const { t } = useTranslation();
+  const renameFeedback = useServerFeedback();
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [conversationsLoading, setConversationsLoading] = useState(false);
 
@@ -527,8 +531,10 @@ export function useAssistantThreads({
       const trimmed = title.trim();
       if (!trimmed) return false;
       const controller = new AbortController();
+      const feedbackToken = renameFeedback.begin();
       try {
         const updated = await renameConversationApi(id, trimmed, controller.signal);
+        if (!renameFeedback.isCurrent(feedbackToken)) return false;
         setConversations((prev) =>
           prev.map((c) =>
             c.id === id
@@ -536,13 +542,16 @@ export function useAssistantThreads({
               : c,
           ),
         );
+        renameFeedback.clear();
         return true;
       } catch (e) {
-        if (!isAbort(e)) setError(t('assistant.rename_error'));
+        // Server reason живёт в renameFeedback (модалка rename показывает его
+        // через ErrorSummary), а не тонет в generic setError-фолбэке.
+        if (!isAbort(e)) renameFeedback.fail(feedbackToken, e);
         return false;
       }
     },
-    [mode, setError, t],
+    [mode, renameFeedback],
   );
 
   // Send is safe once the list has settled (lazy create covers a null selection).
@@ -629,6 +638,7 @@ export function useAssistantThreads({
     loadMoreMessages,
     clear,
     renameConversation,
+    renameFeedback,
     ready,
     model,
     setModel,

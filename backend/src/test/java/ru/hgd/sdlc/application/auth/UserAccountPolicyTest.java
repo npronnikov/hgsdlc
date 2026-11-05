@@ -70,4 +70,22 @@ class UserAccountPolicyTest {
         assertThrows(ValidationException.class, () -> policy.normalizeDisplayName("  "));
         assertEquals("Owner", policy.normalizeDisplayName("  Owner  "));
     }
+
+    @Test
+    void acceptsDisplayNameAtLimitAndRejectsOverflow() {
+        assertEquals("a".repeat(255), policy.normalizeDisplayName("a".repeat(255)));
+
+        ValidationException error = assertThrows(ValidationException.class,
+                () -> policy.normalizeDisplayName("a".repeat(256)));
+        assertEquals("max_length", error.getViolations().get(0).code());
+        assertEquals("/display_name", error.getViolations().get(0).path());
+        assertEquals(255, error.getViolations().get(0).params().get("max"));
+    }
+
+    @Test
+    void rejectsDisplayNameWithNullCharacter() {
+        ValidationException error = assertThrows(ValidationException.class,
+                () -> policy.normalizeDisplayName("ok\u0000bad"));
+        assertEquals("invalid_text", error.getViolations().get(0).code());
+    }
 }

@@ -9,6 +9,7 @@ import { Modal } from 'antd';
 import { Select } from 'antd';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ErrorSummary } from '@shared/index';
 
 import type { ApiKey } from '../model';
 
@@ -16,6 +17,8 @@ interface EditKeyProjectsModalProps {
   open: boolean;
   apiKey: ApiKey | null;
   loading?: boolean;
+  /** Ошибка последней попытки сохранения проектов (показывается в модалке). */
+  error?: unknown;
   onClose: () => void;
   onSave: (allowedProjectIds: string[]) => Promise<void>;
   loadProjects: () => Promise<{ id: string; name?: string }[]>;
@@ -25,6 +28,7 @@ export function EditKeyProjectsModal({
   open,
   apiKey,
   loading,
+  error,
   onClose,
   onSave,
   loadProjects,
@@ -60,6 +64,7 @@ export function EditKeyProjectsModal({
       confirmLoading={loading}
       okButtonProps={{ disabled: selected.length === 0 }}
     >
+      {error ? <ErrorSummary error={error} fallback={t('settingsPage.failedSaveKeyProjects')} /> : null}
       <Select
         mode="multiple"
         style={{ width: '100%' }}

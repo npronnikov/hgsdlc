@@ -35,6 +35,7 @@ export interface SkillBasicFieldsProps {
   onSkillKindChange: (v: string) => void;
   versionSelectNode: JSX.Element;
   statusNode: JSX.Element | null;
+  fieldErrors?: Record<string, string[]>;
 }
 
 export function SkillBasicFields(props: SkillBasicFieldsProps): JSX.Element {

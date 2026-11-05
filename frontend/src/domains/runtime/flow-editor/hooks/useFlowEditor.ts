@@ -142,6 +142,7 @@ export interface UseFlowEditorResult {
   confirmPublish: () => Promise<void>;
   openPublishDialog: () => void;
   deleteCurrentDraft: () => Promise<void>;
+  saveFeedback: ReturnType<typeof useFlowPublication>['saveFeedback'];
   // validation
   validationIssues: ValidationIssue[];
   validationErrors: string[];
@@ -399,6 +400,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
 
   // ---- withdrawPublication: автор снимает собственную заявку ----
   const withdrawPublication = useCallback(async (): Promise<void> => {
+    const feedbackToken = publicationSlice.saveFeedback.begin();
     const targetId = flowMeta.flowId;
     const version = versionsSlice.flowVersion;
     if (!targetId || !version) return;
@@ -407,9 +409,10 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
       message.success(t('flowEditor.toastPublicationWithdrawn'));
       await loadFlow(targetId);
     } catch (err: unknown) {
+      publicationSlice.saveFeedback.fail(feedbackToken, err);
       message.errorFrom(err, t('flowEditor.toastWithdrawPublicationFailed'));
     }
-  }, [flowMeta.flowId, versionsSlice.flowVersion, loadFlow, t]);
+  }, [flowMeta.flowId, versionsSlice.flowVersion, loadFlow, t, publicationSlice.saveFeedback]);
 
   // ---- loadFlow on flowId/create-mode change ----
   useEffect(() => {
@@ -579,6 +582,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
     confirmPublish: publicationSlice.confirmPublish,
     openPublishDialog: publicationSlice.openPublishDialog,
     deleteCurrentDraft: publicationSlice.deleteCurrentDraft,
+    saveFeedback: publicationSlice.saveFeedback,
     validationIssues,
     validationErrors,
     validationLoading: serverValidation.loading,

@@ -73,8 +73,9 @@ class BenchReindexLocksRetainedLeakReproTest {
 
         for (int index = 0; index < PROJECT_COUNT; index++) {
             UUID projectId = UUID.randomUUID();
-            int indexed = service.reindex(projectId, Path.of("/bench/tasks-" + projectId));
-            Assertions.assertEquals(0, indexed, "пустой каталог не должен индексировать задачи");
+            ru.hgd.sdlc.application.benchmark.IndexReport report =
+                    service.reindex(projectId, Path.of("/bench/tasks-" + projectId));
+            Assertions.assertEquals(0, report.indexed(), "пустой каталог не должен индексировать задачи");
         }
         Mockito.verify(workspacePort, Mockito.times(PROJECT_COUNT))
                 .listDirectChildren(Mockito.any(Path.class));
@@ -108,12 +109,12 @@ class BenchReindexLocksRetainedLeakReproTest {
         int threads = 4;
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         try {
-            List<Future<Integer>> futures = new ArrayList<>();
+            List<Future<ru.hgd.sdlc.application.benchmark.IndexReport>> futures = new ArrayList<>();
             for (int i = 0; i < threads; i++) {
                 futures.add(pool.submit(() -> service.reindex(projectId, Path.of("/bench/tasks"))));
             }
-            for (Future<Integer> future : futures) {
-                Assertions.assertEquals(0, future.get(10, TimeUnit.SECONDS).intValue(),
+            for (Future<ru.hgd.sdlc.application.benchmark.IndexReport> future : futures) {
+                Assertions.assertEquals(0, future.get(10, TimeUnit.SECONDS).indexed(),
                         "reindex каждого потока завершается успешно");
             }
         } finally {

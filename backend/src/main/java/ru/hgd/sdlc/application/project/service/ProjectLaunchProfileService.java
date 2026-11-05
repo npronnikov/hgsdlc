@@ -239,9 +239,17 @@ public class ProjectLaunchProfileService {
                     .updatedAt(Instant.now())
                     .build());
             } catch (DataIntegrityViolationException race) {
-                // конкурентный первый upsert с тем же именем: уникальность уже
-                // занята — это конфликт версий, а не внутренняя ошибка
-                throw new ConflictException("Launch profile was created concurrently: reload and retry");
+                // P02: только известное ограничение uq_project_launch_profile
+                // (конкурентный первый upsert с тем же именем) — конфликт версий;
+                // неизвестные integrity-сбои не маскируются и пробрасываются как 5xx.
+                Throwable root = race.getMostSpecificCause();
+                String detail = root.getMessage() == null
+                        ? ""
+                        : root.getMessage().toLowerCase(java.util.Locale.ROOT);
+                if (detail.contains("uq_project_launch_profile")) {
+                    throw new ConflictException("Launch profile was created concurrently: reload and retry");
+                }
+                throw race;
             }
             return toView(project, created);
         }

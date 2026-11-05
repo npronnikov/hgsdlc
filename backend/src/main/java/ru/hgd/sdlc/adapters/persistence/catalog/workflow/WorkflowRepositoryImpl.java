@@ -4,6 +4,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 
 import java.time.Instant;
 import java.util.List;
@@ -12,8 +13,11 @@ import java.util.UUID;
 @Transactional
 public class WorkflowRepositoryImpl implements WorkflowRepository {
     private final WorkflowJpaRepository repository;
-    public WorkflowRepositoryImpl(WorkflowJpaRepository repository) {
+    private final ru.hgd.sdlc.application.shared.conflict.ConcurrentInsertConflictClassifier conflictClassifier;
+    public WorkflowRepositoryImpl(WorkflowJpaRepository repository,
+            ru.hgd.sdlc.application.shared.conflict.ConcurrentInsertConflictClassifier conflictClassifier) {
         this.repository = repository;
+        this.conflictClassifier = conflictClassifier;
     }
     @Override
     public Optional<FlowVersion> findFirstByCanonicalNameAndStatus(String canonicalName, FlowStatus status) {
@@ -77,7 +81,20 @@ public class WorkflowRepositoryImpl implements WorkflowRepository {
     }
     @Override
     public FlowVersion save(FlowVersion flowVersion) {
-        return repository.save(flowVersion);
+        try {
+            return repository.saveAndFlush(flowVersion);
+        } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+            // P01: конкурентный first-create того же canonical_name — известный
+            // conflict 409; неизвестные integrity-сбои не маскируются.
+            ConflictException conflict = conflictClassifier.asConflictIfConcurrentlyCreated(
+                    () -> repository.findFirstByCanonicalName(flowVersion.getCanonicalName())
+                            .filter(found -> !found.getId().equals(flowVersion.getId())),
+                    "Flow version already exists (created concurrently): " + flowVersion.getCanonicalName());
+            if (conflict != null) {
+                throw conflict;
+            }
+            throw ex;
+        }
     }
     @Override
     public FlowVersion saveAndFlush(FlowVersion flowVersion) {

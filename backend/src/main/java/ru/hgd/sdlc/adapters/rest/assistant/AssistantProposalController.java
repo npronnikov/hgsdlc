@@ -21,7 +21,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import ru.hgd.sdlc.adapters.rest.SseStreamHub;
 import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
 import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
-import ru.hgd.sdlc.application.assistant.service.SecretRedactor;
+import ru.hgd.sdlc.application.shared.security.SecretRedactor;
 import ru.hgd.sdlc.domain.assistant.AssistantProposalEntity;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ValidationException;

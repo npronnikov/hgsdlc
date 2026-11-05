@@ -128,6 +128,10 @@ function PageHarness(): JSX.Element {
       projectId: PROJECT_ID, flowId: 'flow-1', flow: { canonical_name: FLOW_CANONICAL_NAME },
     },
     launching: false,
+    saveFeedback: {
+      begin: () => 0, fail: () => true, record: () => undefined, clear: () => undefined,
+      onFieldEdit: () => undefined, hasErrors: false, summaryError: null, fieldErrors: {},
+    },
     canLaunch: true,
     handleLaunch: vi.fn(),
     handleLaunchShortcut: vi.fn(),

@@ -226,7 +226,7 @@ describe('notifications adapter', () => {
     });
   });
 
-  it('keeps the single-error format when the list has one entry', () => {
+  it('localizes the single error the same way as a list entry (no raw code prefix)', () => {
     message.errorFrom(
       { message: 'validation_error: Duplicate node id: a', errors: ['Duplicate node id: a'] },
       'Failed to save Flow',
@@ -234,7 +234,7 @@ describe('notifications adapter', () => {
 
     expect(notificationSpies.staticError).toHaveBeenCalledWith({
       message: 'Error',
-      description: 'Failed to save Flow: validation_error: Duplicate node id: a',
+      description: 'Failed to save Flow: Duplicate node ID: a',
     });
   });
 });

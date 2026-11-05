@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { message, toRussianError } from '@shared/index';
+import { message } from '@shared/index';
 import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { DEFAULT_VERSION, parseMajorMinor } from '../../lib/versionMath';
@@ -381,8 +381,10 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
       okText: t('common.delete'), okButtonProps: { danger: true }, cancelText: t('common.cancel'),
       onOk: async () => {
         if (!canMutateRef.current) return;
+        const feedbackToken = core.saveFeedback.begin();
         try {
           await deleteSkillDraft(targetId, version);
+          if (!core.saveFeedback.isCurrent(feedbackToken)) return;
           message.success(t('catalog.draftDeleted'));
           try {
             await reloadSkillData(targetId);
@@ -391,7 +393,8 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
             core.setResourceId(targetId);
           }
         } catch (err) {
-          message.error(toRussianError((err as Error)?.message, t('catalog.deleteSkillDraftFailed')));
+          core.saveFeedback.fail(feedbackToken, err);
+          message.errorFrom(err, t('catalog.deleteSkillDraftFailed'));
         }
       },
     });
@@ -408,16 +411,19 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
       okText: t('catalog.withdrawPublication'), cancelText: t('common.cancel'),
       onOk: async () => {
         if (!canMutateRef.current) return;
+        const feedbackToken = core.saveFeedback.begin();
         try {
           await withdrawSkillPublication(targetId, version);
+          if (!core.saveFeedback.isCurrent(feedbackToken)) return;
           message.success(t('catalog.publicationWithdrawn'));
           await reloadSkillData(targetId);
         } catch (err) {
-          message.error(toRussianError((err as Error)?.message, t('catalog.withdrawPublicationFailed')));
+          core.saveFeedback.fail(feedbackToken, err);
+          message.errorFrom(err, t('catalog.withdrawPublicationFailed'));
         }
       },
     });
-  }, [core.selectedResourceId, core.versionNumber, modal, reloadSkillData, t]);
+  }, [core.selectedResourceId, core.versionNumber, core.saveFeedback, modal, reloadSkillData, t]);
 
   // === Skill-specific derived ===============================================
   const publishLabel = t('catalog.publishVersionLabel', { version: core.publishVersion });
@@ -453,7 +459,10 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
     setSkillId: core.setResourceId, setCodingAgentWithConfirm,
     setTeamCode: core.setTeamCode, setScope: core.setScope,
     setPlatformCode: core.setPlatformCode, setTags: core.setTags, setSkillKind,
-    setEditorValue: tree.setEditorValue, setSelectedTreeKey: tree.setSelectedTreeKey,
+    setEditorValue: (value) => {
+      core.saveFeedback.onFieldEdit('files');
+      tree.setEditorValue(value);
+    }, setSelectedTreeKey: tree.setSelectedTreeKey,
     handleSelectFile: tree.handleSelectFile,
     openCreateFolderDialog: tree.openCreateFolderDialog,
     confirmCreateFolder: tree.confirmCreateFolder, cancelCreateFolder: tree.cancelCreateFolder,
@@ -462,6 +471,7 @@ export function useSkillEditor(args: UseSkillEditorArgs): SkillEditorApi {
     removeSelectedNode: tree.removeSelectedNode, handleVersionSelect,
     startDraftFromPublished: core.startDraftFromPublished, beginEditDraft: core.beginEditDraft,
     save: (a) => core.save(a), deleteDraft,
+    saveFeedback: core.saveFeedback,
     openPublishDialog: core.openPublishDialog, closePublishDialog: core.closePublishDialog,
     setPublishVariant: core.setPublishVariant, confirmPublish: core.confirmPublish,
     descriptionMaxLength: DESCRIPTION_MAX_LENGTH,

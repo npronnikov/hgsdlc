@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { message } from '@shared/index';
+import { message, useServerFeedback, type ServerFeedback } from '@shared/index';
 
 import {
   getProjectRules,
@@ -44,6 +44,8 @@ export interface UseProjectRulesResult {
   setRulesBootstrapMarkdown: (value: string) => void;
   saveProjectRules: () => Promise<void>;
   loadRulesTemplate: (provider: string) => Promise<void>;
+  /** Персистентная диагностика сохранения правил (сводка). */
+  saveFeedback: ServerFeedback;
 }
 
 export type ProjectRulesSaved = (projectId: string, previousVersion: number, savedVersion: number) => void;
@@ -53,6 +55,7 @@ export function useProjectRules(
   onRulesSaved?: ProjectRulesSaved,
 ): UseProjectRulesResult {
   const { t } = useTranslation();
+  const saveFeedback = useServerFeedback();
   const currentProjectIdRef = useRef(projectId);
   currentProjectIdRef.current = projectId;
   const mountedRef = useRef(false);
@@ -107,6 +110,7 @@ export function useProjectRules(
 
   const saveProjectRules = useCallback(async (): Promise<void> => {
     if (!projectId) return;
+    const feedbackToken = saveFeedback.begin();
     const session = projectSessionRef.current;
     const isCurrentSession = () => mountedRef.current && currentProjectIdRef.current === projectId
       && projectSessionRef.current === session;
@@ -123,15 +127,17 @@ export function useProjectRules(
       setRulesBootstrapMarkdown(state.rules_bootstrap_markdown);
       setGeneratedRepositoryRulesMarkdown(state.generated_repository_rules_markdown || generatedRepositoryRulesMarkdown);
       setResourceVersion(state.resource_version);
+      saveFeedback.clear();
       message.success(t('projectSettings.rulesSaved'));
     } catch (err) {
       if (isCurrentSession()) {
+        saveFeedback.fail(feedbackToken, err);
         message.errorFrom(err, t('projectSettings.failedSaveRules'));
       }
     } finally {
       if (isCurrentSession()) setSaving(false);
     }
-  }, [projectId, rulesBootstrapMarkdown, resourceVersion, generatedRepositoryRulesMarkdown, onRulesSaved, t]);
+  }, [projectId, rulesBootstrapMarkdown, resourceVersion, generatedRepositoryRulesMarkdown, onRulesSaved, t, saveFeedback]);
 
   const loadRulesTemplate = useCallback(async (provider: string): Promise<void> => {
     if (!projectId) return;
@@ -151,6 +157,7 @@ export function useProjectRules(
   }, [projectId, t]);
 
   return {
+    saveFeedback,
     loading,
     saving,
     templateLoading,

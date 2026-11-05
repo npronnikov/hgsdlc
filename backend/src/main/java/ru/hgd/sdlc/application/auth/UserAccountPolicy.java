@@ -3,13 +3,18 @@ package ru.hgd.sdlc.application.auth;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.ValidationViolation;
+import ru.hgd.sdlc.domain.shared.ViolationCodes;
 
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 @Component
 public class UserAccountPolicy {
     private static final int MAX_USERNAME_LENGTH = 64;
+    private static final int MAX_DISPLAY_NAME_LENGTH = 255;
     private static final Pattern COMMIT_LOGIN = Pattern.compile("^[A-Za-z0-9]+(?:[._][A-Za-z0-9]+)*$");
 
     public String normalizeUsername(String username) {
@@ -38,7 +43,24 @@ public class UserAccountPolicy {
         if (displayName == null || displayName.isBlank()) {
             throw new ValidationException("Display name is required");
         }
-        return displayName.trim();
+        String trimmed = displayName.trim();
+        // V06: display_name хранится в varchar(255) — отклоняем до записи.
+        if (trimmed.length() > MAX_DISPLAY_NAME_LENGTH) {
+            throw new ValidationException("Display name must be at most " + MAX_DISPLAY_NAME_LENGTH + " characters",
+                    List.of("Display name must be at most " + MAX_DISPLAY_NAME_LENGTH + " characters"),
+                    List.of(ValidationViolation.body(ViolationCodes.MAX_LENGTH, "/display_name",
+                            "display_name must be at most " + MAX_DISPLAY_NAME_LENGTH + " characters",
+                            Map.of("max", MAX_DISPLAY_NAME_LENGTH, "unit", "characters"))),
+                    false);
+        }
+        if (trimmed.indexOf('\u0000') >= 0) {
+            throw new ValidationException("Display name must not contain the U+0000 character",
+                    List.of("Display name must not contain the U+0000 character"),
+                    List.of(ValidationViolation.body(ViolationCodes.INVALID_TEXT, "/display_name",
+                            "display_name must not contain the U+0000 character")),
+                    false);
+        }
+        return trimmed;
     }
 
     public void validatePassword(String password) {

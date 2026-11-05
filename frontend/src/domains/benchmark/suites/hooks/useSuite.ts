@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { message } from '@shared/index';
+import { message, useServerFeedback } from '@shared/index';
 import {
   cancelSuite,
   exportSuite,
@@ -25,6 +25,7 @@ const isLive = (s: SuiteDetails | null): boolean =>
 export function useSuite(suiteId: string | undefined) {
   const { t } = useTranslation();
   const [suite, setSuite] = useState<SuiteDetails | null>(null);
+  const saveFeedback = useServerFeedback();
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [notFound, setNotFound] = useState(false);
@@ -157,20 +158,24 @@ export function useSuite(suiteId: string | undefined) {
   const override = useCallback(
     async (cellId: string, payload: OverridePayload): Promise<CellDto | null> => {
       if (!suiteId) return null;
+      const feedbackToken = saveFeedback.begin();
       try {
         const cell = await overrideCellMetric(suiteId, cellId, payload);
+        saveFeedback.clear();
         await reload({ silent: true });
         return cell;
       } catch (err) {
+        saveFeedback.fail(feedbackToken, err);
         message.errorFrom(err as Error, t('bench.cell.overrideError'));
         return null;
       }
     },
-    [suiteId, reload, t],
+    [suiteId, reload, saveFeedback, t],
   );
 
   const exportAs = useCallback(
     async (format: ExportFormat): Promise<void> => {
+      const feedbackToken = saveFeedback.begin();
       if (!suiteId) return;
       try {
         const blob = await exportSuite(suiteId, format);
@@ -181,16 +186,18 @@ export function useSuite(suiteId: string | undefined) {
         a.download = `suite-${suiteId}.${ext}`;
         a.click();
         URL.revokeObjectURL(url);
+        saveFeedback.clear();
       } catch (err) {
         const status = (err as { status?: number } | null)?.status;
         if (status === 400 || status === 501) {
           message.info(t('bench.suite.exportNotReady'));
         } else {
+          saveFeedback.fail(feedbackToken, err);
           message.errorFrom(err as Error, t('bench.suite.loadFailed'));
         }
       }
     },
-    [suiteId, t],
+    [suiteId, t, saveFeedback],
   );
 
   return {
@@ -206,5 +213,7 @@ export function useSuite(suiteId: string | undefined) {
     rerunJudgesBulk,
     override,
     exportAs,
+    /** Персистентная обратная связь override/export (тост + summary). */
+    saveFeedback,
   };
 }

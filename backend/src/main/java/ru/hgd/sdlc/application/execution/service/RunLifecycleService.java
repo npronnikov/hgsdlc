@@ -129,6 +129,15 @@ public class RunLifecycleService {
         if (flowModel.getStartNodeId() == null || flowModel.getStartNodeId().isBlank()) {
             throw new ValidationException("Flow start_node_id is required");
         }
+        // V14: исторический flow при новом запуске повторно проходит применимые
+        // runtime boundary checks (node/external-gate IDs, логические пути артефактов)
+        // — до создания run/воркспейса и без переписывания истории.
+        ru.hgd.sdlc.application.shared.validation.ViolationCollector flowBoundary =
+                new ru.hgd.sdlc.application.shared.validation.ViolationCollector();
+        ru.hgd.sdlc.application.catalog.workflow.FlowStorageBoundary.validate(flowModel, flowBoundary);
+        if (!flowBoundary.isEmpty()) {
+            throw ValidationException.ofViolations(flowBoundary.violations(), flowBoundary.isTruncated());
+        }
         flowModel.setCodingAgent(flowVersion.getCodingAgent());
         String modelResolutionJson = null;
         if (runModelResolutionService != null && hasAiNodes(flowModel)) {

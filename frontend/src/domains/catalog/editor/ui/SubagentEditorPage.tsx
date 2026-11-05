@@ -8,8 +8,9 @@
  */
 
 import { useParams, useLocation } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
-import { StatusTag } from '@shared/index';
+import { StatusTag, ErrorSummary } from '@shared/index';
 import { useSubagentEditor } from '../hooks/useSubagentEditor';
 import { SubagentBasicFields } from './SubagentBasicFields';
 import { SubagentContentEditor } from './SubagentContentEditor';
@@ -19,6 +20,7 @@ import { SubagentPublicationActions } from './SubagentPublicationActions';
 export function SubagentEditorPage(): JSX.Element {
   const params = useParams();
   const location = useLocation();
+  const { t } = useTranslation();
   const isCreateRoute = location.pathname.endsWith('/subagents/create');
   const subagentIdParam = params.subagentId;
 
@@ -96,6 +98,12 @@ export function SubagentEditorPage(): JSX.Element {
           onDefinitionContentChange={editor.setDefinitionContent}
         />
         <div className="side-panel">
+          {editor.saveFeedback.hasErrors && (
+            <ErrorSummary
+              error={editor.saveFeedback.summaryError}
+              fallback={t('catalog.failedSave')}
+            />
+          )}
           <SubagentBasicFields
             isReadOnly={editor.isReadOnly}
             isCreateRoute={isCreateRoute}
@@ -118,6 +126,7 @@ export function SubagentEditorPage(): JSX.Element {
             onTagsChange={editor.setTags}
             versionSelectNode={versionSelectNode}
             statusNode={statusNode}
+            fieldErrors={editor.saveFeedback.fieldErrors}
           />
         </div>
       </div>

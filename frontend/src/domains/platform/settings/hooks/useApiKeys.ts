@@ -5,7 +5,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { message } from '@shared/index';
+import { message, useServerFeedback } from '@shared/index';
+import type { ServerFeedback } from '@shared/index';
 import { createApiKey, listApiKeys, revokeApiKey, updateApiKeyProjects, listActiveProjects } from '../api';
 import type { ApiKey } from '../model';
 
@@ -14,6 +15,8 @@ export interface UseApiKeysResult {
   keysLoading: boolean;
   projectsById: Record<string, string>;
   revoking: string | null;
+  /** Персистентная обратная связь revoke (тост + summary). */
+  saveFeedback: ServerFeedback;
   load: () => Promise<void>;
   createKey: (payload: {
     name: string;
@@ -31,6 +34,7 @@ export function useApiKeys(): UseApiKeysResult {
   const [keysLoading, setKeysLoading] = useState(true);
   const [projectsById, setProjectsById] = useState<Record<string, string>>({});
   const [revoking, setRevoking] = useState<string | null>(null);
+  const saveFeedback = useServerFeedback();
 
   const load = useCallback(async () => {
     setKeysLoading(true);
@@ -72,18 +76,20 @@ export function useApiKeys(): UseApiKeysResult {
 
   const revoke = useCallback(
     async (id: string) => {
+      const feedbackToken = saveFeedback.begin();
       setRevoking(id);
       try {
         await revokeApiKey(id);
         message.success(t('settingsPage.apiKeyRevoked'));
         await load();
       } catch (err) {
+        saveFeedback.fail(feedbackToken, err);
         message.errorFrom(err as Error, t('settingsPage.failedRevokeKey'));
       } finally {
         setRevoking(null);
       }
     },
-    [load, t],
+    [load, saveFeedback, t],
   );
 
   const updateProjects = useCallback(
@@ -102,6 +108,7 @@ export function useApiKeys(): UseApiKeysResult {
     keysLoading,
     projectsById,
     revoking,
+    saveFeedback,
     load,
     createKey,
     revoke,

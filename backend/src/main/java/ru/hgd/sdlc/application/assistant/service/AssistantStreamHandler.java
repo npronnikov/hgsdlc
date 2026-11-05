@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.assistant.service;
 
+import ru.hgd.sdlc.application.shared.security.SecretRedactor;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PreDestroy;
 import lombok.AllArgsConstructor;

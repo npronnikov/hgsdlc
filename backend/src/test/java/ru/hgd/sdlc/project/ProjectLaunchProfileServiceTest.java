@@ -437,7 +437,9 @@ class ProjectLaunchProfileServiceTest {
     @Test
     void concurrentFirstSaveTurnsUniqueViolationIntoConflict() {
         when(adapterConfigs.findById("jenkins@ci")).thenReturn(Optional.of(adapter(ExternalAdapterStatus.ACTIVE)));
-        when(profiles.save(any())).thenThrow(new org.springframework.dao.DataIntegrityViolationException("uq dup"));
+        // 8.2: маппится на 409 только известное ограничение uq_project_launch_profile
+        when(profiles.save(any())).thenThrow(new org.springframework.dao.DataIntegrityViolationException(
+                "Unique index or primary key violation: UQ_PROJECT_LAUNCH_PROFILE PUBLIC.PUBLIC.PROJECT_LAUNCH_PROFILE"));
 
         assertThatThrownBy(() -> service.upsert(projectId,
                 command(Map.of("gate-node", "jenkins@ci"), null), actor))

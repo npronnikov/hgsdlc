@@ -31,6 +31,8 @@ import {
   canCreateProject,
   canEditProjectSettings,
   useAuth,
+  ErrorSummary,
+  createFieldFeedback,
 } from '@shared/index';
 import { validateRepositoryMatchesProvider } from '../../lib';
 import {
@@ -98,9 +100,19 @@ export function ProjectsPage(): JSX.Element {
     closeModal,
     submit,
     archive,
+    saveFeedback,
   } = useProjects();
 
   const [form] = Form.useForm();
+  const fieldFeedback = useMemo(() => createFieldFeedback(form), [form]);
+  // Серверные diagnostics: известные пути — на поля, остальное остаётся в сводке.
+  useEffect(() => {
+    if (saveFeedback.summaryError) {
+      fieldFeedback.apply(saveFeedback.summaryError);
+    } else {
+      fieldFeedback.clearAll();
+    }
+  }, [saveFeedback.summaryError, fieldFeedback]);
   const lockedTeamId =
     (user?.team_id as string | undefined) ||
     (!canAssignTeam && teams.length === 1 ? teams[0]?.id : undefined);
@@ -403,10 +415,16 @@ export function ProjectsPage(): JSX.Element {
         <Form
           form={form}
           layout="vertical"
+          onValuesChange={(changed) => {
+            Object.keys(changed).forEach((key) => saveFeedback.onFieldEdit(key));
+          }}
           onFinish={(values) => {
             submit(values);
           }}
         >
+          {saveFeedback.hasErrors && (
+            <ErrorSummary error={saveFeedback.summaryError} fallback={t('projects.failedSaveProject')} style={{ marginBottom: 12 }} />
+          )}
           <Form.Item
             label={t('projects.nameLabel')}
             name="name"

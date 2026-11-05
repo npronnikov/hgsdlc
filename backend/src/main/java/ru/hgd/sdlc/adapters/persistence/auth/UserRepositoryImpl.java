@@ -11,8 +11,11 @@ import java.util.UUID;
 @Transactional
 public class UserRepositoryImpl implements UserRepository {
     private final UserJpaRepository repository;
-    public UserRepositoryImpl(UserJpaRepository repository) {
+    private final ru.hgd.sdlc.application.shared.conflict.ConcurrentInsertConflictClassifier conflictClassifier;
+    public UserRepositoryImpl(UserJpaRepository repository,
+            ru.hgd.sdlc.application.shared.conflict.ConcurrentInsertConflictClassifier conflictClassifier) {
         this.repository = repository;
+        this.conflictClassifier = conflictClassifier;
     }
     @Override
     public Optional<User> findByUsername(String username) {
@@ -40,7 +43,21 @@ public class UserRepositoryImpl implements UserRepository {
     }
     @Override
     public User save(User user) {
-        return repository.save(user);
+        try {
+            return repository.saveAndFlush(user);
+        } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+            // P01: конкурентный create того же username — известный conflict 409;
+            // неизвестные integrity-сбои не маскируются.
+            ru.hgd.sdlc.domain.shared.ConflictException conflict =
+                    conflictClassifier.asConflictIfConcurrentlyCreated(
+                            () -> repository.findByUsername(user.getUsername())
+                                    .filter(found -> !found.getId().equals(user.getId())),
+                            "Username '" + user.getUsername() + "' is already taken");
+            if (conflict != null) {
+                throw conflict;
+            }
+            throw ex;
+        }
     }
     @Override
     public List<User> saveAll(List<User> users) {

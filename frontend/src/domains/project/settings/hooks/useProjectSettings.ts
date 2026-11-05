@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Form } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { message } from '@shared/index';
+import { message, useServerFeedback, createFieldFeedback, type ServerFeedback } from '@shared/index';
 import {
   type Project,
   type ScmProviderConfig,
@@ -135,6 +135,10 @@ export interface ProjectSettingsHook {
   ) => Promise<void>;
   onRulesSaved: (savedProjectId: string, previousVersion: number, savedVersion: number) => void;
   reload: (projectId: string) => Promise<void>;
+  /** Персистентная диагностика настроек (сводка) + адаптеры полей двух форм. */
+  saveFeedback: ServerFeedback;
+  settingsFields: ReturnType<typeof createFieldFeedback>;
+  repositoryFields: ReturnType<typeof createFieldFeedback>;
 }
 
 export function normalizeRepositories(values: {
@@ -160,6 +164,10 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
   tRef.current = t;
   const [form] = Form.useForm();
   const [repositoryForm] = Form.useForm();
+  // Персистентная диагностика настроек проекта: сводка + разбор по двум AntD-формам.
+  const saveFeedback = useServerFeedback();
+  const settingsFields = useMemo(() => createFieldFeedback(form), [form]);
+  const repositoryFields = useMemo(() => createFieldFeedback(repositoryForm), [repositoryForm]);
   const [activeSection, setActiveSection] = useState<string>(COMMIT_TEMPLATES_SECTION);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -320,6 +328,7 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
       const isCurrent = () => mountedRef.current && projectIdRef.current === projectId
         && operationGenerationRef.current === generation;
       activeTemplateOperationRef.current = true;
+      const feedbackToken = saveFeedback.begin();
       setTemplateOperationPending(true);
       setSaving(true);
       try {
@@ -327,9 +336,12 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
         if (!isCurrent()) return;
         baselineRef.current = submitted;
         setDefaultFlags(templateFlags(saved));
+        saveFeedback.clear();
         message.success(t('projectSettings.settingsSaved'));
       } catch (err) {
-        if (!isCurrent()) return;
+        if (!isCurrent() || !saveFeedback.isCurrent(feedbackToken)) return;
+        saveFeedback.fail(feedbackToken, err);
+        settingsFields.apply(err);
         message.errorFrom(err as Error, t('projectSettings.failedSaveSettings'));
       } finally {
         if (isCurrent()) {
@@ -339,7 +351,7 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
         }
       }
     },
-    [projectId, t],
+    [projectId, t, saveFeedback, settingsFields],
   );
 
   const hasUnsavedTemplateChanges = useCallback(() => {
@@ -361,6 +373,7 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
     activeTemplateOperationRef.current = true;
     setTemplateOperationPending(true);
     setTemplateResetPending(true);
+    const feedbackToken = saveFeedback.begin();
     try {
       const response = await resetProjectPublicationTemplates(projectId);
       if (!isCurrent()) return;
@@ -370,9 +383,12 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
       if (sameTemplates(templateValues(form.getFieldsValue([...TEMPLATE_FIELDS])), captured)) {
         form.setFieldsValue(defaults);
       }
+      saveFeedback.clear();
       message.success(t('projectSettings.templatesRestored'));
     } catch (err) {
-      if (!isCurrent()) return;
+      if (!isCurrent() || !saveFeedback.isCurrent(feedbackToken)) return;
+      saveFeedback.fail(feedbackToken, err);
+      settingsFields.apply(err);
       message.errorFrom(err as Error, t('projectSettings.failedRestoreTemplates'));
     } finally {
       if (isCurrent()) {
@@ -381,7 +397,7 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
         setTemplateResetPending(false);
       }
     }
-  }, [form, projectId, t]);
+  }, [form, projectId, t, saveFeedback, settingsFields]);
 
   const saveCommitSettings = useCallback(async () => {
     if (!projectId || !mountedRef.current || projectIdRef.current !== projectId || activeAuthorshipOperationRef.current) return;
@@ -394,6 +410,7 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
       && authorshipGenerationRef.current === generation;
     activeAuthorshipOperationRef.current = true;
     setAuthorshipSaving(true);
+    const feedbackToken = saveFeedback.begin();
     try {
       const saved = await updateProjectCommitSettings(projectId, {
         gate_commit_identity_mode: submitted,
@@ -407,16 +424,20 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
         projectRef.current = { ...latest, resource_version: saved.resource_version };
         setProject(projectRef.current);
       }
+      saveFeedback.clear();
       message.success(tRef.current('projectSettings.commitSettingsSaved'));
     } catch (err) {
-      if (isCurrent()) message.errorFrom(err as Error, tRef.current('projectSettings.failedSaveCommitSettings'));
+      if (isCurrent()) {
+        saveFeedback.fail(feedbackToken, err);
+        message.errorFrom(err as Error, tRef.current('projectSettings.failedSaveCommitSettings'));
+      }
     } finally {
       if (isCurrent()) {
         activeAuthorshipOperationRef.current = false;
         setAuthorshipSaving(false);
       }
     }
-  }, [commitIdentityMode, projectId]);
+  }, [commitIdentityMode, projectId, saveFeedback]);
 
   const onRulesSaved = useCallback((savedProjectId: string, previousVersion: number, savedVersion: number) => {
     const currentProject = projectRef.current;
@@ -443,6 +464,7 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
         }[],
       });
       const primaryRepository = repositories[0];
+      const feedbackToken = saveFeedback.begin();
       setSaving(true);
       try {
         const saved = await updateProject(projectId, {
@@ -464,16 +486,20 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
           scm_provider_id: saved?.scm_provider_id || undefined,
           repositories: repositoriesForForm(saved),
         });
+        saveFeedback.clear();
+        repositoryFields.clearAll();
         message.success(t('projectSettings.repositoriesSaved'));
       } catch (err) {
-        if (mountedRef.current && projectIdRef.current === projectId) {
+        if (mountedRef.current && projectIdRef.current === projectId && saveFeedback.isCurrent(feedbackToken)) {
+          saveFeedback.fail(feedbackToken, err);
+          repositoryFields.apply(err);
           message.errorFrom(err as Error, t('projectSettings.failedSaveRepositories'));
         }
       } finally {
         if (mountedRef.current && projectIdRef.current === projectId) setSaving(false);
       }
     },
-    [projectId, repositoryForm, t],
+    [projectId, repositoryForm, t, saveFeedback, repositoryFields],
   );
 
   return {
@@ -503,6 +529,9 @@ export function useProjectSettings(projectId: string | undefined): ProjectSettin
     saveRepositories,
     onRulesSaved,
     reload,
+    saveFeedback,
+    settingsFields,
+    repositoryFields,
   };
 }
 

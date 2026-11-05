@@ -14,7 +14,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { message, toRussianError } from '@shared/index';
+import { message, type ServerFeedback } from '@shared/index';
 import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { hasPublishedOrganizationConflict } from '../../lib/catalogPublishGuard';
@@ -100,6 +100,8 @@ export interface SubagentEditorApi extends SubagentEditorState {
   startDraftFromPublished: () => void;
   startCreate: () => void;
   save: (args?: { publish?: boolean; release?: boolean }) => Promise<boolean>;
+  /** Персистентная диагностика save/publish/withdraw (сводка + поля). */
+  saveFeedback: ServerFeedback;
   openPublishDialog: () => void;
   closePublishDialog: () => void;
   setPublishVariant: (v: 'minor' | 'major') => void;
@@ -342,12 +344,15 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
       okText: t('catalog.withdrawPublication'), cancelText: t('common.cancel'),
       onOk: async () => {
         if (!canMutateRef.current) return;
+        const feedbackToken = core.saveFeedback.begin();
         try {
           await withdrawSubagentPublication(targetId, version);
+          if (!core.saveFeedback.isCurrent(feedbackToken)) return;
           message.success(t('catalog.publicationWithdrawn'));
           core.applySnapshot(await loadSubagent(targetId));
         } catch (err) {
-          message.error(toRussianError((err as Error)?.message, t('catalog.withdrawPublicationFailed')));
+          core.saveFeedback.fail(feedbackToken, err);
+          message.errorFrom(err, t('catalog.withdrawPublicationFailed'));
         }
       },
     });
@@ -392,6 +397,7 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
     canEditCurrentDraft: core.canEditCurrentDraft,
     canWithdrawPublication: core.canWithdrawPublication,
     withdrawPublication,
+    saveFeedback: core.saveFeedback,
     setName: core.setName,
     setDescription: core.setDescription,
     setSubagentId: core.setResourceId,
@@ -400,7 +406,10 @@ export function useSubagentEditor(args: UseSubagentEditorArgs): SubagentEditorAp
     setScope: core.setScope,
     setPlatformCode: core.setPlatformCode,
     setTags: core.setTags,
-    setDefinitionContent,
+    setDefinitionContent: (value) => {
+      core.saveFeedback.onFieldEdit('definition_content');
+      setDefinitionContent(value);
+    },
     loadVersion: core.loadVersion,
     beginEditDraft: core.beginEditDraft,
     startDraftFromPublished: core.startDraftFromPublished,

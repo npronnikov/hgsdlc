@@ -80,6 +80,7 @@ export {
   unauthorizedError,
   ApiRequestError,
   type ApiRequestOptions,
+  type Violation,
   apiRequest,
   apiRequestBlob,
   type StreamAssistantEvent,
@@ -153,7 +154,14 @@ export {
   HG_MONACO_LIGHT,
   HG_MONACO_DARK,
 } from '@shared/lib/monacoTheme';
-export { toRussianError } from '@shared/lib/errorMessages';
+export { toRussianError, translateLegacyError } from '@shared/lib/errorMessages';
+export {
+  errorTexts,
+  formatViolation,
+} from '@shared/lib/errorText';
+export { createFieldFeedback } from '@shared/lib/formErrors';
+export { useServerFeedback, type ServerFeedback } from '@shared/lib/useServerFeedback';
+export { ErrorSummary, type ErrorSummaryProps } from '@shared/ui/ErrorSummary';
 export { ensureCryptoRandomUUID } from '@shared/lib/ensureCryptoRandomUUID';
 
 export { TESTIDS, type TestIds } from '@shared/testids';

@@ -3,9 +3,11 @@ import i18n from 'i18next';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import en from '@shared/i18n/locales/en.json';
 import ru from '@shared/i18n/locales/ru.json';
+import { ApiRequestError } from '@shared/index';
 import {
   getProjectWebhookSettings,
   listProjectOutboundWebhooks,
+  saveProjectOutboundWebhook,
   updateProjectWebhookSettings,
 } from '../api/projectWebhooksApi';
 import { ProjectWebhooksSection } from './ProjectWebhooksSection';
@@ -91,4 +93,61 @@ it('opens read-only webhook details from the table, including masked header valu
   expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument();
   fireEvent.click(within(dialog).getByText(en.common.close));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+});
+
+// Фикстуры readable-validation-errors 9.4: персистентная обратная связь
+// модалки вебхука (structured + legacy), черновик цел, секрет не отображается.
+
+async function openEditDialogWithToken(token: string) {
+  vi.mocked(listProjectOutboundWebhooks).mockResolvedValue([webhook]);
+  render(<ProjectWebhooksSection projectId="project-a" readOnly={false} />);
+  await screen.findByText(webhook.name);
+  fireEvent.click(screen.getByRole('button', { name: en.common.edit }));
+  const dialog = await screen.findByRole('dialog');
+  fireEvent.change(within(dialog).getByLabelText(en.projectSettings.webhooks.headerValue), {
+    target: { value: token },
+  });
+  return dialog;
+}
+
+it('marks fields and keeps the draft when save fails with structured violations', async () => {
+  vi.mocked(saveProjectOutboundWebhook).mockRejectedValue(
+    new ApiRequestError('validation_error: Check the submitted values', 'validation_error', [], 400, [
+      { code: 'invalid_format', location: 'body', path: '/url', message: 'bad url' },
+      { code: 'max_length', location: 'body', path: '/name', message: 'bad name', params: { max: 50, unit: 'characters' } },
+    ]),
+  );
+  const dialog = await openEditDialogWithToken('sup3r-secret-token');
+  fireEvent.change(within(dialog).getByLabelText('URL'), { target: { value: 'ht tp://bad url' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: en.common.save }));
+
+  const alert = await within(dialog).findByRole('alert');
+  expect(alert).toHaveTextContent('has an invalid format');
+  expect(alert).toHaveTextContent('maximum 50 characters');
+  // нарушения размечены на полях, черновик цел, модалка открыта
+  expect(within(dialog).getByLabelText('URL')).toHaveValue('ht tp://bad url');
+  expect(within(dialog).getByLabelText(en.projectSettings.webhooks.name)).toHaveValue(webhook.name);
+  await waitFor(() =>
+    expect(screen.getAllByText(/has an invalid format/).length).toBeGreaterThanOrEqual(2),
+  );
+  // секрет не попадает в диагностику
+  expect(alert).not.toHaveTextContent('sup3r-secret-token');
+  for (const explain of document.querySelectorAll('.ant-form-item-explain')) {
+    expect(explain.textContent).not.toContain('sup3r-secret-token');
+  }
+});
+
+it('shows an unknown legacy message verbatim and keeps the dialog open', async () => {
+  vi.mocked(saveProjectOutboundWebhook).mockRejectedValue(
+    new ApiRequestError('conflict: Webhook endpoint is not reachable', 'conflict', [
+      'Webhook endpoint is not reachable',
+    ], 409),
+  );
+  const dialog = await openEditDialogWithToken('sup3r-secret-token');
+  fireEvent.click(within(dialog).getByRole('button', { name: en.common.save }));
+
+  const alert = await within(dialog).findByRole('alert');
+  expect(alert).toHaveTextContent('Webhook endpoint is not reachable');
+  expect(within(dialog).getByLabelText('URL')).toHaveValue(webhook.url);
+  expect(alert).not.toHaveTextContent('sup3r-secret-token');
 });

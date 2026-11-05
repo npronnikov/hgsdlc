@@ -3,6 +3,7 @@ import type { ConversationSummary } from '../api';
 import type { ChatMessage, DerivedPageContext } from '../model';
 import type { ChatModelOption, ChatSessionOption } from '@domains/runtime/gate';
 import type { AssistantMode } from './useAssistantMode';
+import type { ServerFeedback } from '@shared/index';
 import type { AssistantScope } from './useAssistantThreads';
 import { readDraft, removeDraft, threadKey, writeDraft } from './assistantThreadStore';
 import { useGateChat } from './useGateChat';
@@ -59,6 +60,8 @@ export interface UseAssistantChat {
   newChat: () => void;
   /** Owner-checked rename of a conversation; updates the local list. */
   renameConversation: (id: string, title: string) => Promise<boolean>;
+  /** Персистентная обратная связь отказа rename (server reason вместо generic). */
+  renameFeedback: ServerFeedback;
   /** Active thread key (gate:<id> | conversationId); changes on thread switch. */
   activeThreadKey: string;
 }
@@ -222,6 +225,7 @@ export function useAssistantChat({
     selectConversation: threads.selectConversation,
     newChat: threads.newChat,
     renameConversation: threads.renameConversation,
+    renameFeedback: threads.renameFeedback,
     activeThreadKey,
   };
 }

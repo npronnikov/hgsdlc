@@ -30,7 +30,9 @@ import {
   useFullscreen,
   configureMonacoThemes,
   message,
+  ErrorSummary,
 } from '@shared/index';
+import { formatLegacyErrorText } from '@shared/lib/errorText';
 import { HeaderActionsPortal } from '@app/shell';
 import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
@@ -1172,8 +1174,16 @@ export function FlowEditorPage(): JSX.Element {
             </div>
             {(editor.validationLoading || editor.validationError) && (
               <Alert className="flow-validation-alert" showIcon type={editor.validationError ? 'error' : 'info'}
-                message={editor.validationError ?? t('flowEditor.validationLoading', { defaultValue: 'Validating flow…' })}
+                message={editor.validationError ? formatLegacyErrorText(editor.validationError) : t('flowEditor.validationLoading', { defaultValue: 'Validating flow…' })}
                 action={editor.validationError ? <Button size="small" onClick={editor.retryValidation}>{t('common.retry', { defaultValue: 'Retry' })}</Button> : undefined} />
+            )}
+            {editor.saveFeedback?.hasErrors && (
+              <ErrorSummary
+                className="flow-save-alert"
+                error={editor.saveFeedback.summaryError}
+                fallback={t('flowEditor.toastFailedSaveFlow')}
+                style={{ marginBottom: 8 }}
+              />
             )}
             {problemCount > 0 && (
               <Alert
@@ -1411,10 +1421,10 @@ export function FlowEditorPage(): JSX.Element {
                           className="flow-validation-link"
                           onClick={() => handleProblemClick(issue)}
                         >
-                          <span>{issue.message}</span>
+                          <span>{formatLegacyErrorText(issue.message)}</span>
                           <span className="flow-validation-node-id">{issue.nodeId}</span>
                         </button>
-                      ) : issue.message}
+                      ) : formatLegacyErrorText(issue.message)}
                     </List.Item>
                   )}
                 />

@@ -18,6 +18,8 @@ import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedExcepti
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.ValidationViolation;
+import ru.hgd.sdlc.domain.shared.ViolationCodes;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 
 import java.util.List;
@@ -158,6 +160,13 @@ class GlobalExceptionHandlerTest {
                 "message stays the first error for existing consumers");
         assertEquals(List.of("Duplicate node id: a", "Unreachable node: b"),
                 response.getBody().error().details().get("errors"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> violations =
+                (List<Map<String, Object>>) response.getBody().error().details().get("violations");
+        assertNotNull(violations, "legacy error lists get an additive validation_failed projection");
+        assertEquals(2, violations.size());
+        assertEquals("validation_failed", violations.get(0).get("code"));
+        assertEquals("", violations.get(0).get("path"), "no invented path for legacy rules");
     }
 
     @Test
@@ -170,6 +179,88 @@ class GlobalExceptionHandlerTest {
         assertNotNull(response.getBody());
         assertEquals("validation_error", response.getBody().error().code());
         assertNull(response.getBody().error().details());
+    }
+
+    @Test
+    void handleValidationProjectsViolationsAdditively() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+        ValidationException ex = ValidationException.ofViolations(List.of(
+                ValidationViolation.body(ViolationCodes.MAX_LENGTH, "/flow_yaml/description",
+                        "description must be at most 1024 characters", Map.of("max", 1024, "unit", "characters")),
+                ValidationViolation.query(ViolationCodes.INVALID_FORMAT, "/cursor", "cursor has invalid format")),
+                false);
+
+        ResponseEntity<ApiError> response = handler.handleValidation(ex);
+
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        ApiError body = response.getBody();
+        assertNotNull(body);
+        assertEquals("validation_error", body.error().code());
+        assertEquals("description must be at most 1024 characters", body.error().message(),
+                "message stays the first safe reason for legacy consumers");
+        Map<String, Object> details = body.error().details();
+        assertNotNull(details);
+        // Legacy string list is mirrored from violations for clients that only read details.errors.
+        assertEquals(List.of("description must be at most 1024 characters", "cursor has invalid format"),
+                details.get("errors"));
+        assertFalse(details.containsKey("violations_truncated"));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> violations = (List<Map<String, Object>>) details.get("violations");
+        assertNotNull(violations);
+        assertEquals(2, violations.size());
+        Map<String, Object> first = violations.get(0);
+        assertEquals("max_length", first.get("code"));
+        assertEquals("body", first.get("location"));
+        assertEquals("/flow_yaml/description", first.get("path"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> params = (Map<String, Object>) first.get("params");
+        assertEquals(1024, params.get("max"));
+        assertEquals("query", violations.get(1).get("location"));
+        assertEquals("/cursor", violations.get(1).get("path"));
+        assertFalse(violations.get(1).containsKey("params"), "empty params are omitted");
+    }
+
+    @Test
+    void handleValidationMarksTruncatedViolations() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+        ValidationException ex = ValidationException.ofViolations(
+                List.of(ValidationViolation.body(ViolationCodes.REQUIRED, "/name", "name is required")), true);
+
+        ResponseEntity<ApiError> response = handler.handleValidation(ex);
+
+        Map<String, Object> details = response.getBody().error().details();
+        assertEquals(true, details.get("violations_truncated"));
+    }
+
+    @Test
+    void handleOptimisticLockReturnsConflictWithVersionViolation() {
+        ResponseEntity<ApiError> response = new GlobalExceptionHandler().handleOptimisticLock(
+                new org.springframework.dao.OptimisticLockingFailureException("stale row"));
+
+        assertEquals(HttpStatus.CONFLICT, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals("conflict", response.getBody().error().code());
+        List<?> violations = (List<?>) response.getBody().error().details().get("violations");
+        assertEquals(1, violations.size());
+        assertEquals("version_conflict", ((Map<?, ?>) violations.get(0)).get("code"));
+    }
+
+    @Test
+    void handleValidationKeepsLegacyErrorsAndAddsViolations() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+        ValidationException ex = new ValidationException(
+                "Duplicate node id: a",
+                List.of("Duplicate node id: a", "Unreachable node: b"),
+                List.of(ValidationViolation.body(ViolationCodes.DUPLICATE, "/flow_yaml/nodes/1/id", "Duplicate node id: a")),
+                false);
+
+        ResponseEntity<ApiError> response = handler.handleValidation(ex);
+
+        Map<String, Object> details = response.getBody().error().details();
+        assertEquals(List.of("Duplicate node id: a", "Unreachable node: b"), details.get("errors"),
+                "legacy string list is untouched");
+        assertNotNull(details.get("violations"));
     }
 
     @Test

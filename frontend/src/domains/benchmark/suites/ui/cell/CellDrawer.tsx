@@ -10,7 +10,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { Alert, Drawer, Tooltip, message } from 'antd';
-import { useAuth } from '@shared/index';
+import { useAuth, ErrorSummary } from '@shared/index';
+import type { ServerFeedback } from '@shared/index';
 import { STATUS, candColor, candGlyph } from '../../model/constants';
 import { fmtDelta, fmtScore, lossSummary, taskWinnerKeys } from '../../model/derived';
 import type { CellDto, OverridePayload, SuiteDetails, VariantConfig } from '../../model/types';
@@ -28,6 +29,8 @@ export interface CellDrawerProps {
   preselectMetric?: string | null;
   onClose: () => void;
   onOverride: (cellId: string, payload: OverridePayload) => Promise<CellDto | null>;
+  /** Персистентная диагностика override (сводка в дровере). */
+  overrideFeedback?: ServerFeedback;
   onRerun: (cellId: string) => Promise<void>;
   onRerunJudge: (cellId: string) => Promise<void>;
 }
@@ -98,6 +101,7 @@ export function CellDrawer({
   preselectMetric,
   onClose,
   onOverride,
+  overrideFeedback,
   onRerun,
   onRerunJudge,
 }: CellDrawerProps): JSX.Element | null {
@@ -357,6 +361,9 @@ export function CellDrawer({
         </button>
       </div>
       {badOverride ? <div className="ovr-err">{t('bench.cell.overrideError')}</div> : null}
+      {overrideFeedback?.summaryError ? (
+        <ErrorSummary error={overrideFeedback.summaryError} fallback={t('bench.cell.overrideError')} />
+      ) : null}
     </div>
   );
 

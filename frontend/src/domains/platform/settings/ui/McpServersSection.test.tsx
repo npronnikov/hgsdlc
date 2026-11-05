@@ -1,8 +1,8 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { apiRequest, type ApiRequestOptions } from '@shared/index';
+import { ApiRequestError, apiRequest, type ApiRequestOptions } from '@shared/index';
 import { McpServersSection } from './McpServersSection';
 
 vi.mock('@shared/index', async () => {
@@ -322,5 +322,86 @@ describe('McpServersSection', () => {
         },
       },
     });
+  });
+
+  // Фикстуры readable-validation-errors 9.4: персистентная обратная связь
+  // модалки MCP (structured + legacy), черновик цел, секреты не отображаются.
+
+  // fireEvent.change вместо user.type: по одному событию на поле вместо
+  // десятков ре-рендеров формы с JSON-превью (тесты иначе таймятся в полном прогоне).
+  async function openHttpFormWithBearer(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+    await user.click(await screen.findByRole('button', { name: 'New MCP server' }));
+    fireEvent.change(screen.getByLabelText('Server name'), { target: { value: 'github' } });
+    await user.click(screen.getByLabelText('Connection type'));
+    await user.click(await screen.findByText('HTTP'));
+    fireEvent.change(screen.getByLabelText('Endpoint URL'), {
+      target: { value: 'https://mcp.example.test/mcp' },
+    });
+    await user.click(screen.getByLabelText('Authentication'));
+    await user.click(await screen.findByText('Bearer token'));
+    fireEvent.change(screen.getByLabelText('Bearer token', { selector: 'input' }), {
+      target: { value: 'mcp-super-secret' },
+    });
+  }
+
+  it('marks fields and keeps the draft when save fails with structured violations', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiRequest).mockImplementation(async (path: string, options?: ApiRequestOptions) => {
+      if (path === '/settings/mcp-servers' && !options) {
+        return [];
+      }
+      throw new ApiRequestError('validation_error: Check the submitted values', 'validation_error', [], 400, [
+        { code: 'duplicate', location: 'body', path: '/canonical_name', message: 'dup' },
+        { code: 'invalid_format', location: 'body', path: '/config/connection/url', message: 'fmt' },
+      ]);
+    });
+    render(<McpServersSection readOnly={false} />);
+    await openHttpFormWithBearer(user);
+    await user.click(screen.getByRole('button', { name: 'Add' }));
+
+    // сводка показывает и известное поле, и summary-only путь конфига
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('already exists');
+    expect(alert).toHaveTextContent('has an invalid format');
+    // нарушение по canonical_name размечено на поле (плюс строка в сводке),
+    // черновик цел
+    await waitFor(() =>
+      expect(screen.getAllByText(/already exists/).length).toBeGreaterThanOrEqual(2),
+    );
+    expect(screen.getByLabelText('Server name')).toHaveValue('github');
+    expect(screen.getByLabelText('Endpoint URL')).toHaveValue('https://mcp.example.test/mcp');
+    // модалка открыта, секрет не отображается в обратной связи
+    // (JSON-превью — черновик пользователя, не диагностика)
+    expect(screen.getByRole('button', { name: 'Add' })).toBeInTheDocument();
+    expect(alert).not.toHaveTextContent('mcp-super-secret');
+    for (const explain of document.querySelectorAll('.ant-form-item-explain')) {
+      expect(explain.textContent).not.toContain('mcp-super-secret');
+    }
+  });
+
+  it('shows an unknown legacy message verbatim in the persistent summary', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiRequest).mockImplementation(async (path: string, options?: ApiRequestOptions) => {
+      if (path === '/settings/mcp-servers' && !options) {
+        return [];
+      }
+      throw new ApiRequestError(
+        'conflict: MCP server name is reserved by the platform',
+        'conflict',
+        ['MCP server name is reserved by the platform'],
+        409,
+      );
+    });
+    render(<McpServersSection readOnly={false} />);
+    await openHttpFormWithBearer(user);
+    await user.click(screen.getByRole('button', { name: 'Add' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('MCP server name is reserved by the platform');
+    expect(screen.getByLabelText('Server name')).toHaveValue('github');
+    expect(alert).not.toHaveTextContent('mcp-super-secret');
+    for (const explain of document.querySelectorAll('.ant-form-item-explain')) {
+      expect(explain.textContent).not.toContain('mcp-super-secret');
+    }
   });
 });

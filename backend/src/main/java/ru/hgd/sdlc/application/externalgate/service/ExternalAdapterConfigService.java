@@ -16,7 +16,11 @@ import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterStatus;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
+import ru.hgd.sdlc.application.shared.validation.CatalogStorageRules;
+import ru.hgd.sdlc.application.shared.validation.ViolationCollector;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.ValidationViolation;
+import ru.hgd.sdlc.domain.shared.ViolationCodes;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -26,6 +30,7 @@ import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
@@ -118,6 +123,9 @@ public class ExternalAdapterConfigService {
         if (command.displayName() == null || command.displayName().isBlank()) {
             throw new ValidationException("Display name is required");
         }
+        ViolationCollector storage = new ViolationCollector();
+        CatalogStorageRules.text(storage, "/displayName", "display name", command.displayName(), 160);
+        storage.throwIfAny();
         if (command.secretValue() == null || command.secretValue().isBlank()) {
             throw new ValidationException("Secret value (API token) is required");
         }
@@ -158,12 +166,13 @@ public class ExternalAdapterConfigService {
         } catch (RuntimeException ex) {
             // адаптер не создан — секрет не должен переживать неудачную вставку
             deleteSecretQuietly(secretRef);
-            // уникальны и id, и (project, provider_type, display_name) — называем оба,
-            // иначе конфликт display name маскируется под «id уже занят»
-            throw ex instanceof DataIntegrityViolationException
-                    ? new ValidationException("Adapter already exists (project display name): "
-                    + id + " / " + entity.getDisplayName())
-                    : ex;
+            if (ex instanceof DataIntegrityViolationException div) {
+                ValidationException classified = classifyIntegrityViolation(div, entity.getDisplayName());
+                if (classified != null) {
+                    throw classified;
+                }
+            }
+            throw ex;
         }
     }
 
@@ -183,6 +192,9 @@ public class ExternalAdapterConfigService {
             entity.setConfigSha256(sha256(command.configYaml()));
         }
         if (command.displayName() != null && !command.displayName().isBlank()) {
+            ViolationCollector storage = new ViolationCollector();
+            CatalogStorageRules.text(storage, "/displayName", "display name", command.displayName(), 160);
+            storage.throwIfAny();
             entity.setDisplayName(command.displayName().trim());
             entity.setActiveDisplayName(command.displayName().trim());
         }
@@ -225,8 +237,11 @@ public class ExternalAdapterConfigService {
                 deleteSecretQuietly(entity.getSecretRef());
                 entity.setSecretRef(replacedSecretRef);
             }
-            if (ex instanceof DataIntegrityViolationException) {
-                throw new ValidationException("Adapter display name already used: " + command.displayName());
+            if (ex instanceof DataIntegrityViolationException div) {
+                ValidationException classified = classifyIntegrityViolation(div, entity.getDisplayName());
+                if (classified != null) {
+                    throw classified;
+                }
             }
             throw ex;
         }
@@ -297,6 +312,33 @@ public class ExternalAdapterConfigService {
     }
 
     /** Cleanup best-effort: сбой удаления не должен маскировать исходную ошибку. */
+    /**
+     * Классификация integrity-конфликта только по allowlist известных ограничений
+     * (PK id и uq_external_adapter_name); неизвестные нарушения не маскируются под
+     * «уже существует», а пробрасываются как 5xx.
+     */
+    private ValidationException classifyIntegrityViolation(DataIntegrityViolationException ex, String displayName) {
+        Throwable root = ex.getMostSpecificCause() != null ? ex.getMostSpecificCause() : ex;
+        String message = root.getMessage() == null
+                ? ""
+                : root.getMessage().toLowerCase(java.util.Locale.ROOT);
+        String location = null;
+        String detail = null;
+        if (message.contains("uq_external_adapter_name")) {
+            location = "displayName";
+            detail = "display name already used in this project: " + displayName;
+        } else if (message.contains("external_adapter_config_pkey")) {
+            location = "id";
+            detail = "adapter id already exists";
+        }
+        if (location == null) {
+            return null;
+        }
+        return ValidationException.ofViolations(List.of(new ValidationViolation(
+                ViolationCodes.DUPLICATE, ValidationViolation.Location.BODY,
+                "/" + location, detail, Map.of())), false);
+    }
+
     private void deleteSecretQuietly(String reference) {
         try {
             secretStore.delete(reference);

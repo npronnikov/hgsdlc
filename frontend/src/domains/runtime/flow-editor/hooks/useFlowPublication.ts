@@ -17,6 +17,8 @@ import {
   ApiRequestError,
   message,
   toRussianError,
+  useServerFeedback,
+  type ServerFeedback,
 } from '@shared/index';
 import {
   parseMajorMinor,
@@ -80,6 +82,8 @@ export interface UseFlowPublicationResult {
   confirmPublish: () => Promise<void>;
   openPublishDialog: () => void;
   deleteCurrentDraft: () => Promise<void>;
+  /** Персистентная обратная связь save/publish/delete (сводка + поля). */
+  saveFeedback: ServerFeedback;
 }
 
 interface SaveFlowArgs {
@@ -106,6 +110,10 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
   const navigate = useNavigate();
   const { t } = useTranslation();
   const [publishDialogOpen, setPublishDialogOpen] = useState<boolean>(false);
+  // Персистентная диагностика save/publish/delete: сводка + поля, ownership
+  // против late-ответов (контракт — docs/architecture/api-errors.md).
+  const saveFeedback = useServerFeedback();
+  const { begin: feedbackBegin, fail: feedbackFail, clear: feedbackClear } = saveFeedback;
   const [publishVariant, setPublishVariant] = useState<'minor' | 'major'>('minor');
   const publicationOwner = deps.editorOwner ?? `${isCreateMode ? 'create' : 'route'}\u0000${flowId ?? ''}`;
   const authorityRef = useRef({ owner: publicationOwner, allowed: canManageCatalog, epoch: 0 });
@@ -135,12 +143,13 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
   }, []);
 
   useEffect(() => {
+    feedbackClear();
     publishRequestRef.current += 1;
     deleteRequestRef.current += 1;
     setPublishDialogOpen(false);
     deleteConfirmationRef.current?.destroy?.();
     deleteConfirmationRef.current = null;
-  }, [publicationOwner, authorityEpoch]);
+  }, [publicationOwner, authorityEpoch, feedbackClear]);
 
   const saveFlow = useCallback(async (opts: SaveFlowArgs): Promise<boolean> => {
     const {
@@ -287,6 +296,7 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
       return false;
     }
     const flowYaml = flowYamlOverride !== undefined ? flowYamlOverride : buildFlowYaml();
+    const feedbackToken = feedbackBegin();
     try {
       if (deps.validateBeforeSave && !await deps.validateBeforeSave(flowYaml)) return false;
       if (!ownsSave()) {
@@ -312,6 +322,7 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
       if (!ownsSave()) {
         return false;
       }
+      feedbackClear();
       const shouldFinalize = shouldFinalizeResult?.() ?? true;
       const applyResponseState = (): void => {
         const hasResponseField = (key: keyof typeof response): boolean => (
@@ -357,6 +368,8 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
       if (!ownsSave()) {
         return false;
       }
+      // черновик (YAML/meta) не трогается; причина остаётся в сводке до след. попытки
+      feedbackFail(feedbackToken, err);
       // Бэкенд отдаёт все ошибки графа списком (error.details.errors) — errorFrom
       // рендерит и локализует их разом; единственная ошибка — прежний тост.
       const apiErrors = err instanceof ApiRequestError ? err.errors : [];
@@ -374,6 +387,7 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
     setRawFlowYaml, loadFlowVersions, navigate, t,
     publicationOwner, authorityEpoch, confirmDialog,
     logicalFlowId, deps.validateBeforeSave,
+    feedbackBegin, feedbackFail, feedbackClear,
   ]);
 
   const updatePublishDialogOpen = useCallback((open: boolean): void => {
@@ -432,22 +446,26 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
           return;
         }
         const currentFlowId = flowMeta.flowId;
+        const feedbackToken = feedbackBegin();
         try {
           await deleteDraftApi(currentFlowId, flowVersion);
           if (!ownsDelete()) {
             return;
           }
+          feedbackClear();
           message.success(t('flowEditor.toastDraftDeleted'));
           navigate('/flows');
         } catch (err) {
           if (!ownsDelete()) {
             return;
           }
+          feedbackFail(feedbackToken, err);
           message.error(toRussianError((err as { message?: string })?.message, t('flowEditor.toastFailedDeleteDraft')));
         }
       },
     });
-  }, [deps.canDeleteDraft, flowMeta.flowId, flowVersion, navigate, publicationOwner, authorityEpoch, confirmDialog, t]);
+  }, [deps.canDeleteDraft, flowMeta.flowId, flowVersion, navigate, publicationOwner, authorityEpoch, confirmDialog, t,
+    feedbackBegin, feedbackFail, feedbackClear]);
 
   return {
     publishDialogOpen,
@@ -458,5 +476,6 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
     confirmPublish,
     openPublishDialog,
     deleteCurrentDraft,
+    saveFeedback,
   };
 }

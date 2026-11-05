@@ -116,7 +116,7 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
             if (displayName.isBlank()) {
                 throw new ValidationException("Display name cannot be blank");
             }
-            user.setDisplayName(displayName.trim());
+            user.setDisplayName(userAccountPolicy.normalizeDisplayName(displayName));
         }
 
         if (command.roles() != null || command.globalRole() != null || command.teamRole() != null || command.teamId() != null) {

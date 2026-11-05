@@ -5,12 +5,12 @@
  */
 
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, Col, Form, Input, Modal, Row, Select, Space, Switch, Table, Tag, Typography } from 'antd';
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
-import { isFormValidationError } from '@shared/index';
+import { ErrorSummary, createFieldFeedback, isFormValidationError } from '@shared/index';
 import { useMcpServers } from '../hooks';
 import {
   DEFAULT_MCP_FORM_VALUES,
@@ -33,7 +33,7 @@ interface McpServersSectionProps {
 export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Element {
   const modal = usePermissionModal(!readOnly);
   const { t } = useTranslation();
-  const { servers, loading, saving, submit, renderPreview, toggleEnabled, remove } = useMcpServers();
+  const { servers, loading, saving, saveFeedback, submit, renderPreview, toggleEnabled, remove } = useMcpServers();
   const mcpPreviewModeOptions: { value: McpServerPreviewMode; label: string }[] = [
     { value: 'DEFAULT', label: t('settingsPage.defaultConfig') },
     { value: 'codex', label: 'Codex' },
@@ -42,6 +42,15 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
     { value: 'claude', label: 'Claude' },
   ];
   const [form] = Form.useForm<McpServerFormValues>();
+  const fieldFeedback = useMemo(() => createFieldFeedback(form), [form]);
+  // Серверные ошибки видимых полей; черновик сохраняется до явного успеха
+  useEffect(() => {
+    if (saveFeedback.summaryError) {
+      fieldFeedback.apply(saveFeedback.summaryError);
+    } else {
+      fieldFeedback.clearAll();
+    }
+  }, [saveFeedback.summaryError, fieldFeedback]);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<McpServer | null>(null);
   const [jsonPreview, setJsonPreview] = useState(JSON.stringify(buildMcpConfigFromForm(DEFAULT_MCP_FORM_VALUES), null, 2));
@@ -64,11 +73,13 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
     setPreviewMode('DEFAULT');
     setAgentPreview({ path: '', content: '', format: '' });
     setAgentPreviewError(null);
+    saveFeedback.clear();
     setModalOpen(true);
   };
 
   const closeModal = (): void => {
     setModalOpen(false);
+    saveFeedback.clear();
     setEditing(null);
     setJsonPreviewError(null);
     setPreviewMode('DEFAULT');
@@ -267,12 +278,18 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
         okButtonProps={{ disabled: readOnly || Boolean(jsonPreviewError) }}
         width={1160}
       >
+        {saveFeedback.summaryError ? (
+          <ErrorSummary error={saveFeedback.summaryError} fallback={t('settingsPage.failedSaveMcpServer')} />
+        ) : null}
         <Form<McpServerFormValues>
           form={form}
           layout="vertical"
           disabled={readOnly}
           initialValues={DEFAULT_MCP_FORM_VALUES}
-          onValuesChange={(_, allValues) => {
+          onValuesChange={(changed, allValues) => {
+            for (const name of Object.keys(changed)) {
+              saveFeedback.onFieldEdit(name);
+            }
             if (applyingJsonPreviewRef.current) {
               return;
             }

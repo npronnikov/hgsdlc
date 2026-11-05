@@ -11,9 +11,10 @@
  * с RunLaunch — это намеренно в v1, оставляем как есть).
  */
 
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Button, Card, Form, Input, Modal, Select } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { ErrorSummary, createFieldFeedback } from '@shared/index';
 import type { UseScheduleResult } from '../hooks';
 import { ScheduleExternalGateBindings } from './ScheduleExternalGateBindings';
 import {
@@ -58,7 +59,23 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
     publishModeValue,
     requiredEnvVars,
     flowDetailsLoading,
+    saveFeedback,
   } = vm;
+
+  const fieldFeedback = useMemo(() => createFieldFeedback(form), [form]);
+  // Серверные ошибки видимых полей; черновик сохраняется до явного успеха
+  useEffect(() => {
+    if (saveFeedback.summaryError) {
+      fieldFeedback.apply(saveFeedback.summaryError);
+    } else {
+      fieldFeedback.clearAll();
+    }
+  }, [saveFeedback.summaryError, fieldFeedback]);
+  // Новое окно — чистая обратная связь
+  useEffect(() => {
+    saveFeedback.clear();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [createOpen, editingSchedule?.id]);
 
   const overlapLabelMap = overlapLabels(t);
   const gateModeLabelMap = gateModeLabels(t);
@@ -85,7 +102,18 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
       width={760}
       okText={editingSchedule ? t('common.save') : t('common.create')}
     >
-      <Form form={form} layout="vertical">
+      <Form
+        form={form}
+        layout="vertical"
+        onValuesChange={(changed: Record<string, unknown>) => {
+          for (const name of Object.keys(changed)) {
+            saveFeedback.onFieldEdit(name);
+          }
+        }}
+      >
+        {saveFeedback.summaryError ? (
+          <ErrorSummary error={saveFeedback.summaryError} fallback={t('schedule.errorCreateSchedule')} />
+        ) : null}
         <div className="schedule-form-grid">
           <Form.Item
             name="project_id"

@@ -128,7 +128,7 @@ export interface CatalogRepairResult {
   inserted?: number;
   updated?: number;
   skipped?: number;
-  errors?: { path?: string; message?: string }[];
+  errors?: { path?: string; message?: string; code?: string; violations?: unknown }[];
   message?: string;
   [key: string]: unknown;
 }

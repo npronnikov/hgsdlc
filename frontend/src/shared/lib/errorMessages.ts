@@ -182,19 +182,33 @@ const RULES: Rule[] = [
   { re: /execution_context transfer_mode=by_value is supported only for ai nodes: (.+)/i, msg: (_, id) => i18n.t('flowEditor.valTransferModeByValueAiOnly', { nodeId: id }) },
 ];
 
+/**
+ * Перевод строковой ошибки по RULES: null, если правило не найдено.
+ * toRussianError и единый formatter (errorText.ts) используют один источник
+ * правил — проекции не дублируются: новый formatter violations вызывает
+ * legacy-переводчик только для legacy-строк и server-safe messages.
+ */
+export function translateLegacyError(text: string): string | null {
+  const trimmed = (text ?? '').trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (/[\u0400-\u04FF]/.test(trimmed)) {
+    return trimmed;
+  }
+  for (const entry of RULES) {
+    const match = trimmed.match(entry.re);
+    if (match) {
+      return typeof entry.msg === 'function' ? entry.msg(...match) : i18n.t(entry.msg);
+    }
+  }
+  return null;
+}
+
 export function toRussianError(raw: unknown, fallback: string = i18n.t(DEFAULT_FALLBACK_KEY)): string {
   const text = raw == null ? '' : String(raw).trim();
   if (!text) {
     return fallback;
   }
-  if (/[\u0400-\u04FF]/.test(text)) {
-    return text;
-  }
-  for (const entry of RULES) {
-    const match = text.match(entry.re);
-    if (match) {
-      return typeof entry.msg === 'function' ? entry.msg(...match) : i18n.t(entry.msg);
-    }
-  }
-  return fallback;
+  return translateLegacyError(text) ?? fallback;
 }

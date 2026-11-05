@@ -183,7 +183,9 @@ public class SettingsRestMapper {
                 result.updated(),
                 result.skipped(),
                 result.errors() == null ? List.of() : result.errors().stream()
-                        .map(err -> new SettingsController.RepairErrorItem(err.path(), err.message()))
+                        .map(err -> new SettingsController.RepairErrorItem(
+                                err.path(), err.message(), err.code(),
+                                err.violations() == null ? List.of() : err.violations()))
                         .toList()
         );
     }

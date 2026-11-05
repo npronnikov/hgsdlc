@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { App as AntdApp, notification as staticNotification } from 'antd';
 import { i18n } from '@shared/i18n';
-import { toRussianError } from '@shared/lib/errorMessages';
+import { errorTexts } from '@shared/lib/errorText';
 
 type NotificationInstance = ReturnType<typeof AntdApp.useApp>['notification'];
 
@@ -66,33 +66,25 @@ function extractErrorReason(error: unknown): string {
   return '';
 }
 
-function extractErrorList(error: unknown): string[] {
-  if (error && typeof error === 'object' && Array.isArray((error as { errors?: unknown }).errors)) {
-    const items = (error as { errors: unknown[] }).errors;
-    return items
-      .filter((item): item is string => typeof item === 'string' && item.trim() !== '')
-      .map(normalizeReasonText);
-  }
-  return [];
-}
-
 const ERROR_LIST_LIMIT = 10;
 
-// Мульти-ошибки валидации (ApiRequestError.errors) рендерятся списком: заголовок =
-// fallback + счётчик, строки через '\n' (notification со style whiteSpace:pre-line).
-// Каждая строка проходит toRussianError — сырые бэкендовые тексты локализуются
-// единообразно для всех вызывателей errorFrom (editor/debug/publish).
-function errorListDescription(fallback: string, errors: string[]): string | null {
-  if (errors.length < 2) {
+// Мульти-ошибки валидации рендерятся списком: заголовок = fallback + счётчик,
+// строки через '\n' (notification со style whiteSpace:pre-line). Локализация
+// строк делает единый formatter (errorTexts): violations по rule/path/params,
+// legacy-строки — существующими переводами; сырые безопасные тексты сохраняются.
+// Toast остаётся кратким (срез + «… +N»): полный набор доступен в ErrorSummary.
+function errorListDescription(fallback: string, lines: string[], truncated: boolean): string | null {
+  const all = truncated ? [...lines, i18n.t('errors.truncatedNote')] : lines;
+  if (all.length < 2) {
     return null;
   }
-  const shown = errors.slice(0, ERROR_LIST_LIMIT);
-  const rest = errors.length - shown.length;
-  const lines = shown.map((item) => `• ${shortenReason(toRussianError(item, item))}`);
+  const shown = all.slice(0, ERROR_LIST_LIMIT);
+  const rest = all.length - shown.length;
+  const items = shown.map((line) => `• ${shortenReason(line)}`);
   if (rest > 0) {
-    lines.push(`… +${rest}`);
+    items.push(`… +${rest}`);
   }
-  return `${normalizeReasonText(fallback)} (${errors.length}):\n${lines.join('\n')}`;
+  return `${normalizeReasonText(fallback)} (${all.length}):\n${items.join('\n')}`;
 }
 
 function shortenReason(reason: string, maxLength = ERROR_REASON_LIMIT): string {
@@ -167,10 +159,15 @@ export const message = {
   info: (input: NotificationInput) => open('info', input),
   error: (input: NotificationInput) => open('error', input),
   errorFrom: (error: unknown, fallback: string, options?: { maxReasonLength?: number }) => {
-    const list = extractErrorList(error);
-    const listDescription = errorListDescription(fallback, list);
+    const { lines, truncated } = errorTexts(error);
+    const listDescription = errorListDescription(fallback, lines, truncated);
     if (listDescription !== null) {
       open('error', { description: listDescription, style: { whiteSpace: 'pre-line' } });
+      return;
+    }
+    if (lines.length === 1) {
+      // одна локализованная диагностика: тот же fallback-контракт, что и у reason
+      open('error', formatErrorMessage(fallback, { message: lines[0] }, options));
       return;
     }
     open('error', formatErrorMessage(fallback, error, options));

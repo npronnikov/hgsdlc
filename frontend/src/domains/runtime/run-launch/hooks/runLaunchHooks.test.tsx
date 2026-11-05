@@ -16,7 +16,7 @@ import {
   fetchRuntimeSettings,
   preflightRunModels,
 } from '../api';
-import { message } from '@shared/index';
+import { ApiRequestError, message, writeLastRunId } from '@shared/index';
 import type { PublishModeOption } from '@shared/index';
 import type { PipelineFlow, PipelineProject } from '@domains/project/pipeline';
 import { useRunLaunchActions } from './useRunLaunchActions';
@@ -250,6 +250,61 @@ describe('useRunLaunchActions', () => {
     expect(message.error).toHaveBeenCalledWith('Wait until coding agent models are loaded');
     expect(createRun).not.toHaveBeenCalled();
   });
+
+  // Фикстуры readable-validation-errors 9.5: recovery-code retry, персистентная
+  // обратная связь запуска (structured/transport), отсутствие ложного успеха.
+
+  it('retries model preflight and keeps feedback on a stale model confirmation', async () => {
+    vi.mocked(createRun).mockRejectedValue(new ApiRequestError(
+      'conflict: Model confirmation is stale, refresh models',
+      'RUN_MODEL_CONFIRMATION_STALE',
+      [],
+      409,
+    ));
+    const { result } = renderActions(preflightWithoutReplacement());
+
+    await act(async () => result.current.handleLaunch());
+
+    expect(mocks.retry).toHaveBeenCalled();
+    expect(result.current.saveFeedback.summaryError).toBeTruthy();
+    // ложного успеха нет: run id не записан, навигации нет
+    expect(writeLastRunId).not.toHaveBeenCalled();
+    expect(mocks.navigate).not.toHaveBeenCalled();
+  });
+
+  it('maps structured violations onto launch form fields', async () => {
+    vi.mocked(createRun).mockRejectedValue(new ApiRequestError(
+      'validation_error: Check the submitted values',
+      'validation_error',
+      [],
+      400,
+      [{ code: 'invalid_value', location: 'body', path: '/work_branch', message: 'x' }],
+    ));
+    const { result } = renderActions(preflightWithoutReplacement());
+
+    await act(async () => result.current.handleLaunch());
+
+    expect(result.current.saveFeedback.fieldErrors).toHaveProperty('work_branch');
+    expect(result.current.saveFeedback.summaryError).toBeTruthy();
+    expect(writeLastRunId).not.toHaveBeenCalled();
+  });
+
+  it('keeps a safe summary for transport failures and clears it on success', async () => {
+    vi.mocked(createRun).mockRejectedValue(new ApiRequestError(
+      'server_error: Internal error',
+      'server_error',
+      [],
+      500,
+    ));
+    const { result } = renderActions(preflightWithoutReplacement());
+
+    await act(async () => result.current.handleLaunch());
+    expect(result.current.saveFeedback.hasErrors).toBe(true);
+
+    vi.mocked(createRun).mockResolvedValue({ run_id: 'run-9' } as never);
+    await act(async () => result.current.handleLaunch());
+    expect(result.current.saveFeedback.summaryError).toBeNull();
+  });
 });
 
 function renderActions(
@@ -265,6 +320,8 @@ function renderActions(
       run_model: runModel,
       ...extraValues,
     }),
+    setFields: vi.fn(),
+    getFieldInstance: vi.fn().mockReturnValue({}),
   };
   return renderHook(() => useRunLaunchActions({
     form: form as never,
@@ -278,8 +335,16 @@ function renderActions(
   }));
 }
 
-function preflightWithReplacement(): RunModelPreflightResponse {
+function preflightWithoutReplacement(): RunModelPreflightResponse {
   return {
+    available_models: [{ model_id: 'model-a', name: 'Model A' }],
+    selected_model: 'model-a',
+    defaulted_node_ids: [],
+    unavailable_model_nodes: [],
+  };
+}
+
+function preflightWithReplacement(): RunModelPreflightResponse {  return {
     available_models: [{ model_id: 'model-a', name: 'Model A' }],
     selected_model: 'model-a',
     defaulted_node_ids: [],

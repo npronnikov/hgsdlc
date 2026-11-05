@@ -87,9 +87,10 @@ public class PersistenceAdaptersConfig {
 
     @Bean
     public McpServerSettingsRepository mcpServerSettingsRepository(
-            McpServerSettingsJpaRepository mcpServerSettingsRepository
+            McpServerSettingsJpaRepository mcpServerSettingsRepository,
+            ru.hgd.sdlc.application.shared.conflict.ConcurrentInsertConflictClassifier conflictClassifier
     ) {
-        return new McpServerSettingsRepositoryImpl(mcpServerSettingsRepository);
+        return new McpServerSettingsRepositoryImpl(mcpServerSettingsRepository, conflictClassifier);
     }
 
     @Bean
@@ -118,8 +119,11 @@ public class PersistenceAdaptersConfig {
     }
 
     @Bean
-    public UserRepository userRepository(UserJpaRepository userRepository) {
-        return new UserRepositoryImpl(userRepository);
+    public UserRepository userRepository(
+            UserJpaRepository userRepository,
+            ru.hgd.sdlc.application.shared.conflict.ConcurrentInsertConflictClassifier conflictClassifier
+    ) {
+        return new UserRepositoryImpl(userRepository, conflictClassifier);
     }
 
     @Bean
@@ -133,17 +137,22 @@ public class PersistenceAdaptersConfig {
     public SkillRepository skillRepository(
             SkillJpaRepository skillRepository,
             SkillFileJpaRepository skillFileRepository,
-            TagJpaRepository tagRepository
+            TagJpaRepository tagRepository,
+            ru.hgd.sdlc.adapters.persistence.catalog.TagProvisioningAdapter tagProvisioning,
+            ru.hgd.sdlc.application.shared.conflict.ConcurrentInsertConflictClassifier conflictClassifier
     ) {
-        return new SkillRepositoryImpl(skillRepository, skillFileRepository, tagRepository);
+        return new SkillRepositoryImpl(skillRepository, skillFileRepository, tagRepository, tagProvisioning,
+                conflictClassifier);
     }
 
     @Bean
     public SubagentRepository subagentRepository(
             SubagentJpaRepository subagentRepository,
-            TagJpaRepository tagRepository
+            TagJpaRepository tagRepository,
+            ru.hgd.sdlc.adapters.persistence.catalog.TagProvisioningAdapter tagProvisioning,
+            ru.hgd.sdlc.application.shared.conflict.ConcurrentInsertConflictClassifier conflictClassifier
     ) {
-        return new SubagentRepositoryImpl(subagentRepository, tagRepository);
+        return new SubagentRepositoryImpl(subagentRepository, tagRepository, tagProvisioning, conflictClassifier);
     }
 
     @Bean
@@ -285,8 +294,11 @@ public class PersistenceAdaptersConfig {
     }
 
     @Bean
-    public WorkflowRepository workflowRepository(WorkflowJpaRepository workflowRepository) {
-        return new WorkflowRepositoryImpl(workflowRepository);
+    public WorkflowRepository workflowRepository(
+            WorkflowJpaRepository workflowRepository,
+            ru.hgd.sdlc.application.shared.conflict.ConcurrentInsertConflictClassifier conflictClassifier
+    ) {
+        return new WorkflowRepositoryImpl(workflowRepository, conflictClassifier);
     }
 
     @Bean

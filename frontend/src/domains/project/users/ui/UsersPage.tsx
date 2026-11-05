@@ -74,9 +74,11 @@ export function UsersPage(): JSX.Element {
   const handleUserAction = useCallback(
     (record: AdminUser, action: UserAction) => {
       if (action === 'edit') {
+        usersApi.saveFeedback.clear();
         setEditingUser(record);
         setModalOpen(true);
       } else if (action === 'password') {
+        usersApi.saveFeedback.clear();
         setPwdTarget(record);
         setPwdModalOpen(true);
       } else if (action === 'delete') {
@@ -137,14 +139,16 @@ export function UsersPage(): JSX.Element {
   );
 
   const openCreateUser = useCallback(() => {
+    usersApi.saveFeedback.clear();
     setEditingUser(null);
     setModalOpen(true);
-  }, []);
+  }, [usersApi]);
 
   const openCreateTeam = useCallback(() => {
+    teamsApi.saveFeedback.clear();
     setEditingTeam(null);
     setTeamModalOpen(true);
-  }, []);
+  }, [teamsApi]);
 
   const userColumns = useMemo(
     () => buildUserColumns(handleUserAction, isSelf, t, roleCatalog),
@@ -207,6 +211,7 @@ export function UsersPage(): JSX.Element {
             teamStatsById={teamStatsById}
             onSelectTeam={(teamId) => setSelectedTeamIdFromUrl(teamId)}
             onEdit={(team) => {
+              teamsApi.saveFeedback.clear();
               setEditingTeam(team);
               setTeamModalOpen(true);
             }}
@@ -445,30 +450,36 @@ export function UsersPage(): JSX.Element {
         submitting={submitting}
         teamOptions={teamOptions}
         isSelf={isSelf}
+        saveFeedback={usersApi.saveFeedback}
         onSubmit={handleUserSubmit}
         onClose={() => {
           setModalOpen(false);
           setEditingUser(null);
+          usersApi.saveFeedback.clear();
         }}
       />
       <PasswordFormSection
         target={pwdTarget}
         open={pwdModalOpen}
         submitting={submitting}
+        saveFeedback={usersApi.saveFeedback}
         onSubmit={handlePasswordSubmit}
         onClose={() => {
           setPwdModalOpen(false);
           setPwdTarget(null);
+          usersApi.saveFeedback.clear();
         }}
       />
       <TeamFormSection
         editingTeam={editingTeam}
         open={teamModalOpen}
         submitting={submitting}
+        saveFeedback={teamsApi.saveFeedback}
         onSubmit={handleTeamSubmit}
         onClose={() => {
           setTeamModalOpen(false);
           setEditingTeam(null);
+          teamsApi.saveFeedback.clear();
         }}
       />
     </div>

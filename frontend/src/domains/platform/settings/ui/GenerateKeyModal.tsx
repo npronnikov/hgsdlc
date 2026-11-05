@@ -3,11 +3,11 @@
  * Дословный порт из pages/Settings.jsx.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button, DatePicker, Form, Input, Modal, Select } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import { useTranslation } from 'react-i18next';
-import { message } from '@shared/index';
+import { ErrorSummary, createFieldFeedback, message, useServerFeedback } from '@shared/index';
 import { createApiKey, listActiveProjects } from '../hooks';
 
 interface GenerateKeyModalProps {
@@ -34,8 +34,20 @@ export function GenerateKeyModal({
   const [flows, setFlows] = useState<{ id: string; name?: string }[]>([]);
   const [flowsLoading, setFlowsLoading] = useState(false);
   const [selectedFlows, setSelectedFlows] = useState<string[]>([]);
+  const feedback = useServerFeedback();
+  const fieldFeedback = useMemo(() => createFieldFeedback(form), [form]);
+
+  // Серверные ошибки видимых полей; черновик сохраняется до явного успеха
+  useEffect(() => {
+    if (feedback.summaryError) {
+      fieldFeedback.apply(feedback.summaryError);
+    } else {
+      fieldFeedback.clearAll();
+    }
+  }, [feedback.summaryError, fieldFeedback]);
 
   useEffect(() => {
+    feedback.clear();
     if (!open) return;
     form.resetFields();
     setSelectedFlows([]);
@@ -44,6 +56,7 @@ export function GenerateKeyModal({
       .then(setFlows)
       .catch(() => setFlows([]))
       .finally(() => setFlowsLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, form]);
 
   const handleSubmit = async (): Promise<void> => {
@@ -58,14 +71,19 @@ export function GenerateKeyModal({
       return;
     }
     setLoading(true);
+    const feedbackToken = feedback.begin();
     try {
       const result = await createApiKey({
         name: values.name,
         expires_at: values.expires_at.toISOString(),
         allowed_project_ids: selectedFlows,
       });
+      if (!feedback.isCurrent(feedbackToken)) return;
+      feedback.clear();
       onCreated(result?.api_key || result?.key?.api_key || '');
     } catch (err) {
+      if (!feedback.isCurrent(feedbackToken)) return;
+      feedback.fail(feedbackToken, err);
       message.errorFrom(err as Error, t('settingsPage.failedToCreateApiKey'));
     } finally {
       setLoading(false);
@@ -99,7 +117,20 @@ export function GenerateKeyModal({
         </Button>,
       ]}
     >
-      <Form form={form} layout="vertical" style={{ marginTop: 12 }} disabled={readOnly}>
+      {feedback.summaryError ? (
+        <ErrorSummary error={feedback.summaryError} fallback={t('settingsPage.failedToCreateApiKey')} />
+      ) : null}
+      <Form
+        form={form}
+        layout="vertical"
+        style={{ marginTop: 12 }}
+        disabled={readOnly}
+        onValuesChange={(changed: Partial<GenerateKeyFormValues>) => {
+          for (const name of Object.keys(changed)) {
+            feedback.onFieldEdit(name);
+          }
+        }}
+      >
         <Form.Item label={t('settingsPage.name')} name="name" rules={[{ required: true, message: t('settingsPage.nameRequired') }]}>
           <Input placeholder={t('settingsPage.ciPipelineKeyPlaceholder')} />
         </Form.Item>

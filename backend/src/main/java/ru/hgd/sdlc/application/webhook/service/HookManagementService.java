@@ -10,6 +10,8 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.domain.webhook.OutboundHookEntity;
 import ru.hgd.sdlc.domain.webhook.WebhookEvent;
+import ru.hgd.sdlc.application.shared.validation.CatalogStorageRules;
+import ru.hgd.sdlc.application.shared.validation.ViolationCollector;
 
 import java.time.Instant;
 import java.util.List;
@@ -62,7 +64,30 @@ public class HookManagementService {
                 .token(TextUtil.trimToNull(token))
                 .createdAt(Instant.now())
                 .build();
-        return webhookRepository.saveOutboundHook(entity);
+        validateStorage(entity);
+        try {
+            return webhookRepository.saveOutboundHook(entity);
+        } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+            throw classifyNameConflict(ex, normalizedName);
+        }
+    }
+
+    /**
+     * P02: только известное ограничение uq_outbound_hook_project_name
+     * (конкурентный create того же имени в проекте) становится конфликтом;
+     * неизвестные integrity-сбои не маскируются.
+     */
+    private RuntimeException classifyNameConflict(
+            org.springframework.dao.DataIntegrityViolationException ex, String name) {
+        Throwable root = ex.getMostSpecificCause();
+        String detail = root.getMessage() == null
+                ? ""
+                : root.getMessage().toLowerCase(java.util.Locale.ROOT);
+        if (detail.contains("uq_outbound_hook_project_name")) {
+            return new ru.hgd.sdlc.domain.shared.ConflictException(
+                    "Outbound hook already exists: " + name);
+        }
+        throw ex;
     }
 
     public OutboundHookEntity getOutbound(UUID projectId, UUID id) {
@@ -98,7 +123,23 @@ public class HookManagementService {
         entity.setEvent(parseEvent(event));
         entity.setHeaderName(normalizeHeaderName(headerName));
         entity.setToken(TextUtil.trimToNull(token));
-        return webhookRepository.saveOutboundHook(entity);
+        validateStorage(entity);
+        try {
+            return webhookRepository.saveOutboundHook(entity);
+        } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+            throw classifyNameConflict(ex, normalizedName);
+        }
+    }
+
+    /** V08: name/header_name 128, display_name 255, url/token 2048 — до записи; токен не отражается. */
+    private void validateStorage(OutboundHookEntity entity) {
+        ViolationCollector storage = new ViolationCollector();
+        CatalogStorageRules.text(storage, "/name", "name", entity.getName(), 128);
+        CatalogStorageRules.text(storage, "/display_name", "display_name", entity.getDisplayName(), 255);
+        CatalogStorageRules.text(storage, "/url", "url", entity.getUrl(), 2048);
+        CatalogStorageRules.text(storage, "/header_name", "header_name", entity.getHeaderName(), 128);
+        CatalogStorageRules.text(storage, "/token", "token", entity.getToken(), 2048);
+        storage.throwIfAny();
     }
 
     @Transactional

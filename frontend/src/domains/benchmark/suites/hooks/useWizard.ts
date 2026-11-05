@@ -8,7 +8,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { apiRequest, message } from '@shared/index';
+import { apiRequest, message, useServerFeedback } from '@shared/index';
+import type { ServerFeedback } from '@shared/index';
 import { fetchRuntimeSettings } from '@domains/runtime/run-launch';
 import { createSuite, listBenchProjects, listProjectTasks } from '../api/suitesApi';
 import { MERGE_THRESHOLD } from '../model/constants';
@@ -101,6 +102,8 @@ export function useWizard() {
   const [filter, setFilter] = useState<WizardTaskFilter>({ q: '', tag: '', diff: '' });
   const [submitting, setSubmitting] = useState(false);
   const [submittedId, setSubmittedId] = useState<string | null>(null);
+  /** Персистентная обратная связь создания suite (тост + summary). */
+  const saveFeedback: ServerFeedback = useServerFeedback();
 
   const [flowPins, setFlowPins] = useState<string[]>([]);
   const [modelOptions, setModelOptions] = useState<string[]>([]);
@@ -338,15 +341,17 @@ export function useWizard() {
         taskIds,
       };
       const suite = await createSuite(payload);
+      saveFeedback.clear();
       setSubmittedId(suite.id);
       return suite.id;
     } catch (err) {
+      saveFeedback.record(err);
       message.errorFrom(err, t('bench.wizard.createFailed'));
       return null;
     } finally {
       setSubmitting(false);
     }
-  }, [ready, submitting, submittedId, name, projectId, gates, judgeFlow, variants, taskIds, t]);
+  }, [ready, submitting, submittedId, name, projectId, gates, judgeFlow, variants, taskIds, saveFeedback, t]);
 
   return {
     // данные
@@ -381,6 +386,7 @@ export function useWizard() {
     // режимы
     submitting,
     submittedId,
+    saveFeedback,
     // действия
     changeName,
     setVariantLabel,

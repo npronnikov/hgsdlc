@@ -182,6 +182,7 @@ class RunLifecycleServiceTest {
                 workspaceFs,
                 new FlowSnapshotPathNormalizer(),
                 createRunValidator,
+
                 Mockito.mock(RunWorkspaceBootstrap.class),
                 revisitWorkspaceService,
                 projectRepository,
@@ -287,6 +288,43 @@ class RunLifecycleServiceTest {
         Assertions.assertTrue(ex.getMessage().contains("Cannot start run for target branch 'main'"));
         Assertions.assertTrue(ex.getMessage().contains("blocking run " + blockingRunId));
         Assertions.assertTrue(ex.getMessage().contains("status running"));
+    }
+
+    // V14: исторический flow за пределами runtime boundary отклоняется при новом
+    // запуске до создания run (node ID > 255), без переписывания истории
+    @Test
+    void createRunRevalidatesStoredFlowBoundaryBeforePersistence() {
+        UUID projectId = UUID.randomUUID();
+        String oversizedNodeId = "n".repeat(256);
+        CreateRunCommand command = new CreateRunCommand(
+                projectId, "main", "old-flow@1.0", "Implement feature",
+                "run_console", "isolated_attempt_sessions", "local", null, null, false
+        );
+        Project project = Project.builder()
+                .id(projectId).status(ProjectStatus.ACTIVE).name("Project")
+                .createdAt(Instant.now()).updatedAt(Instant.now()).build();
+        FlowVersion flowVersion = FlowVersion.builder()
+                .id(UUID.randomUUID()).flowId("old-flow").version("1.0").canonicalName("old-flow@1.0")
+                .status(FlowStatus.PUBLISHED).lifecycleStatus(FlowLifecycleStatus.ACTIVE)
+                .codingAgent("claude").title("Old Flow").startNodeId(oversizedNodeId)
+                .flowYaml("id: old-flow\n").savedBy("admin").savedAt(Instant.now()).build();
+        FlowModel flowModel = FlowModel.builder()
+                .id("old-flow").startNodeId(oversizedNodeId)
+                .nodes(List.of(NodeModel.builder().id(oversizedNodeId).nodeKind("terminal").build()))
+                .build();
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        Mockito.when(flowVersionRepository.findFirstByCanonicalName("old-flow@1.0"))
+                .thenReturn(Optional.of(flowVersion));
+        Mockito.when(catalogContentResolver.resolveFlowYaml(flowVersion)).thenReturn("id: old-flow\n");
+        Mockito.when(flowYamlParser.parse("id: old-flow\n")).thenReturn(flowModel);
+
+        ValidationException ex = Assertions.assertThrows(ValidationException.class,
+                () -> service.createRun(command, null));
+        Assertions.assertEquals("max_length", ex.getViolations().get(0).code());
+        Assertions.assertEquals("/flow_yaml/nodes/0/id", ex.getViolations().get(0).path());
+        Mockito.verify(runRepository, Mockito.never()).save(Mockito.any());
+        // история не переписана: flowVersion остался как был
+        Assertions.assertEquals(oversizedNodeId, flowVersion.getStartNodeId());
     }
 
     @Test
@@ -2446,6 +2484,7 @@ class RunLifecycleServiceTest {
                 workspaceFs,
                 new FlowSnapshotPathNormalizer(),
                 createRunValidator,
+
                 Mockito.mock(RunWorkspaceBootstrap.class),
                 revisitWorkspaceService,
                 projectRepository,

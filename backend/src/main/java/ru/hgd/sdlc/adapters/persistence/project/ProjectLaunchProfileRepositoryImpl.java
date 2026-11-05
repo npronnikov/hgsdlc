@@ -21,7 +21,9 @@ public class ProjectLaunchProfileRepositoryImpl implements ProjectLaunchProfileR
 
     @Override
     public ProjectLaunchProfileEntity save(ProjectLaunchProfileEntity entity) {
-        return repository.save(entity);
+        // flush на месте: конфликты уникальности/версии должны всплывать внутри
+        // try/catch вызывающего, а не на commit (иначе классификация недостижима)
+        return repository.saveAndFlush(entity);
     }
 
     @Override

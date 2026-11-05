@@ -184,7 +184,7 @@ export function useFlowEditProposal(
         endChain();
         dismissAssistantProposal(id);
       })
-      .catch(() => message.error(t('assistant.proposalDecideFailed')))
+      .catch((err: unknown) => message.errorFrom(err as Error, t('assistant.proposalDecideFailed')))
       .finally(() => setDeciding(false));
   }, [endChain, t]);
 
@@ -196,7 +196,7 @@ export function useFlowEditProposal(
     dismissAssistantProposal(id);
     setDeciding(true);
     void decideAssistantProposal(id, 'decline')
-      .catch(() => message.error(t('assistant.proposalDecideFailed')))
+      .catch((err: unknown) => message.errorFrom(err as Error, t('assistant.proposalDecideFailed')))
       .finally(() => setDeciding(false));
   }, [discardPreview, t]);
 

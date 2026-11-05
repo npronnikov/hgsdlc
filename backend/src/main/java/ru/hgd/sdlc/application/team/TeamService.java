@@ -8,15 +8,19 @@ import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.ValidationViolation;
+import ru.hgd.sdlc.domain.shared.ViolationCodes;
 import ru.hgd.sdlc.domain.team.Team;
 import ru.hgd.sdlc.domain.team.TeamStatus;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
 public class TeamService {
+    private static final int NAME_MAX = 255;
     private final TeamRepository teamRepository;
 
     public TeamService(TeamRepository teamRepository) {
@@ -88,6 +92,22 @@ public class TeamService {
         String normalized = normalize(value);
         if (normalized == null) {
             throw new ValidationException(required ? "name is required" : "name must not be blank");
+        }
+        // V06: team name хранится в varchar(255).
+        if (normalized.length() > NAME_MAX) {
+            throw new ValidationException("name must be at most " + NAME_MAX + " characters",
+                    List.of("name must be at most " + NAME_MAX + " characters"),
+                    List.of(ValidationViolation.body(ViolationCodes.MAX_LENGTH, "/name",
+                            "name must be at most " + NAME_MAX + " characters",
+                            Map.of("max", NAME_MAX, "unit", "characters"))),
+                    false);
+        }
+        if (normalized.indexOf('\u0000') >= 0) {
+            throw new ValidationException("name must not contain the U+0000 character",
+                    List.of("name must not contain the U+0000 character"),
+                    List.of(ValidationViolation.body(ViolationCodes.INVALID_TEXT, "/name",
+                            "name must not contain the U+0000 character")),
+                    false);
         }
         return normalized;
     }

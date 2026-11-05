@@ -4,8 +4,15 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.command.CreateRunScheduleCommand;
+import ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry;
+import ru.hgd.sdlc.application.execution.result.ScheduleLaunchOutcome;
+import ru.hgd.sdlc.application.shared.validation.ViolationCollector;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
+import ru.hgd.sdlc.domain.shared.ValidationViolation;
+import ru.hgd.sdlc.domain.shared.ViolationCodes;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -34,9 +41,7 @@ public class RunScheduleRestMapper {
                 request.gateMode(),
                 request.workBranch(),
                 request.env(),
-                request.outboundHooks() == null ? java.util.List.of() : request.outboundHooks().stream()
-                        .map(hook -> new ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry(hook.hookId()))
-                        .toList(),
+                outboundHookEntries(request.outboundHooks()),
                 request.debugMode(),
                 request.cronExpr(),
                 request.timezone(),
@@ -49,7 +54,33 @@ public class RunScheduleRestMapper {
         );
     }
 
+    /** V12: null-элемент outbound_hooks — 400 с индексом вместо NPE. */
+    private List<RunOutboundHookEntry> outboundHookEntries(List<RuntimeController.RunOutboundHookRequest> hooks) {
+        if (hooks == null) {
+            return List.of();
+        }
+        ViolationCollector collector = new ViolationCollector();
+        List<RunOutboundHookEntry> entries = new ArrayList<>();
+        for (int i = 0; i < hooks.size(); i++) {
+            RuntimeController.RunOutboundHookRequest hook = hooks.get(i);
+            if (hook == null) {
+                collector.add(new ValidationViolation(ViolationCodes.REQUIRED,
+                        ValidationViolation.Location.BODY,
+                        "/outbound_hooks/" + i, "outbound_hooks must not contain null elements", null));
+                continue;
+            }
+            entries.add(new RunOutboundHookEntry(hook.hookId()));
+        }
+        collector.throwIfAny();
+        return List.copyOf(entries);
+    }
+
     public RunScheduleController.RunScheduleResponse toResponse(RunScheduleEntity schedule) {
+        return toResponse(schedule, null);
+    }
+
+    public RunScheduleController.RunScheduleResponse toResponse(RunScheduleEntity schedule,
+                                                                ScheduleLaunchOutcome triggerOutcome) {
         return new RunScheduleController.RunScheduleResponse(
                 schedule.getId(),
                 schedule.getProjectId(),
@@ -80,8 +111,49 @@ public class RunScheduleRestMapper {
                 schedule.getFlowRepositoryAlias(),
                 parseStringMap(schedule.getRepositoryBranchOverridesJson()),
                 parseStringMap(schedule.getExternalGateBindingsJson()),
-                schedule.getLastLaunchErrorCode()
+                schedule.getLastLaunchErrorCode(),
+                parseLastLaunchError(schedule.getLastLaunchErrorJson()),
+                toTriggerResult(triggerOutcome)
         );
+    }
+
+    /** Safe-проекция сохранённой диагностики; битый JSON не должен ломать read. */
+    private Object parseLastLaunchError(String rawJson) {
+        if (rawJson == null || rawJson.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readTree(rawJson);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private Map<String, Object> toTriggerResult(ScheduleLaunchOutcome outcome) {
+        if (outcome == null) {
+            return null;
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (outcome.created()) {
+            result.put("status", "created");
+            result.put("run_id", outcome.runId() == null ? null : outcome.runId().toString());
+            return result;
+        }
+        result.put("status", "failed");
+        Map<String, Object> error = new LinkedHashMap<>();
+        error.put("code", outcome.errorCode());
+        try {
+            Map<String, Object> projected = objectMapper.readValue(
+                    outcome.errorJson() == null ? "{}" : outcome.errorJson(),
+                    new TypeReference<Map<String, Object>>() {
+                    });
+            error.putAll(projected);
+            error.put("code", outcome.errorCode());
+        } catch (Exception ignored) {
+            error.put("message", "Scheduled run could not be created");
+        }
+        result.put("error", error);
+        return result;
     }
 
     private List<String> parseStringList(String rawJson) {

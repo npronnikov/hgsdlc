@@ -244,4 +244,49 @@ describe('ExternalGatesSection', () => {
     expect(await screen.findByText(/used by an active run/)).toBeInTheDocument();
     expect(reload).not.toHaveBeenCalled();
   });
+
+  // Фикстуры readable-validation-errors 9.4: персистентная обратная связь
+  // модалки адаптера (structured + legacy), черновик цел, секрет не отображается.
+
+  it('marks fields and keeps the draft when create fails with structured violations', async () => {
+    create.mockRejectedValue(new ApiRequestError('validation_error: Check the submitted values', 'validation_error', [], 400, [
+      { code: 'max_length', location: 'body', path: '/display_name', message: 'x', params: { max: 64, unit: 'characters' } },
+      { code: 'invalid_text', location: 'body', path: '/config_yaml', message: 'y' },
+    ]));
+    page();
+    fireEvent.click(screen.getByRole('button', { name: /Add adapter/ }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Display name'), { target: { value: 'CI cluster' } });
+    fireEvent.change(within(dialog).getByLabelText('Outbound secret'), { target: { value: 'jenkins-s3cr3t' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create' }));
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent('maximum 64 characters');
+    expect(alert).toHaveTextContent('contains forbidden characters');
+    await waitFor(() =>
+      expect(screen.getAllByText(/maximum 64 characters/).length).toBeGreaterThanOrEqual(2),
+    );
+    expect(within(dialog).getByLabelText('Display name')).toHaveValue('CI cluster');
+    expect(dialog).toBeInTheDocument();
+    expect(alert).not.toHaveTextContent('jenkins-s3cr3t');
+    for (const explain of document.querySelectorAll('.ant-form-item-explain')) {
+      expect(explain.textContent).not.toContain('jenkins-s3cr3t');
+    }
+  });
+
+  it('shows an unknown legacy message verbatim and keeps the adapter draft', async () => {
+    update.mockRejectedValue(new ApiRequestError('bad_request: Jenkins job path must be folder/job-name', 'bad_request', [
+      'Jenkins job path must be folder/job-name',
+    ], 400));
+    page();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Outbound secret'), { target: { value: 'jenkins-s3cr3t' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent('Jenkins job path must be folder/job-name');
+    expect(within(dialog).getByLabelText('Display name')).toHaveValue(adapter.display_name);
+    expect(alert).not.toHaveTextContent('jenkins-s3cr3t');
+  });
 });

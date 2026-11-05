@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.assistant.service;
 
+import ru.hgd.sdlc.application.shared.security.SecretRedactor;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;

@@ -17,14 +17,20 @@ public class SkillRepositoryImpl implements SkillRepository {
     private final SkillJpaRepository skillRepository;
     private final SkillFileJpaRepository skillFileRepository;
     private final TagJpaRepository tagRepository;
+    private final ru.hgd.sdlc.adapters.persistence.catalog.TagProvisioningAdapter tagProvisioning;
+    private final ru.hgd.sdlc.application.shared.conflict.ConcurrentInsertConflictClassifier conflictClassifier;
     public SkillRepositoryImpl(
             SkillJpaRepository skillRepository,
             SkillFileJpaRepository skillFileRepository,
-            TagJpaRepository tagRepository
+            TagJpaRepository tagRepository,
+            ru.hgd.sdlc.adapters.persistence.catalog.TagProvisioningAdapter tagProvisioning,
+            ru.hgd.sdlc.application.shared.conflict.ConcurrentInsertConflictClassifier conflictClassifier
     ) {
         this.skillRepository = skillRepository;
         this.skillFileRepository = skillFileRepository;
         this.tagRepository = tagRepository;
+        this.tagProvisioning = tagProvisioning;
+        this.conflictClassifier = conflictClassifier;
     }
     @Override
     public Optional<SkillVersion> findFirstBySkillIdAndStatusOrderBySavedAtDesc(String skillId, SkillStatus status) {
@@ -94,7 +100,21 @@ public class SkillRepositoryImpl implements SkillRepository {
     }
     @Override
     public SkillVersion save(SkillVersion skillVersion) {
-        return skillRepository.save(skillVersion);
+        try {
+            return skillRepository.saveAndFlush(skillVersion);
+        } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+            // P01: конкурентный first-create того же canonical_name — известный
+            // conflict 409; неизвестные integrity-сбои не маскируются.
+            ru.hgd.sdlc.domain.shared.ConflictException conflict =
+                    conflictClassifier.asConflictIfConcurrentlyCreated(
+                            () -> skillRepository.findFirstByCanonicalName(skillVersion.getCanonicalName())
+                                    .filter(found -> !found.getId().equals(skillVersion.getId())),
+                            "Skill version already exists (created concurrently): " + skillVersion.getCanonicalName());
+            if (conflict != null) {
+                throw conflict;
+            }
+            throw ex;
+        }
     }
     @Override
     public SkillVersion saveAndFlush(SkillVersion skillVersion) {
@@ -130,6 +150,8 @@ public class SkillRepositoryImpl implements SkillRepository {
     }
     @Override
     public List<TagEntity> saveAllTags(List<TagEntity> tags) {
-        return tagRepository.saveAll(tags);
+        // P01: get-or-create с обработкой гонки в отдельной транзакции
+        tagProvisioning.createTags(tags);
+        return tags;
     }
 }

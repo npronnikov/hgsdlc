@@ -35,7 +35,7 @@ public class FlowYamlParser {
         normalizeVersion(root);
         normalizeNodeTypes(root);
         validateAndNormalizeAssignments(root);
-        schemaValidator.validate(root, "schemas/flow.schema.json");
+        schemaValidator.validate(root, "schemas/flow.schema.json", "/flow_yaml");
         validateNodes(root);
         return toModel(root);
     }
@@ -43,9 +43,19 @@ public class FlowYamlParser {
     private JsonNode readTree(String yaml) {
         try {
             return yamlMapper.readTree(yaml);
-        } catch (IOException ex) {
-            throw new ValidationException("Invalid flow_yaml: " + ex.getMessage());
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            // Координаты парсера безопасны; сырое сообщение Jackson содержит фрагменты
+            // исходного документа — наружу не отдаём.
+            throw new ValidationException("Invalid flow_yaml: " + safeParseLocation(ex));
         }
+    }
+
+    static String safeParseLocation(com.fasterxml.jackson.core.JsonProcessingException ex) {
+        com.fasterxml.jackson.core.JsonLocation location = ex.getLocation();
+        if (location != null && location.getLineNr() > 0) {
+            return "malformed document at line " + location.getLineNr() + ", column " + location.getColumnNr();
+        }
+        return "malformed document";
     }
 
     private void normalizeVersion(JsonNode root) {
@@ -71,13 +81,15 @@ public class FlowYamlParser {
         if (nodes == null || !nodes.isArray()) {
             return;
         }
-        for (JsonNode node : nodes) {
+        for (int i = 0; i < nodes.size(); i++) {
+            JsonNode node = nodes.get(i);
             String type = text(node.get("type"));
             String schemaPath = resolveSchema(type);
             if (schemaPath == null) {
                 throw new ValidationException("Unsupported node type or kind");
             }
-            schemaValidator.validate(node, schemaPath);
+            // Путь нарушения привязан к индексу узла во входном документе.
+            schemaValidator.validate(node, schemaPath, "/flow_yaml/nodes/" + i);
         }
     }
 

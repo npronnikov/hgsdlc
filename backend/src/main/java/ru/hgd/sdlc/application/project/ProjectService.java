@@ -18,6 +18,10 @@ import ru.hgd.sdlc.application.project.query.ListProjectsQuery;
 import ru.hgd.sdlc.application.project.result.ProjectRepositoryResult;
 import ru.hgd.sdlc.application.project.result.ProjectResult;
 import ru.hgd.sdlc.application.project.result.ProjectSummaryResult;
+import ru.hgd.sdlc.application.shared.validation.GitRefRules;
+import ru.hgd.sdlc.application.shared.validation.StorageConstraints;
+import ru.hgd.sdlc.application.shared.validation.ViolationCollector;
+import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
 import ru.hgd.sdlc.domain.project.RepositoryAlias;
@@ -25,6 +29,8 @@ import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.ValidationViolation;
+import ru.hgd.sdlc.domain.shared.ViolationCodes;
 
 import java.time.Instant;
 import java.util.Comparator;
@@ -38,24 +44,39 @@ import java.util.UUID;
 @Service
 public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCase {
     private static final String DEFAULT_BRANCH = "main";
+    private static final int NAME_MAX = 255;
+    private static final int DESCRIPTION_MAX = 2000;
+    private static final int REPO_URL_MAX = 512;
+    private static final int DEFAULT_BRANCH_MAX = 255;
 
     private final ProjectRepository repository;
     private final ProjectRepositoryRefRepository repositoryRefs;
     private final ProjectScmProviderValidator scmProviderValidator;
+    private final TeamRepository teamRepository;
 
     public ProjectService(ProjectRepository repository, ProjectRepositoryRefRepository repositoryRefs) {
-        this(repository, repositoryRefs, null);
+        this(repository, repositoryRefs, null, null);
+    }
+
+    public ProjectService(
+            ProjectRepository repository,
+            ProjectRepositoryRefRepository repositoryRefs,
+            ProjectScmProviderValidator scmProviderValidator
+    ) {
+        this(repository, repositoryRefs, scmProviderValidator, null);
     }
 
     @Autowired
     public ProjectService(
             ProjectRepository repository,
             ProjectRepositoryRefRepository repositoryRefs,
-            ProjectScmProviderValidator scmProviderValidator
+            ProjectScmProviderValidator scmProviderValidator,
+            TeamRepository teamRepository
     ) {
         this.repository = repository;
         this.repositoryRefs = repositoryRefs;
         this.scmProviderValidator = scmProviderValidator;
+        this.teamRepository = teamRepository;
     }
 
     @Override
@@ -87,6 +108,14 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         if (name == null) {
             throw new ValidationException("name is required");
         }
+        // V05/V12/V17: лимиты и team reference проверяются до записи (после authorization).
+        ViolationCollector storage = new ViolationCollector();
+        StorageConstraints.maxLengthBody(storage, "/name", "name", name, NAME_MAX);
+        StorageConstraints.noNullCharacterBody(storage, "/name", "name", name);
+        StorageConstraints.maxLengthBody(storage, "/description", "description", description, DESCRIPTION_MAX);
+        StorageConstraints.noNullCharacterBody(storage, "/description", "description", description);
+        requireExistingTeam(storage, command.teamId());
+        storage.throwIfAny();
 
         Instant now = Instant.now();
         UUID projectId = UUID.randomUUID();
@@ -128,22 +157,30 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         }
 
         boolean updated = false;
+        ViolationCollector storage = new ViolationCollector();
         if (command.name() != null) {
             String name = normalize(command.name());
             if (name == null) {
                 throw new ValidationException("name must not be blank");
             }
+            StorageConstraints.maxLengthBody(storage, "/name", "name", name, NAME_MAX);
+            StorageConstraints.noNullCharacterBody(storage, "/name", "name", name);
             project.setName(name);
             updated = true;
         }
         if (command.description() != null) {
-            project.setDescription(normalize(command.description()));
+            String description = normalize(command.description());
+            StorageConstraints.maxLengthBody(storage, "/description", "description", description, DESCRIPTION_MAX);
+            StorageConstraints.noNullCharacterBody(storage, "/description", "description", description);
+            project.setDescription(description);
             updated = true;
         }
         if (command.teamId() != null && !command.teamId().equals(project.getTeamId())) {
+            requireExistingTeam(storage, command.teamId());
             project.setTeamId(command.teamId());
             updated = true;
         }
+        storage.throwIfAny();
         boolean scmProviderUpdated = command.scmProviderId() != null && !command.scmProviderId().equals(project.getScmProviderId());
         UUID effectiveScmProviderId = command.scmProviderId() == null ? project.getScmProviderId() : command.scmProviderId();
         List<ProjectRepositoryEntity> savedRepositories = null;
@@ -309,8 +346,14 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         }
 
         Map<String, ProjectRepositoryEntity> byAlias = new LinkedHashMap<>();
-        for (ProjectRepositoryCommand command : requested) {
+        ViolationCollector storage = new ViolationCollector();
+        for (int index = 0; index < requested.size(); index++) {
+            ProjectRepositoryCommand command = requested.get(index);
+            String itemPath = StorageConstraints.pointer("repositories", String.valueOf(index));
             if (command == null) {
+                // V12: null внутри списка — 400 с индексом, а не молчаливый пропуск/NPE.
+                storage.add(ValidationViolation.body(ViolationCodes.REQUIRED, itemPath,
+                        "repositories[" + index + "] is required"));
                 continue;
             }
             String alias = RepositoryAlias.requireValid(command.alias());
@@ -321,10 +364,18 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
             if (repoUrl == null) {
                 throw new ValidationException("repository repo_url is required for alias " + alias);
             }
+            StorageConstraints.maxLengthBody(storage, itemPath + "/repo_url", "repo_url", repoUrl, REPO_URL_MAX);
+            StorageConstraints.noNullCharacterBody(storage, itemPath + "/repo_url", "repo_url", repoUrl);
             String defaultBranch = normalize(command.defaultBranch());
             if (defaultBranch == null) {
                 defaultBranch = DEFAULT_BRANCH;
             }
+            StorageConstraints.maxLengthBody(storage, itemPath + "/default_branch", "default_branch",
+                    defaultBranch, DEFAULT_BRANCH_MAX);
+            StorageConstraints.noNullCharacterBody(storage, itemPath + "/default_branch", "default_branch",
+                    defaultBranch);
+            GitRefRules.branch(storage, ValidationViolation.Location.BODY,
+                    itemPath + "/default_branch", "default_branch", defaultBranch);
 
             ProjectRepositoryEntity existing = existingByAlias.get(alias);
             ProjectRepositoryEntity entity = existing == null ? new ProjectRepositoryEntity() : existing;
@@ -339,8 +390,20 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
             entity.setUpdatedAt(now);
             byAlias.put(alias, entity);
         }
+        storage.throwIfAny();
 
         return List.copyOf(byAlias.values());
+    }
+
+    /** V05/P01: ссылка на отсутствующую команду отклоняется штатно до FK-ошибки. */
+    private void requireExistingTeam(ViolationCollector collector, UUID teamId) {
+        if (teamId == null || teamRepository == null) {
+            return;
+        }
+        if (teamRepository.findById(teamId).isEmpty()) {
+            collector.add(ValidationViolation.body(ViolationCodes.REFERENCE_NOT_FOUND, "/team_id",
+                    "team not found: " + teamId));
+        }
     }
 
     private void syncRemovedRepositories(UUID projectId, List<ProjectRepositoryEntity> repositories) {

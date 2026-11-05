@@ -10,6 +10,7 @@ import type {
   PublishVariant,
   TagSelectOption,
 } from '../model/types';
+import type { ServerFeedback } from '@shared/index';
 
 /** Kind ресурса каталога. */
 export type CatalogResourceKind = 'skill' | 'subagent';
@@ -184,4 +185,6 @@ export interface CatalogEditorCoreApi<Snapshot> {
   closePublishDialog: () => void;
   setPublishVariant: (v: PublishVariant) => void;
   confirmPublish: () => Promise<void>;
+  /** Персистентная диагностика save/publish (сводка + field map). */
+  saveFeedback: ServerFeedback;
 }

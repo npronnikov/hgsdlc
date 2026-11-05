@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.application.assistant.service;
+package ru.hgd.sdlc.application.shared.security;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;

@@ -10,6 +10,8 @@ import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.application.shared.validation.CatalogStorageRules;
+import ru.hgd.sdlc.application.shared.validation.ViolationCollector;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.time.Instant;
@@ -86,7 +88,12 @@ public class ScmProviderConfigService {
         entity.setApiToken(normalize(apiToken));
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
-        return toResult(repository.saveAndFlush(entity));
+        validateStorage(entity);
+        try {
+            return toResult(repository.saveAndFlush(entity));
+        } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+            throw classifyNameConflict(ex, normalizedName);
+        }
     }
 
     @Transactional
@@ -110,7 +117,29 @@ public class ScmProviderConfigService {
             entity.setApiToken(normalize(apiToken));
         }
         entity.setUpdatedAt(Instant.now());
-        return toResult(repository.saveAndFlush(entity));
+        validateStorage(entity);
+        try {
+            return toResult(repository.saveAndFlush(entity));
+        } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+            throw classifyNameConflict(ex, normalizedName);
+        }
+    }
+
+    /**
+     * P02: только известное ограничение uq_scm_providers_name (конкурентный
+     * create того же имени) становится конфликтом; неизвестные integrity-сбои
+     * не маскируются.
+     */
+    private ConflictException classifyNameConflict(
+            org.springframework.dao.DataIntegrityViolationException ex, String name) {
+        Throwable root = ex.getMostSpecificCause();
+        String detail = root.getMessage() == null
+                ? ""
+                : root.getMessage().toLowerCase(java.util.Locale.ROOT);
+        if (detail.contains("uq_scm_providers_name")) {
+            return new ConflictException("SCM provider name already exists: " + name);
+        }
+        throw ex;
     }
 
     @Transactional
@@ -135,6 +164,15 @@ public class ScmProviderConfigService {
             throw new ValidationException("name is required");
         }
         return normalized;
+    }
+
+    /** V07: name/username 255, api_base_url 1024 — до записи; секрет не отражается. */
+    private void validateStorage(ScmProviderConfig entity) {
+        ViolationCollector storage = new ViolationCollector();
+        CatalogStorageRules.text(storage, "/name", "name", entity.getName(), 255);
+        CatalogStorageRules.text(storage, "/username", "username", entity.getUsername(), 255);
+        CatalogStorageRules.text(storage, "/api_base_url", "api_base_url", entity.getApiBaseUrl(), 1024);
+        storage.throwIfAny();
     }
 
     private String normalize(String value) {

@@ -3,9 +3,11 @@
  * модалки team из pages/Users.jsx.
  */
 
+import { useEffect, useMemo } from 'react';
 import { Checkbox, Form, Input, Modal, Select } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
+import { ErrorSummary, createFieldFeedback, type ServerFeedback } from '@shared/index';
 import type { AdminTeam } from '../hooks';
 import type { TeamFormValues } from '../hooks';
 
@@ -13,6 +15,8 @@ interface TeamFormSectionProps {
   editingTeam: AdminTeam | null;
   open: boolean;
   submitting: boolean;
+  /** Персистентная диагностика save team (сводка + поля модалки). */
+  saveFeedback?: ServerFeedback;
   onSubmit: (values: TeamFormValues) => Promise<void>;
   onClose: () => void;
 }
@@ -21,12 +25,21 @@ export function TeamFormSection({
   editingTeam,
   open,
   submitting,
+  saveFeedback,
   onSubmit,
   onClose,
 }: TeamFormSectionProps): JSX.Element {
   const { t } = useTranslation();
   const canInteract = usePermissionVisibility();
   const [teamForm] = Form.useForm<TeamFormValues>();
+  const fieldFeedback = useMemo(() => createFieldFeedback(teamForm), [teamForm]);
+  useEffect(() => {
+    if (saveFeedback?.summaryError) {
+      fieldFeedback.apply(saveFeedback.summaryError);
+    } else {
+      fieldFeedback.clearAll();
+    }
+  }, [saveFeedback?.summaryError, fieldFeedback]);
   const initialValues: Partial<TeamFormValues> | undefined = editingTeam
     ? {
         name: editingTeam.name,
@@ -50,10 +63,22 @@ export function TeamFormSection({
         form={teamForm}
         layout="vertical"
         initialValues={initialValues}
+        onValuesChange={(changed: Partial<TeamFormValues>) => {
+          for (const name of Object.keys(changed)) {
+            saveFeedback?.onFieldEdit(name);
+          }
+        }}
         onFinish={(values) => {
           if (canInteract) onSubmit(values as TeamFormValues);
         }}
       >
+        {saveFeedback?.hasErrors && (
+          <ErrorSummary
+            error={saveFeedback.summaryError}
+            fallback={t('users.failedSaveTeam')}
+            style={{ marginBottom: 12 }}
+          />
+        )}
         <Form.Item
           label={t('users.nameLabel')}
           name="name"

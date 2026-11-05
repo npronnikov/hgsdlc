@@ -6,7 +6,7 @@
  * CatalogSettingsSection, GitSettingsSection, ApiKeysSection.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button, Form, Input, Modal, Select, Space, Tabs, Typography } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -17,6 +17,8 @@ import {
   canEditMcpSettings,
   useAuth,
   useThemeMode,
+  ErrorSummary,
+  createFieldFeedback,
 } from '@shared/index';
 import { useSettings } from '../hooks';
 import { SETTINGS_SECTIONS } from '../lib';
@@ -57,6 +59,7 @@ export function SettingsPage(): JSX.Element {
   }, [gitSectionRequested]);
   const [form] = Form.useForm<SettingsFormValues>();
   const [providerForm] = Form.useForm<ProviderFormValues>();
+  const providerFieldFeedback = useMemo(() => createFieldFeedback(providerForm), [providerForm]);
   const isReadOnlySettings = !canEditSettings(user);
   const isReadOnlyMcpSettings = !canEditMcpSettings(user);
   const sections = SETTINGS_SECTIONS;
@@ -101,6 +104,15 @@ export function SettingsPage(): JSX.Element {
   }, [form, setFormInstance]);
 
   const selectedProviderType = Form.useWatch('scm_provider', providerForm);
+  const saveFeedback = settings.saveFeedback;
+  // Серверные ошибки полей модалки SCM-провайдера; черновик сохраняется
+  useEffect(() => {
+    if (saveFeedback.summaryError) {
+      providerFieldFeedback.apply(saveFeedback.summaryError);
+    } else {
+      providerFieldFeedback.clearAll();
+    }
+  }, [saveFeedback.summaryError, providerFieldFeedback]);
   const selectedProviderTypeOption = scmProviderOptions.find(
     (option) => option.value === selectedProviderType,
   );
@@ -123,6 +135,7 @@ export function SettingsPage(): JSX.Element {
       scmProviderOptions.find((option) => option.value === providerType)?.default_api_base_url ||
       '';
     setEditingProvider(provider);
+    saveFeedback.clear();
     providerForm.setFieldsValue({
       name: provider?.name || '',
       scm_provider: providerType,
@@ -177,12 +190,20 @@ export function SettingsPage(): JSX.Element {
             {sectionMeta && <p>{t(sectionMeta.descKey)}</p>}
           </div>
 
+          {isFormSection && saveFeedback.summaryError ? (
+            <ErrorSummary error={saveFeedback.summaryError} fallback={t('settingsPage.failedSaveSettings')} />
+          ) : null}
           {!loading && initialValues && (
             <Form
               form={form}
               initialValues={initialValues}
               component={false}
               disabled={isReadOnlySettings}
+              onValuesChange={(changed: Partial<SettingsFormValues>) => {
+                for (const name of Object.keys(changed)) {
+                  saveFeedback.onFieldEdit(name);
+                }
+              }}
             >
               {activeSection === 'Runtime Settings' && (
                 <RuntimeSettingsSection
@@ -302,6 +323,7 @@ export function SettingsPage(): JSX.Element {
         onCancel={() => {
           setProviderModalOpen(false);
           setEditingProvider(null);
+          saveFeedback.clear();
           providerForm.resetFields();
         }}
         onOk={() => {
@@ -317,7 +339,19 @@ export function SettingsPage(): JSX.Element {
         okText={editingProvider ? t('common.save') : t('settingsPage.add')}
         okButtonProps={{ disabled: isReadOnlySettings }}
       >
-        <Form form={providerForm} layout="vertical" disabled={isReadOnlySettings}>
+        <Form
+          form={providerForm}
+          layout="vertical"
+          disabled={isReadOnlySettings}
+          onValuesChange={(changed: Partial<ProviderFormValues>) => {
+            for (const name of Object.keys(changed)) {
+              saveFeedback.onFieldEdit(name);
+            }
+          }}
+        >
+          {saveFeedback.summaryError ? (
+            <ErrorSummary error={saveFeedback.summaryError} fallback={t('settingsPage.failedSaveScmProvider')} />
+          ) : null}
           <Form.Item
             label={t('settingsPage.name')}
             name="name"

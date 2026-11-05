@@ -15,6 +15,7 @@ import { Alert, Button, Card, Dropdown, Result, Select, Spin, Switch, Tooltip, m
 import type { CellDto, ExportFormat, GatesMode, SuiteDetails, SuiteStatus, VariantConfig } from '../../model/types';
 import { candColor, candGlyph, gatesI18nKey } from '../../model/constants';
 import { HeaderActionsPortal } from '@app/shell';
+import { ErrorSummary } from '@shared/index';
 import { dateNoYear, flowPin, fmtScore, needsHuman, scoreColor } from '../../model/derived';
 import { useSuite } from '../../hooks/useSuite';
 import { CellDrawer } from '../cell/CellDrawer';
@@ -284,6 +285,9 @@ export function SuitePage(): JSX.Element {
 
   return (
     <div className={`bench-page bench-suite${MUTED.has(suite.status) ? ' term' : ''}`}>
+      {!drawer && vm.saveFeedback.summaryError ? (
+        <ErrorSummary error={vm.saveFeedback.summaryError} fallback={t('bench.suite.loadFailed')} />
+      ) : null}
       <HeaderActionsPortal>
         <div className="page-header page-header-controls bench-header-controls">
           {variants.length > 2 && (
@@ -434,8 +438,12 @@ export function SuitePage(): JSX.Element {
           cell={drawerCell}
           initialTab={drawer.tab}
           preselectMetric={drawer.preselectMetric}
-          onClose={() => setDrawer(null)}
+          onClose={() => {
+            setDrawer(null);
+            vm.saveFeedback.clear();
+          }}
           onOverride={vm.override}
+          overrideFeedback={vm.saveFeedback}
           onRerun={vm.rerun}
           onRerunJudge={vm.rerunJudge}
         />

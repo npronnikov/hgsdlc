@@ -27,7 +27,8 @@ vi.mock('react-i18next', async () => {
   return { useTranslation: () => ({ t: resolveRu }) };
 });
 
-vi.mock('@shared/index', () => ({
+vi.mock('@shared/index', async () => ({
+  ...await vi.importActual<typeof import('@shared/index')>('@shared/index'),
   useAuth: () => ({ user: { username: 'admin' } }),
   message: { errorFrom: vi.fn(), success: vi.fn(), info: vi.fn() },
   formatDate: (v: string) => String(v),

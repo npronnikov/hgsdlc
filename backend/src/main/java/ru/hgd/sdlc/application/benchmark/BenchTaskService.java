@@ -12,13 +12,18 @@ import ru.hgd.sdlc.application.benchmark.port.out.BenchTaskRepository;
 import ru.hgd.sdlc.application.benchmark.port.result.BenchProjectView;
 import ru.hgd.sdlc.application.benchmark.port.result.BenchTaskView;
 import ru.hgd.sdlc.application.benchmark.result.BenchTaskModel;
+import ru.hgd.sdlc.application.shared.security.SecretRedactor;
 import ru.hgd.sdlc.application.execution.service.OfficeTextExtractor;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.application.shared.validation.ViolationWire;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.ValidationViolation;
+import ru.hgd.sdlc.domain.shared.ViolationCodes;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.domain.benchmark.BenchTaskDiff;
 import ru.hgd.sdlc.domain.benchmark.BenchTaskEntity;
 import ru.hgd.sdlc.domain.project.Project;
@@ -170,22 +175,23 @@ public class BenchTaskService {
     }
 
     /** Пустое значение сбрасывает каталог (валидация каталога и переиндексация — здесь же). */
-    public void setProjectTasksDir(UUID projectId, String benchTasksDir, String actorUsername) {
+    public IndexReport setProjectTasksDir(UUID projectId, String benchTasksDir, String actorUsername) {
         Project project = requireProject(projectId);
         String normalized = benchTasksDir == null ? "" : benchTasksDir.trim();
         if (normalized.isEmpty()) {
             project.setBenchTasksDir(null);
             projectRepository.save(project);
-            return;
+            return null;
         }
         Path dir = Path.of(normalized).toAbsolutePath().normalize();
         if (!workspacePort.isDirectory(dir)) {
             throw new ValidationException("bench tasks directory not found: " + dir);
         }
         // сначала индекс: если каталог не читается, путь не сохраняем (не остаёмся с протухшим индексом)
-        reindex(projectId, dir);
+        IndexReport report = reindex(projectId, dir);
         project.setBenchTasksDir(dir.toString());
         projectRepository.save(project);
+        return report;
     }
 
     /**
@@ -196,7 +202,7 @@ public class BenchTaskService {
      * удаляют индекс. Пер-проектный лок (полоса фиксированного массива, без роста
      * памяти) убирает гонку дублей (project_id, task_key).
      */
-    public int reindex(UUID projectId, Path dir) {
+    public IndexReport reindex(UUID projectId, Path dir) {
         Object lock = REINDEX_LOCK_STRIPES[
                 Math.floorMod(projectId.hashCode(), REINDEX_LOCK_STRIPE_COUNT)];
         synchronized (lock) {
@@ -204,7 +210,7 @@ public class BenchTaskService {
         }
     }
 
-    private int reindexLocked(UUID projectId, Path dir) {
+    private IndexReport reindexLocked(UUID projectId, Path dir) {
         Instant now = clockPort.now();
         List<Path> children;
         try {
@@ -213,6 +219,8 @@ public class BenchTaskService {
             throw new ValidationException("Failed to scan bench tasks directory: " + dir);
         }
         List<BenchTaskEntity> updated = new ArrayList<>();
+        List<IndexReport.IndexError> errors = new ArrayList<>();
+        int scanned = 0;
         Set<String> dirsOnDisk = new java.util.HashSet<>();
         for (Path child : children) {
             if (!workspacePort.isDirectory(child)) {
@@ -222,12 +230,14 @@ public class BenchTaskService {
             if (!TASK_ID_PATTERN.matcher(taskKey).matches()) {
                 continue;
             }
+            scanned++;
             dirsOnDisk.add(taskKey);
-            ParsedTask parsed = parseTaskDir(dir, taskKey);
-            if (parsed == null) {
+            ParseResult parsed = parseTaskDir(dir, taskKey);
+            if (parsed.error() != null) {
+                errors.add(parsed.error());
                 continue;
             }
-            updated.add(upsert(projectId, taskKey, parsed, dir.resolve(taskKey), now));
+            updated.add(upsert(projectId, taskKey, parsed.parsed(), dir.resolve(taskKey), now));
         }
         taskRepository.saveAll(updated);
         Set<UUID> referencedTaskIds = suiteRepository.findTaskIdsReferencedByCells();
@@ -237,7 +247,7 @@ public class BenchTaskService {
                 taskRepository.delete(existing);
             }
         }
-        return updated.size();
+        return IndexReport.of(scanned, updated.size(), errors);
     }
 
     /**
@@ -252,7 +262,8 @@ public class BenchTaskService {
             throw new ValidationException("project has no bench tasks directory set: " + projectId);
         }
         Path tasksDir = Path.of(dir).toAbsolutePath().normalize();
-        ParsedTask parsed = parseTaskDir(tasksDir, entity.getTaskKey());
+        ParseResult parseResult = parseTaskDir(tasksDir, entity.getTaskKey());
+        ParsedTask parsed = parseResult.parsed();
         if (parsed == null) {
             throw new ConflictException(
                     "bench task is no longer readable: " + entity.getTaskKey());
@@ -329,7 +340,8 @@ public class BenchTaskService {
         try {
             return YAML.writeValueAsString(readTree(taskYaml));
         } catch (IOException ex) {
-            throw new ValidationException("Invalid task_yaml: " + ex.getMessage());
+            log.warn("bench_task_yaml_normalization_failed", ex);
+            throw new ValidationException("Invalid task_yaml: document could not be normalized");
         }
     }
 
@@ -341,7 +353,7 @@ public class BenchTaskService {
         try {
             root = YAML.readTree(yaml);
         } catch (IOException ex) {
-            throw new ValidationException("Invalid task_yaml: " + ex.getMessage());
+            throw invalidTaskYaml(ex);
         }
         if (root == null || !root.isObject()) {
             throw new ValidationException("Invalid task_yaml: expected a YAML mapping");
@@ -352,9 +364,21 @@ public class BenchTaskService {
     private BenchTaskModel toModel(JsonNode root) {
         try {
             return YAML.treeToValue(root, BenchTaskModel.class);
-        } catch (Exception ex) {
-            throw new ValidationException("Invalid task_yaml: " + ex.getMessage());
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            throw invalidTaskYaml(ex);
         }
+    }
+
+    private ValidationException invalidTaskYaml(IOException ex) {
+        log.warn("bench_task_yaml_parse_failed", ex);
+        String position = "";
+        if (ex instanceof com.fasterxml.jackson.core.JsonProcessingException parse
+                && parse.getLocation() != null && parse.getLocation().getLineNr() > 0) {
+            position = " at line " + parse.getLocation().getLineNr()
+                    + ", column " + parse.getLocation().getColumnNr();
+        }
+        return ValidationException.ofViolations(List.of(ValidationViolation.body(
+                ViolationCodes.INVALID_FORMAT, "/task_yaml", "Invalid task_yaml" + position)), false);
     }
 
     private void validateSemantics(BenchTaskModel model, String id) {
@@ -520,32 +544,63 @@ public class BenchTaskService {
 
     private record ReferenceFile(String name, byte[] content) {}
 
-    private ParsedTask parseTaskDir(Path tasksDir, String taskKey) {
+    /** Результат разбора одной задачи: либо разобранная задача, либо safe-ошибка (O03). */
+    private record ParseResult(ParsedTask parsed, IndexReport.IndexError error) {
+        static ParseResult ok(ParsedTask parsed) {
+            return new ParseResult(parsed, null);
+        }
+
+        static ParseResult error(IndexReport.IndexError error) {
+            return new ParseResult(null, error);
+        }
+    }
+
+    private ParseResult parseTaskDir(Path tasksDir, String taskKey) {
         Path taskDir = tasksDir.resolve(taskKey);
         Path yaml = taskDir.resolve("task.yaml");
         if (!workspacePort.exists(yaml)) {
-            return null;
+            return ParseResult.error(new IndexReport.IndexError(taskKey,
+                    ViolationCodes.REQUIRED, "task.yaml is missing", List.of()));
         }
         try {
             WorkspacePort.SecureReadResult read =
                     workspacePort.readFileSecurely(taskDir, yaml, MAX_TASK_YAML_READ_BYTES + 1);
             if (read.size() > MAX_TASK_YAML_READ_BYTES) {
                 log.warn("bench_task_yaml_too_large task={}", taskKey);
-                return null;
+                return ParseResult.error(new IndexReport.IndexError(taskKey,
+                        ViolationCodes.MAX_BYTES,
+                        "task.yaml exceeds the size limit", List.of()));
             }
             String raw = new String(read.content(), StandardCharsets.UTF_8);
             BenchTaskModel model = parse(raw, taskKey);
             List<ReferenceFile> reference = readReferenceFiles(taskDir, taskKey);
-            // эталон обязателен: задача без него невалидна — warn + пропуск, как у битого task.yaml
+            // эталон обязателен: задача без него невалидна — причина в отчёте, как у битого task.yaml
             if (reference.isEmpty()) {
                 log.warn("bench_task_reference_missing task={}", taskKey);
-                return null;
+                return ParseResult.error(new IndexReport.IndexError(taskKey,
+                        ViolationCodes.REQUIRED, "reference/ must contain at least one file", List.of()));
             }
-            return new ParsedTask(model, catalogHash(taskDir, model, taskKey, normalize(raw), reference),
-                    reference);
-        } catch (IOException | RuntimeException ex) {
+            return ParseResult.ok(new ParsedTask(model,
+                    catalogHash(taskDir, model, taskKey, normalize(raw), reference), reference));
+        } catch (ValidationException ex) {
+            // сообщения валидаторов задач safe (генерируются приложением); violations — если есть
+            List<ValidationViolation> violations = ex.getViolations();
+            String code = violations != null && !violations.isEmpty()
+                    ? violations.get(0).code()
+                    : ViolationCodes.VALIDATION_FAILED;
+            List<Map<String, Object>> wired = violations != null && !violations.isEmpty()
+                    ? ViolationWire.wire(violations)
+                    : List.of();
+            String message = ex.getMessage() == null || ex.getMessage().isBlank()
+                    ? "task.yaml is not valid"
+                    : TextUtil.truncate(SecretRedactor.redact(ex.getMessage()), 512);
             log.warn("bench_task_index_failed task={} error={}", taskKey, ex.getMessage());
-            return null;
+            return ParseResult.error(new IndexReport.IndexError(taskKey, code, message, wired));
+        } catch (IOException | RuntimeException ex) {
+            // техническая причина — только в лог; клиенту общий safe-код (O03)
+            log.warn("bench_task_index_failed task={} error={}", taskKey, ex.getMessage(), ex);
+            return ParseResult.error(new IndexReport.IndexError(taskKey, "internal_error",
+                    "Internal error while indexing this task", List.of()));
         }
     }
 

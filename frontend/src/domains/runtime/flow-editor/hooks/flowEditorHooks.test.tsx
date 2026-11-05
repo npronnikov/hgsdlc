@@ -2,7 +2,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
-import { message, apiRequest } from '@shared/index';
+import { message, apiRequest, ApiRequestError } from '@shared/index';
+import { errorTexts } from '@shared/lib/errorText';
 import { deleteDraft, fetchFlowVersion, fetchVersions, saveFlow } from '../api';
 import { validateFlowYaml, type FlowVersionApiEntry, type FlowValidationResponse } from '../api/flowApi';
 import { buildEdges, runFlowGraphElkLayout, parseFlowYamlWithMeta, routeIntersectsNodes } from '../../lib';
@@ -1772,14 +1773,106 @@ describe('useFlowPublication save result ownership', () => {
   });
 });
 
+describe('save feedback persistence (readable-validation-errors 9.1)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(fetchVersions).mockReset().mockResolvedValue([]);
+    vi.mocked(saveFlow).mockReset();
+    messageErrorFrom = vi.spyOn(message, 'errorFrom').mockImplementation(() => {});
+    messageSuccess = vi.spyOn(message, 'success').mockImplementation(() => {});
+    vi.mocked(hasPublishedOrganizationConflict).mockReturnValue(false);
+    vi.mocked(shouldCheckOrganizationConflictOnPublish).mockReturnValue(false);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function saveValidationError(): ApiRequestError {
+    return new ApiRequestError('validation_error: Check the submitted values', 'validation_error', [], 400, [
+      { code: 'max_length', location: 'body', path: '/description', message: 'x', params: { max: 1024, unit: 'characters' } },
+      { code: 'required', location: 'body', path: '/title', message: 'y' },
+    ]);
+  }
+
+  it('keeps the YAML draft intact and exposes structured localized reasons after a failed save', async () => {
+    const deps = buildDeps();
+    const { result } = renderHook(() => useFlowPublication(deps));
+    vi.mocked(saveFlow).mockRejectedValueOnce(saveValidationError());
+
+    await act(async () => {
+      await expect(result.current.saveFlow({ publish: false })).resolves.toBe(false);
+    });
+
+    expect(deps.setRawFlowYaml).not.toHaveBeenCalled();
+    expect(result.current.saveFeedback.hasErrors).toBe(true);
+    expect(errorTexts(result.current.saveFeedback.summaryError).lines).toEqual([
+      'Description: maximum 1024 characters',
+      'Title: is required',
+    ]);
+    expect(result.current.saveFeedback.fieldErrors).toEqual({
+      description: ['Description: maximum 1024 characters'],
+      title: ['Title: is required'],
+    });
+  });
+
+  it('clears the persisted feedback after a successful retry', async () => {
+    const deps = buildDeps();
+    const { result } = renderHook(() => useFlowPublication(deps));
+    vi.mocked(saveFlow)
+      .mockRejectedValueOnce(saveValidationError())
+      .mockResolvedValueOnce({ flow_id: 'demo-flow' } as never);
+
+    await act(async () => { await result.current.saveFlow({ publish: false }); });
+    expect(result.current.saveFeedback.hasErrors).toBe(true);
+
+    await act(async () => { await result.current.saveFlow({ publish: false }); });
+    expect(result.current.saveFeedback.hasErrors).toBe(false);
+    expect(result.current.saveFeedback.summaryError).toBeNull();
+  });
+
+  it('ignores a late failure when the editor ownership was already lost', async () => {
+    const deps = buildDeps();
+    const { result } = renderHook(() => useFlowPublication(deps));
+    let rejectSave!: (error: unknown) => void;
+    vi.mocked(saveFlow).mockReturnValue(new Promise((_resolve, reject) => {
+      rejectSave = reject;
+    }) as never);
+    let isCurrent = true;
+    let completion!: Promise<boolean>;
+
+    act(() => {
+      completion = result.current.saveFlow({ publish: false, shouldApplyResult: () => isCurrent });
+    });
+    await waitFor(() => expect(vi.mocked(saveFlow)).toHaveBeenCalledTimes(1));
+    isCurrent = false;
+    await act(async () => {
+      rejectSave(saveValidationError());
+      await expect(completion).resolves.toBe(false);
+    });
+
+    expect(result.current.saveFeedback.hasErrors).toBe(false);
+  });
+
+  it('editing a field clears only its own stale diagnostics', async () => {
+    const deps = buildDeps();
+    const { result } = renderHook(() => useFlowPublication(deps));
+    vi.mocked(saveFlow).mockRejectedValueOnce(saveValidationError());
+    await act(async () => { await result.current.saveFlow({ publish: false }); });
+
+    act(() => { result.current.saveFeedback.onFieldEdit('description'); });
+
+    expect(errorTexts(result.current.saveFeedback.summaryError).lines).toEqual(['Title: is required']);
+    expect(result.current.saveFeedback.fieldErrors).toEqual({ title: ['Title: is required'] });
+  });
+});
+
 describe('flow server validation before save', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(fetchVersions).mockReset();
     vi.mocked(saveFlow).mockReset();
     vi.mocked(shouldCheckOrganizationConflictOnPublish).mockReturnValue(false);
-  });
-  it.each([false, true])('prevents draft mutation and publishing after invalid validation (publish=%s)', async publish => {
+  });  it.each([false, true])('prevents draft mutation and publishing after invalid validation (publish=%s)', async publish => {
     const deps = buildDeps({ validateBeforeSave: vi.fn().mockResolvedValue(false) });
     const { result } = renderHook(() => useFlowPublication(deps));
     await act(async () => { expect(await result.current.saveFlow({ publish })).toBe(false); });

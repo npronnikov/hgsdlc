@@ -5,12 +5,13 @@
 
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { PlusOutlined } from '@ant-design/icons';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button, Col, Form, Input, Modal, Row, Select, Space, Switch, Table } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import { SettingRow } from '@shared/ui/SettingRow';
+import { ErrorSummary, createFieldFeedback, message } from '@shared/index';
 import { useProjectWebhooks } from '../hooks/useProjectWebhooks';
 import {
   buildHookNameRules,
@@ -37,17 +38,28 @@ export function ProjectWebhooksSection({ projectId, readOnly }: ProjectWebhooksS
     outboundHooks,
     loading,
     settingsSaving,
+    saveFeedback,
     saveSettings,
     submitOutbound,
     removeOutbound,
   } = useProjectWebhooks(projectId);
   const [outboundForm] = Form.useForm<OutboundHookFormValues>();
+  const outboundFieldFeedback = useMemo(() => createFieldFeedback(outboundForm), [outboundForm]);
+  // Серверные ошибки полей модалки хука; черновик сохраняется до явного успеха
+  useEffect(() => {
+    if (saveFeedback.summaryError) {
+      outboundFieldFeedback.apply(saveFeedback.summaryError);
+    } else {
+      outboundFieldFeedback.clearAll();
+    }
+  }, [saveFeedback.summaryError, outboundFieldFeedback]);
   const [outboundModalOpen, setOutboundModalOpen] = useState(false);
   const [editingOutbound, setEditingOutbound] = useState<ProjectOutboundWebhook | null>(null);
   const [viewedOutbound, setViewedOutbound] = useState<ProjectOutboundWebhook | null>(null);
 
   const openOutboundModal = (record: ProjectOutboundWebhook | null = null): void => {
     setEditingOutbound(record);
+    saveFeedback.clear();
     outboundForm.setFieldsValue(
       record
         ? {
@@ -66,11 +78,18 @@ export function ProjectWebhooksSection({ projectId, readOnly }: ProjectWebhooksS
 
 
   const handleOutboundSubmit = async (): Promise<void> => {
-    const values = await outboundForm.validateFields();
-    await submitOutbound(values, editingOutbound?.id ?? null);
-    outboundForm.resetFields();
-    setOutboundModalOpen(false);
-    setEditingOutbound(null);
+    try {
+      const values = await outboundForm.validateFields();
+      await submitOutbound(values, editingOutbound?.id ?? null);
+      outboundForm.resetFields();
+      setOutboundModalOpen(false);
+      setEditingOutbound(null);
+    } catch (err) {
+      if (err && typeof err === 'object' && 'errorFields' in err) {
+        return; // локальная валидация AntD
+      }
+      message.errorFrom(err as Error, t('projectSettings.webhooks.failedSaveWebhookSettings'));
+    }
   };
 
 
@@ -130,6 +149,12 @@ export function ProjectWebhooksSection({ projectId, readOnly }: ProjectWebhooksS
         </div>
       </HeaderActionsPortal>
       <Space direction="vertical" size={16} style={{ width: '100%' }}>
+        {saveFeedback.summaryError && !outboundModalOpen ? (
+          <ErrorSummary
+            error={saveFeedback.summaryError}
+            fallback={t('projectSettings.webhooks.failedSaveWebhookSettings')}
+          />
+        ) : null}
         <div>
           <div style={{ marginBottom: 12 }}>
             <SettingRow
@@ -176,13 +201,29 @@ export function ProjectWebhooksSection({ projectId, readOnly }: ProjectWebhooksS
           onCancel={() => {
             setOutboundModalOpen(false);
             setEditingOutbound(null);
+            saveFeedback.clear();
             outboundForm.resetFields();
           }}
           onOk={() => void handleOutboundSubmit()}
           okText={editingOutbound ? t('common.save') : t('projectSettings.webhooks.add')}
           okButtonProps={{ disabled: readOnly }}
         >
-          <Form form={outboundForm} layout="vertical" disabled={readOnly}>
+          <Form
+            form={outboundForm}
+            layout="vertical"
+            disabled={readOnly}
+            onValuesChange={(changed: Partial<OutboundHookFormValues>) => {
+              for (const name of Object.keys(changed)) {
+                saveFeedback.onFieldEdit(name);
+              }
+            }}
+          >
+            {saveFeedback.summaryError ? (
+              <ErrorSummary
+                error={saveFeedback.summaryError}
+                fallback={t('projectSettings.webhooks.failedSaveWebhookSettings')}
+              />
+            ) : null}
             <Form.Item label={t('projectSettings.webhooks.name')} name="name" rules={buildHookNameRules(t)}>
               <Input placeholder="hook-name" />
             </Form.Item>

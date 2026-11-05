@@ -1064,11 +1064,12 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error.message").value("invalid content_base64 for user file: null"));
+                .andExpect(jsonPath("$.error.details.violations[0].code").value("required"))
+                .andExpect(jsonPath("$.error.details.violations[0].path").value("/user_files/0"));
     }
 
     @Test
-    void createRunWithOversizedBodyReturns400() throws Exception {
+    void createRunWithOversizedBodyReturns413() throws Exception {
         byte[] oversized = new byte[32 * 1024 * 1024 + 1];
         Arrays.fill(oversized, (byte) 'a');
 
@@ -1077,8 +1078,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(oversized))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error.message").value("request body too large"));
+                .andExpect(status().isPayloadTooLarge())
+                .andExpect(jsonPath("$.error.code").value("payload_too_large"));
     }
 
     @Test
@@ -1359,6 +1360,171 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isBadRequest());
+    }
+
+    // V11: ключ длиннее колонки VARCHAR(128) отклоняется до reservation
+    @Test
+    void createRunWithOverlongIdempotencyKeyReturns400WithViolation() throws Exception {
+        var flow = createPublishedFlow("ctrl-long-idem-flow", terminalOnlyFlowYaml("ctrl-long-idem-flow"), "complete");
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "target_branch", "main",
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Overlong key test",
+                "launch_source", "run_console",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local"
+        ));
+
+        mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", "k".repeat(129))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.details.violations[0].code").value("max_length"))
+                .andExpect(jsonPath("$.error.details.violations[0].location").value("header"))
+                .andExpect(jsonPath("$.error.details.violations[0].path").value("/Idempotency-Key"));
+    }
+
+    @Test
+    void createRunIdempotencyKeyAtLimitAndExactReplayArePreserved() throws Exception {
+        var flow = createPublishedFlow("ctrl-replay-flow", terminalOnlyFlowYaml("ctrl-replay-flow"), "complete");
+        String key = "k".repeat(128);
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "target_branch", "main",
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Replay test",
+                "launch_source", "run_console",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local"
+        ));
+
+        MvcResult first = mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+        MvcResult replay = mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isCreated())
+                .andReturn();
+        // exact replay: тот же run, повтор не создал новый
+        Assertions.assertEquals(
+                objectMapper.readTree(first.getResponse().getContentAsString()).path("data").path("run_id").asText(),
+                objectMapper.readTree(replay.getResponse().getContentAsString()).path("data").path("run_id").asText());
+    }
+
+    // V12: null-элемент списка — 400 с JSON Pointer на элемент
+    @Test
+    void createRunWithNullElementInRepositoryAliasesReturns400WithPointer() throws Exception {
+        var flow = createPublishedFlow("ctrl-null-alias-flow", terminalOnlyFlowYaml("ctrl-null-alias-flow"), "complete");
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "target_branch", "main",
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Null alias test",
+                "launch_source", "run_console",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local",
+                "repository_aliases", Arrays.asList("main", null)
+        ));
+
+        mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.details.violations[0].code").value("required"))
+                .andExpect(jsonPath("$.error.details.violations[0].path").value("/repository_aliases/1"));
+    }
+
+    // V10: Git-правила ветки — до создания run
+    @Test
+    void createRunWithInvalidBranchReturns400WithPointer() throws Exception {
+        var flow = createPublishedFlow("ctrl-bad-branch-flow", terminalOnlyFlowYaml("ctrl-bad-branch-flow"), "complete");
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Bad branch test",
+                "launch_source", "run_console",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local",
+                "work_branch", "bad branch"
+        ));
+
+        mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.details.violations[0].code").value("invalid_format"))
+                .andExpect(jsonPath("$.error.details.violations[0].path").value("/work_branch"));
+    }
+
+    // V16: env-размер — legacy safe fallback (400 validation_error с сообщением)
+    @Test
+    void createRunWithTooManyEnvKeysReturns400() throws Exception {
+        var flow = createPublishedFlow("ctrl-env-flow", terminalOnlyFlowYaml("ctrl-env-flow"), "complete");
+        Map<String, Object> env = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < 101; i++) {
+            env.put("K" + i, "v");
+        }
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Too many env keys test",
+                "launch_source", "run_console",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local",
+                "env", env
+        ));
+
+        mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("validation_error"))
+                .andExpect(jsonPath("$.error.message").value("env supports up to 100 keys"));
+    }
+
+    // V16: enum-отказ publish_mode остаётся 400 validation_error (launch boundaries)
+    @Test
+    void createRunWithInvalidPublishModeReturns400() throws Exception {
+        var flow = createPublishedFlow("ctrl-bad-publish-flow", terminalOnlyFlowYaml("ctrl-bad-publish-flow"), "complete");
+
+        String body = objectMapper.writeValueAsString(Map.of(
+                "project_id", project.getId(),
+                "target_branch", "main",
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Bad publish mode test",
+                "launch_source", "run_console",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "galactic"
+        ));
+
+        mockMvc.perform(post("/api/runs")
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("validation_error"));
     }
 
     @Test

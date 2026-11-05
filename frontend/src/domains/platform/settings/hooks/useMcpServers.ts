@@ -9,7 +9,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { message } from '@shared/index';
+import { message, useServerFeedback } from '@shared/index';
+import type { ServerFeedback } from '@shared/index';
 import {
   createMcpServer,
   deleteMcpServer,
@@ -25,6 +26,8 @@ export interface UseMcpServersResult {
   servers: McpServer[];
   loading: boolean;
   saving: boolean;
+  /** Персистентная обратная связь мутаций (тост + summary + поля формы). */
+  saveFeedback: ServerFeedback;
   load: () => Promise<void>;
   submit: (values: McpServerFormValues, editing: McpServer | null) => Promise<void>;
   renderPreview: (payload: McpServerPreviewPayload) => Promise<McpServerPreview>;
@@ -43,6 +46,7 @@ export function useMcpServers(): UseMcpServersResult {
   const [servers, setServers] = useState<McpServer[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const saveFeedback = useServerFeedback();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -62,6 +66,7 @@ export function useMcpServers(): UseMcpServersResult {
 
   const submit = useCallback(
     async (values: McpServerFormValues, editing: McpServer | null) => {
+      const feedbackToken = saveFeedback.begin();
       const payload: McpServerPayload = {
         canonical_name: values.canonical_name,
         description: values.description || null,
@@ -81,15 +86,17 @@ export function useMcpServers(): UseMcpServersResult {
             ? current.map((item) => (item.id === saved.id ? saved : item))
             : sortByCanonicalName([...current, saved]),
         );
+        saveFeedback.clear();
         message.success(editing ? t('settingsPage.mcpServerSaved') : t('settingsPage.mcpServerAdded'));
       } catch (err) {
+        saveFeedback.fail(feedbackToken, err);
         message.errorFrom(err as Error, t('settingsPage.failedSaveMcpServer'));
         throw err;
       } finally {
         setSaving(false);
       }
     },
-    [t],
+    [saveFeedback, t],
   );
 
   const renderPreview = useCallback((payload: McpServerPreviewPayload) => (
@@ -115,5 +122,5 @@ export function useMcpServers(): UseMcpServersResult {
     }
   }, [t]);
 
-  return { servers, loading, saving, load, submit, renderPreview, toggleEnabled, remove };
+  return { servers, loading, saving, saveFeedback, load, submit, renderPreview, toggleEnabled, remove };
 }

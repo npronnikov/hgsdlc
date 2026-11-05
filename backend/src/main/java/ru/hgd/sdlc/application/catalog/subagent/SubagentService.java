@@ -22,6 +22,8 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.application.shared.validation.CatalogStorageRules;
+import ru.hgd.sdlc.application.shared.validation.ViolationCollector;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import ru.hgd.sdlc.domain.shared.util.InstantUuidCursor;
 
@@ -387,6 +389,19 @@ public class SubagentService implements SubagentQueryUseCase, SubagentCommandUse
         entity.setApprovedBy(null);
         entity.setApprovedAt(null);
         entity.setPublishedAt(null);
+
+        // V03/V04: описание 512, name/subagent_id 255, tags 128 — до записи.
+        ViolationCollector storage = new ViolationCollector();
+        CatalogStorageRules.text(storage, "/name", "name", entity.getName(), CatalogStorageRules.IDENTIFIER_MAX);
+        CatalogStorageRules.text(storage, "/subagent_id", "subagent_id", entity.getSubagentId(),
+                CatalogStorageRules.IDENTIFIER_MAX);
+        CatalogStorageRules.text(storage, "/description", "description", entity.getDescription(),
+                CatalogStorageRules.SUBAGENT_DESCRIPTION_MAX);
+        CatalogStorageRules.canonicalName(storage, "/subagent_id", command.subagentId(), version);
+        CatalogStorageRules.sourceAndForkMetadata(storage, entity.getTeamCode(), entity.getSourceRef(),
+                entity.getSourcePath(), entity.getForkedFrom(), entity.getForkedBy());
+        CatalogStorageRules.tags(storage, normalizedTags);
+        storage.throwIfAny();
 
         SubagentVersion saved = repository.save(entity);
         ensureTagsExist(normalizedTags);

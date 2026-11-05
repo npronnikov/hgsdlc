@@ -17,6 +17,7 @@ import {
   configureMonacoThemes,
   getMonacoThemeName,
   useThemeMode,
+  ErrorSummary,
 } from '@shared/index';
 import { HeaderActionsPortal } from '@app/shell';
 
@@ -65,6 +66,7 @@ export function ProjectRulesSection({ projectId, embedded = true, onRulesSaved }
     setRulesBootstrapMarkdown,
     saveProjectRules,
     loadRulesTemplate,
+    saveFeedback,
   } = useProjectRules(projectId, onRulesSaved);
   const [generatedSectionOpen, setGeneratedSectionOpen] = useState<boolean>(false);
 
@@ -88,6 +90,13 @@ export function ProjectRulesSection({ projectId, embedded = true, onRulesSaved }
       ) : null}
 
       <div className="project-rules-settings-stack">
+        {saveFeedback.hasErrors && (
+          <ErrorSummary
+            error={saveFeedback.summaryError}
+            fallback={t('projectSettings.failedSaveRules')}
+            style={{ marginBottom: 12 }}
+          />
+        )}
         {loading ? (
           <div className="project-rules-loading">
             <Spin />

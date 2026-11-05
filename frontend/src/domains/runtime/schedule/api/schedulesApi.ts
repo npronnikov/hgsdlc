@@ -128,9 +128,14 @@ export function resumeSchedule(id: string): Promise<void> {
   });
 }
 
-/** POST /run-schedules/:id/trigger. */
-export function triggerSchedule(id: string): Promise<void> {
-  return apiRequest<void>(`/run-schedules/${id}/trigger`, {
+/**
+ * POST /run-schedules/:id/trigger. HTTP 2xx означает доставленный
+ * trigger_result, не подтверждённый запуск (O01): success только для
+ * trigger_result.status === 'created'. Старый backend может не вернуть
+ * trigger_result — вызывающий обязан обработать undefined.
+ */
+export function triggerSchedule(id: string): Promise<ScheduleRecord> {
+  return apiRequest<ScheduleRecord>(`/run-schedules/${id}/trigger`, {
     method: 'POST',
     headers: withIdempotencyKey(),
   });

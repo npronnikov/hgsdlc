@@ -536,7 +536,11 @@ public class SettingsController {
 
     public record RepairErrorItem(
             @JsonProperty("path") String path,
-            @JsonProperty("message") String message
+            @JsonProperty("message") String message,
+            /** Стабильный safe code (ViolationCodes или internal_error). */
+            @JsonProperty("code") String code,
+            /** Структурированные нарушения (wire-форма), если они есть. */
+            @JsonProperty("violations") List<Map<String, Object>> violations
     ) {}
 
     public record ScmProviderConfigRequest(

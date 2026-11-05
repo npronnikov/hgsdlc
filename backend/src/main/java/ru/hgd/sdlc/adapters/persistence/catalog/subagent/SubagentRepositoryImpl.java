@@ -17,10 +17,16 @@ import java.util.UUID;
 public class SubagentRepositoryImpl implements SubagentRepository {
     private final SubagentJpaRepository subagentRepository;
     private final TagJpaRepository tagRepository;
+    private final ru.hgd.sdlc.adapters.persistence.catalog.TagProvisioningAdapter tagProvisioning;
+    private final ru.hgd.sdlc.application.shared.conflict.ConcurrentInsertConflictClassifier conflictClassifier;
 
-    public SubagentRepositoryImpl(SubagentJpaRepository subagentRepository, TagJpaRepository tagRepository) {
+    public SubagentRepositoryImpl(SubagentJpaRepository subagentRepository, TagJpaRepository tagRepository,
+            ru.hgd.sdlc.adapters.persistence.catalog.TagProvisioningAdapter tagProvisioning,
+            ru.hgd.sdlc.application.shared.conflict.ConcurrentInsertConflictClassifier conflictClassifier) {
         this.subagentRepository = subagentRepository;
         this.tagRepository = tagRepository;
+        this.tagProvisioning = tagProvisioning;
+        this.conflictClassifier = conflictClassifier;
     }
 
     @Override
@@ -98,7 +104,22 @@ public class SubagentRepositoryImpl implements SubagentRepository {
 
     @Override
     public SubagentVersion save(SubagentVersion subagentVersion) {
-        return subagentRepository.save(subagentVersion);
+        try {
+            return subagentRepository.saveAndFlush(subagentVersion);
+        } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+            // P01: конкурентный first-create того же canonical_name — известный
+            // conflict 409; неизвестные integrity-сбои не маскируются.
+            ru.hgd.sdlc.domain.shared.ConflictException conflict =
+                    conflictClassifier.asConflictIfConcurrentlyCreated(
+                            () -> subagentRepository.findFirstByCanonicalName(subagentVersion.getCanonicalName())
+                                    .filter(found -> !found.getId().equals(subagentVersion.getId())),
+                            "Subagent version already exists (created concurrently): "
+                                    + subagentVersion.getCanonicalName());
+            if (conflict != null) {
+                throw conflict;
+            }
+            throw ex;
+        }
     }
 
     @Override
@@ -123,6 +144,8 @@ public class SubagentRepositoryImpl implements SubagentRepository {
 
     @Override
     public List<TagEntity> saveAllTags(List<TagEntity> tags) {
-        return tagRepository.saveAll(tags);
+        // P01: get-or-create с обработкой гонки в отдельной транзакции
+        tagProvisioning.createTags(tags);
+        return tags;
     }
 }

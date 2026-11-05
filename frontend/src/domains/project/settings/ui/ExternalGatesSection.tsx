@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, App, Button, Form, Input, InputNumber, Modal, Select, Space, Table, Tabs, Tag, Tooltip, Typography } from 'antd';
 import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
-import { ApiRequestError, configureMonacoThemes, getMonacoThemeName, message, useExternalGateProviders, useThemeMode } from '@shared/index';
+import { ApiRequestError, ErrorSummary, configureMonacoThemes, createFieldFeedback, getMonacoThemeName, message, useExternalGateProviders, useServerFeedback, useThemeMode } from '@shared/index';
 import { useTranslation } from 'react-i18next';
 import { ApiOutlined, PlusOutlined } from '@ant-design/icons';
 import { ADAPTER_YAML_MODEL_PATH, configureAdapterYamlSchemas } from '../lib/adapterYamlSchemas';
@@ -58,6 +58,16 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
   const currentProjectId = useRef(projectId);
   currentProjectId.current = projectId;
   const [form] = Form.useForm<FormValues>();
+  const feedback = useServerFeedback();
+  const fieldFeedback = useMemo(() => createFieldFeedback(form), [form]);
+  // Серверные ошибки полей модалки адаптера; черновик сохраняется до явного успеха
+  useEffect(() => {
+    if (feedback.summaryError) {
+      fieldFeedback.apply(feedback.summaryError);
+    } else {
+      fieldFeedback.clearAll();
+    }
+  }, [feedback.summaryError, fieldFeedback]);
   const [editing, setEditing] = useState<ExternalAdapterConfig | null>(null);
   const [open, setOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('outbound');
@@ -96,6 +106,7 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
   const create = () => {
     setEditing(null);
     setActiveTab('outbound');
+    feedback.clear();
     form.resetFields();
     form.setFieldsValue({ providerType: defaultProvider, displayName: '', configYaml: YAML_TEMPLATES[defaultProvider] ?? '',
       secretInput: '', completionMode: 'POLLING', completionTimeoutSeconds: 2700, pollIntervalSeconds: 300 });
@@ -104,6 +115,7 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
   const edit = (adapter: ExternalAdapterConfig) => {
     setEditing(adapter);
     setActiveTab('outbound');
+    feedback.clear();
     form.resetFields();
     form.setFieldsValue({ providerType: adapter.provider_type, displayName: adapter.display_name,
       configYaml: adapter.config_yaml, secretInput: '',
@@ -117,24 +129,30 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
     try { values = await form.validateFields(); } catch { return; }
     setSaving(true);
     const submittedProjectId = projectId;
+    const feedbackToken = feedback.begin();
     try {
       const payload: AdapterPayload = { ...values, activate: true };
       const response = editing
         ? await gates.update(editing.id, { ...payload, secretInput: values.secretInput || undefined })
         : await gates.create(payload);
-      if (currentProjectId.current !== submittedProjectId) return;
+      if (currentProjectId.current !== submittedProjectId || !feedback.isCurrent(feedbackToken)) return;
+      feedback.clear();
       setOpen(false);
       if (response.callback_token) setToken(response.callback_token);
       await gates.reload();
       message.success(t('projectSettings.externalGatesSaved'));
     } catch (error) {
+      if (currentProjectId.current !== submittedProjectId || !feedback.isCurrent(feedbackToken)) return;
+      feedback.fail(feedbackToken, error);
       const missingCallbackBaseUrl = error instanceof ApiRequestError
         && error.code === 'validation_error'
         && (error.message.includes('HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL')
           || error.message.includes('public-base-url'));
-      message.error(missingCallbackBaseUrl
-        ? t('projectSettings.externalGatesCallbackBaseUrlRequired')
-        : errorMessage(error));
+      if (missingCallbackBaseUrl) {
+        message.error(t('projectSettings.externalGatesCallbackBaseUrlRequired'));
+      } else {
+        message.errorFrom(error as Error, t('projectSettings.externalGatesSaveFailed'));
+      }
     } finally { setSaving(false); }
   };
   const rotate = async (adapter: ExternalAdapterConfig) => {
@@ -214,10 +232,25 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
         </Space> },
       ]} />
     <Modal title={editing ? t('projectSettings.externalGatesEditTitle', { name: editing.display_name }) : t('projectSettings.externalGatesAdd')} open={open}
-      onCancel={() => setOpen(false)} onOk={() => void submit()} okText={t(editing ? 'common.save' : 'common.create')} confirmLoading={saving}
+      onCancel={() => {
+        setOpen(false);
+        feedback.clear();
+      }} onOk={() => void submit()} okText={t(editing ? 'common.save' : 'common.create')} confirmLoading={saving}
       okButtonProps={{ disabled: !editing && !canCreate }}
       destroyOnHidden width={720}>
-      <Form form={form} layout="vertical" preserve>
+      <Form
+        form={form}
+        layout="vertical"
+        preserve
+        onValuesChange={(changed: Partial<FormValues>) => {
+          for (const name of Object.keys(changed)) {
+            feedback.onFieldEdit(name);
+          }
+        }}
+      >
+        {feedback.summaryError ? (
+          <ErrorSummary error={feedback.summaryError} fallback={t('projectSettings.externalGatesSaveFailed')} />
+        ) : null}
         <Space wrap>
           <Form.Item name="providerType" label={t('projectSettings.externalGatesProvider')} rules={[{ required: true }]}>
             <Select style={{ minWidth: 160 }} disabled={!!editing || providerCatalog.loading || !!providerCatalog.error}

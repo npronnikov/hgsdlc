@@ -26,6 +26,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormInstance } from 'antd';
 import type { toPublishModeSelectOptions } from '@shared/index';
+import type { ServerFeedback } from '@shared/index';
 import type {
   PipelineProject,
   PipelineFlow,
@@ -71,6 +72,8 @@ export interface UseScheduleResult {
   schedules: ScheduleRecord[];
   loading: boolean;
   submitting: boolean;
+  /** Персистентная обратная связь сохранения расписания (модалка формы). */
+  saveFeedback: ServerFeedback;
   // dialog state
   createOpen: boolean;
   editingSchedule: ScheduleRecord | null;
@@ -207,6 +210,7 @@ export function useSchedule(): UseScheduleResult {
     schedules: list.schedules,
     loading: list.loading,
     submitting: list.submitting,
+    saveFeedback: list.saveFeedback,
     createOpen: form.createOpen,
     editingSchedule: form.editingSchedule,
     selectedProjectId,

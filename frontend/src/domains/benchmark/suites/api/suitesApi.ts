@@ -98,12 +98,39 @@ export function getProjectTasksDir(projectId: string): Promise<{ benchTasksDir: 
   );
 }
 
-/** PUT /benchmark/projects/{id}/tasks-dir — каталог задач проекта; после установки — переиндексация. */
-export function updateProjectTasksDir(projectId: string, benchTasksDir: string): Promise<void> {
-  return apiRequest<void>(`/benchmark/projects/${encodeURIComponent(projectId)}/tasks-dir`, {
-    method: 'PUT',
-    body: JSON.stringify({ benchTasksDir }),
-  });
+/** Safe-ошибка одной задачи в отчёте индексации (O03). */
+export interface BenchIndexError {
+  taskKey?: string;
+  code?: string;
+  message?: string;
+  violations?: unknown;
+}
+
+/** Отчёт переиндексации каталога задач (O03). */
+export interface BenchIndexReport {
+  status?: string;
+  scanned?: number;
+  indexed?: number;
+  skipped?: number;
+  errors?: BenchIndexError[];
+}
+
+/**
+ * PUT /benchmark/projects/{id}/tasks-dir?include_report=true — каталог задач
+ * проекта; после установки — переиндексация с отчётом (O03). null — старый
+ * backend ответил 204 без тела (отчёт недоступен).
+ */
+export function updateProjectTasksDir(
+  projectId: string,
+  benchTasksDir: string,
+): Promise<{ benchTasksDir: string | null; indexReport: BenchIndexReport | null } | null> {
+  return apiRequest<{ benchTasksDir: string | null; indexReport: BenchIndexReport | null } | null>(
+    `/benchmark/projects/${encodeURIComponent(projectId)}/tasks-dir?include_report=true`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({ benchTasksDir }),
+    },
+  );
 }
 
 /** GET /benchmark/suites/{id}/export?format=… — выгрузка (byte[] минует конверт). */

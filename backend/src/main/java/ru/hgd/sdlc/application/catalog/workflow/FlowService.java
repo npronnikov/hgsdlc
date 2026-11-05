@@ -22,6 +22,9 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.application.shared.validation.CatalogStorageRules;
+import ru.hgd.sdlc.application.shared.validation.ViolationCollector;
+import ru.hgd.sdlc.application.shared.validation.ViolationWire;
 import ru.hgd.sdlc.domain.catalog.skill.SkillLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentLifecycleStatus;
@@ -30,6 +33,7 @@ import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.ValidationViolation;
 import ru.hgd.sdlc.domain.shared.util.InstantUuidCursor;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
@@ -84,7 +88,15 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         try {
             FlowModel model = flowYamlParser.parse(flowYaml);
             List<String> errors = flowValidator.validate(model);
-            if (!errors.isEmpty()) return new FlowValidationResult(false, errors, Map.of());
+            ViolationCollector boundary = new ViolationCollector();
+            FlowStorageBoundary.validate(model, boundary);
+            if (!boundary.isEmpty() || !errors.isEmpty()) {
+                List<ValidationViolation> structured = new java.util.ArrayList<>(boundary.violations());
+                structured.addAll(ViolationWire.projectLegacy(errors));
+                List<String> allErrors = new java.util.ArrayList<>(errors);
+                boundary.messages().stream().filter(message -> !allErrors.contains(message)).forEach(allErrors::add);
+                return new FlowValidationResult(false, allErrors, Map.of(), ViolationWire.wire(structured));
+            }
             Map<String, FlowValidationResult.Assignments> assignments = new LinkedHashMap<>();
             for (NodeModel node : model.getNodes()) {
                 if (NodeKind.HUMAN_APPROVAL.equals(flowValidator.normalizeNodeKind(node))) {
@@ -98,8 +110,12 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
             }
             return new FlowValidationResult(true, List.of(), assignments);
         } catch (ValidationException exception) {
-            return new FlowValidationResult(false, exception.getErrors() == null
-                    ? List.of(exception.getMessage()) : exception.getErrors(), Map.of());
+            List<String> errors = exception.getErrors() == null
+                    ? List.of(exception.getMessage()) : exception.getErrors();
+            List<ValidationViolation> structured = exception.getViolations() == null
+                    ? ViolationWire.projectLegacy(errors)
+                    : exception.getViolations();
+            return new FlowValidationResult(false, errors, Map.of(), ViolationWire.wire(structured));
         }
     }
 
@@ -417,6 +433,28 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
         }
         entity.setSavedBy(resolveSavedBy(command.user()));
         entity.setSavedAt(now);
+
+        // V01/V04/V14: проверяем фактически записываемые значения до repository.save —
+        // понятный 400 вместо DB failure, без частичной записи и без обрезки входа.
+        ViolationCollector storage = new ViolationCollector();
+        CatalogStorageRules.text(storage, "/flow_id", "flow_id", entity.getFlowId(),
+                CatalogStorageRules.IDENTIFIER_MAX);
+        CatalogStorageRules.text(storage, "/flow_yaml/title", "title", entity.getTitle(),
+                CatalogStorageRules.TITLE_MAX);
+        CatalogStorageRules.text(storage, "/flow_yaml/description", "description", entity.getDescription(),
+                CatalogStorageRules.FLOW_DESCRIPTION_MAX);
+        CatalogStorageRules.text(storage, "/flow_yaml/start_node_id", "start_node_id", entity.getStartNodeId(),
+                CatalogStorageRules.TITLE_MAX);
+        CatalogStorageRules.text(storage, "/coding_agent", "coding_agent", codingAgent,
+                CatalogStorageRules.CODING_AGENT_MAX);
+        CatalogStorageRules.text(storage, "/risk_level", "risk_level", entity.getRiskLevel(),
+                CatalogStorageRules.RISK_LEVEL_MAX);
+        CatalogStorageRules.canonicalName(storage, "/flow_id", command.flowId(), version);
+        CatalogStorageRules.sourceAndForkMetadata(storage, entity.getTeamCode(), entity.getSourceRef(),
+                entity.getSourcePath(), entity.getForkedFrom(), entity.getForkedBy());
+        CatalogStorageRules.tags(storage, entity.getTags());
+        FlowStorageBoundary.validate(model, storage);
+        storage.throwIfAny();
 
         FlowVersion saved = repository.save(entity);
         if (isPrivilegedTeamPublish) {

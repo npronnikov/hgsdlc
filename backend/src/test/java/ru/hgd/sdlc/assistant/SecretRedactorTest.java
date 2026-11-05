@@ -3,7 +3,7 @@ package ru.hgd.sdlc.assistant;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
-import ru.hgd.sdlc.application.assistant.service.SecretRedactor;
+import ru.hgd.sdlc.application.shared.security.SecretRedactor;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;

@@ -8,6 +8,7 @@ import type {
   SkillFile,
   TagSelectOption,
 } from '../model/types';
+import type { ServerFeedback } from '@shared/index';
 
 export interface SkillEditorState {
   selectedSkillId: string | null;
@@ -79,6 +80,8 @@ export interface SkillEditorApi extends SkillEditorState {
   startDraftFromPublished: () => void;
   beginEditDraft: () => void;
   save: (args: { publish?: boolean; release?: boolean }) => Promise<boolean>;
+  /** Персистентная диагностика save/publish/delete/withdraw (сводка + поля). */
+  saveFeedback: ServerFeedback;
   deleteDraft: () => Promise<void>;
   openPublishDialog: () => void;
   closePublishDialog: () => void;

@@ -6,7 +6,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { message } from '@shared/index';
+import { ApiRequestError, message } from '@shared/index';
 import { createSuite, getTaskReference, listBenchProjects, listProjectTasks } from '../../api/suitesApi';
 import type { SuiteDetails, TaskDto } from '../../model/types';
 import { WizardPage } from './WizardPage';
@@ -20,7 +20,8 @@ vi.mock('react-i18next', async () => {
   return { useTranslation: () => ({ t: resolveRu }) };
 });
 
-vi.mock('@shared/index', () => ({
+vi.mock('@shared/index', async () => ({
+  ...await vi.importActual<typeof import('@shared/index')>('@shared/index'),
   useAuth: () => ({ user: { username: 'admin' } }),
   message: { errorFrom: vi.fn(), success: vi.fn(), warning: vi.fn() },
   apiRequest: mocks.apiRequest,
@@ -227,6 +228,37 @@ describe('WizardPage', () => {
       taskIds: ['t1', 't2'],
     });
     expect(await screen.findByText('SUITE DETAIL')).toBeInTheDocument();
+  }, 15000);
+
+  it('провал POST /suites оставляет сводку ошибок и не редиректит', async () => {
+    vi.mocked(createSuite).mockRejectedValueOnce(new ApiRequestError(
+      'bad_request: Benchmark name must be unique',
+      'bad_request',
+      ['Benchmark name must be unique'],
+      400,
+    ));
+    const { container } = renderWizard();
+    await waitFor(() => expect(variantSelects(container).length).toBe(4));
+
+    const labels = container.querySelectorAll('input.r-lab');
+    fireEvent.change(labels[0]!, { target: { value: 'Кандидат А' } });
+    fireEvent.change(labels[1]!, { target: { value: 'Кандидат Б' } });
+    fireEvent.change(screen.getByPlaceholderText('Название бенчмарка'), {
+      target: { value: 'Мой бенчмарк' },
+    });
+    pickOption(container, 'wiz-project', 'Kopeyka');
+    openVariantSelect(container, 1);
+    await pickVariantOption('claude-sonnet');
+    openVariantSelect(container, 3);
+    await pickVariantOption('claude-sonnet');
+    await waitFor(() => expect(goButton()).toBeEnabled());
+
+    fireEvent.click(goButton());
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Benchmark name must be unique');
+    // ложного успеха нет: черновик цел, редиректа нет
+    expect(screen.getByPlaceholderText('Название бенчмарка')).toHaveValue('Мой бенчмарк');
+    expect(screen.queryByText('SUITE DETAIL')).not.toBeInTheDocument();
   }, 15000);
 
   it('провал загрузки флоу виден ошибкой и дырой, пустые пины не считаются дублем', async () => {

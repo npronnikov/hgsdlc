@@ -78,7 +78,7 @@ dependencies {
 
 dependencyManagement {
     imports {
-        mavenBom("org.testcontainers:testcontainers-bom:1.19.8")
+        mavenBom("org.testcontainers:testcontainers-bom:1.20.6")
     }
 }
 
@@ -96,8 +96,17 @@ tasks.withType<Test> {
     System.getProperty("runtime.snapshot.update")?.let { systemProperty("runtime.snapshot.update", it) }
 }
 
+// Docker Engine >= 28 отклоняет docker-java API 1.32 по умолчанию (минимум 1.40);
+// без этой версии Testcontainers не видит Docker и opt-in тесты молча скипаются.
+// docker-java 3.4.x читает версию API только из системного свойства api.version.
+// На старых движках (< API 1.40) детект не проходит — тесты скипаются, как и раньше.
+fun Test.pinDockerApiVersion() {
+    systemProperty("api.version", "1.40")
+}
+
 tasks.named<Test>("test") {
     exclude("**/ExternalAdapterProjectMigrationPostgresTest.class")
+    pinDockerApiVersion()
 }
 
 tasks.register<Test>("postgresMigrationTest") {
@@ -108,6 +117,7 @@ tasks.register<Test>("postgresMigrationTest") {
     useJUnitPlatform()
     filter { includeTestsMatching("*.ExternalAdapterProjectMigrationPostgresTest") }
     maxParallelForks = 1
+    pinDockerApiVersion()
 }
 
 val generatedBuildInfoDir = layout.buildDirectory.dir("generated/resources")

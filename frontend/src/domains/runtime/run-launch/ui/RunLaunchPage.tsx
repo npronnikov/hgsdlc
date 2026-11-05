@@ -29,6 +29,7 @@ import { PlayCircleOutlined, SaveOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useRef, useState } from 'react';
 import { HeaderActionsPortal } from '@app/shell';
+import { ErrorSummary } from '@shared/index';
 import {
   useRunLaunch,
   useExternalGatePreflight,
@@ -298,7 +299,19 @@ export function RunLaunchPage(): JSX.Element {
         <Col xs={24} lg={12} className="run-launch-left">
           <div className="run-launch-left-column">
             <Card className="run-launch-form-card">
-              <Form layout="vertical" form={form} onKeyDown={launchShortcutFromForm}>
+              <Form
+                layout="vertical"
+                form={form}
+                onKeyDown={launchShortcutFromForm}
+                onValuesChange={(changed: Record<string, unknown>) => {
+                  for (const name of Object.keys(changed)) {
+                    vm.saveFeedback.onFieldEdit(name);
+                  }
+                }}
+              >
+                {vm.saveFeedback.summaryError ? (
+                  <ErrorSummary error={vm.saveFeedback.summaryError} fallback={t('runLaunch.errorStartRun')} />
+                ) : null}
                 <div className="run-launch-section run-launch-section-task">
                   <div className="run-launch-section-title">{t('runLaunch.userTaskSectionTitle')}</div>
                   <TaskSection vm={vm} />

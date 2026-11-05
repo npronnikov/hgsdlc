@@ -5,6 +5,7 @@
 
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useState } from 'react';
+import { ErrorSummary, useServerFeedback } from '@shared/index';
 import { EditOutlined } from '@ant-design/icons';
 import { Button, Space, Switch, Table, Tag, Tooltip } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
@@ -26,7 +27,9 @@ export function ApiKeysSection({
 }: ApiKeysSectionProps): JSX.Element {
   const modal = usePermissionModal(!readOnly);
   const { t } = useTranslation();
-  const { keys, keysLoading, projectsById, revoking, load, revoke, updateProjects, loadActiveProjects } = useApiKeys();
+  const { keys, keysLoading, projectsById, revoking, saveFeedback, load, revoke, updateProjects, loadActiveProjects } =
+    useApiKeys();
+  const projectsFeedback = useServerFeedback();
   const [createOpen, setCreateOpen] = useState(false);
   const [revealOpen, setRevealOpen] = useState(false);
   const [newPlaintext, setNewPlaintext] = useState('');
@@ -163,6 +166,9 @@ export function ApiKeysSection({
 
   return (
     <div>
+      {saveFeedback.summaryError ? (
+        <ErrorSummary error={saveFeedback.summaryError} fallback={t('settingsPage.failedRevokeKey')} />
+      ) : null}
       <SettingSection
         title={t('settingsPage.apiKeysList')}
         extra={(
@@ -209,13 +215,20 @@ export function ApiKeysSection({
         open={editingKey !== null}
         apiKey={editingKey}
         loading={savingProjects}
-        onClose={() => setEditingKey(null)}
+        error={projectsFeedback.summaryError ?? undefined}
+        onClose={() => {
+          setEditingKey(null);
+          projectsFeedback.clear();
+        }}
         onSave={async (allowedProjectIds) => {
           if (!editingKey) return;
           setSavingProjects(true);
           try {
             await updateProjects(editingKey.id, allowedProjectIds);
+            projectsFeedback.clear();
             setEditingKey(null);
+          } catch (err) {
+            projectsFeedback.record(err);
           } finally {
             setSavingProjects(false);
           }

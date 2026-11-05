@@ -11,7 +11,11 @@ public record CreateProjectCommand(
         List<ProjectRepositoryCommand> repositories
 ) {
     public CreateProjectCommand {
-        repositories = repositories == null ? List.of() : List.copyOf(repositories);
+        // V12: List.copyOf бросил бы NPE на [null] ещё до сервиса — сохраняем
+        // неизменяемый view, а null-элементы отклоняет ProjectService с индексом.
+        repositories = repositories == null
+                ? List.of()
+                : java.util.Collections.unmodifiableList(new java.util.ArrayList<>(repositories));
     }
 
     public CreateProjectCommand(

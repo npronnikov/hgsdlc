@@ -8,7 +8,7 @@
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { canCreateProject, useAuth, canAssignProjectTeam, message } from '@shared/index';
+import { canCreateProject, useAuth, canAssignProjectTeam, message, useServerFeedback, type ServerFeedback } from '@shared/index';
 import {
   type Project,
   type Team,
@@ -120,9 +120,12 @@ export interface ProjectsState {
   submit: (values: ProjectFormValues) => Promise<void>;
   archive: (project: Project) => Promise<void>;
   load: () => Promise<void>;
+  /** Персистентная диагностика create/update (сводка + поля). */
+  saveFeedback: ServerFeedback;
 }
 
 export function useProjects(): ProjectsState {
+  const saveFeedback = useServerFeedback();
   const modal = usePermissionModal();
   const { t } = useTranslation();
   const { user } = useAuth();
@@ -159,22 +162,26 @@ export function useProjects(): ProjectsState {
   }, [load]);
 
   const openCreate = useCallback(() => {
+    saveFeedback.clear();
     setEditingProject(null);
     setIsModalOpen(true);
-  }, []);
+  }, [saveFeedback.clear]);
 
   const openEdit = useCallback((project: Project) => {
+    saveFeedback.clear();
     setEditingProject(project);
     setIsModalOpen(true);
-  }, []);
+  }, [saveFeedback.clear]);
 
   const closeModal = useCallback(() => {
     setIsModalOpen(false);
     setEditingProject(null);
-  }, []);
+    saveFeedback.clear();
+  }, [saveFeedback]);
 
   const submit = useCallback(
     async (values: ProjectFormValues) => {
+      const feedbackToken = saveFeedback.begin();
       setSubmitting(true);
       try {
         const repositories = normalizeRepositories(values);
@@ -195,22 +202,28 @@ export function useProjects(): ProjectsState {
             resource_version: editingProject.resource_version ?? null,
           };
           const response = await apiUpdateProject(editingProject.id, updatePayload);
+          if (!saveFeedback.isCurrent(feedbackToken)) return;
           setProjects((prev) => prev.map((item) => (item.id === response.id ? response : item)));
           message.success(t('projects.projectUpdated'));
         } else {
           const response = await apiCreateProject(payload);
+          if (!saveFeedback.isCurrent(feedbackToken)) return;
           setProjects((prev) => [response, ...prev]);
           message.success(t('projects.projectCreated'));
         }
+        saveFeedback.clear();
         setIsModalOpen(false);
         setEditingProject(null);
       } catch (err) {
+        // черновик формы сохраняется: причина остаётся в сводке и на полях
+        if (!saveFeedback.isCurrent(feedbackToken)) return;
+        saveFeedback.fail(feedbackToken, err);
         message.errorFrom(err as Error, t('projects.failedSaveProject'));
       } finally {
         setSubmitting(false);
       }
     },
-    [editingProject, t],
+    [editingProject, t, saveFeedback],
   );
 
   const archive = useCallback(
@@ -257,6 +270,7 @@ export function useProjects(): ProjectsState {
     submit,
     archive,
     load,
+    saveFeedback,
   };
 }
 

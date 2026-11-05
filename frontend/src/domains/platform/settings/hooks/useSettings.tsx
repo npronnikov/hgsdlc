@@ -8,10 +8,11 @@
  */
 
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
-import { useCallback, useEffect, useState } from 'react';
-import { Typography, type FormInstance } from 'antd';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { FormInstance } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { message, isFormValidationError } from '@shared/index';
+import { createFieldFeedback, isFormValidationError, message, useServerFeedback } from '@shared/index';
+import type { ServerFeedback } from '@shared/index';
 import {
   createScmProvider,
   deleteScmProvider,
@@ -39,7 +40,6 @@ import type {
   SettingsFormValues,
 } from '../model';
 
-const { Text } = Typography;
 
 export interface UseSettingsResult {
   loading: boolean;
@@ -61,6 +61,8 @@ export interface UseSettingsResult {
   deleteProviderTarget: ScmProviderConfig | null;
   deleteProviderUsage: { projects: { id: string; name?: string }[]; catalog: boolean };
   deleteProviderLoading: boolean;
+  /** Персистентная обратная связь сохранения настроек/провайдеров (тост + summary + поля). */
+  saveFeedback: ServerFeedback;
   load: () => Promise<void>;
   handleCodingAgentChange: (value: string) => void;
   handleSaveRuntime: () => Promise<void>;
@@ -80,6 +82,21 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
   const modal = usePermissionModal(!isReadOnlySettings);
   const { t } = useTranslation();
   const [formInstance, setFormInstance] = useState<FormInstance<SettingsFormValues> | null>(null);
+  const saveFeedback = useServerFeedback();
+  // Серверные ошибки полей основной формы настроек; черновик сохраняется
+  const settingsFieldFeedback = useMemo(
+    () => (formInstance ? createFieldFeedback(formInstance) : null),
+    [formInstance],
+  );
+  useEffect(() => {
+    const adapter = settingsFieldFeedback;
+    if (!adapter) return;
+    if (saveFeedback.summaryError) {
+      adapter.apply(saveFeedback.summaryError);
+    } else {
+      adapter.clearAll();
+    }
+  }, [settingsFieldFeedback, saveFeedback.summaryError]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [initialValues, setInitialValues] = useState<SettingsFormValues | null>(null);
@@ -198,6 +215,7 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
 
   const handleSaveRuntime = useCallback(async () => {
     if (isReadOnlySettings || !formInstance) return;
+    const feedbackToken = saveFeedback.begin();
     setSaving(true);
     try {
       const values = await formInstance.validateFields();
@@ -207,17 +225,20 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
         coding_agent: agent,
         agent_launch_command: values.agent_launch_command || defaultAgentLaunchCommand(agent),
       });
+      saveFeedback.clear();
       message.success(t('settingsPage.settingsSaved'));
     } catch (err) {
       if (isFormValidationError(err)) return;
+      saveFeedback.fail(feedbackToken, err);
       message.errorFrom(err as Error, t('settingsPage.failedSaveSettings'));
     } finally {
       setSaving(false);
     }
-  }, [formInstance, isReadOnlySettings, t]);
+  }, [formInstance, isReadOnlySettings, saveFeedback, t]);
 
   const handleSaveCatalog = useCallback(async () => {
     if (isReadOnlySettings || !formInstance) return;
+    const feedbackToken = saveFeedback.begin();
     setSaving(true);
     try {
       const values = await formInstance.validateFields();
@@ -229,14 +250,16 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
         local_git_username: values.local_git_username,
         local_git_email: values.local_git_email,
       });
+      saveFeedback.clear();
       message.success(t('settingsPage.settingsSaved'));
     } catch (err) {
       if (isFormValidationError(err)) return;
+      saveFeedback.fail(feedbackToken, err);
       message.errorFrom(err as Error, t('settingsPage.failedSaveSettings'));
     } finally {
       setSaving(false);
     }
-  }, [formInstance, isReadOnlySettings, t]);
+  }, [formInstance, isReadOnlySettings, saveFeedback, t]);
 
   const runRepair = useCallback(
     async (mode: string) => {
@@ -264,9 +287,10 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
         if (status === 'failed') {
           message.error(result?.message || t('settingsPage.catalogRepairFailed'));
         } else if (errors.length > 0 || status === 'completed_with_errors') {
-          const errorPreview = errors
-            .slice(0, 20)
-            .map((e) => `- ${e.path}: ${e.message}`)
+          // O02: весь возвращённый список ошибок доступен (скролл без усечения);
+          // частичный результат отличается от полного успеха (warning ≠ success).
+          const errorList = errors
+            .map((e) => `- ${e.path}: ${e.code && e.code !== 'validation_failed' ? `[${e.code}] ` : ''}${e.message}`)
             .join('\n');
           modal.warning({
             title: t('settingsPage.catalogRepairCompletedWithErrors'),
@@ -275,11 +299,8 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
               <div>
                 <div>{summary.join(' | ')}</div>
                 <pre style={{ whiteSpace: 'pre-wrap', marginTop: 12, maxHeight: 320, overflow: 'auto' }}>
-                  {errorPreview}
+                  {errorList}
                 </pre>
-                {errors.length > 20 && (
-                  <Text type="secondary">{t('settingsPage.repairShowingErrors', { count: errors.length })}</Text>
-                )}
               </div>
             ),
           });
@@ -305,6 +326,7 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
   const submitProvider = useCallback(
     async (values: ProviderFormValues) => {
       if (isReadOnlySettings) return;
+      const feedbackToken = saveFeedback.begin();
       try {
         const saved = editingProvider
           ? await updateScmProvider(
@@ -313,6 +335,7 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
               Boolean(editingProvider.token_masked) && values.api_token === '********',
             )
           : await createScmProvider(values);
+        if (!saveFeedback.isCurrent(feedbackToken)) return;
         setScmProviderConfigs((current) => {
           if (!editingProvider) {
             return [...current, saved].sort((a, b) =>
@@ -328,13 +351,15 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
         }
         setProviderModalOpen(false);
         setEditingProvider(null);
+        saveFeedback.clear();
         message.success(t('settingsPage.scmProviderSaved'));
       } catch (err) {
         if (isFormValidationError(err)) return;
+        saveFeedback.fail(feedbackToken, err);
         message.errorFrom(err as Error, t('settingsPage.failedSaveScmProvider'));
       }
     },
-    [editingProvider, formInstance, isReadOnlySettings, t],
+    [editingProvider, formInstance, isReadOnlySettings, saveFeedback, t],
   );
 
   const openDeleteProviderModal = useCallback(
@@ -419,6 +444,7 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
     deleteProviderTarget,
     deleteProviderUsage,
     deleteProviderLoading,
+    saveFeedback,
     load,
     handleCodingAgentChange,
     handleSaveRuntime,

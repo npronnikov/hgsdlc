@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { Button } from 'antd';
 import { HeaderActionsPortal } from '@app/shell';
-import { message } from '@shared/index';
+import { message, ErrorSummary } from '@shared/index';
 import { useWizard, type WizardHoleId } from '../../hooks/useWizard';
 import { WizardHero } from './WizardHero';
 import { TaskCatalog } from './TaskCatalog';
@@ -109,6 +109,11 @@ export function WizardPage(): JSX.Element {
         </div>
       </HeaderActionsPortal>
       <div className="wiz-cols">
+        {vm.saveFeedback.summaryError ? (
+          <div style={{ width: '100%', marginBottom: 12 }}>
+            <ErrorSummary error={vm.saveFeedback.summaryError} fallback={t('bench.wizard.createFailed')} />
+          </div>
+        ) : null}
         <WizardHero vm={vm} onFocusTarget={focusTarget} />
         <TaskCatalog vm={vm} />
       </div>

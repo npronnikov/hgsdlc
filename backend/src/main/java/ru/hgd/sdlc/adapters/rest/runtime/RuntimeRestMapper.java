@@ -5,8 +5,11 @@ import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.command.*;
 import ru.hgd.sdlc.application.execution.result.*;
 import ru.hgd.sdlc.application.execution.service.RunUserFileService;
+import ru.hgd.sdlc.application.shared.validation.ViolationCollector;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.ValidationViolation;
+import ru.hgd.sdlc.domain.shared.ViolationCodes;
 
 import java.util.List;
 import java.util.Map;
@@ -36,9 +39,7 @@ public class RuntimeRestMapper {
                 request.gateMode(),
                 request.workBranch(),
                 request.env(),
-                request.outboundHooks() == null ? List.of() : request.outboundHooks().stream()
-                        .map(hook -> new RunOutboundHookEntry(hook.hookId()))
-                        .toList(),
+                outboundHookEntries(request.outboundHooks()),
                 request.debugMode(),
                 null,
                 null,
@@ -54,18 +55,46 @@ public class RuntimeRestMapper {
         );
     }
 
+    /** V12: null-элемент outbound_hooks — 400 с индексом вместо NPE. */
+    private List<RunOutboundHookEntry> outboundHookEntries(
+            List<RuntimeController.RunOutboundHookRequest> hooks
+    ) {
+        if (hooks == null) {
+            return List.of();
+        }
+        ViolationCollector collector = new ViolationCollector();
+        List<RunOutboundHookEntry> entries = new java.util.ArrayList<>();
+        for (int i = 0; i < hooks.size(); i++) {
+            RuntimeController.RunOutboundHookRequest hook = hooks.get(i);
+            if (hook == null) {
+                collector.add(new ValidationViolation(ViolationCodes.REQUIRED, ValidationViolation.Location.BODY,
+                        "/outbound_hooks/" + i, "outbound_hooks must not contain null elements", null));
+                continue;
+            }
+            entries.add(new RunOutboundHookEntry(hook.hookId()));
+        }
+        collector.throwIfAny();
+        return List.copyOf(entries);
+    }
+
+    /** V12: null-элемент user_files — 400 с индексом вместо сообщения без пути. */
     private List<UserFilePayload> userFilePayloads(List<RuntimeController.UserFileRequest> userFiles) {
         if (userFiles == null) {
             return List.of();
         }
-        return userFiles.stream()
-                .map(file -> {
-                    if (file == null) {
-                        throw new ValidationException("invalid content_base64 for user file: null");
-                    }
-                    return new UserFilePayload(file.name(), file.contentBase64());
-                })
-                .toList();
+        ViolationCollector collector = new ViolationCollector();
+        List<UserFilePayload> payloads = new java.util.ArrayList<>();
+        for (int i = 0; i < userFiles.size(); i++) {
+            RuntimeController.UserFileRequest file = userFiles.get(i);
+            if (file == null) {
+                collector.add(new ValidationViolation(ViolationCodes.REQUIRED, ValidationViolation.Location.BODY,
+                        "/user_files/" + i, "user_files must not contain null elements", null));
+                continue;
+            }
+            payloads.add(new UserFilePayload(file.name(), file.contentBase64()));
+        }
+        collector.throwIfAny();
+        return List.copyOf(payloads);
     }
 
     private List<RunModelReplacementEntry> modelReplacements(

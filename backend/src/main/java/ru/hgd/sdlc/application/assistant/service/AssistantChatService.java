@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.assistant.service;
 
+import ru.hgd.sdlc.application.shared.security.SecretRedactor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
