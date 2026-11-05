@@ -16,9 +16,9 @@
 
 ## 4. Совместная проверка
 
-- [ ] 4.1 Выполнить полный backend suite (`cd backend && ./gradlew test`) и frontend typecheck (`cd frontend && npm run typecheck`); зафиксировать результаты команд и убедиться, что API-контракт эндпоинта, коды результата и frontend не изменились.
+- [x] 4.1 Выполнить полный backend suite (`cd backend && ./gradlew test`) и frontend typecheck (`cd frontend && npm run typecheck`); зафиксировать результаты команд и убедиться, что API-контракт эндпоинта, коды результата и frontend не изменились.
   Выполнено после исправлений review: backend suite — `BUILD SUCCESSFUL` (1m 57s), 338 тестовых классов, 2987 тестов, 0 failures, 0 errors, 8 skipped; изменений в `frontend/` и в контракте `POST /api/runs/{runId}/failure-snapshots` нет.
-  Пробел окружения: `npm run typecheck` не выполнялся — в окружении отсутствуют node/npm (frontend не изменялся). Требуется прогнать локально перед PR.
+  Перед архивированием выполнен `npm run typecheck` — `tsc --noEmit` завершился успешно. Node/npm и OpenSpec CLI найдены в `/home/daniel/.nvm/versions/node/v24.21.0/bin`; прежнее ограничение было связано с `PATH`, а не с отсутствием установки.
 - [ ] 4.2 На рабочем стенде воспроизвести сценарий пользователя: Flow с AI-нодой → human approval gate (подтвердить diff) → сбой следующей AI-ноды → «Действия → Отправить в Git»; проверить, что ветка `failure/<runId>` в тестовом репозитории содержит approval-коммит с изменённым файлом, а повторное действие возвращает «уже отправлено». Сохранить скриншоты консоли Run для UI review. Если стенд недоступен, явно зафиксировать этот пробел и приложить результаты автоматических тестов, не заявляя о проверке внешнего SCM.
   Пробел окружения: стенд с внешним SCM недоступен. Покрыто автоматическим интеграционным тестом `FailureSnapshotRetryIntegrationTest.committedOnlyApprovalChangesArePublishedAndRepeatIsAlreadyPushed` (реальный git-remote в bare-репозитории: assert содержимого файла на `failure/<runId>`, parent == approval-коммит, повтор → `already_pushed`). Требуется ручная проверка на стенде со скриншотами.
 
