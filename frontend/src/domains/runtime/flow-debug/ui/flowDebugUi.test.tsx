@@ -100,6 +100,10 @@ vi.mock('../api/flowDebugApi', () => ({
   startDebugRun: vi.fn(),
   publishDraft: vi.fn(),
   applyVersionToDraft: vi.fn(),
+  getDebugContinuationOptions: vi.fn(),
+  getCurrentDebugContinuation: vi.fn(),
+  postDebugContinuation: vi.fn(),
+  retryDebugContinuation: vi.fn(),
 }));
 vi.mock('@domains/runtime/run-console', () => ({
   cancelRun: vi.fn(),
@@ -181,6 +185,7 @@ describe('FlowDebuggerPage — URL sync of panel selections', () => {
       { run_id: 'run-1', status: 'completed' },
       { run_id: 'run-2', status: 'completed' },
     ] as never);
+    vi.mocked(debugApi.getCurrentDebugContinuation).mockResolvedValue(null);
   });
 
   it('auto-select on load does not write runId to URL; explicit run click does, keeping other params', async () => {

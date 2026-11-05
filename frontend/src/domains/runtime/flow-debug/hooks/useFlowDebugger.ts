@@ -31,7 +31,13 @@ import {
   loadDebugRuns,
   publishDraft,
   startDebugRun,
+  getDebugContinuationOptions,
+  getCurrentDebugContinuation,
+  postDebugContinuation,
+  retryDebugContinuation,
   type DebugRunEntry,
+  type DebugContinuationOptions,
+  type DebugContinuationOperation,
 } from '../api/flowDebugApi';
 import { cancelRun, recoverRun, retryRun } from '@domains/runtime/run-console';
 import { fetchProjects } from '@domains/runtime/run-launch';
@@ -190,6 +196,17 @@ export interface UseFlowDebuggerResult {
   handleTimelineSelectExec: (exec: { node_id?: string | null; node_execution_id?: string | null } | null) => void;
   // Перезагрузить flow/versions/projects после save-draft (порт DraftYamlEditor.onSaved → loadFlow).
   loadFlowData: () => Promise<void>;
+  continuationNodeId: string | null;
+  continuationOptions: DebugContinuationOptions | null;
+  continuationOperation: DebugContinuationOperation | null;
+  continuationLoading: boolean;
+  continuationSubmitting: boolean;
+  openContinuation: (nodeId: string) => Promise<void>;
+  closeContinuation: () => void;
+  confirmContinuation: (nodeExecutionId: string) => Promise<void>;
+  retryContinuation: () => Promise<void>;
+  refreshContinuationOptions: () => Promise<void>;
+  draftSaveConfirmed: (resourceVersion: number) => Promise<void>;
 }
 
 export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResult {
@@ -225,6 +242,12 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedNodeExecutionId, setSelectedNodeExecutionId] = useState<string | null>(null);
   const [infoScope, setInfoScope] = useState<'flow' | 'node'>('flow');
+  const [continuationNodeId, setContinuationNodeId] = useState<string | null>(null);
+  const [continuationOptions, setContinuationOptions] = useState<DebugContinuationOptions | null>(null);
+  const [continuationOperation, setContinuationOperation] = useState<DebugContinuationOperation | null>(null);
+  const [continuationLoading, setContinuationLoading] = useState(false);
+  const [continuationSubmitting, setContinuationSubmitting] = useState(false);
+  const continuationRequestEpoch = useRef(0);
 
   const [runDraftForm] = Form.useForm<{ feature_request: string; env: Record<string, string> }>();
 
@@ -343,6 +366,123 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
   }, [selectedRunId]);
 
   const { run, nodeExecutions, isActive, refresh } = useRunPolling(selectedRunId);
+
+  useEffect(() => {
+    const runId = selectedRunId;
+    ++continuationRequestEpoch.current;
+    setContinuationNodeId(null);
+    setContinuationOptions(null);
+    setContinuationOperation(null);
+    if (!runId) return;
+    let live = true;
+    getCurrentDebugContinuation(runId)
+      .then((operation) => { if (live) setContinuationOperation(operation); })
+      .catch((err: unknown) => { if (live) message.errorFrom(err, t('flowDebug.continuationLoadOperationFailed')); });
+    return () => { live = false; };
+  }, [selectedRunId, t]);
+
+  const refreshContinuationOptions = useCallback(async () => {
+    if (!selectedRunId) return;
+    const epoch = ++continuationRequestEpoch.current;
+    setContinuationLoading(true);
+    try {
+      const options = await getDebugContinuationOptions(selectedRunId, continuationNodeId || undefined);
+      if (epoch === continuationRequestEpoch.current) setContinuationOptions(options);
+    } catch (err: unknown) {
+      if (epoch === continuationRequestEpoch.current) message.errorFrom(err, t('flowDebug.continuationLoadOptionsFailed'));
+    } finally {
+      if (epoch === continuationRequestEpoch.current) setContinuationLoading(false);
+    }
+  }, [selectedRunId, continuationNodeId, t]);
+
+  const openContinuation = useCallback(async (nodeId: string) => {
+    if (!selectedRunId) return;
+    setContinuationNodeId(nodeId);
+    setContinuationOptions(null);
+    const epoch = ++continuationRequestEpoch.current;
+    setContinuationLoading(true);
+    try {
+      const options = await getDebugContinuationOptions(selectedRunId, nodeId);
+      if (epoch === continuationRequestEpoch.current) setContinuationOptions(options);
+    } catch (err: unknown) {
+      if (epoch === continuationRequestEpoch.current) message.errorFrom(err, t('flowDebug.continuationLoadAttemptsFailed'));
+    } finally {
+      if (epoch === continuationRequestEpoch.current) setContinuationLoading(false);
+    }
+  }, [selectedRunId, t]);
+
+  const closeContinuation = useCallback(() => {
+    ++continuationRequestEpoch.current;
+    setContinuationNodeId(null);
+  }, []);
+
+  const draftSaveConfirmed = useCallback(async (resourceVersion: number) => {
+    if (!selectedRunId) return;
+    const epoch = ++continuationRequestEpoch.current;
+    try {
+      const options = await getDebugContinuationOptions(selectedRunId, continuationNodeId || undefined);
+      if (options.draft_resource_version != null && options.draft_resource_version < resourceVersion) return;
+      if (epoch === continuationRequestEpoch.current) setContinuationOptions(options);
+    } catch (err: unknown) {
+      message.errorFrom(err, t('flowDebug.continuationCheckDraftFailed'));
+    }
+  }, [selectedRunId, continuationNodeId, t]);
+
+  const confirmContinuation = useCallback(async (nodeExecutionId: string) => {
+    if (!selectedRunId || !continuationOptions?.compatible || isDraftDirty) return;
+    const draftVersion = continuationOptions.draft_resource_version;
+    if (draftVersion == null) return;
+    setContinuationSubmitting(true);
+    try {
+      const operation = await postDebugContinuation(selectedRunId, nodeExecutionId,
+        draftVersion, continuationOptions.run_resource_version);
+      setContinuationOperation(operation);
+      if (operation.status === 'COMMITTED') {
+        setContinuationNodeId(null);
+        await refresh();
+      }
+    } catch (err: unknown) {
+      message.errorFrom(err, t('flowDebug.continuationPostFailed'));
+      try {
+        setContinuationOperation(await getCurrentDebugContinuation(selectedRunId));
+      } catch { /* Keep the original POST error visible. */ }
+      await refreshContinuationOptions();
+    } finally {
+      setContinuationSubmitting(false);
+    }
+  }, [selectedRunId, continuationOptions, isDraftDirty, refresh, refreshContinuationOptions, t]);
+
+  const retryContinuation = useCallback(async () => {
+    if (!selectedRunId || !continuationOperation?.operation_id) return;
+    setContinuationSubmitting(true);
+    try {
+      const operation = await retryDebugContinuation(selectedRunId, continuationOperation.operation_id);
+      setContinuationOperation(operation);
+      if (operation.status === 'COMMITTED') {
+        setContinuationNodeId(null);
+        await refresh();
+      }
+    } catch (err: unknown) {
+      message.errorFrom(err, t('flowDebug.continuationRetryFailed'));
+    } finally {
+      setContinuationSubmitting(false);
+    }
+  }, [selectedRunId, continuationOperation, refresh, t]);
+
+  useEffect(() => {
+    if (!selectedRunId || (!continuationNodeId && !continuationOperation)) return;
+    const waitingForQuiescence = continuationNodeId && (isRunActive(run?.status)
+      || continuationOptions?.attempts?.some((attempt) => attempt.reason === 'WORKER_ACTIVE' || attempt.reason === 'RUN_ACTIVE'));
+    if (!waitingForQuiescence && continuationOperation?.status !== 'RESTORING' && continuationOperation?.status !== 'PREPARED') return;
+    const timer = window.setInterval(() => {
+      void refresh();
+      if (continuationNodeId) void refreshContinuationOptions();
+      if (continuationOperation && continuationOperation.status !== 'COMMITTED') {
+        void getCurrentDebugContinuation(selectedRunId).then(setContinuationOperation).catch(() => undefined);
+      }
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [selectedRunId, continuationNodeId, continuationOptions, continuationOperation, run?.status, refresh, refreshContinuationOptions]);
 
   // Auto-switch center tab on gate open/close. При несохранённом драфте не дёргаем табы —
   // пользователь правит YAML (в т.ч. по подсказке после неудачного прогона).
@@ -688,12 +828,13 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       message.success(t('flowDebug.toastRunStopped'));
       await refresh();
       await refreshDebugRuns();
+      if (continuationNodeId) await refreshContinuationOptions();
     } catch (err) {
       message.errorFrom(err, t('flowDebug.toastFailedStopRun'));
     } finally {
       setStopping(false);
     }
-  }, [refresh, refreshDebugRuns, selectedRunId, t]);
+  }, [continuationNodeId, refresh, refreshContinuationOptions, refreshDebugRuns, selectedRunId, t]);
 
   const recoverRunAction = useCallback(async () => {
     if (!selectedRunId) return;
@@ -852,6 +993,17 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     handleTimelineSelectExec,
     // Экспонируем, чтобы FlowDebuggerPage мог перезагрузить flow/versions после save-draft.
     loadFlowData,
+    continuationNodeId,
+    continuationOptions,
+    continuationOperation,
+    continuationLoading,
+    continuationSubmitting,
+    openContinuation,
+    closeContinuation,
+    confirmContinuation,
+    retryContinuation,
+    refreshContinuationOptions,
+    draftSaveConfirmed,
   };
 }
 

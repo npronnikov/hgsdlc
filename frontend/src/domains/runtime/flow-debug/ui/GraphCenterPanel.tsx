@@ -47,7 +47,7 @@ export interface GraphCenterPanelProps {
   /** Смена ключа = ремоунт редактора: сервер обновил контент драфта (apply/save). */
   draftContentKey: string;
   monacoTheme: string;
-  onDraftSaved: () => void | Promise<void>;
+  onDraftSaved: (resourceVersion: number) => void | Promise<void>;
   onDraftDirtyChange: (dirty: boolean) => void;
 }
 

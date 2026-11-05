@@ -53,6 +53,7 @@ import { VersionsSidePanel, type VersionItem } from './VersionsSidePanel';
 import { RunsSidePanel, type RunListItem } from './RunsSidePanel';
 import { TimelineSidePanel } from './TimelineSidePanel';
 import { RunDraftModal } from './RunDraftModal';
+import { DebugContinuationModal } from './DebugContinuationModal';
 
 const { Text } = Typography;
 
@@ -86,6 +87,7 @@ export function FlowDebuggerPage(): JSX.Element {
   // Layout-local state (composer-owned; hook doesn't need them).
   const [centerTab, setCenterTab] = useState<CenterTab>('graph');
   const [isDraftDirty, setIsDraftDirty] = useState(false);
+  const [restoreModalOpen, setRestoreModalOpen] = useState(false);
   const [visiblePanels, setVisiblePanels] = useState<string[]>(() =>
     readStoredVisiblePanels(HIDDEN_PANELS_STORAGE_KEY, FLOW_DEBUGGER_PANEL_KEYS));
   const [infoPanelHeightPx, setInfoPanelHeightPx] = useState<number | null>(() =>
@@ -121,14 +123,22 @@ export function FlowDebuggerPage(): JSX.Element {
     publishLabel, releaseLabel,
     runDraftModalOpen, setRunDraftModalOpen, runDraftRequiredEnvVars,
     runDraftForm,
-    infoScope, setInfoScope,
+    infoScope, setInfoScope, selectedNodeId,
     selectedNode, selectedNodeExec,
     setSelectedProjectId, projectNameById, breadcrumbProjectText,
     openRunDraftDialog, confirmRunDraft, publishDraftAction,
     retryRunAction, stopRunAction, recoverRunAction,
     refreshDebugRuns, handleVersionClick, handleNodeClick, handleTimelineSelectExec,
     loadFlowData,
+    continuationNodeId, continuationOptions, continuationOperation, continuationLoading, continuationSubmitting,
+    openContinuation, closeContinuation, confirmContinuation, retryContinuation, draftSaveConfirmed,
   } = dbg;
+
+  const continuationPending = continuationOperation?.status === 'NEEDS_RESTORE'
+    || continuationOperation?.status === 'RESTORING' || continuationOperation?.status === 'PREPARED';
+  const openNodeContinuation = (): void => {
+    if (selectedNodeId) void openContinuation(selectedNodeId);
+  };
 
   const hidePanel = (panelKey: string): void => {
     setVisiblePanels((prev) => prev.filter((key) => key !== panelKey));
@@ -239,6 +249,25 @@ export function FlowDebuggerPage(): JSX.Element {
           )}
         />
       )}
+      {continuationPending && (
+        <Alert
+          type={continuationOperation?.status === 'NEEDS_RESTORE' ? 'error' : 'info'}
+          showIcon
+          message={continuationOperation?.status === 'NEEDS_RESTORE' ? t('flowDebug.continuationRestoreNeedsRetry') : t('flowDebug.continuationRestoreRunning')}
+          action={<Button size="small" onClick={() => setRestoreModalOpen(true)}>{t('flowDebug.continuationOpenOperation')}</Button>}
+          style={{ margin: 12 }}
+        />
+      )}
+      {continuationOptions && !continuationOptions.compatible && !continuationNodeId && (
+        <Alert
+          type="warning"
+          showIcon
+          message={t('flowDebug.continuationIncompatibleSaved')}
+          description={continuationOptions.changed_paths?.join(', ') || t(`flowDebug.continuationReasons.${continuationOptions.reason}`, { defaultValue: t('flowDebug.continuationReasonGeneric') })}
+          action={<Button size="small" onClick={() => { void openRunDraftDialog(); }}>{t('flowDebug.continuationNewRun')}</Button>}
+          style={{ margin: 12 }}
+        />
+      )}
       <HeaderBreadcrumbChipsPortal>
         {breadcrumbProjectText && (
           <Text type="secondary" style={{ whiteSpace: 'nowrap' }}>{breadcrumbProjectText}</Text>
@@ -260,6 +289,8 @@ export function FlowDebuggerPage(): JSX.Element {
         runFailed={runFailed}
         runFailedNonRetryable={runFailedNonRetryable}
         runCrashed={run?.status === 'crashed'}
+        runCancelled={run?.status === 'cancelled'}
+        canContinueFromNode={Boolean(selectedNodeId && selectedNodeExec)}
         starting={starting}
         stopping={stopping}
         recovering={recovering}
@@ -286,6 +317,7 @@ export function FlowDebuggerPage(): JSX.Element {
         }}
         onRetryRun={() => { void retryRunAction(); }}
         onRecoverRun={() => { void recoverRunAction(); }}
+        onOpenContinuation={openNodeContinuation}
         onTogglePanel={togglePanel}
       />
 
@@ -343,7 +375,10 @@ export function FlowDebuggerPage(): JSX.Element {
                 draftVersion={draftVersion}
                 draftContentKey={mountedDraftContentKeyRef.current}
                 monacoTheme={monacoTheme}
-                onDraftSaved={() => { void loadFlowData(); }}
+                onDraftSaved={async (resourceVersion) => {
+                  await draftSaveConfirmed(resourceVersion);
+                  await loadFlowData();
+                }}
                 onDraftDirtyChange={setIsDraftDirty}
               />
             )}
@@ -369,6 +404,7 @@ export function FlowDebuggerPage(): JSX.Element {
                   await refresh();
                   await refreshDebugRuns();
                 }}
+                onContinueNode={selectedNodeId && selectedNodeExec ? openNodeContinuation : undefined}
               />
             )}
           </div>
@@ -396,6 +432,21 @@ export function FlowDebuggerPage(): JSX.Element {
         repoSelection={runDraftRepoSelection}
         onOk={() => { void confirmRunDraft(); }}
         onCancel={() => setRunDraftModalOpen(false)}
+      />
+      <DebugContinuationModal
+        open={Boolean(continuationNodeId) || restoreModalOpen}
+        nodeId={continuationNodeId}
+        options={continuationOptions}
+        operation={continuationOperation}
+        active={runIsActive}
+        dirty={isDraftDirty}
+        loading={continuationLoading}
+        submitting={continuationSubmitting}
+        onClose={() => { closeContinuation(); setRestoreModalOpen(false); }}
+        onStop={() => { void stopRunAction(); }}
+        onChoose={(executionId) => { void confirmContinuation(executionId); }}
+        onRetry={() => { void retryContinuation(); }}
+        onNewRun={() => { closeContinuation(); setRestoreModalOpen(false); void openRunDraftDialog(); }}
       />
     </div>
   );

@@ -28,6 +28,10 @@ vi.mock('../api/flowDebugApi', () => ({
   startDebugRun: vi.fn(),
   publishDraft: vi.fn(),
   applyVersionToDraft: vi.fn(),
+  getDebugContinuationOptions: vi.fn(),
+  getCurrentDebugContinuation: vi.fn(),
+  postDebugContinuation: vi.fn(),
+  retryDebugContinuation: vi.fn(),
 }));
 
 vi.mock('@domains/runtime/flow-editor/api/flowApi', async () => {
@@ -156,6 +160,34 @@ describe('useDraftYaml — save-body contract', () => {
     });
   });
 
+  it('keeps edits typed during save dirty and returns the confirmed version', async () => {
+    let resolveSave!: (value: FlowApiResponse) => void;
+    vi.mocked(debugApi.saveFlow).mockImplementationOnce(() => new Promise((resolve) => { resolveSave = resolve; }));
+    const dirty = vi.fn();
+    const { result } = renderHook(() => useDraftYaml({
+      baseFlowId: 'flow-1', draftVersion: { version: '1.1' }, onDirtyChange: dirty,
+    }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => result.current.setYaml('submitted'));
+    let saved!: Promise<unknown>;
+    act(() => { saved = result.current.save(); });
+    act(() => result.current.setYaml('later edit'));
+    await act(async () => { resolveSave({ ...versionResponse, resource_version: 4 }); await saved; });
+    expect(await saved).toEqual({ success: true, resourceVersion: 4 });
+    expect(result.current.yaml).toBe('later edit');
+    expect(result.current.savedYaml).toBe('submitted');
+    expect(dirty).toHaveBeenLastCalledWith(true);
+  });
+
+  it('reports failed save without confirming draft', async () => {
+    vi.mocked(debugApi.saveFlow).mockRejectedValueOnce(new Error('save failed'));
+    const { result } = renderHook(() => useDraftYaml({ baseFlowId: 'flow-1', draftVersion: { version: '1.1' } }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    let saved: unknown;
+    await act(async () => { saved = await result.current.save(); });
+    expect(saved).toEqual({ success: false });
+  });
+
   it('save sends the edited yaml after setYaml', async () => {
     const { result } = renderHook(() => useDraftYaml({
       baseFlowId: 'flow-1',
@@ -239,6 +271,9 @@ const EXPECTED_KEYS = [
   'confirmRunDraft', 'publishDraftAction', 'retryRunAction', 'stopRunAction', 'recoverRunAction',
   'refreshDebugRuns', 'handleVersionClick', 'handleNodeClick', 'handleTimelineSelectExec',
   'loadFlowData',
+  'continuationNodeId', 'continuationOptions', 'continuationOperation', 'continuationLoading',
+  'continuationSubmitting', 'openContinuation', 'closeContinuation', 'confirmContinuation',
+  'retryContinuation', 'refreshContinuationOptions', 'draftSaveConfirmed',
 ];
 
 function makeArgs(): UseFlowDebuggerArgs {
@@ -301,6 +336,14 @@ describe('useFlowDebugger — characterization', () => {
     vi.mocked(runConsoleApi.recoverRun).mockResolvedValue(undefined);
     vi.mocked(debugApi.publishDraft).mockResolvedValue(undefined as never);
     vi.mocked(debugApi.applyVersionToDraft).mockResolvedValue(undefined as never);
+    vi.mocked(debugApi.getDebugContinuationOptions).mockResolvedValue({
+      compatible: true, reason: null, changed_paths: [], draft_resource_version: 4,
+      run_resource_version: 8, attempts: [],
+    });
+    vi.mocked(debugApi.getCurrentDebugContinuation).mockResolvedValue(null);
+    vi.mocked(debugApi.postDebugContinuation).mockResolvedValue({
+      operation_id: 'op-1', checkpoint_node_execution_id: 'attempt-a-2', status: 'COMMITTED', error: null,
+    });
     // clearAllMocks не сбрасывает mockReturnValue: каждый тест стартует с нейтрального run:null
     vi.mocked(useRunPolling).mockReset().mockReturnValue({
       run: null, nodeExecutions: [], isActive: false, loading: false, error: null, refresh: vi.fn(),
@@ -311,6 +354,67 @@ describe('useFlowDebugger — characterization', () => {
     const { result } = renderHook(() => useFlowDebugger(makeArgs()));
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(Object.keys(result.current).sort()).toEqual([...EXPECTED_KEYS].sort());
+  });
+
+  it('posts the exact attempt after options load and restores current operation on mount', async () => {
+    vi.mocked(debugApi.getCurrentDebugContinuation).mockResolvedValue({
+      operation_id: 'op-0', checkpoint_node_execution_id: 'attempt-a-1', status: 'NEEDS_RESTORE', error: 'RESTORE_FAILED',
+    });
+    const { result } = renderHook(() => useFlowDebugger(makeArgs()));
+    await waitFor(() => expect(result.current.selectedRunId).toBe('run-1'));
+    await waitFor(() => expect(result.current.continuationOperation?.operation_id).toBe('op-0'));
+    await act(async () => { await result.current.openContinuation('A'); });
+    await act(async () => { await result.current.confirmContinuation('attempt-a-2'); });
+    expect(debugApi.postDebugContinuation).toHaveBeenCalledWith('run-1', 'attempt-a-2', 4, 8);
+  });
+
+  it('checks compatibility after confirmed save version', async () => {
+    const { result } = renderHook(() => useFlowDebugger(makeArgs()));
+    await waitFor(() => expect(result.current.selectedRunId).toBe('run-1'));
+    await act(async () => { await result.current.draftSaveConfirmed(5); });
+    expect(debugApi.getDebugContinuationOptions).toHaveBeenCalledWith('run-1', undefined);
+  });
+
+  it('stops an active run, reloads checkpoint availability, then posts an earlier exact attempt in the same run', async () => {
+    vi.mocked(useRunPolling).mockReturnValue({
+      run: { run_id: 'run-1', status: 'running' }, nodeExecutions: [], isActive: true,
+      loading: false, error: null, refresh: vi.fn(),
+    } as never);
+    vi.mocked(debugApi.getDebugContinuationOptions)
+      .mockResolvedValueOnce({ compatible: true, reason: 'RUN_ACTIVE', changed_paths: [], draft_resource_version: 4, run_resource_version: 8,
+        attempts: [{ node_execution_id: 'a-1', attempt_no: 1, status: 'FAILED', started_at: null, pre_attempt_sha: 'abc', available: false, reason: 'WORKER_ACTIVE' }],
+      })
+      .mockResolvedValueOnce({ compatible: true, reason: null, changed_paths: [], draft_resource_version: 4, run_resource_version: 8,
+        attempts: [{ node_execution_id: 'a-1', attempt_no: 1, status: 'FAILED', started_at: null, pre_attempt_sha: 'abc', available: true, reason: null }],
+      });
+    const { result, rerender } = renderHook(() => useFlowDebugger(makeArgs()));
+    await waitFor(() => expect(result.current.selectedRunId).toBe('run-1'));
+    await act(async () => { await result.current.openContinuation('A'); });
+    expect(result.current.continuationOptions?.attempts?.[0]?.available).toBe(false);
+    await act(async () => { await result.current.stopRunAction(); });
+    vi.mocked(useRunPolling).mockReturnValue({
+      run: { run_id: 'run-1', status: 'cancelled' }, nodeExecutions: [], isActive: false,
+      loading: false, error: null, refresh: vi.fn(),
+    } as never);
+    rerender();
+    await waitFor(() => expect(result.current.continuationOptions?.attempts?.[0]?.available).toBe(true));
+    await act(async () => { await result.current.confirmContinuation('a-1'); });
+    expect(debugApi.postDebugContinuation).toHaveBeenCalledWith('run-1', 'a-1', 4, 8);
+  });
+
+  it('retries the restored operation ID after reload without choosing another checkpoint', async () => {
+    vi.mocked(debugApi.getCurrentDebugContinuation).mockResolvedValue({
+      operation_id: 'op-1', checkpoint_node_execution_id: 'a-2', status: 'NEEDS_RESTORE', error: 'CHECKPOINT_INVALID',
+    });
+    vi.mocked(debugApi.retryDebugContinuation).mockResolvedValue({
+      operation_id: 'op-1', checkpoint_node_execution_id: 'a-2', status: 'COMMITTED', error: null,
+    });
+    const { result } = renderHook(() => useFlowDebugger(makeArgs()));
+    await waitFor(() => expect(result.current.continuationOperation?.status).toBe('NEEDS_RESTORE'));
+    await act(async () => { await result.current.retryContinuation(); });
+    expect(debugApi.retryDebugContinuation).toHaveBeenCalledWith('run-1', 'op-1');
+    expect(debugApi.postDebugContinuation).not.toHaveBeenCalled();
+    expect(result.current.continuationOperation?.status).toBe('COMMITTED');
   });
 
   it('actions/functions are functions', async () => {

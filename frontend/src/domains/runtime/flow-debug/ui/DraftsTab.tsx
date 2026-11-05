@@ -15,7 +15,7 @@ export interface DraftsTabProps {
   baseFlowId: string | undefined;
   draftVersion: DraftVersion | undefined;
   monacoTheme: string;
-  onSaved: () => void | Promise<void>;
+  onSaved: (resourceVersion: number) => void | Promise<void>;
   onDirtyChange: (dirty: boolean) => void;
 }
 

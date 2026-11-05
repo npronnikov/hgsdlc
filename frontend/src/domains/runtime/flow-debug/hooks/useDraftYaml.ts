@@ -13,7 +13,7 @@
  * дополнен метаданными версии и base_version (FlowService.save иначе их зануляет).
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { message } from '@shared/index';
 
@@ -33,7 +33,7 @@ export interface UseDraftYamlResult {
   loading: boolean;
   saving: boolean;
   setYaml: (next: string) => void;
-  save: () => Promise<void>;
+  save: () => Promise<{ success: false } | { success: true; resourceVersion: number }>;
 }
 
 export function useDraftYaml(args: UseDraftYamlArgs): UseDraftYamlResult {
@@ -46,6 +46,7 @@ export function useDraftYaml(args: UseDraftYamlArgs): UseDraftYamlResult {
   const [savedYaml, setSavedYaml] = useState('');
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
+  const yamlRef = useRef('');
 
   useEffect(() => {
     if (!baseFlowId || !draftVersionValue) {
@@ -61,6 +62,7 @@ export function useDraftYaml(args: UseDraftYamlArgs): UseDraftYamlResult {
       .then((data) => {
         const nextYaml = data.flow_yaml || '';
         setFlowData(data);
+        yamlRef.current = nextYaml;
         setYamlState(nextYaml);
         setSavedYaml(nextYaml);
         onDirtyChange?.(false);
@@ -78,28 +80,32 @@ export function useDraftYaml(args: UseDraftYamlArgs): UseDraftYamlResult {
   }, [onDirtyChange]);
 
   const setYaml = useCallback((next: string) => {
+    yamlRef.current = next;
     setYamlState(next);
   }, []);
 
-  const save = useCallback(async (): Promise<void> => {
-    if (!flowData || !baseFlowId) return;
+  const save = useCallback(async (): Promise<{ success: false } | { success: true; resourceVersion: number }> => {
+    if (!flowData || !baseFlowId) return { success: false };
+    const submittedYaml = yamlRef.current;
     setSaving(true);
     try {
       const response = await saveFlow(
         baseFlowId,
-        buildDraftSaveBody(flowData, { flow_yaml: yaml, publish: false }),
+        buildDraftSaveBody(flowData, { flow_yaml: submittedYaml, publish: false }),
       );
       // ответ несёт свежий resource_version — без него второй save подряд получит 409
       setFlowData(response);
-      setSavedYaml(yaml);
-      onDirtyChange?.(false);
+      setSavedYaml(submittedYaml);
+      onDirtyChange?.(yamlRef.current !== submittedYaml);
       message.success(t('flowDebug.toastDraftSaved'));
+      return { success: true, resourceVersion: response.resource_version! };
     } catch (err: unknown) {
       message.errorFrom(err, t('flowDebug.toastFailedSaveDraft'));
+      return { success: false };
     } finally {
       setSaving(false);
     }
-  }, [baseFlowId, flowData, onDirtyChange, yaml, t]);
+  }, [baseFlowId, flowData, onDirtyChange, t]);
 
   return { flowData, yaml, savedYaml, loading, saving, setYaml, save };
 }

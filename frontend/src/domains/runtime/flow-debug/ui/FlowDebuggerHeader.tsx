@@ -39,6 +39,8 @@ export interface FlowDebuggerHeaderProps {
   runFailed: boolean;
   runFailedNonRetryable: boolean;
   runCrashed: boolean;
+  runCancelled: boolean;
+  canContinueFromNode: boolean;
   starting: boolean;
   stopping: boolean;
   recovering: boolean;
@@ -55,6 +57,7 @@ export interface FlowDebuggerHeaderProps {
   onPublishDraft: (opts: { release: boolean }) => void;
   onRetryRun: () => void;
   onRecoverRun: () => void;
+  onOpenContinuation: () => void;
   onTogglePanel: (key: string) => void;
 }
 
@@ -64,10 +67,10 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
   const {
     selectedProjectId,
     selectedRunId, debugCanonicalName, hasDraft, baseFlowId, draftPublishedEndState,
-    runIsActive, runCompleted, runFailed, runFailedNonRetryable, runCrashed,
-    starting, stopping, recovering, publishing, hasPublicationRequest, launchBlocked,
+    runIsActive, runCompleted, runFailed, runFailedNonRetryable, runCrashed, runCancelled, canContinueFromNode,
+    starting, stopping, publishing, hasPublicationRequest, launchBlocked,
     launchBlockReason, publishLabel, releaseLabel, visiblePanels,
-    onOpenRunDraft, onStopRun, onPublishDraft, onRetryRun, onRecoverRun,
+    onOpenRunDraft, onStopRun, onPublishDraft, onOpenContinuation,
     onTogglePanel,
   } = props;
 
@@ -136,23 +139,10 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
               </Button>
             </Dropdown>
           )}
-          {runFailed && (
-            <Button danger onClick={onRetryRun}>
-              {t('flowDebug.btnRetryNode')}
-            </Button>
-          )}
-          {runFailedNonRetryable && (
-            <Alert
-              type="warning"
-              showIcon
-              message={t('flowDebug.hintRunFailedNonRetryable')}
-              style={{ padding: '2px 8px', margin: 0 }}
-            />
-          )}
-          {runCrashed && (
-            <Button type="primary" onClick={onRecoverRun} loading={recovering}>
-              {t('flowDebug.btnRecoverRun')}
-            </Button>
+          {(runFailed || runFailedNonRetryable || runCrashed || runCancelled) && (
+            <Tooltip title={canContinueFromNode ? undefined : t('flowDebug.selectExecutedNode')}>
+              <span><Button disabled={!canContinueFromNode} onClick={onOpenContinuation}>{t('flowDebug.continueFromNode')}</Button></span>
+            </Tooltip>
           )}
           {draftPublishedEndState && baseFlowId && (
             <>

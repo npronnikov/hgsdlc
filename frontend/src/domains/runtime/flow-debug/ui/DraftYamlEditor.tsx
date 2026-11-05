@@ -24,7 +24,7 @@ export interface DraftYamlEditorProps {
   baseFlowId: string | undefined;
   draftVersion: { version: string; canonical_name?: string; publication_status?: string } | undefined;
   monacoTheme: string;
-  onSaved?: () => void | Promise<void>;
+  onSaved?: (resourceVersion: number) => void | Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
 }
 
@@ -43,8 +43,8 @@ export function DraftYamlEditor({
   );
 
   const handleSave = async (): Promise<void> => {
-    await save();
-    await onSaved?.();
+    const result = await save();
+    if (result.success) await onSaved?.(result.resourceVersion);
   };
 
   if (!draftVersion) {
