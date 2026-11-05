@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.adapters.rest.runtime;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import lombok.RequiredArgsConstructor;
@@ -12,14 +14,20 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.command.RunModelPreflightCommand;
 import ru.hgd.sdlc.application.execution.result.*;
+import ru.hgd.sdlc.application.execution.service.DebugContinuationService;
+import ru.hgd.sdlc.application.execution.support.DebugContinuationOptionsService;
+import ru.hgd.sdlc.application.execution.support.DebugFlowCompatibilityService;
+import ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
+import ru.hgd.sdlc.domain.execution.DebugContinuationEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -27,6 +35,8 @@ import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.time.Instant;
@@ -47,6 +57,11 @@ public class RuntimeController {
     private final ServerMetricSamplerService serverMetricSamplerService;
     private final ExecutionGateReviewUseCase gateReviews;
     private final RunCreationFacade runCreationFacade;
+    private final DebugContinuationService debugContinuations;
+    private final DebugContinuationOptionsService debugContinuationOptions;
+    private final DebugFlowCompatibilityService debugFlowCompatibility;
+    private final DebugWorkerEpochService debugWorkers;
+    private final WorkflowRepository workflows;
 
     @GetMapping("/runtime/gates/{gateId}/permissions")
     public InputGatePermissionsResponse getInputGatePermissions(@PathVariable UUID gateId,
@@ -141,6 +156,143 @@ public class RuntimeController {
     public RunLaunchParamsResponse getRunLaunchParams(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
         authorizationService.requireRunOperate(runId, user);
         return mapper.toRunLaunchParamsResponse(executionQueryUseCase.findRunLaunchParams(runId));
+    }
+
+    @GetMapping("/runs/{runId}/debug-continuation/options")
+    public DebugContinuationOptionsResponse getDebugContinuationOptions(@PathVariable UUID runId,
+            @RequestParam(name = "node_id", required = false) String nodeId,
+            @AuthenticationPrincipal User user) {
+        RunEntity run = requireDebugContinuationRights(runId, user);
+        Long draftVersion = workflows.findFirstByCanonicalName(run.getFlowCanonicalName())
+                .map(flow -> flow.getResourceVersion()).orElse(null);
+        boolean compatible = true;
+        String reason = null;
+        List<String> changedPaths = List.of();
+        try {
+            debugFlowCompatibility.check(run, draftVersion == null ? -1 : draftVersion);
+        } catch (ValidationException | NotFoundException ex) {
+            compatible = false;
+            reason = safeCompatibilityReason(ex.getMessage());
+            if ("FLOW_CHANGED_NEW_RUN_REQUIRED".equals(ex.getMessage())
+                    && ex instanceof ValidationException validation && validation.getErrors() != null) {
+                changedPaths = validation.getErrors();
+            }
+        }
+        List<DebugContinuationAttemptResponse> attempts = null;
+        if (nodeId != null && !nodeId.isBlank()) {
+            boolean quiescent = debugWorkers.isQuiescent(runId);
+            if (reason == null) {
+                reason = debugContinuationOptions.runUnavailableReason(run, quiescent);
+            }
+            final String unavailableReason = compatible ? null : reason;
+            attempts = debugContinuationOptions.options(run, nodeId, quiescent).stream()
+                    .map(option -> new DebugContinuationAttemptResponse(option.nodeExecutionId(),
+                            option.attemptNo(), option.status().name(), option.startedAt(),
+                            option.preAttemptSha(), unavailableReason == null && option.available(),
+                            unavailableReason == null ? option.reason() : unavailableReason))
+                    .toList();
+        }
+        return new DebugContinuationOptionsResponse(compatible, reason, changedPaths, draftVersion,
+                run.getResourceVersion(), attempts);
+    }
+
+    @PostMapping("/runs/{runId}/debug-continuations")
+    public DebugContinuationOperationResponse createDebugContinuation(@PathVariable UUID runId,
+            @RequestHeader("Idempotency-Key") String requestKey,
+            @RequestBody JsonNode request, @AuthenticationPrincipal User user) {
+        requireDebugContinuationRights(runId, user);
+        if (request == null || !request.isObject() || request.size() != 3
+                || !request.has("checkpoint_node_execution_id")
+                || !request.has("expected_draft_resource_version")
+                || !request.has("expected_run_resource_version")) {
+            throw new ValidationException("INVALID_CONTINUATION_REQUEST");
+        }
+        JsonNode checkpoint = request.path("checkpoint_node_execution_id");
+        JsonNode draftVersion = request.path("expected_draft_resource_version");
+        JsonNode runVersion = request.path("expected_run_resource_version");
+        if (!checkpoint.isTextual() || !draftVersion.isIntegralNumber() || !draftVersion.canConvertToLong()
+                || !runVersion.isIntegralNumber() || !runVersion.canConvertToLong()) {
+            throw new ValidationException("INVALID_CONTINUATION_REQUEST");
+        }
+        UUID checkpointId;
+        try {
+            checkpointId = UUID.fromString(checkpoint.asText());
+        } catch (IllegalArgumentException ex) {
+            throw new ValidationException("INVALID_CONTINUATION_REQUEST");
+        }
+        try {
+            return DebugContinuationOperationResponse.from(debugContinuations.continueRun(runId, requestKey,
+                    checkpointId, draftVersion.longValue(), runVersion.longValue(), user));
+        } catch (ValidationException ex) {
+            throw new ConflictException(safeCompatibilityReason(ex.getMessage()));
+        } catch (ConflictException ex) {
+            throw new ConflictException(safeContinuationConflict(ex.getMessage()));
+        }
+    }
+
+    @GetMapping("/runs/{runId}/debug-continuations/current")
+    public DebugContinuationOperationResponse getCurrentDebugContinuation(@PathVariable UUID runId,
+            @AuthenticationPrincipal User user) {
+        requireDebugContinuationRights(runId, user);
+        return DebugContinuationOperationResponse.from(debugContinuations.current(runId, user));
+    }
+
+    @PostMapping("/runs/{runId}/debug-continuations/{operationId}/retry")
+    public DebugContinuationOperationResponse retryDebugContinuation(@PathVariable UUID runId,
+            @PathVariable UUID operationId, @AuthenticationPrincipal User user) {
+        requireDebugContinuationRights(runId, user);
+        try {
+            return DebugContinuationOperationResponse.from(debugContinuations.retryRestore(runId, operationId, user));
+        } catch (ConflictException ex) {
+            throw new ConflictException(safeContinuationConflict(ex.getMessage()));
+        }
+    }
+
+    private RunEntity requireDebugContinuationRights(UUID runId, User user) {
+        RunEntity run = authorizationService.requireRunOperate(runId, user);
+        authorizationService.requireCatalogEdit(user);
+        return run;
+    }
+
+    private String safeCompatibilityReason(String message) {
+        return switch (message == null ? "" : message) {
+            case "FLOW_CHANGED_NEW_RUN_REQUIRED", "FLOW_DRAFT_VERSION_CHANGED",
+                    "FLOW_DRAFT_NOT_EDITABLE", "DEBUG_FLOW_BASELINE_MISSING" -> message;
+            default -> "FLOW_COMPATIBILITY_CHECK_FAILED";
+        };
+    }
+
+    private String safeContinuationConflict(String message) {
+        if (message != null && message.startsWith("WORKSPACE_MISSING")) return "WORKSPACE_MISSING";
+        return switch (message == null ? "" : message) {
+            case "RUN_VERSION_CHANGED", "RUN_NOT_ELIGIBLE", "RUN_ACTIVE", "WORKER_ACTIVE",
+                    "PUBLISH_ALREADY_STARTED", "IDEMPOTENCY_KEY_REUSED", "INVALID_CONTINUATION_REQUEST",
+                    "CONTINUATION_NOT_RETRYABLE", "DEBUG_CONTINUATION_PENDING" -> message;
+            default -> "CHECKPOINT_INVALID";
+        };
+    }
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record DebugContinuationOptionsResponse(boolean compatible, String reason,
+            @JsonProperty("changed_paths") List<String> changedPaths,
+            @JsonProperty("draft_resource_version") Long draftResourceVersion,
+            @JsonProperty("run_resource_version") long runResourceVersion,
+            List<DebugContinuationAttemptResponse> attempts) {}
+
+    public record DebugContinuationAttemptResponse(@JsonProperty("node_execution_id") UUID nodeExecutionId,
+            @JsonProperty("attempt_no") int attemptNo, String status,
+            @JsonProperty("started_at") Instant startedAt,
+            @JsonProperty("pre_attempt_sha") String preAttemptSha,
+            boolean available, String reason) {}
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record DebugContinuationOperationResponse(@JsonProperty("operation_id") UUID operationId,
+            @JsonProperty("checkpoint_node_execution_id") UUID checkpointNodeExecutionId,
+            String status, String error) {
+        static DebugContinuationOperationResponse from(DebugContinuationEntity operation) {
+            return operation == null ? null : new DebugContinuationOperationResponse(operation.getId(),
+                    operation.getCheckpointNodeExecutionId(), operation.getStatus().name(), operation.getFailureCode());
+        }
     }
 
     @GetMapping("/runs")
