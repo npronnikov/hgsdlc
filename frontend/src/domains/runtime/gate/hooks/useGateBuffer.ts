@@ -173,7 +173,7 @@ export function useGateBuffer({
   const discardBlockedByRequests = reworkDiscardAvailable && hasAnyReworkRequests;
   const effectiveDiscardAvailable = reworkDiscardAvailable && !discardBlockedByRequests && !hasFileComments;
   const reworkDiscardBlockedReason = hasFileComments
-    ? 'gate.rollbackDisabledByFileComments'
+    ? 'gate.rollbackDisabledByFileCommentsReason'
     : resolveReworkDiscardBlockedReason(reworkDiscardUnavailableReason, discardBlockedByRequests);
   const reworkDiscardBlocked = isDiscardPolicy && !effectiveDiscardAvailable;
   const showSessionPolicySelector = effectiveKeepChanges && isIsolatedAttemptSessionMode;
