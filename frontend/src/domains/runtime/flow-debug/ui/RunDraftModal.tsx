@@ -157,6 +157,7 @@ export function RunDraftModal({
   const project = projects.find((item) => item.id === selectedProjectId);
   const repositories = (project?.repositories || []).filter((item) => item.alias);
   const selectedAliases = repoSelection?.selectedRepositoryAliases || repositories.map((item) => item.alias || '');
+  const showArtifactsRepository = Boolean(repoSelection && !repoSelection.draftIsMultirepository && selectedAliases.length > 1);
   const publicationLabel = publicationStatus && !['none', 'draft'].includes(publicationStatus.toLowerCase())
     ? t(`flowDebug.launchPublication.${publicationStatus.toLowerCase()}`, { defaultValue: publicationStatus })
     : t('flowDebug.launchPublication.none');
@@ -247,7 +248,7 @@ export function RunDraftModal({
           </div>
         )}
         {selectedProjectId && (repositories.length > 0 || repoSelection) && (
-          <div className="debug-launch-repository-select">
+          <div className={`debug-launch-repository-select${showArtifactsRepository ? ' debug-launch-repository-select--split' : ''}`}>
             {!repoSelection && selectedAliases.length === 1 && (
               <Form.Item label={t('runLaunch.repositoriesToUse')}>
                 <Select
@@ -259,7 +260,7 @@ export function RunDraftModal({
               </Form.Item>
             )}
             {repoSelection && <RepoSelectionFields repoSelection={repoSelection} />}
-            {repoSelection && !repoSelection.draftIsMultirepository && selectedAliases.length > 1 && (
+            {showArtifactsRepository && (
               <Form.Item name="flow_repository_alias" label={t('runLaunch.artifactsRepositoryLabel')}>
                 <Select options={repoSelectOptions(selectedAliases)} placeholder={selectedAliases[0]} />
               </Form.Item>
@@ -269,9 +270,9 @@ export function RunDraftModal({
       </section>
 
       <section className="debug-launch-section">
-        <h3>{t('flowDebug.launchRequestSection')}</h3>
+        <h3>{t('runLaunch.userTaskSectionTitle')}</h3>
         <Form.Item
-          label={t('flowDebug.fieldFeatureRequest')}
+          label={t('runLaunch.fieldFeatureRequest')}
           htmlFor="debug-launch-feature-request"
           required
           className="run-launch-request-composer-item"

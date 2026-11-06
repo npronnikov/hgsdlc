@@ -626,6 +626,7 @@ describe('RunDraftModal — выбор проекта и репо-секция',
     expect(dialog).toHaveTextContent('Local commit');
     expect(screen.getByTestId(TESTIDS.flowDebug.runDraftConfirm)).toHaveTextContent('Launch');
     expect(screen.getByRole('heading', { name: 'Execution' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'User task' })).toBeInTheDocument();
     const projectSelect = screen.getByTestId(TESTIDS.flowDebug.projectSelect);
     expect(projectSelect).toBeInTheDocument();
     expect(projectSelect).toHaveTextContent('Alpha Multi');
@@ -684,6 +685,10 @@ describe('RunDraftModal — выбор проекта и репо-секция',
   it('single-repo драфт: только выбор репозиториев, без маппинга и сводки', () => {
     render(<ModalHost repoSelection={makeRepoSelection()} />);
     expect(screen.getByTestId(TESTIDS.flowDebug.runDraftRepoSelect)).toBeInTheDocument();
+    expect(screen.getByRole('dialog').querySelector('.debug-launch-repository-select')).toHaveClass(
+      'debug-launch-repository-select--split',
+    );
+    expect(screen.getByText('Artifacts repository')).toBeInTheDocument();
     expect(screen.queryByTestId(TESTIDS.flowDebug.runDraftMappingSummary)).toBeNull();
     expect(screen.queryByTestId(TESTIDS.flowDebug.runDraftMappingError)).toBeNull();
   });
