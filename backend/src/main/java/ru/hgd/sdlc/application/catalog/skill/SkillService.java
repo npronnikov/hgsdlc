@@ -31,6 +31,7 @@ import java.util.regex.Pattern;
 @Service
 public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
     private static final String INITIAL_VERSION = "0.1";
+    private static final int MAX_NAME_LENGTH = 255;
     private static final int MAX_DESCRIPTION_LENGTH = 1024;
     private static final Pattern SKILL_ID_PATTERN = Pattern.compile("^[a-z0-9][a-z0-9-_]*$");
     private static final String TEAM_SCOPE = "team";
@@ -325,6 +326,10 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         if (command.name() == null || command.name().isBlank()) {
             throw new ValidationException("name is required");
         }
+        String name = command.name().trim();
+        if (name.length() > MAX_NAME_LENGTH) {
+            throw new ValidationException("name must be at most " + MAX_NAME_LENGTH + " characters");
+        }
         if (command.description() == null || command.description().isBlank()) {
             throw new ValidationException("description is required");
         }
@@ -420,7 +425,7 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         }
         entity.setStatus(persistedStatus);
         entity.setApprovalStatus(approvalStatus);
-        entity.setName(command.name().trim());
+        entity.setName(name);
         entity.setDescription(description);
         entity.setCodingAgent(codingAgent);
         entity.setTeamCode(command.teamCode().trim());

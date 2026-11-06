@@ -6,7 +6,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -39,6 +42,48 @@ class SkillControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.items").isArray())
                 .andExpect(jsonPath("$.data.has_more").isBoolean());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"null file", "long file path", "long name"})
+    void invalidSkillSaveReturnsReadableValidationError(String invalidInput) throws Exception {
+        String token = loginAndGetToken();
+        String skillId = "skill-ctrl-" + UUID.randomUUID();
+        var body = objectMapper.createObjectNode()
+                .put("skill_id", skillId)
+                .put("name", "Demo skill")
+                .put("description", "Demo skill description")
+                .put("resource_version", 0)
+                .put("coding_agent", "codex")
+                .put("team_code", "qa")
+                .put("platform_code", "BACK")
+                .put("scope", "organization");
+        var files = body.putArray("files");
+        files.addObject().put("path", "SKILL.md").put("text_content", "Demo");
+        String reason = switch (invalidInput) {
+            case "null file" -> {
+                files.addNull();
+                yield "file item is required";
+            }
+            case "long file path" -> {
+                files.addObject().put("path", "x".repeat(1025));
+                yield "file path must be at most 1024 characters";
+            }
+            case "long name" -> {
+                body.put("name", "x".repeat(256));
+                yield "name must be at most 255 characters";
+            }
+            default -> throw new AssertionError(invalidInput);
+        };
+
+        mockMvc.perform(post("/api/skills/{skillId}/save", skillId)
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("validation_error"))
+                .andExpect(jsonPath("$.error.message").value(reason));
     }
 
     private String loginAndGetToken() throws Exception {

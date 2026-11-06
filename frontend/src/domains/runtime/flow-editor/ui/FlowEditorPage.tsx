@@ -30,6 +30,7 @@ import {
   useFullscreen,
   configureMonacoThemes,
   message,
+  toRussianError,
 } from '@shared/index';
 import { HeaderActionsPortal } from '@app/shell';
 import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
@@ -1403,20 +1404,23 @@ export function FlowEditorPage(): JSX.Element {
                 <List
                   className="flow-validation-list"
                   dataSource={validationIssues}
-                  renderItem={(issue) => (
-                    <List.Item className="card-muted">
-                      {issue.nodeId ? (
-                        <button
-                          type="button"
-                          className="flow-validation-link"
-                          onClick={() => handleProblemClick(issue)}
-                        >
-                          <span>{issue.message}</span>
-                          <span className="flow-validation-node-id">{issue.nodeId}</span>
-                        </button>
-                      ) : issue.message}
-                    </List.Item>
-                  )}
+                  renderItem={(issue) => {
+                    const text = toRussianError(issue.message, issue.message);
+                    return (
+                      <List.Item className="card-muted">
+                        {issue.nodeId ? (
+                          <button
+                            type="button"
+                            className="flow-validation-link"
+                            onClick={() => handleProblemClick(issue)}
+                          >
+                            <span>{text}</span>
+                            <span className="flow-validation-node-id">{issue.nodeId}</span>
+                          </button>
+                        ) : text}
+                      </List.Item>
+                    );
+                  }}
                 />
               </div>
             </section>

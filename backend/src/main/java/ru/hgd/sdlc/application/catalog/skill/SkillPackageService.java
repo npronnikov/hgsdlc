@@ -12,6 +12,7 @@ import java.util.*;
 @Service
 public class SkillPackageService {
     private static final long DEFAULT_MAX_FILE_BYTES = 300L * 1024L;
+    private static final int MAX_PATH_LENGTH = 1024;
     private static final String SKILL_ENTRYPOINT = "SKILL.md";
 
     public PreparedPackage prepareForSave(List<SkillFilePayload> requestFiles) {
@@ -28,6 +29,9 @@ public class SkillPackageService {
                 throw new ValidationException("file item is required");
             }
             String path = normalizePath(requestFile.path());
+            if (path.length() > MAX_PATH_LENGTH) {
+                throw new ValidationException("file path must be at most " + MAX_PATH_LENGTH + " characters");
+            }
             if ("metadata.yaml".equals(path)) {
                 throw new ValidationException("metadata.yaml in the package root is reserved for catalog metadata");
             }

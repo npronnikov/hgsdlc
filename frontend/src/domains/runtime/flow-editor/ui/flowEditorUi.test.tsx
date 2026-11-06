@@ -5,6 +5,7 @@ import { useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ConfigProvider, Modal } from 'antd';
+import { i18n } from '@shared/i18n';
 import { PermissionVisibilityContext } from '@shared/rbac/PermissionVisibility';
 import { PermissionModalProvider } from '@shared/rbac/PermissionModal';
 import { FlowEditorPage } from './FlowEditorPage';
@@ -1204,6 +1205,23 @@ describe('FlowEditorPage graph canvas', () => {
     await screen.findByTestId('flow-canvas');
     const renderedNodes = latestReactFlowProps().nodes as CanvasNodeProbe[];
     expect(renderedNodes[0]?.data.validationErrorCount).toBe(2);
+  });
+
+  it('localizes a server validation error with its field and length limit', async () => {
+    const reason = 'flow_yaml.description must be at most 1024 characters';
+    testState.editor = buildEditor('TB', {
+      validationIssues: [{ message: reason }],
+      validationErrors: [reason],
+    });
+    const previousLanguage = i18n.language;
+    await i18n.changeLanguage('ru');
+    try {
+      render(<FlowEditorPage />);
+      fireEvent.click(screen.getByRole('button', { name: 'Показать ошибки' }));
+      expect(screen.getByText('Поле flow_yaml.description должно содержать не более 1024 символов')).toBeVisible();
+    } finally {
+      await i18n.changeLanguage(previousLanguage);
+    }
   });
 
   it('preserves selection changes already applied by React Flow', async () => {

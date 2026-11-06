@@ -21,6 +21,8 @@ import java.util.*;
 
 @Component
 public class FlowValidator {
+    private static final int MAX_TITLE_LENGTH = 255;
+    private static final int MAX_DESCRIPTION_LENGTH = 1024;
     private static final Set<String> SESSION_POLICY_VALUES = Set.of("new_session", "resume_previous_session");
     private static final Set<String> AI_SYSTEM_HANDLERS = Set.of(TransitionName.ON_SUCCESS, TransitionName.ON_FAILURE);
     private static final Set<String> GATE_SYSTEM_HANDLERS = Set.of(
@@ -31,6 +33,12 @@ public class FlowValidator {
         if (flow == null) {
             errors.add("Flow model is required");
             return errors;
+        }
+        if (flow.getTitle() != null && flow.getTitle().trim().length() > MAX_TITLE_LENGTH) {
+            errors.add("flow_yaml.title must be at most " + MAX_TITLE_LENGTH + " characters");
+        }
+        if (flow.getDescription() != null && flow.getDescription().length() > MAX_DESCRIPTION_LENGTH) {
+            errors.add("flow_yaml.description must be at most " + MAX_DESCRIPTION_LENGTH + " characters");
         }
         if (flow.getNodes() == null || flow.getNodes().isEmpty()) {
             errors.add("Flow has no nodes");
