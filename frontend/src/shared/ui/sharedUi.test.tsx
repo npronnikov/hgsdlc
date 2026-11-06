@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { configureNotifications, message, registerNotificationApi } from './notifications';
 import { render, waitFor } from '@testing-library/react';
 import { MermaidBlock } from './MermaidBlock';
+import { i18n } from '@shared/i18n';
+import { toRussianError } from '@shared/lib/errorMessages';
 
 const notificationSpies = vi.hoisted(() => ({
   staticSuccess: vi.fn(),
@@ -238,6 +240,36 @@ describe('notifications adapter', () => {
     });
   });
 });
+});
+
+it.each([
+  ['file too large: scripts/проверка.sh (max 300 KiB)',
+    'File scripts/проверка.sh exceeds the 300 KiB limit.',
+    'Файл scripts/проверка.sh превышает лимит 300 КиБ.'],
+  ['Invalid flow_yaml: line 2, column 26',
+    'Check the flow YAML near line 2, column 26.',
+    'Проверьте YAML сценария около строки 2, столбца 26.'],
+  ['Invalid flow_yaml: check YAML syntax',
+    'Check the flow YAML syntax.', 'Проверьте синтаксис YAML сценария.'],
+  ['Failed to parse frontmatter YAML: line 3, column 26',
+    'Check the frontmatter YAML near line 3, column 26.',
+    'Проверьте YAML в frontmatter около строки 3, столбца 26.'],
+  ["Frontmatter block must end with '---'",
+    'Start and end the frontmatter with a line containing --- only.',
+    'Начните и завершите frontmatter строкой, содержащей только ---.'],
+  ['Skill draft is locked after publication request',
+    'The draft is locked by a publication request.',
+    'Черновик заблокирован заявкой на публикацию.'],
+])('localizes catalog validation in English and Russian for %s', async (reason, en, ru) => {
+  const previousLanguage = i18n.language;
+  try {
+    await i18n.changeLanguage('en');
+    expect(toRussianError(`validation_error: ${reason}`)).toBe(en);
+    await i18n.changeLanguage('ru');
+    expect(toRussianError(`validation_error: ${reason}`)).toBe(ru);
+  } finally {
+    await i18n.changeLanguage(previousLanguage);
+  }
 });
 
 describe('MermaidBlock.test', () => {

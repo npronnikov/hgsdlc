@@ -11,7 +11,7 @@ import java.util.*;
 
 @Service
 public class SkillPackageService {
-    private static final long DEFAULT_MAX_FILE_BYTES = 300L * 1024L;
+    private static final int MAX_FILE_SIZE_KIB = 300;
     private static final int MAX_PATH_LENGTH = 1024;
     private static final String SKILL_ENTRYPOINT = "SKILL.md";
 
@@ -47,8 +47,8 @@ public class SkillPackageService {
 
             String textContent = normalizeText(requestFile.textContent());
             long sizeBytes = textContent.getBytes(StandardCharsets.UTF_8).length;
-            if (sizeBytes > DEFAULT_MAX_FILE_BYTES) {
-                throw new ValidationException("file too large: " + path);
+            if (sizeBytes > MAX_FILE_SIZE_KIB * 1024L) {
+                throw new ValidationException("file too large: %s (max %d KiB)".formatted(path, MAX_FILE_SIZE_KIB));
             }
             files.add(new PreparedSkillFile(
                     path,

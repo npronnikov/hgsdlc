@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.catalog.workflow;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
@@ -10,8 +11,6 @@ import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.shared.ValidationException;
-
-import java.io.IOException;
 
 @Component
 public class FlowYamlParser {
@@ -43,8 +42,12 @@ public class FlowYamlParser {
     private JsonNode readTree(String yaml) {
         try {
             return yamlMapper.readTree(yaml);
-        } catch (IOException ex) {
-            throw new ValidationException("Invalid flow_yaml: " + ex.getMessage());
+        } catch (JsonProcessingException ex) {
+            var location = ex.getLocation();
+            String detail = location != null && location.getLineNr() > 0 && location.getColumnNr() > 0
+                    ? "line %d, column %d".formatted(location.getLineNr(), location.getColumnNr())
+                    : "check YAML syntax";
+            throw new ValidationException("Invalid flow_yaml: " + detail);
         }
     }
 

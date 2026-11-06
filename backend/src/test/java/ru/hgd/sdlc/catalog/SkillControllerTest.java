@@ -45,7 +45,7 @@ class SkillControllerTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"null file", "long file path", "long name"})
+    @ValueSource(strings = {"null file", "long file path", "long name", "large file", "invalid frontmatter"})
     void invalidSkillSaveReturnsReadableValidationError(String invalidInput) throws Exception {
         String token = loginAndGetToken();
         String skillId = "skill-ctrl-" + UUID.randomUUID();
@@ -72,6 +72,17 @@ class SkillControllerTest {
             case "long name" -> {
                 body.put("name", "x".repeat(256));
                 yield "name must be at most 255 characters";
+            }
+            case "large file" -> {
+                files.addObject().put("path", "scripts/проверка.sh")
+                        .put("text_content", "я".repeat(150 * 1024 + 1));
+                yield "file too large: scripts/проверка.sh (max 300 KiB)";
+            }
+            case "invalid frontmatter" -> {
+                files.removeAll().addObject().put("path", "SKILL.md")
+                        .put("text_content", "---\nname: Demo\nkey: [private-token-value\n---\n");
+                body.put("publish", true);
+                yield "Failed to parse frontmatter YAML: line 3, column 26";
             }
             default -> throw new AssertionError(invalidInput);
         };

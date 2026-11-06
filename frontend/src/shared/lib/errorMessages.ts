@@ -12,6 +12,10 @@ type RuleReplacer = (...groups: string[]) => string;
 type Rule = { re: RegExp; msg: string | RuleReplacer };
 
 const RULES: Rule[] = [
+  {
+    re: /^(?:validation_error: )?file too large: (.+) \(max (\d+) KiB\)$/i,
+    msg: (_, path, max) => i18n.t('errors.skillFileTooLarge', { path, max }),
+  },
   { re: /resource_version mismatch for publish/i, msg: 'errors.resourceVersionMismatchPublish' },
   { re: /resource_version mismatch for draft/i, msg: 'errors.resourceVersionMismatchDraft' },
   { re: /Request body is required/i, msg: 'errors.requestBodyRequired' },
@@ -25,6 +29,13 @@ const RULES: Rule[] = [
   { re: /title is required/i, msg: 'errors.titleRequired' },
   { re: /coding_agent is required/i, msg: 'errors.codingAgentRequired' },
   { re: /Frontmatter is required for publish/i, msg: 'errors.frontmatterRequiredForPublish' },
+  { re: /Frontmatter block must (?:start|end) with '---'/i, msg: 'errors.frontmatterDelimiters' },
+  { re: /Frontmatter must be a YAML object/i, msg: 'errors.frontmatterMapping' },
+  {
+    re: /Failed to parse frontmatter YAML: line (\d+), column (\d+)$/i,
+    msg: (_, line, column) => i18n.t('errors.invalidFrontmatterYamlAt', { line, column }),
+  },
+  { re: /Failed to parse frontmatter YAML:/i, msg: 'errors.invalidFrontmatterYaml' },
   {
     re: /Frontmatter field '(.+)' is required for coding_agent (.+)/i,
     msg: (_, field, agent) => i18n.t('errors.frontmatterFieldRequired', { field, agent }),
@@ -65,8 +76,14 @@ const RULES: Rule[] = [
   { re: /Flow is deprecated and cannot be launched: (.+)/i, msg: (_, ref) => i18n.t('errors.flowDeprecatedCannotLaunch', { ref }) },
   { re: /Flow not found: (.+)/i, msg: (_, id) => i18n.t('errors.flowNotFound', { id }) },
   { re: /Flow version not found: (.+)/i, msg: (_, id) => i18n.t('errors.flowVersionNotFound', { id }) },
-  { re: /Invalid flow_yaml: (.+)/i, msg: (_, detail) => i18n.t('errors.invalidFlowYaml', { detail }) },
-  { re: /Unable to parse flow_yaml: (.+)/i, msg: (_, detail) => i18n.t('errors.flowYamlParseFailed', { detail }) },
+  { re: /(?:Flow|Skill|Subagent) draft is locked after publication request$/i, msg: 'catalog.editingLocked' },
+  { re: /flow_yaml must contain a flow object/i, msg: 'flowEditor.yamlInvalidMapping' },
+  {
+    re: /Invalid flow_yaml: line (\d+), column (\d+)$/i,
+    msg: (_, line, column) => i18n.t('errors.invalidFlowYamlAt', { line, column }),
+  },
+  { re: /Invalid flow_yaml:/i, msg: 'errors.invalidFlowYaml' },
+  { re: /Unable to parse flow_yaml:/i, msg: 'errors.flowYamlParseFailed' },
   {
     re: /Flow coding_agent does not match runtime settings: flow=(.+), runtime=(.+)/i,
     msg: (_, flowAgent, runtimeAgent) => i18n.t('errors.flowAgentRuntimeMismatch', { flowAgent, runtimeAgent }),
@@ -192,14 +209,12 @@ export function toRussianError(raw: unknown, fallback: string = i18n.t(DEFAULT_F
   if (!text) {
     return fallback;
   }
-  if (/[\u0400-\u04FF]/.test(text)) {
-    return text;
-  }
   for (const entry of RULES) {
     const match = text.match(entry.re);
     if (match) {
       return typeof entry.msg === 'function' ? entry.msg(...match) : i18n.t(entry.msg);
     }
   }
-  return fallback;
+  // A known error can include a path with Cyrillic characters.
+  return /[\u0400-\u04FF]/.test(text) ? text : fallback;
 }

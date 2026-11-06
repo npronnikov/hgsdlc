@@ -321,6 +321,15 @@ describe('role review graph contract', () => {
     }));
     act(() => { expect(result.current.importFlowYaml('nodes: [', { silent: true })).toBe(false); });
     expect(writes).toEqual([]);
+
+    const notify = vi.spyOn(message, 'error').mockImplementation(() => {});
+    try {
+      act(() => { expect(result.current.importFlowYaml('title: Demo\nkey: [private-token-value')).toBe(false); });
+      expect(notify).toHaveBeenCalledWith('Check the flow YAML near line 2, column 26.');
+      expect(writes).toEqual([]);
+    } finally {
+      notify.mockRestore();
+    }
   });
 });
 });

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.shared.content;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -50,8 +51,13 @@ public class MarkdownFrontmatterParser {
                 throw new ValidationException("Frontmatter must be a YAML object");
             }
             return new ParsedMarkdown((ObjectNode) node, body);
-        } catch (IOException ex) {
-            throw new ValidationException("Failed to parse frontmatter YAML: " + ex.getMessage());
+        } catch (JsonProcessingException ex) {
+            var location = ex.getLocation();
+            // The YAML starts after the opening fence on line 1 of the Markdown file.
+            String detail = location != null && location.getLineNr() > 0 && location.getColumnNr() > 0
+                    ? "line %d, column %d".formatted(location.getLineNr() + 1, location.getColumnNr())
+                    : "check YAML syntax";
+            throw new ValidationException("Failed to parse frontmatter YAML: " + detail);
         }
     }
 

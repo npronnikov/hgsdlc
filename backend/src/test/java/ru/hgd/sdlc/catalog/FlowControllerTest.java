@@ -111,6 +111,18 @@ class FlowControllerTest {
     }
 
     @Test
+    void readOnlyValidationReportsYamlPositionWithoutSourceText() throws Exception {
+        mockMvc.perform(post("/api/flows/validate")
+                        .header("Authorization", "Bearer " + loginAsTestUser())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "flow_yaml", "title: Demo\nkey: [private-token-value"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.valid").value(false))
+                .andExpect(jsonPath("$.data.errors[0]").value("Invalid flow_yaml: line 2, column 26"));
+    }
+
+    @Test
     void listFlowsReturnsArray() throws Exception {
         String token = loginAsTestUser();
 
