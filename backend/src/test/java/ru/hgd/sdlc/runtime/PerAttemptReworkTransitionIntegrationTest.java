@@ -125,6 +125,65 @@ class PerAttemptReworkTransitionIntegrationTest {
     }
 
     @Test
+    void externalGateReworkContinuesFromWaitingRun() {
+        RunEntity run = newRun("verify-file");
+        NodeExecutionEntity target = successful(run, "create-file", 1, "checkpoint");
+        NodeExecutionEntity source = nodeTx.createNodeExecution(
+                run.getId(), "verify-file", "external_gate", 1);
+        source.setStatus(NodeExecutionStatus.SUCCEEDED);
+        source = executions.save(source);
+        run.setStatus(RunStatus.WAITING_EXTERNAL_GATE);
+        run = runs.save(run);
+
+        RunEntity prepared = state.preparePerAttemptRevisit(run.getId(), source.getId());
+        var selection = new RevisitWorkspaceService.RevisitSelection(
+                target.getId(), target.getResourceVersion(), List.of(target.getId(), source.getId()));
+        state.applyPerAttemptRevisitTransition(run.getId(), prepared.getResourceVersion(),
+                source.getId(), null, "create-file", "on_rework", true,
+                target.getPreAttemptSha(), target.getCheckpointRef(), selection, Map.of());
+
+        assertEquals(RunStatus.RUNNING, runs.findById(run.getId()).orElseThrow().getStatus());
+        assertEquals("create-file", runs.findById(run.getId()).orElseThrow().getCurrentNodeId());
+        assertFalse(Boolean.TRUE.equals(executions.findById(source.getId()).orElseThrow().getCurrentLine()));
+    }
+
+    @Test
+    void waitingExternalGateDoesNotPermitRevisitFromAnotherNodeKind() {
+        RunEntity run = newRun("verify-file");
+        NodeExecutionEntity source = nodeTx.createNodeExecution(
+                run.getId(), "verify-file", "command", 1);
+        source.setStatus(NodeExecutionStatus.SUCCEEDED);
+        source = executions.save(source);
+        run.setStatus(RunStatus.WAITING_EXTERNAL_GATE);
+        run = runs.save(run);
+
+        UUID sourceId = source.getId();
+        UUID runId = run.getId();
+        assertThrows(ConflictException.class,
+                () -> state.preparePerAttemptRevisit(runId, sourceId));
+    }
+
+    @Test
+    void interruptedExternalGateTransitionCrashesRunWithoutChangingSucceededSource() {
+        RunEntity run = newRun("verify-file");
+        NodeExecutionEntity source = nodeTx.createNodeExecution(
+                run.getId(), "verify-file", "external_gate", 1);
+        source.setStatus(NodeExecutionStatus.SUCCEEDED);
+        source = executions.save(source);
+        run.setStatus(RunStatus.WAITING_EXTERNAL_GATE);
+        run = runs.save(run);
+
+        state.markExternalGateTransitionCrashed(run.getId(), source.getId(),
+                "on_rework workspace state is uncertain");
+
+        RunEntity crashed = runs.findById(run.getId()).orElseThrow();
+        assertEquals(RunStatus.CRASHED, crashed.getStatus());
+        assertEquals("EXTERNAL_GATE_TRANSITION_INTERRUPTED", crashed.getErrorCode());
+        assertEquals(NodeExecutionStatus.SUCCEEDED,
+                executions.findById(source.getId()).orElseThrow().getStatus());
+    }
+
+    @Test
     void repeatedReworkKeepsHistoricalCheckpointsAndRejectsDuplicateTransition() {
         RunEntity run = newRun("2");
         NodeExecutionEntity first = successful(run, "2", 1, "first-sha");

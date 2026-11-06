@@ -536,7 +536,10 @@ public class RunStateTxService {
     public RunEntity preparePerAttemptRevisit(UUID runId, UUID sourceExecutionId) {
         RunEntity run = getRun(runId);
         NodeExecutionEntity source = getNodeExecution(runId, sourceExecutionId);
-        if (!run.usesPerAttemptCheckpoints() || run.getStatus() != RunStatus.RUNNING
+        boolean sourceReady = run.getStatus() == RunStatus.RUNNING
+                || (run.getStatus() == RunStatus.WAITING_EXTERNAL_GATE
+                        && NodeKind.EXTERNAL_GATE.equals(source.getNodeKind()));
+        if (!run.usesPerAttemptCheckpoints() || !sourceReady
                 || !Objects.equals(run.getCurrentNodeId(), source.getNodeId())
                 || source.getStatus() != NodeExecutionStatus.SUCCEEDED
                 || !Boolean.TRUE.equals(source.getCurrentLine())) {
@@ -1341,6 +1344,35 @@ public class RunStateTxService {
                         "reason", TextUtil.trimToNull(reason) == null ? "backend_restart_reconciliation" : TextUtil.trimToNull(reason)
                 )
         );
+        return run;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity markExternalGateTransitionCrashed(UUID runId, UUID nodeExecutionId, String reason) {
+        RunEntity run = getRun(runId);
+        if (run.getStatus() != RunStatus.WAITING_EXTERNAL_GATE) {
+            return run;
+        }
+        run.setStatus(RunStatus.CRASHED);
+        run.setErrorCode("EXTERNAL_GATE_TRANSITION_INTERRUPTED");
+        run.setErrorMessage(reason);
+        run.setFinishedAt(clockPort.now());
+        runRepository.save(run);
+        syncScheduleLastRunStatus(run);
+        nodeExecutionRepository.findByIdAndRunId(nodeExecutionId, runId).ifPresent(source -> {
+            if (source.getStatus() == NodeExecutionStatus.WAITING_EXTERNAL_GATE) {
+                source.setStatus(NodeExecutionStatus.CRASHED);
+                source.setErrorCode("EXTERNAL_GATE_TRANSITION_INTERRUPTED");
+                source.setErrorMessage(reason);
+                source.setFinishedAt(clockPort.now());
+                nodeExecutionRepository.save(source);
+            }
+        });
+        appendAuditInternal(runId, nodeExecutionId, null, AuditEvent.RUN_CRASHED,
+                ActorType.SYSTEM, "runtime", jsonPayloads.mapOf(
+                        "previous_run_status", RunStatus.WAITING_EXTERNAL_GATE.name().toLowerCase(Locale.ROOT),
+                        "current_node_id", run.getCurrentNodeId(),
+                        "reason", reason));
         return run;
     }
 

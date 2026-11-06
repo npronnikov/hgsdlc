@@ -29,22 +29,20 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
  * Dispatch worker: lease-free claim (single-JVM платформа, CAS через @Version),
  * построение trigger-запроса с контекстом рана, журнал TRIGGER, классификация
- * ошибок (retryable 5xx/сеть vs AUTH/CONFIG vs DELIVERY_UNKNOWN).
+ * ошибок (сеть до отправки vs AUTH/CONFIG vs DELIVERY_UNKNOWN).
  */
 @Service
 public class ExternalGateDispatchWorker {
 
     private static final Logger log = LoggerFactory.getLogger(ExternalGateDispatchWorker.class);
     private static final int BATCH = 10;
-    /** Retryable-коды провайдера: повторяем с задержкой. */
-    private static final Set<String> RETRYABLE = Set.of("PROVIDER_UNAVAILABLE");
+    private volatile boolean recoveredInterruptedDispatches;
 
     private final ExternalGateExecutionRepository executionRepository;
     private final RunExternalGateBindingRepository bindingRepository;
@@ -86,6 +84,9 @@ public class ExternalGateDispatchWorker {
 
     @Scheduled(fixedDelayString = "${runtime.external-gate.dispatch-interval-ms:5000}")
     public void dispatchPending() {
+        if (!recoverInterruptedDispatches()) {
+            return;
+        }
         List<ExternalGateExecutionEntity> claimable = executionRepository.findClaimableDispatch(Instant.now());
         for (ExternalGateExecutionEntity execution : claimable.stream().limit(BATCH).toList()) {
             try {
@@ -96,6 +97,22 @@ public class ExternalGateDispatchWorker {
                 log.error("external_gate_dispatch_failed executionId={}", execution.getId(), ex);
             }
         }
+    }
+
+    private synchronized boolean recoverInterruptedDispatches() {
+        if (recoveredInterruptedDispatches) return true;
+        boolean complete = true;
+        for (ExternalGateExecutionEntity execution :
+                executionRepository.findByStatusIn(List.of(ExternalGateExecutionStatus.DISPATCHING))) {
+            try {
+                txService.recoverDispatchAfterRestart(execution.getId());
+            } catch (RuntimeException ex) {
+                log.error("external_gate_dispatch_recovery_failed executionId={}", execution.getId(), ex);
+                complete = false;
+            }
+        }
+        recoveredInterruptedDispatches = complete;
+        return complete;
     }
 
     private void dispatchOne(ExternalGateExecutionEntity execution) {
@@ -174,6 +191,9 @@ public class ExternalGateDispatchWorker {
         }
 
         long started = System.nanoTime();
+        if (!txService.beginDispatch(execution.getId())) {
+            return;
+        }
         try {
             ExternalGateProviderPort.ExternalGateHttpResponse response =
                     transport.execute(request, properties.getHttpTimeout());
@@ -182,7 +202,7 @@ public class ExternalGateDispatchWorker {
                     provider.parseTriggerResponse(config, response);
             if (outcome.accepted()) {
                 // Сначала фиксируем принятие: сбой журнала не должен оставлять execution
-                // в DISPATCH_PENDING — повторный dispatch-тик запустил бы job дважды
+                // в DISPATCHING с неизвестной доставкой.
                 Instant nextPollAt = completionMode == ExternalGateCompletionMode.POLLING
                         ? Instant.now().plusSeconds(adapter.getPollIntervalSeconds())
                         : null;
@@ -192,9 +212,10 @@ public class ExternalGateDispatchWorker {
             } else {
                 ExternalGateExchangeJournalHelper.appendTriggerQuietly(txService, execution, request, response,
                         "ERROR", outcome.errorCode(), durationMs);
-                if (RETRYABLE.contains(outcome.errorCode())) {
-                    txService.scheduleDispatchRetry(execution.getId(),
-                            Instant.now().plus(properties.getDispatchRetryDelay()));
+                if (response.statusCode() >= 500
+                        || (response.statusCode() >= 200 && response.statusCode() < 300)) {
+                    // POST мог создать job даже при 5xx или неполном успешном ответе.
+                    txService.markDeliveryUnknown(execution.getId(), outcome.errorMessage());
                 } else {
                     resolutionService.technicalFailure(execution.getId(),
                             outcome.errorCode(), outcome.errorMessage());
@@ -203,32 +224,30 @@ public class ExternalGateDispatchWorker {
         } catch (ExternalHttpTransportPort.ExternalGateTransportException ex) {
             if (ex.isRequestPossiblySent()) {
                 // Триггер мог дойти: повтор небезопасен (двойной запуск job), ждём deadline.
-                // Сначала фиксируем DELIVERY_UNKNOWN — критичное состояние, останавливающее
-                // повторный claim (до POST CAS нет). Если сначала упасть на записи журнала,
-                // execution остался бы в DISPATCH_PENDING и следующий тик запустил бы job
-                // второй раз; журнал ниже — best-effort, сбой записи не отменяет состояние
+                // Сначала фиксируем DELIVERY_UNKNOWN; журнал ниже — best-effort.
                 txService.markDeliveryUnknown(execution.getId(), ex.getMessage());
                 ExternalGateExchangeJournalHelper.appendTriggerError(txService, execution, request,
                         ex.getMessage());
             } else {
-                txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
-                        execution.getId(),
-                        ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeDirection.OUTBOUND,
-                        "TRIGGER",
-                        null,
-                        request.method(),
-                        request.url(),
-                        request.headers(),
-                        request.body(),
-                        null,
-                        null,
-                        ex.getMessage(),
-                        "ERROR",
-                        "TRANSPORT_UNREACHABLE",
-                        null));
+                try {
+                    txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
+                            execution.getId(),
+                            ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeDirection.OUTBOUND,
+                            "TRIGGER", null, request.method(), request.url(), request.headers(),
+                            request.body(), null, null, ex.getMessage(), "ERROR",
+                            "TRANSPORT_UNREACHABLE", null));
+                } catch (RuntimeException journalFailure) {
+                    log.warn("external_gate_trigger_journal_failed executionId={}", execution.getId(),
+                            journalFailure);
+                }
                 txService.scheduleDispatchRetry(execution.getId(),
                         Instant.now().plus(properties.getDispatchRetryDelay()));
             }
+        } catch (RuntimeException ex) {
+            // После начала POST любой неожиданный сбой оставляет доставку неизвестной.
+            txService.markDeliveryUnknown(execution.getId(), ex.getMessage() == null
+                    ? ex.getClass().getSimpleName() : ex.getMessage());
+            throw ex;
         }
     }
 

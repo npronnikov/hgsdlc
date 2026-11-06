@@ -122,4 +122,33 @@ class ExternalGateExecutionGuardAndRecoveryTest {
         verify(executionRepository, never()).save(any());
         verify(auditTxService, never()).appendAudit(any(), any(), any(), anyString(), any(), any(), any());
     }
+
+    @Test
+    void interruptedTriggerBecomesDeliveryUnknownInsteadOfBeingDispatchedAgain() {
+        ExternalGateExecutionEntity pending = execution(ExternalGateExecutionStatus.DISPATCH_PENDING);
+        when(executionRepository.findById(executionId)).thenReturn(Optional.of(pending));
+        when(executionRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        assertThat(txService.beginDispatch(executionId)).isTrue();
+        assertThat(pending.getStatus()).isEqualTo(ExternalGateExecutionStatus.DISPATCHING);
+
+        txService.recoverDispatchAfterRestart(executionId);
+
+        assertThat(pending.getStatus()).isEqualTo(ExternalGateExecutionStatus.DELIVERY_UNKNOWN);
+        assertThat(pending.getNextDispatchAt()).isNull();
+        assertThat(pending.getErrorCode()).isEqualTo("DELIVERY_UNKNOWN");
+    }
+
+    @Test
+    void definiteTransportFailureCanRetryReservedDispatch() {
+        ExternalGateExecutionEntity dispatching = execution(ExternalGateExecutionStatus.DISPATCHING);
+        when(executionRepository.findById(executionId)).thenReturn(Optional.of(dispatching));
+        when(executionRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        txService.scheduleDispatchRetry(executionId, Instant.now().plusSeconds(10));
+
+        assertThat(dispatching.getStatus()).isEqualTo(ExternalGateExecutionStatus.DISPATCH_PENDING);
+        assertThat(dispatching.getDispatchAttempts()).isEqualTo(1);
+        assertThat(dispatching.getNextDispatchAt()).isNotNull();
+    }
 }

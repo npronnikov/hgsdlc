@@ -24,6 +24,7 @@ import ru.hgd.sdlc.application.externalgate.service.ExternalGateProviderRegistry
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateResolutionService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateTxService;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.ReworkSessionPolicy;
 import ru.hgd.sdlc.domain.execution.RevisitDecision;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -116,6 +117,7 @@ class ExternalGateResolutionServiceTest {
         RunEntity run = new RunEntity();
         run.setId(runId);
         run.setStatus(RunStatus.WAITING_EXTERNAL_GATE);
+        run.setCurrentNodeId("N2NGate");
         run.setFlowSnapshotJson(FLOW_SNAPSHOT);
         when(runRepository.findById(runId)).thenReturn(Optional.of(run));
 
@@ -257,7 +259,7 @@ class ExternalGateResolutionServiceTest {
     }
 
     @Test
-    void revisitFailureAfterTerminalResolutionRoutesRunToImplicitFailure() {
+    void revisitFailureAfterTerminalResolutionCrashesRunForManualRecovery() {
         when(provider.buildDecision(any(), any(), any()))
                 .thenReturn(decision(ExternalGateProviderPort.GateOutcome.REWORK));
         when(nodeExecutionRepository.countByRunIdAndNodeIdAndStatus(runId, "N2NGate", NodeExecutionStatus.SUCCEEDED))
@@ -274,27 +276,58 @@ class ExternalGateResolutionServiceTest {
                         "FAILURE", 7, null),
                 "POLL", null);
 
-        verify(runStateTxService).applyTransition(eq(runId), eq(nodeExecutionId), isNull(),
-                eq("failed-terminal"), eq("implicit_failure"), any());
-        verify(nodeExecutionTxService).markNodeExecutionFailed(eq(runId), eq(nodeExecutionId),
-                eq("EXTERNAL_GATE_TRANSITION_FAILED"), anyString(), anyString(), any());
+        verify(runStateTxService).markExternalGateTransitionCrashed(eq(runId), eq(nodeExecutionId),
+                org.mockito.ArgumentMatchers.contains("git checkout checkpoint failed"));
     }
 
     @Test
-    void orphanedResolvedExecutionIsRecoveredToImplicitFailure() {
+    void orphanedSuccessResumesFlowTransition() {
         // P0: процесс умер МЕЖДУ транзакцией статуса (RESOLVED зафиксирован) и
         // транзакцией перехода рана — свип должен довести ран до терминала, а не
         // оставить его в WAITING_EXTERNAL_GATE навсегда
         ExternalGateExecutionEntity resolved = executionRepository.findById(executionId).orElseThrow();
         resolved.setStatus(ExternalGateExecutionStatus.RESOLVED);
         resolved.setRoute("on_success");
+        when(nodeExecutionRepository.findByIdAndRunId(nodeExecutionId, runId)).thenReturn(Optional.of(
+                NodeExecutionEntity.builder().id(nodeExecutionId).runId(runId).nodeId("N2NGate")
+                        .nodeKind("external_gate").status(NodeExecutionStatus.SUCCEEDED).build()));
 
         service.recoverOrphanedTerminal(executionId);
 
-        verify(nodeExecutionTxService).markNodeExecutionFailed(eq(runId), eq(nodeExecutionId),
-                eq("EXTERNAL_GATE_TRANSITION_FAILED"), anyString(), anyString(), any());
         verify(runStateTxService).applyTransition(eq(runId), eq(nodeExecutionId), isNull(),
-                eq("failed-terminal"), eq("implicit_failure"), any());
+                eq("deploy"), eq("on_success"), any());
+        verify(runtimeCommandService).dispatchProcessRunStep(runId);
+    }
+
+    @Test
+    void orphanedReworkCrashesRunWithoutReplayingWorkspaceChanges() {
+        ExternalGateExecutionEntity resolved = executionRepository.findById(executionId).orElseThrow();
+        resolved.setStatus(ExternalGateExecutionStatus.RESOLVED);
+        resolved.setRoute("on_rework");
+
+        service.recoverOrphanedTerminal(executionId);
+
+        verify(runStateTxService).markExternalGateTransitionCrashed(eq(runId), eq(nodeExecutionId),
+                org.mockito.ArgumentMatchers.contains("manual recovery"));
+        verify(revisitOrchestrationService, never()).revisit(any(), any(), any(), any());
+    }
+
+    @Test
+    void orphanedTimeoutResumesTimeoutRoute() {
+        ExternalGateExecutionEntity timedOut = executionRepository.findById(executionId).orElseThrow();
+        timedOut.setStatus(ExternalGateExecutionStatus.TIMED_OUT);
+        timedOut.setRoute("on_timeout");
+        when(nodeExecutionRepository.findByIdAndRunId(nodeExecutionId, runId)).thenReturn(Optional.of(
+                NodeExecutionEntity.builder().id(nodeExecutionId).runId(runId).nodeId("N2NGate")
+                        .nodeKind("external_gate").status(NodeExecutionStatus.WAITING_EXTERNAL_GATE).build()));
+
+        service.recoverOrphanedTerminal(executionId);
+
+        verify(nodeExecutionTxService).markNodeExecutionSucceeded(eq(runId), eq(nodeExecutionId),
+                eq("N2NGate"), isNull());
+        verify(runStateTxService).applyTransition(eq(runId), eq(nodeExecutionId), isNull(),
+                eq("failed-terminal"), eq("on_timeout"), any());
+        verify(runtimeCommandService).dispatchProcessRunStep(runId);
     }
 
     @Test

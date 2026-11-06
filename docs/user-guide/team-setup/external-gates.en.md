@@ -13,6 +13,10 @@ On each gate entry:
 3. In `POLLING`, the backend polls CI. In `CALLBACK`, it waits for an incoming result and **does not poll status**. Both modes use the adapter timeout from gate opening, including queue and CI startup time.
 4. The final status selects success or rework; for rework, the provider tries to fetch an artifact/report/log. HG SDLC stores a `step_summary` with the reason and applies the Flow transition.
 
+After a backend restart, a waiting gate stays in `WAITING_EXTERNAL_GATE`: polling resumes, while callbacks are accepted until the deadline. Configure the CI job to retry callbacks while the backend is unavailable; if the result is not delivered by the deadline, `on_timeout` applies. If the backend stopped during the CI trigger POST and acceptance is unconfirmed, the attempt becomes `DELIVERY_UNKNOWN`: inspect the external job before manually retrying the trigger.
+
+If the terminal result was already stored, `on_success` and `on_timeout` resume after restart. An interrupted `on_rework` leaves the Run `CRASHED`: inspect the workspace before manual recovery, because rollback may have started.
+
 After rework, the Flow must return to this gate: the remote branch is updated, a new attempt is created, and a new CI check starts. This is not a redelivery of the previous callback.
 
 ## Before you begin

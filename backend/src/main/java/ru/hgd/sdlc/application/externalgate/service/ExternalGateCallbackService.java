@@ -170,6 +170,7 @@ public class ExternalGateCallbackService {
             ExternalGateExecutionEntity fresh = executionRepository.findById(gateId).orElse(execution);
             if (fresh.getStatus() == ExternalGateExecutionStatus.WAITING
                     || fresh.getStatus() == ExternalGateExecutionStatus.DISPATCH_PENDING
+                    || fresh.getStatus() == ExternalGateExecutionStatus.DISPATCHING
                     || fresh.getStatus() == ExternalGateExecutionStatus.RESOLVING) {
                 resolutionService.resolveTerminal(fresh.getId(), terminal.terminal(), "CALLBACK", exchange.getId());
                 return new Accepted(AcceptResult.ACCEPTED, fresh.getId(), "terminal");
@@ -240,6 +241,7 @@ public class ExternalGateCallbackService {
             ExternalGateExecutionEntity fresh = executionRepository.findById(gateId).orElse(execution);
             if (fresh.getStatus() == ExternalGateExecutionStatus.WAITING
                     || fresh.getStatus() == ExternalGateExecutionStatus.DISPATCH_PENDING
+                    || fresh.getStatus() == ExternalGateExecutionStatus.DISPATCHING
                     || fresh.getStatus() == ExternalGateExecutionStatus.RESOLVING) {
                 resolutionService.resolveTerminal(fresh.getId(),
                         new ExternalGateProviderPort.TerminalResult(outcome, normalized, null, null),

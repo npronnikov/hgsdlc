@@ -253,21 +253,57 @@ public class ExternalGateResolutionService {
         }
     }
 
-    /**
-     * Свип осиротевших терминальных гейтов: гейт RESOLVED/TIMED_OUT/FAILED, но ран
-     * остался в WAITING_EXTERNAL_GATE — процесс умер между транзакцией статуса гейта
-     * (completeResolved/markTimedOut/markFailed) и транзакцией перехода рана.
-     * Маршрут повторить небезопасно (revisit/переход могли частично примениться),
-     * поэтому детерминированно переводим ран в terminal через тот же recovery-контур,
-     * что и при пойманном сбое перехода. Свип воркера подаёт только ПОСЛЕДНЮЮ попытку
-     * рана (см. findTerminalGatesWithRunStillWaiting), поэтому markNodeExecutionFailed
-     * не задевает завершённые попытки прошлых заходов. Если гейт ещё RESOLVING
-     * (сбой пойман вживую, статус не зафиксирован) — откатываем claim в WAITING,
-     * deadline гарантированно завершит ожидание.
-     */
+    /** Complete durable, side-effect-free routes after a restart. Rework needs manual recovery. */
     public void recoverOrphanedTerminal(UUID executionId) {
-        withCallback(executionId, () -> recoverFromResolutionFailure(executionId,
-                new IllegalStateException("terminal gate without flow transition (orphaned after restart)")));
+        withCallback(executionId, () -> {
+            ExternalGateExecutionEntity execution = executionRepository.findById(executionId).orElse(null);
+            if (execution == null) return;
+            RunEntity run = runRepository.findById(execution.getRunId()).orElse(null);
+            if (run == null || run.getStatus() != ru.hgd.sdlc.domain.execution.RunStatus.WAITING_EXTERNAL_GATE
+                    || !execution.getNodeId().equals(run.getCurrentNodeId())) return;
+            try {
+                FlowModel flow = parseFlowSnapshot(run);
+                if (execution.getStatus() == ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus.RESOLVED
+                        && TransitionName.ON_SUCCESS.equals(execution.getRoute())) {
+                    resumeSimpleRoute(execution, run, flow, TransitionName.ON_SUCCESS);
+                } else if (execution.getStatus() == ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus.TIMED_OUT) {
+                    resumeSimpleRoute(execution, run, flow, TransitionName.ON_TIMEOUT);
+                } else {
+                    recoverFromResolutionFailure(executionId,
+                            new IllegalStateException("terminal route requires manual recovery after restart"));
+                }
+            } catch (RuntimeException ex) {
+                recoverFromResolutionFailure(executionId, ex);
+            }
+        });
+    }
+
+    private void resumeSimpleRoute(ExternalGateExecutionEntity execution, RunEntity run,
+                                   FlowModel flow, String route) {
+        NodeModel node = requireNode(flow, execution.getNodeId());
+        HandlerConfig handler = node.getHandler(route);
+        if (handler == null) {
+            throw new IllegalStateException("Missing " + route + " handler on " + node.getId());
+        }
+        var source = nodeExecutionRepository.findByIdAndRunId(execution.getNodeExecutionId(), run.getId())
+                .orElseThrow(() -> new IllegalStateException("External gate node execution missing"));
+        if (source.getStatus() != NodeExecutionStatus.SUCCEEDED) {
+            if (TransitionName.ON_TIMEOUT.equals(route)
+                    && source.getStatus() == NodeExecutionStatus.WAITING_EXTERNAL_GATE) {
+                nodeExecutionTxService.markNodeExecutionSucceeded(run.getId(), source.getId(),
+                        node.getId(), execution.getStepSummaryJson());
+            } else {
+                throw new IllegalStateException("External gate source is not ready for " + route);
+            }
+        }
+        runStateTxService.applyTransition(run.getId(), source.getId(), null,
+                handler.getTransition(), route,
+                jsonPayloads.mapOf("external_gate_id", execution.getId().toString(),
+                        "recovered_after_restart", true));
+        auditTxService.appendAudit(run.getId(), source.getId(), null,
+                "external_gate_transition_recovered", ActorType.SYSTEM, "runtime",
+                jsonPayloads.mapOf("external_gate_id", execution.getId().toString(), "route", route));
+        runtimeCommandService.dispatchProcessRunStep(run.getId());
     }
 
     private void recoverFromResolutionFailure(UUID executionId, RuntimeException cause) {
@@ -292,7 +328,6 @@ public class ExternalGateResolutionService {
             if (run == null || run.getStatus() != ru.hgd.sdlc.domain.execution.RunStatus.WAITING_EXTERNAL_GATE) {
                 return;
             }
-            FlowModel flowModel = parseFlowSnapshot(run);
             auditTxService.appendAudit(run.getId(), current.getNodeExecutionId(), null,
                     "external_gate_transition_failed", ActorType.SYSTEM, "runtime",
                     jsonPayloads.mapOf(
@@ -300,14 +335,9 @@ public class ExternalGateResolutionService {
                             "gate_status", current.getStatus().name(),
                             "route", String.valueOf(current.getRoute()),
                             "error", String.valueOf(cause.getMessage())));
-            nodeExecutionTxService.markNodeExecutionFailed(run.getId(), current.getNodeExecutionId(),
-                    "EXTERNAL_GATE_TRANSITION_FAILED",
+            runStateTxService.markExternalGateTransitionCrashed(run.getId(), current.getNodeExecutionId(),
                     "Gate finished (" + current.getStatus() + ", route " + current.getRoute()
-                            + ") but flow transition failed: " + cause.getMessage(),
-                    "external_gate_transition_failed",
-                    jsonPayloads.mapOf("external_gate_id", executionId.toString()));
-            applyImplicitFailure(run, flowModel, current, "EXTERNAL_GATE_TRANSITION_FAILED",
-                    "Flow transition failed after external gate resolution");
+                            + ") but flow transition was interrupted: " + cause.getMessage());
         } catch (RuntimeException recoveryEx) {
             log.error("external_gate_recovery_failed executionId={}", executionId, recoveryEx);
             releaseClaim(executionId);

@@ -22,6 +22,7 @@ import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus;
 import ru.hgd.sdlc.domain.externalgate.RunExternalGateBindingEntity;
 
 import java.time.Instant;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -34,6 +35,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.inOrder;
 
 /**
  * Dispatch worker: сбой подготовки (секрет/конфиг) обязан завершаться technical
@@ -49,6 +51,7 @@ class ExternalGateDispatchWorkerTest {
     private ExternalGateTxService txService;
     private ExternalGateResolutionService resolutionService;
     private ExternalGateDispatchWorker worker;
+    private ExternalGateProviderPort provider;
 
     private final UUID executionId = UUID.randomUUID();
     private final UUID bindingId = UUID.randomUUID();
@@ -62,7 +65,7 @@ class ExternalGateDispatchWorkerTest {
         transport = mock(ExternalHttpTransportPort.class);
         txService = mock(ExternalGateTxService.class);
         resolutionService = mock(ExternalGateResolutionService.class);
-        var provider = mock(ExternalGateProviderPort.class);
+        provider = mock(ExternalGateProviderPort.class);
         when(provider.type()).thenReturn("jenkins");
         var runRepository = mock(ExecutionRunRepository.class);
         var runRepoRepository = mock(RunRepositoryRepository.class);
@@ -117,5 +120,42 @@ class ExternalGateDispatchWorkerTest {
         verify(resolutionService).technicalFailure(eq(executionId), eq("SECRET_UNAVAILABLE"), anyString());
         verify(txService, never()).triggerAccepted(any(), any(), any());
         verify(transport, never()).execute(any(), any());
+    }
+
+    @Test
+    void startupRecoversUncertainDispatchBeforeClaimingNewWork() {
+        ExternalGateExecutionEntity interrupted = ExternalGateExecutionEntity.builder()
+                .id(UUID.randomUUID()).status(ExternalGateExecutionStatus.DISPATCHING).build();
+        when(executionRepository.findByStatusIn(List.of(ExternalGateExecutionStatus.DISPATCHING)))
+                .thenReturn(List.of(interrupted));
+        when(executionRepository.findClaimableDispatch(any())).thenReturn(List.of());
+
+        worker.dispatchPending();
+
+        var order = inOrder(txService, executionRepository);
+        order.verify(txService).recoverDispatchAfterRestart(interrupted.getId());
+        order.verify(executionRepository).findClaimableDispatch(any());
+        verify(transport, never()).execute(any(), any());
+    }
+
+    @Test
+    void providerErrorAfterPostDoesNotAutomaticallyStartAnotherJob() {
+        when(secretStore.resolve("encdb://1")).thenReturn("secret".getBytes(StandardCharsets.UTF_8));
+        var config = mock(ExternalGateProviderPort.ProviderConfig.class);
+        when(provider.parseAndValidate(anyString())).thenReturn(config);
+        when(provider.buildTriggerRequest(eq(config), anyString(), any())).thenReturn(
+                new ExternalGateProviderPort.ExternalGateHttpRequest("POST", "https://ci/trigger",
+                        java.util.Map.of(), null));
+        when(provider.buildCrumbRequest(eq(config), anyString())).thenReturn(Optional.empty());
+        when(txService.beginDispatch(executionId)).thenReturn(true);
+        when(transport.execute(any(), any())).thenReturn(
+                new ExternalGateProviderPort.ExternalGateHttpResponse(503, java.util.Map.of(), "unavailable"));
+        when(provider.parseTriggerResponse(eq(config), any())).thenReturn(
+                ExternalGateProviderPort.TriggerOutcome.error("PROVIDER_UNAVAILABLE", "HTTP 503"));
+
+        worker.dispatchPending();
+
+        verify(txService).markDeliveryUnknown(executionId, "HTTP 503");
+        verify(txService, never()).scheduleDispatchRetry(any(), any());
     }
 }
