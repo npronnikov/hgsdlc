@@ -28,14 +28,14 @@ afterEach(() => {
 
 const PROJECT: Project = { id: 'project-1', name: 'Alpha', status: 'active' };
 
-function renderProjects(permissions: Record<string, boolean>) {
+function renderProjects(permissions: Record<string, boolean>, project = PROJECT) {
   currentUser = { permissions };
   vi.mocked(useProjects).mockReturnValue({
-    projects: [PROJECT], teams: [], scmProviders: [], loading: false, submitting: false,
-    isModalOpen: false, editingProject: null, statusFilter: 'active', canAssignTeam: false, canCreate: false,
+    projects: [project], teams: [], scmProviders: [], loading: false, submitting: false,
+    isModalOpen: false, editingProject: null, statusFilter: project.status === 'archived' ? 'inactive' : 'active', canAssignTeam: false, canCreate: false,
     load: vi.fn().mockResolvedValue(undefined),
     setStatusFilter: vi.fn(), openCreate: vi.fn(), openEdit: vi.fn(), closeModal: vi.fn(),
-    submit: vi.fn(), archive: vi.fn(),
+    submit: vi.fn(), archive: vi.fn(), restore: vi.fn(),
   });
   return render(
     <MemoryRouter
@@ -75,5 +75,16 @@ describe('project card navigation', () => {
     await userEvent.click(await screen.findByText(i18n.t('projects.projectSettings')));
 
     expect(screen.getByText('Project settings page')).toBeInTheDocument();
+  });
+
+  it('offers restore for archived projects and invokes it', async () => {
+    const archived = { ...PROJECT, status: 'archived' };
+    renderProjects({ project_settings_edit: true }, archived);
+
+    await userEvent.click(document.querySelector('.resource-card-menu') as HTMLElement);
+    expect(screen.queryByText(i18n.t('common.delete'))).not.toBeInTheDocument();
+    await userEvent.click(await screen.findByText(i18n.t('projects.restore')));
+
+    expect(vi.mocked(useProjects).mock.results.at(-1)?.value.restore).toHaveBeenCalledWith(archived);
   });
 });

@@ -124,6 +124,12 @@ public class ProjectController {
         return mapper.toProjectResponse(projectCommandUseCase.archive(mapper.toArchiveProjectCommand(projectId)));
     }
 
+    @PostMapping("/{projectId}/restore")
+    public ProjectResponse restore(@PathVariable UUID projectId, @AuthenticationPrincipal User user) {
+        authorizationService.requireProjectArchive(projectId, user);
+        return mapper.toProjectResponse(projectCommandUseCase.restore(mapper.toRestoreProjectCommand(projectId)));
+    }
+
     @DeleteMapping("/{projectId}")
     public ResponseEntity<Void> delete(@PathVariable UUID projectId, @AuthenticationPrincipal User user) {
         authorizationService.requireProjectArchive(projectId, user);

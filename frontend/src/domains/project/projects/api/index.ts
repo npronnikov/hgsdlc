@@ -17,6 +17,7 @@ export {
   createProject,
   updateProject,
   archiveProject,
+  restoreProject,
   getProjectPublicationTemplates,
   updateProjectPublicationTemplates,
   resetProjectPublicationTemplates,
