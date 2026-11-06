@@ -55,6 +55,7 @@ import { useRunPolling } from '@domains/runtime/run-detail';
 import { toVersionOption, isDraftVersion, type DraftVersion } from './flowDebuggerHelpers';
 import { useFlowDebuggerVersioning, type RawVersionEntry } from './useFlowDebuggerVersioning';
 import { useFlowDebuggerNodeSelection } from './useFlowDebuggerNodeSelection';
+import { summarizeFlowNodes, type FlowNodeSummary } from '../lib/draftCompatibility';
 
 export interface FlowDebuggerRoute {
   flowParam: string | null;
@@ -148,6 +149,8 @@ export interface UseFlowDebuggerResult {
   projects: PipelineProject[];
   debugCanonicalName: string | null;
   draftVersion: DraftVersion | undefined;
+  draftNodes: FlowNodeSummary[] | null;
+  draftCompatibility: DebugContinuationOptions | null;
   hasDraft: boolean;
   selectedProjectId: string | null;
   selectedRunId: string | null;
@@ -250,6 +253,8 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
   // маппинга (effective считает buildRepositoryMappingState). flow_repository_alias
   // НЕ вводится юзером — это скрытый автодефолт «первый выбранный» (паритет с run-launch).
   const [draftFlowAliases, setDraftFlowAliases] = useState<string[]>([]);
+  const [draftNodes, setDraftNodes] = useState<FlowNodeSummary[] | null>(null);
+  const [draftCompatibility, setDraftCompatibility] = useState<DebugContinuationOptions | null>(null);
   const [selectedRepositoryAliases, setSelectedRepositoryAliases] = useState<string[]>([]);
   const [repositoryAliasMapping, setRepositoryAliasMapping] = useState<RepositoryAliasMapping>({});
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -311,20 +316,21 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
         resolvedCanonicalName ? loadDebugRuns(resolvedCanonicalName) : Promise.resolve([]),
         (async () => {
           if (!draftVersion?.version) {
-            return { isMultirepository: false, flowAliases: [] as string[] };
+            return { isMultirepository: false, flowAliases: [] as string[], nodes: null as FlowNodeSummary[] | null };
           }
           try {
             const draftFlow = await fetchFlowVersion(baseFlowId, draftVersion.version);
-            const parsed = parseYaml(draftFlow?.flow_yaml || '') as { multirepository?: boolean } | null;
+            const parsed = parseYaml(draftFlow?.flow_yaml || '') as { multirepository?: boolean; nodes?: unknown } | null;
             const isMultirepository = Boolean(parsed?.multirepository);
             return {
               isMultirepository,
               // Алиасы драфта (alias: префиксы в scope:project путях нод) — те же, что
               // читает бэкенд MultirepoFlowPathService.extractProjectPathAliases.
               flowAliases: isMultirepository ? extractFlowRepositoryAliases(parsed) : [],
+              nodes: summarizeFlowNodes(parsed?.nodes),
             };
           } catch {
-            return { isMultirepository: false, flowAliases: [] as string[] };
+            return { isMultirepository: false, flowAliases: [] as string[], nodes: null as FlowNodeSummary[] | null };
           }
         })(),
       ]);
@@ -339,6 +345,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       setProjects(activeProjects);
       setDraftIsMultirepository(draftMeta.isMultirepository);
       setDraftFlowAliases(draftMeta.flowAliases);
+      setDraftNodes(draftMeta.nodes);
       setDebugCanonicalName(resolvedCanonicalName ?? null);
       setSelectedProjectId((prev) => {
         if (!prev) return null;
@@ -586,6 +593,19 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     runFailed,
     runFailedNonRetryable,
   } = useFlowDebuggerVersioning({ rawVersions, run });
+
+  // The tab marker must be available even before the user opens continuation.
+  useEffect(() => {
+    let cancelled = false;
+    setDraftCompatibility(null);
+    if (!selectedRunId || !draftVersion?.version) return;
+    void getDebugContinuationOptions(selectedRunId).then((options) => {
+      if (!cancelled) setDraftCompatibility(options || null);
+    }).catch(() => {
+      // A failed check should not claim incompatibility.
+    });
+    return () => { cancelled = true; };
+  }, [selectedRunId, draftVersion?.version, draftVersion?.resource_version]);
 
   // Зеркало версии драфта для пост-await проверок: пока openRunDraftDialog ждёт свой
   // фетч, save → loadFlowData может закоммитить новую версию — мету протухшего YAML
@@ -1017,6 +1037,8 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     projects,
     debugCanonicalName,
     draftVersion,
+    draftNodes,
+    draftCompatibility,
     hasDraft,
     selectedProjectId,
     selectedRunId,

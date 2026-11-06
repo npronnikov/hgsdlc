@@ -27,7 +27,7 @@
 
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { Alert, Badge, Button, Form, Spin, Space } from 'antd';
+import { Alert, Badge, Button, Form, Modal, Spin, Space } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -50,6 +50,8 @@ import { DebugRunSidePanel } from './DebugRunSidePanel';
 import { TimelineSidePanel } from './TimelineSidePanel';
 import { RunDraftModal } from './RunDraftModal';
 import { DebugContinuationModal } from './DebugContinuationModal';
+import { DraftCompatibilityDetails } from './DraftCompatibilityDetails';
+import { summarizeFlowNodes } from '../lib/draftCompatibility';
 
 type CenterTab = 'graph' | 'code' | 'gate' | 'edit';
 
@@ -88,6 +90,7 @@ export function FlowDebuggerPage(): JSX.Element {
   const graphFocusSequenceRef = useRef(0);
   const [isDraftDirty, setIsDraftDirty] = useState(false);
   const [restoreModalOpen, setRestoreModalOpen] = useState(false);
+  const [compatibilityModalOpen, setCompatibilityModalOpen] = useState(false);
   const [visiblePanels, setVisiblePanels] = useState<string[]>(() =>
     readStoredVisiblePanels(HIDDEN_PANELS_STORAGE_KEY, FLOW_DEBUGGER_PANEL_KEYS));
   const [infoPanelHeightPx, setInfoPanelHeightPx] = useState<number | null>(() =>
@@ -115,7 +118,7 @@ export function FlowDebuggerPage(): JSX.Element {
   });
   const {
     rawVersions, debugRuns, projects, debugCanonicalName,
-    draftVersion, hasDraft, selectedProjectId, selectedRunId, setSelectedRunId,
+    draftVersion, draftNodes, draftCompatibility, hasDraft, selectedProjectId, selectedRunId, setSelectedRunId,
     run, nodeExecutions, isActive, refresh,
     loading, loadError, starting, stopping, recovering, publishing,
     runIsActive, runCompleted, runFailed, hasPublicationRequest, launchBlocked,
@@ -137,7 +140,10 @@ export function FlowDebuggerPage(): JSX.Element {
   useEffect(() => {
     setDetailTabKey('run-info');
     setGraphFocusRequest(null);
+    setCompatibilityModalOpen(false);
   }, [selectedRunId]);
+
+  const runNodes = useMemo(() => summarizeFlowNodes(run?.flow_snapshot?.nodes), [run?.flow_snapshot?.nodes]);
 
   const modelPreflight = useRunModelPreflight({
     form: runDraftForm,
@@ -254,6 +260,16 @@ export function FlowDebuggerPage(): JSX.Element {
     { key: 'edit', label: (
       <span className="debug-draft-tab-label">
         {t('flowDebug.tabEditDraft')}
+        {draftCompatibility && !draftCompatibility.compatible && (
+          <button
+            type="button"
+            className="debug-draft-incompatible-badge"
+            onClick={(event) => { event.stopPropagation(); setCompatibilityModalOpen(true); }}
+            aria-label={t('flowDebug.compatibilityOpen')}
+          >
+            {t('flowDebug.compatibilityBadge')}
+          </button>
+        )}
         {isDraftDirty && <span className="debug-draft-unsaved-dot" title={t('flowDebug.draftUnsavedChanges')}
           aria-label={t('flowDebug.draftUnsavedChanges')} />}
       </span>
@@ -329,16 +345,6 @@ export function FlowDebuggerPage(): JSX.Element {
           message={continuationOperation?.status === 'NEEDS_DISPATCH' ? t('flowDebug.continuationDispatchNeedsRetry')
             : continuationOperation?.status === 'NEEDS_RESTORE' ? t('flowDebug.continuationRestoreNeedsRetry') : t('flowDebug.continuationRestoreRunning')}
           action={<Button size="small" onClick={() => setRestoreModalOpen(true)}>{t('flowDebug.continuationOpenOperation')}</Button>}
-          style={{ margin: 12 }}
-        />
-      )}
-      {continuationOptions && !continuationOptions.compatible && !continuationNodeId && (
-        <Alert
-          type="warning"
-          showIcon
-          message={t('flowDebug.continuationIncompatibleSaved')}
-          description={continuationOptions.changed_paths?.join(', ') || t(`flowDebug.continuationReasons.${continuationOptions.reason}`, { defaultValue: t('flowDebug.continuationReasonGeneric') })}
-          action={<Button size="small" onClick={() => { void openRunDraftDialog(); }}>{t('flowDebug.continuationNewRun')}</Button>}
           style={{ margin: 12 }}
         />
       )}
@@ -509,10 +515,31 @@ export function FlowDebuggerPage(): JSX.Element {
 
       {launchForm}
 
+      <Modal
+        open={compatibilityModalOpen && Boolean(draftCompatibility && !draftCompatibility.compatible)}
+        title={t('flowDebug.continuationIncompatibleSaved')}
+        onCancel={() => setCompatibilityModalOpen(false)}
+        footer={(
+          <Space>
+            <Button onClick={() => setCompatibilityModalOpen(false)}>{t('flowDebug.continuationClose')}</Button>
+            <Button type="primary" onClick={() => { setCompatibilityModalOpen(false); void openRunDraftDialog(); }}>
+              {t('flowDebug.continuationNewRun')}
+            </Button>
+          </Space>
+        )}
+        width={620}
+      >
+        {draftCompatibility && !draftCompatibility.compatible && (
+          <DraftCompatibilityDetails options={draftCompatibility} runNodes={runNodes} draftNodes={draftNodes} />
+        )}
+      </Modal>
+
       <DebugContinuationModal
         open={Boolean(continuationNodeId) || restoreModalOpen}
         nodeId={continuationNodeId}
         options={continuationOptions}
+        runNodes={runNodes}
+        draftNodes={draftNodes}
         operation={continuationOperation}
         active={runIsActive}
         dirty={isDraftDirty}

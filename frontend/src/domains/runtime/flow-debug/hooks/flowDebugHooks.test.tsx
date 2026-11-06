@@ -260,6 +260,7 @@ describe('useFlowDebugger.test', () => {
 const EXPECTED_KEYS = [
   'flow', 'versions', 'rawVersions', 'debugRuns', 'projects', 'debugCanonicalName',
   'draftVersion', 'hasDraft', 'selectedProjectId', 'selectedRunId', 'setSelectedRunId',
+  'draftNodes', 'draftCompatibility',
   'run', 'nodeExecutions', 'isActive', 'refresh', 'loading', 'loadError', 'starting',
   'stopping', 'recovering', 'publishing', 'applyingVersion', 'runIsActive', 'runCompleted',
   'runFailed', 'runFailedNonRetryable', 'hasPublicationRequest', 'launchBlocked',

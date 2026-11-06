@@ -6736,6 +6736,38 @@ textarea.ant-input.instruction-textarea {
   gap: 6px;
 }
 
+.debug-draft-incompatible-badge {
+  border: 1px solid var(--warning);
+  border-radius: 4px;
+  padding: 1px 5px;
+  color: var(--warning);
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.debug-draft-incompatible-badge:hover,
+.debug-draft-incompatible-badge:focus-visible {
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+}
+
+.debug-draft-compatibility-details ul {
+  margin: 8px 0 12px;
+  padding-left: 22px;
+}
+
+.debug-draft-compatibility-details > .ant-typography {
+  display: block;
+  margin-top: 14px;
+}
+
+.debug-draft-compatibility-paths {
+  max-height: 180px;
+  overflow: auto;
+}
+
 .debug-draft-unsaved-dot {
   width: 7px;
   height: 7px;

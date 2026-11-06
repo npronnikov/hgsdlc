@@ -200,6 +200,9 @@ describe('FlowDebuggerPage — URL sync of panel selections', () => {
       { run_id: 'run-2', status: 'completed' },
     ] as never);
     vi.mocked(debugApi.getCurrentDebugContinuation).mockResolvedValue(null);
+    vi.mocked(debugApi.getDebugContinuationOptions).mockResolvedValue({
+      compatible: true, reason: null, changed_paths: [], draft_resource_version: 4, run_resource_version: 8,
+    });
   });
 
   afterEach(() => { vi.restoreAllMocks(); });
@@ -260,6 +263,34 @@ describe('FlowDebuggerPage — URL sync of panel selections', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirm save' }));
     expect(screen.getByTestId('draft-tab-label').querySelector('.debug-draft-unsaved-dot')).toBeNull();
+  });
+
+  it('explains a saved incompatible draft from its tab badge', async () => {
+    graphCenterMock.Component = ({ tabs }) => (
+      <div data-testid="draft-tab-label">{tabs.find((tab) => tab.key === 'edit')?.label}</div>
+    );
+    vi.mocked(flowApi.fetchFlowVersion).mockResolvedValue({
+      flow_yaml: 'nodes:\n  - id: A\n    title: Start\n    type: ai\n  - id: gate\n    title: Approval\n    type: external_gate\n  - id: B\n    title: Build\n    type: command\n',
+    } as never);
+    vi.mocked(useRunPolling).mockReturnValue({
+      run: { run_id: 'run-1', status: 'cancelled', flow_snapshot: { nodes: [{ id: 'A', title: 'Start', type: 'ai' }] } },
+      nodeExecutions: [], isActive: false, loading: false, error: null, refresh: vi.fn(),
+    } as never);
+    vi.mocked(debugApi.getDebugContinuationOptions).mockResolvedValue({
+      compatible: false, reason: 'FLOW_CHANGED_NEW_RUN_REQUIRED',
+      changed_paths: ['nodes[1]', 'nodes[2]', 'nodes[0].on_success.transition'],
+      draft_resource_version: 5, run_resource_version: 8,
+    });
+    renderPage('/flow-debug?flowId=my-flow', { current: null });
+
+    const badge = await screen.findByRole('button', { name: 'Why this draft is incompatible with the run' });
+    expect(badge).toHaveTextContent('incompatible');
+    fireEvent.click(badge);
+    expect(await screen.findByText('Added external gates: Approval')).toBeInTheDocument();
+    expect(screen.getByText('Added nodes: Build')).toBeInTheDocument();
+    expect(screen.getByText('Transitions between nodes changed')).toBeInTheDocument();
+    expect(screen.getByText('Technical details')).toBeInTheDocument();
+    expect(screen.queryByText(/nodes\[1\], nodes\[2\]/)).not.toBeInTheDocument();
   });
 
   it('keeps panel visibility controls visually secondary to run actions', async () => {

@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { Alert, Button, Modal, Radio, Space, Spin, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { DebugContinuationOperation, DebugContinuationOptions } from '@domains/runtime/flow-debug';
+import type { FlowNodeSummary } from '../lib/draftCompatibility';
+import { DraftCompatibilityDetails } from './DraftCompatibilityDetails';
 
 const { Text } = Typography;
 
@@ -9,6 +11,8 @@ export interface DebugContinuationModalProps {
   open: boolean;
   nodeId: string | null;
   options: DebugContinuationOptions | null;
+  runNodes?: FlowNodeSummary[] | null;
+  draftNodes?: FlowNodeSummary[] | null;
   operation: DebugContinuationOperation | null;
   active: boolean;
   dirty: boolean;
@@ -22,7 +26,7 @@ export interface DebugContinuationModalProps {
 
 export function DebugContinuationModal(props: DebugContinuationModalProps): JSX.Element {
   const {
-    open, nodeId, options, operation, active, dirty, loading, submitting,
+    open, nodeId, options, runNodes, draftNodes, operation, active, dirty, loading, submitting,
     onClose, onChoose, onRetry, onNewRun,
   } = props;
   const { t } = useTranslation();
@@ -39,8 +43,6 @@ export function DebugContinuationModal(props: DebugContinuationModalProps): JSX.
   const formatReason = (reason: string | null | undefined): string => reason
     ? t(`flowDebug.continuationReasons.${reason}`, { defaultValue: t('flowDebug.continuationReasonGeneric') })
     : t('flowDebug.continuationReasonGeneric');
-  const reasons = options?.changed_paths?.length
-    ? `${formatReason(options.reason)} ${options.changed_paths.join(', ')}` : formatReason(options?.reason);
 
   return (
     <Modal
@@ -82,12 +84,7 @@ export function DebugContinuationModal(props: DebugContinuationModalProps): JSX.
               : `${operation?.error ? formatReason(operation.error) : ''} ${t('flowDebug.continuationRestoreRetryNotice')}`}
           />
         ) : incompatible ? (
-          <Alert
-            type="warning"
-            showIcon
-            message={t('flowDebug.continuationIncompatible')}
-            description={reasons || t('flowDebug.continuationIncompatibleHint')}
-          />
+          <DraftCompatibilityDetails options={options} runNodes={runNodes || null} draftNodes={draftNodes || null} />
         ) : (
           <>
             {loading && <Spin size="small" />}
