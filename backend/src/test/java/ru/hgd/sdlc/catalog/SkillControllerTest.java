@@ -80,9 +80,9 @@ class SkillControllerTest {
             }
             case "invalid frontmatter" -> {
                 files.removeAll().addObject().put("path", "SKILL.md")
-                        .put("text_content", "---\nname: Demo\nkey: [private-token-value\n---\n");
+                        .put("text_content", "---\nname: Demo\n# comment\n@private-token-value\n---\n");
                 body.put("publish", true);
-                yield "Failed to parse frontmatter YAML: line 3, column 26";
+                yield "Failed to parse frontmatter YAML: line 4, column 1";
             }
             default -> throw new AssertionError(invalidInput);
         };

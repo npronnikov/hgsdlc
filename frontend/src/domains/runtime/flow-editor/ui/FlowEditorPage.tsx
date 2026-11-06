@@ -1405,7 +1405,7 @@ export function FlowEditorPage(): JSX.Element {
                   className="flow-validation-list"
                   dataSource={validationIssues}
                   renderItem={(issue) => {
-                    const text = toRussianError(issue.message, issue.message);
+                    const text = issue.fromServer ? toRussianError(issue.message, issue.message) : issue.message;
                     return (
                       <List.Item className="card-muted">
                         {issue.nodeId ? (

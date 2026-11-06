@@ -321,6 +321,7 @@
     "flowVersionNotFound": "Flow version not found: {{id}}",
     "invalidFlowYaml": "Check the flow YAML syntax.",
     "invalidFlowYamlAt": "Check the flow YAML near line {{line}}, column {{column}}.",
+    "yamlDocumentTooLarge": "The YAML document exceeds the limit of {{max}} Unicode code points.",
     "flowYamlParseFailed": "Could not read the flow YAML. Check the field types.",
     "flowAgentRuntimeMismatch": "Flow coding_agent ({{flowAgent}}) does not match runtime settings ({{runtimeAgent}})",
     "invalidVersion": "Invalid version: {{version}}",

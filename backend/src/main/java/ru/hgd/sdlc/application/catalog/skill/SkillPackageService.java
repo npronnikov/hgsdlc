@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.catalog.skill;
 
 import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.catalog.CatalogTextLength;
 import ru.hgd.sdlc.application.catalog.skill.result.SkillFilePayload;
 import ru.hgd.sdlc.domain.catalog.skill.SkillFileRole;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -14,6 +15,12 @@ public class SkillPackageService {
     private static final int MAX_FILE_SIZE_KIB = 300;
     private static final int MAX_PATH_LENGTH = 1024;
     private static final String SKILL_ENTRYPOINT = "SKILL.md";
+
+    private final CatalogTextLength textLength;
+
+    public SkillPackageService(CatalogTextLength textLength) {
+        this.textLength = textLength;
+    }
 
     public PreparedPackage prepareForSave(List<SkillFilePayload> requestFiles) {
         if (requestFiles == null || requestFiles.isEmpty()) {
@@ -29,7 +36,7 @@ public class SkillPackageService {
                 throw new ValidationException("file item is required");
             }
             String path = normalizePath(requestFile.path());
-            if (path.length() > MAX_PATH_LENGTH) {
+            if (textLength.count(path) > MAX_PATH_LENGTH) {
                 throw new ValidationException("file path must be at most " + MAX_PATH_LENGTH + " characters");
             }
             if ("metadata.yaml".equals(path)) {
@@ -48,7 +55,7 @@ public class SkillPackageService {
             String textContent = normalizeText(requestFile.textContent());
             long sizeBytes = textContent.getBytes(StandardCharsets.UTF_8).length;
             if (sizeBytes > MAX_FILE_SIZE_KIB * 1024L) {
-                throw new ValidationException("file too large: %s (max %d KiB)".formatted(path, MAX_FILE_SIZE_KIB));
+                throw new ValidationException("file too large: " + path + " (max " + MAX_FILE_SIZE_KIB + " KiB)");
             }
             files.add(new PreparedSkillFile(
                     path,

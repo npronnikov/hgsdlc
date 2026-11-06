@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import ru.hgd.sdlc.application.catalog.CatalogTextLength;
 import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
 import ru.hgd.sdlc.application.catalog.skill.SkillService;
 import ru.hgd.sdlc.application.catalog.skill.SkillTemplateService;
@@ -41,7 +42,8 @@ class SkillServiceTest {
                 Mockito.mock(SkillTemplateService.class),
                 Mockito.mock(PublicationService.class),
                 mockSkillPackageService,
-                Mockito.mock(ClockPort.class)
+                Mockito.mock(ClockPort.class),
+                CatalogTextLength.CODE_POINTS
         );
     }
 
@@ -139,6 +141,23 @@ class SkillServiceTest {
         );
 
         Assertions.assertThrows(ValidationException.class, () -> service.save(command));
+    }
+
+    @Test
+    void supplementaryCharactersFitPostgresNameLimit() {
+        String name = "💡".repeat(128);
+        var command = new SaveSkillCommand(
+                "skill-id", name, "A description", "skill-id",
+                "claude", "TEAM01", "BACK", null, null, "team",
+                null, null, null, null, null,
+                List.of(new SkillFilePayload("SKILL.md", "# Skill", false)),
+                false, false, null, 0L, buildUser(Role.FLOW_CONFIGURATOR)
+        );
+        Mockito.when(mockSkillPackageService.prepareForSave(command.files()))
+                .thenReturn(new SkillPackageService(CatalogTextLength.CODE_POINTS).prepareForSave(command.files()));
+        Mockito.when(repository.save(Mockito.any(SkillVersion.class))).thenAnswer(call -> call.getArgument(0));
+
+        Assertions.assertEquals(name, service.save(command).value().getName());
     }
 
     // ── helpers ──────────────────────────────────────────────────────────────

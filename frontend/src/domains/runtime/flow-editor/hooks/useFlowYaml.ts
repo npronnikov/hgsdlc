@@ -423,7 +423,10 @@ export function useFlowYaml(deps: UseFlowYamlDeps): UseFlowYamlResult {
     try {
       result = parseFlowYamlWithMeta(yamlString, graphDirection);
     } catch (err) {
-      const position = err instanceof YAMLParseError ? err.linePos?.[0] : undefined;
+      if (!(err instanceof YAMLParseError)) {
+        return failImport(t('flowEditor.yamlFailedParseNodes'));
+      }
+      const position = err.linePos?.[0];
       return failImport(position
         ? t('errors.invalidFlowYamlAt', { line: position.line, column: position.col })
         : t('errors.invalidFlowYaml'));

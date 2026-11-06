@@ -345,7 +345,9 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
   );
   const validationIssues = useMemo(() => [
     ...localValidationIssues,
-    ...serverValidation.errors.map(message => ({ message, nodeId: /Node ([^: ]+)/i.exec(message)?.[1] })),
+    ...serverValidation.errors.map(message => ({
+      message, nodeId: /Node ([^: ]+)/i.exec(message)?.[1], fromServer: true,
+    })),
   ], [localValidationIssues, serverValidation.errors]);
   const validationErrors = useMemo(
     () => validationIssues.map((issue) => issue.message),

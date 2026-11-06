@@ -13,8 +13,12 @@ type Rule = { re: RegExp; msg: string | RuleReplacer };
 
 const RULES: Rule[] = [
   {
-    re: /^(?:validation_error: )?file too large: (.+) \(max (\d+) KiB\)$/i,
+    re: /^(?:validation_error: )?file too large: (.+) \(max (\d+) KiB\)$/is,
     msg: (_, path, max) => i18n.t('errors.skillFileTooLarge', { path, max }),
+  },
+  {
+    re: /^(?:validation_error: )?multirepository project path must use alias:path: (.+)$/is,
+    msg: (_, path) => i18n.t('flowEditor.valMultiRepoAliasRequired', { path }),
   },
   { re: /resource_version mismatch for publish/i, msg: 'errors.resourceVersionMismatchPublish' },
   { re: /resource_version mismatch for draft/i, msg: 'errors.resourceVersionMismatchDraft' },
@@ -31,6 +35,10 @@ const RULES: Rule[] = [
   { re: /Frontmatter is required for publish/i, msg: 'errors.frontmatterRequiredForPublish' },
   { re: /Frontmatter block must (?:start|end) with '---'/i, msg: 'errors.frontmatterDelimiters' },
   { re: /Frontmatter must be a YAML object/i, msg: 'errors.frontmatterMapping' },
+  {
+    re: /(?:Invalid flow_yaml|Failed to parse frontmatter YAML): document exceeds the limit of (\d+) code points$/i,
+    msg: (_, max) => i18n.t('errors.yamlDocumentTooLarge', { max }),
+  },
   {
     re: /Failed to parse frontmatter YAML: line (\d+), column (\d+)$/i,
     msg: (_, line, column) => i18n.t('errors.invalidFrontmatterYamlAt', { line, column }),
@@ -160,7 +168,6 @@ const RULES: Rule[] = [
   { re: /failure_node_id is required( in flow_yaml)?$/i, msg: 'flowEditor.valFailureNodeNotSet' },
   { re: /failure_node_id does not exist: (.+)/i, msg: (_, id) => i18n.t('flowEditor.valFailureNodeNotFound', { id }) },
   { re: /failure_node_id must reference a terminal node: (.+)/i, msg: (_, id) => i18n.t('flowEditor.valFailureNodeTerminal', { id }) },
-  { re: /multirepository project path must use alias:path: (.+)/i, msg: (_, path) => i18n.t('flowEditor.valMultiRepoAliasRequired', { path }) },
   { re: /single-repository project path must not use alias:path: (.+)/i, msg: (_, path) => i18n.t('flowEditor.valSingleRepoNoAliasPath', { path }) },
   { re: /repository alias is required/i, msg: 'flowEditor.valRepoAliasRequired' },
   { re: /repository alias must be a safe folder name: (.+)/i, msg: (_, alias) => i18n.t('flowEditor.valRepoAliasUnsafe', { alias }) },

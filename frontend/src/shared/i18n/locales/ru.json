@@ -323,6 +323,7 @@
     "flowVersionNotFound": "Версия сценария не найдена: {{id}}",
     "invalidFlowYaml": "Проверьте синтаксис YAML сценария.",
     "invalidFlowYamlAt": "Проверьте YAML сценария около строки {{line}}, столбца {{column}}.",
+    "yamlDocumentTooLarge": "Документ YAML превышает лимит в {{max}} кодовых точек Unicode.",
     "flowYamlParseFailed": "Не удалось прочитать YAML сценария. Проверьте типы полей.",
     "flowAgentRuntimeMismatch": "coding_agent сценария ({{flowAgent}}) не совпадает с настройками рантайма ({{runtimeAgent}})",
     "invalidVersion": "Некорректная версия: {{version}}",

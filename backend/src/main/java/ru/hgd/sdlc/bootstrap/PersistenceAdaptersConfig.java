@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.bootstrap;
 
 import jakarta.persistence.EntityManager;
+import org.springframework.boot.autoconfigure.jdbc.JdbcConnectionDetails;
+import org.springframework.boot.jdbc.DatabaseDriver;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -58,6 +60,7 @@ import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
 import ru.hgd.sdlc.application.auth.port.out.AuthBootstrapStateRepository;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.application.catalog.CatalogTextLength;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.execution.*;
@@ -80,6 +83,12 @@ import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 
 @Configuration
 public class PersistenceAdaptersConfig {
+    @Bean
+    public CatalogTextLength catalogTextLength(JdbcConnectionDetails connectionDetails) {
+        return DatabaseDriver.fromJdbcUrl(connectionDetails.getJdbcUrl()) == DatabaseDriver.H2
+                ? CatalogTextLength.UTF16_UNITS : CatalogTextLength.CODE_POINTS;
+    }
+
     @Bean
     public SettingsRepository settingsRepository(SettingsJpaRepository settingsRepository) {
         return new SettingsRepositoryImpl(settingsRepository);

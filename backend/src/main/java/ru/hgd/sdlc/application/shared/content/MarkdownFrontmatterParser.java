@@ -52,12 +52,8 @@ public class MarkdownFrontmatterParser {
             }
             return new ParsedMarkdown((ObjectNode) node, body);
         } catch (JsonProcessingException ex) {
-            var location = ex.getLocation();
             // The YAML starts after the opening fence on line 1 of the Markdown file.
-            String detail = location != null && location.getLineNr() > 0 && location.getColumnNr() > 0
-                    ? "line %d, column %d".formatted(location.getLineNr() + 1, location.getColumnNr())
-                    : "check YAML syntax";
-            throw new ValidationException("Failed to parse frontmatter YAML: " + detail);
+            throw new ValidationException("Failed to parse frontmatter YAML: " + YamlErrorDetails.describe(ex, 1));
         }
     }
 

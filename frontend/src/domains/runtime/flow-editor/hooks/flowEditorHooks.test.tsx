@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
 import { message, apiRequest } from '@shared/index';
+import { i18n } from '@shared/i18n';
 import { deleteDraft, fetchFlowVersion, fetchVersions, saveFlow } from '../api';
 import { validateFlowYaml, type FlowVersionApiEntry, type FlowValidationResponse } from '../api/flowApi';
 import { buildEdges, runFlowGraphElkLayout, parseFlowYamlWithMeta, routeIntersectsNodes } from '../../lib';
@@ -311,7 +312,12 @@ describe('role review graph contract', () => {
     expect(saved.nodes[0].allowed_roles).toBeNull();
   });
 
-  it('malformed YAML import leaves the coherent editor snapshot intact', () => {
+  it.each([
+    ['en', 'Check the flow YAML near line 2, column 26.', 'Failed to parse nodes from YAML'],
+    ['ru', 'Проверьте YAML сценария около строки 2, столбца 26.', 'Не удалось разобрать узлы из YAML'],
+  ])('distinguishes YAML syntax from invalid node structure and preserves the draft in %s', async (locale, syntax, structure) => {
+    const previousLanguage = i18n.language;
+    await i18n.changeLanguage(locale);
     const nodes = parseFlowYamlWithMeta(yaml())!.nodes;
     const writes: unknown[] = [];
     const { result } = renderHook(() => useFlowYaml({
@@ -325,10 +331,13 @@ describe('role review graph contract', () => {
     const notify = vi.spyOn(message, 'error').mockImplementation(() => {});
     try {
       act(() => { expect(result.current.importFlowYaml('title: Demo\nkey: [private-token-value')).toBe(false); });
-      expect(notify).toHaveBeenCalledWith('Check the flow YAML near line 2, column 26.');
+      expect(notify).toHaveBeenLastCalledWith(syntax);
+      act(() => { expect(result.current.importFlowYaml('nodes: [null]')).toBe(false); });
+      expect(notify).toHaveBeenLastCalledWith(structure);
       expect(writes).toEqual([]);
     } finally {
       notify.mockRestore();
+      await i18n.changeLanguage(previousLanguage);
     }
   });
 });
@@ -3895,7 +3904,9 @@ describe('server validation in the editor lifecycle', () => {
     const { result } = renderHook(() => useFlowEditor({ flowId: undefined, isCreateMode: true }), { wrapper });
     act(() => { expect(result.current.importFlowYaml(raw, { silent: true })).toBe(true); });
     await waitFor(() => expect(result.current.validationErrors).toContain('Node review: invalid allowed_roles value=null'));
-    expect(result.current.validationIssues).toContainEqual({ message: 'Node review: invalid allowed_roles value=null', nodeId: 'review' });
+    expect(result.current.validationIssues).toContainEqual({
+      message: 'Node review: invalid allowed_roles value=null', nodeId: 'review', fromServer: true,
+    });
     expect(result.current.rawFlowYaml).toBe(raw);
     expect(parseYaml(result.current.buildFlowYaml()).nodes[0].allowed_roles).toBeNull();
   });

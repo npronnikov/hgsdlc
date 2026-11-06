@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import ru.hgd.sdlc.application.catalog.CatalogTextLength;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.FlowValidator;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
@@ -51,6 +52,13 @@ class FlowYamlParserTest {
         );
         Assertions.assertTrue(ex.getMessage().startsWith("Invalid flow_yaml:"),
                 "Expected message to start with 'Invalid flow_yaml:' but was: " + ex.getMessage());
+    }
+
+    @Test
+    void oversizedYamlReportsTheDocumentLimit() {
+        String yaml = "description: |\n  " + "x".repeat(3_200_000);
+        ValidationException ex = Assertions.assertThrows(ValidationException.class, () -> parser.parse(yaml));
+        Assertions.assertEquals("Invalid flow_yaml: document exceeds the limit of 3145728 code points", ex.getMessage());
     }
 
     @Test
@@ -413,7 +421,7 @@ class FlowYamlParserTest {
                 """;
         FlowModel model = parser.parse(yaml);
 
-        List<String> errors = new FlowValidator().validate(model);
+        List<String> errors = new FlowValidator(CatalogTextLength.CODE_POINTS).validate(model);
         Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
         Assertions.assertEquals("qwen", model.getCodingAgent());
 
@@ -506,7 +514,7 @@ class FlowYamlParserTest {
                 """;
         FlowModel model = parser.parse(yaml);
 
-        List<String> errors = new FlowValidator().validate(model);
+        List<String> errors = new FlowValidator(CatalogTextLength.CODE_POINTS).validate(model);
         Assertions.assertTrue(errors.isEmpty(), "Expected no validation errors but got: " + errors);
 
         NodeModel reworkRouter = model.getNodes().stream()

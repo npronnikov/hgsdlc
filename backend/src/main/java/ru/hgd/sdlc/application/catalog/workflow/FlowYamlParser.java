@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
+import ru.hgd.sdlc.application.shared.content.YamlErrorDetails;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -43,11 +44,7 @@ public class FlowYamlParser {
         try {
             return yamlMapper.readTree(yaml);
         } catch (JsonProcessingException ex) {
-            var location = ex.getLocation();
-            String detail = location != null && location.getLineNr() > 0 && location.getColumnNr() > 0
-                    ? "line %d, column %d".formatted(location.getLineNr(), location.getColumnNr())
-                    : "check YAML syntax";
-            throw new ValidationException("Invalid flow_yaml: " + detail);
+            throw new ValidationException("Invalid flow_yaml: " + YamlErrorDetails.describe(ex, 0));
         }
     }
 

@@ -2,6 +2,7 @@ package ru.hgd.sdlc.externalgate;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import ru.hgd.sdlc.application.catalog.CatalogTextLength;
 import ru.hgd.sdlc.application.catalog.workflow.FlowValidator;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 
@@ -16,7 +17,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class FlowValidatorExternalGateTest {
 
-    private final FlowValidator validator = new FlowValidator();
+    private final FlowValidator validator = new FlowValidator(CatalogTextLength.CODE_POINTS);
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Test

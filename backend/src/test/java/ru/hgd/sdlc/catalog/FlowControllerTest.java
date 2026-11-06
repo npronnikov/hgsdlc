@@ -116,10 +116,10 @@ class FlowControllerTest {
                         .header("Authorization", "Bearer " + loginAsTestUser())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(Map.of(
-                                "flow_yaml", "title: Demo\nkey: [private-token-value"))))
+                                "flow_yaml", "title: Demo\n# comment\n@private-token-value"))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.valid").value(false))
-                .andExpect(jsonPath("$.data.errors[0]").value("Invalid flow_yaml: line 2, column 26"));
+                .andExpect(jsonPath("$.data.errors[0]").value("Invalid flow_yaml: line 3, column 1"));
     }
 
     @Test
@@ -225,12 +225,12 @@ class FlowControllerTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"title,255", "description,1024"})
-    void oversizedFlowMetadataReturnsReadableValidationError(String field, int limit) throws Exception {
+    @CsvSource({"title,255,x,256", "description,1024,x,1025", "title,255,💡,128"})
+    void oversizedFlowMetadataReturnsReadableValidationError(String field, int limit, String symbol, int count) throws Exception {
         String token = loginAsTestUser();
         String flowId = "flow-ctrl-long-" + UUID.randomUUID();
         String yaml = minimalFlowYaml(flowId).replaceFirst("(?m)^" + field + ":.*$",
-                field + ": " + "x".repeat(limit + 1));
+                field + ": " + symbol.repeat(count));
         String reason = "flow_yaml." + field + " must be at most " + limit + " characters";
 
         mockMvc.perform(post("/api/flows/{flowId}/save", flowId)

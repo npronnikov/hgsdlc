@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.catalog.skill.query.ListPendingPublicationQuery;
 import ru.hgd.sdlc.application.catalog.skill.query.SkillCatalogQuery;
 import ru.hgd.sdlc.application.catalog.skill.result.*;
 import ru.hgd.sdlc.application.publication.PublicationService;
+import ru.hgd.sdlc.application.catalog.CatalogTextLength;
 import ru.hgd.sdlc.application.shared.content.MarkdownFrontmatterParser;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.domain.auth.Role;
@@ -44,13 +45,15 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
     private final PublicationService publicationService;
     private final SkillPackageService skillPackageService;
     private final ClockPort clockPort;
+    private final CatalogTextLength textLength;
 
     public SkillService(
             SkillRepository repository,
             SkillTemplateService templateService,
             PublicationService publicationService,
             SkillPackageService skillPackageService,
-            ClockPort clockPort
+            ClockPort clockPort,
+            CatalogTextLength textLength
     ) {
         this.repository = repository;
         this.frontmatterParser = new MarkdownFrontmatterParser();
@@ -58,6 +61,7 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
         this.publicationService = publicationService;
         this.skillPackageService = skillPackageService;
         this.clockPort = clockPort;
+        this.textLength = textLength;
     }
 
     @Transactional(readOnly = true)
@@ -327,7 +331,7 @@ public class SkillService implements SkillQueryUseCase, SkillCommandUseCase {
             throw new ValidationException("name is required");
         }
         String name = command.name().trim();
-        if (name.length() > MAX_NAME_LENGTH) {
+        if (textLength.count(name) > MAX_NAME_LENGTH) {
             throw new ValidationException("name must be at most " + MAX_NAME_LENGTH + " characters");
         }
         if (command.description() == null || command.description().isBlank()) {
