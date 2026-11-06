@@ -59,7 +59,7 @@ describe('ExternalGateSection', () => {
     expect(validated.external_gate_bindings).toEqual({ 'e2e-gate': 'jenkins@two' });
   });
 
-  it('renders missing-adapter error and bound-adapter info', () => {
+  it('shows a single adapter as the selected dropdown option and explains the mapping', async () => {
     render(
       <Form>
         <ExternalGateSection
@@ -75,10 +75,21 @@ describe('ExternalGateSection', () => {
       </Form>,
     );
     expect(screen.getByTestId('run-launch-external-gates')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'External gates' })).toHaveClass('run-launch-required-label');
+    const table = screen.getByRole('table', { name: 'External gates' });
+    expect(table).toHaveTextContent('Node');
+    expect(table).toHaveTextContent('Adapter');
+    const help = screen.getByRole('button', { name: 'About mapping external gates to adapters' });
+    await userEvent.hover(help);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Each external gate node in the flow is mapped');
     expect(screen.getByText(/no ACTIVE jenkins adapter/i)).toBeInTheDocument();
-    expect(screen.getByText(/Only/)).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Adapter for g2' })).toBeInTheDocument();
+    expect(screen.getByTestId('run-launch-external-gate-g2')).toHaveTextContent('Only');
+    expect(screen.getByText('g2').closest('tr')).toContainElement(
+      screen.getByTestId('run-launch-external-gate-g2'),
+    );
     expect(screen.getAllByRole('alert')).toHaveLength(1);
-    // Нет узлов выбора — селектов нет
+    // Для узла без активного адаптера выбора нет.
     expect(screen.queryByTestId('run-launch-external-gate-g1')).not.toBeInTheDocument();
   });
 
@@ -88,7 +99,10 @@ describe('ExternalGateSection', () => {
     expect(container.querySelector('.run-launch-external-gate-choice')).toContainElement(
       screen.getByTestId('run-launch-external-gate-e2e-gate'),
     );
-    expect(screen.getByText('Adapter for e2e-gate')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Adapter for e2e-gate' })).toBeInTheDocument();
+    expect(screen.getByText('e2e-gate').closest('tr')).toContainElement(
+      screen.getByTestId('run-launch-external-gate-e2e-gate'),
+    );
   });
 });
 

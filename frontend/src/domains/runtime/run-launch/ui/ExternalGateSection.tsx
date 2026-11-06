@@ -13,6 +13,7 @@ import { useTranslation } from 'react-i18next';
 
 import { TESTIDS } from '@shared/testids/testids';
 import type { ExternalGatePreflightNode } from '../hooks';
+import { FieldHelp } from './FieldHelp';
 
 interface ExternalGateSectionProps {
   nodes: ExternalGatePreflightNode[];
@@ -53,11 +54,19 @@ export function ExternalGateSection({ nodes, loading }: ExternalGateSectionProps
     return null;
   }
   const missing = nodes.filter((node) => node.status === 'missing');
-  const choiceNodes = nodes.filter((node) => node.status === 'choice_required');
-  const single = nodes.filter((node) => node.status === 'ok');
+  const available = nodes.filter((node) => node.status !== 'missing');
 
   return (
     <div className="run-launch-external-gates" data-testid={TESTIDS.runLaunch.externalGateSection}>
+      <div className="run-launch-field-heading">
+        <h4 className="run-launch-external-gates-title run-launch-required-label">
+          {t('runLaunch.externalGatesTitle')}
+        </h4>
+        <FieldHelp
+          label={t('runLaunch.externalGatesHelpLabel')}
+          description={t('runLaunch.externalGatesHelp')}
+        />
+      </div>
       {missing.map((node) => (
         <Alert
           key={node.node_id}
@@ -70,32 +79,41 @@ export function ExternalGateSection({ nodes, loading }: ExternalGateSectionProps
           })}
         />
       ))}
-      {single.map((node) => (
-        <div key={node.node_id} className="run-launch-external-gate-bound">
-          {t('runLaunch.externalGateBound', {
-            nodeId: node.node_id,
-            adapter: node.active_adapters[0]?.display_name ?? node.adapter_type,
-          })}
-        </div>
-      ))}
       {loading && <Spin size="small" />}
-      {choiceNodes.map((node) => (
-        <Form.Item
-          key={node.node_id}
-          className="run-launch-external-gate-choice"
-          name={['external_gate_bindings', node.node_id]}
-          label={t('runLaunch.externalGateChoose', { nodeId: node.node_id })}
-        >
-          <Select
-            placeholder={t('runLaunch.externalGatePlaceholder')}
-            options={node.active_adapters.map((adapter) => ({
-              value: adapter.id,
-              label: adapter.display_name,
-            }))}
-            data-testid={TESTIDS.runLaunch.externalGateSelect(node.node_id)}
-          />
-        </Form.Item>
-      ))}
+      {available.length > 0 && (
+        <table className="run-launch-external-gate-table" aria-label={t('runLaunch.externalGatesTitle')}>
+          <thead>
+            <tr>
+              <th scope="col">{t('runLaunch.externalGateNodeColumn')}</th>
+              <th scope="col">{t('runLaunch.externalGateAdapterColumn')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {available.map((node) => (
+              <tr key={node.node_id}>
+                <td className="run-launch-external-gate-node">{node.node_id}</td>
+                <td>
+                  <Form.Item
+                    className="run-launch-external-gate-choice"
+                    name={node.status === 'choice_required' ? ['external_gate_bindings', node.node_id] : undefined}
+                  >
+                    <Select
+                      aria-label={t('runLaunch.externalGateChoose', { nodeId: node.node_id })}
+                      value={node.status === 'ok' ? node.active_adapters[0]?.id : undefined}
+                      placeholder={t('runLaunch.externalGatePlaceholder')}
+                      options={node.active_adapters.map((adapter) => ({
+                        value: adapter.id,
+                        label: adapter.display_name,
+                      }))}
+                      data-testid={TESTIDS.runLaunch.externalGateSelect(node.node_id)}
+                    />
+                  </Form.Item>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 }
