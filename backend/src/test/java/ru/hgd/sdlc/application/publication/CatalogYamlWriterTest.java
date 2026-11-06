@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
+import ru.hgd.sdlc.application.catalog.CatalogTextLength;
 import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
@@ -26,7 +27,8 @@ class CatalogYamlWriterTest {
     Path repoPath;
 
     private final SkillRepository skillRepository = Mockito.mock(SkillRepository.class);
-    private final CatalogYamlWriter writer = new CatalogYamlWriter(skillRepository, new SkillPackageService());
+    private final CatalogYamlWriter writer = new CatalogYamlWriter(
+            skillRepository, new SkillPackageService(CatalogTextLength.CODE_POINTS));
 
     @Test
     void writeSkillFilesCarriesApproverIntoMetadataYaml() throws IOException {

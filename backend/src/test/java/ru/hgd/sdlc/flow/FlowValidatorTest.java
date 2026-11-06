@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import ru.hgd.sdlc.application.catalog.CatalogTextLength;
 import ru.hgd.sdlc.application.catalog.workflow.FlowValidator;
 import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
@@ -17,7 +18,16 @@ import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 
 class FlowValidatorTest {
 
-    private final FlowValidator validator = new FlowValidator();
+    private final FlowValidator validator = new FlowValidator(CatalogTextLength.CODE_POINTS);
+
+    @Test
+    void supplementaryCharactersFitPostgresMetadataLimits() {
+        FlowModel flow = flowWithExpectedMutation(null);
+        flow.setTitle("💡".repeat(128));
+        flow.setDescription("💡".repeat(513));
+
+        Assertions.assertEquals(List.of(), validator.validate(flow));
+    }
 
     private static HandlerConfig hc(String transition) {
         return HandlerConfig.builder().transition(transition).build();

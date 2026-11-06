@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.catalog.workflow;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.catalog.CatalogTextLength;
 import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
@@ -21,16 +22,30 @@ import java.util.*;
 
 @Component
 public class FlowValidator {
+    private static final int MAX_TITLE_LENGTH = 255;
+    private static final int MAX_DESCRIPTION_LENGTH = 1024;
     private static final Set<String> SESSION_POLICY_VALUES = Set.of("new_session", "resume_previous_session");
     private static final Set<String> AI_SYSTEM_HANDLERS = Set.of(TransitionName.ON_SUCCESS, TransitionName.ON_FAILURE);
     private static final Set<String> GATE_SYSTEM_HANDLERS = Set.of(
             TransitionName.ON_SUBMIT, TransitionName.ON_APPROVE, TransitionName.ON_REWORK);
+
+    private final CatalogTextLength textLength;
+
+    public FlowValidator(CatalogTextLength textLength) {
+        this.textLength = textLength;
+    }
 
     public List<String> validate(FlowModel flow) {
         List<String> errors = new ArrayList<>();
         if (flow == null) {
             errors.add("Flow model is required");
             return errors;
+        }
+        if (flow.getTitle() != null && textLength.count(flow.getTitle().trim()) > MAX_TITLE_LENGTH) {
+            errors.add("flow_yaml.title must be at most " + MAX_TITLE_LENGTH + " characters");
+        }
+        if (flow.getDescription() != null && textLength.count(flow.getDescription()) > MAX_DESCRIPTION_LENGTH) {
+            errors.add("flow_yaml.description must be at most " + MAX_DESCRIPTION_LENGTH + " characters");
         }
         if (flow.getNodes() == null || flow.getNodes().isEmpty()) {
             errors.add("Flow has no nodes");

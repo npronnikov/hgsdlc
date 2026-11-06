@@ -179,6 +179,7 @@ public class FailureSnapshotService {
             return null;
         }
         boolean allSameAsHead = true;
+        boolean allSameAsBase = true;
         boolean allSameAsSnapshot = latest.isPresent();
         for (var entry : repositories.entrySet()) {
             RunRepositoryWorkspace repository = entry.getValue();
@@ -203,10 +204,13 @@ public class FailureSnapshotService {
                 return null;
             }
             allSameAsHead &= comparison.sameAsHead();
+            allSameAsBase &= comparison.sameAsBase();
             allSameAsSnapshot &= comparison.sameAsSnapshot();
         }
         if (latest.isEmpty()) {
-            return allSameAsHead ? CaptureFailureSnapshotOutcome.nothingToSave() : null;
+            // Committed-but-unpublished work (for example an approval commit) keeps the tree equal to HEAD
+            // while differing from the run baseline; such a snapshot publishes the work branch history.
+            return allSameAsHead && allSameAsBase ? CaptureFailureSnapshotOutcome.nothingToSave() : null;
         }
         if (!allSameAsSnapshot) {
             return null;

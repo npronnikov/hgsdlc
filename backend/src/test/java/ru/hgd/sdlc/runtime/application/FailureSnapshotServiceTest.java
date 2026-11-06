@@ -107,7 +107,7 @@ class FailureSnapshotServiceTest {
     void unchangedFirstTreeReturnsNothingToSaveWithoutOperationOrGitMutation() throws Exception {
         Files.createDirectory(temporary.resolve(run.getId().toString()).resolve("main"));
         when(git.compareCurrentTree(eq(run), any(), isNull())).thenReturn(
-                new FailureSnapshotGitService.CurrentTreeComparison(true, false));
+                new FailureSnapshotGitService.CurrentTreeComparison(true, false, true));
 
         var outcome = service.capture(run.getId(), UUID.randomUUID().toString(), "operator");
 
@@ -117,6 +117,41 @@ class FailureSnapshotServiceTest {
         verify(git, never()).capture(any(), any(), any());
         verify(git, never()).pushAndVerify(any(), any(), anyString());
         verifyNoInteractions(audits);
+    }
+
+    @Test
+    void committedChangesAheadOfBaselineAreCapturedEvenWhenTreeMatchesHead() throws Exception {
+        Files.createDirectory(temporary.resolve(run.getId().toString()).resolve("main"));
+        main.setBaseHeadSha("b".repeat(40));
+        String sha = "d".repeat(40);
+        when(git.compareCurrentTree(eq(run), any(), isNull())).thenReturn(
+                new FailureSnapshotGitService.CurrentTreeComparison(true, false, false));
+        when(git.capture(eq(run), any(), any())).thenReturn(new FailureSnapshotGitService.CaptureResult(null, sha));
+        when(git.pushAndVerify(eq(run), any(), eq(sha))).thenReturn(
+                new FailureSnapshotGitService.PushOutcome(FailureSnapshotGitService.PushStatus.PUSHED, sha, null));
+
+        var outcome = service.capture(run.getId(), UUID.randomUUID().toString(), "operator");
+
+        assertEquals(CaptureFailureSnapshotOutcome.Kind.PROCESSED, outcome.kind());
+        assertEquals(FailureSnapshotStatus.SUCCEEDED, outcome.snapshot().status());
+        assertEquals(1, operations.size());
+        verify(git).capture(eq(run), any(), any());
+    }
+
+    @Test
+    void uncommittedChangesAreCapturedRegardlessOfBaselineComparison() throws Exception {
+        Files.createDirectory(temporary.resolve(run.getId().toString()).resolve("main"));
+        String sha = "c".repeat(40);
+        when(git.compareCurrentTree(eq(run), any(), isNull())).thenReturn(
+                new FailureSnapshotGitService.CurrentTreeComparison(false, false, true));
+        when(git.capture(eq(run), any(), any())).thenReturn(new FailureSnapshotGitService.CaptureResult(null, sha));
+        when(git.pushAndVerify(eq(run), any(), eq(sha))).thenReturn(
+                new FailureSnapshotGitService.PushOutcome(FailureSnapshotGitService.PushStatus.PUSHED, sha, null));
+
+        var outcome = service.capture(run.getId(), UUID.randomUUID().toString(), "operator");
+
+        assertEquals(CaptureFailureSnapshotOutcome.Kind.PROCESSED, outcome.kind());
+        verify(git).capture(eq(run), any(), any());
     }
 
     @Test

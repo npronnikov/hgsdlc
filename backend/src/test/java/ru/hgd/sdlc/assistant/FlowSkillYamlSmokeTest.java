@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import ru.hgd.sdlc.application.catalog.CatalogTextLength;
 import ru.hgd.sdlc.application.catalog.workflow.FlowValidator;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
@@ -37,7 +38,7 @@ class FlowSkillYamlSmokeTest {
     @BeforeAll
     static void setUp() {
         parser = new FlowYamlParser(new JsonSchemaValidator(new ObjectMapper()));
-        validator = new FlowValidator();
+        validator = new FlowValidator(CatalogTextLength.CODE_POINTS);
     }
 
     @Test

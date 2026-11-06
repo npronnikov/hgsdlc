@@ -262,6 +262,7 @@ export interface PendingConnection {
 export interface ValidationIssue {
   message: string;
   nodeId?: string;
+  fromServer?: boolean;
 }
 
 /** Flow snapshot как приходит с бэкенда (для LiveGraph). */

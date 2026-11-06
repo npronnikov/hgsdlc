@@ -10,7 +10,7 @@
 
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { stringify as stringifyYaml } from 'yaml';
+import { stringify as stringifyYaml, YAMLParseError } from 'yaml';
 
 import { message } from '@shared/index';
 
@@ -423,7 +423,13 @@ export function useFlowYaml(deps: UseFlowYamlDeps): UseFlowYamlResult {
     try {
       result = parseFlowYamlWithMeta(yamlString, graphDirection);
     } catch (err) {
-      return failImport(t('flowEditor.yamlParseError', { message: (err as Error).message }));
+      if (!(err instanceof YAMLParseError)) {
+        return failImport(t('flowEditor.yamlFailedParseNodes'));
+      }
+      const position = err.linePos?.[0];
+      return failImport(position
+        ? t('errors.invalidFlowYamlAt', { line: position.line, column: position.col })
+        : t('errors.invalidFlowYaml'));
     }
     if (!result) {
       return failImport(t('flowEditor.yamlInvalidMapping'));

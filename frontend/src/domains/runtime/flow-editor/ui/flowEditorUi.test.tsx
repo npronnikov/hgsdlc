@@ -5,6 +5,7 @@ import { useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ConfigProvider, Modal } from 'antd';
+import { i18n } from '@shared/i18n';
 import { PermissionVisibilityContext } from '@shared/rbac/PermissionVisibility';
 import { PermissionModalProvider } from '@shared/rbac/PermissionModal';
 import { FlowEditorPage } from './FlowEditorPage';
@@ -1205,6 +1206,29 @@ describe('FlowEditorPage graph canvas', () => {
     await screen.findByTestId('flow-canvas');
     const renderedNodes = latestReactFlowProps().nodes as CanvasNodeProbe[];
     expect(renderedNodes[0]?.data.validationErrorCount).toBe(2);
+  });
+
+  it.each([
+    ['en', 'Show errors', 'multirepository project path must use alias:path: node -> docs/Project Name Is Required.md',
+      'flow_yaml.description must be at most 1024 characters'],
+    ['ru', 'Показать ошибки', 'путь к проекту в мультирепозитории должен использовать alias:path: node -> docs/Project Name Is Required.md',
+      'Поле flow_yaml.description должно содержать не более 1024 символов'],
+  ])('preserves local diagnostics and localizes server errors in %s', async (locale, showErrors, local, server) => {
+    const reason = 'flow_yaml.description must be at most 1024 characters';
+    testState.editor = buildEditor('TB', {
+      validationIssues: [{ message: reason, fromServer: true }, { message: local }],
+      validationErrors: [reason, local],
+    });
+    const previousLanguage = i18n.language;
+    await i18n.changeLanguage(locale);
+    try {
+      render(<FlowEditorPage />);
+      fireEvent.click(screen.getByRole('button', { name: showErrors }));
+      expect(screen.getByText(server)).toBeVisible();
+      expect(screen.getByText(local)).toBeVisible();
+    } finally {
+      await i18n.changeLanguage(previousLanguage);
+    }
   });
 
   it('preserves selection changes already applied by React Flow', async () => {

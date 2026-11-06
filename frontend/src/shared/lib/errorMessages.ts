@@ -12,6 +12,14 @@ type RuleReplacer = (...groups: string[]) => string;
 type Rule = { re: RegExp; msg: string | RuleReplacer };
 
 const RULES: Rule[] = [
+  {
+    re: /^(?:validation_error: )?file too large: (.+) \(max (\d+) KiB\)$/is,
+    msg: (_, path, max) => i18n.t('errors.skillFileTooLarge', { path, max }),
+  },
+  {
+    re: /^(?:validation_error: )?multirepository project path must use alias:path: (.+)$/is,
+    msg: (_, path) => i18n.t('flowEditor.valMultiRepoAliasRequired', { path }),
+  },
   { re: /resource_version mismatch for publish/i, msg: 'errors.resourceVersionMismatchPublish' },
   { re: /resource_version mismatch for draft/i, msg: 'errors.resourceVersionMismatchDraft' },
   { re: /Request body is required/i, msg: 'errors.requestBodyRequired' },
@@ -25,6 +33,17 @@ const RULES: Rule[] = [
   { re: /title is required/i, msg: 'errors.titleRequired' },
   { re: /coding_agent is required/i, msg: 'errors.codingAgentRequired' },
   { re: /Frontmatter is required for publish/i, msg: 'errors.frontmatterRequiredForPublish' },
+  { re: /Frontmatter block must (?:start|end) with '---'/i, msg: 'errors.frontmatterDelimiters' },
+  { re: /Frontmatter must be a YAML object/i, msg: 'errors.frontmatterMapping' },
+  {
+    re: /(?:Invalid flow_yaml|Failed to parse frontmatter YAML): document exceeds the limit of (\d+) code points$/i,
+    msg: (_, max) => i18n.t('errors.yamlDocumentTooLarge', { max }),
+  },
+  {
+    re: /Failed to parse frontmatter YAML: line (\d+), column (\d+)$/i,
+    msg: (_, line, column) => i18n.t('errors.invalidFrontmatterYamlAt', { line, column }),
+  },
+  { re: /Failed to parse frontmatter YAML:/i, msg: 'errors.invalidFrontmatterYaml' },
   {
     re: /Frontmatter field '(.+)' is required for coding_agent (.+)/i,
     msg: (_, field, agent) => i18n.t('errors.frontmatterFieldRequired', { field, agent }),
@@ -32,10 +51,15 @@ const RULES: Rule[] = [
   { re: /Frontmatter field '(.+)' must not be blank/i, msg: (_, field) => i18n.t('errors.frontmatterFieldNotBlank', { field }) },
   { re: /Frontmatter field '(.+)' must not be empty/i, msg: (_, field) => i18n.t('errors.frontmatterFieldNotEmpty', { field }) },
   { re: /files are required/i, msg: 'errors.skillFilesRequired' },
+  { re: /file item is required$/i, msg: 'errors.skillFileItemRequired' },
   { re: /package must contain exactly one SKILL\.md/i, msg: 'errors.skillPackageSingleSkillMd' },
   { re: /duplicate file path: (.+)/i, msg: (_, path) => i18n.t('errors.duplicateFilePath', { path }) },
   { re: /name is required/i, msg: 'errors.nameRequired' },
   { re: /description is required/i, msg: 'errors.descriptionRequired' },
+  {
+    re: /^(?:validation_error: )?(flow_yaml\.(?:title|description)|name|description|file path) must be at most (\d+) characters$/i,
+    msg: (_, field, max) => i18n.t('errors.fieldMaxLength', { field, max }),
+  },
   { re: /skill_id is required/i, msg: 'errors.skillIdRequired' },
   { re: /skill_id has invalid format/i, msg: 'errors.skillIdInvalidFormat' },
   { re: /Path skillId does not match request skill_id/i, msg: 'errors.skillIdPathMismatch' },
@@ -60,8 +84,14 @@ const RULES: Rule[] = [
   { re: /Flow is deprecated and cannot be launched: (.+)/i, msg: (_, ref) => i18n.t('errors.flowDeprecatedCannotLaunch', { ref }) },
   { re: /Flow not found: (.+)/i, msg: (_, id) => i18n.t('errors.flowNotFound', { id }) },
   { re: /Flow version not found: (.+)/i, msg: (_, id) => i18n.t('errors.flowVersionNotFound', { id }) },
-  { re: /Invalid flow_yaml: (.+)/i, msg: (_, detail) => i18n.t('errors.invalidFlowYaml', { detail }) },
-  { re: /Unable to parse flow_yaml: (.+)/i, msg: (_, detail) => i18n.t('errors.flowYamlParseFailed', { detail }) },
+  { re: /(?:Flow|Skill|Subagent) draft is locked after publication request$/i, msg: 'catalog.editingLocked' },
+  { re: /flow_yaml must contain a flow object/i, msg: 'flowEditor.yamlInvalidMapping' },
+  {
+    re: /Invalid flow_yaml: line (\d+), column (\d+)$/i,
+    msg: (_, line, column) => i18n.t('errors.invalidFlowYamlAt', { line, column }),
+  },
+  { re: /Invalid flow_yaml:/i, msg: 'errors.invalidFlowYaml' },
+  { re: /Unable to parse flow_yaml:/i, msg: 'errors.flowYamlParseFailed' },
   {
     re: /Flow coding_agent does not match runtime settings: flow=(.+), runtime=(.+)/i,
     msg: (_, flowAgent, runtimeAgent) => i18n.t('errors.flowAgentRuntimeMismatch', { flowAgent, runtimeAgent }),
@@ -138,7 +168,6 @@ const RULES: Rule[] = [
   { re: /failure_node_id is required( in flow_yaml)?$/i, msg: 'flowEditor.valFailureNodeNotSet' },
   { re: /failure_node_id does not exist: (.+)/i, msg: (_, id) => i18n.t('flowEditor.valFailureNodeNotFound', { id }) },
   { re: /failure_node_id must reference a terminal node: (.+)/i, msg: (_, id) => i18n.t('flowEditor.valFailureNodeTerminal', { id }) },
-  { re: /multirepository project path must use alias:path: (.+)/i, msg: (_, path) => i18n.t('flowEditor.valMultiRepoAliasRequired', { path }) },
   { re: /single-repository project path must not use alias:path: (.+)/i, msg: (_, path) => i18n.t('flowEditor.valSingleRepoNoAliasPath', { path }) },
   { re: /repository alias is required/i, msg: 'flowEditor.valRepoAliasRequired' },
   { re: /repository alias must be a safe folder name: (.+)/i, msg: (_, alias) => i18n.t('flowEditor.valRepoAliasUnsafe', { alias }) },
@@ -187,14 +216,12 @@ export function toRussianError(raw: unknown, fallback: string = i18n.t(DEFAULT_F
   if (!text) {
     return fallback;
   }
-  if (/[\u0400-\u04FF]/.test(text)) {
-    return text;
-  }
   for (const entry of RULES) {
     const match = text.match(entry.re);
     if (match) {
       return typeof entry.msg === 'function' ? entry.msg(...match) : i18n.t(entry.msg);
     }
   }
-  return fallback;
+  // A known error can include a path with Cyrillic characters.
+  return /[\u0400-\u04FF]/.test(text) ? text : fallback;
 }

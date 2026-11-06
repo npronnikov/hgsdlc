@@ -12,6 +12,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -106,6 +108,18 @@ class FlowControllerTest {
     void unauthenticatedGetFlowsReturns401() throws Exception {
         mockMvc.perform(get("/api/flows"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void readOnlyValidationReportsYamlPositionWithoutSourceText() throws Exception {
+        mockMvc.perform(post("/api/flows/validate")
+                        .header("Authorization", "Bearer " + loginAsTestUser())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "flow_yaml", "title: Demo\n# comment\n@private-token-value"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.valid").value(false))
+                .andExpect(jsonPath("$.data.errors[0]").value("Invalid flow_yaml: line 3, column 1"));
     }
 
     @Test
@@ -208,6 +222,35 @@ class FlowControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
                 .andExpect(status().isBadRequest());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"title,255,x,256", "description,1024,x,1025", "title,255,💡,128"})
+    void oversizedFlowMetadataReturnsReadableValidationError(String field, int limit, String symbol, int count) throws Exception {
+        String token = loginAsTestUser();
+        String flowId = "flow-ctrl-long-" + UUID.randomUUID();
+        String yaml = minimalFlowYaml(flowId).replaceFirst("(?m)^" + field + ":.*$",
+                field + ": " + symbol.repeat(count));
+        String reason = "flow_yaml." + field + " must be at most " + limit + " characters";
+
+        mockMvc.perform(post("/api/flows/{flowId}/save", flowId)
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of(
+                                "flow_id", flowId, "flow_yaml", yaml, "resource_version", 0,
+                                "coding_agent", "stub", "platform_code", "BACK", "scope", "organization"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("validation_error"))
+                .andExpect(jsonPath("$.error.message").value(reason));
+
+        mockMvc.perform(post("/api/flows/validate")
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("flow_yaml", yaml))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.valid").value(false))
+                .andExpect(jsonPath("$.data.errors[0]").value(reason));
     }
 
     @Test

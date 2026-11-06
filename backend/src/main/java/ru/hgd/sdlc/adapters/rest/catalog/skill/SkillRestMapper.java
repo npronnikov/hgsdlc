@@ -75,7 +75,7 @@ public class SkillRestMapper {
         List<SkillFilePayload> files = request.files() == null
                 ? List.of()
                 : request.files().stream()
-                .map(file -> new SkillFilePayload(file.path(), file.textContent(), file.executable()))
+                .map(file -> file == null ? null : new SkillFilePayload(file.path(), file.textContent(), file.executable()))
                 .toList();
         return new SaveSkillCommand(
                 skillId,

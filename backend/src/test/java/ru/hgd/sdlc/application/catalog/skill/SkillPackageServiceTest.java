@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.catalog.skill;
 
 import org.junit.jupiter.api.Test;
+import ru.hgd.sdlc.application.catalog.CatalogTextLength;
 import ru.hgd.sdlc.application.catalog.skill.result.SkillFilePayload;
 import ru.hgd.sdlc.domain.catalog.skill.SkillFileRole;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -12,7 +13,17 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SkillPackageServiceTest {
-    private final SkillPackageService service = new SkillPackageService();
+    private final SkillPackageService service = new SkillPackageService(CatalogTextLength.CODE_POINTS);
+
+    @Test
+    void supplementaryCharactersFitPostgresPathLimit() {
+        String path = "assets/" + "💡".repeat(513) + ".txt";
+        var prepared = service.prepareForSave(List.of(
+                new SkillFilePayload("SKILL.md", "# Skill\n", false),
+                new SkillFilePayload(path, "text", false)
+        ));
+        assertEquals(path, prepared.files().get(1).path());
+    }
 
     @Test
     void prepareForSaveAllowsAdditionalFilesBesideSkillMarkdown() {

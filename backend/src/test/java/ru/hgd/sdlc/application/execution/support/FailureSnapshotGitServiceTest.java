@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.when;
@@ -164,6 +165,139 @@ class FailureSnapshotGitServiceTest {
         Fixture emptyUnborn = fixture("comparison-empty-unborn");
         assertTrue(emptyUnborn.service.compareCurrentTree(emptyUnborn.run, emptyUnborn.repository, null)
                 .sameAsHead());
+    }
+
+    @Test
+    void currentTreeComparisonReportsBaselineEqualityAndFallsBackWhenBaselineUnknown() throws Exception {
+        Fixture fixture = fixture("comparison-baseline");
+        Path repo = fixture.repository.root();
+        Files.writeString(repo.resolve("file.txt"), "base");
+        git(repo, "add", "-A");
+        git(repo, "commit", "-m", "base");
+        String baseSha = git(repo, "rev-parse", "HEAD");
+
+        assertTrue(fixture.service.compareCurrentTree(fixture.run, fixture.repository, null).sameAsBase());
+
+        Fixture withBase = withBaseHeadSha(fixture, baseSha);
+        assertTrue(withBase.service.compareCurrentTree(withBase.run, withBase.repository, null).sameAsBase());
+
+        Files.writeString(repo.resolve("file.txt"), "approved");
+        git(repo, "add", "-A");
+        git(repo, "commit", "-m", "approve");
+        var approved = withBase.service.compareCurrentTree(withBase.run, withBase.repository, null);
+        assertTrue(approved.sameAsHead());
+        assertFalse(approved.sameAsBase());
+
+        Fixture missingBase = withBaseHeadSha(fixture, "0".repeat(40));
+        assertTrue(missingBase.service.compareCurrentTree(missingBase.run, missingBase.repository, null)
+                .sameAsBase());
+        Fixture malformedBase = withBaseHeadSha(fixture, "not-a-sha");
+        assertTrue(malformedBase.service.compareCurrentTree(malformedBase.run, malformedBase.repository, null)
+                .sameAsBase());
+    }
+
+    @Test
+    void uncommittedChangesSkipBaselineLookupAndRemainPublishable() throws Exception {
+        Fixture fixture = fixtureWithCommittedChanges("comparison-dirty-baseline-outage");
+        Files.writeString(fixture.repository.root().resolve("file.txt"), "uncommitted work");
+        AtomicInteger baselineReads = new AtomicInteger();
+        FailureSnapshotGitService service = service(request -> {
+            if (request.command().contains(fixture.repository.baseHeadSha() + "^{tree}")) {
+                baselineReads.incrementAndGet();
+                throw new IOException("Process timeout after 30s");
+            }
+            return fixture.process.execute(request);
+        });
+
+        var comparison = service.compareCurrentTree(fixture.run, fixture.repository, null);
+        var captured = service.capture(fixture.run, fixture.repository, UUID.randomUUID());
+
+        assertEquals(new FailureSnapshotGitService.CurrentTreeComparison(false, false, true), comparison);
+        assertEquals(0, baselineReads.get());
+        assertEquals(FailureSnapshotGitService.PushStatus.PUSHED,
+                service.pushAndVerify(fixture.run, fixture.repository, captured.snapshotSha()).status());
+        assertEquals("uncommitted work", git(fixture.remote, "show", captured.snapshotSha() + ":file.txt"));
+    }
+
+    @Test
+    void previousSnapshotComparisonSkipsBaselineLookupEvenForCleanChangedHead() throws Exception {
+        Fixture fixture = fixtureWithCommittedChanges("comparison-saved-baseline-outage");
+        var captured = fixture.service.capture(fixture.run, fixture.repository, UUID.randomUUID());
+        AtomicInteger baselineReads = new AtomicInteger();
+        FailureSnapshotGitService service = service(request -> {
+            if (request.command().contains(fixture.repository.baseHeadSha() + "^{tree}")) {
+                baselineReads.incrementAndGet();
+                throw new IOException("Process timeout after 30s");
+            }
+            return fixture.process.execute(request);
+        });
+
+        assertEquals(new FailureSnapshotGitService.CurrentTreeComparison(true, true, true),
+                service.compareCurrentTree(fixture.run, fixture.repository, captured.snapshotSha()));
+
+        Files.writeString(fixture.repository.root().resolve("file.txt"), "approved again");
+        git(fixture.repository.root(), "add", "-A");
+        git(fixture.repository.root(), "commit", "-m", "approve again");
+
+        assertEquals(new FailureSnapshotGitService.CurrentTreeComparison(true, false, true),
+                service.compareCurrentTree(fixture.run, fixture.repository, captured.snapshotSha()));
+        assertEquals(0, baselineReads.get());
+    }
+
+    @Test
+    void baselineLookupTimeoutFallsBackToLegacyComparison() throws Exception {
+        Fixture fixture = fixtureWithCommittedChanges("comparison-baseline-timeout");
+        AtomicInteger baselineReads = new AtomicInteger();
+        FailureSnapshotGitService service = service(request -> {
+            if (request.command().contains(fixture.repository.baseHeadSha() + "^{tree}")) {
+                baselineReads.incrementAndGet();
+                throw new IOException("Process timeout after 30s");
+            }
+            return fixture.process.execute(request);
+        });
+
+        assertEquals(new FailureSnapshotGitService.CurrentTreeComparison(true, false, true),
+                service.compareCurrentTree(fixture.run, fixture.repository, null));
+        assertEquals(1, baselineReads.get());
+    }
+
+    @Test
+    void baselineLookupCancellationIsNotSwallowedByFallback() throws Exception {
+        Fixture fixture = fixtureWithCommittedChanges("comparison-baseline-cancelled");
+        var cancellation = new ProcessExecutionPort.ProcessCancelledException("Run cancelled by user");
+        FailureSnapshotGitService service = service(request -> {
+            if (request.command().contains(fixture.repository.baseHeadSha() + "^{tree}")) {
+                throw cancellation;
+            }
+            return fixture.process.execute(request);
+        });
+
+        var failure = assertThrows(FailureSnapshotGitService.SnapshotException.class,
+                () -> service.compareCurrentTree(fixture.run, fixture.repository, null));
+
+        assertEquals("FAILURE_SNAPSHOT_GIT_IO", failure.errorCode());
+        assertSame(cancellation, failure.getCause());
+    }
+
+    @Test
+    void baselineLookupInterruptionIsNotSwallowedByFallback() throws Exception {
+        Fixture fixture = fixtureWithCommittedChanges("comparison-baseline-interrupted");
+        FailureSnapshotGitService service = service(request -> {
+            if (request.command().contains(fixture.repository.baseHeadSha() + "^{tree}")) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Process interrupted");
+            }
+            return fixture.process.execute(request);
+        });
+
+        try {
+            var failure = assertThrows(FailureSnapshotGitService.SnapshotException.class,
+                    () -> service.compareCurrentTree(fixture.run, fixture.repository, null));
+            assertEquals("FAILURE_SNAPSHOT_GIT_IO", failure.errorCode());
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
     }
 
     @Test
@@ -566,6 +700,26 @@ class FailureSnapshotGitServiceTest {
         RunRepositoryWorkspace repository = new RunRepositoryWorkspace(runId, alias, repo, remote.toString(), "main", "work", null);
         ProcessExecutionPort process = new DefaultProcessExecutionAdapter(Mockito.mock(ExecutionRunRepository.class));
         return new Fixture(run, repository, remote, process, service(process));
+    }
+
+    private Fixture fixtureWithCommittedChanges(String alias) throws Exception {
+        Fixture fixture = fixture(alias);
+        Path repo = fixture.repository.root();
+        Files.writeString(repo.resolve("file.txt"), "base");
+        git(repo, "add", "-A");
+        git(repo, "commit", "-m", "base");
+        String baseSha = git(repo, "rev-parse", "HEAD");
+        Files.writeString(repo.resolve("file.txt"), "approved");
+        git(repo, "add", "-A");
+        git(repo, "commit", "-m", "approve");
+        return withBaseHeadSha(fixture, baseSha);
+    }
+
+    private Fixture withBaseHeadSha(Fixture fixture, String baseHeadSha) {
+        RunRepositoryWorkspace repository = new RunRepositoryWorkspace(fixture.repository.runId(),
+                fixture.repository.alias(), fixture.repository.root(), fixture.repository.repoUrl(),
+                fixture.repository.targetBranch(), fixture.repository.workBranch(), baseHeadSha);
+        return new Fixture(fixture.run, repository, fixture.remote, fixture.process, fixture.service);
     }
 
     private FailureSnapshotGitService service(ProcessExecutionPort process) {

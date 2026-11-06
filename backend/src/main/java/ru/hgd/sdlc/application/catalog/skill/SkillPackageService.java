@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.catalog.skill;
 
 import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.catalog.CatalogTextLength;
 import ru.hgd.sdlc.application.catalog.skill.result.SkillFilePayload;
 import ru.hgd.sdlc.domain.catalog.skill.SkillFileRole;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -11,8 +12,15 @@ import java.util.*;
 
 @Service
 public class SkillPackageService {
-    private static final long DEFAULT_MAX_FILE_BYTES = 300L * 1024L;
+    private static final int MAX_FILE_SIZE_KIB = 300;
+    private static final int MAX_PATH_LENGTH = 1024;
     private static final String SKILL_ENTRYPOINT = "SKILL.md";
+
+    private final CatalogTextLength textLength;
+
+    public SkillPackageService(CatalogTextLength textLength) {
+        this.textLength = textLength;
+    }
 
     public PreparedPackage prepareForSave(List<SkillFilePayload> requestFiles) {
         if (requestFiles == null || requestFiles.isEmpty()) {
@@ -28,6 +36,9 @@ public class SkillPackageService {
                 throw new ValidationException("file item is required");
             }
             String path = normalizePath(requestFile.path());
+            if (textLength.count(path) > MAX_PATH_LENGTH) {
+                throw new ValidationException("file path must be at most " + MAX_PATH_LENGTH + " characters");
+            }
             if ("metadata.yaml".equals(path)) {
                 throw new ValidationException("metadata.yaml in the package root is reserved for catalog metadata");
             }
@@ -43,8 +54,8 @@ public class SkillPackageService {
 
             String textContent = normalizeText(requestFile.textContent());
             long sizeBytes = textContent.getBytes(StandardCharsets.UTF_8).length;
-            if (sizeBytes > DEFAULT_MAX_FILE_BYTES) {
-                throw new ValidationException("file too large: " + path);
+            if (sizeBytes > MAX_FILE_SIZE_KIB * 1024L) {
+                throw new ValidationException("file too large: " + path + " (max " + MAX_FILE_SIZE_KIB + " KiB)");
             }
             files.add(new PreparedSkillFile(
                     path,
