@@ -8,6 +8,8 @@ import ru.hgd.sdlc.domain.settings.mcp.McpServerSettingEntity;
 import ru.hgd.sdlc.domain.settings.mcp.McpServerSecretEntity;
 import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
 import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -115,6 +117,56 @@ class McpSettingsServiceTest {
 
         Assertions.assertEquals("resource_version mismatch", ex.getMessage());
         Assertions.assertEquals("npx", objectMapper.readTree(repository.saved.get(created.id()).getConfigJson()).path("connection").path("command").asText());
+    }
+
+    @Test
+    void sameNameMayExistInGlobalAndProjectsButCrudStaysScoped() throws Exception {
+        InMemoryMcpRepository repository = new InMemoryMcpRepository();
+        McpSettingsService service = new McpSettingsService(
+                repository, new InMemoryMcpSecretRepository(), objectMapper,
+                new McpSettingsNormalizer(), new McpSettingsValidator(), new McpSecretNameExtractor(),
+                Clock.fixed(Instant.parse("2026-07-21T00:00:00Z"), ZoneOffset.UTC));
+        UUID projectA = UUID.randomUUID();
+        UUID projectB = UUID.randomUUID();
+        var command = new CreateMcpServerSettingCommand("github", "tools", true,
+                objectMapper.readTree("{\"connection\":{\"type\":\"LOCAL_COMMAND\",\"command\":\"npx\"}}"));
+
+        McpServerSettingRecord global = service.create(command, actor());
+        McpServerSettingRecord localA = service.create(projectA, command, actor());
+        McpServerSettingRecord localB = service.create(projectB, command, actor());
+
+        Assertions.assertEquals(1, service.list().size());
+        Assertions.assertEquals(2, service.listForProject(projectA).size());
+        Assertions.assertEquals(projectA, localA.projectId());
+        Assertions.assertEquals(projectB, localB.projectId());
+        Assertions.assertThrows(NotFoundException.class, () -> service.delete(localA.id(), localA.resourceVersion()));
+        Assertions.assertThrows(NotFoundException.class,
+                () -> service.delete(projectB, localA.id(), localA.resourceVersion()));
+        Assertions.assertThrows(NotFoundException.class,
+                () -> service.setEnabled(projectA, global.id(), false, global.resourceVersion(), actor()));
+    }
+
+    @Test
+    void projectCannotReuseGlobalSecretId() throws Exception {
+        InMemoryMcpRepository repository = new InMemoryMcpRepository();
+        InMemoryMcpSecretRepository secrets = new InMemoryMcpSecretRepository();
+        McpSettingsService service = new McpSettingsService(repository, secrets, objectMapper,
+                new McpSettingsNormalizer(), new McpSettingsValidator(), new McpSecretNameExtractor(),
+                Clock.fixed(Instant.parse("2026-07-21T00:00:00Z"), ZoneOffset.UTC));
+        McpServerSettingRecord global = service.create(new CreateMcpServerSettingCommand(
+                "github", "global", true, objectMapper.readTree("""
+                        {"connection":{"type":"LOCAL_COMMAND","command":"npx"},
+                         "environment":[{"name":"TOKEN","value":{"kind":"SECRET","value":"global-token"}}]}
+                        """)), actor());
+        String secretId = global.config().path("environment").get(0).path("value").path("secret_id").asText();
+        var copied = new CreateMcpServerSettingCommand("github", "local", true, objectMapper.readTree("""
+                {"connection":{"type":"LOCAL_COMMAND","command":"npx"},
+                 "environment":[{"name":"TOKEN","value":{"kind":"SECRET","secret_id":"%s"}}]}
+                """.formatted(secretId)));
+
+        ValidationException error = Assertions.assertThrows(ValidationException.class,
+                () -> service.create(UUID.randomUUID(), copied, actor()));
+        Assertions.assertTrue(error.getMessage().contains("does not belong"));
     }
 
     private User actor() {

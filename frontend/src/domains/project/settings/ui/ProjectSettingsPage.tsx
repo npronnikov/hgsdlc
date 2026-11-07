@@ -29,6 +29,7 @@ import {
   PROJECT_RULES_SECTION,
   LAUNCH_PROFILES_SECTION,
   EXTERNAL_GATES_SECTION,
+  MCP_SERVERS_SECTION,
   WEBHOOKS_SECTION,
 } from '../hooks';
 import type { ScmProviderConfig, TemplateDefaultFlags } from '../hooks';
@@ -36,6 +37,7 @@ import { ProjectRulesSection } from './ProjectRulesSection';
 import { LaunchProfilesSection } from './LaunchProfilesSection';
 import { ExternalGatesSection } from './ExternalGatesSection';
 import { ProjectWebhooksSection } from './ProjectWebhooksSection';
+import { McpServersSection } from '@domains/platform/settings';
 
 const BASE_EDITOR_OPTIONS = {
   minimap: { enabled: false },
@@ -372,19 +374,24 @@ export function ProjectSettingsPage(): JSX.Element {
 function ReadOnlyProjectSettingsPage(): JSX.Element {
   const { t } = useTranslation();
   const { projectId } = useParams<{ projectId: string }>();
+  const [section, setSection] = useState<typeof WEBHOOKS_SECTION | typeof MCP_SERVERS_SECTION>(WEBHOOKS_SECTION);
 
   return (
     <div className="settings-page">
       <div className="settings-body">
         <nav className="settings-subnav">
-          <div className="settings-subnav-item active">{t('projectSettings.sectionWebhooks')}</div>
+          <button type="button" className={`settings-subnav-item ${section === WEBHOOKS_SECTION ? 'active' : ''}`}
+            onClick={() => setSection(WEBHOOKS_SECTION)}>{t('projectSettings.sectionWebhooks')}</button>
+          <button type="button" className={`settings-subnav-item ${section === MCP_SERVERS_SECTION ? 'active' : ''}`}
+            onClick={() => setSection(MCP_SERVERS_SECTION)}>{t('projectSettings.sectionMcp')}</button>
         </nav>
         <div className="settings-content project-settings-content">
           <div className="settings-section-header">
-            <h1>{t('projectSettings.sectionWebhooks')}</h1>
-            <p>{t('projectSettings.descWebhooks')}</p>
+            <h1>{t(section === WEBHOOKS_SECTION ? 'projectSettings.sectionWebhooks' : 'projectSettings.sectionMcp')}</h1>
+            <p>{t(section === WEBHOOKS_SECTION ? 'projectSettings.descWebhooks' : 'projectSettings.descMcp')}</p>
           </div>
-          {projectId ? <ProjectWebhooksSection key={projectId} projectId={projectId} readOnly /> : null}
+          {projectId && section === WEBHOOKS_SECTION ? <ProjectWebhooksSection key={projectId} projectId={projectId} readOnly /> : null}
+          {projectId && section === MCP_SERVERS_SECTION ? <McpServersSection key={projectId} projectId={projectId} readOnly /> : null}
         </div>
       </div>
     </div>
@@ -670,6 +677,9 @@ function EditableProjectSettingsPage(): JSX.Element {
           ) : null}
           {activeSection === EXTERNAL_GATES_SECTION && canManageExternalGates && projectId ? (
             <ExternalGatesSection projectId={projectId} />
+          ) : null}
+          {activeSection === MCP_SERVERS_SECTION && projectId ? (
+            <McpServersSection key={projectId} projectId={projectId} readOnly={!canEditProjectSettings(user)} />
           ) : null}
           {activeSection === WEBHOOKS_SECTION && projectId ? (
             <ProjectWebhooksSection key={projectId} projectId={projectId}

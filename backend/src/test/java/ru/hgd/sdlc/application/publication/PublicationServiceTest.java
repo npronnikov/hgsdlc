@@ -145,27 +145,6 @@ class PublicationServiceTest {
     }
 
     @Test
-    void approveFlowPublicationRejectsMcpRefThatBecameUnavailable() {
-        User approver = userWithRole("bob", Role.FLOW_CONFIGURATOR);
-        PublicationRequest request = pendingRequest("flow-a", "1.0", PublicationEntityType.FLOW, "alice");
-        FlowVersion flow = flowWithMissingMcp();
-        stubMissingMcpValidation(flow);
-        Mockito.when(publicationRepository.findRequestByEntityTypeAndEntityIdAndVersion(
-                PublicationEntityType.FLOW, "flow-a", "1.0"
-        )).thenReturn(Optional.of(request));
-        Mockito.when(workflowRepository.findFirstByFlowIdAndVersionOrderBySavedAtDesc("flow-a", "1.0"))
-                .thenReturn(Optional.of(flow));
-
-        ValidationException ex = Assertions.assertThrows(
-                ValidationException.class,
-                () -> service.approveFlowPublication("flow-a", "1.0", approver)
-        );
-
-        Assertions.assertEquals("Referenced MCP servers not found: github", ex.getMessage());
-        Mockito.verify(publicationTxService, Mockito.never()).approveRequest(Mockito.any(), Mockito.any());
-    }
-
-    @Test
     void approveFlowPublicationTeamScopeStampsApproverViaCompleteFlowPublish() {
         User approver = userWithRole("bob", Role.FLOW_CONFIGURATOR);
         PublicationRequest request = pendingRequest("flow-team", "1.0", PublicationEntityType.FLOW, "alice");
@@ -190,42 +169,6 @@ class PublicationServiceTest {
         Assertions.assertEquals(FlowStatus.PUBLISHED, result.getStatus());
         Assertions.assertEquals("bob", result.getApprovedBy(),
                 "the flow branch must forward the approving actor into completeFlowPublish");
-    }
-
-    @Test
-    void retryFlowPublicationRejectsMcpRefThatRemainsUnavailable() {
-        User approver = userWithRole("bob", Role.FLOW_CONFIGURATOR);
-        PublicationRequest request = pendingRequest("flow-a", "1.0", PublicationEntityType.FLOW, "alice");
-        request.setStatus(PublicationStatus.FAILED);
-        FlowVersion flow = flowWithMissingMcp();
-        stubMissingMcpValidation(flow);
-        Mockito.when(publicationRepository.findRequestByEntityTypeAndEntityIdAndVersion(
-                PublicationEntityType.FLOW, "flow-a", "1.0"
-        )).thenReturn(Optional.of(request));
-        Mockito.when(workflowRepository.findFirstByFlowIdAndVersionOrderBySavedAtDesc("flow-a", "1.0"))
-                .thenReturn(Optional.of(flow));
-
-        ValidationException ex = Assertions.assertThrows(
-                ValidationException.class,
-                () -> service.retryFlowPublication("flow-a", "1.0", approver)
-        );
-
-        Assertions.assertEquals("Referenced MCP servers not found: github", ex.getMessage());
-        Mockito.verify(publicationTxService, Mockito.never()).retryRequest(Mockito.any());
-    }
-
-    @Test
-    void directFlowPublicationRejectsMcpRefThatBecameUnavailable() {
-        FlowVersion flow = flowWithMissingMcp();
-        stubMissingMcpValidation(flow);
-
-        ValidationException ex = Assertions.assertThrows(
-                ValidationException.class,
-                () -> service.directPublishFlow(flow, "alice")
-        );
-
-        Assertions.assertEquals("Referenced MCP servers not found: github", ex.getMessage());
-        Mockito.verify(publicationRepository, Mockito.never()).saveJob(Mockito.any());
     }
 
     @Test

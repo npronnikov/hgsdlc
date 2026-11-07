@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.execution.mcp;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
@@ -14,6 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 @Service
 public class McpRunSnapshotService {
@@ -33,7 +35,17 @@ public class McpRunSnapshotService {
     }
 
     public McpRunSnapshot createSnapshot(FlowModel flowModel, String codingAgent, Map<String, String> launchEnvironment) {
-        McpSettingsResolver.EffectiveRegistry registry = resolver.resolve();
+        return createSnapshot(null, flowModel, codingAgent, launchEnvironment, false);
+    }
+
+    public McpRunSnapshot createSnapshot(UUID projectId, FlowModel flowModel, String codingAgent,
+            Map<String, String> launchEnvironment) {
+        return createSnapshot(projectId, flowModel, codingAgent, launchEnvironment, true);
+    }
+
+    private McpRunSnapshot createSnapshot(UUID projectId, FlowModel flowModel, String codingAgent,
+            Map<String, String> launchEnvironment, boolean strict) {
+        McpSettingsResolver.EffectiveRegistry registry = resolver.resolve(projectId);
         Map<String, McpRunSnapshot.Setting> settings = new LinkedHashMap<>();
         Map<String, McpRunSnapshot.NodeBinding> nodeBindings = new LinkedHashMap<>();
         List<McpRunWarning> warnings = new ArrayList<>();
@@ -50,6 +62,9 @@ public class McpRunSnapshotService {
                 McpSettingsResolver.ResolvedSetting setting = registry.enabled(normalizedRef).orElse(null);
                 if (setting == null) {
                     String code = registry.disabledContains(normalizedRef) ? "MCP_REF_DISABLED" : "MCP_REF_NOT_FOUND";
+                    if (strict) {
+                        throw new ValidationException("MCP ref '" + normalizedRef + "' unavailable for project: " + code);
+                    }
                     warnings.add(warning(node.getId(), normalizedRef, code));
                     skipped.add(normalizedRef);
                     continue;

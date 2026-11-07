@@ -102,7 +102,6 @@ export function useFlowCatalog({ codingAgent, canManageCatalog }: UseFlowCatalog
     mcpServersCatalog.map((server) => ({
       value: server.canonical,
       label: `${server.canonical}${server.transport ? ` · ${server.transport}` : ''}`,
-      disabled: server.enabled === false,
     }))
   ), [mcpServersCatalog]);
 

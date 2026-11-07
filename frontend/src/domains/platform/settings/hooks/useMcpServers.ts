@@ -38,23 +38,24 @@ function sortByCanonicalName(servers: McpServer[]): McpServer[] {
   );
 }
 
-export function useMcpServers(): UseMcpServersResult {
+export function useMcpServers(projectId?: string): UseMcpServersResult {
   const { t } = useTranslation();
   const [servers, setServers] = useState<McpServer[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
+    setServers([]);
     setLoading(true);
     try {
-      const data = await listMcpServers();
+      const data = await listMcpServers(projectId);
       setServers(data);
     } catch (err) {
       message.errorFrom(err as Error, t('settingsPage.failedLoadMcpServers'));
     } finally {
       setLoading(false);
     }
-  }, [t]);
+  }, [projectId, t]);
 
   useEffect(() => {
     void load();
@@ -74,8 +75,8 @@ export function useMcpServers(): UseMcpServersResult {
       setSaving(true);
       try {
         const saved = editing
-          ? await updateMcpServer(editing.id, payload)
-          : await createMcpServer(payload);
+          ? await updateMcpServer(editing.id, payload, projectId)
+          : await createMcpServer(payload, projectId);
         setServers((current) =>
           editing
             ? current.map((item) => (item.id === saved.id ? saved : item))
@@ -89,31 +90,31 @@ export function useMcpServers(): UseMcpServersResult {
         setSaving(false);
       }
     },
-    [t],
+    [projectId, t],
   );
 
   const renderPreview = useCallback((payload: McpServerPreviewPayload) => (
-    renderMcpServerPreview(payload)
-  ), []);
+    renderMcpServerPreview(payload, projectId)
+  ), [projectId]);
 
   const toggleEnabled = useCallback(async (server: McpServer, enabled: boolean) => {
     try {
-      const saved = await setMcpServerEnabled(server.id, enabled, server.resource_version);
+      const saved = await setMcpServerEnabled(server.id, enabled, server.resource_version, projectId);
       setServers((current) => current.map((item) => (item.id === saved.id ? saved : item)));
     } catch (err) {
       message.errorFrom(err as Error, t('settingsPage.failedUpdateMcpServer'));
     }
-  }, [t]);
+  }, [projectId, t]);
 
   const remove = useCallback(async (server: McpServer) => {
     try {
-      await deleteMcpServer(server.id, server.resource_version);
+      await deleteMcpServer(server.id, server.resource_version, projectId);
       setServers((current) => current.filter((item) => item.id !== server.id));
       message.success(t('settingsPage.mcpServerDeleted'));
     } catch (err) {
       message.errorFrom(err as Error, t('settingsPage.failedDeleteMcpServer'));
     }
-  }, [t]);
+  }, [projectId, t]);
 
   return { servers, loading, saving, load, submit, renderPreview, toggleEnabled, remove };
 }

@@ -19,7 +19,7 @@ An operator registers a connection with a type, base API URL, and credentials. T
 
 ## MCP servers
 
-`ADMIN` creates a server configuration, selects the transport, specifies environment variables, headers, a command, and secrets, checks the preview for the selected agent, and enables the server. An AI node references it through `mcp_refs`. The configuration is captured for the Run; secrets are masked in public views. The agent may need real credentials to operate.
+`ADMIN` manages global MCP servers; users allowed to edit project settings manage that project's servers. A project server overrides a global server with the same name, even when disabled. AI nodes reference servers through `mcp_refs`; availability is checked for the selected project at Run launch. The configuration is captured for the Run, and secrets are masked in public views.
 
 ## Agent runtime environment
 
@@ -46,11 +46,11 @@ A platform operator configures the agent launch command, ACP process limits, tim
 
 - Authenticated users can view general settings within the interface available to them.
 - `ADMIN` and `FLOW_CONFIGURATOR` edit runtime, catalog, and SCM settings.
-- Only `ADMIN` edits MCP settings containing secrets.
+- Only `ADMIN` edits global MCP settings; project settings editors other than `PRODUCT_OWNER` edit project MCP settings.
 
 ## Where to find it
 
-- In the application: `/settings`.
+- In the application: `/settings` for global servers and Project Settings for project servers.
 
 ## Further reading
 

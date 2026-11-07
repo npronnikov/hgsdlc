@@ -193,30 +193,34 @@ export function updateApiKeyProjects(
 // === MCP Servers ===
 
 /** GET /settings/mcp-servers. */
-export async function listMcpServers(): Promise<McpServer[]> {
-  const data = await apiRequest<McpServer[]>('/settings/mcp-servers');
+function mcpPath(projectId?: string): string {
+  return projectId ? `/projects/${projectId}/mcp-servers` : '/settings/mcp-servers';
+}
+
+export async function listMcpServers(projectId?: string): Promise<McpServer[]> {
+  const data = await apiRequest<McpServer[]>(mcpPath(projectId));
   return Array.isArray(data) ? data : [];
 }
 
 /** POST /settings/mcp-servers. */
-export function createMcpServer(payload: McpServerPayload): Promise<McpServer> {
-  return apiRequest<McpServer>('/settings/mcp-servers', {
+export function createMcpServer(payload: McpServerPayload, projectId?: string): Promise<McpServer> {
+  return apiRequest<McpServer>(mcpPath(projectId), {
     method: 'POST',
     body: JSON.stringify(payload),
   });
 }
 
 /** POST /settings/mcp-servers/render-preview. */
-export function renderMcpServerPreview(payload: McpServerPreviewPayload): Promise<McpServerPreview> {
-  return apiRequest<McpServerPreview>('/settings/mcp-servers/render-preview', {
+export function renderMcpServerPreview(payload: McpServerPreviewPayload, projectId?: string): Promise<McpServerPreview> {
+  return apiRequest<McpServerPreview>(`${mcpPath(projectId)}/render-preview`, {
     method: 'POST',
     body: JSON.stringify(payload),
   });
 }
 
 /** PUT /settings/mcp-servers/:id. */
-export function updateMcpServer(id: string, payload: McpServerPayload): Promise<McpServer> {
-  return apiRequest<McpServer>(`/settings/mcp-servers/${id}`, {
+export function updateMcpServer(id: string, payload: McpServerPayload, projectId?: string): Promise<McpServer> {
+  return apiRequest<McpServer>(`${mcpPath(projectId)}/${id}`, {
     method: 'PUT',
     body: JSON.stringify(payload),
   });
@@ -227,16 +231,17 @@ export function setMcpServerEnabled(
   id: string,
   enabled: boolean,
   resourceVersion: number,
+  projectId?: string,
 ): Promise<McpServer> {
-  return apiRequest<McpServer>(`/settings/mcp-servers/${id}/enabled`, {
+  return apiRequest<McpServer>(`${mcpPath(projectId)}/${id}/enabled`, {
     method: 'PATCH',
     body: JSON.stringify({ enabled, resource_version: resourceVersion }),
   });
 }
 
 /** DELETE /settings/mcp-servers/:id?resource_version=N. */
-export function deleteMcpServer(id: string, resourceVersion: number): Promise<void> {
-  return apiRequest<void>(`/settings/mcp-servers/${id}?resource_version=${resourceVersion}`, {
+export function deleteMcpServer(id: string, resourceVersion: number, projectId?: string): Promise<void> {
+  return apiRequest<void>(`${mcpPath(projectId)}/${id}?resource_version=${resourceVersion}`, {
     method: 'DELETE',
   });
 }

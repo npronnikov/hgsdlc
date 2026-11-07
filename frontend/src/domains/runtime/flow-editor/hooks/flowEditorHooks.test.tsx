@@ -3638,17 +3638,15 @@ nodes:
 
     await flush();
     await waitFor(() => expect(result.current.latestPublishedVersion).toBe('1.0'));
-    await waitFor(() => expect(result.current.validationErrors).toEqual(expect.arrayContaining([
-      'MCP server not found: github',
-      'MCP server not found: docs',
-    ])));
+    await waitFor(() => expect(result.current.validationErrors).not.toContain('MCP server not found: github'));
+    expect(result.current.validationErrors).not.toContain('MCP server not found: docs');
 
     const aiNode = result.current.nodes.find((node) => node.id === 'ai-1');
     expect(aiNode?.data.mcpRefs).toEqual(['github', 'docs']);
     expect(result.current.buildFlowYaml()).toContain('    mcp_refs:\n      - github\n      - docs');
   });
 
-  it('validates a missing MCP ref after manually importing edited YAML', async () => {
+  it('keeps a project MCP ref after manually importing edited YAML', async () => {
     const { result } = renderHook(
       () => useFlowEditor({ flowId: 'my-flow', isCreateMode: false }),
       { wrapper },
@@ -3665,9 +3663,8 @@ nodes:
       expect(result.current.importFlowYaml(editedYaml, { silent: true })).toBe(true);
     });
 
-    await waitFor(() => expect(result.current.validationErrors).toContain(
-      'MCP server not found: server-that-does-not-exist',
-    ));
+    await waitFor(() => expect(result.current.nodes.some((node) => node.data.mcpRefs?.includes('server-that-does-not-exist'))).toBe(true));
+    expect(result.current.validationErrors).not.toContain('MCP server not found: server-that-does-not-exist');
   });
 
   it('escapes YAML special characters so buildFlowYaml() output round-trips', async () => {

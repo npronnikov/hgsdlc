@@ -110,9 +110,6 @@ public class FlowReferenceValidationService {
         if (!mismatchedSubagents.isEmpty()) {
             referenceErrors.add("Referenced subagents mismatch coding_agent: " + String.join(", ", mismatchedSubagents));
         }
-        if (includeMcp) {
-            referenceErrors.addAll(mcpFlowReferenceValidator.validate(model));
-        }
         if (!referenceErrors.isEmpty()) {
             throw new ValidationException(referenceErrors.getFirst(), referenceErrors);
         }

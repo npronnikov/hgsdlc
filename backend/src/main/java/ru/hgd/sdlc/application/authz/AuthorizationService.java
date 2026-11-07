@@ -207,6 +207,14 @@ public class AuthorizationService implements AuthorizeUseCase {
         return project;
     }
 
+    public Project requireProjectMcpManage(UUID projectId, User user) {
+        Project project = requireProjectEdit(projectId, user);
+        if (!isPlatformOperator(user) && user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {
+            throw new ForbiddenException("PRODUCT_OWNER cannot manage project MCP servers");
+        }
+        return project;
+    }
+
     public Project requireProjectWebhookManage(UUID projectId, User user) {
         Project project = requireProjectEdit(projectId, user);
         if (!isPlatformOperator(user) && user.hasTeamRole(TeamRole.PRODUCT_OWNER)) {

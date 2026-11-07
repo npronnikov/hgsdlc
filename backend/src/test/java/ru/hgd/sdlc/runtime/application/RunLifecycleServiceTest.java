@@ -1085,7 +1085,7 @@ class RunLifecycleServiceTest {
         );
 
         McpServerSettingsRepository mcpRepository = Mockito.mock(McpServerSettingsRepository.class);
-        Mockito.when(mcpRepository.findAll()).thenReturn(List.of(McpServerSettingEntity.builder()
+        Mockito.when(mcpRepository.findGlobal()).thenReturn(List.of(McpServerSettingEntity.builder()
                 .id(UUID.randomUUID())
                 .canonicalName("github")
                 .enabled(true)
@@ -1093,17 +1093,9 @@ class RunLifecycleServiceTest {
                 .configJson("{\"connection\":{\"type\":\"LOCAL_COMMAND\",\"command\":\"npx\"}}")
                 .requiredEnvJson("[]")
                 .build()));
-        var createdRunArgs = stubCreateRunCapturingArgs();
-
-        RunEntity run = serviceWithMcp(mcpRepository).createRun(command, null);
-
-        McpRunSnapshot snapshot = objectMapper.readValue(run.getMcpSnapshotJson(), McpRunSnapshot.class);
-        Assertions.assertEquals(List.of("github", "missing"), snapshot.nodeBindings().get("draft").requestedRefs());
-        Assertions.assertEquals(List.of("github"), snapshot.nodeBindings().get("draft").resolvedRefs());
-        Assertions.assertEquals("MCP_REF_NOT_FOUND", snapshot.warnings().getFirst().code());
-        Assertions.assertEquals("missing", snapshot.warnings().getFirst().mcpRef());
-        FlowModel runtimeFlowSnapshot = objectMapper.readValue((String) createdRunArgs.get()[4], FlowModel.class);
-        Assertions.assertEquals(List.of("github"), runtimeFlowSnapshot.getNodes().getFirst().getMcpRefs());
+        ValidationException error = Assertions.assertThrows(ValidationException.class,
+                () -> serviceWithMcp(mcpRepository).createRun(command, null));
+        Assertions.assertTrue(error.getMessage().contains("MCP ref 'missing' unavailable for project"));
     }
 
     @Test

@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.settings.mcp.McpServerSettingsRepository;
 import ru.hgd.sdlc.domain.settings.mcp.McpServerSettingEntity;
 import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -86,6 +87,62 @@ class McpRunSnapshotServiceTest {
         Assertions.assertEquals("MCP_REF_NOT_FOUND", snapshot.warnings().getFirst().code());
         Assertions.assertEquals("ai", snapshot.warnings().getFirst().nodeId());
         Assertions.assertEquals("github", snapshot.warnings().getFirst().mcpRef());
+    }
+
+    @Test
+    void projectSettingOverridesGlobalOnlyInItsProject() {
+        UUID projectA = UUID.randomUUID();
+        UUID projectB = UUID.randomUUID();
+        InMemoryMcpRepository repository = new InMemoryMcpRepository();
+        McpServerSettingEntity global = setting("github", "[]");
+        McpServerSettingEntity local = setting("github", "[]");
+        local.setProjectId(projectA);
+        local.setConfigJson("{\"connection\":{\"type\":\"LOCAL_COMMAND\",\"command\":\"uvx\"}}");
+        repository.put(global);
+        repository.put(local);
+        McpRunSnapshotService service = newService(repository);
+        FlowModel flow = flowWithRef("github");
+
+        McpRunSnapshot snapshotA = service.createSnapshot(projectA, flow, "codex", Map.of());
+        McpRunSnapshot snapshotB = service.createSnapshot(projectB, flow, "codex", Map.of());
+
+        Assertions.assertEquals("uvx", snapshotA.settings().get("github").config().path("connection").path("command").asText());
+        Assertions.assertEquals("npx", snapshotB.settings().get("github").config().path("connection").path("command").asText());
+    }
+
+    @Test
+    void disabledProjectSettingBlocksGlobalFallback() {
+        UUID project = UUID.randomUUID();
+        InMemoryMcpRepository repository = new InMemoryMcpRepository();
+        repository.put(setting("github", "[]"));
+        McpServerSettingEntity local = setting("github", "[]");
+        local.setProjectId(project);
+        local.setEnabled(false);
+        repository.put(local);
+
+        ValidationException error = Assertions.assertThrows(ValidationException.class,
+                () -> newService(repository).createSnapshot(project, flowWithRef("github"), "codex", Map.of()));
+
+        Assertions.assertTrue(error.getMessage().contains("MCP_REF_DISABLED"));
+    }
+
+    @Test
+    void projectOnlyServerIsUnavailableInAnotherProject() {
+        UUID project = UUID.randomUUID();
+        InMemoryMcpRepository repository = new InMemoryMcpRepository();
+        McpServerSettingEntity local = setting("github", "[]");
+        local.setProjectId(project);
+        repository.put(local);
+
+        ValidationException error = Assertions.assertThrows(ValidationException.class,
+                () -> newService(repository).createSnapshot(UUID.randomUUID(), flowWithRef("github"), "codex", Map.of()));
+
+        Assertions.assertTrue(error.getMessage().contains("MCP_REF_NOT_FOUND"));
+    }
+
+    private FlowModel flowWithRef(String ref) {
+        return FlowModel.builder().codingAgent("codex").nodes(List.of(
+                NodeModel.builder().id("ai").type("ai").mcpRefs(List.of(ref)).build())).build();
     }
 
     private McpRunSnapshotService newService(InMemoryMcpRepository repository) {

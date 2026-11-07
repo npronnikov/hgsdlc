@@ -2332,7 +2332,7 @@ describe('NodeLinkedResources', () => {
     expect(await screen.findByText('github · STDIO')).toBeInTheDocument();
   });
 
-  it('does not add an MCP ref that is absent from the filtered options', async () => {
+  it('allows a project MCP ref that is absent from the global options', async () => {
     const editor = createEditor();
     const user = userEvent.setup();
     render(<NodeLinkedResources editor={editor} />);
@@ -2343,9 +2343,9 @@ describe('NodeLinkedResources', () => {
     await user.click(input);
     await user.type(input, 'qwe');
 
-    expect(screen.queryByRole('option', { name: 'qwe' })).not.toBeInTheDocument();
-    await user.keyboard('{Enter}');
-    expect(editor.updateSelectedNode).not.toHaveBeenCalled();
+    expect(screen.getByRole('option', { name: 'qwe' })).toBeInTheDocument();
+    await user.click(screen.getByRole('option', { name: 'qwe' }));
+    expect(editor.updateSelectedNode).toHaveBeenCalledWith({ mcpRefs: ['qwe'] });
   });
 });
 });

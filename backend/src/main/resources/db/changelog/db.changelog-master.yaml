@@ -241,3 +241,5 @@ databaseChangeLog:
       file: db/changelog/124-debug-continuation.sql
   - include:
       file: db/changelog/125-debug-continuation-dispatch.sql
+  - include:
+      file: db/changelog/126-project-mcp-settings.sql

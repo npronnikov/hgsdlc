@@ -295,6 +295,7 @@ public class RunLifecycleService {
             mcpSnapshot = mcpRunSnapshotService == null
                     ? null
                     : mcpRunSnapshotService.createSnapshot(
+                            command.projectId(),
                             flowModel,
                             flowVersion.getCodingAgent(),
                             stringifyEnv(command.env())

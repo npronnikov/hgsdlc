@@ -1955,6 +1955,13 @@
       "add": "Добавить"
     },
     "sectionExternalGates": "Внешние гейты",
+    "sectionMcp": "Серверы MCP",
+    "descMcp": "Глобальные серверы доступны здесь; сервер проекта перекрывает одноимённый, даже когда выключен.",
+    "mcpSource": "Источник",
+    "mcpGlobal": "Глобальный",
+    "mcpProject": "Проект",
+    "mcpOverridden": "Перекрыт",
+    "mcpView": "Просмотр",
     "descExternalGates": "Адаптеры проекта для внешних гейтов и их callback-токены.",
     "externalGatesAdd": "Добавить адаптер",
     "externalGatesName": "Имя",

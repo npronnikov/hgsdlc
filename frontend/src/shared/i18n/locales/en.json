@@ -1951,6 +1951,13 @@
       "add": "Add"
     },
     "sectionExternalGates": "External Gates",
+    "sectionMcp": "MCP Servers",
+    "descMcp": "Global servers are available here; project servers override the same name, even when disabled.",
+    "mcpSource": "Source",
+    "mcpGlobal": "Global",
+    "mcpProject": "Project",
+    "mcpOverridden": "Overridden",
+    "mcpView": "View",
     "descExternalGates": "Project adapters for external gate nodes and their callback credentials.",
     "externalGatesAdd": "Add adapter",
     "externalGatesName": "Name",

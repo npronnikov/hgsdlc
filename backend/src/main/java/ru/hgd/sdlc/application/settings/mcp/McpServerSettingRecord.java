@@ -19,7 +19,8 @@ public record McpServerSettingRecord(
         Instant createdAt,
         String updatedBy,
         Instant updatedAt,
-        long resourceVersion
+        long resourceVersion,
+        UUID projectId
 ) {
     public McpServerSettingRecord {
         requiredEnv = requiredEnv == null ? List.of() : List.copyOf(requiredEnv);

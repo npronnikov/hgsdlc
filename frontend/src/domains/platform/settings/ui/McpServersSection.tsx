@@ -28,12 +28,14 @@ const MCP_CONNECTION_TYPE_OPTIONS = [
 
 interface McpServersSectionProps {
   readOnly: boolean;
+  projectId?: string;
 }
 
-export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Element {
+export function McpServersSection({ readOnly, projectId }: McpServersSectionProps): JSX.Element {
   const modal = usePermissionModal(!readOnly);
   const { t } = useTranslation();
-  const { servers, loading, saving, submit, renderPreview, toggleEnabled, remove } = useMcpServers();
+  const { servers, loading, saving, submit, renderPreview, toggleEnabled, remove } = useMcpServers(projectId);
+  const inherited = (server: McpServer): boolean => Boolean(projectId && server.scope === 'GLOBAL');
   const mcpPreviewModeOptions: { value: McpServerPreviewMode; label: string }[] = [
     { value: 'DEFAULT', label: t('settingsPage.defaultConfig') },
     { value: 'codex', label: 'Codex' },
@@ -179,6 +181,16 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
       align: 'center',
       render: (value: string) => <Text strong>{value}</Text>,
     },
+    ...(projectId ? [{
+      title: t('projectSettings.mcpSource'),
+      key: 'scope',
+      render: (_value: unknown, row: McpServer) => (
+        <Space>
+          <Tag>{t(row.scope === 'GLOBAL' ? 'projectSettings.mcpGlobal' : 'projectSettings.mcpProject')}</Tag>
+          {row.shadowed ? <Tag>{t('projectSettings.mcpOverridden')}</Tag> : null}
+        </Space>
+      ),
+    } as ColumnsType<McpServer>[number]] : []),
     {
       title: t('settingsPage.connectionType'),
       dataIndex: 'transport',
@@ -209,7 +221,7 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
         <Switch
           checked={enabled}
           onChange={(checked) => void toggleEnabled(row, checked)}
-          disabled={readOnly}
+          disabled={readOnly || inherited(row)}
         />
       ),
     },
@@ -219,10 +231,10 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
       align: 'center',
       render: (_value: unknown, row: McpServer) => (
         <Space size={6}>
-          <Button size="small" onClick={() => openModal(row)} disabled={readOnly}>
-            {t('common.edit')}
+          <Button size="small" onClick={() => openModal(row)} disabled={readOnly && !inherited(row)}>
+            {t(inherited(row) ? 'projectSettings.mcpView' : 'common.edit')}
           </Button>
-          <Button size="small" danger onClick={() => confirmDelete(row)} disabled={readOnly}>
+          <Button size="small" danger onClick={() => confirmDelete(row)} disabled={readOnly || inherited(row)}>
             {t('common.delete')}
           </Button>
         </Space>
@@ -234,7 +246,7 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
     <>
       <SettingSection
         title={t('settingsPage.serverDefinitions')}
-        desc={t('settingsPage.serverDefinitionsDesc')}
+        desc={t(projectId ? 'projectSettings.descMcp' : 'settingsPage.serverDefinitionsDesc')}
         extra={(
           <Button
             icon={<PlusOutlined />}
@@ -264,13 +276,13 @@ export function McpServersSection({ readOnly }: McpServersSectionProps): JSX.Ele
         onOk={() => void handleOk()}
         okText={editing ? t('common.save') : t('settingsPage.add')}
         confirmLoading={saving}
-        okButtonProps={{ disabled: readOnly || Boolean(jsonPreviewError) }}
+        okButtonProps={{ disabled: readOnly || Boolean(editing && inherited(editing)) || Boolean(jsonPreviewError) }}
         width={1160}
       >
         <Form<McpServerFormValues>
           form={form}
           layout="vertical"
-          disabled={readOnly}
+          disabled={readOnly || Boolean(editing && inherited(editing))}
           initialValues={DEFAULT_MCP_FORM_VALUES}
           onValuesChange={(_, allValues) => {
             if (applyingJsonPreviewRef.current) {

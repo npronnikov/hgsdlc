@@ -38,23 +38,6 @@ function renderItemRow(ref: string, catalog: ReadonlyArray<CatalogItem>): JSX.El
   );
 }
 
-function renderMcpItemRow(ref: string, catalog: ReadonlyArray<CatalogItem>, disabledLabel: string): JSX.Element {
-  const server = catalog.find((entry) => entry.canonical === ref);
-  return (
-    <List.Item className="linked-item">
-      <div className="linked-rule-row">
-        <span className="mono linked-rule-name">{ref}</span>
-        {server && server.enabled === false ? <Text type="secondary">{disabledLabel}</Text> : null}
-      </div>
-      {server?.description && (
-        <Text type="secondary" className="linked-rule-description">
-          {server.description}
-        </Text>
-      )}
-    </List.Item>
-  );
-}
-
 export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.Element | null {
   const { t } = useTranslation();
   const {
@@ -121,7 +104,7 @@ export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.E
           <Text className="muted">{t('flowEditor.labelAiOnly')}</Text>
         </div>
         <Select
-          mode="multiple"
+          mode="tags"
           showSearch
           optionFilterProp="label"
           options={mcpServerOptions}
@@ -133,7 +116,7 @@ export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.E
         <List
           dataSource={(data.mcpRefs as string[]) || []}
           locale={{ emptyText: t('flowEditor.emptyNoMcpRefs') }}
-          renderItem={(ref: string) => renderMcpItemRow(ref, mcpServersCatalog, t('flowEditor.mcpDisabled'))}
+          renderItem={(ref: string) => renderItemRow(ref, mcpServersCatalog)}
         />
       </div>
     </>

@@ -22,13 +22,28 @@ public class McpServerSettingsRepositoryImpl implements McpServerSettingsReposit
     }
 
     @Override
+    public List<McpServerSettingEntity> findGlobal() {
+        return repository.findByProjectIdIsNull();
+    }
+
+    @Override
+    public List<McpServerSettingEntity> findByProjectId(UUID projectId) {
+        return repository.findByProjectId(projectId);
+    }
+
+    @Override
     public Optional<McpServerSettingEntity> findById(UUID id) {
         return repository.findById(id);
     }
 
     @Override
     public Optional<McpServerSettingEntity> findByCanonicalName(String canonicalName) {
-        return repository.findByCanonicalNameIgnoreCase(canonicalName);
+        return repository.findByProjectIdIsNullAndCanonicalNameIgnoreCase(canonicalName);
+    }
+
+    @Override
+    public Optional<McpServerSettingEntity> findByProjectIdAndCanonicalName(UUID projectId, String canonicalName) {
+        return repository.findByProjectIdAndCanonicalNameIgnoreCase(projectId, canonicalName);
     }
 
     @Override

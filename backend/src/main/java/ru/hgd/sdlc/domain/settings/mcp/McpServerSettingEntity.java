@@ -28,6 +28,9 @@ public class McpServerSettingEntity {
     @Column(nullable = false, updatable = false)
     private UUID id;
 
+    @Column(name = "project_id")
+    private UUID projectId;
+
     @Column(name = "canonical_name", nullable = false, length = 255)
     private String canonicalName;
 

@@ -65,7 +65,15 @@ public class McpSettingsService {
 
     @Transactional(readOnly = true)
     public List<McpServerSettingRecord> list() {
-        return repository.findAll().stream()
+        return repository.findGlobal().stream()
+                .sorted(Comparator.comparing(McpServerSettingEntity::getCanonicalName))
+                .map(this::toRecord)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<McpServerSettingRecord> listForProject(UUID projectId) {
+        return java.util.stream.Stream.concat(repository.findGlobal().stream(), repository.findByProjectId(projectId).stream())
                 .sorted(Comparator.comparing(McpServerSettingEntity::getCanonicalName))
                 .map(this::toRecord)
                 .toList();
@@ -73,11 +81,16 @@ public class McpSettingsService {
 
     @Transactional
     public McpServerSettingRecord create(CreateMcpServerSettingCommand command, User actor) {
+        return create(null, command, actor);
+    }
+
+    @Transactional
+    public McpServerSettingRecord create(UUID projectId, CreateMcpServerSettingCommand command, User actor) {
         String canonicalName = normalizer.normalizeCanonicalName(command.canonicalName());
         JsonNode config = withServerName(command.config(), canonicalName);
         validator.validate(canonicalName, config);
         McpTransport transport = validator.resolveTransport(config);
-        repository.findByCanonicalName(canonicalName).ifPresent(existing -> {
+        findByScopeAndName(projectId, canonicalName).ifPresent(existing -> {
             throw new ValidationException("MCP server setting already exists: " + canonicalName);
         });
 
@@ -88,6 +101,7 @@ public class McpSettingsService {
         List<String> requiredEnv = secretNameExtractor.extract(sanitizedConfig);
         McpServerSettingEntity entity = McpServerSettingEntity.builder()
                 .id(id)
+                .projectId(projectId)
                 .canonicalName(canonicalName)
                 .description(trimToNull(command.description()))
                 .enabled(command.enabled())
@@ -108,14 +122,18 @@ public class McpSettingsService {
 
     @Transactional
     public McpServerSettingRecord update(UUID id, UpdateMcpServerSettingCommand command, User actor) {
-        McpServerSettingEntity entity = repository.findById(id)
-                .orElseThrow(() -> new NotFoundException("MCP server setting not found: " + id));
+        return update(null, id, command, actor);
+    }
+
+    @Transactional
+    public McpServerSettingRecord update(UUID projectId, UUID id, UpdateMcpServerSettingCommand command, User actor) {
+        McpServerSettingEntity entity = requireScoped(id, projectId);
         requireResourceVersion(command.resourceVersion(), entity);
         String canonicalName = normalizer.normalizeCanonicalName(command.canonicalName());
         JsonNode config = withServerName(command.config(), canonicalName);
         validator.validate(canonicalName, config);
         McpTransport transport = validator.resolveTransport(config);
-        repository.findByCanonicalName(canonicalName)
+        findByScopeAndName(projectId, canonicalName)
                 .filter(existing -> !existing.getId().equals(id))
                 .ifPresent(existing -> {
                     throw new ValidationException("MCP server setting already exists: " + canonicalName);
@@ -140,8 +158,12 @@ public class McpSettingsService {
 
     @Transactional
     public McpServerSettingRecord setEnabled(UUID id, boolean enabled, Long resourceVersion, User actor) {
-        McpServerSettingEntity entity = repository.findById(id)
-                .orElseThrow(() -> new NotFoundException("MCP server setting not found: " + id));
+        return setEnabled(null, id, enabled, resourceVersion, actor);
+    }
+
+    @Transactional
+    public McpServerSettingRecord setEnabled(UUID projectId, UUID id, boolean enabled, Long resourceVersion, User actor) {
+        McpServerSettingEntity entity = requireScoped(id, projectId);
         requireResourceVersion(resourceVersion, entity);
         entity.setEnabled(enabled);
         entity.setUpdatedBy(actorName(actor));
@@ -153,12 +175,28 @@ public class McpSettingsService {
 
     @Transactional
     public void delete(UUID id, Long resourceVersion) {
-        McpServerSettingEntity entity = repository.findById(id)
-                .orElseThrow(() -> new NotFoundException("MCP server setting not found: " + id));
+        delete(null, id, resourceVersion);
+    }
+
+    @Transactional
+    public void delete(UUID projectId, UUID id, Long resourceVersion) {
+        McpServerSettingEntity entity = requireScoped(id, projectId);
         requireResourceVersion(resourceVersion, entity);
         secretRepository.deleteByServerId(id);
         repository.deleteById(id);
         repository.flush();
+    }
+
+    private McpServerSettingEntity requireScoped(UUID id, UUID projectId) {
+        return repository.findById(id)
+                .filter(entity -> java.util.Objects.equals(entity.getProjectId(), projectId))
+                .orElseThrow(() -> new NotFoundException("MCP server setting not found: " + id));
+    }
+
+    private java.util.Optional<McpServerSettingEntity> findByScopeAndName(UUID projectId, String canonicalName) {
+        return projectId == null
+                ? repository.findByCanonicalName(canonicalName)
+                : repository.findByProjectIdAndCanonicalName(projectId, canonicalName);
     }
 
     private void requireResourceVersion(Long expected, McpServerSettingEntity entity) {
@@ -180,7 +218,8 @@ public class McpSettingsService {
                 entity.getCreatedAt(),
                 entity.getUpdatedBy(),
                 entity.getUpdatedAt(),
-                entity.getResourceVersion() == null ? 0L : entity.getResourceVersion()
+                entity.getResourceVersion() == null ? 0L : entity.getResourceVersion(),
+                entity.getProjectId()
         );
     }
 
@@ -251,6 +290,19 @@ public class McpSettingsService {
                     .updatedAt(now)
                     .build());
             valueObject.put("secret_id", secretId.toString());
+        } else if (valueObject.hasNonNull("secret_id")) {
+            UUID secretId;
+            try {
+                secretId = UUID.fromString(valueObject.get("secret_id").asText());
+            } catch (IllegalArgumentException ex) {
+                throw new ValidationException("MCP secret_id is invalid");
+            }
+            boolean owned = secretRepository.findById(secretId)
+                    .map(secret -> serverId.equals(secret.getServerId()))
+                    .orElse(false);
+            if (!owned) {
+                throw new ValidationException("MCP secret_id does not belong to this server");
+            }
         }
         valueObject.remove("value");
     }

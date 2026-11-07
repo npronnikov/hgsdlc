@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 @Service
 public class McpSettingsResolver {
@@ -26,9 +27,22 @@ public class McpSettingsResolver {
     }
 
     public EffectiveRegistry resolve() {
+        return resolve(null);
+    }
+
+    public EffectiveRegistry resolve(UUID projectId) {
         Map<String, ResolvedSetting> enabled = new LinkedHashMap<>();
         Map<String, ResolvedSetting> disabled = new LinkedHashMap<>();
-        for (McpServerSettingEntity entity : repository.findAll()) {
+        Map<String, McpServerSettingEntity> effective = new LinkedHashMap<>();
+        for (McpServerSettingEntity entity : repository.findGlobal()) {
+            effective.put(normalize(entity.getCanonicalName()), entity);
+        }
+        if (projectId != null) {
+            for (McpServerSettingEntity entity : repository.findByProjectId(projectId)) {
+                effective.put(normalize(entity.getCanonicalName()), entity);
+            }
+        }
+        for (McpServerSettingEntity entity : effective.values()) {
             String canonicalName = normalize(entity.getCanonicalName());
             ResolvedSetting setting;
             try {
