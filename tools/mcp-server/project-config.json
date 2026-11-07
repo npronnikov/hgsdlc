@@ -1,6 +1,9 @@
 {
   "connection": {
-    "type": "LOCAL_COMMAND",
-    "command": "/Users/nick/IdeaProjects/hgsdlc/tools/mcp-server/mcp-server.sh"
+    "type": "REMOTE_ENDPOINT",
+    "url": "http://127.0.0.1:3333/mcp",
+    "auth": {
+      "type": "NONE"
+    }
   }
 }

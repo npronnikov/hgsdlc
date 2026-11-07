@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "node server.js",
+    "start:http": "node http-server.js",
     "test": "node --test"
   }
 }

@@ -1,7 +1,9 @@
 import readline from 'node:readline';
+import { pathToFileURL } from 'node:url';
 
 const SERVER_INFO = { name: 'hgsdlc-mcp-server', version: '1.0.0' };
 const PROTOCOL_VERSION = '2025-06-18';
+export const SUPPORTED_PROTOCOL_VERSIONS = new Set(['2025-03-26', PROTOCOL_VERSION]);
 const FLOW_TOOL = {
   name: 'validate_flow',
   description: 'Validate HGSDLC Flow YAML using the application schema and graph rules. Does not save or publish the flow.',
@@ -50,16 +52,12 @@ function getTicket(ticketNumber) {
   };
 }
 
-function send(message) {
-  process.stdout.write(`${JSON.stringify(message)}\n`);
-}
-
 function result(id, value) {
-  send({ jsonrpc: '2.0', id, result: value });
+  return { jsonrpc: '2.0', id, result: value };
 }
 
 function rpcError(id, code, message) {
-  send({ jsonrpc: '2.0', id, error: { code, message } });
+  return { jsonrpc: '2.0', id, error: { code, message } };
 }
 
 function toolResult(value, isError = false) {
@@ -126,62 +124,60 @@ async function validateFlow(flowYaml) {
   };
 }
 
-async function handle(message) {
+export async function handle(message) {
   if (!message || message.jsonrpc !== '2.0' || typeof message.method !== 'string') {
-    rpcError(message?.id ?? null, -32600, 'Invalid Request');
-    return;
+    return rpcError(message?.id ?? null, -32600, 'Invalid Request');
   }
-  if (!Object.hasOwn(message, 'id')) return;
+  if (!Object.hasOwn(message, 'id')) return null;
 
   const id = message.id;
   switch (message.method) {
     case 'initialize':
-      result(id, {
-        protocolVersion: PROTOCOL_VERSION,
+      return result(id, {
+        protocolVersion: SUPPORTED_PROTOCOL_VERSIONS.has(message.params?.protocolVersion)
+          ? message.params.protocolVersion : PROTOCOL_VERSION,
         capabilities: { tools: {} },
         serverInfo: SERVER_INFO,
       });
-      break;
     case 'ping':
-      result(id, {});
-      break;
+      return result(id, {});
     case 'tools/list':
-      result(id, { tools: [FLOW_TOOL, TICKET_TOOL] });
-      break;
+      return result(id, { tools: [FLOW_TOOL, TICKET_TOOL] });
     case 'tools/call': {
       const { name, arguments: args } = message.params ?? {};
       if (name !== FLOW_TOOL.name && name !== TICKET_TOOL.name) {
-        rpcError(id, -32602, 'Unknown tool');
-        return;
+        return rpcError(id, -32602, 'Unknown tool');
       }
       const field = name === FLOW_TOOL.name ? 'flow_yaml' : 'ticket_number';
       if (!args || typeof args !== 'object' || Array.isArray(args) ||
           typeof args[field] !== 'string' || !args[field].trim() ||
           Object.keys(args).some((key) => key !== field)) {
-        rpcError(id, -32602, `${field} must be a non-empty string`);
-        return;
+        return rpcError(id, -32602, `${field} must be a non-empty string`);
       }
       try {
         const value = name === FLOW_TOOL.name
           ? await validateFlow(args.flow_yaml)
           : getTicket(args.ticket_number);
-        result(id, toolResult(value));
+        return result(id, toolResult(value));
       } catch (error) {
-        result(id, toolResult({ error: error.message }, true));
+        return result(id, toolResult({ error: error.message }, true));
       }
-      break;
     }
     default:
-      rpcError(id, -32601, 'Method not found');
+      return rpcError(id, -32601, 'Method not found');
   }
 }
 
-const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
-for await (const line of input) {
-  if (!line.trim()) continue;
-  try {
-    await handle(JSON.parse(line));
-  } catch {
-    rpcError(null, -32700, 'Parse error');
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const input = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+  for await (const line of input) {
+    if (!line.trim()) continue;
+    let response;
+    try {
+      response = await handle(JSON.parse(line));
+    } catch {
+      response = rpcError(null, -32700, 'Parse error');
+    }
+    if (response) process.stdout.write(`${JSON.stringify(response)}\n`);
   }
 }

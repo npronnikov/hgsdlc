@@ -5,7 +5,7 @@
 ## Подготовка
 
 1. Настройте Qwen и проект с Git-репозиторием.
-2. В Project Settings → MCP servers создайте включённый сервер с именем `demo-ticket` и вставьте [готовый JSON-конфиг](../../../../tools/mcp-server/project-config.json) в поле Configuration JSON. Команда запускает [`mcp-server.sh`](../../../../tools/mcp-server/mcp-server.sh); если агент работает на другой машине или в контейнере, исправьте абсолютный путь в конфиге. Для `get_ticket` токен backend не требуется. [Описание сервера](../../../../tools/mcp-server/README.md).
+2. Запустите удалённый MCP endpoint через [`mcp-http.sh`](../../../../tools/mcp-server/mcp-http.sh). В Project Settings → MCP servers создайте включённый сервер с именем `demo-ticket` и вставьте [HTTP-конфиг](../../../../tools/mcp-server/project-config.json) в поле Configuration JSON. Если Qwen работает на другой машине или в контейнере, замените URL на адрес, доступный агенту. Для `get_ticket` токен backend не требуется. [Описание запуска и защиты HTTP-сервера](../../../../tools/mcp-server/README.md).
 3. Импортируйте [`FLOW.yaml`](1.0/FLOW.yaml) вместе с [`metadata.yaml`](1.0/metadata.yaml). При необходимости замените в метаданных `team_code: Demo` и `platform_code: BACK` на значения вашей организации.
 4. При запуске задайте `env`:
 
