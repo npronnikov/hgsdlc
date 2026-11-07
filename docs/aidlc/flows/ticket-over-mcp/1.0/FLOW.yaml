@@ -1,0 +1,73 @@
+id: ticket-over-mcp
+version: "1.0"
+canonical_name: ticket-over-mcp@1.0
+title: Создать файл по задаче из MCP-тикета
+description: >
+  Qwen получает номер тикета из env.ticket_number, запрашивает задачу у MCP,
+  записывает требуемый текст в файл и передаёт файл человеку на подтверждение.
+status: draft
+start_node_id: ai-write-ticket
+failure_node_id: terminal-complete
+fail_on_missing_declared_output: true
+fail_on_missing_expected_mutation: false
+
+nodes:
+  - id: ai-write-ticket
+    title: Получить тикет и записать файл
+    type: ai
+    routing_type: static
+    execution_context: []
+    instruction: |
+      Номер тикета из параметров запуска: ${env.ticket_number}
+
+      Вызови инструмент get_ticket MCP-сервера demo-ticket с аргументом
+      ticket_number, равным этому номеру. Задачу и её текст бери только из ответа
+      инструмента. Если инструмент недоступен или тикет не найден, сообщи об
+      ошибке и не придумывай содержимое файла.
+
+      Выполни поле task из ответа. Проверь, что output_path равен
+      docs/ticket-result.txt, и запиши поле content в этот файл в корне проекта
+      без изменений, включая завершающий перевод строки. Не записывай в файл
+      JSON-обёртку или номер тикета отдельной строкой.
+    skill_refs: []
+    subagent_refs: []
+    mcp_refs:
+      - demo-ticket
+    produced_artifacts:
+      - scope: project
+        path: docs/ticket-result.txt
+        required: true
+        modifiable: false
+    expected_mutations: []
+    on_success:
+      transition: approve-ticket
+
+  - id: approve-ticket
+    title: Проверить файл по тикету
+    type: human_approval
+    assignee: TEAM_MEMBER
+    execution_context:
+      - type: file_ref
+        scope: project
+        path: docs/ticket-result.txt
+        required: true
+        transfer_mode: by_ref
+    instruction: |
+      Проверь docs/ticket-result.txt: файл должен содержать ровно текст,
+      возвращённый инструментом get_ticket для выбранного тикета.
+      Подтверди результат или верни на повторное получение задачи и запись файла.
+    review_artifacts: []
+    allowed_actions: [approve, rework]
+    produced_artifacts: []
+    expected_mutations: []
+    on_approve:
+      transition: terminal-complete
+    on_rework:
+      transition: ai-write-ticket
+
+  - id: terminal-complete
+    title: Готово
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

@@ -57,3 +57,27 @@ test('reports missing configuration and bad arguments without a backend request'
   assert.deepEqual(JSON.parse(responses[0].result.content[0].text), { error: 'HGSDLC_TOKEN is not set' });
   assert.equal(responses[1].error.code, -32602);
 });
+
+test('looks up demo tickets by number without backend credentials', async () => {
+  const responses = await callMcp([
+    { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_ticket', arguments: { ticket_number: 'demo-101' } } },
+    { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_ticket', arguments: { ticket_number: 'DEMO-102' } } },
+    { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'get_ticket', arguments: { ticket_number: 'UNKNOWN-1' } } },
+    { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'get_ticket', arguments: { ticket_number: '../bad' } } },
+    { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'get_ticket', arguments: {} } },
+  ], { HGSDLC_TOKEN: '' });
+
+  assert.deepEqual(responses[0].result.tools.map((tool) => tool.name), ['validate_flow', 'get_ticket']);
+  assert.deepEqual(responses[1].result.structuredContent, {
+    ticket_number: 'DEMO-101',
+    task: 'Напиши в файл docs/ticket-result.txt ровно следующий текст, включая завершающий перевод строки:\nТикет DEMO-101 получен через MCP.\n',
+    output_path: 'docs/ticket-result.txt',
+    content: 'Тикет DEMO-101 получен через MCP.\n',
+  });
+  assert.equal(responses[2].result.structuredContent.content, 'Тикет DEMO-102 получен через MCP.\n');
+  assert.equal(responses[3].result.isError, true);
+  assert.deepEqual(JSON.parse(responses[3].result.content[0].text), { error: 'Ticket not found: UNKNOWN-1' });
+  assert.deepEqual(JSON.parse(responses[4].result.content[0].text), { error: 'Invalid ticket number' });
+  assert.equal(responses[5].error.code, -32602);
+});

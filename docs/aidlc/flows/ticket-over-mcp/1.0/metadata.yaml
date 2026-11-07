@@ -1,0 +1,25 @@
+entity_type: flow
+id: ticket-over-mcp
+version: "1.0"
+canonical_name: ticket-over-mcp@1.0
+display_name: "Создать файл по задаче из MCP-тикета"
+description: >
+  Qwen получает номер тикета из env.ticket_number, запрашивает задачу у MCP,
+  записывает требуемый текст в файл и передаёт файл человеку на подтверждение.
+coding_agent: qwen
+team_code: Demo
+platform_code: BACK
+tags: [mcp, ticket, qwen, example]
+flow_kind: delivery
+risk_level: low
+scope: organization
+approval_status: draft
+approved_by: ''
+approved_at: ''
+published_at: ''
+source_ref: main
+source_path: flows/ticket-over-mcp/1.0
+lifecycle_status: active
+forked_from: ''
+forked_by: ''
+checksum: "7c02952dcbaa82310cbfccc88162bd9033d76dab85561ea747cc35b8f19d99dd"

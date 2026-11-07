@@ -1,8 +1,8 @@
 import readline from 'node:readline';
 
-const SERVER_INFO = { name: 'hgsdlc-flow-validator', version: '1.0.0' };
+const SERVER_INFO = { name: 'hgsdlc-mcp-server', version: '1.0.0' };
 const PROTOCOL_VERSION = '2025-06-18';
-const TOOL = {
+const FLOW_TOOL = {
   name: 'validate_flow',
   description: 'Validate HGSDLC Flow YAML using the application schema and graph rules. Does not save or publish the flow.',
   inputSchema: {
@@ -14,6 +14,41 @@ const TOOL = {
     additionalProperties: false,
   },
 };
+const TICKET_TOOL = {
+  name: 'get_ticket',
+  description: 'Return a demo ticket task by ticket number. The task writes docs/ticket-result.txt.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      ticket_number: {
+        type: 'string', minLength: 1, maxLength: 32,
+        pattern: '^[A-Za-z][A-Za-z0-9_-]*$',
+        description: 'Ticket number, for example DEMO-101',
+      },
+    },
+    required: ['ticket_number'],
+    additionalProperties: false,
+  },
+};
+const TICKETS = new Map([
+  ['DEMO-101', 'Тикет DEMO-101 получен через MCP.\n'],
+  ['DEMO-102', 'Тикет DEMO-102 получен через MCP.\n'],
+]);
+
+function getTicket(ticketNumber) {
+  const normalized = ticketNumber.trim().toUpperCase();
+  if (!/^[A-Z][A-Z0-9_-]{0,31}$/.test(normalized)) {
+    throw new Error('Invalid ticket number');
+  }
+  const content = TICKETS.get(normalized);
+  if (!content) throw new Error(`Ticket not found: ${normalized}`);
+  return {
+    ticket_number: normalized,
+    task: `Напиши в файл docs/ticket-result.txt ровно следующий текст, включая завершающий перевод строки:\n${content}`,
+    output_path: 'docs/ticket-result.txt',
+    content,
+  };
+}
 
 function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -111,22 +146,26 @@ async function handle(message) {
       result(id, {});
       break;
     case 'tools/list':
-      result(id, { tools: [TOOL] });
+      result(id, { tools: [FLOW_TOOL, TICKET_TOOL] });
       break;
     case 'tools/call': {
       const { name, arguments: args } = message.params ?? {};
-      if (name !== TOOL.name) {
+      if (name !== FLOW_TOOL.name && name !== TICKET_TOOL.name) {
         rpcError(id, -32602, 'Unknown tool');
         return;
       }
+      const field = name === FLOW_TOOL.name ? 'flow_yaml' : 'ticket_number';
       if (!args || typeof args !== 'object' || Array.isArray(args) ||
-          typeof args.flow_yaml !== 'string' || !args.flow_yaml.trim() ||
-          Object.keys(args).some((key) => key !== 'flow_yaml')) {
-        rpcError(id, -32602, 'flow_yaml must be a non-empty string');
+          typeof args[field] !== 'string' || !args[field].trim() ||
+          Object.keys(args).some((key) => key !== field)) {
+        rpcError(id, -32602, `${field} must be a non-empty string`);
         return;
       }
       try {
-        result(id, toolResult(await validateFlow(args.flow_yaml)));
+        const value = name === FLOW_TOOL.name
+          ? await validateFlow(args.flow_yaml)
+          : getTicket(args.ticket_number);
+        result(id, toolResult(value));
       } catch (error) {
         result(id, toolResult({ error: error.message }, true));
       }
