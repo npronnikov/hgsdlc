@@ -7,17 +7,18 @@ vi.mock('../api', () => ({ preflightMcpRefs: vi.fn() }));
 
 beforeEach(() => vi.mocked(preflightMcpRefs).mockReset());
 
-it('blocks launch on missing refs and becomes ready after a retry', async () => {
+it('blocks launch on missing refs and becomes ready for another project', async () => {
   vi.mocked(preflightMcpRefs)
     .mockResolvedValueOnce([{ node_id: 'ai', mcp_ref: 'demo-ticket', code: 'MCP_REF_NOT_FOUND' }])
     .mockResolvedValueOnce([]);
-  const { result } = renderHook(() => useMcpPreflight({
-    projectId: 'project-a', flowCanonicalName: 'flow@1.0',
-  }));
+  const { result, rerender } = renderHook(
+    ({ projectId }) => useMcpPreflight({ projectId, flowCanonicalName: 'flow@1.0' }),
+    { initialProps: { projectId: 'project-a' } },
+  );
 
   await waitFor(() => expect(result.current.issues).toHaveLength(1));
   expect(result.current.ready).toBe(false);
-  act(() => result.current.retry());
+  rerender({ projectId: 'project-b' });
   await waitFor(() => expect(result.current.ready).toBe(true));
   expect(preflightMcpRefs).toHaveBeenCalledTimes(2);
 });

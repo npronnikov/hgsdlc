@@ -133,7 +133,7 @@ function PageHarness({ mcpUnavailable = false }: { mcpUnavailable?: boolean }): 
       issues: mcpUnavailable
         ? [{ node_id: 'implement', mcp_ref: 'demo-ticket', code: 'MCP_REF_NOT_FOUND' }]
         : [],
-      loading: false, error: null, ready: !mcpUnavailable, retry: vi.fn(),
+      loading: false, error: null, ready: !mcpUnavailable,
     },
     handleLaunch: vi.fn(),
     handleLaunchShortcut: vi.fn(),
@@ -211,7 +211,7 @@ describe('RunLaunchPage launch profile search', () => {
     hoisted.preflight.resolvedFor = `${PROJECT_ID}\u0000${FLOW_CANONICAL_NAME}`;
     render(<PageHarness mcpUnavailable />);
 
-    expect(screen.getByRole('alert')).toHaveTextContent('demo-ticket (node implement)');
+    expect(screen.getByRole('alert')).toHaveTextContent('implement → demo-ticket');
     fireEvent.keyDown(document.querySelector('.run-launch-form-card form')!, {
       key: 'Enter', ctrlKey: true,
     });

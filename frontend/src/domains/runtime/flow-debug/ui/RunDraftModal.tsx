@@ -201,6 +201,40 @@ export function RunDraftModal({
         <Typography.Text type="secondary" className="debug-launch-context-hint">{t('flowDebug.launchLocalHint')}</Typography.Text>
       </div>
       <section className="debug-launch-section">
+        <h3>{t('runLaunch.userTaskSectionTitle')}</h3>
+        <Form.Item
+          label={t('runLaunch.fieldFeatureRequest')}
+          htmlFor="debug-launch-feature-request"
+          required
+          className="run-launch-request-composer-item"
+        >
+          <div className="run-launch-request-composer">
+            <Form.Item
+              name="feature_request"
+              noStyle
+              rules={[{ required: true, whitespace: true, message: t('flowDebug.ruleDescribeFeatureRequest') }]}
+            >
+              <Input.TextArea
+                id="debug-launch-feature-request"
+                rows={4}
+                data-testid={TESTIDS.flowDebug.runDraftFeatureRequest}
+                placeholder={t('flowDebug.phFeatureRequest')}
+              />
+            </Form.Item>
+            <Form.Item
+              name="user_files"
+              noStyle
+              valuePropName="fileList"
+              getValueFromEvent={(event: { fileList?: unknown[] }) => event?.fileList || []}
+              rules={[userFilesValidator(t)]}
+            >
+              <UserFilesUploadControl />
+            </Form.Item>
+          </div>
+        </Form.Item>
+      </section>
+
+      <section className="debug-launch-section">
         <h3>{t('flowDebug.launchProjectSection')}</h3>
         <div className="run-launch-project-row debug-launch-project-row">
           <Form.Item label={t('runLaunch.fieldProject')} required>
@@ -275,40 +309,6 @@ export function RunDraftModal({
       </section>
 
       <section className="debug-launch-section">
-        <h3>{t('runLaunch.userTaskSectionTitle')}</h3>
-        <Form.Item
-          label={t('runLaunch.fieldFeatureRequest')}
-          htmlFor="debug-launch-feature-request"
-          required
-          className="run-launch-request-composer-item"
-        >
-          <div className="run-launch-request-composer">
-            <Form.Item
-              name="feature_request"
-              noStyle
-              rules={[{ required: true, whitespace: true, message: t('flowDebug.ruleDescribeFeatureRequest') }]}
-            >
-              <Input.TextArea
-                id="debug-launch-feature-request"
-                rows={4}
-                data-testid={TESTIDS.flowDebug.runDraftFeatureRequest}
-                placeholder={t('flowDebug.phFeatureRequest')}
-              />
-            </Form.Item>
-            <Form.Item
-              name="user_files"
-              noStyle
-              valuePropName="fileList"
-              getValueFromEvent={(event: { fileList?: unknown[] }) => event?.fileList || []}
-              rules={[userFilesValidator(t)]}
-            >
-              <UserFilesUploadControl />
-            </Form.Item>
-          </div>
-        </Form.Item>
-      </section>
-
-      <section className="debug-launch-section">
         <h3>{t('flowDebug.launchExecutionSection')}</h3>
         <div className="debug-launch-settings-grid">
           <Form.Item name="gate_mode" label={t('runLaunch.fieldGateMode')} initialValue="require_all_gates">
@@ -378,7 +378,7 @@ export function RunDraftModal({
                   name={['env', key]}
                   rules={[{ required: true, whitespace: true, message: t('flowDebug.ruleEnvValue', { key }) }]}
                 >
-                  <Input.Password autoComplete="off" />
+                  <Input />
                 </Form.Item>
               ))}
             </div>

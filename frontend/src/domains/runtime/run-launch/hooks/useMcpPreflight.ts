@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { preflightMcpRefs } from '../api';
 import type { McpRefIssue } from '../model';
 
@@ -7,7 +7,6 @@ export interface UseMcpPreflightResult {
   loading: boolean;
   error: unknown;
   ready: boolean;
-  retry: () => void;
 }
 
 export function useMcpPreflight(args: {
@@ -23,10 +22,8 @@ export function useMcpPreflight(args: {
     error: unknown;
   } | null>(null);
   const [loading, setLoading] = useState(false);
-  const [reloadKey, setReloadKey] = useState(0);
   const requestSequence = useRef(0);
-  const key = JSON.stringify([projectId, flowCanonicalName, debugMode, flowRevision, reloadKey]);
-  const retry = useCallback(() => setReloadKey((value) => value + 1), []);
+  const key = JSON.stringify([projectId, flowCanonicalName, debugMode, flowRevision]);
 
   useEffect(() => {
     const sequence = ++requestSequence.current;
@@ -51,7 +48,7 @@ export function useMcpPreflight(args: {
         if (!abortController.signal.aborted && sequence === requestSequence.current) setLoading(false);
       });
     return () => abortController.abort();
-  }, [projectId, flowCanonicalName, debugMode, flowRevision, reloadKey, key]);
+  }, [projectId, flowCanonicalName, debugMode, flowRevision, key]);
 
   const current = result?.key === key ? result : null;
   return {
@@ -59,6 +56,5 @@ export function useMcpPreflight(args: {
     loading,
     error: current?.error ?? null,
     ready: current !== null && !loading && !current.error && current.issues.length === 0,
-    retry,
   };
 }

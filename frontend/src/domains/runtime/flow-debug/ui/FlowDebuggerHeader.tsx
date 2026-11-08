@@ -1,5 +1,5 @@
 /**
- * FlowDebuggerHeader — запуск draft и операции над run в меню действий, публикация,
+ * FlowDebuggerHeader — запуск draft, операции над run и публикация в меню действий,
  * Views dropdown и post-publish end-state для страницы FlowDebugger.
  * (HeaderActionsPortal + всё, что внутри). Проект выбирается в модале Run Draft
  * (паритет со страницей запуска).
@@ -14,6 +14,7 @@ import { Alert, Button, Dropdown, Space, Tooltip, type MenuProps } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import {
   AppstoreOutlined,
+  CloudUploadOutlined,
   DownOutlined,
   HolderOutlined,
   LoadingOutlined,
@@ -105,6 +106,16 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
       label: t('runConsole.recoverRun'), disabled: recovering }] : []),
     ...(runIsActive ? [{ key: 'stop', danger: true, icon: <MinusCircleOutlined />,
       label: t('runConsole.stop'), disabled: stopping }] : []),
+    ...(runCompleted && hasDraft ? [{
+      key: 'publish-draft',
+      icon: publishing ? <LoadingOutlined spin /> : <CloudUploadOutlined />,
+      label: hasPublicationRequest ? t('flowDebug.btnPublicationRequested') : t('flowDebug.btnPublishDraft'),
+      disabled: publishing || hasPublicationRequest,
+      children: [
+        { key: 'publish-minor', label: publishLabel },
+        { key: 'publish-major', label: releaseLabel },
+      ],
+    }] : []),
   ];
   const onRunAction: MenuProps['onClick'] = ({ key }) => {
     if (key === 'start-new') onOpenRunDraft();
@@ -112,6 +123,8 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
     if (key === 'retry') onRetryRun();
     if (key === 'recover') onRecoverRun();
     if (key === 'stop') onStopRun();
+    if (key === 'publish-minor') onPublishDraft({ release: false });
+    if (key === 'publish-major') onPublishDraft({ release: true });
   };
 
   return (
@@ -122,29 +135,6 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
             <Dropdown trigger={['click']} menu={{ items: runActions, onClick: onRunAction }}>
               <Button type="primary" icon={<HolderOutlined aria-hidden="true" />}>
                 {t('runConsole.actions')} <DownOutlined />
-              </Button>
-            </Dropdown>
-          )}
-          {runCompleted && hasDraft && (
-            <Dropdown
-              trigger={['click']}
-              menu={{
-                items: [
-                  { key: 'minor', label: publishLabel },
-                  { key: 'major', label: releaseLabel },
-                ],
-                onClick: ({ key }) => {
-                  onPublishDraft({ release: key === 'major' });
-                },
-              }}
-              disabled={publishing || hasPublicationRequest}
-            >
-              <Button
-                type="primary"
-                loading={publishing}
-                disabled={publishing || hasPublicationRequest}
-              >
-                {hasPublicationRequest ? t('flowDebug.btnPublicationRequested') : t('flowDebug.btnPublishDraft')} <DownOutlined />
               </Button>
             </Dropdown>
           )}

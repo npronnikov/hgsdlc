@@ -1,4 +1,4 @@
-import { Alert, Button, Spin } from 'antd';
+import { Alert, Spin } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { formatErrorMessage } from '@shared/index';
 import type { UseMcpPreflightResult } from '../hooks/useMcpPreflight';
@@ -16,19 +16,16 @@ export function McpPreflightSection({ preflight }: { preflight: UseMcpPreflightR
       showIcon
       className="run-launch-mcp-preflight"
       message={t('runLaunch.mcpUnavailable')}
-      description={preflight.error
-        ? formatErrorMessage('', preflight.error, { maxReasonLength: 400 })
-        : <ul>{preflight.issues.map((issue) => (
-          <li key={`${issue.node_id}:${issue.mcp_ref}`}>
-            {t('runLaunch.mcpIssue', {
-              ref: issue.mcp_ref,
+      description={
+        <span className="run-launch-mcp-preflight-details">
+          {preflight.error
+            ? formatErrorMessage('', preflight.error, { maxReasonLength: 400 })
+            : preflight.issues.map((issue) => t('runLaunch.mcpIssue', {
               nodeId: issue.node_id,
-              reason: t(issue.code === 'MCP_REF_DISABLED'
-                ? 'runLaunch.mcpDisabled' : 'runLaunch.mcpNotFound'),
-            })}
-          </li>
-        ))}</ul>}
-      action={<Button size="small" onClick={preflight.retry}>{t('common.retry')}</Button>}
+              ref: issue.mcp_ref,
+            })).join(', ')}
+        </span>
+      }
     />
   );
 }

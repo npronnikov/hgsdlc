@@ -4992,6 +4992,19 @@ textarea.ant-input.instruction-textarea {
   gap: 8px;
 }
 
+.run-launch-mcp-preflight-details {
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.run-launch-mcp-preflight.ant-alert-with-description {
+  padding-block: 8px;
+}
+
+.run-launch-mcp-preflight.ant-alert-with-description .ant-alert-message {
+  margin-bottom: 4px;
+}
+
 .run-launch-flow-setup,
 .run-launch-external-gates {
   display: grid;

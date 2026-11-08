@@ -16,6 +16,7 @@ import { useRunPolling } from '@domains/runtime/run-detail';
 import { TESTIDS } from '@shared/index';
 import { FlowDebuggerPage } from './FlowDebuggerPage';
 import { FlowDebuggerHeader } from './FlowDebuggerHeader';
+import type { FlowDebuggerHeaderProps } from './FlowDebuggerHeader';
 import type { PolledRunLike as RunLike } from '@domains/runtime/run-detail';
 import { Form, Modal } from 'antd';
 import type { FlowDebugLaunchBlock, RunDraftRepoSelection } from '../hooks/useFlowDebugger';
@@ -116,7 +117,7 @@ vi.mock('@domains/runtime/run-console', () => ({
 vi.mock('@domains/runtime/run-launch', () => ({
   fetchProjects: vi.fn(),
   useRunModelPreflight: () => ({ data: null, loading: false, error: null, ready: false, retry: vi.fn() }),
-  useMcpPreflight: () => ({ issues: [], loading: false, error: null, ready: true, retry: vi.fn() }),
+  useMcpPreflight: () => ({ issues: [], loading: false, error: null, ready: true }),
   useExternalGatePreflight: () => ({
     nodes: [], loading: false, error: null, resolvedFor: null, launchable: true, retry: vi.fn(),
   }),
@@ -449,6 +450,41 @@ it('offers the first run through Actions when no run is selected', async () => {
   expect(onOpenRunDraft).toHaveBeenCalledOnce();
 });
 
+it('offers draft publication inside Actions only for a completed selected run', async () => {
+  const onPublishDraft = vi.fn();
+  const props: FlowDebuggerHeaderProps = {
+    selectedProjectId: 'p1', selectedRunId: 'run-1', debugCanonicalName: 'my-flow',
+    hasDraft: true, baseFlowId: 'my-flow', draftPublishedEndState: false,
+    runIsActive: false, runCompleted: false, runFailed: false, runCrashed: false,
+    canContinueFromNode: false, starting: false, stopping: false, recovering: false,
+    publishing: false, hasPublicationRequest: false, launchBlocked: false,
+    launchBlockReason: null, publishLabel: 'Publish 1.1', releaseLabel: 'Release 2.0',
+    visiblePanels: ['runs', 'graph', 'timeline', 'info'],
+    onOpenRunDraft: vi.fn(), onStopRun: vi.fn(), onPublishDraft,
+    onRetryRun: vi.fn(), onRecoverRun: vi.fn(), onOpenContinuation: vi.fn(),
+    onTogglePanel: vi.fn(),
+  };
+  const { rerender } = render(<MemoryRouter><FlowDebuggerHeader {...props} /></MemoryRouter>);
+
+  fireEvent.click(screen.getByRole('button', { name: /Actions/i }));
+  expect(screen.queryByRole('menuitem', { name: /Publish Draft/i })).not.toBeInTheDocument();
+
+  rerender(<MemoryRouter><FlowDebuggerHeader {...props} runCompleted /></MemoryRouter>);
+  const publishAction = await screen.findByRole('menuitem', { name: /Publish Draft/i });
+  fireEvent.mouseEnter(publishAction);
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Publish 1.1' }));
+  expect(onPublishDraft).toHaveBeenCalledWith({ release: false });
+
+  fireEvent.click(screen.getByRole('button', { name: /Actions/i }));
+  fireEvent.mouseEnter(await screen.findByRole('menuitem', { name: /Publish Draft/i }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Release 2.0' }));
+  expect(onPublishDraft).toHaveBeenCalledWith({ release: true });
+
+  rerender(<MemoryRouter><FlowDebuggerHeader {...props} runCompleted hasPublicationRequest /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: /Actions/i }));
+  expect(await screen.findByRole('menuitem', { name: /Publication requested/i })).toHaveAttribute('aria-disabled', 'true');
+});
+
 describe('GraphCenterPanel.test', () => {
 // Keep-alive-проба: фактические монтирования панелей gate/code.
 
@@ -581,12 +617,14 @@ function ModalHost({
   launchBlock = null,
   reposReady = true,
   projects = PROJECTS,
+  envVars = [],
 }: {
   repoSelection?: RunDraftRepoSelection | null;
   selectedProjectId?: string | null;
   launchBlock?: FlowDebugLaunchBlock | null;
   reposReady?: boolean;
   projects?: RunDraftModalProps['projects'];
+  envVars?: string[];
 }): JSX.Element {
   const [form] = Form.useForm<{ feature_request: string; env: Record<string, string> }>();
   return (
@@ -594,7 +632,7 @@ function ModalHost({
       open
       starting={false}
       runDraftForm={form}
-      runDraftRequiredEnvVars={[]}
+      runDraftRequiredEnvVars={envVars}
       projects={projects}
       selectedProjectId={selectedProjectId}
       onSelectedProjectIdChange={vi.fn()}
@@ -628,7 +666,9 @@ describe('RunDraftModal — выбор проекта и репо-секция',
     expect(dialog).toHaveTextContent('Local commit');
     expect(screen.getByTestId(TESTIDS.flowDebug.runDraftConfirm)).toHaveTextContent('Launch');
     expect(screen.getByRole('heading', { name: 'Execution' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'User task' })).toBeInTheDocument();
+    const taskHeading = screen.getByRole('heading', { name: 'User task' });
+    const projectHeading = screen.getByRole('heading', { name: 'Project and repositories' });
+    expect(taskHeading.compareDocumentPosition(projectHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const projectSelect = screen.getByTestId(TESTIDS.flowDebug.projectSelect);
     expect(projectSelect).toBeInTheDocument();
     expect(projectSelect).toHaveTextContent('Alpha Multi');
@@ -639,6 +679,14 @@ describe('RunDraftModal — выбор проекта и репо-секция',
     expect(screen.getByTestId(TESTIDS.flowDebug.runDraftConfirm)).toBeDisabled();
     expect(screen.getByTestId(TESTIDS.flowDebug.projectSelect)).toBeInTheDocument();
     expect(screen.queryByText('Repositories to be used for this launch')).not.toBeInTheDocument();
+  });
+
+  it('shows launch environment variables as plain text inputs', () => {
+    render(<ModalHost envVars={['API_URL']} />);
+    const input = screen.getByRole('textbox', { name: 'env.API_URL' });
+    expect(input).toHaveAttribute('type', 'text');
+    fireEvent.change(input, { target: { value: 'https://example.com' } });
+    expect(input).toHaveValue('https://example.com');
   });
 
   it('places branch overrides beside the project, before repository selection', () => {

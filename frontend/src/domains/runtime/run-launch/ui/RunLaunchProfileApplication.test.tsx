@@ -33,7 +33,7 @@ vi.mock('@shared/index', async () => ({
 }));
 vi.mock('../hooks/useRunModelPreflight', () => ({ useRunModelPreflight: () => ({ ready: true, data: null, retry: vi.fn() }) }));
 vi.mock('../hooks/useMcpPreflight', () => ({ useMcpPreflight: () => ({
-  issues: [], loading: false, error: null, ready: true, retry: vi.fn(),
+  issues: [], loading: false, error: null, ready: true,
 }) }));
 vi.mock('../hooks/useRunLaunchActions', () => ({ useRunLaunchActions: () => ({ launching: false, handleLaunch: mocks.launch, handleLaunchShortcut: mocks.shortcut }) }));
 vi.mock('../hooks', async () => ({
