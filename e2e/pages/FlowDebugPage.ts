@@ -31,8 +31,19 @@ export class FlowDebugPage {
   }
 
   async clickRunDraft(): Promise<this> {
-    await this.page.getByRole('button', { name: /^Actions/ }).click();
+    await this.openActions();
     await this.page.getByTestId(TESTIDS.flowDebug.runDraftOpen).click();
+    return this;
+  }
+
+  async openActions(): Promise<this> {
+    const button = this.page.locator('.page-header-controls').getByRole('button', { name: /^(Actions|Действия)/ });
+    const menu = this.page.locator('.ant-dropdown:visible').getByRole('menu');
+    await button.click();
+    if (!(await menu.waitFor({ state: 'visible', timeout: 2000 }).then(() => true, () => false))) {
+      await button.click();
+      await menu.waitFor({ state: 'visible', timeout: 5000 });
+    }
     return this;
   }
 

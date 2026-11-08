@@ -1,0 +1,40 @@
+id: e2e-multi-review
+version: "0.1"
+canonical_name: e2e-multi-review@0.1
+title: E2E DEV review by QA and SA
+start_node_id: prepare-review
+failure_node_id: done
+fail_on_missing_declared_output: false
+fail_on_missing_expected_mutation: false
+
+nodes:
+  - id: prepare-review
+    title: Prepare a file for review
+    type: command
+    execution_context: []
+    instruction: |
+      mkdir -p src/review
+      printf 'ready for review\n' > src/review/result.txt
+    on_success:
+      transition: approval-review
+
+  - id: approval-review
+    title: DEV requests QA and SA review
+    type: human_approval
+    assignee: DEV
+    reviewers: [QA, SA]
+    execution_context:
+      - { type: artifact_ref, required: true, scope: project, transfer_mode: by_ref,
+          path: src/review/result.txt }
+    allowed_actions: [approve, rework]
+    on_approve:
+      transition: done
+    on_rework:
+      transition: prepare-review
+
+  - id: done
+    title: Done
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []
