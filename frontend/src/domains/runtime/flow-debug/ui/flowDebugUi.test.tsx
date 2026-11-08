@@ -116,11 +116,13 @@ vi.mock('@domains/runtime/run-console', () => ({
 vi.mock('@domains/runtime/run-launch', () => ({
   fetchProjects: vi.fn(),
   useRunModelPreflight: () => ({ data: null, loading: false, error: null, ready: false, retry: vi.fn() }),
+  useMcpPreflight: () => ({ issues: [], loading: false, error: null, ready: true, retry: vi.fn() }),
   useExternalGatePreflight: () => ({
     nodes: [], loading: false, error: null, resolvedFor: null, launchable: true, retry: vi.fn(),
   }),
   externalGateLaunchReady: () => true,
   ExternalGateSection: () => null,
+  McpPreflightSection: () => null,
   UserFilesUploadControl: () => <div>file attachments</div>,
   userFilesValidator: () => ({ validator: async () => undefined }),
 }));

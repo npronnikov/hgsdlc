@@ -8,10 +8,12 @@ import { useEffect, useState } from 'react';
 import { TESTIDS } from '@shared/index';
 import {
   ExternalGateSection,
+  McpPreflightSection,
   UserFilesUploadControl,
   userFilesValidator,
   type ExternalGatePreflightNode,
   type RunModelPreflightResponse,
+  type UseMcpPreflightResult,
 } from '@domains/runtime/run-launch';
 import type { DebugLaunchFormValues, FlowDebugLaunchBlock, RunDraftRepoSelection } from '../hooks/useFlowDebugger';
 
@@ -41,6 +43,7 @@ export interface RunDraftModalProps {
   draftVersion?: string;
   publicationStatus?: string;
   modelPreflight?: RunModelPreflightResponse | null;
+  mcpPreflight?: UseMcpPreflightResult;
   modelLoading?: boolean;
   modelError?: string | null;
   onRetryModelPreflight?: () => void;
@@ -138,6 +141,7 @@ export function RunDraftModal({
   draftVersion,
   publicationStatus,
   modelPreflight,
+  mcpPreflight,
   modelLoading = false,
   modelError,
   onRetryModelPreflight,
@@ -233,6 +237,7 @@ export function RunDraftModal({
             message={t(launchBlock.key, launchBlock.values)}
           />
         )}
+        {selectedProjectId && mcpPreflight && <McpPreflightSection preflight={mcpPreflight} />}
         {repositories.length > 0 && branchOverridesOpen && (
           <div className="run-launch-branch-overrides-fields">
             {repositories.map((repo) => (

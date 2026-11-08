@@ -1,5 +1,6 @@
 export { useRunLaunch, type UseRunLaunchResult, type RepositoryOption } from './useRunLaunch';
 export { useRunModelPreflight, type UseRunModelPreflightResult } from './useRunModelPreflight';
+export { useMcpPreflight, type UseMcpPreflightResult } from './useMcpPreflight';
 export { useExternalGatePreflight, type UseExternalGatePreflightResult } from './useExternalGatePreflight';
 export {
   useLaunchProfileSearch,

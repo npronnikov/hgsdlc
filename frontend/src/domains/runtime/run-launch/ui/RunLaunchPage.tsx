@@ -39,6 +39,7 @@ import {
 import { TaskSection } from './TaskSection';
 import { RepoSection } from './RepoSection';
 import { FlowSection } from './FlowSection';
+import { McpPreflightSection } from './McpPreflightSection';
 import { ParamsSection } from './ParamsSection';
 import { ReviewSection } from './ReviewSection';
 import { RunModelSection } from './RunModelSection';
@@ -186,7 +187,7 @@ export function RunLaunchPage(): JSX.Element {
   };
 
   const launchShortcutFromForm = (event: Parameters<typeof handleLaunchShortcut>[0]): void => {
-    if (!canUseForm() || !externalGateReady) {
+    if (!canUseForm() || !canLaunch || !externalGateReady) {
       if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) event.preventDefault();
       return;
     }
@@ -356,6 +357,9 @@ export function RunLaunchPage(): JSX.Element {
                   <RepoSection vm={vm} />
                   <div className="run-launch-flow-setup">
                     <FlowSection vm={vm} />
+                    {vm.selectedProjectId && vm.selectedFlowCanonical && (
+                      <McpPreflightSection preflight={vm.mcpPreflight} />
+                    )}
                     <ExternalGateSection
                       nodes={externalGatePreflight.nodes}
                       loading={externalGatePreflight.loading}

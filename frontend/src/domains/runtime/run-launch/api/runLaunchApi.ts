@@ -23,6 +23,7 @@ import type {
   RepositoryAliasMapping,
   RunModelPreflightResponse,
   UnavailableModelNode,
+  McpRefIssue,
 } from '../model/types';
 
 // ───────── GET (делегируют к @shared/api/lookups) ─────────
@@ -65,6 +66,23 @@ export function preflightRunModels(
       project_id: projectId,
       flow_canonical_name: flowCanonicalName,
       selected_model: selectedModel,
+      debug_mode: debugMode,
+    }),
+    signal,
+  });
+}
+
+export function preflightMcpRefs(
+  projectId: string,
+  flowCanonicalName: string,
+  signal: AbortSignal,
+  debugMode = false,
+): Promise<McpRefIssue[]> {
+  return apiRequest<McpRefIssue[]>('/runs/mcp-preflight', {
+    method: 'POST',
+    body: JSON.stringify({
+      project_id: projectId,
+      flow_canonical_name: flowCanonicalName,
       debug_mode: debugMode,
     }),
     signal,

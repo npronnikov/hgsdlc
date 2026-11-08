@@ -7,8 +7,10 @@
 export { RunLaunchPage } from './ui';
 export { useRunLaunch, type UseRunLaunchResult, type RepositoryOption } from './hooks';
 export { useRunModelPreflight } from './hooks/useRunModelPreflight';
+export { useMcpPreflight, type UseMcpPreflightResult } from './hooks/useMcpPreflight';
 export { useExternalGatePreflight } from './hooks/useExternalGatePreflight';
 export { ExternalGateSection, externalGateLaunchReady } from './ui/ExternalGateSection';
+export { McpPreflightSection } from './ui/McpPreflightSection';
 export { UserFilesUploadControl, userFilesValidator } from './ui/ParamsSection';
 export {
   fetchProjects,
@@ -46,4 +48,5 @@ export type {
   CodingAgentModel,
   UnavailableModelNode,
   RunModelPreflightResponse,
+  McpRefIssue,
 } from './model';

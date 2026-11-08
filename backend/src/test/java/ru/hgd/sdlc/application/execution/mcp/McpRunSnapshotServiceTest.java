@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.settings.mcp.McpServerSettingsRepository;
+import ru.hgd.sdlc.application.execution.result.McpRefIssue;
 import ru.hgd.sdlc.domain.settings.mcp.McpServerSettingEntity;
 import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -138,6 +139,32 @@ class McpRunSnapshotServiceTest {
                 () -> newService(repository).createSnapshot(UUID.randomUUID(), flowWithRef("github"), "codex", Map.of()));
 
         Assertions.assertTrue(error.getMessage().contains("MCP_REF_NOT_FOUND"));
+    }
+
+    @Test
+    void preflightReportsEveryUnavailableRefWithTheSameProjectRulesAsLaunch() {
+        UUID project = UUID.randomUUID();
+        InMemoryMcpRepository repository = new InMemoryMcpRepository();
+        repository.put(setting("enabled", "[]"));
+        McpServerSettingEntity disabled = setting("disabled", "[]");
+        disabled.setProjectId(project);
+        disabled.setEnabled(false);
+        repository.put(disabled);
+        McpServerSettingEntity invalid = setting("invalid", "[]");
+        invalid.setConfigJson("not json");
+        repository.put(invalid);
+        FlowModel flow = FlowModel.builder().nodes(List.of(
+                NodeModel.builder().id("first").type("ai")
+                        .mcpRefs(List.of("ENABLED", "Missing", "missing", "disabled")).build(),
+                NodeModel.builder().id("second").type("ai").mcpRefs(List.of("invalid")).build(),
+                NodeModel.builder().id("command").type("command").mcpRefs(List.of("other")).build()
+        )).build();
+
+        Assertions.assertEquals(List.of(
+                new McpRefIssue("first", "missing", "MCP_REF_NOT_FOUND"),
+                new McpRefIssue("first", "disabled", "MCP_REF_DISABLED"),
+                new McpRefIssue("second", "invalid", "MCP_REF_NOT_FOUND")
+        ), newService(repository).checkAvailability(project, flow));
     }
 
     private FlowModel flowWithRef(String ref) {

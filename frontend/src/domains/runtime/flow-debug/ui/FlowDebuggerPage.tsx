@@ -37,7 +37,7 @@ import {
   readStoredVisiblePanels,
   storeVisiblePanels,
 } from '@shared/index';
-import { externalGateLaunchReady, useExternalGatePreflight, useRunModelPreflight } from '@domains/runtime/run-launch';
+import { externalGateLaunchReady, useExternalGatePreflight, useMcpPreflight, useRunModelPreflight } from '@domains/runtime/run-launch';
 
 import { useFlowDebugger } from '../hooks/useFlowDebugger';
 import { FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY } from '../lib/flowDebuggerFormat';
@@ -158,6 +158,12 @@ export function FlowDebuggerPage(): JSX.Element {
     true,
     draftVersion?.resource_version,
   );
+  const mcpPreflight = useMcpPreflight({
+    projectId: runDraftModalOpen ? selectedProjectId : null,
+    flowCanonicalName: runDraftModalOpen ? debugCanonicalName : null,
+    debugMode: true,
+    flowRevision: draftVersion?.resource_version,
+  });
   const externalGateBindings = Form.useWatch('external_gate_bindings', runDraftForm) as
     | Record<string, string> | undefined;
   const externalGateReady = Boolean(selectedProjectId && debugCanonicalName
@@ -165,7 +171,7 @@ export function FlowDebuggerPage(): JSX.Element {
     && externalGatePreflight.resolvedRevision === draftVersion?.resource_version
     && !externalGatePreflight.loading && !externalGatePreflight.error
     && externalGateLaunchReady(externalGatePreflight.nodes, externalGateBindings));
-  const debugLaunchReady = modelPreflight.ready && externalGateReady;
+  const debugLaunchReady = modelPreflight.ready && externalGateReady && mcpPreflight.ready;
 
   const continuationPending = continuationOperation?.status === 'NEEDS_RESTORE'
     || continuationOperation?.status === 'RESTORING' || continuationOperation?.status === 'PREPARED'
@@ -309,6 +315,7 @@ export function FlowDebuggerPage(): JSX.Element {
       draftVersion={draftVersion?.version}
       publicationStatus={draftVersion?.publication_status}
       modelPreflight={modelPreflight.data}
+      mcpPreflight={mcpPreflight}
       modelLoading={modelPreflight.loading}
       modelError={modelPreflight.error instanceof Error ? modelPreflight.error.message : null}
       onRetryModelPreflight={modelPreflight.retry}
