@@ -13,7 +13,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { flushSync } from 'react-dom';
 import { Background, ConnectionMode, Controls, ReactFlow, type ReactFlowInstance } from 'reactflow';
 import 'reactflow/dist/style.css';
-import { Alert, Button, Card, Collapse, Dropdown, List, Modal, Select, Space, Typography, type MenuProps } from 'antd';
+import { Alert, Button, Card, Collapse, Dropdown, List, Modal, Select, Space, Typography } from 'antd';
 import {
   AppstoreOutlined,
   BugOutlined,
@@ -783,7 +783,12 @@ export function FlowEditorPage(): JSX.Element {
     }),
     onClick: ({ key }: { key: string }) => togglePanel(key),
   };
-  const flowActions: NonNullable<MenuProps['items']> = !isEditing ? [
+  const flowActions: Array<{
+    key: string;
+    label: string;
+    icon?: JSX.Element;
+    disabled?: boolean;
+  }> = !isEditing ? [
     ...(canManageCatalog && currentStatus === 'draft' ? [{
       key: 'edit', icon: <EditOutlined />, label: t('common.edit'), disabled: !canEditCurrentDraft,
     }] : []),
@@ -803,7 +808,8 @@ export function FlowEditorPage(): JSX.Element {
       label: t('flowEditor.createNewVersion', { version: nextDraftVersion }),
     }] : []),
   ] : [];
-  const onFlowAction: MenuProps['onClick'] = ({ key }) => {
+  const singleFlowAction = flowActions.length === 1 ? flowActions[0] : undefined;
+  const onFlowAction = (key: string): void => {
     if (key === 'edit') beginEditDraft();
     else if (key === 'debug') navigate(`/flow-debug?flowId=${encodeURIComponent(debugFlowTarget)}`);
     else if (key === 'publish') {
@@ -1048,8 +1054,17 @@ export function FlowEditorPage(): JSX.Element {
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
           <Space>
-            {flowActions.length > 0 && (
-              <Dropdown trigger={['click']} menu={{ items: flowActions, onClick: onFlowAction }}>
+            {singleFlowAction ? (
+              <Button
+                type="primary"
+                icon={singleFlowAction.icon}
+                disabled={singleFlowAction.disabled}
+                onClick={() => onFlowAction(singleFlowAction.key)}
+              >
+                {singleFlowAction.label}
+              </Button>
+            ) : flowActions.length > 1 && (
+              <Dropdown trigger={['click']} menu={{ items: flowActions, onClick: ({ key }) => onFlowAction(key) }}>
                 <Button type="primary" icon={<HolderOutlined aria-hidden="true" />}>
                   {t('common.actions')} <DownOutlined />
                 </Button>

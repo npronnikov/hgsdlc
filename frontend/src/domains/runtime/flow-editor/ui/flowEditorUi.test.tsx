@@ -331,6 +331,25 @@ describe('FlowEditorPage graph canvas', () => {
     document.body.innerHTML = '';
   });
 
+  it('shows the only flow action as a primary button', () => {
+    const startDraftFromPublished = vi.fn();
+    testState.editor = buildEditor('TB', {
+      canManageCatalog: true,
+      isEditing: false,
+      isReadOnly: true,
+      currentStatus: 'published',
+      draftForMajor: null,
+      startDraftFromPublished,
+    });
+    render(<FlowEditorPage />);
+
+    expect(screen.queryByRole('button', { name: /Actions/ })).not.toBeInTheDocument();
+    const action = screen.getByRole('button', { name: /Create new version 1\.1/ });
+    expect(action).toHaveClass('ant-btn-primary');
+    fireEvent.click(action);
+    expect(startDraftFromPublished).toHaveBeenCalledOnce();
+  });
+
   it.each([true, false])('shows the selected snapshot when YAML was initially open: %s', (yamlOpen) => {
     const node = (title: string) => ({ id: 'same-id', position: { x: 0, y: 0 }, data: { title, instruction: title, edgeDirection: 'TB' } });
     const snapshot = (version: string, showYaml: boolean) => buildEditor('TB', {
