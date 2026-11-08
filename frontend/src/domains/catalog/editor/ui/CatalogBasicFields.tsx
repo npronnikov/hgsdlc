@@ -48,6 +48,7 @@ const SCOPE_OPTIONS = [
 ];
 
 export const SKILL_DESCRIPTION_MAX_LENGTH = 1024;
+const SUBAGENT_DESCRIPTION_MAX_LENGTH = 512;
 
 function requiredLabel(label: string): string {
   return `${label} *`;
@@ -193,7 +194,7 @@ export function CatalogBasicFields(props: CatalogBasicFieldsProps): JSX.Element 
           value={description}
           onChange={(event) => onDescriptionChange(event.target.value)}
           rows={4}
-          maxLength={isSkill ? SKILL_DESCRIPTION_MAX_LENGTH : undefined}
+          maxLength={isSkill ? SKILL_DESCRIPTION_MAX_LENGTH : SUBAGENT_DESCRIPTION_MAX_LENGTH}
           placeholder={descriptionPlaceholder}
           title={descriptionTitle}
           style={{ marginTop: 4 }}

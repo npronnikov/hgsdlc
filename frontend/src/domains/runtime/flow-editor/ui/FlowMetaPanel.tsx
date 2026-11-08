@@ -12,6 +12,7 @@ import { useTranslation } from 'react-i18next';
 import type { UseFlowEditorResult } from '../hooks/useFlowEditor';
 
 const { Text } = Typography;
+const FLOW_DESCRIPTION_MAX_LENGTH = 1024;
 
 const platformOptions = [
   { value: 'FRONT', labelKey: 'catalog.platformFrontend' },
@@ -196,6 +197,7 @@ export function FlowMetaPanel({ editor }: FlowEditorPanelProps): JSX.Element {
               rows={3}
               value={flowMeta.description}
               disabled={isReadOnly}
+              maxLength={FLOW_DESCRIPTION_MAX_LENGTH}
               onChange={(event) => updateFlowMeta({ description: event.target.value })}
               title={t('flowEditor.tipFlowDescription')}
             />
