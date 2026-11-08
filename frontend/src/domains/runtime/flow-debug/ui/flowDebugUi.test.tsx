@@ -458,7 +458,9 @@ it('offers draft publication inside Actions only for a completed selected run', 
     runIsActive: false, runCompleted: false, runFailed: false, runCrashed: false,
     canContinueFromNode: false, starting: false, stopping: false, recovering: false,
     publishing: false, hasPublicationRequest: false, launchBlocked: false,
-    launchBlockReason: null, publishLabel: 'Publish 1.1', releaseLabel: 'Release 2.0',
+    launchBlockReason: null,
+    publishLabel: 'Publish minor version (1.1)',
+    releaseLabel: 'Publish major version (2.0)',
     visiblePanels: ['runs', 'graph', 'timeline', 'info'],
     onOpenRunDraft: vi.fn(), onStopRun: vi.fn(), onPublishDraft,
     onRetryRun: vi.fn(), onRecoverRun: vi.fn(), onOpenContinuation: vi.fn(),
@@ -467,17 +469,17 @@ it('offers draft publication inside Actions only for a completed selected run', 
   const { rerender } = render(<MemoryRouter><FlowDebuggerHeader {...props} /></MemoryRouter>);
 
   fireEvent.click(screen.getByRole('button', { name: /Actions/i }));
-  expect(screen.queryByRole('menuitem', { name: /Publish Draft/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole('menuitem', { name: /Publication/ })).not.toBeInTheDocument();
 
   rerender(<MemoryRouter><FlowDebuggerHeader {...props} runCompleted /></MemoryRouter>);
-  const publishAction = await screen.findByRole('menuitem', { name: /Publish Draft/i });
+  const publishAction = await screen.findByRole('menuitem', { name: /Publication/ });
   fireEvent.mouseEnter(publishAction);
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'Publish 1.1' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Publish minor version (1.1)' }));
   expect(onPublishDraft).toHaveBeenCalledWith({ release: false });
 
   fireEvent.click(screen.getByRole('button', { name: /Actions/i }));
-  fireEvent.mouseEnter(await screen.findByRole('menuitem', { name: /Publish Draft/i }));
-  fireEvent.click(await screen.findByRole('menuitem', { name: 'Release 2.0' }));
+  fireEvent.mouseEnter(await screen.findByRole('menuitem', { name: /Publication/ }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Publish major version (2.0)' }));
   expect(onPublishDraft).toHaveBeenCalledWith({ release: true });
 
   rerender(<MemoryRouter><FlowDebuggerHeader {...props} runCompleted hasPublicationRequest /></MemoryRouter>);
