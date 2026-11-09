@@ -89,6 +89,7 @@ describe('AppShell navigation', () => {
         run_console: true,
         run_list: true,
         product_launch: true,
+        benchmark: true,
         catalog_view: true,
         publication_view: true,
       },
@@ -102,7 +103,7 @@ describe('AppShell navigation', () => {
       {
         key: 'execution',
         label: 'navGroups.execution',
-        children: ['/run-launch', '/run-console', '/product-pipeline', '/schedule'],
+        children: ['/run-launch', '/run-console', '/product-pipeline', '/schedule', '/benchmark'],
       },
       {
         key: 'management',

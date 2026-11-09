@@ -1,0 +1,232 @@
+import { apiRequest, withIdempotencyKey } from '@shared/index';
+
+const root = '/benchmark/v3';
+
+export interface SourceRun {
+  runId: string;
+  featureRequest: string;
+  finishedAt: string;
+  flow: string;
+  aliases: string[];
+  protectedRun: boolean;
+}
+
+export interface BasketCase {
+  id: string;
+  sourceRunId: string;
+  featureRequest: string;
+  healthStatus: string;
+  healthReason: string | null;
+  checkedAt: string;
+}
+
+export interface Basket {
+  id: string;
+  projectId: string;
+  referenceFlow: string;
+  aliases: string[];
+  resourceVersion: number;
+  cases: BasketCase[];
+}
+
+export interface BenchmarkCase {
+  id: string;
+  ordinal: number;
+  sourceRunUuid: string;
+  candidateRunUuid: string | null;
+  sourceRunAvailable: boolean;
+  candidateRunAvailable: boolean;
+  featureRequest: string;
+  status: string;
+  candidateStatus: string | null;
+  judgeStatus: string | null;
+  availabilityStatus: string;
+  healthReason: string | null;
+  healthCheckedAt: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+}
+
+export interface BenchmarkRun {
+  id: string;
+  projectId: string;
+  basketId: string | null;
+  referenceFlow: string;
+  challengerFlow: string;
+  comparisonMode: 'SELF_FLOW' | 'OTHER_FLOW';
+  gateMode: 'AUTOMATIC' | 'MANUAL';
+  status: string;
+  configHash: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  resourceVersion: number;
+  cases: BenchmarkCase[];
+}
+
+export interface Evaluation {
+  id: string;
+  caseId: string;
+  attempt: number;
+  status: string;
+  schemaHash: string;
+  reference: Score | null;
+  challenger: Score | null;
+  errors: string[];
+  createdAt: string;
+}
+
+export interface Score {
+  completeness: number;
+  correctness: number;
+  test_coverage: number;
+  critical_vulnerabilities: number;
+  critical_errors: number;
+  verdict: 'PASS' | 'FAIL';
+  summary: string;
+  findings: string[];
+}
+
+export interface Aggregate {
+  completeness: number | null;
+  correctness: number | null;
+  test_coverage: number | null;
+  critical_vulnerabilities: number | null;
+  critical_errors: number | null;
+  pass: number;
+  fail: number;
+}
+
+export interface ComparisonSummary {
+  total_cases: number;
+  comparable_cases: number;
+  coverage: number;
+  schema_hash: string;
+  evaluation_ids: string[];
+  reference: Aggregate;
+  challenger: Aggregate;
+  excluded_cases: Array<{ case_id: string; status: string }>;
+}
+
+export interface Recommendation {
+  id: string;
+  snapshotId: string;
+  flow: string | null;
+  reason: string;
+  createdAt: string;
+}
+
+export interface Decision {
+  id: string;
+  decision: 'ACCEPT' | 'REJECT' | 'DEFER';
+  comment: string | null;
+  actor: string;
+  at: string;
+}
+
+export interface Report {
+  run: BenchmarkRun;
+  summary: ComparisonSummary | null;
+  recommendation: Recommendation | null;
+  decisions: Decision[];
+  evaluations: Evaluation[];
+  judge: { name: string; model: string; instruction: string; skills: string[]; subagents: string[]; schemaJson: string; schemaHash: string } | null;
+}
+
+export interface CaseDetail {
+  data: BenchmarkCase;
+  evidenceManifest: Record<string, unknown> | null;
+  processMetrics: Record<string, unknown> | null;
+  evidenceRoot: string | null;
+  evaluations: Evaluation[];
+}
+
+export interface DraftPayload {
+  basketId: string;
+  challengerFlow: string;
+  gateMode: 'AUTOMATIC' | 'MANUAL';
+  judgeName: string;
+  judgeModel: string;
+  judgeInstruction: string;
+  skills: string[];
+  subagents: string[];
+  schemaJson?: string;
+}
+
+export function listSources(projectId: string, referenceFlow: string, aliases: string[]): Promise<SourceRun[]> {
+  const q = new URLSearchParams({ referenceFlow, repositoryAliases: aliases.join(',') });
+  return apiRequest<SourceRun[]>(`${root}/projects/${encodeURIComponent(projectId)}/sources?${q}`);
+}
+
+export function createBasket(projectId: string, referenceFlow: string, aliases: string[]): Promise<Basket> {
+  return apiRequest<Basket>(`${root}/baskets`, {
+    method: 'POST', headers: withIdempotencyKey(),
+    body: JSON.stringify({ projectId, referenceFlow, repositoryAliases: aliases }),
+  });
+}
+
+export function getBasket(id: string): Promise<Basket> {
+  return apiRequest<Basket>(`${root}/baskets/${encodeURIComponent(id)}`);
+}
+
+export function addBasketCase(id: string, sourceRunId: string): Promise<Basket> {
+  return apiRequest<Basket>(`${root}/baskets/${encodeURIComponent(id)}/cases`, {
+    method: 'POST', headers: withIdempotencyKey(), body: JSON.stringify({ sourceRunId }),
+  });
+}
+
+export function removeBasketCase(id: string, caseId: string): Promise<Basket> {
+  return apiRequest<Basket>(`${root}/baskets/${encodeURIComponent(id)}/cases/${encodeURIComponent(caseId)}`, { method: 'DELETE' });
+}
+
+export function listBenchmarkRuns(projectId: string): Promise<BenchmarkRun[]> {
+  return apiRequest<BenchmarkRun[]>(`${root}/runs?projectId=${encodeURIComponent(projectId)}`);
+}
+
+export function getBenchmarkRun(id: string): Promise<BenchmarkRun> {
+  return apiRequest<BenchmarkRun>(`${root}/runs/${encodeURIComponent(id)}`);
+}
+
+export function createBenchmarkDraft(payload: DraftPayload): Promise<BenchmarkRun> {
+  return apiRequest<BenchmarkRun>(`${root}/runs`, {
+    method: 'POST', headers: withIdempotencyKey(), body: JSON.stringify(payload),
+  });
+}
+
+export function updateBenchmarkDraft(id: string, resourceVersion: number, draft: DraftPayload): Promise<BenchmarkRun> {
+  return apiRequest<BenchmarkRun>(`${root}/runs/${encodeURIComponent(id)}`, {
+    method: 'PUT', body: JSON.stringify({ resourceVersion, draft }),
+  });
+}
+
+export function startBenchmarkRun(id: string, resourceVersion: number): Promise<BenchmarkRun> {
+  return apiRequest<BenchmarkRun>(`${root}/runs/${encodeURIComponent(id)}/start`, {
+    method: 'POST', headers: withIdempotencyKey(), body: JSON.stringify({ resourceVersion }),
+  });
+}
+
+export function cancelBenchmarkCase(id: string, caseId: string): Promise<BenchmarkRun> {
+  return apiRequest<BenchmarkRun>(`${root}/runs/${encodeURIComponent(id)}/cases/${encodeURIComponent(caseId)}/cancel`, {
+    method: 'POST', headers: withIdempotencyKey(),
+  });
+}
+
+export function getBenchmarkReport(id: string): Promise<Report> {
+  return apiRequest<Report>(`${root}/runs/${encodeURIComponent(id)}/report`);
+}
+
+export function getBenchmarkCase(id: string, caseId: string): Promise<CaseDetail> {
+  return apiRequest<CaseDetail>(`${root}/runs/${encodeURIComponent(id)}/cases/${encodeURIComponent(caseId)}`);
+}
+
+export function retryFinalJudge(id: string, caseId: string): Promise<Report> {
+  return apiRequest<Report>(`${root}/runs/${encodeURIComponent(id)}/cases/${encodeURIComponent(caseId)}/judge/retry`, {
+    method: 'POST', headers: withIdempotencyKey(),
+  });
+}
+
+export function recordDecision(id: string, recommendationId: string, decision: Decision['decision'], comment: string): Promise<Decision> {
+  return apiRequest<Decision>(`${root}/runs/${encodeURIComponent(id)}/recommendations/${encodeURIComponent(recommendationId)}/decisions`, {
+    method: 'POST', headers: withIdempotencyKey(), body: JSON.stringify({ decision, comment }),
+  });
+}

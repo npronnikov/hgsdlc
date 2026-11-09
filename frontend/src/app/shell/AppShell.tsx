@@ -7,6 +7,7 @@ import {
   BulbOutlined,
   CalendarOutlined,
   DeploymentUnitOutlined,
+  ExperimentOutlined,
   GithubOutlined,
   GlobalOutlined,
   InfoCircleOutlined,
@@ -27,6 +28,7 @@ import {
   apiRequest,
   consumeJustLoggedIn,
   canManageUsers,
+  canUseBenchmark,
   canUseProductLaunch,
   canUseRunList,
   canUseRunConsole,
@@ -76,6 +78,9 @@ export function buildNavItems(user: PermissionHaver, t: NavT): NavGroup[] {
   if (canUseRunConsole(user)) {
     execution.push({ key: '/schedule', icon: <CalendarOutlined />, label: t('nav.scheduleRun') });
   }
+  if (canUseBenchmark(user)) {
+    execution.push({ key: '/benchmark', icon: <ExperimentOutlined />, label: t('nav.benchmark') });
+  }
   const management: NavItem[] = [
     { key: '/projects', icon: <AppstoreOutlined />, label: t('nav.projects') },
     { key: '/analytics', icon: <BarChartOutlined />, label: t('nav.analytics') },
@@ -122,7 +127,7 @@ export function AppShell(): JSX.Element {
   const { t } = useTranslation();
   const [collapsed, setCollapsed] = useState(true);
   const [settingsProjectLabel, setSettingsProjectLabel] = useState<string | null>(null);
-  const [benchmarkSuiteLabel, setBenchmarkSuiteLabel] = useState<string | null>(null);
+  const [benchmarkRunLabel, setBenchmarkRunLabel] = useState<string | null>(null);
   const [logoAnimation, setLogoAnimation] = useState<'fill' | null>(null);
   const [entering, setEntering] = useState<boolean>(() => consumeJustLoggedIn());
   const [versionModalOpen, setVersionModalOpen] = useState(false);
@@ -139,8 +144,8 @@ export function AppShell(): JSX.Element {
   const projectIdFromSettingsPath = isProjectSettingsRoute ? location.pathname.split('/')[2] : null;
   const isBenchmarkRoute = location.pathname === '/benchmark' || location.pathname.startsWith('/benchmark/');
   const isBenchmarkWizardRoute = location.pathname === '/benchmark/new';
-  const isBenchmarkSuiteRoute = /^\/benchmark\/[^/]+$/.test(location.pathname) && !isBenchmarkWizardRoute;
-  const benchmarkSuiteId = isBenchmarkSuiteRoute ? location.pathname.split('/')[2] : null;
+  const isBenchmarkRunRoute = /^\/benchmark\/[^/]+$/.test(location.pathname) && !isBenchmarkWizardRoute;
+  const benchmarkRunId = isBenchmarkRunRoute ? location.pathname.split('/')[2] : null;
   const searchParams = new URLSearchParams(location.search || '');
   const isFlowDebugRoute = location.pathname === '/flow-debug';
   const flowDebugId = isFlowDebugRoute ? (searchParams.get('flowId') || '').split('@')[0] : null;
@@ -224,26 +229,26 @@ export function AppShell(): JSX.Element {
     return () => { active = false; };
   }, [isProjectSettingsRoute, projectIdFromSettingsPath]);
 
-  // Крошка страницы эксперимента — имя сюита (fallback: id), как в макете «Бенчмарк / Эксперименты / {имя}».
+  // Крошка страницы Benchmark Run — короткий ID запуска.
   useEffect(() => {
-    if (!isBenchmarkSuiteRoute || !benchmarkSuiteId) {
-      setBenchmarkSuiteLabel(null);
+    if (!isBenchmarkRunRoute || !benchmarkRunId) {
+      setBenchmarkRunLabel(null);
       return;
     }
     let active = true;
-    const loadSuiteLabel = async (): Promise<void> => {
+    const loadRunLabel = async (): Promise<void> => {
       try {
-        const suite = await apiRequest<{ name?: string } | null>(`/benchmark/suites/${encodeURIComponent(benchmarkSuiteId)}`);
+        const run = await apiRequest<{ id?: string } | null>(`/benchmark/v3/runs/${encodeURIComponent(benchmarkRunId)}`);
         if (!active) return;
-        setBenchmarkSuiteLabel(suite?.name || benchmarkSuiteId);
+        setBenchmarkRunLabel(run?.id ? `BM-${run.id.slice(0, 8).toUpperCase()}` : benchmarkRunId);
       } catch {
         if (!active) return;
-        setBenchmarkSuiteLabel(benchmarkSuiteId);
+        setBenchmarkRunLabel(benchmarkRunId);
       }
     };
-    void loadSuiteLabel();
+    void loadRunLabel();
     return () => { active = false; };
-  }, [isBenchmarkSuiteRoute, benchmarkSuiteId]);
+  }, [isBenchmarkRunRoute, benchmarkRunId]);
 
   useEffect(() => {
     if (!user || typeof window === 'undefined') {
@@ -467,11 +472,11 @@ export function AppShell(): JSX.Element {
                         </button>
                       </>
                     )}
-                    {isBenchmarkSuiteRoute && benchmarkSuiteId && (
+                    {isBenchmarkRunRoute && benchmarkRunId && (
                       <>
                         <span>/</span>
                         <button type="button" onClick={() => navigate(location.pathname)}>
-                          {benchmarkSuiteLabel || benchmarkSuiteId}
+                          {benchmarkRunLabel || benchmarkRunId}
                         </button>
                       </>
                     )}

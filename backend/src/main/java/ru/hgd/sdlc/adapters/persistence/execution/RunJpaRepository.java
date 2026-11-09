@@ -25,7 +25,7 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
 
     @Query("""
             select new ru.hgd.sdlc.application.execution.port.out.RunCleanupCandidate(
-                r.id, r.status, r.createdAt, r.queuedAt, r.startedAt, r.finishedAt, r.workspaceRoot)
+                r.id, r.status, r.createdAt, r.queuedAt, r.startedAt, r.finishedAt, r.workspaceRoot, r.benchmarkProtected)
             from RunEntity r
             order by r.createdAt desc
             """)
@@ -38,7 +38,7 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
     @Query("""
             update RunEntity r
             set r.clearedAt = :clearedAt, r.resourceVersion = r.resourceVersion + 1
-            where r.id = :id and r.clearedAt is null
+            where r.id = :id and r.clearedAt is null and r.benchmarkProtected = false
             """)
     int markCleared(@Param("id") UUID id, @Param("clearedAt") Instant clearedAt);
 

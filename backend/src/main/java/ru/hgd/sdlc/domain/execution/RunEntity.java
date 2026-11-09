@@ -173,6 +173,10 @@ public class RunEntity {
     @Column(name = "cleared_at")
     private Instant clearedAt;
 
+    @Column(name = "benchmark_protected", nullable = false)
+    @Builder.Default
+    private boolean benchmarkProtected = false;
+
     @Version
     @Column(name = "resource_version", nullable = false)
     private long resourceVersion;

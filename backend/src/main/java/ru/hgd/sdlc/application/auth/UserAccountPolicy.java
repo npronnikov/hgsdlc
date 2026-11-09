@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.application.auth;
 
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService;
+import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.Locale;

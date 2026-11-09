@@ -1,4 +1,3 @@
-export { RegistryPage } from './suites/ui/registry/RegistryPage';
-export { WizardPage } from './suites/ui/wizard';
-export { SuitePage } from './suites/ui/suite/SuitePage';
-export { TasksDirField } from './tasks/ui/TasksDirField';
+export { BenchmarkRegistryPage as RegistryPage } from './v3/ui/BenchmarkRegistryPage';
+export { BenchmarkWizardPage as WizardPage } from './v3/ui/BenchmarkWizardPage';
+export { BenchmarkRunPage } from './v3/ui/BenchmarkRunPage';

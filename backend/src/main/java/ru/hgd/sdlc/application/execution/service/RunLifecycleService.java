@@ -545,6 +545,9 @@ public class RunLifecycleService {
 
     private RunEntity resumeRunLocked(UUID runId) {
         RunEntity run = getRunEntity(runId);
+        if (run.isBenchmarkProtected() && run.getLaunchSource() != RunLaunchSource.BENCHMARK) {
+            throw new ConflictException("Protected benchmark source Run cannot be resumed");
+        }
         if (run.getClearedAt() != null) {
             throw new ConflictException("Run workspace was cleaned: run continuation is unavailable, restart the whole flow instead");
         }
@@ -592,6 +595,9 @@ public class RunLifecycleService {
 
     private RunEntity retryRunLocked(UUID runId, User user) {
         RunEntity run = getRunEntity(runId);
+        if (run.isBenchmarkProtected()) {
+            throw new ConflictException("Protected benchmark Run cannot be retried");
+        }
         if (run.isDebugMode()) {
             throw new ConflictException("DEBUG_CONTINUATION_REQUIRED");
         }

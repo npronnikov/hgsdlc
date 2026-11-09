@@ -1,0 +1,212 @@
+package ru.hgd.sdlc.application.benchmark;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.networknt.schema.JsonSchemaFactory;
+import com.networknt.schema.SpecVersion;
+import lombok.RequiredArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
+import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.domain.execution.AiSessionMode;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.UUID;
+
+/** Final-only ACP evaluation. A failed or invalid attempt never contributes a score. */
+@Service
+@RequiredArgsConstructor
+public class BenchmarkJudgeService {
+    private static final Logger log = LoggerFactory.getLogger(BenchmarkJudgeService.class);
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper json;
+    private final AcpRuntimePort acp;
+    private final AcpProcessLifecyclePort processes;
+    private final ExecutionRunRepository runs;
+    private final BenchmarkBasketService baskets;
+
+    private record Pending(UUID caseId, UUID sourceId, UUID candidateId, String sourceManifest,
+                           String runConfig, UUID configId, String root,
+                           String model, String instruction, String skillsJson, String subagentsJson,
+                           String schema, String schemaHash) {}
+
+    @Scheduled(fixedDelayString = "${benchmark.judge-interval-ms:10000}",
+            initialDelayString = "${benchmark.judge-initial-delay-ms:22000}")
+    public void judgePending() {
+        for (UUID stale : jdbc.query("SELECT id FROM benchmark_run_cases WHERE status='JUDGING' AND judge_status='RUNNING' AND dispatch_lease_until < ?",
+                (rs, row) -> rs.getObject(1, UUID.class), Timestamp.from(Instant.now()))) {
+            jdbc.update("UPDATE benchmark_evaluations SET status='INTERRUPTED', validation_errors_json='[\"Judge process interrupted\"]', finished_at=? WHERE run_case_id=? AND status='RUNNING'",
+                    Timestamp.from(Instant.now()), stale);
+            jdbc.update("UPDATE benchmark_run_cases SET judge_status='PENDING', dispatch_lease_until=NULL WHERE id=? AND judge_status='RUNNING'", stale);
+        }
+        List<Pending> pending = jdbc.query("""
+                SELECT c.id, c.source_run_id, c.candidate_run_id, c.source_manifest_json,
+                       r.config_json, j.id AS config_id, e.root_path,
+                       j.model, j.instruction, j.skills_json, j.subagents_json, j.schema_json, j.schema_hash
+                FROM benchmark_run_cases c JOIN benchmark_runs r ON r.id=c.benchmark_run_id
+                     JOIN benchmark_judge_configs j ON j.id=r.judge_config_id
+                     JOIN benchmark_case_evidence e ON e.run_case_id=c.id
+                WHERE c.status='JUDGING' AND c.judge_status='PENDING' AND r.status='RUNNING'
+                ORDER BY r.started_at, c.ordinal
+                """, (rs, row) -> new Pending(rs.getObject("id", UUID.class),
+                rs.getObject("source_run_id", UUID.class), rs.getObject("candidate_run_id", UUID.class),
+                rs.getString("source_manifest_json"), rs.getString("config_json"), rs.getObject("config_id", UUID.class),
+                rs.getString("root_path"), rs.getString("model"), rs.getString("instruction"),
+                rs.getString("skills_json"), rs.getString("subagents_json"),
+                rs.getString("schema_json"), rs.getString("schema_hash")));
+        for (Pending item : pending) {
+            int claimed = jdbc.update("UPDATE benchmark_run_cases SET judge_status='RUNNING', dispatch_lease_until=? WHERE id=? AND status='JUDGING' AND judge_status='PENDING'",
+                    Timestamp.from(Instant.now().plus(2, ChronoUnit.HOURS)), item.caseId());
+            if (claimed != 1) continue;
+            evaluate(item);
+        }
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public void retry(UUID caseId) {
+        List<UUID> benchmarkIds = jdbc.query("SELECT benchmark_run_id FROM benchmark_run_cases WHERE id=?",
+                (rs, row) -> rs.getObject(1, UUID.class), caseId);
+        if (benchmarkIds.isEmpty()) throw new ru.hgd.sdlc.domain.shared.NotFoundException("Benchmark case not found: " + caseId);
+        int updated = jdbc.update("""
+                UPDATE benchmark_run_cases SET status='JUDGING', judge_status='PENDING',
+                    dispatch_lease_until=NULL, error_code=NULL, error_message=NULL, resource_version=resource_version+1
+                WHERE id=? AND status='EVALUATION_FAILED' AND EXISTS
+                    (SELECT 1 FROM benchmark_case_evidence e WHERE e.run_case_id=benchmark_run_cases.id)
+                  AND source_run_id IS NOT NULL AND candidate_run_id IS NOT NULL
+                """, caseId);
+        if (updated != 1) throw new ru.hgd.sdlc.domain.shared.ConflictException("Final Judge retry requires failed evaluation and complete evidence");
+        jdbc.update("UPDATE benchmark_runs SET status='RUNNING', finished_at=NULL, resource_version=resource_version+1 WHERE id=?",
+                benchmarkIds.getFirst());
+    }
+
+    private void evaluate(Pending item) {
+        try {
+            if (item.sourceId() == null || item.candidateId() == null) {
+                throw new IllegalStateException("Source or candidate Run was explicitly purged");
+            }
+            List<String> aliases = json.convertValue(json.readTree(item.runConfig()).path("repository_aliases"),
+                    json.getTypeFactory().constructCollectionType(List.class, String.class));
+            var health = baskets.health(item.sourceId(), aliases);
+            if (!"HEALTHY".equals(health.status()) || !item.sourceManifest().equals(json.writeValueAsString(health.manifest()))) {
+                throw new IllegalStateException("Source Run health changed: " + health.reason());
+            }
+            jdbc.update("UPDATE benchmark_run_cases SET availability_status='HEALTHY', health_reason=NULL, health_checked_at=? WHERE id=?",
+                    Timestamp.from(health.checkedAt()), item.caseId());
+        } catch (Exception ex) {
+            jdbc.update("UPDATE benchmark_run_cases SET status='EVIDENCE_FAILED', judge_status='NOT_RUN', availability_status='UNAVAILABLE', health_reason=?, health_checked_at=?, dispatch_lease_until=NULL WHERE id=?",
+                    ex.getMessage(), Timestamp.from(Instant.now()), item.caseId());
+            return;
+        }
+        UUID evaluationId = UUID.randomUUID();
+        int attempt = jdbc.queryForObject("SELECT COALESCE(MAX(attempt_no),0)+1 FROM benchmark_evaluations WHERE run_case_id=?",
+                Integer.class, item.caseId());
+        jdbc.update("INSERT INTO benchmark_evaluations(id, run_case_id, judge_config_id, attempt_no, status, schema_hash, model, instruction_hash, skills_json, subagents_json, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                evaluationId, item.caseId(), item.configId(), attempt, "RUNNING", item.schemaHash(), item.model(),
+                hash(item.instruction()), item.skillsJson(), item.subagentsJson(), Timestamp.from(Instant.now()));
+        String raw = null;
+        try {
+            RunEntity candidate = runs.findById(item.candidateId())
+                    .orElseThrow(() -> new IllegalStateException("Candidate Run was explicitly purged"));
+            String codingAgent = json.readTree(candidate.getFlowSnapshotJson()).path("coding_agent").asText("qwen");
+            Path judgeRoot = Path.of(item.root()).resolve("judge");
+            Path resultFile = judgeRoot.resolve("attempt-" + attempt + "-result.json");
+            Path promptFile = judgeRoot.resolve("attempt-" + attempt + ".prompt.md");
+            Path stdoutFile = judgeRoot.resolve("attempt-" + attempt + ".stdout.log");
+            Path stderrFile = judgeRoot.resolve("attempt-" + attempt + ".stderr.log");
+            String prompt = item.instruction() + "\n\n"
+                    + "Read ../base and ../challenger without editing them. Use evidence-manifest.json, patches/ and process-metrics.json. "
+                    + "Evaluate REFERENCE and CHALLENGER using the same criteria. "
+                    + "Return JSON matching this schema and write it to " + resultFile.getFileName() + " in this judge directory. "
+                    + "PASS requires completeness >=90, correctness >=90, test_coverage >=80, "
+                    + "critical_vulnerabilities=0 and critical_errors=0. Missing evidence must be described in findings and yields FAIL.\n\n"
+                    + "Schema:\n" + item.schema() + "\nSkills: " + item.skillsJson()
+                    + "\nSubagents: " + item.subagentsJson();
+            Files.writeString(promptFile, prompt, StandardCharsets.UTF_8);
+            RunEntity judgeRun = RunEntity.builder().id(evaluationId).workspaceRoot(judgeRoot.toString())
+                    .flowSnapshotJson("{}").build();
+            NodeModel judgeNode = NodeModel.builder().id("final-judge").nodeKind("ai")
+                    .type("ai").model(item.model()).instruction(prompt).build();
+            NodeExecutionEntity execution = NodeExecutionEntity.builder().id(UUID.randomUUID())
+                    .runId(evaluationId).nodeId("final-judge").nodeKind("ai").attemptNo(attempt)
+                    .startedAt(Instant.now()).build();
+            AcpTurnResult turn;
+            try {
+                turn = acp.executeNodeTurn(new AcpRuntimePort.NodeTurnRequest(judgeRun, judgeNode, execution,
+                        codingAgent, judgeRoot, promptFile, stdoutFile, stderrFile, item.model(),
+                        AiSessionMode.ISOLATED_ATTEMPT_SESSIONS, AcpSessionOperation.NEW_SESSION,
+                        null, null, null, List.of(), java.util.Map.of(), ""));
+            } finally {
+                processes.stop(evaluationId, "Final Judge attempt finished");
+            }
+            raw = Files.isRegularFile(resultFile) ? Files.readString(resultFile) : turn.text();
+            JsonNode result = json.readTree(raw);
+            List<String> errors = validate(item.schema(), result);
+            if (!errors.isEmpty()) throw new InvalidResult(String.join("; ", errors));
+            jdbc.update("UPDATE benchmark_evaluations SET status='VALID', raw_response=?, reference_result_json=?, challenger_result_json=?, validation_errors_json='[]', finished_at=? WHERE id=?",
+                    raw, result.path("reference").toString(), result.path("challenger").toString(), Timestamp.from(Instant.now()), evaluationId);
+            jdbc.update("UPDATE benchmark_run_cases SET status='EVALUATED', judge_status='VALID', dispatch_lease_until=NULL, error_code=NULL, error_message=NULL WHERE id=?",
+                    item.caseId());
+        } catch (Exception ex) {
+            log.error("benchmark_final_judge_failed case_id={} evaluation_id={}", item.caseId(), evaluationId, ex);
+            String reason = ex.getMessage() == null ? "Final Judge failed" : ex.getMessage();
+            jdbc.update("UPDATE benchmark_evaluations SET status='INVALID', raw_response=?, validation_errors_json=?, finished_at=? WHERE id=?",
+                    raw, toErrorJson(reason), Timestamp.from(Instant.now()), evaluationId);
+            jdbc.update("UPDATE benchmark_run_cases SET status='EVALUATION_FAILED', judge_status='INVALID', dispatch_lease_until=NULL, error_code='JUDGE_INVALID', error_message=? WHERE id=?",
+                    reason, item.caseId());
+        }
+    }
+
+    private List<String> validate(String customSchema, JsonNode result) {
+        List<String> errors = new ArrayList<>();
+        var factory = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012);
+        for (String schema : List.of(BenchmarkRunService.CORE_SCHEMA, customSchema)) {
+            for (var error : factory.getSchema(schema).validate(result)) errors.add(error.getMessage());
+        }
+        for (String subject : List.of("reference", "challenger")) {
+            JsonNode score = result.path(subject);
+            boolean passes = score.path("completeness").asInt() >= 90
+                    && score.path("correctness").asInt() >= 90
+                    && score.path("test_coverage").asInt() >= 80
+                    && score.path("critical_vulnerabilities").asInt() == 0
+                    && score.path("critical_errors").asInt() == 0;
+            if ("PASS".equals(score.path("verdict").asText()) && !passes) {
+                errors.add(subject + " PASS violates core thresholds");
+            }
+        }
+        return errors;
+    }
+
+    private static String toErrorJson(String message) {
+        try { return new ObjectMapper().writeValueAsString(List.of(message)); }
+        catch (Exception ex) { return "[]"; }
+    }
+
+    private static String hash(String value) {
+        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8))); }
+        catch (NoSuchAlgorithmException ex) { throw new IllegalStateException(ex); }
+    }
+
+    private static final class InvalidResult extends RuntimeException {
+        private InvalidResult(String message) { super(message); }
+    }
+}

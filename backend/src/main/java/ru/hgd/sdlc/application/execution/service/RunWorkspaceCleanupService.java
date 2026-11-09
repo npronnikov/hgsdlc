@@ -185,6 +185,7 @@ public class RunWorkspaceCleanupService {
         int retentionDaysTerminal = settingStore.getWorkspaceRetentionDaysTerminal();
         int retentionDaysActive = settingStore.getWorkspaceRetentionDaysActive();
         for (RunCleanupCandidate run : runs) {
+            if (run.benchmarkProtected()) continue;
             Instant lastActivity = lastActivityByRunId.get(run.id());
             if (lastActivity == null) {
                 continue;
@@ -220,6 +221,7 @@ public class RunWorkspaceCleanupService {
             return;
         }
         List<RunCleanupCandidate> candidates = runs.stream()
+                .filter(run -> !run.benchmarkProtected())
                 .filter(run -> !ageCleanedRunIds.contains(run.id()))
                 .filter(run -> run.status() != RunStatus.RUNNING)
                 .filter(run -> lastActivityByRunId.get(run.id()) != null)
@@ -252,6 +254,7 @@ public class RunWorkspaceCleanupService {
             Instant now,
             List<RunWorkspaceCleanupLogEntity> logEntries
     ) {
+        if (run.benchmarkProtected()) return;
         // размер меряем вне лока: read-only обход дерева не должен держать per-run лок
         // (метрика байтов, неточность при гонке приемлема)
         long sizeBytes = measureRunSize(run);
@@ -324,10 +327,13 @@ public class RunWorkspaceCleanupService {
             if (deletable.isEmpty()) {
                 return;
             }
-            discardLocalSnapshots(run, runRoot, reason);
             // пометка ДО удаления: крах посреди удаления не должен оставлять ран
             // очищенным на диске, но без cleared_at (ретрай останется разрешён)
-            runRepository.markCleared(run.id(), now);
+            if (!runRepository.markCleared(run.id(), now)) {
+                log.info("workspace_cleanup_skip_protected_or_cleared run_id={}", run.id());
+                return;
+            }
+            discardLocalSnapshots(run, runRoot, reason);
             for (Path child : deletable) {
                 deleteRecursively(child);
             }

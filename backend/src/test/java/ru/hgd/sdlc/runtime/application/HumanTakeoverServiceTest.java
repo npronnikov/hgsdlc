@@ -185,7 +185,7 @@ class HumanTakeoverServiceTest {
                 identityPort,
                 clockPort,
                 new RunWorkflowLockService(),
-                new ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService(null),
+                new ru.hgd.sdlc.application.benchmark.BenchGatePolicyService(null),
                 Mockito.mock(ru.hgd.sdlc.application.execution.support.GateReviewPolicyService.class)
         , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())),
                 templateService, new InstructionTemplateRenderer(),

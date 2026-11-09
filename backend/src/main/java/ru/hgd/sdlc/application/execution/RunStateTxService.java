@@ -130,6 +130,7 @@ public class RunStateTxService {
                 .modelResolutionJson(modelResolutionJson)
                 .checkpointMode("PER_ATTEMPT")
                 .launchSource(launchSource)
+                .benchmarkProtected(launchSource == RunLaunchSource.BENCHMARK)
                 .aiSessionMode(aiSessionMode)
                 .runSessionId(runSessionId)
                 .publishMode(publishMode)

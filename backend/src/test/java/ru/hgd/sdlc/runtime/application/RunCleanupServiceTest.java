@@ -4,7 +4,6 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
-import ru.hgd.sdlc.application.benchmark.port.out.BenchSuiteRepository;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
@@ -44,7 +43,6 @@ class RunCleanupServiceTest {
     private ExecutionRunScheduleRepository runScheduleRepository;
     private RunRepositoryRepository runRepositoryRepository;
     private ProjectRepository projectRepository;
-    private BenchSuiteRepository benchSuiteRepository;
     private RunWorkspacePaths runWorkspacePaths;
     private WorkspacePort workspacePort;
     private ClockPort clockPort;
@@ -63,7 +61,6 @@ class RunCleanupServiceTest {
         runScheduleRepository = Mockito.mock(ExecutionRunScheduleRepository.class);
         runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
         projectRepository = Mockito.mock(ProjectRepository.class);
-        benchSuiteRepository = Mockito.mock(BenchSuiteRepository.class);
         runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         workspacePort = Mockito.mock(WorkspacePort.class);
         clockPort = Mockito.mock(ClockPort.class);
@@ -78,7 +75,6 @@ class RunCleanupServiceTest {
         service = new RunCleanupService(
                 runRepository,
                 gateInstanceRepository,
-                benchSuiteRepository,
                 // real TxService over the same mocks: the service delegates all DB writes to it
                 new RunCleanupTxService(
                         gateChatStore,
@@ -217,7 +213,7 @@ class RunCleanupServiceTest {
     }
 
     @Test
-    void purgeRunsBeforeKeepsRunsReferencedByBenchmarkCells() throws Exception {
+    void purgeRunsBeforeKeepsProtectedBenchmarkRunsByDefault() throws Exception {
         Instant cutoff = Instant.parse("2026-05-01T00:00:00Z");
         UUID benchRunId = UUID.randomUUID();
         UUID plainRunId = UUID.randomUUID();
@@ -232,6 +228,7 @@ class RunCleanupServiceTest {
                 .featureRequest("cleanup")
                 .createdBy("tester")
                 .createdAt(Instant.parse("2026-04-01T00:00:00Z"))
+                .benchmarkProtected(true)
                 .build();
         RunEntity plainRun = RunEntity.builder()
                 .id(plainRunId)
@@ -248,7 +245,6 @@ class RunCleanupServiceTest {
 
         Mockito.when(runRepository.findByCreatedAtBeforeOrderByCreatedAtAsc(cutoff))
                 .thenReturn(List.of(benchRun, plainRun));
-        Mockito.when(benchSuiteRepository.findReferencedRunIds()).thenReturn(java.util.Set.of(benchRunId));
         Mockito.when(gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(List.of(plainRunId))).thenReturn(List.of());
         Mockito.when(runScheduleRepository.findByLastRunIdIn(List.of(plainRunId))).thenReturn(List.of());
         Mockito.when(projectRepository.findByLastRunIdIn(List.of(plainRunId))).thenReturn(List.of());

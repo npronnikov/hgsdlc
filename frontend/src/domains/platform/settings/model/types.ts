@@ -245,6 +245,7 @@ export interface WorkspaceCleanupStatus {
 export interface RunPurgeResult {
   candidate_run_count: number;
   workspace_directory_count: number;
+  protected_run_count: number;
 }
 
 /** Текущие значения «Настроек сервера» (PUT /settings/runtime отправляет только их). */

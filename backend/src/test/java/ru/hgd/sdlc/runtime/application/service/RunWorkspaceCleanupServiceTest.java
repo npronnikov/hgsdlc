@@ -214,6 +214,8 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
         ));
         Mockito.when(staleRepository.findStatusById(promotedRun.getId())).thenReturn(Optional.of(RunStatus.RUNNING));
         Mockito.when(staleRepository.findStatusById(staleRun.getId())).thenReturn(Optional.of(RunStatus.WAITING_GATE));
+        Mockito.when(staleRepository.markCleared(Mockito.eq(staleRun.getId()), Mockito.any()))
+                .thenReturn(true);
         RunWorkspaceCleanupService staleService = new RunWorkspaceCleanupService(
                 staleRepository,
                 auditEventRepository,
@@ -387,6 +389,8 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
         Mockito.when(staleRepository.findStatusById(promotedRun.getId())).thenReturn(Optional.of(RunStatus.RUNNING));
         Mockito.when(staleRepository.findStatusById(queuedRun.getId())).thenReturn(Optional.of(RunStatus.QUEUED));
         Mockito.when(staleRepository.findStatusById(terminalRun.getId())).thenReturn(Optional.of(RunStatus.COMPLETED));
+        Mockito.when(staleRepository.markCleared(Mockito.eq(terminalRun.getId()), Mockito.any()))
+                .thenReturn(true);
         FAKE_DISK_SPACE.enqueueUsable(0L, 0L, 0L, 0L);
         RunWorkspaceCleanupService staleService = new RunWorkspaceCleanupService(
                 staleRepository,

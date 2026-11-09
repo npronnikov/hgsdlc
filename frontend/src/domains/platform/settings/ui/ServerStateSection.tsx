@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { Button, DatePicker, Form, Input, InputNumber, Modal, Segmented, Table, Typography } from 'antd';
+import { Button, Checkbox, DatePicker, Form, Input, InputNumber, Modal, Segmented, Table, Typography } from 'antd';
 import { LeftOutlined, RightOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
@@ -63,13 +63,15 @@ export function ServerStateSection({
   const settingsApplied = useRef(false);
   const [purgeOpen, setPurgeOpen] = useState(false);
   const [purgeDate, setPurgeDate] = useState<Dayjs | null>(null);
+  const [includeBenchmarkRuns, setIncludeBenchmarkRuns] = useState(false);
 
   const handlePurge = async (): Promise<void> => {
     if (!purgeDate || purgeDate.isAfter(dayjs().subtract(1, 'day'), 'day')) return;
-    const deleted = await triggerPurge(purgeDate.add(1, 'day').startOf('day').toISOString());
+    const deleted = await triggerPurge(purgeDate.add(1, 'day').startOf('day').toISOString(), includeBenchmarkRuns);
     if (deleted) {
       setPurgeOpen(false);
       setPurgeDate(null);
+      setIncludeBenchmarkRuns(false);
     }
   };
 
@@ -299,6 +301,7 @@ export function ServerStateSection({
           if (!running) {
             setPurgeOpen(false);
             setPurgeDate(null);
+            setIncludeBenchmarkRuns(false);
           }
         }}
         onOk={() => void handlePurge()}
@@ -323,6 +326,11 @@ export function ServerStateSection({
           disabled={running}
           disabledDate={(date) => date.isAfter(dayjs().subtract(1, 'day'), 'day')}
         />
+        <div style={{ marginTop: 16 }}>
+          <Checkbox checked={includeBenchmarkRuns} onChange={(event) => setIncludeBenchmarkRuns(event.target.checked)} disabled={running}>
+            {t('settingsPage.includeBenchmarkRuns')}
+          </Checkbox>
+        </div>
       </Modal>}
       {mode === 'cleanup' && <SettingSection
         title={t('settingsPage.workspaceCleanup')}

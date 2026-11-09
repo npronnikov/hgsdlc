@@ -133,7 +133,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         run = runRepository.save(run);
 
         decisions.approveGate(gate.getId(), new ApproveGateCommand(gate.getResourceVersion(), null, null),
-                ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService.benchmarkSystemUser());
+                ru.hgd.sdlc.application.benchmark.BenchGatePolicyService.benchmarkSystemUser());
 
         var identity = org.mockito.ArgumentCaptor.forClass(GateCommitIdentityResolver.ApprovalIdentity.class);
         verify(commits).commitApproveRepositories(any(), any(), any(), eq("benchmark-system"), identity.capture());

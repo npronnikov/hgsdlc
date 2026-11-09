@@ -1,0 +1,290 @@
+package ru.hgd.sdlc.application.benchmark;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
+import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
+/** Persistent basket whose cases are complete, locally verifiable production Runs. */
+@Service
+@RequiredArgsConstructor
+public class BenchmarkBasketService {
+    private static final Set<RunLaunchSource> SOURCE_TYPES = Set.of(
+            RunLaunchSource.PRODUCT_UI, RunLaunchSource.RUN_CONSOLE,
+            RunLaunchSource.SCHEDULE, RunLaunchSource.EXTERNAL_API);
+
+    private final JdbcTemplate jdbc;
+    private final ExecutionRunRepository runs;
+    private final RunRepositoryRepository runRepositories;
+    private final RunWorkspacePaths paths;
+    private final ObjectMapper json;
+
+    public record SourceOption(UUID runId, String featureRequest, Instant finishedAt, String flow,
+                               List<String> aliases, boolean protectedRun) {}
+    public record Health(Instant checkedAt, String status, String reason, Map<String, Object> manifest) {}
+    public record Basket(UUID id, UUID projectId, String referenceFlow, List<String> aliases,
+                         long resourceVersion, List<BasketCase> cases) {}
+    public record BasketCase(UUID id, UUID sourceRunId, String featureRequest, String healthStatus,
+                             String healthReason, Instant checkedAt) {}
+
+    public List<SourceOption> eligibleSources(UUID projectId, String flow, List<String> aliases) {
+        List<String> normalized = normalizeAliases(aliases);
+        if (flow == null || flow.isBlank()) throw new ValidationException("reference_flow is required");
+        return runs.findByProjectIdOrderByCreatedAtDesc(projectId).stream()
+                .filter(run -> isEligible(run, projectId, flow, normalized))
+                .map(run -> new SourceOption(run.getId(), run.getFeatureRequest(), run.getFinishedAt(),
+                        run.getFlowCanonicalName(), normalized, run.isBenchmarkProtected()))
+                .toList();
+    }
+
+    @Transactional
+    public UUID create(UUID projectId, String referenceFlow, List<String> aliases, String actor) {
+        if (projectId == null || referenceFlow == null || referenceFlow.isBlank()) {
+            throw new ValidationException("project_id and reference_flow are required");
+        }
+        List<String> normalized = normalizeAliases(aliases);
+        UUID id = UUID.randomUUID();
+        Instant now = Instant.now();
+        jdbc.update("INSERT INTO benchmark_baskets(id, project_id, reference_flow, repository_aliases_json, created_by, created_at, updated_at, resource_version) VALUES(?,?,?,?,?,?,?,0)",
+                id, projectId, referenceFlow, encode(normalized), actor, Timestamp.from(now), Timestamp.from(now));
+        return id;
+    }
+
+    public Basket get(UUID basketId) {
+        List<Basket> rows = jdbc.query("SELECT id, project_id, reference_flow, repository_aliases_json, resource_version FROM benchmark_baskets WHERE id=?",
+                (rs, row) -> new Basket(rs.getObject("id", UUID.class), rs.getObject("project_id", UUID.class),
+                        rs.getString("reference_flow"), decodeAliases(rs.getString("repository_aliases_json")),
+                        rs.getLong("resource_version"), List.of()), basketId);
+        if (rows.isEmpty()) throw new NotFoundException("Benchmark basket not found: " + basketId);
+        Basket basket = rows.getFirst();
+        List<BasketCase> cases = jdbc.query("SELECT id, source_run_uuid, feature_request, health_status, health_reason, checked_at FROM benchmark_basket_cases WHERE basket_id=? ORDER BY created_at, id",
+                (rs, row) -> new BasketCase(rs.getObject("id", UUID.class), rs.getObject("source_run_uuid", UUID.class),
+                        rs.getString("feature_request"), rs.getString("health_status"),
+                        rs.getString("health_reason"), rs.getTimestamp("checked_at").toInstant()), basketId);
+        return new Basket(basket.id(), basket.projectId(), basket.referenceFlow(), basket.aliases(), basket.resourceVersion(), cases);
+    }
+
+    @Transactional
+    public Basket addCase(UUID basketId, UUID sourceRunId) {
+        lockBasket(basketId);
+        Basket basket = get(basketId);
+        RunEntity run = runs.findByIdForUpdate(sourceRunId)
+                .orElseThrow(() -> new NotFoundException("Source Run not found: " + sourceRunId));
+        if (!isEligible(run, basket.projectId(), basket.referenceFlow(), basket.aliases())) {
+            throw new ValidationException("Source Run is outside basket scope or is not a completed production Run");
+        }
+        Health health = inspect(run, basket.aliases());
+        if (!"HEALTHY".equals(health.status())) throw new ValidationException(health.reason());
+        String manifest = encode(health.manifest());
+        Instant now = Instant.now();
+        jdbc.update("INSERT INTO benchmark_basket_cases(id, basket_id, source_run_id, source_run_uuid, source_snapshot_hash, source_manifest_json, feature_request, checked_at, health_status, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                UUID.randomUUID(), basketId, run.getId(), run.getId(), sha256(run.getFlowSnapshotJson().getBytes(StandardCharsets.UTF_8)),
+                manifest, run.getFeatureRequest(), Timestamp.from(now), "HEALTHY", Timestamp.from(now));
+        if (!run.isBenchmarkProtected()) {
+            run.setBenchmarkProtected(true);
+            runs.save(run);
+            runs.flush();
+        }
+        jdbc.update("UPDATE benchmark_baskets SET updated_at=?, resource_version=resource_version+1 WHERE id=?", Timestamp.from(now), basketId);
+        return get(basketId);
+    }
+
+    @Transactional
+    public Basket removeCase(UUID basketId, UUID caseId) {
+        lockBasket(basketId);
+        int removed = jdbc.update("DELETE FROM benchmark_basket_cases WHERE basket_id=? AND id=?", basketId, caseId);
+        if (removed == 0) throw new NotFoundException("Benchmark basket case not found: " + caseId);
+        jdbc.update("UPDATE benchmark_baskets SET updated_at=?, resource_version=resource_version+1 WHERE id=?", Timestamp.from(Instant.now()), basketId);
+        return get(basketId);
+    }
+
+    public Health health(UUID sourceRunId, List<String> aliases) {
+        RunEntity run = runs.findById(sourceRunId).orElse(null);
+        if (run == null) return new Health(Instant.now(), "UNAVAILABLE", "Source Run was explicitly purged", Map.of());
+        return inspect(run, normalizeAliases(aliases));
+    }
+
+    public void lockBasket(UUID basketId) {
+        List<UUID> rows = jdbc.query("SELECT id FROM benchmark_baskets WHERE id=? FOR UPDATE",
+                (rs, row) -> rs.getObject(1, UUID.class), basketId);
+        if (rows.isEmpty()) throw new NotFoundException("Benchmark basket not found: " + basketId);
+    }
+
+    private boolean isEligible(RunEntity run, UUID projectId, String flow, List<String> aliases) {
+        if (!run.getProjectId().equals(projectId) || !flow.equals(run.getFlowCanonicalName())
+                || run.getStatus() != RunStatus.COMPLETED || run.isDebugMode()
+                || !SOURCE_TYPES.contains(run.getLaunchSource()) || run.getClearedAt() != null) return false;
+        List<String> actual = runRepositories.findByRunIdOrderBySelectionOrderAscAliasAsc(run.getId()).stream()
+                .map(RunRepositoryEntity::getAlias).sorted().toList();
+        return actual.equals(aliases);
+    }
+
+    private Health inspect(RunEntity run, List<String> aliases) {
+        Instant checkedAt = Instant.now();
+        try {
+            if (run.getStatus() != RunStatus.COMPLETED || run.getClearedAt() != null) {
+                throw new ConflictException("Source Run is not complete or workspace was cleaned");
+            }
+            Path root = paths.resolveRunWorkspaceRoot(run);
+            Path runtime = root.resolve(".hgsdlc");
+            if (!Files.isDirectory(runtime, LinkOption.NOFOLLOW_LINKS)) {
+                throw new ConflictException("Source Run .hgsdlc directory is missing");
+            }
+            List<RunRepositoryEntity> repositories = runRepositories.findByRunIdOrderBySelectionOrderAscAliasAsc(run.getId());
+            if (!repositories.stream().map(RunRepositoryEntity::getAlias).sorted().toList().equals(aliases)) {
+                throw new ConflictException("Source Run repository aliases changed");
+            }
+            Map<String, Object> repositoryManifest = new LinkedHashMap<>();
+            for (RunRepositoryEntity repository : repositories) {
+                String alias = repository.getAlias();
+                Path repo = root.resolve(alias).normalize();
+                Path git = repo.resolve(".git");
+                if (!repo.startsWith(root) || !Files.isDirectory(git, LinkOption.NOFOLLOW_LINKS)
+                        || Files.exists(git.resolve("objects/info/alternates"))) {
+                    throw new ConflictException("Missing or non-self-contained local Git checkout: " + alias);
+                }
+                String base = repository.getBaseHeadSha();
+                if (base == null || !base.matches("[0-9a-fA-F]{40,64}")) {
+                    throw new ConflictException("Missing B[" + alias + "] base SHA");
+                }
+                git(repo, "cat-file", "-e", base + "^{commit}");
+                String head = git(repo, "rev-parse", "HEAD");
+                git(repo, "cat-file", "-e", head + "^{commit}");
+                git(repo, "fsck", "--full", "--no-reflogs", "--no-dangling");
+                if (!"false".equals(git(repo, "rev-parse", "--is-shallow-repository"))) {
+                    throw new ConflictException("Shallow Git checkout is unsupported: " + alias);
+                }
+                repositoryManifest.put(alias, Map.of("base_sha", base, "head_sha", head,
+                        "repository_path", repo.toString(),
+                        "project_tree_sha256", checksumProjectTree(repo)));
+            }
+            Map<String, Object> manifest = new LinkedHashMap<>();
+            manifest.put("source_run_uuid", run.getId().toString());
+            manifest.put("flow_snapshot_sha256", sha256(run.getFlowSnapshotJson().getBytes(StandardCharsets.UTF_8)));
+            manifest.put("repositories", repositoryManifest);
+            manifest.put("runtime_artifacts_sha256", checksumTree(runtime));
+            return new Health(checkedAt, "HEALTHY", null, manifest);
+        } catch (IOException | RuntimeException ex) {
+            return new Health(checkedAt, "UNAVAILABLE", ex.getMessage(), Map.of());
+        }
+    }
+
+    private static Map<String, String> checksumTree(Path root) throws IOException {
+        Map<String, String> checksums = new LinkedHashMap<>();
+        try (var files = Files.walk(root)) {
+            for (Path file : files.sorted(Comparator.comparing(Path::toString)).toList()) {
+                if (Files.isSymbolicLink(file)) throw new IOException("Symlink in runtime artifacts: " + file);
+                if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) continue;
+                try (InputStream input = Files.newInputStream(file)) {
+                    MessageDigest digest = digest();
+                    byte[] buffer = new byte[8192];
+                    int length;
+                    while ((length = input.read(buffer)) >= 0) digest.update(buffer, 0, length);
+                    checksums.put(root.relativize(file).toString(), hex(digest.digest()));
+                }
+            }
+        }
+        return checksums;
+    }
+
+    private static String checksumProjectTree(Path root) throws IOException {
+        MessageDigest tree = digest();
+        try (var paths = Files.walk(root)) {
+            for (Path file : paths.sorted(Comparator.comparing(Path::toString)).toList()) {
+                Path relative = root.relativize(file);
+                if (relative.getNameCount() == 0 || relative.startsWith(".git") || relative.startsWith(".hgsdlc")) continue;
+                if (Files.isSymbolicLink(file)) throw new IOException("Project checkout contains a symlink: " + file);
+                if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) continue;
+                tree.update(relative.toString().getBytes(StandardCharsets.UTF_8));
+                try (InputStream input = Files.newInputStream(file)) {
+                    byte[] buffer = new byte[8192]; int n;
+                    while ((n = input.read(buffer)) >= 0) tree.update(buffer, 0, n);
+                }
+            }
+        }
+        return hex(tree.digest());
+    }
+
+    private static String git(Path repo, String... arguments) throws IOException {
+        List<String> command = new ArrayList<>();
+        command.add("git");
+        command.add("-C");
+        command.add(repo.toString());
+        command.addAll(List.of(arguments));
+        Process process = new ProcessBuilder(command).redirectErrorStream(true).start();
+        try {
+            if (!process.waitFor(30, TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                throw new IOException("Local Git validation timed out: " + repo);
+            }
+            String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+            if (process.exitValue() != 0) throw new IOException("Local Git validation failed: " + output);
+            return output;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Local Git validation interrupted", ex);
+        }
+    }
+
+    private static List<String> normalizeAliases(List<String> aliases) {
+        if (aliases == null || aliases.isEmpty()) throw new ValidationException("repository_aliases are required");
+        TreeSet<String> result = new TreeSet<>();
+        for (String alias : aliases) {
+            if (alias == null || !alias.matches("[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}")) {
+                throw new ValidationException("Invalid repository alias: " + alias);
+            }
+            if (!result.add(alias)) throw new ValidationException("Duplicate repository alias: " + alias);
+        }
+        return List.copyOf(result);
+    }
+
+    private String encode(Object value) {
+        try { return json.writeValueAsString(value); }
+        catch (JsonProcessingException ex) { throw new IllegalStateException(ex); }
+    }
+
+    private List<String> decodeAliases(String value) {
+        try { return json.readValue(value, json.getTypeFactory().constructCollectionType(List.class, String.class)); }
+        catch (JsonProcessingException ex) { throw new IllegalStateException(ex); }
+    }
+
+    private static MessageDigest digest() {
+        try { return MessageDigest.getInstance("SHA-256"); }
+        catch (NoSuchAlgorithmException ex) { throw new IllegalStateException(ex); }
+    }
+
+    private static String sha256(byte[] data) { return hex(digest().digest(data)); }
+    private static String hex(byte[] data) { return java.util.HexFormat.of().formatHex(data); }
+}

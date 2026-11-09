@@ -32,7 +32,7 @@ class GateReviewPolicyServiceTest {
     @Mock ExecutionGateInstanceRepository gates;
     @Mock ExecutionRunScheduleRepository schedules;
     @Mock TeamRepository teams;
-    @Mock ru.hgd.sdlc.application.benchmark.port.out.BenchSuiteRepository benchmarks;
+    @Mock org.springframework.jdbc.core.JdbcTemplate jdbc;
     private final UUID teamId = UUID.randomUUID();
     private final UUID projectId = UUID.randomUUID();
     private final UUID runId = UUID.randomUUID();
@@ -46,7 +46,7 @@ class GateReviewPolicyServiceTest {
         team = Team.builder().id(teamId).status(TeamStatus.ACTIVE).build();
         policy = new GateReviewPolicyService(new AuthorizationService(projects, runs, audits, gates, schedules, teams), projects, teams, runs,
                 mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class),
-                new ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService(benchmarks),
+                new ru.hgd.sdlc.application.benchmark.BenchGatePolicyService(jdbc),
                 new GateDecisionPolicyService(new com.fasterxml.jackson.databind.ObjectMapper(),
                         mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)), new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())));
     }
@@ -156,7 +156,7 @@ class GateReviewPolicyServiceTest {
     @Test
     void autoBenchmarkKeepsReplayAccessButDeniesFreshAssigneeAndReviewerActions() {
         accessibleTeamRun();
-        benchmarkMode(ru.hgd.sdlc.domain.benchmark.BenchGatesMode.AUTO_APPROVE);
+        benchmarkMode("AUTOMATIC");
         var actor = actor(TeamRole.QA);
         assertEquals(run, policy.requireReadAccess(runId, actor));
         assertEquals(run, policy.requireMutationAccess(runId, actor));
@@ -167,7 +167,7 @@ class GateReviewPolicyServiceTest {
     @Test
     void manualBenchmarkDoesNotOverrideExactReviewerRoleOrUuidOwnership() {
         accessibleTeamRun(); activeProjectTeam();
-        benchmarkMode(ru.hgd.sdlc.domain.benchmark.BenchGatesMode.MANUAL);
+        benchmarkMode("MANUAL");
         var qa = actor(TeamRole.QA);
         assertDoesNotThrow(() -> policy.requireMutationAccess(runId, qa));
         assertDoesNotThrow(() -> policy.requireReviewer(runId, TeamRole.QA, null, qa));
@@ -177,11 +177,11 @@ class GateReviewPolicyServiceTest {
         assertDoesNotThrow(() -> policy.requireReviewer(runId, TeamRole.QA, qa.getId(), qa));
     }
 
-    private void benchmarkMode(ru.hgd.sdlc.domain.benchmark.BenchGatesMode mode) {
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void benchmarkMode(String mode) {
         run.setLaunchSource(ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK);
-        var suite = ru.hgd.sdlc.domain.benchmark.BenchSuiteEntity.builder().id(UUID.randomUUID()).gates(mode).build();
-        var cell = ru.hgd.sdlc.domain.benchmark.BenchCellEntity.builder().id(UUID.randomUUID()).suiteId(suite.getId()).runId(runId).build();
-        when(benchmarks.findCellByRunId(runId)).thenReturn(Optional.of(cell));
-        when(benchmarks.findSuiteById(suite.getId())).thenReturn(Optional.of(suite));
+        when(jdbc.query(anyString(), any(org.springframework.jdbc.core.RowMapper.class), eq(runId)))
+                .thenReturn(java.util.List.of(mode));
     }
+
 }

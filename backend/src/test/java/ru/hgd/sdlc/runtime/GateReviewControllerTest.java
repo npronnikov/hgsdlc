@@ -37,8 +37,6 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
     @Autowired GateReviewCommentRepository comments;
     @Autowired ru.hgd.sdlc.application.execution.service.GateReviewCommentService commentService;
     @Autowired RunRepositoryRepository repositories;
-    @Autowired ru.hgd.sdlc.application.benchmark.port.out.BenchSuiteRepository benchmarks;
-    @Autowired ru.hgd.sdlc.application.benchmark.port.out.BenchTaskRepository benchmarkTasks;
     @SpyBean RuntimeCommandService runtime;
     @SpyBean ru.hgd.sdlc.application.execution.support.GateApproveCommitService commits;
     GateInstanceEntity gate;
@@ -577,7 +575,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
 
     @Test void automaticBenchmarkDeniesAllHumanApprovalPermissionsAndWrites() throws Exception {
         var sha = prepareGit();
-        benchmark(ru.hgd.sdlc.domain.benchmark.BenchGatesMode.AUTO_APPROVE);
+        benchmark("AUTOMATIC");
         var permissions = data(read(poToken, "review")).path("permissions");
         for (String action : List.of("can_approve", "can_rework", "can_start_review", "can_comment", "can_review_decide", "can_takeover")) {
             assertFalse(permissions.path(action).asBoolean(), action);
@@ -604,7 +602,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
 
     @Test void manualBenchmarkKeepsExactRoleAndOwnerPoliciesAndModeChangeAllowsCompletedReplayOnly() throws Exception {
         var sha = prepareGit();
-        var suite = benchmark(ru.hgd.sdlc.domain.benchmark.BenchGatesMode.MANUAL);
+        var suite = benchmark("MANUAL");
         assertTrue(data(read(poToken, "review")).path("permissions").path("can_start_review").asBoolean());
         assertFalse(data(read(qaToken, "review")).path("permissions").path("can_approve").asBoolean());
         assertEquals(403, write(qaToken, "start-review", startBody(UUID.randomUUID()), null).getResponse().getStatus());
@@ -618,7 +616,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         var decided = write(qaToken, "review-decision", decision, null); assertEquals(200, decided.getResponse().getStatus());
         var sa = token(TeamRole.SA, teamId);
         assertTrue(data(read(sa, "review")).path("permissions").path("can_review_decide").asBoolean());
-        suite.setGates(ru.hgd.sdlc.domain.benchmark.BenchGatesMode.AUTO_APPROVE); benchmarks.saveSuite(suite);
+        benchmarkMode(suite, "AUTOMATIC");
         assertFalse(data(read(sa, "review")).path("permissions").path("can_review_decide").asBoolean());
         assertEquals(data(accepted), data(write(qaToken, "review-comments", comment, null)));
         assertEquals(data(started), data(write(poToken, "start-review", body, null)));
@@ -630,31 +628,31 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test void completedDirectBenchmarkApprovalReplaysAfterModeChangeWithoutDispatch() throws Exception {
-        prepareGit(); var suite = benchmark(ru.hgd.sdlc.domain.benchmark.BenchGatesMode.MANUAL);
+        prepareGit(); var suite = benchmark("MANUAL");
         var key = UUID.randomUUID().toString(); var body = Map.<String,Object>of("expected_gate_version", gate.getResourceVersion());
         var accepted = write(poToken, "approve", body, key); assertEquals(200, accepted.getResponse().getStatus());
-        suite.setGates(ru.hgd.sdlc.domain.benchmark.BenchGatesMode.AUTO_APPROVE); benchmarks.saveSuite(suite);
+        benchmarkMode(suite, "AUTOMATIC");
         assertEquals(data(accepted), data(write(poToken, "approve", body, key)));
         assertEquals(403, write(poToken, "approve", body, UUID.randomUUID().toString()).getResponse().getStatus());
         verify(runtime, times(1)).dispatchProcessRunStep(run.getId(), run.getDebugContinuationEpoch());
     }
 
     @Test void pendingDirectBenchmarkApprovalHonorsModeBeforeResumingReservedIo() throws Exception {
-        prepareGit(); var suite = benchmark(ru.hgd.sdlc.domain.benchmark.BenchGatesMode.MANUAL);
+        prepareGit(); var suite = benchmark("MANUAL");
         var key = UUID.randomUUID().toString(); var body = Map.<String,Object>of("expected_gate_version", gate.getResourceVersion());
         doThrow(new IllegalStateException("Git unavailable after reservation"))
                 .when(commits).commitApproveRepositories(any(), any(), any(), any(), any());
         assertEquals(500, write(poToken, "approve", body, key).getResponse().getStatus());
         assertEquals(1, jdbcTemplate.queryForObject("select count(*) from idempotency_keys where completed_at is null", Integer.class));
         var frozen = gateInstanceRepository.findById(gate.getId()).orElseThrow().getPayloadJson();
-        suite.setGates(ru.hgd.sdlc.domain.benchmark.BenchGatesMode.AUTO_APPROVE); suite = benchmarks.saveSuite(suite);
+        benchmarkMode(suite, "AUTOMATIC");
         reset(commits);
         assertEquals(403, write(poToken, "approve", body, key).getResponse().getStatus());
         assertEquals(frozen, gateInstanceRepository.findById(gate.getId()).orElseThrow().getPayloadJson());
         verify(commits, never()).commitApproveRepositories(any(), any(), any(), any(), any());
         verify(runtime, never()).dispatchProcessRunStep(any());
         verify(runtime, never()).dispatchProcessRunStep(any(), anyLong());
-        suite.setGates(ru.hgd.sdlc.domain.benchmark.BenchGatesMode.MANUAL); benchmarks.saveSuite(suite);
+        benchmarkMode(suite, "MANUAL");
         assertEquals(200, write(poToken, "approve", body, key).getResponse().getStatus());
         verify(commits, times(1)).commitApproveRepositories(any(), any(), any(), any(), any());
         verify(runtime, times(1)).dispatchProcessRunStep(run.getId(), run.getDebugContinuationEpoch());
@@ -674,17 +672,19 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         verify(runtime, never()).dispatchProcessRunStep(any(), anyLong());
     }
 
-    ru.hgd.sdlc.domain.benchmark.BenchSuiteEntity benchmark(ru.hgd.sdlc.domain.benchmark.BenchGatesMode mode) {
-        run.setLaunchSource(RunLaunchSource.BENCHMARK); run = runRepository.save(run);
-        var suite = benchmarks.saveSuite(ru.hgd.sdlc.domain.benchmark.BenchSuiteEntity.builder().id(UUID.randomUUID())
-                .name("HTTP benchmark").projectId(run.getProjectId()).gates(mode).createdBy("test")
-                .createdAt(Instant.now()).configJson("{}").build());
-        var task = benchmarkTasks.save(ru.hgd.sdlc.domain.benchmark.BenchTaskEntity.builder().id(UUID.randomUUID())
-                .projectId(run.getProjectId()).taskKey("review").title("Review task")
-                .diff(ru.hgd.sdlc.domain.benchmark.BenchTaskDiff.EASY).indexedAt(Instant.now()).build());
-        benchmarks.saveCell(ru.hgd.sdlc.domain.benchmark.BenchCellEntity.builder().id(UUID.randomUUID()).suiteId(suite.getId())
-                .variantKey("test").taskId(task.getId()).runId(run.getId()).build());
-        return suite;
+    UUID benchmark(String mode) {
+        run.setLaunchSource(RunLaunchSource.BENCHMARK);
+        run = runRepository.save(run);
+        UUID benchmarkId = UUID.randomUUID();
+        jdbcTemplate.update("INSERT INTO benchmark_runs(id,project_id,reference_flow,challenger_flow,comparison_mode,gate_mode,status,config_json,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                benchmarkId, run.getProjectId(), "flow@1", "flow@2", "SELF_FLOW", mode, "RUNNING", "{}", "test", Instant.now());
+        jdbcTemplate.update("INSERT INTO benchmark_run_cases(id,benchmark_run_id,ordinal,source_run_uuid,candidate_run_id,candidate_run_uuid,source_manifest_json,feature_request,status,availability_status) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                UUID.randomUUID(), benchmarkId, 1, UUID.randomUUID(), run.getId(), run.getId(), "{}", "Review task", "RUNNING", "HEALTHY");
+        return benchmarkId;
+    }
+
+    void benchmarkMode(UUID benchmarkId, String mode) {
+        jdbcTemplate.update("UPDATE benchmark_runs SET gate_mode=? WHERE id=?", mode, benchmarkId);
     }
 
     @Test void roleStatusResponsesUseCurrentProfileNamesWithoutRewritingReceipts() throws Exception {

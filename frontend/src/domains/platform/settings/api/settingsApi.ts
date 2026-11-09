@@ -254,10 +254,10 @@ export function getWorkspaceCleanupStatus(): Promise<WorkspaceCleanupStatus> {
 }
 
 /** POST /runs/purge. */
-export function purgeRunsBefore(deleteBefore: string): Promise<RunPurgeResult> {
+export function purgeRunsBefore(deleteBefore: string, includeBenchmarkRuns = false, dryRun = false): Promise<RunPurgeResult> {
   return apiRequest<RunPurgeResult>('/runs/purge', {
     method: 'POST',
-    body: JSON.stringify({ delete_before: deleteBefore, dry_run: false }),
+    body: JSON.stringify({ delete_before: deleteBefore, dry_run: dryRun, include_benchmark_runs: includeBenchmarkRuns }),
   });
 }
 
