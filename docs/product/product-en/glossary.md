@@ -4,7 +4,7 @@ title: HG SDLC glossary
 group: About
 order: 3
 status: active
-last_updated: 2026-09-29
+last_updated: 2026-11-09
 ---
 
 # HG SDLC glossary
@@ -39,7 +39,7 @@ For your first run, three concepts are enough: a **Flow** describes the workflow
 | **Subagent** | A description of a specialized agent, such as a code reviewer, which an AI node adds to its working context. |
 | **Workspace — working directory** | A separate Run directory with copies of selected repositories and supporting files. It does not, by itself, isolate the process at the OS level. |
 | **Artifact** | A saved step result: a document, data, or another file. Artifacts have versions and either `run` or `project` scope. |
-| **Checkpoint** | A local Git snapshot before the first execution of an AI node. Used for comparison and rollback; it may be reused during rework. |
+| **Checkpoint** | A local Git snapshot before each AI or command node attempt in new Runs. Older Runs retain their checkpoint from the first entry into the node. It supports comparison, retry, and rollback during rework. |
 | **Diff** | A comparison of files with their initial state or a checkpoint. |
 | **Scope** | For the catalog, `team`/`organization` defines ownership and publication. For artifacts, `run`/`project` determines how the result is used. Scope does not replace permission checks. |
 

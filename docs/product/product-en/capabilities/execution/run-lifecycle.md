@@ -4,7 +4,7 @@ title: Managing the Run lifecycle
 group: Execution
 order: 18
 status: implemented
-last_updated: 2026-10-30
+last_updated: 2026-11-09
 id: RUN-002
 domain: execution
 ---
@@ -24,7 +24,7 @@ The availability of a specific action also depends on the Run's state.
 ## What the platform does
 
 1. Creates the Run in its initial state and starts execution.
-2. The runtime selects the next step. Before the first execution of an AI node, it saves a checkpoint that may be reused during rework.
+2. The runtime selects the next step. New Runs save a separate checkpoint before every AI or command node attempt for retry and rework. Older Runs retain the checkpoint from the first entry into the node.
 3. After the step, the platform checks the exit code, expected changes, and artifacts.
 4. Selects the next step according to the Flow transition.
 5. At a Human Gate, puts the Run into a state waiting for human input if the [Gate mode](../human-gates/gate-processing.md#gate-modes) requires it. Otherwise, it automatically follows the Human Gate transition.

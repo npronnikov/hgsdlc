@@ -4,7 +4,7 @@ title: "Journey: publishing a result"
 group: User journeys
 order: 6
 status: active
-last_updated: 2026-10-30
+last_updated: 2026-11-09
 ---
 
 # Journey: publishing a result
@@ -24,7 +24,7 @@ For normal publication, the necessary steps and approvals required by the run mo
 | Pull Request (`pr`) | A working branch and a request to merge it into the target branch, if the SCM supports PR creation. |
 | No publication (`local`) | A final local commit in the Run Workspace without push or PR/MR creation. |
 
-For your first attempt, Branch mode and a test repository are convenient. Flow Debug also uses `branch`. Choose No publication when the Flow results do not need to be sent to a remote repository. Workspace preparation still uses the project's SCM connection; local results remain available until Workspace cleanup under the current rules.
+For a first regular Run, Branch mode and a test repository are convenient. Flow Debug always uses No publication (`local`): its result stays on the local `debug/<runId>` branch, without a push or PR/MR. For a regular Run, choose No publication when the result should stay out of the remote repository. Workspace preparation still uses the project's SCM connection; local results remain available until Workspace cleanup under the current rules.
 
 ## Check publication
 

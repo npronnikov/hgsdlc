@@ -4,7 +4,7 @@ title: Run working files, changes, and artifacts
 group: Code and artifacts
 order: 22
 status: implemented
-last_updated: 2026-09-29
+last_updated: 2026-11-09
 id: ART-001
 domain: artifacts
 ---
@@ -23,7 +23,7 @@ Open the Run's working files to see what the agent changed. Here you can compare
 1. When a Run starts, the platform creates a working directory and checks out the selected repository versions.
 2. Saves the original commit (base SHA) and branches for each repository.
 3. Prepares project rule files, Skills, Subagents, and MCP settings.
-4. Saves a checkpoint before the first execution of an AI node; it may be reused during rework.
+4. New Runs save a separate checkpoint before every AI or command node attempt for retry and rework. Older Runs retain the checkpoint from the first entry into the node.
 5. After execution, collects changes and validates declared artifacts and expected changes according to the Flow validation settings.
 6. Registers created artifacts with the `run` or `project` scope.
 7. The interface displays a tree organized by repository, changed files, contents, and diffs.

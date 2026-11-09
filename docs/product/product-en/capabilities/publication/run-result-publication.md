@@ -4,7 +4,7 @@ title: Publishing Run results
 group: Publication
 order: 24
 status: implemented
-last_updated: 2026-10-30
+last_updated: 2026-11-09
 id: PUB-002
 domain: publication
 ---
@@ -39,7 +39,7 @@ Pushing changes to Git does not mean merging them or releasing the product. Furt
 
 ## Things to consider
 
-- New normal Runs support `branch`, `direct_push`, `pr` (where supported by the SCM), and No publication (`local`); debug uses `branch`.
+- New regular Runs support `branch`, `direct_push`, `pr` (where supported by the SCM), and No publication (`local`); Flow Debug always uses `local` and does not push the Run result to remote Git.
 - No publication creates a final local commit in each Git repository of the Run without push or PR/MR creation. Workspace preparation continues to use the project's SCM connection under the existing rules.
 - Local results remain in the Run Workspace until it is cleaned up under the current rules.
 - Conflicts with a working branch already in use are checked before the agent starts; later, changes on the Git server may cause a push to be rejected.

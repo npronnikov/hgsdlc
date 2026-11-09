@@ -28,6 +28,8 @@
 | `RUN_MODEL_UNAVAILABLE` | Модель доступна текущему аккаунту агента |
 | `SKILL_NOT_FOUND` | ID, version, status и scope Skill |
 | `SUBAGENT_NOT_FOUND` | ID, version, status и scope Subagent |
+| `MCP_REF_NOT_FOUND` | MCP-сервер с указанным именем и его эффективную конфигурацию для проекта |
+| `MCP_REF_DISABLED` | Включён ли эффективный сервер; выключенная проектная настройка перекрывает глобальную |
 | `MCP_CONFIG_MATERIALIZATION_FAILED` | MCP config, secrets и template preview |
 | `ACP_PROCESS_START_FAILED` | CLI установлен, launch command и auth |
 | `ACP_TIMEOUT` | Node log, сеть, размер задачи и timeout |

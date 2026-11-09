@@ -4,7 +4,7 @@ title: "Journey: guided development"
 group: User journeys
 order: 5
 status: active
-last_updated: 2026-09-29
+last_updated: 2026-11-09
 ---
 
 # Journey: guided development
@@ -22,7 +22,7 @@ The product owner interface uses `require_po_gates_only` and branch publication 
 1. Select a project and Flow, and describe a verifiable task result. In the technical form, also select repositories, branches, model, and publication mode; choose `require_all_gates` for review at every Gate. The product owner interface uses the fixed modes described above.
 2. For a technical launch, wait for model preflight: confirm a suggested replacement or correct the settings. If the product owner interface cannot start the task, inspect the error and involve someone with configuration permissions.
 3. Open the created Run. The platform saves its parameters and prepares working files, project rules, and catalog components.
-4. Follow the graph and log. A checkpoint is saved before the first execution of an AI node; expected changes and artifacts are checked after the step.
+4. Follow the graph and log. New Runs save a checkpoint before every AI or command node attempt; expected changes and artifacts are checked after the step. Older Runs retain their previous checkpoint behavior.
 5. When the workflow reaches a Gate, review the changes and respond to the request. You can accept the result, provide more information, request rework, or fix files manually.
 6. After the graph completes successfully, check publication. For new runs, the result is sent to Git according to the selected mode; status is shown separately for each repository.
 

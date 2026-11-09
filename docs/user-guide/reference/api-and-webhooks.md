@@ -44,6 +44,29 @@ Content-Type: application/json
 
 Используйте новый `Idempotency-Key` для нового бизнес-запроса и тот же ключ для безопасного повтора потерянного HTTP-ответа.
 
+## Проверка MCP-ссылок перед запуском
+
+Этот UI endpoint требует session authentication и права запуска в выбранном проекте; во внешний API с `ApiKey` он не входит. В форме запуска и Flow Debug проверка выполняется после выбора проекта и Flow, до создания Run.
+
+```http
+POST /api/runs/mcp-preflight
+Content-Type: application/json
+
+{
+  "project_id": "00000000-0000-0000-0000-000000000000",
+  "flow_canonical_name": "ticket-over-mcp@1.1",
+  "debug_mode": false
+}
+```
+
+Для проверки сохранённого черновика Flow Debug передайте `debug_mode: true`; обычный запуск требует опубликованную версию. Успешный ответ содержит в `data` массив проблем или пустой массив, если все ссылки доступны:
+
+```json
+[{ "node_id": "ai-write-ticket", "mcp_ref": "demo-ticket", "code": "MCP_REF_NOT_FOUND" }]
+```
+
+Возможные коды элемента: `MCP_REF_NOT_FOUND` и `MCP_REF_DISABLED`. Форма показывает соответствие «нода → сервер» и блокирует запуск до успешной проверки. Ответ не содержит конфигурацию сервера или секреты.
+
 ## Продолжение Flow Debug
 
 Эти UI endpoints требуют session authentication и одновременно прав на управление Run (`requireRunOperate`) и редактирование каталога (`requireCatalogEdit`). Они не входят во внешний API с `ApiKey`. Сервер берёт сохранённый draft по Flow данного run; YAML и Git refs/SHA в запросе не принимаются.
