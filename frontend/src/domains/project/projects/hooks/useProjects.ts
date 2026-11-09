@@ -21,6 +21,7 @@ import {
   createProject as apiCreateProject,
   updateProject as apiUpdateProject,
   archiveProject as apiArchiveProject,
+  restoreProject as apiRestoreProject,
 } from '../api';
 
 const MAIN_REPOSITORY_ALIAS = 'main';
@@ -119,6 +120,7 @@ export interface ProjectsState {
   closeModal: () => void;
   submit: (values: ProjectFormValues) => Promise<void>;
   archive: (project: Project) => Promise<void>;
+  restore: (project: Project) => Promise<void>;
   load: () => Promise<void>;
 }
 
@@ -239,6 +241,16 @@ export function useProjects(): ProjectsState {
     [modal, t],
   );
 
+  const restore = useCallback(async (project: Project) => {
+    try {
+      const restored = await apiRestoreProject(project.id);
+      setProjects((prev) => prev.map((item) => (item.id === restored.id ? restored : item)));
+      message.success(t('projects.projectRestored'));
+    } catch (err) {
+      message.errorFrom(err as Error, t('projects.failedRestoreProject'));
+    }
+  }, [t]);
+
   return {
     projects,
     teams,
@@ -256,6 +268,7 @@ export function useProjects(): ProjectsState {
     closeModal,
     submit,
     archive,
+    restore,
     load,
   };
 }

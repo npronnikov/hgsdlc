@@ -7,6 +7,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.ArtifactKind;
@@ -26,15 +27,18 @@ public class AuditTxService {
 
     private final ExecutionAuditEventRepository auditEventRepository;
     private final ExecutionArtifactVersionRepository artifactVersionRepository;
+    private final ExecutionRunRepository runRepository;
     private final JsonPayloads jsonPayloads;
 
     public AuditTxService(
             ExecutionAuditEventRepository auditEventRepository,
             ExecutionArtifactVersionRepository artifactVersionRepository,
+            ExecutionRunRepository runRepository,
             JsonPayloads jsonPayloads
     ) {
         this.auditEventRepository = auditEventRepository;
         this.artifactVersionRepository = artifactVersionRepository;
+        this.runRepository = runRepository;
         this.jsonPayloads = jsonPayloads;
     }
 
@@ -75,10 +79,49 @@ public class AuditTxService {
             String checksum,
             long sizeBytes
     ) {
-        Optional<ArtifactVersionEntity> existingOpt = artifactVersionRepository.findByRunIdAndNodeIdAndArtifactKey(
+        return recordArtifactVersionInTransaction(
+                runId, null, nodeId, artifactKey, path, scope, kind, checksum, sizeBytes);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public ArtifactVersionEntity recordArtifactVersion(
+            UUID runId,
+            UUID nodeExecutionId,
+            String nodeId,
+            String artifactKey,
+            String path,
+            ArtifactScope scope,
+            ArtifactKind kind,
+            String checksum,
+            long sizeBytes
+    ) {
+        return recordArtifactVersionInTransaction(
+                runId, java.util.Objects.requireNonNull(nodeExecutionId), nodeId, artifactKey,
+                path, scope, kind, checksum, sizeBytes);
+    }
+
+    private ArtifactVersionEntity recordArtifactVersionInTransaction(
+            UUID runId,
+            UUID nodeExecutionId,
+            String nodeId,
+            String artifactKey,
+            String path,
+            ArtifactScope scope,
+            ArtifactKind kind,
+            String checksum,
+            long sizeBytes
+    ) {
+        if (nodeExecutionId != null) {
+            // The run row exists before artifacts and serializes MAX(version_no) across attempts.
+            runRepository.findByIdForUpdate(runId)
+                    .orElseThrow(() -> new IllegalStateException("Run not found: " + runId));
+        }
+        String identityKey = nodeExecutionId == null ? "legacy" : nodeExecutionId.toString();
+        Optional<ArtifactVersionEntity> existingOpt = artifactVersionRepository.findByRunIdAndNodeIdAndArtifactKeyAndIdentityKey(
                 runId,
                 nodeId,
-                artifactKey
+                artifactKey,
+                identityKey
         );
         boolean isUpdate = existingOpt.isPresent();
         ArtifactVersionEntity artifact;
@@ -90,7 +133,9 @@ public class AuditTxService {
             artifact.setKind(kind);
             artifact.setChecksum(checksum);
             artifact.setSizeBytes(sizeBytes);
-            artifact.setVersionNo(artifact.getVersionNo() + 1);
+            artifact.setVersionNo(nodeExecutionId == null
+                    ? artifact.getVersionNo() + 1
+                    : artifactVersionRepository.findMaxVersionNoByRunIdAndNodeIdAndArtifactKey(runId, nodeId, artifactKey) + 1);
             artifact.setCreatedAt(Instant.now());
         } else {
             artifact = ArtifactVersionEntity.builder()
@@ -98,12 +143,15 @@ public class AuditTxService {
                     .runId(runId)
                     .nodeId(nodeId)
                     .artifactKey(artifactKey)
+                    .nodeExecutionId(nodeExecutionId)
+                    .identityKey(identityKey)
                     .path(path)
                     .scope(scope)
                     .kind(kind)
                     .checksum(checksum)
                     .sizeBytes(sizeBytes)
-                    .versionNo(1)
+                    .versionNo(nodeExecutionId == null ? 1
+                            : artifactVersionRepository.findMaxVersionNoByRunIdAndNodeIdAndArtifactKey(runId, nodeId, artifactKey) + 1)
                     .createdAt(Instant.now())
                     .build();
         }

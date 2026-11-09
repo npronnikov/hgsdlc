@@ -45,9 +45,10 @@ public class ExternalGateRunController {
     public List<Map<String, Object>> preflight(
             @org.springframework.web.bind.annotation.RequestParam("flow_canonical_name") String flowCanonicalName,
             @org.springframework.web.bind.annotation.RequestParam("project_id") UUID projectId,
+            @RequestParam(value = "debug_mode", defaultValue = "false") boolean debugMode,
             @AuthenticationPrincipal User user
     ) {
-        return preflightService.preflight(flowCanonicalName, projectId, user).stream()
+        return preflightService.preflight(flowCanonicalName, projectId, debugMode, user).stream()
                 .map(node -> {
                     Map<String, Object> view = new LinkedHashMap<>();
                     view.put("node_id", node.nodeId());

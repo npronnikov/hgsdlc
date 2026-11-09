@@ -63,5 +63,5 @@ public class GateReviewFinalizationService {
         }
     }
 
-    public record Finalized(UUID runId) {}
+    public record Finalized(UUID runId, long debugContinuationEpoch) {}
 }

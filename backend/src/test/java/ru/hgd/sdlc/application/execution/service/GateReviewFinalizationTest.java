@@ -428,7 +428,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         start(GateReviewVerdict.APPROVE);
         reviews.reviewDecision(gate.getId(), decision(0, TeamRole.QA, GateReviewVerdict.REWORK), actor(TeamRole.QA));
         reviews.reviewDecision(gate.getId(), decision(1, TeamRole.SA, GateReviewVerdict.APPROVE), actor(TeamRole.SA));
-        var accepted = comments.create(gate.getId(), comment("final-phase accepted feedback"), assignee);
+        var accepted = comments.create(gate.getId(), comment("final-phase accepted feedback", true), assignee);
         var beforeGate = savedGate();
         var beforeRun = runRepository.findById(run.getId()).orElseThrow();
         var beforeExecution = executions.findById(execution.getId()).orElseThrow();
@@ -697,7 +697,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
     void reworkIoFailureRetainsFrozenCheckpointInstructionAndReceiptUntilAtomicRetry() throws Exception {
         String checkpoint = prepareGit();
         addWorkCheckpoint(checkpoint);
-        var comment = comments.create(gate.getId(), comment("accepted before reservation"), assignee);
+        var comment = comments.create(gate.getId(), comment("accepted before reservation", true), assignee);
         var command = new ReworkGateCommand(gate.getResourceVersion(), "rework", "general", false, "new_session", null);
         var key = UUID.randomUUID();
         doThrow(new IllegalStateException("after restore before DB")).when(state).commitGateReworkTransition(any(), any());
@@ -960,7 +960,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         addWorkCheckpoint(sha);
         comments.create(gate.getId(), comment("before review"), assignee);
         var initial = new StartGateReviewCommand(gate.getResourceVersion(), GateReviewVerdict.REWORK, "initial reason",
-                new ReworkGateCommand(null, null, "initial instruction", false, "new_session", null), UUID.randomUUID());
+                new ReworkGateCommand(null, null, "initial instruction", true, "new_session", null), UUID.randomUUID());
         reviews.startReview(gate.getId(), initial, assignee);
         var root = comments.create(gate.getId(), comment("during review"), assignee);
         var reply = comments.reply(gate.getId(), root.getId(), new CreateGateReviewReplyCommand("accepted reply", UUID.randomUUID()), actor(TeamRole.SA));
@@ -972,7 +972,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
                 GateReviewVerdict.REWORK, "sa unanimous feedback", UUID.randomUUID()), actor(TeamRole.SA));
         assertEquals(GateReviewCycleStatus.COMPLETED_UNANIMOUS, result.cycle().status());
         assertEquals(GateStatus.REWORK_REQUESTED, savedGate().getStatus());
-        assertEquals("baseline\n", Files.readString(tempDir.resolve("main/README.md")));
+        assertEquals("reviewed change\n", Files.readString(tempDir.resolve("main/README.md")));
         assertTrue(savedGate().getPayloadJson().contains("initial instruction"));
         String instruction = renderedReworkInstruction();
         assertTrue(instruction.contains("initial reason"));
@@ -991,7 +991,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         assertTrue(savedGate().getPayloadJson().contains(generalRoot.getId().toString()));
         assertTrue(savedGate().getPayloadJson().contains(generalReply.getId().toString()));
         assertEquals(1, transitionCount());
-        assertEquals(1, jdbcTemplate.queryForObject("select count(*) from audit_events where event_type = 'revisit_workspace_restored'", Integer.class));
+        assertEquals(0, jdbcTemplate.queryForObject("select count(*) from audit_events where event_type = 'revisit_workspace_restored'", Integer.class));
     }
 
     @Test

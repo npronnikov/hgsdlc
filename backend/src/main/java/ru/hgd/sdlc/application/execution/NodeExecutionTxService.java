@@ -48,16 +48,26 @@ public class NodeExecutionTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public NodeExecutionEntity createNodeExecution(UUID runId, String nodeId, String nodeKind, int attemptNo) {
+        RunEntity run = getRun(runId);
+        if (run.usesPerAttemptCheckpoints()) {
+            run = runRepository.findByIdForUpdate(runId)
+                    .orElseThrow(() -> new ru.hgd.sdlc.domain.shared.NotFoundException("Run not found"));
+        }
         NodeExecutionEntity execution = NodeExecutionEntity.builder()
                 .id(UUID.randomUUID())
                 .runId(runId)
                 .nodeId(nodeId)
                 .nodeKind(nodeKind)
                 .attemptNo(attemptNo)
+                .currentLine(run.usesPerAttemptCheckpoints() ? Boolean.TRUE : null)
                 .status(NodeExecutionStatus.RUNNING)
                 .startedAt(Instant.now())
                 .build();
         nodeExecutionRepository.save(execution);
+        if ("ai".equals(nodeKind) && run.isDebugNewSessionPending()) {
+            run.setDebugNewSessionPending(false);
+            runRepository.save(run);
+        }
         appendAuditInternal(
                 runId,
                 execution.getId(),

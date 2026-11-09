@@ -20,6 +20,12 @@ public class AcpCapacityScheduler {
     private final ExecutionRunRepository runRepository;
     private final RunStateTxService runStateTxService;
     private final RuntimeCommandService runtimeCommandService;
+    private ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService workerEpochs;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setEpochCoordination(ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService workerEpochs) {
+        this.workerEpochs = workerEpochs;
+    }
 
     public AcpCapacityScheduler(
             SettingsService settingsService,
@@ -62,10 +68,17 @@ public class AcpCapacityScheduler {
                     break;
                 }
             }
+            long capturedEpoch;
+            try {
+                capturedEpoch = workerEpochs == null ? 0 : workerEpochs.currentEpoch(runId);
+            } catch (ru.hgd.sdlc.domain.shared.NotFoundException ex) {
+                continue;
+            }
             if (!markRunResumed(runId)) {
                 continue;
             }
-            runtimeCommandService.dispatchProcessRunStep(runId);
+            if (workerEpochs == null) runtimeCommandService.dispatchProcessRunStep(runId);
+            else runtimeCommandService.dispatchProcessRunStep(runId, capturedEpoch);
             free--;
         }
     }

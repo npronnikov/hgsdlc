@@ -10,6 +10,11 @@ const fileContent = 'Review this first line.\nSecond line for selection.\nThird 
 const kinds = ['ai', 'command', 'human_input', 'human_approval'] as const;
 const envelope = (data: unknown) => ({ status: 'ok', data });
 
+async function flowEditAction(page: Page): Promise<Locator> {
+  await page.getByRole('button', { name: /^Actions/ }).click();
+  return page.getByRole('menuitem', { name: /Edit$/ });
+}
+
 // Real application pages and CSS; only the relevant API responses are fixtures.
 // The draft YAML must satisfy the live flow schema (POST /flows/validate is not mocked):
 // title/canonical_name at flow level, routing_type for ai, execution_context + on_rework for gates,
@@ -209,7 +214,7 @@ test.beforeEach(async ({ page }) => {
 for (const kind of kinds) {
   test(`instruction resize: flow ${kind}`, async ({ page }) => {
     const saved = await flowFixture(page);
-    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await (await flowEditAction(page)).click();
     const field = await selectInstruction(page, kind);
     const edited = await verifyResize(page, field);
     await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -254,7 +259,8 @@ test('instruction resize: rework comment', async ({ page }) => {
 
 test('instruction resize: protected draft remains disabled', async ({ page }) => {
   await flowFixture(page, true);
-  await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeDisabled();
+  await expect(await flowEditAction(page)).toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Escape');
   for (const kind of kinds) await expect(await selectInstruction(page, kind)).toBeDisabled();
 });
 
@@ -280,7 +286,7 @@ for (const container of ['inspector', 'drawer', 'modal']) {
     let action: Locator;
     if (container === 'inspector') {
       await flowFixture(page);
-      await page.getByRole('button', { name: 'Edit', exact: true }).click();
+      await (await flowEditAction(page)).click();
       field = await selectInstruction(page, 'command');
       action = page.getByRole('button', { name: 'Save', exact: true });
     } else {

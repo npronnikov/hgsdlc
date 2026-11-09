@@ -58,6 +58,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         reset(runtime);
         reset(commits);
         doNothing().when(runtime).dispatchProcessRunStep(any());
+        doNothing().when(runtime).dispatchProcessRunStep(any(), anyLong());
         resetRuntimeData();
         configureRuntime(tempDir, null);
         teamId = createTeam("http-review").getId();
@@ -96,6 +97,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         assertTrue(assignee.path("permissions").path("can_comment").asBoolean());
         assertEquals(0, assignee.path("comment_summary").path("count").asInt());
         verify(runtime, never()).dispatchProcessRunStep(any());
+        verify(runtime, never()).dispatchProcessRunStep(any(), anyLong());
     }
 
     @Test void initialReadIncludesCurrentProjectTeamProfileNamesWithoutClaimingRoles() throws Exception {
@@ -123,6 +125,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
                         && "Анна Петрова".equals(person.path("display_name").asText())));
         assertTrue(cycles.findByGateId(gate.getId()).isEmpty());
         verify(runtime, never()).dispatchProcessRunStep(any());
+        verify(runtime, never()).dispatchProcessRunStep(any(), anyLong());
     }
 
     @Test void directClosedDecisionResolvesItsActualProfileAfterTeamMoveAndDisable() throws Exception {
@@ -154,6 +157,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         assertEquals(409, write(poToken, "start-review", body, null).getResponse().getStatus());
         assertEquals(1, cycles.findByGateId(gate.getId()).stream().count());
         verify(runtime, never()).dispatchProcessRunStep(any());
+        verify(runtime, never()).dispatchProcessRunStep(any(), anyLong());
     }
 
     @Test void reviewerDecisionAdvancesVersionClaimsServerActorAndDeniesOtherOwner() throws Exception {
@@ -178,6 +182,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         assertFalse(data(read(other, "review")).path("permissions").path("can_review_decide").asBoolean());
         assertTrue(data(read(other, "review")).path("permissions").path("can_comment").asBoolean());
         verify(runtime, never()).dispatchProcessRunStep(any());
+        verify(runtime, never()).dispatchProcessRunStep(any(), anyLong());
     }
 
     @Test void malformedCommandsAndHeadersAre400WithoutMutations() throws Exception {
@@ -218,6 +223,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         }
         assertEquals(before, data(read(poToken, "review")));
         verify(runtime, never()).dispatchProcessRunStep(any());
+        verify(runtime, never()).dispatchProcessRunStep(any(), anyLong());
         assertEquals(1, jdbcTemplate.queryForObject("select count(*) from idempotency_keys", Integer.class));
     }
 
@@ -265,7 +271,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         assertEquals(data(first), data(write(poToken, "approve", body, key)));
         body.put("comment", "different");
         assertEquals(409, write(poToken, "approve", body, key).getResponse().getStatus());
-        verify(runtime, times(1)).dispatchProcessRunStep(run.getId());
+        verify(runtime, times(1)).dispatchProcessRunStep(run.getId(), run.getDebugContinuationEpoch());
     }
 
     @Test void unanimousFinalVerdictReturnsOriginalAcknowledgmentAndCurrentGetShowsClosure() throws Exception {
@@ -273,6 +279,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         assertEquals(200, write(poToken, "start-review", startBody(UUID.randomUUID()), null).getResponse().getStatus());
         assertEquals(200, write(qaToken, "review-decision", decisionBody(0, "QA", "APPROVE", UUID.randomUUID()), null).getResponse().getStatus());
         verify(runtime, never()).dispatchProcessRunStep(any());
+        verify(runtime, never()).dispatchProcessRunStep(any(), anyLong());
         var key = UUID.randomUUID();
         var body = decisionBody(cycles.findByGateId(gate.getId()).orElseThrow().getResourceVersion(), "SA", "APPROVE", key);
         var sa = token(TeamRole.SA, teamId);
@@ -281,7 +288,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         assertEquals("COMPLETED_UNANIMOUS", data(ack).path("cycle").path("status").asText());
         assertEquals("APPROVED", data(read(qaToken, "review")).path("phase").asText());
         assertEquals(data(ack), data(write(sa, "review-decision", body, null)));
-        verify(runtime, times(1)).dispatchProcessRunStep(run.getId());
+        verify(runtime, times(1)).dispatchProcessRunStep(run.getId(), run.getDebugContinuationEpoch());
     }
 
     @Test void generalRootsReloadReplyAndReplayAfterClosureWithoutCodeContext() throws Exception {
@@ -392,6 +399,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         assertEquals(2, data(read(qaToken, "review-comments")).size());
         assertEquals(2, data(read(qaToken, "review")).path("comment_summary").path("count").asInt());
         verify(runtime, never()).dispatchProcessRunStep(any());
+        verify(runtime, never()).dispatchProcessRunStep(any(), anyLong());
     }
 
     @Test void qaCanViewPoDiffButCannotWriteAskOrTakeoverFromViewPermission() throws Exception {
@@ -475,6 +483,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         assertEquals(200, ack.getResponse().getStatus());
         assertEquals("AWAITING_FINAL_ASSIGNEE_DECISION", data(ack).path("phase").asText());
         verify(runtime, never()).dispatchProcessRunStep(any());
+        verify(runtime, never()).dispatchProcessRunStep(any(), anyLong());
         var selected = data(read(poToken, "review"));
         assertTrue(selected.path("permissions").path("can_approve").asBoolean());
         assertFalse(selected.path("permissions").path("can_start_review").asBoolean());
@@ -482,7 +491,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         var body = Map.<String,Object>of("expected_gate_version", selected.path("gate_version").asLong(), "comment", "final");
         assertEquals(200, write(poToken, "approve", body, key).getResponse().getStatus());
         assertEquals(200, write(poToken, "approve", body, key).getResponse().getStatus());
-        verify(runtime, times(1)).dispatchProcessRunStep(run.getId());
+        verify(runtime, times(1)).dispatchProcessRunStep(run.getId(), run.getDebugContinuationEpoch());
     }
 
     @Test void directReworkAndInitialReworkUseExistingPoliciesAndSnakeCasePayload() throws Exception {
@@ -494,6 +503,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         assertTrue(data(result).path("initial_decision_payload").path("keep_changes").asBoolean());
         assertEquals("new_session", data(result).path("cycle").path("initial_decision_payload").path("session_policy").asText());
         verify(runtime, never()).dispatchProcessRunStep(any());
+        verify(runtime, never()).dispatchProcessRunStep(any(), anyLong());
     }
 
     @Test void directReworkRequiresKeyAndReplaysWithoutSecondRevisitOrDispatch() throws Exception {
@@ -511,7 +521,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         assertEquals("on_rework", data(result).path("transition").asText());
         assertEquals(data(result), data(write(poToken, "request-rework", body, key)));
         assertEquals(1, jdbcTemplate.queryForObject("select count(*) from audit_events where run_id=? and event_type='gate_rework_requested'", Integer.class, run.getId()));
-        verify(runtime, times(1)).dispatchProcessRunStep(run.getId());
+        verify(runtime, times(1)).dispatchProcessRunStep(run.getId(), run.getDebugContinuationEpoch());
     }
 
     @Test void ownedReviewerSlotContinuesByUuidAfterRoleAndLoginChange() throws Exception {
@@ -589,6 +599,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         assertTrue(cycles.findByGateId(gate.getId()).isEmpty());
         assertTrue(comments.findByGateIdOrderByCreatedAtAscIdAsc(gate.getId()).isEmpty());
         verify(runtime, never()).dispatchProcessRunStep(any());
+        verify(runtime, never()).dispatchProcessRunStep(any(), anyLong());
     }
 
     @Test void manualBenchmarkKeepsExactRoleAndOwnerPoliciesAndModeChangeAllowsCompletedReplayOnly() throws Exception {
@@ -615,6 +626,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         assertEquals(403, write(poToken, "review-comments", commentBody(sha), null).getResponse().getStatus());
         assertEquals(403, write(sa, "review-decision", decisionBody(cycles.findByGateId(gate.getId()).orElseThrow().getResourceVersion(), "SA", "APPROVE", UUID.randomUUID()), null).getResponse().getStatus());
         verify(runtime, never()).dispatchProcessRunStep(any());
+        verify(runtime, never()).dispatchProcessRunStep(any(), anyLong());
     }
 
     @Test void completedDirectBenchmarkApprovalReplaysAfterModeChangeWithoutDispatch() throws Exception {
@@ -624,7 +636,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         suite.setGates(ru.hgd.sdlc.domain.benchmark.BenchGatesMode.AUTO_APPROVE); benchmarks.saveSuite(suite);
         assertEquals(data(accepted), data(write(poToken, "approve", body, key)));
         assertEquals(403, write(poToken, "approve", body, UUID.randomUUID().toString()).getResponse().getStatus());
-        verify(runtime, times(1)).dispatchProcessRunStep(run.getId());
+        verify(runtime, times(1)).dispatchProcessRunStep(run.getId(), run.getDebugContinuationEpoch());
     }
 
     @Test void pendingDirectBenchmarkApprovalHonorsModeBeforeResumingReservedIo() throws Exception {
@@ -641,10 +653,11 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         assertEquals(frozen, gateInstanceRepository.findById(gate.getId()).orElseThrow().getPayloadJson());
         verify(commits, never()).commitApproveRepositories(any(), any(), any(), any(), any());
         verify(runtime, never()).dispatchProcessRunStep(any());
+        verify(runtime, never()).dispatchProcessRunStep(any(), anyLong());
         suite.setGates(ru.hgd.sdlc.domain.benchmark.BenchGatesMode.MANUAL); benchmarks.saveSuite(suite);
         assertEquals(200, write(poToken, "approve", body, key).getResponse().getStatus());
         verify(commits, times(1)).commitApproveRepositories(any(), any(), any(), any(), any());
-        verify(runtime, times(1)).dispatchProcessRunStep(run.getId());
+        verify(runtime, times(1)).dispatchProcessRunStep(run.getId(), run.getDebugContinuationEpoch());
         assertEquals(0, jdbcTemplate.queryForObject("select count(*) from idempotency_keys where completed_at is null", Integer.class));
     }
 
@@ -658,6 +671,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         assertFalse(permissions.path("can_start_review").asBoolean());
         assertEquals(409, write(poToken, "approve", Map.of("expected_gate_version", gate.getResourceVersion()), UUID.randomUUID().toString()).getResponse().getStatus());
         verify(runtime, never()).dispatchProcessRunStep(any());
+        verify(runtime, never()).dispatchProcessRunStep(any(), anyLong());
     }
 
     ru.hgd.sdlc.domain.benchmark.BenchSuiteEntity benchmark(ru.hgd.sdlc.domain.benchmark.BenchGatesMode mode) {

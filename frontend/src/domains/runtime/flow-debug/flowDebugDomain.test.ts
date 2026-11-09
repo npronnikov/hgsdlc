@@ -23,7 +23,7 @@ vi.mock('@domains/runtime/flow-editor/api/flowApi', async () => {
 
 describe('flowDebugApi.test', () => {
 /**
- * Пин тела POST /runs для startDebugRun: debug-инварианты (publish_mode=branch,
+ * Пин тела POST /runs для startDebugRun: debug-инварианты (publish_mode=local,
  * debug_mode=true, work_branch отсутствует — ветку debug/<runId> именует сервер)
  * и мультирепо-поля: repository_aliases при ≥1, repository_alias_mapping /
  * flow_repository_alias — только когда заданы.
@@ -57,10 +57,32 @@ describe('startDebugRun — repository_aliases', () => {
     expect(lastBody()).toMatchObject({ repository_aliases: ['main', 'extra'] });
   });
 
-  it('pins debug launch invariants: publish_mode=branch, debug_mode, no work_branch', async () => {
+  it('pins debug launch invariants: publish_mode=local, debug_mode, no work_branch', async () => {
     await startDebugRun(baseArgs);
-    expect(lastBody()).toMatchObject({ publish_mode: 'branch', debug_mode: true });
+    expect(lastBody()).toMatchObject({ publish_mode: 'local', debug_mode: true });
     expect(lastBody()).not.toHaveProperty('work_branch');
+  });
+
+  it('sends model, gate bindings, branch choice and draft revision', async () => {
+    await startDebugRun({
+      ...baseArgs,
+      repositoryAliases: ['main'],
+      repositoryBranchOverrides: { main: 'feature/debug' },
+      gateMode: 'require_po_gates_only',
+      runModel: 'model-b',
+      externalGateBindings: { approval: 'adapter-1' },
+      confirmedModelReplacements: [{ node_id: 'ai', configured_model: 'old', effective_model: 'model-b' }],
+      expectedDraftResourceVersion: 7,
+    });
+    expect(lastBody()).toMatchObject({
+      publish_mode: 'local',
+      gate_mode: 'require_po_gates_only',
+      repository_branch_overrides: { main: 'feature/debug' },
+      run_model: 'model-b',
+      external_gate_bindings: { approval: 'adapter-1' },
+      confirmed_model_replacements: [{ node_id: 'ai', configured_model: 'old', effective_model: 'model-b' }],
+      expected_draft_resource_version: 7,
+    });
   });
 
   it('omits repository_aliases when none given', async () => {

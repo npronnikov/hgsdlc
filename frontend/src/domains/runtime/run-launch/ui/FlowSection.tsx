@@ -53,6 +53,7 @@ export function FlowSection({ vm }: FlowSectionProps): JSX.Element {
       {showProjectArtifactsRepositorySelect && (
         <Form.Item
           label={t('runLaunch.artifactsRepositoryLabel')}
+          tooltip={t('runLaunch.artifactsRepositoryHelp')}
           name="flow_repository_alias"
           className="run-launch-control-item run-launch-flow-artifacts-item"
           rules={[{ required: true, message: t('runLaunch.validationSelectArtifactsRepo') }]}

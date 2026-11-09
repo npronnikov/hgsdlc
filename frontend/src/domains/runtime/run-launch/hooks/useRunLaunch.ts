@@ -36,6 +36,7 @@ import {
 } from './useRunLaunchForm';
 import { useRunLaunchActions } from './useRunLaunchActions';
 import { useRunModelPreflight, type UseRunModelPreflightResult } from './useRunModelPreflight';
+import { useMcpPreflight, type UseMcpPreflightResult } from './useMcpPreflight';
 
 // re-export public surface expected by consumers (hooks/index.ts → ../index.ts)
 export type { RepositoryOption };
@@ -75,6 +76,7 @@ export interface UseRunLaunchResult {
   showRepositoryAliasSummary: boolean;
   canLaunch: boolean;
   modelPreflight: UseRunModelPreflightResult;
+  mcpPreflight: UseMcpPreflightResult;
   projectIdValue: string | null | undefined;
   featureRequestValue: string | null | undefined;
   publishModeValue: string | null | undefined;
@@ -119,6 +121,11 @@ export function useRunLaunch(): UseRunLaunchResult {
     flowCanonicalName: selectedFlowCanonical,
   });
 
+  const mcpPreflight = useMcpPreflight({
+    projectId: selectedProjectId,
+    flowCanonicalName: selectedFlowCanonical,
+  });
+
   const actions = useRunLaunchActions({
     form: form.form,
     launchConfig: form.launchConfig,
@@ -126,7 +133,7 @@ export function useRunLaunch(): UseRunLaunchResult {
     selectedFlowCanonical,
     repositoryAliasMapping: form.repositoryAliasMapping,
     setRepositoryMappingOpen: form.setRepositoryMappingOpen,
-    canLaunch: form.canLaunch && modelPreflight.ready,
+    canLaunch: form.canLaunch && modelPreflight.ready && mcpPreflight.ready,
     modelPreflight,
   });
 
@@ -163,8 +170,9 @@ export function useRunLaunch(): UseRunLaunchResult {
     flowAliasOptionsForMapping: form.flowAliasOptionsForMapping,
     showProjectArtifactsRepositorySelect: form.showProjectArtifactsRepositorySelect,
     showRepositoryAliasSummary: form.showRepositoryAliasSummary,
-    canLaunch: form.canLaunch && modelPreflight.ready,
+    canLaunch: form.canLaunch && modelPreflight.ready && mcpPreflight.ready,
     modelPreflight,
+    mcpPreflight,
     projectIdValue: form.projectIdValue,
     featureRequestValue: form.featureRequestValue,
     publishModeValue: form.publishModeValue,

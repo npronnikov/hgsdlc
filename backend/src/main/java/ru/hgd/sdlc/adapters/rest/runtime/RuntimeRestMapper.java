@@ -50,7 +50,8 @@ public class RuntimeRestMapper {
                 request.confirmModelReplacements(),
                 modelReplacements(request.confirmedModelReplacements()),
                 userFilePayloads(request.userFiles()),
-                request.externalGateBindings()
+                request.externalGateBindings(),
+                request.expectedDraftResourceVersion()
         );
     }
 

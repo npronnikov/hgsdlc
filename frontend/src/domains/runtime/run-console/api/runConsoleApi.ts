@@ -35,6 +35,7 @@ export interface RunListQuery {
   statuses?: readonly string[] | null;
   projectId?: string | null;
   search?: string | null;
+  debugMode?: boolean | null;
 }
 
 export interface RunListCountsResponse {
@@ -51,6 +52,7 @@ function runListQueryString(query: RunListQuery): string {
   if (query.statuses && query.statuses.length > 0) params.set('status', query.statuses.join(','));
   if (query.projectId) params.set('project_id', query.projectId);
   if (query.search) params.set('search', query.search);
+  if (query.debugMode != null) params.set('debug_mode', String(query.debugMode));
   const encoded = params.toString();
   return encoded ? `?${encoded}` : '';
 }
@@ -72,8 +74,8 @@ export function fetchRunListCounts(query: RunListQuery = {}): Promise<RunListCou
 /**
  * Уникальные авторы доступных ранов (опции фильтра по пользователю).
  */
-export function fetchRunCreators(): Promise<string[]> {
-  return apiRequest<string[]>('/runs/creators');
+export function fetchRunCreators(debugMode?: boolean): Promise<string[]> {
+  return apiRequest<string[]>(`/runs/creators${debugMode == null ? '' : `?debug_mode=${debugMode}`}`);
 }
 
 /**

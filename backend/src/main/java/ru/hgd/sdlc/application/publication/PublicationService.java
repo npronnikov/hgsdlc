@@ -499,11 +499,8 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
     }
 
     private void validateFlowMcpReferences(FlowVersion flow) {
-        var model = flowYamlParser.parse(flow.getFlowYaml());
-        List<String> errors = mcpFlowReferenceValidator.validate(model);
-        if (!errors.isEmpty()) {
-            throw new ValidationException(errors.getFirst(), errors);
-        }
+        // MCP availability depends on the project selected when the flow is launched.
+        flowYamlParser.parse(flow.getFlowYaml());
     }
 
     /**

@@ -28,6 +28,7 @@ import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.ReworkAuditSourceResolver;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -77,6 +78,12 @@ public class AiNodeExecutionService {
     private final RunWorkspaceBootstrap runWorkspaceBootstrap;
     private final McpWorkspaceMaterializer mcpWorkspaceMaterializer;
     private final Map<String, CodingAgentPort> codingAgentStrategiesByAgentId;
+    private ReworkAuditSourceResolver reworkSources;
+
+    @Autowired
+    public void setReworkSources(ReworkAuditSourceResolver reworkSources) {
+        this.reworkSources = reworkSources;
+    }
 
     @Autowired
     public AiNodeExecutionService(
@@ -173,11 +180,11 @@ public class AiNodeExecutionService {
     public boolean execute(RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
         FlowModel flowModel = parseFlowSnapshot(run);
         renderAiNodeInstructionTemplate(run, flowModel, node);
-        ReworkContext reworkContext = resolveReworkContext(run, node, flowModel);
+        ReworkContext reworkContext = resolveReworkContext(run, node, flowModel, execution);
         AttemptArtifactPolicy attemptArtifactPolicy = nodeExecutionSupportService.resolveAttemptArtifactPolicy(run, node, execution);
         nodeExecutionSupportService.carryForwardRunScopedProducedArtifacts(run, node, execution, attemptArtifactPolicy);
         List<Map<String, Object>> resolvedContext = nodeExecutionSupportService.resolveExecutionContext(run, node);
-        List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress = loadWorkflowProgress(run.getId());
+        List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress = loadWorkflowProgress(run);
         CodingAgentPort strategy = resolveCodingAgentStrategy(flowModel);
         AgentSessionSelection agentSessionSelection = selectAgentSession(run, node, strategy.codingAgent(), reworkContext);
         AgentInvocationContext agentInvocationContext;
@@ -523,12 +530,26 @@ public class AiNodeExecutionService {
         return routingType.trim().toLowerCase().replace(' ', '_').replace('-', '_');
     }
 
+    private NodeExecutionEntity latestRuntimeSucceeded(RunEntity run, String nodeId) {
+        return (run.usesPerAttemptCheckpoints()
+                ? nodeExecutionRepository.findFirstByRunIdAndNodeIdAndCurrentLineTrueAndStatusOrderByAttemptNoDesc(
+                        run.getId(), nodeId, NodeExecutionStatus.SUCCEEDED)
+                : nodeExecutionRepository.findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
+                        run.getId(), nodeId, NodeExecutionStatus.SUCCEEDED)).orElse(null);
+    }
+
     private ReworkContext resolveReworkContext(
             RunEntity run,
             NodeModel node,
-            FlowModel flowModel
+            FlowModel flowModel,
+            NodeExecutionEntity execution
     ) {
         String currentNodeId = node.getId();
+        if (run.usesPerAttemptCheckpoints() && reworkSources != null) {
+            return reworkSources.forAttempt(run.getId(), currentNodeId, execution.getId())
+                    .map(source -> new ReworkContext(source.sessionPolicy(), source.targetExecutionId()))
+                    .orElse(null);
+        }
 
         for (NodeModel flowNode : flowModel.getNodes()) {
             if (flowNode == null) {
@@ -542,10 +563,7 @@ public class AiNodeExecutionService {
                 continue;
             }
 
-            NodeExecutionEntity latestGateExec = nodeExecutionRepository
-                    .findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
-                            run.getId(), flowNode.getId(), NodeExecutionStatus.SUCCEEDED)
-                    .orElse(null);
+            NodeExecutionEntity latestGateExec = latestRuntimeSucceeded(run, flowNode.getId());
             if (latestGateExec == null || latestGateExec.getStepSummaryJson() == null) {
                 continue;
             }
@@ -577,10 +595,7 @@ public class AiNodeExecutionService {
                     continue;
                 }
 
-                NodeExecutionEntity latestExec = nodeExecutionRepository
-                        .findFirstByRunIdAndNodeIdAndStatusOrderByAttemptNoDesc(
-                                run.getId(), flowNode.getId(), NodeExecutionStatus.SUCCEEDED)
-                        .orElse(null);
+                NodeExecutionEntity latestExec = latestRuntimeSucceeded(run, flowNode.getId());
                 if (latestExec == null) {
                     continue;
                 }
@@ -608,6 +623,10 @@ public class AiNodeExecutionService {
         AiSessionMode runSessionMode = run.getAiSessionMode() == null
                 ? AiSessionMode.ISOLATED_ATTEMPT_SESSIONS
                 : run.getAiSessionMode();
+        if (run.isDebugNewSessionPending()) {
+            return new AgentSessionSelection(runSessionMode, AcpSessionOperation.NEW_SESSION,
+                    null, null, "debug_continuation");
+        }
         if (runSessionMode == AiSessionMode.SHARED_RUN_SESSION) {
             String runSessionId = TextUtil.trimToNull(run.getRunSessionId());
             return new AgentSessionSelection(
@@ -620,12 +639,14 @@ public class AiNodeExecutionService {
         }
 
         if (reworkContext != null && "resume_previous_session".equals(reworkContext.sessionPolicy())) {
-            String previousSessionId = nodeExecutionRepository
-                    .findFirstByRunIdAndNodeIdAndStatusAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(
-                            run.getId(),
-                            node.getId(),
-                            NodeExecutionStatus.SUCCEEDED
-                    )
+            String previousSessionId = (run.usesPerAttemptCheckpoints()
+                    ? (reworkContext.targetExecutionId() == null ? java.util.Optional.<NodeExecutionEntity>empty()
+                            : nodeExecutionRepository.findById(reworkContext.targetExecutionId()))
+                            .filter(candidate -> run.getId().equals(candidate.getRunId())
+                                    && node.getId().equals(candidate.getNodeId())
+                                    && candidate.getStatus() == NodeExecutionStatus.SUCCEEDED)
+                    : nodeExecutionRepository.findFirstByRunIdAndNodeIdAndStatusAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(
+                            run.getId(), node.getId(), NodeExecutionStatus.SUCCEEDED))
                     .map(NodeExecutionEntity::getAgentSessionId)
                     .map(TextUtil::trimToNull)
                     .orElse(null);
@@ -654,16 +675,20 @@ public class AiNodeExecutionService {
         );
     }
 
-    private List<AgentPromptBuilder.WorkflowProgressEntry> loadWorkflowProgress(UUID runId) {
+    private List<AgentPromptBuilder.WorkflowProgressEntry> loadWorkflowProgress(RunEntity run) {
         List<NodeExecutionEntity> executions = nodeExecutionRepository
                 .findByRunIdAndNodeKindAndStatusAndStepSummaryJsonIsNotNullOrderByStartedAtAsc(
-                        runId, NodeKind.AI, NodeExecutionStatus.SUCCEEDED);
+                        run.getId(), NodeKind.AI, NodeExecutionStatus.SUCCEEDED);
         List<AgentPromptBuilder.WorkflowProgressEntry> result = new ArrayList<>();
         for (int i = 0; i < executions.size(); i++) {
             NodeExecutionEntity exec = executions.get(i);
+            if (run.usesPerAttemptCheckpoints() && !Boolean.TRUE.equals(exec.getCurrentLine())) {
+                continue;
+            }
             String summary = extractFirstAction(exec.getStepSummaryJson());
             if (summary != null) {
-                result.add(new AgentPromptBuilder.WorkflowProgressEntry(i + 1, exec.getNodeId(), summary));
+                int stepNo = run.usesPerAttemptCheckpoints() ? result.size() + 1 : i + 1;
+                result.add(new AgentPromptBuilder.WorkflowProgressEntry(stepNo, exec.getNodeId(), summary));
             }
         }
         return result;
@@ -787,5 +812,7 @@ public class AiNodeExecutionService {
             String sessionLookup
     ) {}
 
-    record ReworkContext(String sessionPolicy) {}
+    record ReworkContext(String sessionPolicy, UUID targetExecutionId) {
+        ReworkContext(String sessionPolicy) { this(sessionPolicy, null); }
+    }
 }

@@ -34,6 +34,7 @@ public class RunCodeEditService {
     private final RunGitReviewCore gitReviewCore;
     private final RunWorkflowLockService workflowLocks;
     private final ExecutionGateInstanceRepository gates;
+    private DebugContinuationTxService continuationTx;
 
     public RunCodeEditService(
             ExecutionRunRepository runRepository,
@@ -52,12 +53,18 @@ public class RunCodeEditService {
         this.gates = gates;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    void setDebugContinuationGuard(DebugContinuationTxService continuationTx) {
+        this.continuationTx = continuationTx;
+    }
+
     // Serialize application workspace writes with finalization; repository reads use short transactions.
     public SaveRunFileResult saveFile(UUID runId, String path, String content, String baseHash) {
         return workflowLocks.withLock(runId, () -> saveFileLocked(runId, path, content, baseHash));
     }
 
     private SaveRunFileResult saveFileLocked(UUID runId, String path, String content, String baseHash) {
+        if (continuationTx != null) continuationTx.requireNoPendingGitRestore(runId);
         RunEntity run = runRepository.findById(runId)
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
         if (run.getStatus().isTerminal()) {

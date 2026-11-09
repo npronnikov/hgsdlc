@@ -3,9 +3,11 @@ package ru.hgd.sdlc.application.execution.mcp;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
+import ru.hgd.sdlc.application.execution.result.McpRefIssue;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -14,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 @Service
 public class McpRunSnapshotService {
@@ -33,7 +36,36 @@ public class McpRunSnapshotService {
     }
 
     public McpRunSnapshot createSnapshot(FlowModel flowModel, String codingAgent, Map<String, String> launchEnvironment) {
-        McpSettingsResolver.EffectiveRegistry registry = resolver.resolve();
+        return createSnapshot(null, flowModel, codingAgent, launchEnvironment, false);
+    }
+
+    public McpRunSnapshot createSnapshot(UUID projectId, FlowModel flowModel, String codingAgent,
+            Map<String, String> launchEnvironment) {
+        return createSnapshot(projectId, flowModel, codingAgent, launchEnvironment, true);
+    }
+
+    /** Check the same effective project registry used when a run snapshot is created. */
+    public List<McpRefIssue> checkAvailability(UUID projectId, FlowModel flowModel) {
+        McpSettingsResolver.EffectiveRegistry registry = resolver.resolve(projectId);
+        List<McpRefIssue> issues = new ArrayList<>();
+        for (NodeModel node : flowModel == null || flowModel.getNodes() == null
+                ? List.<NodeModel>of() : flowModel.getNodes()) {
+            if (!NodeKind.AI.equals(normalizeKind(node))) {
+                continue;
+            }
+            for (String ref : dedupe(node.getMcpRefs())) {
+                McpRefIssue issue = availabilityIssue(registry, node.getId(), ref);
+                if (issue != null) {
+                    issues.add(issue);
+                }
+            }
+        }
+        return issues;
+    }
+
+    private McpRunSnapshot createSnapshot(UUID projectId, FlowModel flowModel, String codingAgent,
+            Map<String, String> launchEnvironment, boolean strict) {
+        McpSettingsResolver.EffectiveRegistry registry = resolver.resolve(projectId);
         Map<String, McpRunSnapshot.Setting> settings = new LinkedHashMap<>();
         Map<String, McpRunSnapshot.NodeBinding> nodeBindings = new LinkedHashMap<>();
         List<McpRunWarning> warnings = new ArrayList<>();
@@ -47,13 +79,17 @@ public class McpRunSnapshotService {
             List<String> skipped = new ArrayList<>();
             for (String ref : requested) {
                 String normalizedRef = McpSettingsResolver.normalize(ref);
-                McpSettingsResolver.ResolvedSetting setting = registry.enabled(normalizedRef).orElse(null);
-                if (setting == null) {
-                    String code = registry.disabledContains(normalizedRef) ? "MCP_REF_DISABLED" : "MCP_REF_NOT_FOUND";
-                    warnings.add(warning(node.getId(), normalizedRef, code));
+                McpRefIssue issue = availabilityIssue(registry, node.getId(), normalizedRef);
+                if (issue != null) {
+                    if (strict) {
+                        throw new ValidationException("MCP ref '" + normalizedRef
+                                + "' unavailable for project: " + issue.code());
+                    }
+                    warnings.add(warning(node.getId(), normalizedRef, issue.code()));
                     skipped.add(normalizedRef);
                     continue;
                 }
+                McpSettingsResolver.ResolvedSetting setting = registry.enabled(normalizedRef).orElseThrow();
                 resolved.add(normalizedRef);
                 settings.putIfAbsent(normalizedRef, new McpRunSnapshot.Setting(
                         setting.transport(),
@@ -72,6 +108,14 @@ public class McpRunSnapshotService {
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to serialize MCP run snapshot", ex);
         }
+    }
+
+    private McpRefIssue availabilityIssue(McpSettingsResolver.EffectiveRegistry registry, String nodeId, String ref) {
+        if (registry.enabled(ref).isPresent()) {
+            return null;
+        }
+        return new McpRefIssue(nodeId, ref,
+                registry.disabledContains(ref) ? "MCP_REF_DISABLED" : "MCP_REF_NOT_FOUND");
     }
 
     private McpRunWarning warning(String nodeId, String ref, String code) {

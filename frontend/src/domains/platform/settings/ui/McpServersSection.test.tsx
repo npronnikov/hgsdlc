@@ -85,6 +85,33 @@ describe('McpServersSection', () => {
     removeHeaderRoot();
   });
 
+  it('shows inherited servers read-only and sends project changes to its endpoint', async () => {
+    vi.mocked(apiRequest).mockImplementation(async (path: string, options?: ApiRequestOptions) => {
+      if (path === '/projects/project-a/mcp-servers' && !options) {
+        return [
+          { id: 'global', canonical_name: 'github', enabled: true, transport: 'STDIO',
+            scope: 'GLOBAL', shadowed: true, resource_version: 0, config: {} },
+          { id: 'local', canonical_name: 'github', enabled: true, transport: 'STDIO',
+            scope: 'PROJECT', shadowed: false, resource_version: 0, config: {} },
+        ];
+      }
+      if (path === '/projects/project-a/mcp-servers/local/enabled' && options?.method === 'PATCH') {
+        return { id: 'local', canonical_name: 'github', enabled: false, transport: 'STDIO',
+          scope: 'PROJECT', resource_version: 1, config: {} };
+      }
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    render(<McpServersSection readOnly={false} projectId="project-a" />);
+
+    expect(await screen.findByText('Overridden')).toBeInTheDocument();
+    const switches = screen.getAllByRole('switch');
+    expect(switches[0]).toBeDisabled();
+    expect(switches[1]).toBeEnabled();
+    await userEvent.setup().click(switches[1]!);
+    expect(apiRequest).toHaveBeenCalledWith('/projects/project-a/mcp-servers/local/enabled',
+      expect.objectContaining({ method: 'PATCH' }));
+  });
+
   it('renders table columns with server metadata and transport values', async () => {
     render(<McpServersSection readOnly={false} />);
 

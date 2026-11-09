@@ -331,6 +331,25 @@ describe('FlowEditorPage graph canvas', () => {
     document.body.innerHTML = '';
   });
 
+  it('shows the only flow action as a primary button', () => {
+    const startDraftFromPublished = vi.fn();
+    testState.editor = buildEditor('TB', {
+      canManageCatalog: true,
+      isEditing: false,
+      isReadOnly: true,
+      currentStatus: 'published',
+      draftForMajor: null,
+      startDraftFromPublished,
+    });
+    render(<FlowEditorPage />);
+
+    expect(screen.queryByRole('button', { name: /Actions/ })).not.toBeInTheDocument();
+    const action = screen.getByRole('button', { name: /Create new version 1\.1/ });
+    expect(action).toHaveClass('ant-btn-primary');
+    fireEvent.click(action);
+    expect(startDraftFromPublished).toHaveBeenCalledOnce();
+  });
+
   it.each([true, false])('shows the selected snapshot when YAML was initially open: %s', (yamlOpen) => {
     const node = (title: string) => ({ id: 'same-id', position: { x: 0, y: 0 }, data: { title, instruction: title, edgeDirection: 'TB' } });
     const snapshot = (version: string, showYaml: boolean) => buildEditor('TB', {
@@ -855,7 +874,7 @@ describe('FlowEditorPage graph canvas', () => {
     render(<FlowEditorPage />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: /Actions/ })).toBeInTheDocument());
     const options = saveFlow.mock.calls[0]?.[0] as {
       shouldApplyResult?: () => boolean;
       shouldApplyVersionsResult?: () => boolean;
@@ -1144,7 +1163,8 @@ describe('FlowEditorPage graph canvas', () => {
       setIsEditing,
     });
     const { rerender } = render(<FlowEditorPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
+    fireEvent.click(screen.getByRole('button', { name: /Actions/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Publish/ }));
     await waitFor(() => expect(saveFlow).toHaveBeenCalledTimes(1));
 
     testState.editor = buildEditor('TB', {
@@ -2331,7 +2351,7 @@ describe('NodeLinkedResources', () => {
     expect(await screen.findByText('github · STDIO')).toBeInTheDocument();
   });
 
-  it('does not add an MCP ref that is absent from the filtered options', async () => {
+  it('allows a project MCP ref that is absent from the global options', async () => {
     const editor = createEditor();
     const user = userEvent.setup();
     render(<NodeLinkedResources editor={editor} />);
@@ -2342,9 +2362,9 @@ describe('NodeLinkedResources', () => {
     await user.click(input);
     await user.type(input, 'qwe');
 
-    expect(screen.queryByRole('option', { name: 'qwe' })).not.toBeInTheDocument();
-    await user.keyboard('{Enter}');
-    expect(editor.updateSelectedNode).not.toHaveBeenCalled();
+    expect(screen.getByRole('option', { name: 'qwe' })).toBeInTheDocument();
+    await user.click(screen.getByRole('option', { name: 'qwe' }));
+    expect(editor.updateSelectedNode).toHaveBeenCalledWith({ mcpRefs: ['qwe'] });
   });
 });
 });

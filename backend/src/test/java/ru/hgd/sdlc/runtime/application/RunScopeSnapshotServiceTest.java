@@ -67,6 +67,65 @@ class RunScopeSnapshotServiceTest {
     }
 
     @Test
+    void perAttemptRunScopeChangesExcludeFilesFromOldLine() throws Exception {
+        WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
+        WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
+        RunWorkspacePaths paths = new RunWorkspacePaths(Mockito.mock(SettingsService.class), workspaceFs);
+        ExecutionNodeExecutionRepository executions = Mockito.mock(ExecutionNodeExecutionRepository.class);
+        RunScopeSnapshotService service = new RunScopeSnapshotService(paths, workspacePort, workspaceFs,
+                executions, Mockito.mock(ExecutionGateInstanceRepository.class));
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder().id(runId).checkpointMode("PER_ATTEMPT")
+                .workspaceRoot(tempDir.resolve("active-line").toString()).build();
+        NodeExecutionEntity old = execution(runId, "writer", "ai", 1, NodeExecutionStatus.SUCCEEDED,
+                Instant.parse("2026-07-11T10:00:00Z"));
+        old.setCurrentLine(false);
+        NodeExecutionEntity current = execution(runId, "writer", "ai", 2, NodeExecutionStatus.SUCCEEDED,
+                Instant.parse("2026-07-11T10:05:00Z"));
+        current.setCurrentLine(true);
+        Mockito.when(executions.findByRunIdOrderByStartedAtAsc(runId)).thenReturn(List.of(old, current));
+        Path runRoot = paths.resolveRunWorkspaceRoot(run);
+        write(runRoot.resolve(".hgsdlc/nodes/writer/attempt-1/old.md"), "old");
+        write(runRoot.resolve(".hgsdlc/nodes/writer/attempt-2/current.md"), "current");
+
+        Assertions.assertEquals(List.of("nodes/writer/attempt-2/current.md"),
+                service.listRunScopeChanges(run).stream().map(RunScopeChangeEntry::path).toList());
+    }
+
+    @Test
+    void excludedAttemptFileIsFilteredBeforeSizeAndChecksumRead() throws Exception {
+        Path runRoot = tempDir.resolve("run");
+        Path scopeRoot = runRoot.resolve(".hgsdlc");
+        Path excluded = scopeRoot.resolve("nodes/writer/attempt-1/large.bin");
+        Path current = scopeRoot.resolve("nodes/writer/attempt-2/report.md");
+        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).checkpointMode("PER_ATTEMPT")
+                .workspaceRoot(runRoot.toString()).build();
+        RunWorkspacePaths paths = Mockito.mock(RunWorkspacePaths.class);
+        Mockito.when(paths.resolveRunWorkspaceRoot(run)).thenReturn(runRoot);
+        Mockito.when(paths.resolveRunScopeRoot(runRoot)).thenReturn(scopeRoot);
+        WorkspacePort workspace = Mockito.mock(WorkspacePort.class);
+        Mockito.when(workspace.exists(scopeRoot)).thenReturn(true);
+        Mockito.when(workspace.listRegularFilesRecursively(scopeRoot)).thenReturn(List.of(excluded, current));
+        WorkspaceFs fs = Mockito.mock(WorkspaceFs.class);
+        ExecutionNodeExecutionRepository executions = Mockito.mock(ExecutionNodeExecutionRepository.class);
+        NodeExecutionEntity old = execution(run.getId(), "writer", "ai", 1, NodeExecutionStatus.SUCCEEDED,
+                Instant.parse("2026-07-11T10:00:00Z"));
+        old.setCurrentLine(false);
+        NodeExecutionEntity active = execution(run.getId(), "writer", "ai", 2, NodeExecutionStatus.SUCCEEDED,
+                Instant.parse("2026-07-11T10:05:00Z"));
+        active.setCurrentLine(true);
+        Mockito.when(executions.findByRunIdOrderByStartedAtAsc(run.getId())).thenReturn(List.of(old, active));
+        RunScopeSnapshotService service = new RunScopeSnapshotService(paths, workspace, fs, executions,
+                Mockito.mock(ExecutionGateInstanceRepository.class));
+
+        Assertions.assertEquals(List.of("nodes/writer/attempt-2/report.md"),
+                service.listRunScopeChanges(run).stream().map(RunScopeChangeEntry::path).toList());
+        Mockito.verify(fs, Mockito.never()).fileSize(excluded);
+        Mockito.verify(fs, Mockito.never()).runScopeChecksumOrNull(excluded);
+        Mockito.verify(fs).runScopeChecksumOrNull(current);
+    }
+
+    @Test
     void listRunScopeChangesForGateReturnsLatestSuccessfulAttemptsSincePreviousGate() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);

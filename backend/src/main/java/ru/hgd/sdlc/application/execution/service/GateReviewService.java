@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.command.StartGateReviewCommand;
 import ru.hgd.sdlc.application.execution.command.SubmitGateReviewDecisionCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
+import ru.hgd.sdlc.application.execution.port.out.GateReviewCommentRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCycleRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewSlotRepository;
 import ru.hgd.sdlc.application.execution.result.GateReviewStateResult;
@@ -39,6 +40,7 @@ public class GateReviewService {
     private final ExecutionGateInstanceRepository gates;
     private final GateReviewCycleRepository cycles;
     private final GateReviewSlotRepository slots;
+    private final GateReviewCommentRepository reviewComments;
     private final GateReviewPolicyService policy;
     private final GateDecisionPolicyService decisions;
     private final GateTransitionService transitions;
@@ -49,7 +51,7 @@ public class GateReviewService {
     private final GateReviewStateResultAssembler stateResults;
 
     public GateReviewService(ExecutionGateInstanceRepository gates, GateReviewCycleRepository cycles,
-            GateReviewSlotRepository slots,
+            GateReviewSlotRepository slots, GateReviewCommentRepository reviewComments,
             GateReviewPolicyService policy, GateDecisionPolicyService decisions, GateTransitionService transitions,
             GateReviewRequestReceiptService receipts, RunWorkflowLockService workflowLocks, ObjectMapper mapper, GateReviewFinalizationService finalizer,
             GateReviewStateResultAssembler stateResults, HumanApprovalContract approvalContract) {
@@ -57,6 +59,7 @@ public class GateReviewService {
         this.gates = gates;
         this.cycles = cycles;
         this.slots = slots;
+        this.reviewComments = reviewComments;
         this.policy = policy;
         this.decisions = decisions;
         this.transitions = transitions;
@@ -112,6 +115,8 @@ public class GateReviewService {
                     rework.keepChanges(), rework.sessionPolicy(), rework.reviewedArtifactVersionIds(), rework.reviewCommentsIncluded());
             decisions.validateReworkCommand(effective);
             decisions.validateReworkGateState(gate, effective.expectedGateVersion());
+            decisions.requireKeepChangesForFileComments(effective,
+                    reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gateId));
             String target = node.getHandlerTransition(TransitionName.ON_REWORK);
             transitions.validateTransition(run, target, TransitionName.ON_REWORK);
             decisions.resolveReworkPlan(run, flow, target, effective);

@@ -5,6 +5,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.springframework.test.util.ReflectionTestUtils;
 import ru.hgd.sdlc.application.benchmark.eval.BenchJudgeOut;
 import ru.hgd.sdlc.application.benchmark.eval.BenchJudgeService;
 import ru.hgd.sdlc.application.benchmark.eval.BenchWorkspaceFactsCollector;
@@ -22,6 +23,7 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.ArtifactPathResolver;
+import ru.hgd.sdlc.application.execution.support.ActiveArtifactVersionResolver;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
@@ -33,6 +35,7 @@ import ru.hgd.sdlc.domain.benchmark.BenchJudgeCacheEntity;
 import ru.hgd.sdlc.domain.benchmark.BenchSuiteEntity;
 import ru.hgd.sdlc.domain.benchmark.BenchSuiteStatus;
 import ru.hgd.sdlc.domain.execution.ArtifactKind;
+import ru.hgd.sdlc.domain.execution.ArtifactScope;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
@@ -727,6 +730,46 @@ class BenchJudgeServiceTest {
         Mockito.when(workspaceFs.fileChecksumOrNull(path)).thenReturn("other");
         Assertions.assertEquals(BenchJudgeService.REASON_VERDICT_CHECKSUM_MISMATCH,
                 service.collectTerminal(run(JUDGE_RUN_ID, RunStatus.COMPLETED)).failureReason());
+    }
+
+    @Test
+    void perAttemptProjectVerdictReadsCurrentBytesDespiteStoredChecksumDrift() throws Exception {
+        Path path = Path.of("/ws/judge-out.json");
+        RunEntity judgeRun = run(JUDGE_RUN_ID, RunStatus.COMPLETED);
+        judgeRun.setCheckpointMode("PER_ATTEMPT");
+        ArtifactVersionEntity version = artifact(path);
+        version.setScope(ArtifactScope.PROJECT);
+        ActiveArtifactVersionResolver active = Mockito.mock(ActiveArtifactVersionResolver.class);
+        ReflectionTestUtils.setField(service, "activeArtifactVersions", active);
+        Mockito.when(active.latestActiveByKey(JUDGE_RUN_ID, "judge-out.json"))
+                .thenReturn(Optional.of(version));
+        Mockito.when(workspaceFs.fileChecksumOrNull(path)).thenReturn("current-bytes-have-different-checksum");
+        byte[] current = "[{\"key\": \"ось\", \"score\": 5}]".getBytes(StandardCharsets.UTF_8);
+        Mockito.when(workspacePort.readFileSecurely(Mockito.eq(path.getParent()), Mockito.eq(path),
+                Mockito.anyLong())).thenReturn(new WorkspacePort.SecureReadResult(current.length, current));
+
+        BenchJudgeService.JudgeOutcome outcome = service.collectTerminal(judgeRun);
+
+        Assertions.assertFalse(outcome.failed());
+        Assertions.assertEquals(5.0, outcome.verdict().getFirst().score());
+    }
+
+    @Test
+    void perAttemptRunScopedVerdictStillRejectsChecksumDrift() throws Exception {
+        Path path = Path.of("/ws/judge-out.json");
+        RunEntity judgeRun = run(JUDGE_RUN_ID, RunStatus.COMPLETED);
+        judgeRun.setCheckpointMode("PER_ATTEMPT");
+        ArtifactVersionEntity version = artifact(path);
+        version.setScope(ArtifactScope.RUN);
+        ActiveArtifactVersionResolver active = Mockito.mock(ActiveArtifactVersionResolver.class);
+        ReflectionTestUtils.setField(service, "activeArtifactVersions", active);
+        Mockito.when(active.latestActiveByKey(JUDGE_RUN_ID, "judge-out.json"))
+                .thenReturn(Optional.of(version));
+        Mockito.when(workspaceFs.fileChecksumOrNull(path)).thenReturn("different");
+
+        Assertions.assertEquals(BenchJudgeService.REASON_VERDICT_CHECKSUM_MISMATCH,
+                service.collectTerminal(judgeRun).failureReason());
+        Mockito.verify(workspacePort, Mockito.never()).readFileSecurely(Mockito.any(), Mockito.any(), Mockito.anyLong());
     }
 
     @Test

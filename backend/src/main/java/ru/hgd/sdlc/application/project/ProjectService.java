@@ -7,6 +7,7 @@ import ru.hgd.sdlc.application.project.command.ArchiveProjectCommand;
 import ru.hgd.sdlc.application.project.command.CreateProjectCommand;
 import ru.hgd.sdlc.application.project.command.DeleteProjectCommand;
 import ru.hgd.sdlc.application.project.command.ProjectRepositoryCommand;
+import ru.hgd.sdlc.application.project.command.RestoreProjectCommand;
 import ru.hgd.sdlc.application.project.command.UpdateProjectCommand;
 import ru.hgd.sdlc.application.project.command.UpdateProjectRulesCommand;
 import ru.hgd.sdlc.application.project.port.in.ProjectCommandUseCase;
@@ -202,6 +203,21 @@ public class ProjectService implements ProjectQueryUseCase, ProjectCommandUseCas
         Project project = findProject(projectId);
         if (project.getStatus() != ProjectStatus.ARCHIVED) {
             project.setStatus(ProjectStatus.ARCHIVED);
+            project.setUpdatedAt(Instant.now());
+        }
+        return toResult(repository.saveAndFlush(project));
+    }
+
+    @Override
+    @Transactional
+    public ProjectResult restore(RestoreProjectCommand command) {
+        UUID projectId = command == null ? null : command.projectId();
+        if (projectId == null) {
+            throw new ValidationException("project_id is required");
+        }
+        Project project = findProject(projectId);
+        if (project.getStatus() == ProjectStatus.ARCHIVED) {
+            project.setStatus(ProjectStatus.ACTIVE);
             project.setUpdatedAt(Instant.now());
         }
         return toResult(repository.saveAndFlush(project));

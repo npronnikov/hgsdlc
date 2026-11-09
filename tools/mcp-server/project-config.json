@@ -1,0 +1,9 @@
+{
+  "connection": {
+    "type": "REMOTE_ENDPOINT",
+    "url": "http://127.0.0.1:3333/mcp",
+    "auth": {
+      "type": "NONE"
+    }
+  }
+}

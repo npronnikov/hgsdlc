@@ -12,6 +12,7 @@ export type {
   CodingAgentModel,
   UnavailableModelNode,
   RunModelPreflightResponse,
+  McpRefIssue,
 } from './types';
 export type {
   LaunchProfileBindingHealth,

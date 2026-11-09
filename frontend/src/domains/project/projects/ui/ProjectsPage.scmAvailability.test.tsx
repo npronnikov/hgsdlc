@@ -24,7 +24,7 @@ function renderNewProject(scmProviders: ScmProviderConfig[]) {
     isModalOpen: true, editingProject: null, statusFilter: 'active', canAssignTeam: false, canCreate: true,
     load: vi.fn().mockResolvedValue(undefined),
     setStatusFilter: vi.fn(), openCreate: vi.fn(), openEdit: vi.fn(), closeModal: vi.fn(),
-    submit: vi.fn(), archive: vi.fn(),
+    submit: vi.fn(), archive: vi.fn(), restore: vi.fn(),
   });
   return render(<MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}><ProjectsPage /></MemoryRouter>);
 }

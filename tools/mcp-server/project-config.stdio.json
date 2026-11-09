@@ -1,0 +1,6 @@
+{
+  "connection": {
+    "type": "LOCAL_COMMAND",
+    "command": "/Users/nick/IdeaProjects/hgsdlc/tools/mcp-server/mcp-server.sh"
+  }
+}

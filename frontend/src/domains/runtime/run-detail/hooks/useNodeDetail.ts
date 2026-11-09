@@ -9,7 +9,7 @@
  * Машиная граница: хук ВЫЗЫВАЕТ только api/runDetailApi, НЕ делает apiRequest напрямую.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   fetchAiExecutionDetails,
@@ -88,6 +88,8 @@ export function useNodeDetail({
   const [skillContents, setSkillContents] = useState<LoadedSkill[]>([]);
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [skillsError, setSkillsError] = useState('');
+  const executionStatusRef = useRef(nodeExecution?.status);
+  executionStatusRef.current = nodeExecution?.status;
 
   // Artifacts state.
   const [artifactList, setArtifactList] = useState<ArtifactLoad<NodeArtifact[]>>({
@@ -142,22 +144,24 @@ export function useNodeDetail({
   // Load AI execution details (rendered prompt + skill refs) + skill contents.
   useEffect(() => {
     let cancelled = false;
-
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    const targetRunId = runId;
+    const targetExecutionId = nodeExecution?.node_execution_id;
     const loadAiExecutionDetails = async (): Promise<void> => {
-      setRenderedPrompt('');
-      setPromptError('');
-      setExecutionSkillRefs([]);
-      setExecutionSubagentRefs([]);
-      setSkillContents([]);
-      setSkillsError('');
-      setSkillsLoading(false);
-      if (!isAiNode || !runId || !nodeExecution?.node_execution_id) {
-        return;
-      }
-      setPromptLoading(true);
+      if (!targetRunId || !targetExecutionId) return;
+      let retryScheduled = false;
       try {
-        const data = await fetchAiExecutionDetails(runId, String(nodeExecution.node_execution_id));
+        const data = await fetchAiExecutionDetails(targetRunId, String(targetExecutionId));
         if (cancelled) {
+          return;
+        }
+        // The execution row can become visible before prompt_package_built is committed.
+        if (!data.renderedPrompt && ['created', 'running'].includes(executionStatusRef.current || '')) {
+          retryScheduled = true;
+          retryTimer = setTimeout(() => {
+            retryTimer = null;
+            void loadAiExecutionDetails();
+          }, 2000);
           return;
         }
         setRenderedPrompt(data.renderedPrompt);
@@ -187,16 +191,29 @@ export function useNodeDetail({
           setSkillsError((err as Error)?.message || t('runInfo.failedToLoadSkills'));
         }
       } finally {
-        if (!cancelled) {
+        if (!cancelled && !retryScheduled) {
           setPromptLoading(false);
           setSkillsLoading(false);
         }
       }
     };
 
-    loadAiExecutionDetails();
+    setRenderedPrompt('');
+    setPromptError('');
+    setExecutionSkillRefs([]);
+    setExecutionSubagentRefs([]);
+    setSkillContents([]);
+    setSkillsError('');
+    setSkillsLoading(false);
+    if (isAiNode && targetRunId && targetExecutionId) {
+      setPromptLoading(true);
+      void loadAiExecutionDetails();
+    } else {
+      setPromptLoading(false);
+    }
     return () => {
       cancelled = true;
+      if (retryTimer !== null) clearTimeout(retryTimer);
     };
   }, [isAiNode, nodeExecution?.node_execution_id, runId, t]);
 

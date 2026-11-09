@@ -2,7 +2,7 @@
   "data" : [ {
     "agent_session_id" : null,
     "attempt_no" : 1,
-    "checkpoint_ref" : "refs/hgdlc/checkpoints/<uuid>/implement-change/main/base",
+    "checkpoint_ref" : "refs/hgdlc/checkpoints/<uuid>/implement-change/main/attempt-<uuid>",
     "effective_model" : null,
     "error_code" : null,
     "error_message" : null,

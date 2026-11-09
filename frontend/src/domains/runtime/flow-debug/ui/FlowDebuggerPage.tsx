@@ -5,9 +5,8 @@
  * в useFlowDebugger (композитор
  * всей state-машинки — load/run/publish/retry/stop/recover), презентационные
  * секции — в отдельные компоненты:
- *   - FlowDebuggerHeader  — header-actions (Select/Stop/Run/Publish/Retry/Recover/Views)
- *   - VersionsSidePanel   — левая колонка, список версий
- *   - RunsSidePanel       — левая колонка, список debug-runs
+ *   - FlowDebuggerHeader  — запуск, публикация, меню действий и управление панелями
+ *   - DebugRunSidePanel   — левая колонка, вкладки запусков и выбранного run
  *   - GraphCenterPanel    — центральная карточка с табами (graph/code/gate/edit)
  *   - ExecutionInfoPanel  — нижняя info-панель с drag-resize
  *   - TimelineSidePanel   — правая колонка, execution timeline
@@ -21,14 +20,14 @@
  *   - route-парсинг из URL (flowId/runId) + URL-синхронизация выборов панели
  *     (runId/flowId, replace-семантика) — URL остаётся источником контекста ассистента
  *
- * Контракт DOM/className/testid 1:1 с v1.
+ * Layout повторяет Run Console, сохраняя выбор Debug runs.
  * Машиная граница (R5): композитор НЕ вызывает apiRequest. Все POST — в
  * debug/api/flowDebugApi.ts (через useFlowDebugger и useDraftYaml).
  */
 
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { Alert, Badge, Button, Spin, Tag, Typography, Space } from 'antd';
+import { Alert, Badge, Button, Form, Modal, Spin, Space } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -38,27 +37,25 @@ import {
   readStoredVisiblePanels,
   storeVisiblePanels,
 } from '@shared/index';
-import { HeaderBreadcrumbChipsPortal } from '@app/shell';
+import { externalGateLaunchReady, useExternalGatePreflight, useMcpPreflight, useRunModelPreflight } from '@domains/runtime/run-launch';
 
 import { useFlowDebugger } from '../hooks/useFlowDebugger';
-import {
-  FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY,
-  runStatusColor,
-} from '../lib/flowDebuggerFormat';
+import { FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY } from '../lib/flowDebuggerFormat';
 import { readStoredInfoPanelHeight } from '@domains/runtime/lib';
 import { FlowDebuggerHeader } from './FlowDebuggerHeader';
 import { GraphCenterPanel } from './GraphCenterPanel';
 import { ExecutionInfoPanel } from './ExecutionInfoPanel';
-import { VersionsSidePanel, type VersionItem } from './VersionsSidePanel';
-import { RunsSidePanel, type RunListItem } from './RunsSidePanel';
+import { type RunListItem } from './RunsSidePanel';
+import { DebugRunSidePanel } from './DebugRunSidePanel';
 import { TimelineSidePanel } from './TimelineSidePanel';
 import { RunDraftModal } from './RunDraftModal';
-
-const { Text } = Typography;
+import { DebugContinuationModal } from './DebugContinuationModal';
+import { DraftCompatibilityDetails } from './DraftCompatibilityDetails';
+import { summarizeFlowNodes } from '../lib/draftCompatibility';
 
 type CenterTab = 'graph' | 'code' | 'gate' | 'edit';
 
-const FLOW_DEBUGGER_PANEL_KEYS = ['versions', 'runs', 'graph', 'timeline', 'info'] as const;
+const FLOW_DEBUGGER_PANEL_KEYS = ['runs', 'graph', 'timeline', 'info'] as const;
 const HIDDEN_PANELS_STORAGE_KEY = 'flowDebugger.hiddenPanels';
 
 export function FlowDebuggerPage(): JSX.Element {
@@ -85,7 +82,15 @@ export function FlowDebuggerPage(): JSX.Element {
 
   // Layout-local state (composer-owned; hook doesn't need them).
   const [centerTab, setCenterTab] = useState<CenterTab>('graph');
+  const [runPanelTab, setRunPanelTab] = useState<'runs' | 'run'>('runs');
+  const [detailTabKey, setDetailTabKey] = useState('run-info');
+  const [graphFocusRequest, setGraphFocusRequest] = useState<{
+    runId: string; nodeId: string; requestId: number;
+  } | null>(null);
+  const graphFocusSequenceRef = useRef(0);
   const [isDraftDirty, setIsDraftDirty] = useState(false);
+  const [restoreModalOpen, setRestoreModalOpen] = useState(false);
+  const [compatibilityModalOpen, setCompatibilityModalOpen] = useState(false);
   const [visiblePanels, setVisiblePanels] = useState<string[]>(() =>
     readStoredVisiblePanels(HIDDEN_PANELS_STORAGE_KEY, FLOW_DEBUGGER_PANEL_KEYS));
   const [infoPanelHeightPx, setInfoPanelHeightPx] = useState<number | null>(() =>
@@ -113,22 +118,67 @@ export function FlowDebuggerPage(): JSX.Element {
   });
   const {
     rawVersions, debugRuns, projects, debugCanonicalName,
-    draftVersion, hasDraft, selectedProjectId, selectedRunId, setSelectedRunId,
+    draftVersion, draftNodes, draftCompatibility, hasDraft, selectedProjectId, selectedRunId, setSelectedRunId,
     run, nodeExecutions, isActive, refresh,
-    loading, loadError, starting, stopping, recovering, publishing, applyingVersion,
-    runIsActive, runCompleted, runFailed, runFailedNonRetryable, hasPublicationRequest, launchBlocked,
+    loading, loadError, starting, stopping, recovering, publishing,
+    runIsActive, runCompleted, runFailed, hasPublicationRequest, launchBlocked,
     launchBlockReason, runDraftReposReady, runDraftRepoSelection,
     publishLabel, releaseLabel,
     runDraftModalOpen, setRunDraftModalOpen, runDraftRequiredEnvVars,
     runDraftForm,
-    infoScope, setInfoScope,
+    infoScope, setInfoScope, selectedNodeId,
     selectedNode, selectedNodeExec,
-    setSelectedProjectId, projectNameById, breadcrumbProjectText,
+    setSelectedProjectId, projectNameById,
     openRunDraftDialog, confirmRunDraft, publishDraftAction,
     retryRunAction, stopRunAction, recoverRunAction,
-    refreshDebugRuns, handleVersionClick, handleNodeClick, handleTimelineSelectExec,
+    refreshDebugRuns, handleNodeClick, handleTimelineSelectExec,
     loadFlowData,
+    continuationNodeId, continuationOptions, continuationOperation, continuationLoading, continuationSubmitting,
+    openContinuation, closeContinuation, confirmContinuation, retryContinuation, draftSaveConfirmed,
   } = dbg;
+
+  useEffect(() => {
+    setDetailTabKey('run-info');
+    setGraphFocusRequest(null);
+    setCompatibilityModalOpen(false);
+  }, [selectedRunId]);
+
+  const runNodes = useMemo(() => summarizeFlowNodes(run?.flow_snapshot?.nodes), [run?.flow_snapshot?.nodes]);
+
+  const modelPreflight = useRunModelPreflight({
+    form: runDraftForm,
+    projectId: runDraftModalOpen ? selectedProjectId : null,
+    flowCanonicalName: runDraftModalOpen ? debugCanonicalName : null,
+    flowRevision: draftVersion?.resource_version,
+    debugMode: true,
+  });
+  const externalGatePreflight = useExternalGatePreflight(
+    runDraftModalOpen ? selectedProjectId : null,
+    runDraftModalOpen ? debugCanonicalName : null,
+    true,
+    draftVersion?.resource_version,
+  );
+  const mcpPreflight = useMcpPreflight({
+    projectId: runDraftModalOpen ? selectedProjectId : null,
+    flowCanonicalName: runDraftModalOpen ? debugCanonicalName : null,
+    debugMode: true,
+    flowRevision: draftVersion?.resource_version,
+  });
+  const externalGateBindings = Form.useWatch('external_gate_bindings', runDraftForm) as
+    | Record<string, string> | undefined;
+  const externalGateReady = Boolean(selectedProjectId && debugCanonicalName
+    && externalGatePreflight.resolvedFor === `${selectedProjectId}\u0000${debugCanonicalName}`
+    && externalGatePreflight.resolvedRevision === draftVersion?.resource_version
+    && !externalGatePreflight.loading && !externalGatePreflight.error
+    && externalGateLaunchReady(externalGatePreflight.nodes, externalGateBindings));
+  const debugLaunchReady = modelPreflight.ready && externalGateReady && mcpPreflight.ready;
+
+  const continuationPending = continuationOperation?.status === 'NEEDS_RESTORE'
+    || continuationOperation?.status === 'RESTORING' || continuationOperation?.status === 'PREPARED'
+    || continuationOperation?.status === 'NEEDS_DISPATCH';
+  const openNodeContinuation = (): void => {
+    if (!runIsActive && selectedNodeId) void openContinuation(selectedNodeId);
+  };
 
   const hidePanel = (panelKey: string): void => {
     setVisiblePanels((prev) => prev.filter((key) => key !== panelKey));
@@ -213,7 +263,23 @@ export function FlowDebuggerPage(): JSX.Element {
     { key: 'graph', label: t('flowDebug.panelGraph') },
     ...(selectedRunId ? [{ key: 'code' as const, label: t('flowDebug.tabCode') as ReactNode }] : []),
     ...(gateTab ? [gateTab] : []),
-    { key: 'edit', label: t('flowDebug.tabEditDraft') },
+    { key: 'edit', label: (
+      <span className="debug-draft-tab-label">
+        {t('flowDebug.tabEditDraft')}
+        {draftCompatibility && !draftCompatibility.compatible && (
+          <button
+            type="button"
+            className="debug-draft-incompatible-badge"
+            onClick={(event) => { event.stopPropagation(); setCompatibilityModalOpen(true); }}
+            aria-label={t('flowDebug.compatibilityOpen')}
+          >
+            {t('flowDebug.compatibilityBadge')}
+          </button>
+        )}
+        {isDraftDirty && <span className="debug-draft-unsaved-dot" title={t('flowDebug.draftUnsavedChanges')}
+          aria-label={t('flowDebug.draftUnsavedChanges')} />}
+      </span>
+    ) },
   ];
 
   // гейт закрылся извне, а таб ещё на нём — показываем граф вместо пустого центра
@@ -225,8 +291,47 @@ export function FlowDebuggerPage(): JSX.Element {
     : 'none';
   if (!isDraftDirty) mountedDraftContentKeyRef.current = draftContentKey;
 
+  const launchForm = (
+    <RunDraftModal
+      open={runDraftModalOpen}
+      starting={starting}
+      runDraftForm={runDraftForm}
+      runDraftRequiredEnvVars={runDraftRequiredEnvVars}
+      projects={projects}
+      selectedProjectId={selectedProjectId}
+      onSelectedProjectIdChange={(id) => {
+        runDraftForm.setFieldsValue({
+          run_model: undefined,
+          external_gate_bindings: {},
+          repository_branch_overrides: {},
+          flow_repository_alias: undefined,
+        });
+        setSelectedProjectId(id);
+      }}
+      launchBlock={launchBlockReason}
+      reposReady={runDraftReposReady}
+      repoSelection={runDraftRepoSelection}
+      flowName={baseFlowId}
+      draftVersion={draftVersion?.version}
+      publicationStatus={draftVersion?.publication_status}
+      modelPreflight={modelPreflight.data}
+      mcpPreflight={mcpPreflight}
+      modelLoading={modelPreflight.loading}
+      modelError={modelPreflight.error instanceof Error ? modelPreflight.error.message : null}
+      onRetryModelPreflight={modelPreflight.retry}
+      externalGateNodes={externalGatePreflight.nodes}
+      externalGateLoading={externalGatePreflight.loading}
+      externalGateError={externalGatePreflight.error instanceof Error
+        ? externalGatePreflight.error.message : null}
+      onRetryExternalGatePreflight={externalGatePreflight.retry}
+      preflightReady={debugLaunchReady}
+      onOk={() => { if (debugLaunchReady) void confirmRunDraft(modelPreflight.data); }}
+      onCancel={() => setRunDraftModalOpen(false)}
+    />
+  );
+
   return (
-    <div className="flow-debugger-page">
+    <div className="flow-debugger-page run-console-debug-page">
       {loadError && hasLoadedOnceRef.current && (
         <Alert
           type="error"
@@ -239,15 +344,17 @@ export function FlowDebuggerPage(): JSX.Element {
           )}
         />
       )}
-      <HeaderBreadcrumbChipsPortal>
-        {breadcrumbProjectText && (
-          <Text type="secondary" style={{ whiteSpace: 'nowrap' }}>{breadcrumbProjectText}</Text>
-        )}
-        {run && (
-          <Tag color={runStatusColor(run.status)}>{run.status}</Tag>
-        )}
-      </HeaderBreadcrumbChipsPortal>
-
+      {continuationPending && (
+        <Alert
+          type={continuationOperation?.status === 'NEEDS_RESTORE'
+            || continuationOperation?.status === 'NEEDS_DISPATCH' ? 'error' : 'info'}
+          showIcon
+          message={continuationOperation?.status === 'NEEDS_DISPATCH' ? t('flowDebug.continuationDispatchNeedsRetry')
+            : continuationOperation?.status === 'NEEDS_RESTORE' ? t('flowDebug.continuationRestoreNeedsRetry') : t('flowDebug.continuationRestoreRunning')}
+          action={<Button size="small" onClick={() => setRestoreModalOpen(true)}>{t('flowDebug.continuationOpenOperation')}</Button>}
+          style={{ margin: 12 }}
+        />
+      )}
       <FlowDebuggerHeader
         selectedProjectId={selectedProjectId}
         selectedRunId={selectedRunId}
@@ -258,8 +365,8 @@ export function FlowDebuggerPage(): JSX.Element {
         runIsActive={runIsActive}
         runCompleted={runCompleted}
         runFailed={runFailed}
-        runFailedNonRetryable={runFailedNonRetryable}
         runCrashed={run?.status === 'crashed'}
+        canContinueFromNode={Boolean(selectedNodeId && selectedNodeExec)}
         starting={starting}
         stopping={stopping}
         recovering={recovering}
@@ -270,7 +377,21 @@ export function FlowDebuggerPage(): JSX.Element {
         publishLabel={publishLabel}
         releaseLabel={releaseLabel}
         visiblePanels={visiblePanels}
-        onOpenRunDraft={() => { void openRunDraftDialog(); }}
+        onOpenRunDraft={() => {
+          if (runIsActive) {
+            modal.confirm({
+              title: t('flowDebug.confirmNewRunTitle'),
+              content: t('flowDebug.confirmNewRunBody'),
+              okText: t('flowDebug.confirmNewRunOk'),
+              okButtonProps: { danger: true },
+              onOk: async () => {
+                if (await stopRunAction()) await openRunDraftDialog();
+              },
+            });
+            return;
+          }
+          void openRunDraftDialog();
+        }}
         onStopRun={() => { void stopRunAction(); }}
         onPublishDraft={(opts) => {
           if (isDraftDirty) {
@@ -286,35 +407,23 @@ export function FlowDebuggerPage(): JSX.Element {
         }}
         onRetryRun={() => { void retryRunAction(); }}
         onRecoverRun={() => { void recoverRunAction(); }}
+        onOpenContinuation={openNodeContinuation}
         onTogglePanel={togglePanel}
       />
 
-      <div className="flow-debugger-body">
-        {(visiblePanels.includes('versions') || visiblePanels.includes('runs')) && (
-          <div className="flow-debugger-left-column">
-            {visiblePanels.includes('versions') && (
-              <VersionsSidePanel
-                versions={rawVersions as VersionItem[]}
-                applyingVersion={applyingVersion}
-                onVersionClick={(item) => {
-                  // выбор версии пишем в URL как canonical name@version (контекст ассистента её читает)
-                  const canonical = item.canonical_name || (baseFlowId ? `${baseFlowId}@${item.version}` : null);
-                  if (canonical) replaceQueryParam('flowId', canonical);
-                  handleVersionClick(item);
-                }}
-                onHide={() => hidePanel('versions')}
-              />
-            )}
-            {visiblePanels.includes('runs') && (
-              <RunsSidePanel
-                runs={debugRunsWithLiveStatus}
-                selectedRunId={selectedRunId}
-                projectNameById={projectNameById}
-                onSelectRun={setSelectedRunId}
-                onRefresh={() => { void refreshDebugRuns(); }}
-                onHide={() => hidePanel('runs')}
-              />
-            )}
+      <div className={`flow-debugger-body run-console-debug-body${isInfoOnlyLayout ? ' run-console-debug-body--info-only' : ''}`}>
+        {visiblePanels.includes('runs') && (
+          <div className="flow-debugger-left-column run-console-debug-left-column">
+            <DebugRunSidePanel
+              activeTab={runPanelTab}
+              onTabChange={setRunPanelTab}
+              runs={debugRunsWithLiveStatus}
+              run={run}
+              selectedRunId={selectedRunId}
+              projectNameById={projectNameById}
+              onSelectRun={(runId) => { setSelectedRunId(runId); setRunPanelTab('run'); }}
+              onHide={() => hidePanel('runs')}
+            />
           </div>
         )}
 
@@ -337,13 +446,22 @@ export function FlowDebuggerPage(): JSX.Element {
                 nodeExecutions={nodeExecutions}
                 isActive={isActive}
                 selectedRunId={selectedRunId}
-                onNodeClick={handleNodeClick}
+                selectedNodeId={selectedNodeId}
+                graphFocusRequest={graphFocusRequest}
+                onNodeClick={(node) => {
+                  setGraphFocusRequest(null);
+                  setDetailTabKey('info');
+                  handleNodeClick(node);
+                }}
                 onRefreshAfterGateResolve={async () => { await refresh(); }}
                 baseFlowId={baseFlowId}
                 draftVersion={draftVersion}
                 draftContentKey={mountedDraftContentKeyRef.current}
                 monacoTheme={monacoTheme}
-                onDraftSaved={() => { void loadFlowData(); }}
+                onDraftSaved={async (resourceVersion) => {
+                  await draftSaveConfirmed(resourceVersion);
+                  await loadFlowData();
+                }}
                 onDraftDirtyChange={setIsDraftDirty}
               />
             )}
@@ -363,6 +481,8 @@ export function FlowDebuggerPage(): JSX.Element {
                 selectedNode={selectedNode}
                 selectedNodeExec={selectedNodeExec}
                 selectedRunId={selectedRunId}
+                activeTabKey={detailTabKey}
+                onTabChange={setDetailTabKey}
                 run={run}
                 nodeExecutions={nodeExecutions}
                 onRunUpdated={async () => {
@@ -375,27 +495,67 @@ export function FlowDebuggerPage(): JSX.Element {
         )}
 
         {visiblePanels.includes('timeline') && (
-          <TimelineSidePanel
-            nodeExecutions={nodeExecutions}
-            onSelectExec={handleTimelineSelectExec}
-            onHide={() => hidePanel('timeline')}
-          />
+          <div className="flow-debugger-right-column run-console-debug-right-column">
+            <TimelineSidePanel
+              nodeExecutions={nodeExecutions}
+              selectedNodeExecutionId={selectedNodeExec?.node_execution_id
+                ? String(selectedNodeExec.node_execution_id) : null}
+              onSelectExec={(exec) => {
+                handleTimelineSelectExec(exec);
+                setDetailTabKey(exec.status === 'failed' ? 'audit' : 'log');
+                setVisiblePanels((current) => current.includes('info') ? current : [...current, 'info']);
+                if (exec.node_id && selectedRunId) {
+                  setGraphFocusRequest({
+                    runId: selectedRunId,
+                    nodeId: exec.node_id,
+                    requestId: ++graphFocusSequenceRef.current,
+                  });
+                  setVisiblePanels((current) => current.includes('graph') ? current : [...current, 'graph']);
+                  setCenterTab('graph');
+                }
+              }}
+              onHide={() => hidePanel('timeline')}
+            />
+          </div>
         )}
       </div>
 
-      <RunDraftModal
-        open={runDraftModalOpen}
-        starting={starting}
-        runDraftForm={runDraftForm}
-        runDraftRequiredEnvVars={runDraftRequiredEnvVars}
-        projects={projects}
-        selectedProjectId={selectedProjectId}
-        onSelectedProjectIdChange={setSelectedProjectId}
-        launchBlock={launchBlockReason}
-        reposReady={runDraftReposReady}
-        repoSelection={runDraftRepoSelection}
-        onOk={() => { void confirmRunDraft(); }}
-        onCancel={() => setRunDraftModalOpen(false)}
+      {launchForm}
+
+      <Modal
+        open={compatibilityModalOpen && Boolean(draftCompatibility && !draftCompatibility.compatible)}
+        title={t('flowDebug.continuationIncompatibleSaved')}
+        onCancel={() => setCompatibilityModalOpen(false)}
+        footer={(
+          <Space>
+            <Button onClick={() => setCompatibilityModalOpen(false)}>{t('flowDebug.continuationClose')}</Button>
+            <Button type="primary" onClick={() => { setCompatibilityModalOpen(false); void openRunDraftDialog(); }}>
+              {t('flowDebug.continuationNewRun')}
+            </Button>
+          </Space>
+        )}
+        width={620}
+      >
+        {draftCompatibility && !draftCompatibility.compatible && (
+          <DraftCompatibilityDetails options={draftCompatibility} runNodes={runNodes} draftNodes={draftNodes} />
+        )}
+      </Modal>
+
+      <DebugContinuationModal
+        open={Boolean(continuationNodeId) || restoreModalOpen}
+        nodeId={continuationNodeId}
+        options={continuationOptions}
+        runNodes={runNodes}
+        draftNodes={draftNodes}
+        operation={continuationOperation}
+        active={runIsActive}
+        dirty={isDraftDirty}
+        loading={continuationLoading}
+        submitting={continuationSubmitting}
+        onClose={() => { closeContinuation(); setRestoreModalOpen(false); }}
+        onChoose={(executionId) => { void confirmContinuation(executionId); }}
+        onRetry={() => { void retryContinuation(); }}
+        onNewRun={() => { closeContinuation(); setRestoreModalOpen(false); void openRunDraftDialog(); }}
       />
     </div>
   );

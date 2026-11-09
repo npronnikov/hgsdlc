@@ -46,6 +46,12 @@ public class FailureSnapshotService {
     private final RunWorkspacePaths paths;
     private final WorkspacePort workspace;
     private final JsonPayloads json;
+    private DebugContinuationTxService continuationTx;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setDebugContinuationGuard(DebugContinuationTxService continuationTx) {
+        this.continuationTx = continuationTx;
+    }
 
     public boolean isAvailable(RunEntity run, List<RunRepositoryEntity> repositories) {
         return run != null && run.getStatus() == RunStatus.FAILED
@@ -62,6 +68,7 @@ public class FailureSnapshotService {
 
     public FailureSnapshotResult retryPush(UUID runId, UUID operationId, String actorId) {
         return locks.withLock(runId, () -> {
+            if (continuationTx != null) continuationTx.requireNoPendingGitRestore(runId);
             RunEntity run = getRun(runId);
             FailureSnapshotOperationEntity operation = operations.findByIdAndRunId(operationId, runId)
                     .orElseThrow(() -> new NotFoundException("Failure snapshot operation not found"));
@@ -85,6 +92,7 @@ public class FailureSnapshotService {
     }
 
     private CaptureFailureSnapshotOutcome captureLocked(UUID runId, String requestKey, String actorId) {
+            if (continuationTx != null) continuationTx.requireNoPendingGitRestore(runId);
         RunEntity run = getRun(runId);
         List<RunRepositoryEntity> selected = bindings.findByRunIdOrderBySelectionOrderAscAliasAsc(runId);
         Map<String, RunRepositoryWorkspace> repositories = repositories(run, selected);

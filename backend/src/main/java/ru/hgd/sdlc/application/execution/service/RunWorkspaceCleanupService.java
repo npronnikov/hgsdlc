@@ -66,6 +66,12 @@ public class RunWorkspaceCleanupService {
     private final FailureSnapshotGitService failureSnapshotGit;
     private final JsonPayloads json;
     private final AtomicBoolean running = new AtomicBoolean(false);
+    private DebugContinuationTxService continuationTx;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setDebugContinuationGuard(DebugContinuationTxService continuationTx) {
+        this.continuationTx = continuationTx;
+    }
 
     public RunWorkspaceCleanupService(
             ExecutionRunRepository runRepository,
@@ -282,6 +288,11 @@ public class RunWorkspaceCleanupService {
             List<RunWorkspaceCleanupLogEntity> logEntries,
             long sizeBytes
     ) {
+        if (continuationTx != null
+                && !continuationTxPendingFree(run.id())) {
+            log.info("workspace_cleanup_skip_debug_continuation run_id={}", run.id());
+            return;
+        }
         Path runRoot = runWorkspacePaths.resolveRunRoot(run.workspaceRoot(), run.id());
         if (!run.id().toString().equals(runRoot.getFileName().toString())) {
             log.warn("workspace_cleanup_run_root_mismatch run_id={} root={}", run.id(), runRoot);
@@ -334,6 +345,15 @@ public class RunWorkspaceCleanupService {
             cleanupLogRepository.saveAll(List.of(entry));
         } catch (IOException | UncheckedIOException ex) {
             log.warn("workspace_cleanup_run_failed run_id={}", run.id(), ex);
+        }
+    }
+
+    private boolean continuationTxPendingFree(UUID runId) {
+        try {
+            continuationTx.requireNoPendingGitRestore(runId);
+            return true;
+        } catch (ru.hgd.sdlc.domain.shared.ConflictException ex) {
+            return false;
         }
     }
 

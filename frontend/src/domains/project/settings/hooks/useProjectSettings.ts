@@ -54,6 +54,11 @@ export const PROJECT_SETTINGS_SECTIONS = [
     descKey: 'projectSettings.descExternalGates',
   },
   {
+    key: 'MCP Servers',
+    titleKey: 'projectSettings.sectionMcp',
+    descKey: 'projectSettings.descMcp',
+  },
+  {
     key: 'Webhooks',
     titleKey: 'projectSettings.sectionWebhooks',
     descKey: 'projectSettings.descWebhooks',
@@ -65,6 +70,7 @@ export const COMMIT_TEMPLATES_SECTION = 'Commit message templates';
 export const PROJECT_RULES_SECTION = 'Project rules';
 export const LAUNCH_PROFILES_SECTION = 'Launch profiles';
 export const EXTERNAL_GATES_SECTION = 'External Gates';
+export const MCP_SERVERS_SECTION = 'MCP Servers';
 export const WEBHOOKS_SECTION = 'Webhooks';
 
 export interface TemplateDefaultFlags {

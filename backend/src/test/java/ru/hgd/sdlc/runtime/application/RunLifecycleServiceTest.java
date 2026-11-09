@@ -22,6 +22,7 @@ import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
+import ru.hgd.sdlc.application.execution.service.DebugContinuationTxService;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
 import ru.hgd.sdlc.application.execution.service.RunUserFileService;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupService;
@@ -910,6 +911,7 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.any(),
                 Mockito.any()
         )).thenAnswer((invocation) -> RunEntity.builder()
                 .id(invocation.getArgument(0))
@@ -950,6 +952,7 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.any(),
                 Mockito.isNull(),
+                Mockito.any(),
                 Mockito.any(),
                 Mockito.any()
         );
@@ -1029,6 +1032,7 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.isNull(),
                 Mockito.any(),
+                Mockito.any(),
                 Mockito.any()
         );
         verifyRunRepositoriesPassedToCreateRun((List<RunRepositoryEntity> saved) ->
@@ -1081,7 +1085,7 @@ class RunLifecycleServiceTest {
         );
 
         McpServerSettingsRepository mcpRepository = Mockito.mock(McpServerSettingsRepository.class);
-        Mockito.when(mcpRepository.findAll()).thenReturn(List.of(McpServerSettingEntity.builder()
+        Mockito.when(mcpRepository.findGlobal()).thenReturn(List.of(McpServerSettingEntity.builder()
                 .id(UUID.randomUUID())
                 .canonicalName("github")
                 .enabled(true)
@@ -1089,17 +1093,9 @@ class RunLifecycleServiceTest {
                 .configJson("{\"connection\":{\"type\":\"LOCAL_COMMAND\",\"command\":\"npx\"}}")
                 .requiredEnvJson("[]")
                 .build()));
-        var createdRunArgs = stubCreateRunCapturingArgs();
-
-        RunEntity run = serviceWithMcp(mcpRepository).createRun(command, null);
-
-        McpRunSnapshot snapshot = objectMapper.readValue(run.getMcpSnapshotJson(), McpRunSnapshot.class);
-        Assertions.assertEquals(List.of("github", "missing"), snapshot.nodeBindings().get("draft").requestedRefs());
-        Assertions.assertEquals(List.of("github"), snapshot.nodeBindings().get("draft").resolvedRefs());
-        Assertions.assertEquals("MCP_REF_NOT_FOUND", snapshot.warnings().getFirst().code());
-        Assertions.assertEquals("missing", snapshot.warnings().getFirst().mcpRef());
-        FlowModel runtimeFlowSnapshot = objectMapper.readValue((String) createdRunArgs.get()[4], FlowModel.class);
-        Assertions.assertEquals(List.of("github"), runtimeFlowSnapshot.getNodes().getFirst().getMcpRefs());
+        ValidationException error = Assertions.assertThrows(ValidationException.class,
+                () -> serviceWithMcp(mcpRepository).createRun(command, null));
+        Assertions.assertTrue(error.getMessage().contains("MCP ref 'missing' unavailable for project"));
     }
 
     @Test
@@ -1183,6 +1179,7 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.any(),
                 Mockito.isNull(),
+                Mockito.any(),
                 Mockito.any(),
                 Mockito.any()
         );
@@ -1379,6 +1376,7 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.isNull(),
                 Mockito.any(),
+                Mockito.any(),
                 Mockito.any()
         );
         verifyRunRepositoriesPassedToCreateRun((List<RunRepositoryEntity> saved) ->
@@ -1433,6 +1431,7 @@ class RunLifecycleServiceTest {
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(),
+                Mockito.any(),
                 Mockito.any(),
                 Mockito.any()
         )).thenThrow(insertFailure);
@@ -1695,6 +1694,7 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.any(),
                 Mockito.any()
         )).thenAnswer(invocation -> RunEntity.builder()
                 .id(invocation.getArgument(0))
@@ -1736,6 +1736,7 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.isNull(),
                 Mockito.any(),
+                Mockito.any(),
                 Mockito.any()
         );
     }
@@ -1766,6 +1767,7 @@ class RunLifecycleServiceTest {
                 Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any(),
                 Mockito.argThat(repositoriesMatcher), Mockito.any(),
                 Mockito.any(),
+                Mockito.any(),
                 Mockito.any()
         );
     }
@@ -1779,6 +1781,7 @@ class RunLifecycleServiceTest {
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(),
+                Mockito.any(),
                 Mockito.any(),
                 Mockito.any()
         )).thenAnswer(invocation -> {
@@ -1832,6 +1835,25 @@ class RunLifecycleServiceTest {
                 .thenReturn(Path.of("/tmp/workspace/runs/run-1"));
         Mockito.when(identityPort.resolveActorId(user)).thenReturn("dev");
         Mockito.when(clockPort.now()).thenReturn(Instant.parse("2026-07-11T00:00:00Z"));
+    }
+
+    @Test
+    void debugRunCapturesSourceTreeBeforeRuntimeModelChanges() throws Exception {
+        UUID projectId = UUID.randomUUID();
+        arrangeSuccessfulCreateRun(projectId, List.of(
+                projectRepository(projectId, "main", "https://git.example.com/main.git", "main")));
+        Mockito.when(flowYamlParser.parseNormalizedTree("id: my-flow\n"))
+                .thenReturn(objectMapper.readTree("{\"nodes\":[{\"id\":\"draft\",\"model\":\"original\"}]}"));
+        var captured = stubCreateRunCapturingArgs();
+        CreateRunCommand command = new CreateRunCommand(
+                projectId, "main", "my-flow@1.0", "Implement feature",
+                "run_console", "isolated_attempt_sessions", "local", null, null, true);
+
+        service.createRun(command, null);
+
+        String baseline = (String) captured.get()[31];
+        Assertions.assertEquals("original", objectMapper.readTree(baseline).path("nodes").get(0).path("model").asText());
+        Mockito.verify(flowYamlParser).parseNormalizedTree("id: my-flow\n");
     }
 
     private void arrangeSuccessfulCreateRun(UUID projectId, List<ProjectRepositoryEntity> selectedRepositories) {
@@ -1923,6 +1945,7 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
+                Mockito.any(),
                 Mockito.any()
         )).thenAnswer((invocation) -> RunEntity.builder()
                 .id(invocation.getArgument(0))
@@ -1956,6 +1979,7 @@ class RunLifecycleServiceTest {
                 .build();
 
         Mockito.when(identityPort.resolveActorId(user)).thenReturn("dev");
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(cancelled));
         Mockito.when(runStateTxService.cancelRun(runId, "dev")).thenReturn(cancelled);
 
         RunEntity result = service.cancelRun(runId, user);
@@ -2019,6 +2043,63 @@ class RunLifecycleServiceTest {
         Mockito.verify(runStateTxService).resetRunForManualAiRetry(
                 runId, "draft", "user-1", 3, "AGENT_EXECUTION_FAILED"
         );
+    }
+
+    @Test
+    void perAttemptManualRetrySelectsActiveFailureOverNewerExcludedHistory() {
+        UUID runId = UUID.randomUUID();
+        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
+        RunEntity run = RunEntity.builder().id(runId).checkpointMode("PER_ATTEMPT")
+                .status(RunStatus.FAILED).currentNodeId("draft")
+                .errorCode("AGENT_EXECUTION_FAILED").build();
+        NodeExecutionEntity active = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                .nodeId("draft").nodeKind("ai").attemptNo(2).status(NodeExecutionStatus.FAILED)
+                .currentLine(true).errorCode("AGENT_EXECUTION_FAILED").build();
+        NodeExecutionEntity excluded = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                .nodeId("draft").nodeKind("ai").attemptNo(3).status(NodeExecutionStatus.FAILED)
+                .currentLine(false).errorCode("AGENT_EXECUTION_FAILED").build();
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run), Optional.of(run));
+        Mockito.when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
+                .thenReturn(List.of(active, excluded));
+        Mockito.when(identityPort.resolveActorId(user)).thenReturn("tester");
+        Mockito.when(revisitWorkspaceService.rollbackFailedExecution(run, active.getId()))
+                .thenReturn(new RevisitWorkspaceService.RevisitWorkspaceResult(
+                        "active-sha", "active-ref", List.of(), List.of()));
+
+        service.retryRun(runId, user);
+
+        Mockito.verify(revisitWorkspaceService).rollbackFailedExecution(run, active.getId());
+        Mockito.verify(runStateTxService).resetRunForManualAiRetry(runId, "draft", "tester", 2,
+                "AGENT_EXECUTION_FAILED", active.getId());
+    }
+
+    @Test
+    void perAttemptManualRetrySelectsCurrentNodeWhenFailureStartTimesTie() {
+        UUID runId = UUID.randomUUID();
+        User user = User.builder().id(UUID.randomUUID()).username("dev").build();
+        RunEntity run = RunEntity.builder().id(runId).checkpointMode("PER_ATTEMPT")
+                .status(RunStatus.FAILED).currentNodeId("draft")
+                .errorCode("AGENT_EXECUTION_FAILED").build();
+        Instant tiedStart = Instant.now();
+        NodeExecutionEntity current = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                .nodeId("draft").nodeKind("ai").attemptNo(2).status(NodeExecutionStatus.FAILED)
+                .startedAt(tiedStart).currentLine(true).errorCode("AGENT_EXECUTION_FAILED").build();
+        NodeExecutionEntity earlierNode = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                .nodeId("review").nodeKind("ai").attemptNo(1).status(NodeExecutionStatus.FAILED)
+                .startedAt(tiedStart).currentLine(true).errorCode("AGENT_EXECUTION_FAILED").build();
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run), Optional.of(run));
+        Mockito.when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
+                .thenReturn(List.of(current, earlierNode));
+        Mockito.when(identityPort.resolveActorId(user)).thenReturn("tester");
+        Mockito.when(revisitWorkspaceService.rollbackFailedExecution(run, current.getId()))
+                .thenReturn(new RevisitWorkspaceService.RevisitWorkspaceResult(
+                        "current-sha", "current-ref", List.of(), List.of()));
+
+        service.retryRun(runId, user);
+
+        Mockito.verify(revisitWorkspaceService).rollbackFailedExecution(run, current.getId());
+        Mockito.verify(runStateTxService).resetRunForManualAiRetry(runId, "draft", "tester", 2,
+                "AGENT_EXECUTION_FAILED", current.getId());
     }
 
     @Test
@@ -2284,6 +2365,41 @@ class RunLifecycleServiceTest {
         Mockito.verify(runStateTxService).markRunCrashed(runId, "backend_restart_reconciliation");
         Mockito.verifyNoInteractions(runStepService);
         Mockito.verifyNoInteractions(runPublishService);
+    }
+
+    @Test
+    void recoverActiveRunsPreservesUnstartedContinuationForDispatchRetry() {
+        UUID runId = UUID.randomUUID();
+        RunEntity runningRun = RunEntity.builder().id(runId).status(RunStatus.RUNNING)
+                .debugMode(true).debugContinuationEpoch(1).build();
+        DebugContinuationTxService continuationTx = Mockito.mock(DebugContinuationTxService.class);
+        ReflectionTestUtils.setField(service, "continuationTx", continuationTx);
+        Mockito.when(runRepository.findByStatusInOrderByCreatedAtAsc(RunStatus.restartRecoveryStatuses()))
+                .thenReturn(List.of(runningRun));
+        Mockito.when(continuationTx.reopenUnstartedDispatch(runId)).thenReturn(true);
+
+        service.recoverActiveRuns();
+
+        Mockito.verify(runStateTxService, Mockito.never())
+                .markRunCrashed(runId, "backend_restart_reconciliation");
+    }
+
+    @Test
+    void cancelRunRejectsPendingContinuationDispatch() {
+        UUID runId = UUID.randomUUID();
+        RunEntity runningRun = RunEntity.builder().id(runId).status(RunStatus.RUNNING)
+                .debugMode(true).build();
+        DebugContinuationTxService continuationTx = Mockito.mock(DebugContinuationTxService.class);
+        ReflectionTestUtils.setField(service, "continuationTx", continuationTx);
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(runningRun));
+        Mockito.doThrow(new ConflictException("DEBUG_CONTINUATION_PENDING"))
+                .when(continuationTx).requireNoPendingIntent(runId);
+
+        ConflictException error = Assertions.assertThrows(ConflictException.class,
+                () -> service.cancelRun(runId, User.builder().username("dev").build()));
+
+        Assertions.assertEquals("DEBUG_CONTINUATION_PENDING", error.getMessage());
+        Mockito.verify(runStateTxService, Mockito.never()).cancelRun(Mockito.any(), Mockito.any());
     }
 
     @Test

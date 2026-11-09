@@ -89,6 +89,7 @@ public class ExternalGateTxService {
                 .id(executionId)
                 .runId(run.getId())
                 .nodeExecutionId(nodeExecution.getId())
+                .debugContinuationEpoch(run.getDebugContinuationEpoch())
                 .nodeId(nodeExecution.getNodeId())
                 .bindingId(binding.getId())
                 .adapterId(binding.getAdapterId())
@@ -208,7 +209,8 @@ public class ExternalGateTxService {
             Instant nextPollAt
     ) {
         ExternalGateExecutionEntity execution = requireExecution(executionId);
-        if (isTerminal(execution)) {
+        if (execution.getStatus() != ExternalGateExecutionStatus.DISPATCHING
+                && execution.getStatus() != ExternalGateExecutionStatus.DISPATCH_PENDING) {
             // cancelRun закрыл гейт, пока шёл HTTP-вызов триггера: не воскрешаем
             // (sweepRunsCancelled подстрахует, но и сам статус не переписываем)
             return execution;
@@ -221,8 +223,23 @@ public class ExternalGateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean beginDispatch(UUID executionId) {
+        ExternalGateExecutionEntity execution = requireExecution(executionId);
+        if (execution.getStatus() != ExternalGateExecutionStatus.DISPATCH_PENDING) {
+            return false;
+        }
+        execution.setStatus(ExternalGateExecutionStatus.DISPATCHING);
+        executionRepository.save(execution);
+        return true;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ExternalGateExecutionEntity scheduleDispatchRetry(UUID executionId, Instant nextDispatchAt) {
         ExternalGateExecutionEntity execution = requireExecution(executionId);
+        if (execution.getStatus() != ExternalGateExecutionStatus.DISPATCHING) {
+            return execution;
+        }
+        execution.setStatus(ExternalGateExecutionStatus.DISPATCH_PENDING);
         execution.setDispatchAttempts(execution.getDispatchAttempts() + 1);
         execution.setNextDispatchAt(nextDispatchAt);
         return executionRepository.save(execution);
@@ -231,18 +248,29 @@ public class ExternalGateTxService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ExternalGateExecutionEntity markDeliveryUnknown(UUID executionId, String reason) {
         ExternalGateExecutionEntity execution = requireExecution(executionId);
-        if (isTerminal(execution)) {
+        if (execution.getStatus() != ExternalGateExecutionStatus.DISPATCHING
+                && execution.getStatus() != ExternalGateExecutionStatus.DISPATCH_PENDING) {
             return execution;
         }
         execution.setStatus(ExternalGateExecutionStatus.DELIVERY_UNKNOWN);
         execution.setErrorCode("DELIVERY_UNKNOWN");
         execution.setNextDispatchAt(null);
         ExternalGateExecutionEntity saved = executionRepository.save(execution);
+        String detail = reason == null || reason.isBlank() ? "trigger delivery could not be confirmed" : reason;
         auditTxService.appendAudit(execution.getRunId(), execution.getNodeExecutionId(), null,
                 "external_gate_delivery_unknown", ActorType.SYSTEM, "runtime",
-                Map.of("external_gate_id", executionId.toString(), "reason", reason));
+                Map.of("external_gate_id", executionId.toString(), "reason", detail));
         return saved;
     }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recoverDispatchAfterRestart(UUID executionId) {
+        ExternalGateExecutionEntity execution = requireExecution(executionId);
+        if (execution.getStatus() == ExternalGateExecutionStatus.DISPATCHING) {
+            markDeliveryUnknown(executionId, "backend restarted during trigger request");
+        }
+    }
+
 
     /** CAS → RESOLVING: ровно один поток владеет завершением. DISPATCH_PENDING
      * заявляется тоже — техническая ошибка может случиться ещё на триггере. */
@@ -254,6 +282,7 @@ public class ExternalGateTxService {
         }
         if (execution.getStatus() != ExternalGateExecutionStatus.WAITING
                 && execution.getStatus() != ExternalGateExecutionStatus.DELIVERY_UNKNOWN
+                && execution.getStatus() != ExternalGateExecutionStatus.DISPATCHING
                 && execution.getStatus() != ExternalGateExecutionStatus.DISPATCH_PENDING) {
             return Optional.empty();
         }

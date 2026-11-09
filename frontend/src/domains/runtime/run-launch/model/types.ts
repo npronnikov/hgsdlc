@@ -124,6 +124,12 @@ export interface RunModelPreflightResponse {
   unavailable_model_nodes: UnavailableModelNode[];
 }
 
+export interface McpRefIssue {
+  node_id: string;
+  mcp_ref: string;
+  code: 'MCP_REF_NOT_FOUND' | 'MCP_REF_DISABLED';
+}
+
 /** Ответ GET /runs/{runId}/launch-params — сохранённые параметры запуска прогона. */
 export interface RunLaunchParams {
   run_id: string;

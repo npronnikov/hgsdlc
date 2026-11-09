@@ -7,6 +7,7 @@ export {
   PROJECT_RULES_SECTION,
   LAUNCH_PROFILES_SECTION,
   EXTERNAL_GATES_SECTION,
+  MCP_SERVERS_SECTION,
   WEBHOOKS_SECTION,
   type ProjectSettingsHook,
   type TemplateDefaultFlags,

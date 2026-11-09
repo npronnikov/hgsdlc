@@ -272,7 +272,7 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
     }
 
     @Override
-    public List<String> findDistinctRunCreators(UUID teamId) {
+    public List<String> findDistinctRunCreators(UUID teamId, Boolean debugMode) {
         CriteriaBuilder cb = entityManager.getCriteriaBuilder();
         CriteriaQuery<String> query = cb.createQuery(String.class);
         Root<RunEntity> root = query.from(RunEntity.class);
@@ -280,6 +280,9 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
         List<Predicate> predicates = new ArrayList<>();
         if (teamId != null) {
             predicates.add(projectTeamExists(root, query, cb, teamId, null));
+        }
+        if (debugMode != null) {
+            predicates.add(cb.equal(root.get("debugMode"), debugMode));
         }
         query.where(predicates.toArray(new Predicate[0])).orderBy(cb.asc(root.get("createdBy")));
         return entityManager.createQuery(query).getResultList();
@@ -298,6 +301,9 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
         }
         if (filter.statuses() != null && !filter.statuses().isEmpty()) {
             predicates.add(root.get("status").in(filter.statuses()));
+        }
+        if (filter.debugMode() != null) {
+            predicates.add(cb.equal(root.get("debugMode"), filter.debugMode()));
         }
         if (filter.searchText() != null && !filter.searchText().isBlank()) {
             predicates.add(searchPredicate(root, query, cb, filter.searchText().trim()));

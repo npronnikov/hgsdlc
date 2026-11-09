@@ -159,6 +159,11 @@ export async function archiveProject(projectId: string): Promise<void> {
   await apiRequest(`/projects/${projectId}`, { method: 'DELETE' });
 }
 
+/** POST /projects/:id/restore — вернуть архивный проект в активные. */
+export async function restoreProject(projectId: string): Promise<Project> {
+  return apiRequest<Project>(`/projects/${projectId}/restore`, { method: 'POST' });
+}
+
 /** GET /projects/:id/publication-templates. */
 export async function getProjectPublicationTemplates(
   projectId: string,

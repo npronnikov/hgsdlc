@@ -9,9 +9,24 @@ import java.util.UUID;
 public interface McpServerSettingsRepository {
     List<McpServerSettingEntity> findAll();
 
+    default List<McpServerSettingEntity> findGlobal() {
+        return findAll().stream().filter(entity -> entity.getProjectId() == null).toList();
+    }
+
+    default List<McpServerSettingEntity> findByProjectId(UUID projectId) {
+        return findAll().stream().filter(entity -> projectId.equals(entity.getProjectId())).toList();
+    }
+
     Optional<McpServerSettingEntity> findById(UUID id);
 
     Optional<McpServerSettingEntity> findByCanonicalName(String canonicalName);
+
+    default Optional<McpServerSettingEntity> findByProjectIdAndCanonicalName(UUID projectId, String canonicalName) {
+        return findAll().stream()
+                .filter(entity -> projectId.equals(entity.getProjectId()))
+                .filter(entity -> canonicalName.equalsIgnoreCase(entity.getCanonicalName()))
+                .findFirst();
+    }
 
     McpServerSettingEntity save(McpServerSettingEntity entity);
 

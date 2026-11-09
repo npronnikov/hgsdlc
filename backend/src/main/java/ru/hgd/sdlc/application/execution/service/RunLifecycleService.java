@@ -11,6 +11,8 @@ import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
@@ -32,6 +34,7 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.domain.auth.User;
@@ -90,6 +93,17 @@ public class RunLifecycleService {
     private final RunUserFileService runUserFileService;
     private final WorkspacePort workspacePort;
     private final RunWorkflowLockService runWorkflowLockService;
+    private ExecutionAuditEventRepository continuationAudits;
+    private RunRepositoryRepository continuationRepositories;
+    private DebugContinuationTxService continuationTx;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setDebugPublishStopGuard(ExecutionAuditEventRepository continuationAudits,
+            RunRepositoryRepository continuationRepositories, DebugContinuationTxService continuationTx) {
+        this.continuationAudits = continuationAudits;
+        this.continuationRepositories = continuationRepositories;
+        this.continuationTx = continuationTx;
+    }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RunEntity createRun(CreateRunCommand command, User user) {
@@ -113,6 +127,11 @@ public class RunLifecycleService {
         FlowVersion flowVersion = flowVersionRepository.findFirstByCanonicalName(command.flowCanonicalName())
                 .orElseThrow(() -> new NotFoundException("Flow not found: " + command.flowCanonicalName()));
         boolean debugMode = Boolean.TRUE.equals(command.debugMode());
+        if (debugMode && command.expectedDraftResourceVersion() != null
+                && (flowVersion.getStatus() != FlowStatus.DRAFT
+                || flowVersion.getResourceVersion() != command.expectedDraftResourceVersion())) {
+            throw new ru.hgd.sdlc.domain.shared.ConflictException("Draft changed before debug launch; refresh launch parameters");
+        }
         if (flowVersion.getStatus() != FlowStatus.PUBLISHED) {
             boolean draftDebugOk = debugMode && flowVersion.getStatus() == FlowStatus.DRAFT;
             if (!draftDebugOk) {
@@ -122,7 +141,11 @@ public class RunLifecycleService {
         if (flowVersion.getLifecycleStatus() != null && flowVersion.getLifecycleStatus() != FlowLifecycleStatus.ACTIVE) {
             throw new ValidationException("Flow is deprecated and cannot be launched: " + command.flowCanonicalName());
         }
-        FlowModel flowModel = flowYamlParser.parse(catalogContentResolver.resolveFlowYaml(flowVersion));
+        String flowYaml = catalogContentResolver.resolveFlowYaml(flowVersion);
+        String debugFlowBaselineJson = debugMode
+                ? jsonPayloads.toJson(flowYamlParser.parseNormalizedTree(flowYaml))
+                : null;
+        FlowModel flowModel = flowYamlParser.parse(flowYaml);
         if (flowModel.getNodes() == null || flowModel.getNodes().isEmpty()) {
             throw new ValidationException("Flow has no nodes");
         }
@@ -132,7 +155,8 @@ public class RunLifecycleService {
         flowModel.setCodingAgent(flowVersion.getCodingAgent());
         String modelResolutionJson = null;
         if (runModelResolutionService != null && hasAiNodes(flowModel)) {
-            boolean interactiveRunConsoleLaunch = launchSource == RunLaunchSource.RUN_CONSOLE && user != null;
+            boolean interactiveRunConsoleLaunch = (launchSource == RunLaunchSource.RUN_CONSOLE
+                    || launchSource == RunLaunchSource.FLOW_DEBUGGER) && user != null;
             RunModelResolution modelResolution = runModelResolutionService.resolve(
                     flowModel,
                     flowVersion.getCodingAgent(),
@@ -142,7 +166,9 @@ public class RunLifecycleService {
             if (interactiveRunConsoleLaunch) {
                 modelResolution = runModelResolutionService.confirmReplacements(
                         modelResolution,
-                        Boolean.TRUE.equals(command.confirmModelReplacements())
+                        launchSource == RunLaunchSource.FLOW_DEBUGGER
+                                ? command.confirmedModelReplacements()
+                                : Boolean.TRUE.equals(command.confirmModelReplacements())
                                 ? allReplacements(modelResolution)
                                 : command.confirmedModelReplacements()
                 );
@@ -166,9 +192,9 @@ public class RunLifecycleService {
         }
         List<ProjectRepositoryEntity> selectedRepositories =
                 runRepositorySelectionService.resolveSelectedRepositories(project.getId(), command.repositoryAliases());
-        // debug-run всегда публикуется веткой (branch) — режим не выбирается клиентом
+        // Debug keeps its own local work branch for checkpoints, without remote publication.
         RunPublishMode publishMode = debugMode
-                ? RunPublishMode.BRANCH
+                ? RunPublishMode.LOCAL
                 : createRunValidator.resolvePublishMode(command.publishMode());
         scmProviderUsageService.validateProjectRun(project, selectedRepositories, publishMode);
         Set<String> selectedAliases = selectedRepositories.stream()
@@ -269,6 +295,7 @@ public class RunLifecycleService {
             mcpSnapshot = mcpRunSnapshotService == null
                     ? null
                     : mcpRunSnapshotService.createSnapshot(
+                            command.projectId(),
                             flowModel,
                             flowVersion.getCodingAgent(),
                             stringifyEnv(command.env())
@@ -335,7 +362,8 @@ public class RunLifecycleService {
                     runRepositories,
                     mcpSnapshotJson,
                     flowModel,
-                    command.externalGateBindings()
+                    command.externalGateBindings(),
+                    debugFlowBaselineJson
             );
         } catch (RuntimeException e) {
             bestEffortDeleteRunWorkspace(runWorkspaceRoot);
@@ -534,6 +562,21 @@ public class RunLifecycleService {
     }
 
     private RunEntity cancelRunLocked(UUID runId, User user) {
+        RunEntity beforeStop = getRunEntity(runId);
+        if (beforeStop.isDebugMode()) {
+            if (continuationTx != null) {
+                continuationTx.requireNoPendingIntent(runId);
+            }
+        }
+        if (beforeStop.isDebugMode() && continuationAudits != null && continuationRepositories != null) {
+            boolean started = continuationAudits.existsByRunIdAndEventType(runId, "publish_started")
+                    || continuationAudits.existsByRunIdAndEventType(runId, "publish_target_push_started")
+                    || beforeStop.getPublishStatus() == RunPublishStatus.RUNNING
+                    || continuationRepositories.findByRunIdOrderBySelectionOrderAscAliasAsc(runId).stream()
+                            .anyMatch(repository -> repository.getPushStatus() != RunPublishStatus.PENDING
+                                    && repository.getPushStatus() != RunPublishStatus.SKIPPED);
+            if (started) throw new ConflictException("PUBLISH_ALREADY_STARTED");
+        }
         RunEntity run = runStateTxService.cancelRun(runId, identityPort.resolveActorId(user));
         if (run.getStatus() == RunStatus.CANCELLED) {
             acpProcessLifecyclePort.stop(runId, "run cancelled");
@@ -549,6 +592,9 @@ public class RunLifecycleService {
 
     private RunEntity retryRunLocked(UUID runId, User user) {
         RunEntity run = getRunEntity(runId);
+        if (run.isDebugMode()) {
+            throw new ConflictException("DEBUG_CONTINUATION_REQUIRED");
+        }
         if (run.getStatus() != RunStatus.FAILED) {
             throw new ConflictException("Retry is allowed only for failed runs");
         }
@@ -560,7 +606,7 @@ public class RunLifecycleService {
         }
         externalGateBindingService.validateRunAdaptersAvailable(runId);
         String actorId = identityPort.resolveActorId(user);
-        NodeExecutionEntity failedExecution = findLatestRetryableFailedExecution(run.getId(), run.getErrorCode())
+        NodeExecutionEntity failedExecution = findLatestRetryableFailedExecution(run, run.getErrorCode())
                 .orElseThrow(() -> new ConflictException("No failed node execution found for retry"));
         runStateTxService.reserveRunForManualAiRetry(runId);
         try {
@@ -579,9 +625,15 @@ public class RunLifecycleService {
                                 "invalidated_node_ids", workspaceResult.invalidatedNodeIds())
                 );
             }
-            runStateTxService.resetRunForManualAiRetry(
-                    run.getId(), failedExecution.getNodeId(), actorId,
-                    failedExecution.getAttemptNo(), failedExecution.getErrorCode());
+            if (run.usesPerAttemptCheckpoints()) {
+                runStateTxService.resetRunForManualAiRetry(
+                        run.getId(), failedExecution.getNodeId(), actorId,
+                        failedExecution.getAttemptNo(), failedExecution.getErrorCode(), failedExecution.getId());
+            } else {
+                runStateTxService.resetRunForManualAiRetry(
+                        run.getId(), failedExecution.getNodeId(), actorId,
+                        failedExecution.getAttemptNo(), failedExecution.getErrorCode());
+            }
         } catch (RuntimeException ex) {
             try {
                 runStateTxService.releaseRunRetryReservation(runId);
@@ -605,6 +657,7 @@ public class RunLifecycleService {
         );
         for (RunEntity run : activeRuns) {
             if (run.getStatus() == RunStatus.RUNNING) {
+                if (continuationTx != null && continuationTx.reopenUnstartedDispatch(run.getId())) continue;
                 runStateTxService.markRunCrashed(run.getId(), "backend_restart_reconciliation");
             } else if (run.getStatus() == RunStatus.WAITING_PUBLISH) {
                 runPublishService.markInterruptedPublishFailed(run.getId());
@@ -650,6 +703,9 @@ public class RunLifecycleService {
 
     private RunEntity recoverCrashedRunLocked(UUID runId, User user) {
         RunEntity run = getRunEntity(runId);
+        if (run.isDebugMode()) {
+            throw new ConflictException("DEBUG_CONTINUATION_REQUIRED");
+        }
         if (run.getStatus() != RunStatus.CRASHED) {
             throw new ConflictException("Recovery is allowed only for crashed runs");
         }
@@ -697,18 +753,50 @@ public class RunLifecycleService {
         return provided;
     }
 
-    private Optional<NodeExecutionEntity> findLatestRetryableFailedExecution(UUID runId, String errorCode) {
-        List<NodeExecutionEntity> executions = nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId);
+    private Optional<NodeExecutionEntity> findLatestRetryableFailedExecution(RunEntity run, String errorCode) {
+        List<NodeExecutionEntity> executions = nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(run.getId());
+        NodeExecutionEntity terminalFallback = null;
         for (int i = executions.size() - 1; i >= 0; i--) {
             NodeExecutionEntity execution = executions.get(i);
             if (execution.getStatus() != NodeExecutionStatus.FAILED) {
                 continue;
             }
+            if (run.usesPerAttemptCheckpoints() && !Boolean.TRUE.equals(execution.getCurrentLine())) {
+                continue;
+            }
             if (errorCode != null && !errorCode.equals(execution.getErrorCode())) {
                 continue;
             }
+            if (run.usesPerAttemptCheckpoints()) {
+                if (terminalFallback == null) {
+                    terminalFallback = execution;
+                }
+                if (!java.util.Objects.equals(run.getCurrentNodeId(), execution.getNodeId())) {
+                    continue;
+                }
+            }
             return Optional.of(execution);
         }
+        if (run.usesPerAttemptCheckpoints() && isCurrentNodeTerminal(run)) {
+            return Optional.ofNullable(terminalFallback);
+        }
         return Optional.empty();
+    }
+
+    private boolean isCurrentNodeTerminal(RunEntity run) {
+        Object nodesValue = jsonPayloads.parseMap(run.getFlowSnapshotJson()).get("nodes");
+        if (!(nodesValue instanceof List<?> nodes)) {
+            return false;
+        }
+        for (Object nodeValue : nodes) {
+            if (!(nodeValue instanceof java.util.Map<?, ?> node)
+                    || !java.util.Objects.equals(run.getCurrentNodeId(), node.get("id"))) {
+                continue;
+            }
+            Object kind = node.get("node_kind");
+            if (kind == null) kind = node.get("type");
+            return NodeKind.TERMINAL.equals(TextUtil.normalize(kind == null ? null : kind.toString()));
+        }
+        return false;
     }
 }

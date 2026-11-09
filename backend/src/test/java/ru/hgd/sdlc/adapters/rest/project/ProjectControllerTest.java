@@ -295,6 +295,29 @@ class ProjectControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void teamMemberCanRestoreOwnArchivedProject() throws Exception {
+        Team ownTeam = teamRepository.findDefaultTeam().orElseThrow();
+        String username = "team_member_restore_" + Instant.now().toEpochMilli();
+        createTeamUser(username, "admin", TeamRole.TEAM_MEMBER, ownTeam.getId());
+        String token = login(username, "admin");
+        Project project = createProject("https://example.com/member-restore.git", ownTeam.getId());
+
+        mockMvc.perform(delete("/api/projects/{projectId}", project.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(post("/api/projects/{projectId}/restore", project.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("active"));
+
+        mockMvc.perform(get("/api/projects/{projectId}", project.getId())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("active"));
+    }
+
+    @Test
     void teamMemberCanUpdateOwnTeamProjectRules() throws Exception {
         Team ownTeam = teamRepository.findDefaultTeam().orElseThrow();
         String username = "team_member_rules_" + Instant.now().toEpochMilli();

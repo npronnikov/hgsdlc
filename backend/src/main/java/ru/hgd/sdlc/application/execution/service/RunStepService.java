@@ -64,6 +64,12 @@ public class RunStepService {
     private final CommandNodeExecutionService commandNodeExecutionService;
     private final AcpProcessLifecyclePort acpProcessLifecyclePort;
     private final int maxTickIterations;
+    private ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService workerEpochs;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setWorkerEpochs(ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService workerEpochs) {
+        this.workerEpochs = workerEpochs;
+    }
 
     public RunStepService(
             ExecutionRunRepository runRepository,
@@ -101,8 +107,23 @@ public class RunStepService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void processRunStep(UUID runId) {
+        if (workerEpochs == null) {
+            processRunStepActive(runId, null);
+            return;
+        }
+        long epoch = workerEpochs.currentEpoch(runId);
+        workerEpochs.register(runId);
+        try {
+            processRunStepActive(runId, epoch);
+        } finally {
+            workerEpochs.complete(runId);
+        }
+    }
+
+    private void processRunStepActive(UUID runId, Long epoch) {
         int iterations = 0;
         while (iterations < maxTickIterations) {
+            if (epoch != null && !workerEpochs.isCurrent(runId, epoch)) return;
             iterations++;
             RunEntity run = getRunEntity(runId);
             if (run.getStatus() != RunStatus.RUNNING) {
@@ -113,6 +134,7 @@ public class RunStepService {
                 return;
             }
         }
+        if (epoch != null && !workerEpochs.isCurrent(runId, epoch)) return;
         RunEntity run = getRunEntity(runId);
         failRun(run, "RUNTIME_TICK_OVERFLOW", "Max tick iterations exceeded");
     }
@@ -243,6 +265,10 @@ public class RunStepService {
                         "used_retries", usedRetries,
                         "retry_no", retryNo
                 ));
+        if (run.usesPerAttemptCheckpoints()) {
+            revisitOrchestrationService.retryFailedExecution(run, execution.getId());
+            return true;
+        }
         RevisitDecision retryDecision = new RevisitDecision(
                 node.getId(),
                 "retry",

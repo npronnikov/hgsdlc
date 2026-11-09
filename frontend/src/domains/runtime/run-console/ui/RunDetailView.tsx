@@ -817,7 +817,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                 </div>
               )}
             >
-              <div className="run-console-debug-timeline-body">
+              <div className={`run-console-debug-timeline-body${nodes.length === 0 ? ' is-empty' : ''}`}>
                 {nodes.length === 0 ? (
                   <Text type="secondary" style={{ fontSize: 12 }}>{t('runConsole.noExecutionsYet')}</Text>
                 ) : (

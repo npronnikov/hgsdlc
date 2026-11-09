@@ -54,9 +54,18 @@ describe('runConsoleApi.test', () => {
     expect(apiRequest).toHaveBeenCalledWith('/runs/count?created_by=admin');
   });
 
+  it('encodes the debug mode filter for the list and its counts', async () => {
+    await fetchRuns({ debugMode: false });
+    await fetchRunListCounts({ debugMode: false });
+    expect(apiRequest).toHaveBeenCalledWith('/runs?debug_mode=false');
+    expect(apiRequest).toHaveBeenCalledWith('/runs/count?debug_mode=false');
+  });
+
   it('fetchRunCreators hits /runs/creators', async () => {
     await fetchRunCreators();
     expect(apiRequest).toHaveBeenCalledWith('/runs/creators');
+    await fetchRunCreators(false);
+    expect(apiRequest).toHaveBeenCalledWith('/runs/creators?debug_mode=false');
   });
 });
 

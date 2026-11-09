@@ -10,6 +10,7 @@ import org.springframework.test.context.ActiveProfiles;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.service.RunCleanupService;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
@@ -51,6 +52,7 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
     @Autowired private GateCommitIdentityResolver identities;
     @Autowired private RunCleanupService cleanup;
     @Autowired private FailureSnapshotRepository operations;
+    @Autowired private ExecutionNodeExecutionRepository nodeExecutions;
 
     private Path remote;
     private Project project;
@@ -112,7 +114,9 @@ class FailureSnapshotRetryIntegrationTest extends RuntimeIntegrationTestBase {
     void capturesAfterGateApprovalCommitBeforeNextCheckpoint() throws Exception {
         RunEntity failed = failedAiRun("snapshot-after-gate-commit");
         Path checkout = Path.of(failed.getWorkspaceRoot(), "main");
-        String checkpoint = git(checkout, "rev-parse", "refs/hgdlc/checkpoints/" + failed.getId() + "/ai-start/main/base");
+        String checkpointRef = nodeExecutions.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(
+                failed.getId(), "ai-start").orElseThrow().getCheckpointRef();
+        String checkpoint = git(checkout, "rev-parse", checkpointRef);
         failed.setStatus(RunStatus.RUNNING);
         failed.setErrorCode(null);
         failed = runRepository.save(failed);

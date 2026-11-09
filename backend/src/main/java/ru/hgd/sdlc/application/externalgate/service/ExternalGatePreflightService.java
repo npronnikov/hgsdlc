@@ -62,6 +62,11 @@ public class ExternalGatePreflightService {
      * кто вправе запускать раны этого проекта, и только для реального запуска.
      */
     public List<NodePreflight> preflight(String flowCanonicalName, java.util.UUID projectId, User user) {
+        return preflight(flowCanonicalName, projectId, false, user);
+    }
+
+    public List<NodePreflight> preflight(String flowCanonicalName, java.util.UUID projectId,
+            boolean debugMode, User user) {
         if (projectId == null) {
             throw new ru.hgd.sdlc.domain.shared.ValidationException("project_id is required");
         }
@@ -74,7 +79,8 @@ public class ExternalGatePreflightService {
         var flowVersion = flowVersionRepository.findFirstByCanonicalName(flowCanonicalName)
                 .orElseThrow(() -> new ru.hgd.sdlc.domain.shared.ValidationException(
                         "Flow not found: " + flowCanonicalName));
-        if (flowVersion.getStatus() != ru.hgd.sdlc.domain.catalog.workflow.FlowStatus.PUBLISHED) {
+        if (flowVersion.getStatus() != ru.hgd.sdlc.domain.catalog.workflow.FlowStatus.PUBLISHED
+                && !(debugMode && flowVersion.getStatus() == ru.hgd.sdlc.domain.catalog.workflow.FlowStatus.DRAFT)) {
             throw new ru.hgd.sdlc.domain.shared.ValidationException(
                     "Flow is not published: " + flowCanonicalName);
         }

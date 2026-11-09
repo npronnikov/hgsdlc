@@ -6,7 +6,8 @@
  * граница: UI не импортирует api напрямую). Сообщает dirty-state наверх через
  * onDirtyChange (чтобы блокировать run/publish).
  *
- * Контракт DOM/className 1:1 с v1.
+ * Состояние кнопки и индикатор несохранённых изменений берём из сравнения YAML
+ * с последней подтверждённой сервером версией.
  */
 
 import { Button, Spin, Tooltip, Typography } from 'antd';
@@ -24,7 +25,7 @@ export interface DraftYamlEditorProps {
   baseFlowId: string | undefined;
   draftVersion: { version: string; canonical_name?: string; publication_status?: string } | undefined;
   monacoTheme: string;
-  onSaved?: () => void | Promise<void>;
+  onSaved?: (resourceVersion: number) => void | Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
 }
 
@@ -37,14 +38,15 @@ export function DraftYamlEditor({
 }: DraftYamlEditorProps): JSX.Element {
   const { t } = useTranslation();
   const draft = useDraftYaml({ baseFlowId, draftVersion, onDirtyChange });
-  const { flowData, yaml, loading, saving, setYaml, save } = draft;
+  const { flowData, yaml, savedYaml, loading, saving, setYaml, save } = draft;
+  const isDirty = yaml !== savedYaml;
   const lockedByPublication = LOCKED_PUBLICATION_STATUSES.has(
     String(draftVersion?.publication_status || '').toLowerCase(),
   );
 
   const handleSave = async (): Promise<void> => {
-    await save();
-    await onSaved?.();
+    const result = await save();
+    if (result.success) await onSaved?.(result.resourceVersion);
   };
 
   if (!draftVersion) {
@@ -65,10 +67,12 @@ export function DraftYamlEditor({
 
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-      <div style={{ padding: '6px 12px', borderBottom: '1px solid var(--border)', background: 'var(--surface)', display: 'flex', justifyContent: 'flex-end', flexShrink: 0 }}>
+      <div className="debug-draft-toolbar">
+        {isDirty && <Text className="debug-draft-unsaved-status" role="status">{t('flowDebug.draftUnsavedChanges')}</Text>}
         <Tooltip title={lockedByPublication ? t('flowDebug.toastDraftLocked') : undefined}>
-          <span>
-            <Button type="primary" size="small" onClick={handleSave} loading={saving} disabled={!flowData || lockedByPublication}>
+          <span className="debug-draft-save-control">
+            <Button type={isDirty ? 'primary' : 'default'} size="small" onClick={handleSave} loading={saving}
+              disabled={!flowData || lockedByPublication || !isDirty}>
               {t('flowDebug.btnSaveDraft')}
             </Button>
           </span>

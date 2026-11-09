@@ -21,6 +21,7 @@ import {
   MoreOutlined,
   PlusOutlined,
   SettingOutlined,
+  UndoOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -98,6 +99,7 @@ export function ProjectsPage(): JSX.Element {
     closeModal,
     submit,
     archive,
+    restore,
   } = useProjects();
 
   const [form] = Form.useForm();
@@ -224,13 +226,11 @@ export function ProjectsPage(): JSX.Element {
     const items: NonNullable<MenuProps['items']> = [];
     items.push({ key: 'settings', label: t('projects.projectSettings'), icon: <SettingOutlined /> });
     items.push({ key: 'edit', label: t('common.edit'), icon: <EditOutlined /> });
-    items.push({
-      key: 'delete',
-      label: t('common.delete'),
-      icon: <DeleteOutlined />,
-      danger: true,
-      disabled: project.status === 'archived',
-    });
+    if (project.status === 'archived') {
+      items.push({ key: 'restore', label: t('projects.restore'), icon: <UndoOutlined /> });
+    } else {
+      items.push({ key: 'delete', label: t('common.delete'), icon: <DeleteOutlined />, danger: true });
+    }
     return items;
   };
 
@@ -245,6 +245,10 @@ export function ProjectsPage(): JSX.Element {
     }
     if (key === 'delete') {
       archive(project);
+      return;
+    }
+    if (key === 'restore') {
+      restore(project);
     }
   };
 

@@ -2457,7 +2457,7 @@ describe('flowValidator mcp refs', () => {
     expect(errors).toContain('mcp_refs are allowed only for AI nodes: prepare-context');
   });
 
-  it('reports an MCP ref that is absent from the loaded server catalog', () => {
+  it('allows an MCP ref that will be resolved for a project at launch', () => {
     const errors = validateFlow(
       [
         {
@@ -2483,10 +2483,10 @@ describe('flowValidator mcp refs', () => {
       true,
     );
 
-    expect(errors).toContain('MCP server not found: github');
+    expect(errors).not.toContain('MCP server not found: github');
   });
 
-  it('reports an MCP ref that points to a disabled server', () => {
+  it('does not use global MCP enabled state to validate a flow', () => {
     const errors = validateFlow(
       [
         {
@@ -2521,7 +2521,7 @@ describe('flowValidator mcp refs', () => {
       true,
     );
 
-    expect(errors).toContain('MCP server is disabled: GitHub');
+    expect(errors).not.toContain('MCP server is disabled: GitHub');
   });
 
   it('does not report missing MCP refs before the server catalog is loaded', () => {

@@ -625,9 +625,16 @@ public class SettingsController {
             @JsonProperty("created_at") Instant createdAt,
             @JsonProperty("updated_by") String updatedBy,
             @JsonProperty("updated_at") Instant updatedAt,
-            @JsonProperty("resource_version") long resourceVersion
+            @JsonProperty("resource_version") long resourceVersion,
+            @JsonProperty("project_id") UUID projectId,
+            @JsonProperty("scope") String scope,
+            @JsonProperty("shadowed") boolean shadowed
     ) {
         static McpServerSettingResponse from(McpServerSettingRecord record) {
+            return from(record, false);
+        }
+
+        static McpServerSettingResponse from(McpServerSettingRecord record, boolean shadowed) {
             return new McpServerSettingResponse(
                     record.id(),
                     record.canonicalName(),
@@ -640,7 +647,10 @@ public class SettingsController {
                     record.createdAt(),
                     record.updatedBy(),
                     record.updatedAt(),
-                    record.resourceVersion()
+                    record.resourceVersion(),
+                    record.projectId(),
+                    record.projectId() == null ? "GLOBAL" : "PROJECT",
+                    shadowed
             );
         }
     }

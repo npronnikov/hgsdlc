@@ -13,11 +13,13 @@ import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.reset;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -150,7 +152,14 @@ class BenchDispatchRuntimeIntegrationTest extends BenchmarkRestTestBase {
         waitForRunStatus(cell.getRunId(), Duration.ofSeconds(10), RunStatus.COMPLETED);
         gateFinalizer.recoverPendingOutcomes();
         dispatchJob.dispatchBenchCells();
-        verify(commands, times(1)).dispatchProcessRunStep(cell.getRunId());
+        if (completion.equals("recovery")) {
+            verify(commands, times(1)).dispatchProcessRunStep(cell.getRunId(),
+                    runRepository.findById(cell.getRunId()).orElseThrow().getDebugContinuationEpoch());
+            verify(commands, never()).dispatchProcessRunStep(cell.getRunId());
+        } else {
+            verify(commands, times(1)).dispatchProcessRunStep(cell.getRunId());
+            verify(commands, never()).dispatchProcessRunStep(eq(cell.getRunId()), anyLong());
+        }
         Assertions.assertEquals(1, jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM node_executions WHERE run_id=? AND node_id='complete'", Integer.class, cell.getRunId()));
         Assertions.assertEquals(1, jdbcTemplate.queryForObject(

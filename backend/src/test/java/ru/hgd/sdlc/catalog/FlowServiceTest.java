@@ -275,7 +275,7 @@ class FlowServiceTest {
     }
 
     @Test
-    void publishRejectsMissingMcpRef() {
+    void publishAllowsMcpRefResolvedAtProjectLaunch() {
         setupValidFlowMocksWithNode("my-flow", NodeModel.builder()
                 .id("ai")
                 .type("ai")
@@ -283,17 +283,11 @@ class FlowServiceTest {
                 .build());
         Mockito.when(mockFlowValidator.validateForPublish(Mockito.any())).thenReturn(List.of());
 
-        ValidationException thrown = Assertions.assertThrows(
-                ValidationException.class,
-                () -> service.save(saveCommand("my-flow", "some-yaml", true)));
-
-        Assertions.assertTrue(
-                thrown.getMessage().contains("Referenced MCP servers not found: github"),
-                "unexpected message: " + thrown.getMessage());
+        Assertions.assertDoesNotThrow(() -> service.save(saveCommand("my-flow", "some-yaml", true)));
     }
 
     @Test
-    void publishRejectsDisabledMcpRef() {
+    void publishDoesNotUseGlobalMcpEnabledState() {
         setupValidFlowMocksWithNode("my-flow", NodeModel.builder()
                 .id("ai")
                 .type("ai")
@@ -307,13 +301,7 @@ class FlowServiceTest {
                         .enabled(false)
                         .build()));
 
-        ValidationException thrown = Assertions.assertThrows(
-                ValidationException.class,
-                () -> service.save(saveCommand("my-flow", "some-yaml", true)));
-
-        Assertions.assertTrue(
-                thrown.getMessage().contains("Referenced MCP servers disabled: github"),
-                "unexpected message: " + thrown.getMessage());
+        Assertions.assertDoesNotThrow(() -> service.save(saveCommand("my-flow", "some-yaml", true)));
     }
 
     private static SaveFlowCommand saveCommand(String flowId, String yaml, boolean publish) {

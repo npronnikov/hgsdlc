@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.project.command.ArchiveProjectCommand;
 import ru.hgd.sdlc.application.project.command.CreateProjectCommand;
 import ru.hgd.sdlc.application.project.command.DeleteProjectCommand;
 import ru.hgd.sdlc.application.project.command.ProjectRepositoryCommand;
+import ru.hgd.sdlc.application.project.command.RestoreProjectCommand;
 import ru.hgd.sdlc.application.project.command.UpdateProjectCommand;
 import ru.hgd.sdlc.application.project.command.UpdateProjectRulesCommand;
 import ru.hgd.sdlc.application.project.query.GetProjectQuery;
@@ -86,6 +87,10 @@ public class ProjectRestMapper {
 
     public ArchiveProjectCommand toArchiveProjectCommand(UUID projectId) {
         return new ArchiveProjectCommand(projectId);
+    }
+
+    public RestoreProjectCommand toRestoreProjectCommand(UUID projectId) {
+        return new RestoreProjectCommand(projectId);
     }
 
     public DeleteProjectCommand toDeleteProjectCommand(UUID projectId) {

@@ -15,9 +15,12 @@ export function useRunModelPreflight(args: {
   form: FormInstance;
   projectId: string | null;
   flowCanonicalName: string | null;
+  debugMode?: boolean;
+  flowRevision?: number;
 }): UseRunModelPreflightResult {
-  const { form, projectId, flowCanonicalName } = args;
+  const { form, projectId, flowCanonicalName, debugMode = false, flowRevision } = args;
   const [data, setData] = useState<RunModelPreflightResponse | null>(null);
+  const [resolvedRevision, setResolvedRevision] = useState<number | undefined>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -30,6 +33,7 @@ export function useRunModelPreflight(args: {
     const abortController = new AbortController();
     if (!projectId || !flowCanonicalName) {
       setData(null);
+      setResolvedRevision(undefined);
       setError(null);
       setLoading(false);
       form.setFieldValue('run_model', undefined);
@@ -37,7 +41,7 @@ export function useRunModelPreflight(args: {
     }
     setLoading(true);
     setError(null);
-    void preflightRunModels(projectId, flowCanonicalName, undefined, abortController.signal)
+    void preflightRunModels(projectId, flowCanonicalName, undefined, abortController.signal, debugMode)
       .then((response) => {
         if (abortController.signal.aborted || sequence !== requestSequence.current) return;
         const availableIds = new Set(response.available_models.map((model) => model.model_id));
@@ -47,17 +51,20 @@ export function useRunModelPreflight(args: {
           current && availableIds.has(current) ? current : response.selected_model,
         );
         setData(response);
+        setResolvedRevision(flowRevision);
       })
       .catch((reason: unknown) => {
         if (abortController.signal.aborted || sequence !== requestSequence.current) return;
         setData(null);
+        setResolvedRevision(undefined);
         setError(reason);
       })
       .finally(() => {
         if (!abortController.signal.aborted && sequence === requestSequence.current) setLoading(false);
       });
     return () => abortController.abort();
-  }, [flowCanonicalName, form, projectId, reloadKey]);
+  }, [flowCanonicalName, form, projectId, reloadKey, debugMode, flowRevision]);
 
-  return { data, loading, error, ready: Boolean(data) && !loading && !error, retry };
+  return { data, loading, error, ready: Boolean(data) && !loading && !error
+    && resolvedRevision === flowRevision, retry };
 }

@@ -15,8 +15,8 @@
  */
 
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Form, type FormInstance } from 'antd';
+import { createElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Form, type FormInstance, type UploadFile } from 'antd';
 import { parse as parseYaml } from 'yaml';
 import { useTranslation } from 'react-i18next';
 import { isRunActive, message, isFormValidationError } from '@shared/index';
@@ -31,10 +31,16 @@ import {
   loadDebugRuns,
   publishDraft,
   startDebugRun,
+  getDebugContinuationOptions,
+  getCurrentDebugContinuation,
+  postDebugContinuation,
+  retryDebugContinuation,
   type DebugRunEntry,
+  type DebugContinuationOptions,
+  type DebugContinuationOperation,
 } from '../api/flowDebugApi';
 import { cancelRun, recoverRun, retryRun } from '@domains/runtime/run-console';
-import { fetchProjects } from '@domains/runtime/run-launch';
+import { fetchProjects, type RunModelPreflightResponse } from '@domains/runtime/run-launch';
 import { repositoryAliases, type PipelineProject } from '@domains/project/pipeline';
 import {
   buildRepositoryMappingState,
@@ -49,6 +55,7 @@ import { useRunPolling } from '@domains/runtime/run-detail';
 import { toVersionOption, isDraftVersion, type DraftVersion } from './flowDebuggerHelpers';
 import { useFlowDebuggerVersioning, type RawVersionEntry } from './useFlowDebuggerVersioning';
 import { useFlowDebuggerNodeSelection } from './useFlowDebuggerNodeSelection';
+import { summarizeFlowNodes, type FlowNodeSummary } from '../lib/draftCompatibility';
 
 export interface FlowDebuggerRoute {
   flowParam: string | null;
@@ -106,6 +113,19 @@ export interface RunDraftRepoSelection {
   missingFlowAliases: string[];
   duplicateTargets: string[];
   contextOnlyAliases: string[];
+  onMappingChange?: (flowAlias: string, projectAlias: string) => void;
+  repositoryBranches?: Array<{ alias: string; defaultBranch: string }>;
+}
+
+export interface DebugLaunchFormValues {
+  feature_request: string;
+  env: Record<string, string>;
+  gate_mode?: string;
+  run_model?: string;
+  external_gate_bindings?: Record<string, string>;
+  repository_branch_overrides?: Record<string, string>;
+  flow_repository_alias?: string;
+  user_files?: UploadFile[];
 }
 
 export interface UseFlowDebuggerArgs {
@@ -129,6 +149,8 @@ export interface UseFlowDebuggerResult {
   projects: PipelineProject[];
   debugCanonicalName: string | null;
   draftVersion: DraftVersion | undefined;
+  draftNodes: FlowNodeSummary[] | null;
+  draftCompatibility: DebugContinuationOptions | null;
   hasDraft: boolean;
   selectedProjectId: string | null;
   selectedRunId: string | null;
@@ -162,7 +184,7 @@ export interface UseFlowDebuggerResult {
   runDraftModalOpen: boolean;
   setRunDraftModalOpen: (open: boolean) => void;
   runDraftRequiredEnvVars: string[];
-  runDraftForm: FormInstance<{ feature_request: string; env: Record<string, string> }>;
+  runDraftForm: FormInstance<DebugLaunchFormValues>;
   // Selected node info.
   selectedNodeId: string | null;
   setSelectedNodeId: (id: string | null) => void;
@@ -179,10 +201,10 @@ export interface UseFlowDebuggerResult {
   breadcrumbProjectText: string | null;
   // Actions.
   openRunDraftDialog: () => Promise<void>;
-  confirmRunDraft: () => Promise<void>;
+  confirmRunDraft: (modelPreflight?: RunModelPreflightResponse | null) => Promise<void>;
   publishDraftAction: (opts?: { release?: boolean }) => Promise<void>;
   retryRunAction: () => Promise<void>;
-  stopRunAction: () => Promise<void>;
+  stopRunAction: () => Promise<boolean>;
   recoverRunAction: () => Promise<void>;
   refreshDebugRuns: () => Promise<void>;
   handleVersionClick: (versionItem: { version: string; status: string } | null) => void;
@@ -190,6 +212,17 @@ export interface UseFlowDebuggerResult {
   handleTimelineSelectExec: (exec: { node_id?: string | null; node_execution_id?: string | null } | null) => void;
   // Перезагрузить flow/versions/projects после save-draft (порт DraftYamlEditor.onSaved → loadFlow).
   loadFlowData: () => Promise<void>;
+  continuationNodeId: string | null;
+  continuationOptions: DebugContinuationOptions | null;
+  continuationOperation: DebugContinuationOperation | null;
+  continuationLoading: boolean;
+  continuationSubmitting: boolean;
+  openContinuation: (nodeId: string) => Promise<void>;
+  closeContinuation: () => void;
+  confirmContinuation: (nodeExecutionId: string) => Promise<void>;
+  retryContinuation: () => Promise<void>;
+  refreshContinuationOptions: () => Promise<void>;
+  draftSaveConfirmed: (resourceVersion: number) => Promise<void>;
 }
 
 export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResult {
@@ -220,13 +253,25 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
   // маппинга (effective считает buildRepositoryMappingState). flow_repository_alias
   // НЕ вводится юзером — это скрытый автодефолт «первый выбранный» (паритет с run-launch).
   const [draftFlowAliases, setDraftFlowAliases] = useState<string[]>([]);
+  const [draftNodes, setDraftNodes] = useState<FlowNodeSummary[] | null>(null);
+  const [draftCompatibility, setDraftCompatibility] = useState<DebugContinuationOptions | null>(null);
   const [selectedRepositoryAliases, setSelectedRepositoryAliases] = useState<string[]>([]);
   const [repositoryAliasMapping, setRepositoryAliasMapping] = useState<RepositoryAliasMapping>({});
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedNodeExecutionId, setSelectedNodeExecutionId] = useState<string | null>(null);
   const [infoScope, setInfoScope] = useState<'flow' | 'node'>('flow');
+  const [continuationNodeId, setContinuationNodeId] = useState<string | null>(null);
+  const [continuationOptions, setContinuationOptions] = useState<DebugContinuationOptions | null>(null);
+  const [continuationOperation, setContinuationOperation] = useState<DebugContinuationOperation | null>(null);
+  const [continuationLoading, setContinuationLoading] = useState(false);
+  const [continuationSubmitting, setContinuationSubmitting] = useState(false);
+  const continuationRequestEpoch = useRef(0);
+  const operationGenerationRef = useRef(0);
+  const operationRequestSequenceRef = useRef(0);
+  const operationRunIdRef = useRef(selectedRunId);
+  operationRunIdRef.current = selectedRunId;
 
-  const [runDraftForm] = Form.useForm<{ feature_request: string; env: Record<string, string> }>();
+  const [runDraftForm] = Form.useForm<DebugLaunchFormValues>();
 
   // @version-часть flowId и preferredRunId приходят из URL, но их смена (в т.ч. наша
   // собственной синхронизацией) не перезагружает данные — база (baseFlowId) та же.
@@ -271,20 +316,21 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
         resolvedCanonicalName ? loadDebugRuns(resolvedCanonicalName) : Promise.resolve([]),
         (async () => {
           if (!draftVersion?.version) {
-            return { isMultirepository: false, flowAliases: [] as string[] };
+            return { isMultirepository: false, flowAliases: [] as string[], nodes: null as FlowNodeSummary[] | null };
           }
           try {
             const draftFlow = await fetchFlowVersion(baseFlowId, draftVersion.version);
-            const parsed = parseYaml(draftFlow?.flow_yaml || '') as { multirepository?: boolean } | null;
+            const parsed = parseYaml(draftFlow?.flow_yaml || '') as { multirepository?: boolean; nodes?: unknown } | null;
             const isMultirepository = Boolean(parsed?.multirepository);
             return {
               isMultirepository,
               // Алиасы драфта (alias: префиксы в scope:project путях нод) — те же, что
               // читает бэкенд MultirepoFlowPathService.extractProjectPathAliases.
               flowAliases: isMultirepository ? extractFlowRepositoryAliases(parsed) : [],
+              nodes: summarizeFlowNodes(parsed?.nodes),
             };
           } catch {
-            return { isMultirepository: false, flowAliases: [] as string[] };
+            return { isMultirepository: false, flowAliases: [] as string[], nodes: null as FlowNodeSummary[] | null };
           }
         })(),
       ]);
@@ -299,6 +345,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       setProjects(activeProjects);
       setDraftIsMultirepository(draftMeta.isMultirepository);
       setDraftFlowAliases(draftMeta.flowAliases);
+      setDraftNodes(draftMeta.nodes);
       setDebugCanonicalName(resolvedCanonicalName ?? null);
       setSelectedProjectId((prev) => {
         if (!prev) return null;
@@ -343,6 +390,153 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
   }, [selectedRunId]);
 
   const { run, nodeExecutions, isActive, refresh } = useRunPolling(selectedRunId);
+
+  const loadCurrentOperation = useCallback(async (runId: string, showError = false): Promise<void> => {
+    const generation = operationGenerationRef.current;
+    const sequence = ++operationRequestSequenceRef.current;
+    const isCurrent = () => operationRunIdRef.current === runId
+      && operationGenerationRef.current === generation
+      && operationRequestSequenceRef.current === sequence;
+    try {
+      const operation = await getCurrentDebugContinuation(runId);
+      if (isCurrent()) setContinuationOperation(operation);
+    } catch (err: unknown) {
+      if (showError && isCurrent()) message.errorFrom(err, t('flowDebug.continuationLoadOperationFailed'));
+    }
+  }, [t]);
+
+  useEffect(() => {
+    const runId = selectedRunId;
+    ++continuationRequestEpoch.current;
+    ++operationGenerationRef.current;
+    ++operationRequestSequenceRef.current;
+    setContinuationNodeId(null);
+    setContinuationOptions(null);
+    setContinuationOperation(null);
+    if (!runId) return;
+    void loadCurrentOperation(runId, true);
+    return () => {
+      ++operationGenerationRef.current;
+      ++operationRequestSequenceRef.current;
+    };
+  }, [selectedRunId, loadCurrentOperation]);
+
+  const refreshContinuationOptions = useCallback(async () => {
+    if (!selectedRunId) return;
+    const epoch = ++continuationRequestEpoch.current;
+    setContinuationLoading(true);
+    try {
+      const options = await getDebugContinuationOptions(selectedRunId, continuationNodeId || undefined);
+      if (epoch === continuationRequestEpoch.current) setContinuationOptions(options);
+    } catch (err: unknown) {
+      if (epoch === continuationRequestEpoch.current) message.errorFrom(err, t('flowDebug.continuationLoadOptionsFailed'));
+    } finally {
+      if (epoch === continuationRequestEpoch.current) setContinuationLoading(false);
+    }
+  }, [selectedRunId, continuationNodeId, t]);
+
+  const openContinuation = useCallback(async (nodeId: string) => {
+    if (!selectedRunId || isRunActive(run?.status)) return;
+    setContinuationNodeId(nodeId);
+    setContinuationOptions(null);
+    const epoch = ++continuationRequestEpoch.current;
+    setContinuationLoading(true);
+    try {
+      const options = await getDebugContinuationOptions(selectedRunId, nodeId);
+      if (epoch === continuationRequestEpoch.current) setContinuationOptions(options);
+    } catch (err: unknown) {
+      if (epoch === continuationRequestEpoch.current) message.errorFrom(err, t('flowDebug.continuationLoadAttemptsFailed'));
+    } finally {
+      if (epoch === continuationRequestEpoch.current) setContinuationLoading(false);
+    }
+  }, [selectedRunId, run?.status, t]);
+
+  const closeContinuation = useCallback(() => {
+    ++continuationRequestEpoch.current;
+    setContinuationNodeId(null);
+  }, []);
+
+  const draftSaveConfirmed = useCallback(async (resourceVersion: number) => {
+    if (!selectedRunId) return;
+    const epoch = ++continuationRequestEpoch.current;
+    try {
+      const options = await getDebugContinuationOptions(selectedRunId, continuationNodeId || undefined);
+      if (options.draft_resource_version != null && options.draft_resource_version < resourceVersion) return;
+      if (epoch === continuationRequestEpoch.current) setContinuationOptions(options);
+    } catch (err: unknown) {
+      message.errorFrom(err, t('flowDebug.continuationCheckDraftFailed'));
+    }
+  }, [selectedRunId, continuationNodeId, t]);
+
+  const confirmContinuation = useCallback(async (nodeExecutionId: string) => {
+    if (!selectedRunId || !continuationOptions?.compatible || isDraftDirty) return;
+    const draftVersion = continuationOptions.draft_resource_version;
+    if (draftVersion == null) return;
+    const runId = selectedRunId;
+    const generation = ++operationGenerationRef.current;
+    ++operationRequestSequenceRef.current;
+    setContinuationSubmitting(true);
+    try {
+      const operation = await postDebugContinuation(runId, nodeExecutionId,
+        draftVersion, continuationOptions.run_resource_version);
+      if (operationRunIdRef.current !== runId || operationGenerationRef.current !== generation) return;
+      ++operationGenerationRef.current;
+      ++operationRequestSequenceRef.current;
+      setContinuationOperation(operation);
+      if (operation.status === 'COMMITTED') {
+        setContinuationNodeId(null);
+        await refresh();
+      }
+    } catch (err: unknown) {
+      if (operationRunIdRef.current !== runId || operationGenerationRef.current !== generation) return;
+      message.errorFrom(err, t('flowDebug.continuationPostFailed'));
+      await loadCurrentOperation(runId);
+      await refreshContinuationOptions();
+    } finally {
+      setContinuationSubmitting(false);
+    }
+  }, [selectedRunId, continuationOptions, isDraftDirty, loadCurrentOperation, refresh, refreshContinuationOptions, t]);
+
+  const retryContinuation = useCallback(async () => {
+    if (!selectedRunId || !continuationOperation?.operation_id) return;
+    const runId = selectedRunId;
+    const generation = ++operationGenerationRef.current;
+    ++operationRequestSequenceRef.current;
+    setContinuationSubmitting(true);
+    try {
+      const operation = await retryDebugContinuation(runId, continuationOperation.operation_id);
+      if (operationRunIdRef.current !== runId || operationGenerationRef.current !== generation) return;
+      ++operationGenerationRef.current;
+      ++operationRequestSequenceRef.current;
+      setContinuationOperation(operation);
+      if (operation.status === 'COMMITTED') {
+        setContinuationNodeId(null);
+        await refresh();
+      }
+    } catch (err: unknown) {
+      if (operationRunIdRef.current === runId && operationGenerationRef.current === generation) {
+        message.errorFrom(err, t('flowDebug.continuationRetryFailed'));
+        await loadCurrentOperation(runId);
+      }
+    } finally {
+      setContinuationSubmitting(false);
+    }
+  }, [selectedRunId, continuationOperation, loadCurrentOperation, refresh, t]);
+
+  useEffect(() => {
+    if (!selectedRunId || (!continuationNodeId && !continuationOperation)) return;
+    const waitingForQuiescence = continuationNodeId && (isRunActive(run?.status)
+      || continuationOptions?.attempts?.some((attempt) => attempt.reason === 'WORKER_ACTIVE' || attempt.reason === 'RUN_ACTIVE'));
+    if (!waitingForQuiescence && continuationOperation?.status !== 'RESTORING' && continuationOperation?.status !== 'PREPARED') return;
+    const timer = window.setInterval(() => {
+      void refresh();
+      if (continuationNodeId) void refreshContinuationOptions();
+      if (continuationOperation && continuationOperation.status !== 'COMMITTED') {
+        void loadCurrentOperation(selectedRunId);
+      }
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [selectedRunId, continuationNodeId, continuationOptions, continuationOperation, run?.status, loadCurrentOperation, refresh, refreshContinuationOptions]);
 
   // Auto-switch center tab on gate open/close. При несохранённом драфте не дёргаем табы —
   // пользователь правит YAML (в т.ч. по подсказке после неудачного прогона).
@@ -400,6 +594,19 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     runFailedNonRetryable,
   } = useFlowDebuggerVersioning({ rawVersions, run });
 
+  // The tab marker must be available even before the user opens continuation.
+  useEffect(() => {
+    let cancelled = false;
+    setDraftCompatibility(null);
+    if (!selectedRunId || !draftVersion?.version) return;
+    void getDebugContinuationOptions(selectedRunId).then((options) => {
+      if (!cancelled) setDraftCompatibility(options || null);
+    }).catch(() => {
+      // A failed check should not claim incompatibility.
+    });
+    return () => { cancelled = true; };
+  }, [selectedRunId, draftVersion?.version, draftVersion?.resource_version]);
+
   // Зеркало версии драфта для пост-await проверок: пока openRunDraftDialog ждёт свой
   // фетч, save → loadFlowData может закоммитить новую версию — мету протухшего YAML
   // нельзя перезаписывать поверх свежей (мисклассификация multirepo → запуск на 400).
@@ -427,8 +634,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       : null
   ), [draftIsMultirepository, draftFlowAliases, selectedRepositoryAliases, repositoryAliasMapping]);
 
-  // Single-repo драфт: flow_repository_alias не вводится — автодефолт «первый выбранный»
-  // (паритет со скрытым полем flow_repository_alias на странице запуска).
+  // Single-repo драфт: первый выбранный репозиторий служит дефолтом артефактов.
   const flowRepositoryAlias = selectedRepositoryAliases[0] ?? null;
 
   // Жёсткие блоки (не чинятся в модалке Run Draft) — гейтят кнопку в header и openRunDraftDialog.
@@ -469,9 +675,8 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectAliasSignature]);
 
-  // Дефолты маппинга при смене алиасов драфта или выбора репо. Маппинг не вводится
-  // юзером (паритет со страницей запуска): merge всегда даёт identity-приоритет +
-  // первый свободный таргет без дублей.
+  // При смене состава репозиториев сохраняем допустимые ручные соответствия и
+  // заполняем только отсутствующие значения.
   useEffect(() => {
     setRepositoryAliasMapping((current) => mergeRepositoryAliasMappingForSelection({
       flowAliases: draftFlowAliases,
@@ -497,9 +702,16 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       missingFlowAliases: repositoryMappingState?.missingFlowAliases ?? [],
       duplicateTargets: repositoryMappingState?.duplicateTargets ?? [],
       contextOnlyAliases: repositoryMappingState?.contextOnlyAliases ?? [],
+      onMappingChange: (flowAlias, projectAlias) => {
+        setRepositoryAliasMapping((current) => ({ ...current, [flowAlias]: projectAlias }));
+      },
+      repositoryBranches: (selectedProject?.repositories || []).map((repo) => ({
+        alias: String(repo.alias || ''),
+        defaultBranch: String(repo.default_branch || ''),
+      })),
     };
   }, [draftFlowAliases, draftIsMultirepository, handleRepositoryAliasesChange, projectIsMultirepo,
-    projectRepositoryAliasList, repositoryMappingState, selectedRepositoryAliases]);
+    projectRepositoryAliasList, repositoryMappingState, selectedRepositoryAliases, selectedProject]);
 
   const projectNameById = useMemo(
     () => new Map(projects.map((project) => [project.id, project.name ?? ''])),
@@ -513,8 +725,8 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
   }, [projectNameById, run, selectedProjectId, t]);
 
   const runDraft = useCallback(async (
-    featureRequest: string,
-    envValues: Record<string, string>,
+    values: DebugLaunchFormValues,
+    confirmedModelReplacements: Array<{ node_id: string; configured_model: string; effective_model: string }>,
   ): Promise<boolean> => {
     if (!flow || !selectedProjectId) {
       message.error(t('flowDebug.toastSelectProjectBeforeRun'));
@@ -538,8 +750,8 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       const created = await startDebugRun({
         projectId: selectedProject.id,
         flowCanonicalName: debugCanonicalName,
-        featureRequest,
-        envValues,
+        featureRequest: values.feature_request,
+        envValues: values.env,
         repositoryAliases: selectedRepositoryAliases,
         // effectiveMapping уже полный (ключи = flow aliases, таргеты уникальны) —
         // ровно то, что ждёт бэкенд validateAliasMapping; шлём только для multirepo-драфта
@@ -547,8 +759,16 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
         repositoryAliasMapping: draftIsMultirepository
           ? repositoryMappingState?.effectiveMapping
           : undefined,
-        // run-launch parity: скрытый автодефолт «первый выбранный» (single-repo драфт).
-        flowRepositoryAlias: draftIsMultirepository ? undefined : (flowRepositoryAlias ?? undefined),
+        // Для single-repo Flow пользователь может выбрать репозиторий артефактов.
+        flowRepositoryAlias: draftIsMultirepository ? undefined
+          : (values.flow_repository_alias || flowRepositoryAlias || undefined),
+        repositoryBranchOverrides: values.repository_branch_overrides,
+        gateMode: values.gate_mode,
+        runModel: values.run_model,
+        externalGateBindings: values.external_gate_bindings,
+        confirmedModelReplacements,
+        userFiles: values.user_files,
+        expectedDraftResourceVersion: draftVersion?.resource_version,
       });
       const newRunId = created.run_id;
       const runsData = await loadDebugRuns(debugCanonicalName);
@@ -563,7 +783,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     } finally {
       setStarting(false);
     }
-  }, [debugCanonicalName, draftIsMultirepository, flow, flowRepositoryAlias,
+  }, [debugCanonicalName, draftIsMultirepository, draftVersion?.resource_version, flow, flowRepositoryAlias,
     projects, repositoryMappingState, runDraftReposReady, selectRun, selectedProjectId,
     selectedRepositoryAliases, setCenterTab, t]);
 
@@ -620,22 +840,38 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       handleRepositoryAliasesChange(projectRepositoryAliasList);
     }
     setRunDraftRequiredEnvVars(envKeys);
-    runDraftForm.setFieldsValue({
-      feature_request: '',
-      env: {},
-    });
+    if (runDraftForm.getFieldValue('feature_request') === undefined) {
+      runDraftForm.setFieldsValue({ feature_request: '', env: {}, gate_mode: 'require_all_gates' });
+    }
     setRunDraftModalOpen(true);
   }, [baseFlowId, debugCanonicalName, draftFlowAliases, draftIsMultirepository, draftVersion?.version,
     flow, handleRepositoryAliasesChange, isDraftDirty, projectRepositoryAliasList, runDraftForm,
     selectedRepositoryAliases.length, setCenterTab, t]);
 
-  const confirmRunDraft = useCallback(async () => {
+  const confirmRunDraft = useCallback(async (modelPreflight?: RunModelPreflightResponse | null) => {
     try {
       const values = await runDraftForm.validateFields();
-      const started = await runDraft(
-        values.feature_request,
-        values.env || {},
-      );
+      const selectedModel = values.run_model || modelPreflight?.selected_model;
+      const replacements = (modelPreflight?.unavailable_model_nodes || []).map((item) => ({
+        node_id: item.node_id,
+        configured_model: item.configured_model,
+        effective_model: selectedModel || item.effective_model,
+      }));
+      if (replacements.length > 0) {
+        const confirmed = await new Promise<boolean>((resolve) => {
+          modal.confirm({
+            title: t('runLaunch.replaceModelsTitle'),
+            content: createElement('div', null, replacements.map((item) => createElement(
+              'div', { key: item.node_id },
+              `${item.node_id}: ${item.configured_model} → ${item.effective_model}`,
+            ))),
+            onOk: () => resolve(true),
+            onCancel: () => resolve(false),
+          });
+        });
+        if (!confirmed) return;
+      }
+      const started = await runDraft(values, replacements);
       if (started) {
         setRunDraftModalOpen(false);
         runDraftForm.resetFields();
@@ -646,7 +882,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
         message.errorFrom(err, t('flowDebug.toastFailedStartDebugRun'));
       }
     }
-  }, [runDraft, runDraftForm, t]);
+  }, [modal, runDraft, runDraftForm, t]);
 
   const publishDraftAction = useCallback(async (opts: { release?: boolean } = {}): Promise<void> => {
     const release = opts.release === true;
@@ -681,19 +917,22 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
   }, [refresh, selectedRunId, t]);
 
   const stopRunAction = useCallback(async () => {
-    if (!selectedRunId) return;
+    if (!selectedRunId) return false;
     setStopping(true);
     try {
       await cancelRun(selectedRunId);
       message.success(t('flowDebug.toastRunStopped'));
       await refresh();
       await refreshDebugRuns();
+      if (continuationNodeId) await refreshContinuationOptions();
+      return true;
     } catch (err) {
       message.errorFrom(err, t('flowDebug.toastFailedStopRun'));
+      return false;
     } finally {
       setStopping(false);
     }
-  }, [refresh, refreshDebugRuns, selectedRunId, t]);
+  }, [continuationNodeId, refresh, refreshContinuationOptions, refreshDebugRuns, selectedRunId, t]);
 
   const recoverRunAction = useCallback(async () => {
     if (!selectedRunId) return;
@@ -798,6 +1037,8 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     projects,
     debugCanonicalName,
     draftVersion,
+    draftNodes,
+    draftCompatibility,
     hasDraft,
     selectedProjectId,
     selectedRunId,
@@ -852,6 +1093,17 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     handleTimelineSelectExec,
     // Экспонируем, чтобы FlowDebuggerPage мог перезагрузить flow/versions после save-draft.
     loadFlowData,
+    continuationNodeId,
+    continuationOptions,
+    continuationOperation,
+    continuationLoading,
+    continuationSubmitting,
+    openContinuation,
+    closeContinuation,
+    confirmContinuation,
+    retryContinuation,
+    refreshContinuationOptions,
+    draftSaveConfirmed,
   };
 }
 

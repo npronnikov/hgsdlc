@@ -129,6 +129,7 @@ public class ArtifactMaterializer {
                     workspacePort,
                     (artifactRun, nodeId, artifactKey, path, scope, kind) -> recordArtifactVersion(
                             artifactRun,
+                            execution,
                             nodeId,
                             artifactKey,
                             path,
@@ -189,6 +190,7 @@ public class ArtifactMaterializer {
                 Path path = Path.of(changedPath);
                 recordArtifactVersion(
                         run,
+                        execution,
                         execution.getNodeId(),
                         mutationArtifactKey(run, mutation, path, glob),
                         path,
@@ -313,6 +315,7 @@ public class ArtifactMaterializer {
 
     private void recordArtifactVersion(
             RunEntity run,
+            NodeExecutionEntity execution,
             String nodeId,
             String artifactKey,
             Path path,
@@ -320,9 +323,14 @@ public class ArtifactMaterializer {
             ArtifactKind kind,
             Integer explicitSizeBytes) {
         long size = explicitSizeBytes == null ? workspaceFs.fileSize(path) : explicitSizeBytes.longValue();
-        auditTxService.recordArtifactVersion(
-                run.getId(), nodeId, artifactKey, path.toString(), scope, kind,
-                workspaceFs.fileChecksumOrNull(path), size);
+        String checksum = workspaceFs.fileChecksumOrNull(path);
+        if (run.usesPerAttemptCheckpoints()) {
+            auditTxService.recordArtifactVersion(
+                    run.getId(), execution.getId(), nodeId, artifactKey, path.toString(), scope, kind, checksum, size);
+        } else {
+            auditTxService.recordArtifactVersion(
+                    run.getId(), nodeId, artifactKey, path.toString(), scope, kind, checksum, size);
+        }
     }
 
     private void appendValidationIgnoredAudit(

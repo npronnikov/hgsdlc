@@ -24,7 +24,7 @@ test('gate-rework: rework на human_approval (3 строки + целый фа�
     'Instruction: Переработай файл целиком — добавь вводную секцию.',
   ].join('\n');
 
-  await test.step('Дано: заглушка claude-агента создала 2 файла, ран на гейте human_approval', async () => {
+  await test.step('Дано: команда создала 2 файла, ран на гейте human_approval', async () => {
     await world.withProject();
     await world.importFlow('gate-rework');
     await world.launchRun();

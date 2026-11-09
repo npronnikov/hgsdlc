@@ -27,6 +27,13 @@ public class ArtifactVersionEntity {
     @Column(name = "artifact_key", nullable = false, length = 255)
     private String artifactKey;
 
+    @Column(name = "node_execution_id")
+    private UUID nodeExecutionId;
+
+    @Builder.Default
+    @Column(name = "identity_key", nullable = false, length = 36)
+    private String identityKey = "legacy";
+
     @Column(nullable = false, length = 2048)
     private String path;
 

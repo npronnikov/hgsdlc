@@ -156,6 +156,9 @@ export interface McpServer {
   config?: Record<string, unknown> | null;
   required_env?: string[];
   resource_version: number;
+  project_id?: string | null;
+  scope?: 'GLOBAL' | 'PROJECT';
+  shadowed?: boolean;
   [key: string]: unknown;
 }
 

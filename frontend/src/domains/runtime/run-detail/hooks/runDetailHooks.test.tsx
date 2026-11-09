@@ -56,6 +56,69 @@ async function flush() {
   await act(async () => { await Promise.resolve(); });
 }
 
+describe('useNodeDetail prompt', () => {
+  const empty = { renderedPrompt: '', skillRefs: [], subagentRefs: [] };
+  const available = { renderedPrompt: 'Built prompt', skillRefs: [], subagentRefs: [] };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.resetAllMocks();
+    vi.mocked(fetchNodeArtifacts).mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it('waits for a prompt event on a running attempt and stops polling when it arrives', async () => {
+    vi.mocked(fetchAiExecutionDetails).mockResolvedValueOnce(empty).mockResolvedValueOnce(available);
+    const { result } = renderHook(useNodeDetail, { initialProps: props() });
+    await flush();
+    expect(result.current.promptLoading).toBe(true);
+    expect(result.current.renderedPrompt).toBe('');
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(result.current.promptLoading).toBe(false);
+    expect(result.current.renderedPrompt).toBe('Built prompt');
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(fetchAiExecutionDetails).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not poll a finished attempt whose prompt is absent', async () => {
+    vi.mocked(fetchAiExecutionDetails).mockResolvedValue(empty);
+    const { result } = renderHook(useNodeDetail, { initialProps: execution(props(), 'failed') });
+    await flush();
+    expect(result.current.promptLoading).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(fetchAiExecutionDetails).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops waiting when an active attempt finishes without a prompt event', async () => {
+    vi.mocked(fetchAiExecutionDetails).mockResolvedValue(empty);
+    const args = props();
+    const { result, rerender } = renderHook(useNodeDetail, { initialProps: args });
+    await flush();
+    expect(result.current.promptLoading).toBe(true);
+    rerender(execution(args, 'failed'));
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(result.current.promptLoading).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(fetchAiExecutionDetails).toHaveBeenCalledTimes(2);
+  });
+
+  it('cancels a pending retry when another attempt is selected', async () => {
+    vi.mocked(fetchAiExecutionDetails).mockResolvedValueOnce(empty).mockResolvedValueOnce(available);
+    const args = props();
+    const { result, rerender } = renderHook(useNodeDetail, { initialProps: args });
+    await flush();
+    rerender(execution(args, 'succeeded', 'execution-2'));
+    await flush();
+    expect(result.current.renderedPrompt).toBe('Built prompt');
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(fetchAiExecutionDetails).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('useNodeDetail artifacts', () => {
   beforeEach(() => {
     vi.resetAllMocks();

@@ -30,8 +30,22 @@ public class RunEntity {
     @Column(name = "flow_snapshot_json", nullable = false, columnDefinition = "TEXT")
     private String flowSnapshotJson;
 
+    @Column(name = "debug_flow_baseline_json", columnDefinition = "TEXT")
+    private String debugFlowBaselineJson;
+
+    @Column(name = "debug_continuation_epoch", nullable = false)
+    @Builder.Default
+    private long debugContinuationEpoch = 0;
+
+    @Column(name = "debug_new_session_pending", nullable = false)
+    @Builder.Default
+    private boolean debugNewSessionPending = false;
+
     @Column(name = "model_resolution_json", columnDefinition = "TEXT")
     private String modelResolutionJson;
+
+    @Column(name = "checkpoint_mode", length = 32)
+    private String checkpointMode;
 
     @Column(name = "mcp_snapshot_json", columnDefinition = "TEXT")
     private String mcpSnapshotJson;
@@ -162,4 +176,8 @@ public class RunEntity {
     @Version
     @Column(name = "resource_version", nullable = false)
     private long resourceVersion;
+
+    public boolean usesPerAttemptCheckpoints() {
+        return "PER_ATTEMPT".equals(checkpointMode);
+    }
 }

@@ -551,7 +551,7 @@ describe('RunDetailView run summary', () => {
 
     expect(await screen.findByText('Team')).toBeInTheDocument();
     await openRunActions();
-    expect(screen.queryByRole('menuitem', { name: /retry node/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /retry from failed node/i })).not.toBeInTheDocument();
   });
 
   it('opens the run flow graph in top-bottom direction', async () => {
@@ -872,7 +872,7 @@ describe('RunDetailView cleared run', () => {
     expect(await screen.findByTestId('run-cleared-tag')).toBeInTheDocument();
     expect(screen.getByTestId('run-cleared-tag')).toHaveTextContent('Cleared');
     await openRunActions();
-    expect(screen.queryByRole('menuitem', { name: /retry node/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /retry from failed node/i })).not.toBeInTheDocument();
     expect(screen.getByTestId('repeat-run')).toBeInTheDocument();
   });
 
@@ -908,7 +908,7 @@ describe('RunDetailView cleared run', () => {
     renderView();
 
     await openRunActions();
-    expect(await screen.findByRole('menuitem', { name: /retry node/i })).toBeInTheDocument();
+    expect(await screen.findByRole('menuitem', { name: /retry from failed node/i })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: /save to failure\/run-1/i })).toBeInTheDocument();
     expect(screen.queryByTestId('run-cleared-tag')).not.toBeInTheDocument();
   });
@@ -1076,6 +1076,7 @@ describe('RunListView search debounce', () => {
     expect(fetchRunsMock).toHaveBeenLastCalledWith({
       page: 0,
       size: 10,
+      debugMode: false,
       createdBy: null,
       projectId: null,
       statuses: null,
@@ -1093,6 +1094,7 @@ describe('RunListView search debounce', () => {
     expect(fetchRunsMock).toHaveBeenCalledWith({
       page: 0,
       size: 10,
+      debugMode: false,
       createdBy: null,
       projectId: null,
       statuses: null,

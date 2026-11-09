@@ -114,7 +114,7 @@ function profile(overrides: Partial<ProjectLaunchProfile> = {}): ProjectLaunchPr
 }
 
 /** Форма создаётся в рендере харнесса: страница получает её из замаканного vm. */
-function PageHarness(): JSX.Element {
+function PageHarness({ mcpUnavailable = false }: { mcpUnavailable?: boolean }): JSX.Element {
   const [form] = Form.useForm();
   hoisted.form = form;
   hoisted.vm = {
@@ -128,7 +128,13 @@ function PageHarness(): JSX.Element {
       projectId: PROJECT_ID, flowId: 'flow-1', flow: { canonical_name: FLOW_CANONICAL_NAME },
     },
     launching: false,
-    canLaunch: true,
+    canLaunch: !mcpUnavailable,
+    mcpPreflight: {
+      issues: mcpUnavailable
+        ? [{ node_id: 'implement', mcp_ref: 'demo-ticket', code: 'MCP_REF_NOT_FOUND' }]
+        : [],
+      loading: false, error: null, ready: !mcpUnavailable,
+    },
     handleLaunch: vi.fn(),
     handleLaunchShortcut: vi.fn(),
     handleProjectChange: vi.fn(),
@@ -198,6 +204,17 @@ describe('RunLaunchPage launch profile search', () => {
       key: 'Enter', ctrlKey: true,
     });
 
+    expect((hoisted.vm as UseRunLaunchResult).handleLaunchShortcut).not.toHaveBeenCalled();
+  });
+
+  it('shows missing MCP refs beside the flow and blocks launch', () => {
+    hoisted.preflight.resolvedFor = `${PROJECT_ID}\u0000${FLOW_CANONICAL_NAME}`;
+    render(<PageHarness mcpUnavailable />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('implement → demo-ticket');
+    fireEvent.keyDown(document.querySelector('.run-launch-form-card form')!, {
+      key: 'Enter', ctrlKey: true,
+    });
     expect((hoisted.vm as UseRunLaunchResult).handleLaunchShortcut).not.toHaveBeenCalled();
   });
 

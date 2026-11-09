@@ -91,12 +91,13 @@ export function useRunList({
         projectId: filters.projectId,
         statuses,
         search: filters.search || null,
+        debugMode: false,
       };
       const [runsData, countsData, projectsData, creatorsData] = await Promise.all([
         fetchRuns(query),
         fetchRunListCounts(query),
         fetchProjects(),
-        fetchRunCreators(),
+        fetchRunCreators(false),
       ]);
       if (seq !== seqRef.current) return;
       const nextRuns = (runsData as any[]) || [];

@@ -35,11 +35,13 @@ public class ExternalGatePollingWorker {
     private static final Logger log = LoggerFactory.getLogger(ExternalGatePollingWorker.class);
     private static final List<ExternalGateExecutionStatus> ACTIVE_STATUSES = List.of(
             ExternalGateExecutionStatus.DISPATCH_PENDING,
+            ExternalGateExecutionStatus.DISPATCHING,
             ExternalGateExecutionStatus.WAITING,
             ExternalGateExecutionStatus.DELIVERY_UNKNOWN);
     /** Живая резолюция укладывается в секунды (evidence-таймауты); старше — сирота после рестарта. */
     private static final java.time.Duration RESOLVING_GRACE = java.time.Duration.ofMinutes(5);
     private static final java.time.Duration TERMINAL_ORPHAN_GRACE = java.time.Duration.ofMinutes(2);
+    private volatile boolean startupRecovered;
 
     private final ExternalGateExecutionRepository executionRepository;
     private final RunExternalGateBindingRepository bindingRepository;
@@ -78,6 +80,7 @@ public class ExternalGatePollingWorker {
 
     @Scheduled(fixedDelayString = "${runtime.external-gate.poll-interval-ms:5000}")
     public void tick() {
+        if (!startupRecovered) return;
         // deadline-свип до опроса: в пределах тика просроченный гейт должен
         // уйти в on_timeout раньше, чем опрос увидит опоздавший результат
         sweepDeadlines();
@@ -98,6 +101,27 @@ public class ExternalGatePollingWorker {
                 log.error("external_gate_poll_failed executionId={}", execution.getId(), ex);
             }
         }
+    }
+
+    /** Startup recovery of interrupted result processing. */
+    public synchronized void recoverAfterRestart() {
+        for (ExternalGateExecutionEntity execution :
+                executionRepository.findByStatusIn(List.of(ExternalGateExecutionStatus.RESOLVING))) {
+            try {
+                txService.recoverStuckResolving(execution.getId(), "backend restarted during gate resolution");
+            } catch (RuntimeException ex) {
+                log.error("external_gate_resolving_recovery_failed executionId={}", execution.getId(), ex);
+            }
+        }
+        for (ExternalGateExecutionEntity execution :
+                executionRepository.findResolvedWithoutTransition(Instant.now())) {
+            try {
+                resolutionService.recoverOrphanedTerminal(execution.getId());
+            } catch (RuntimeException ex) {
+                log.error("external_gate_terminal_recovery_failed executionId={}", execution.getId(), ex);
+            }
+        }
+        startupRecovered = true;
     }
 
     private void pollOne(ExternalGateExecutionEntity execution) {

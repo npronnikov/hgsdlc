@@ -12,7 +12,7 @@
  */
 
 import { type ReactNode } from 'react';
-import { Button, Card, Col, Collapse, Descriptions, Row, Space, Typography } from 'antd';
+import { Button, Card, Col, Collapse, Descriptions, Empty, Row, Space, Typography } from 'antd';
 import {
   BranchesOutlined,
   CheckCircleOutlined,
@@ -25,6 +25,7 @@ import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { StatusTag } from '@shared/index';
 import { DIRECT_PUSH_ERROR_HINTS, PUBLISH_ERROR_HINTS, shortSha, type RunLike, type RunPrStateLike, type RunRepositoryLike } from '../model';
+import { useAuditEvents } from '../hooks/useAuditEvents';
 
 const { Text, Title } = Typography;
 
@@ -185,6 +186,12 @@ export function PublishPipeline({
   const { t } = useTranslation();
   const isPrMode = run?.publish_mode === 'pr';
   const prStateByAlias = new Map(prStates.map((state) => [String(state.alias || ''), state]));
+  const publishAudit = useAuditEvents({
+    runId: run?.run_id,
+    autoRefresh: run?.status === 'waiting_publish',
+    refreshIntervalMs: 2000,
+  });
+  const publishEvents = publishAudit.events.filter((event) => event.event_type?.startsWith('publish_'));
 
   // Подсказка по коду ошибки publish-фазы: direct-push-коды — только в direct-push-режиме,
   // PR_CLOSED_WITHOUT_MERGE (PR закрыт без мёрджа) — в PR-режиме, где доступен retry
@@ -318,6 +325,33 @@ export function PublishPipeline({
         size="small"
         items={[
           {
+            key: 'publication-log',
+            label: t('runInfo.publicationLog'),
+            children: (
+              <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                {publishEvents.length === 0 && !publishAudit.loading && (
+                  <Empty description={t('runInfo.noPublicationEvents')} />
+                )}
+                {publishEvents.map((event) => (
+                  <div key={event.event_id} className="publish-meta-card">
+                    <Space wrap>
+                      <Text strong>{event.event_type}</Text>
+                      <Text type="secondary">{event.event_time ? new Date(event.event_time).toLocaleString() : '—'}</Text>
+                    </Space>
+                    {event.payload && Object.keys(event.payload).length > 0 && (
+                      <pre className="code-block publish-error-message">{JSON.stringify(event.payload, null, 2)}</pre>
+                    )}
+                  </div>
+                ))}
+                {publishAudit.hasMore && (
+                  <Button loading={publishAudit.loading} onClick={() => { void publishAudit.fetchMore(publishAudit.nextCursor); }}>
+                    {t('common.loadMore')}
+                  </Button>
+                )}
+              </Space>
+            ),
+          },
+          {
             key: 'technical',
             label: t('runInfo.technicalDetails'),
             children: (
@@ -325,7 +359,7 @@ export function PublishPipeline({
                 <Descriptions bordered size="small" column={1}>
                   <Descriptions.Item label={t('runInfo.workBranch')}>{run?.work_branch || '—'}</Descriptions.Item>
                   <Descriptions.Item label={t('runInfo.publishMode')}>
-                    {run?.publish_mode === 'local' ? t('publishMode.noPublication') : run?.publish_mode || '—'}
+                    {run?.publish_mode || '—'}
                   </Descriptions.Item>
                   <Descriptions.Item label={t('runInfo.publishErrorStep')}>{run?.publish_error_step || '—'}</Descriptions.Item>
                 </Descriptions>

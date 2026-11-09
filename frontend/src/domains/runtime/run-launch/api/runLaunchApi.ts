@@ -23,6 +23,7 @@ import type {
   RepositoryAliasMapping,
   RunModelPreflightResponse,
   UnavailableModelNode,
+  McpRefIssue,
 } from '../model/types';
 
 // ───────── GET (делегируют к @shared/api/lookups) ─────────
@@ -57,6 +58,7 @@ export function preflightRunModels(
   flowCanonicalName: string,
   selectedModel: string | undefined,
   signal: AbortSignal,
+  debugMode = false,
 ): Promise<RunModelPreflightResponse> {
   return apiRequest<RunModelPreflightResponse>('/runs/model-preflight', {
     method: 'POST',
@@ -64,6 +66,24 @@ export function preflightRunModels(
       project_id: projectId,
       flow_canonical_name: flowCanonicalName,
       selected_model: selectedModel,
+      debug_mode: debugMode,
+    }),
+    signal,
+  });
+}
+
+export function preflightMcpRefs(
+  projectId: string,
+  flowCanonicalName: string,
+  signal: AbortSignal,
+  debugMode = false,
+): Promise<McpRefIssue[]> {
+  return apiRequest<McpRefIssue[]>('/runs/mcp-preflight', {
+    method: 'POST',
+    body: JSON.stringify({
+      project_id: projectId,
+      flow_canonical_name: flowCanonicalName,
+      debug_mode: debugMode,
     }),
     signal,
   });
@@ -98,10 +118,12 @@ export function fetchExternalGatePreflight(
   projectId: string | null,
   flowCanonicalName: string,
   signal: AbortSignal,
+  debugMode = false,
 ): Promise<ExternalGatePreflightNode[]> {
   return apiRequest<ExternalGatePreflightNode[]>(
     `/runs/external-gate-preflight?flow_canonical_name=${encodeURIComponent(flowCanonicalName)}`
-      + (projectId ? `&project_id=${encodeURIComponent(projectId)}` : ''),
+      + (projectId ? `&project_id=${encodeURIComponent(projectId)}` : '')
+      + (debugMode ? '&debug_mode=true' : ''),
     { signal },
   );
 }

@@ -55,14 +55,16 @@ public class RevisitOrchestrationService {
             throw new ValidationException("revisit target must be ai or command: " + targetNodeId);
         }
 
+        RunEntity transitionRun = run.usesPerAttemptCheckpoints()
+                ? runStateTxService.preparePerAttemptRevisit(run.getId(), nodeExecutionId) : run;
         RevisitWorkspaceService.RevisitWorkspaceResult workspaceResult = revisitWorkspaceService.apply(
-                run,
+                transitionRun,
                 nodeExecutionId,
                 targetNodeId,
                 decision.keepChanges()
         );
         String preAttemptSha = workspaceResult.preAttemptSha();
-        if (!decision.keepChanges() && preAttemptSha != null) {
+        if (!run.usesPerAttemptCheckpoints() && !decision.keepChanges() && preAttemptSha != null) {
             auditTxService.appendAudit(
                     run.getId(),
                     nodeExecutionId,
@@ -81,6 +83,17 @@ public class RevisitOrchestrationService {
             );
         }
 
+        if (run.usesPerAttemptCheckpoints()) {
+            runStateTxService.applyPerAttemptRevisitTransition(run.getId(), transitionRun.getResourceVersion(),
+                    nodeExecutionId, gateId, targetNodeId, decision.sourceRoute(),
+                    decision.keepChanges(), workspaceResult.preAttemptSha(), workspaceResult.checkpointRef(),
+                    workspaceResult.selection(), jsonPayloads.mapOf(
+                            "source_node_id", decision.sourceNodeId(),
+                            "target_node_kind", targetNodeKind,
+                            "session_policy", decision.sessionPolicy() == null ? null : decision.sessionPolicy().apiValue(),
+                            "rework_instruction", decision.reworkInstruction(), "comment", decision.comment()));
+            return;
+        }
         runStateTxService.applyTransition(
                 run.getId(),
                 nodeExecutionId,
@@ -123,6 +136,24 @@ public class RevisitOrchestrationService {
                         "invalidated_node_ids", workspaceResult.invalidatedNodeIds()
                 )
         );
+    }
+
+    public void retryFailedExecution(RunEntity run, UUID failedExecutionId) {
+        if (!run.usesPerAttemptCheckpoints()) {
+            throw new ValidationException("Per-attempt retry requires a per-attempt run");
+        }
+        RunEntity freshRun = runStateTxService.preparePerAttemptRetry(run.getId(), failedExecutionId);
+        RevisitWorkspaceService.RevisitWorkspaceResult restored = revisitWorkspaceService.rollbackFailedExecution(
+                freshRun, failedExecutionId);
+        auditTxService.appendAudit(freshRun.getId(), failedExecutionId, null,
+                "workspace_rollback_applied", ActorType.SYSTEM, "runtime", jsonPayloads.mapOf(
+                        "target_node_id", freshRun.getCurrentNodeId(),
+                        "target_node_kind", NodeKind.AI,
+                        "pre_attempt_sha", restored.preAttemptSha(),
+                        "checkpoint_ref", restored.checkpointRef(),
+                        "excluded_execution_ids", List.of(failedExecutionId)));
+        runStateTxService.applyPerAttemptRetryTransition(freshRun.getId(), freshRun.getResourceVersion(),
+                failedExecutionId, restored.preAttemptSha(), restored.checkpointRef());
     }
 
     public void revisitGateRework(
@@ -219,6 +250,7 @@ public class RevisitOrchestrationService {
                         preparedRevisit.checkpointRef(),
                         preparedRevisit.invalidatedExecutionIds(),
                         preparedRevisit.invalidatedNodeIds(),
+                        preparedRevisit.selection(),
                         expectedGateVersion,
                         expectedGateStatus,
                         expectedGateKind,

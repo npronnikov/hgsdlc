@@ -32,6 +32,8 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
 import ru.hgd.sdlc.application.execution.port.in.RunModelPreflightUseCase;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService;
+import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 
 import java.util.List;
 import java.util.UUID;
@@ -62,6 +64,8 @@ public class RuntimeCommandService implements
     private GateReviewFinalizationService gateFinalizationService;
     private ru.hgd.sdlc.application.execution.support.GateReviewPolicyService reviewPolicy;
     private ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository gates;
+    private DebugWorkerEpochService workerEpochs;
+    private RunWorkflowLockService workflowLocks;
 
     public RuntimeCommandService(
             RunLifecycleService runLifecycleService,
@@ -105,8 +109,16 @@ public class RuntimeCommandService implements
         this.gates = gates;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    void setEpochCoordination(DebugWorkerEpochService workerEpochs, RunWorkflowLockService workflowLocks) {
+        this.workerEpochs = workerEpochs;
+        this.workflowLocks = workflowLocks;
+    }
+
     @org.springframework.context.event.EventListener
-    public void onGateFinalized(GateReviewFinalizationService.Finalized event) { dispatchProcessRunStep(event.runId()); }
+    public void onGateFinalized(GateReviewFinalizationService.Finalized event) {
+        dispatchProcessRunStep(event.runId(), event.debugContinuationEpoch());
+    }
 
     @Override
     public RunModelPreflightResult preflight(RunModelPreflightCommand command, User user) {
@@ -240,6 +252,30 @@ public class RuntimeCommandService implements
     }
 
     public void dispatchStartRun(UUID runId) {
+        if (workflowLocks != null && workerEpochs != null) {
+            workflowLocks.withLock(runId, () -> {
+                long epoch = workerEpochs.currentEpoch(runId);
+                workerEpochs.register(runId);
+                try {
+                    taskExecutor.execute(() -> {
+                        try {
+                            if (workerEpochs.isCurrent(runId, epoch)) startRun(runId);
+                        } catch (Exception ex) {
+                            log.error("async_run_failed operation=start_run run_id={}", runId, ex);
+                        } finally {
+                            workerEpochs.complete(runId);
+                        }
+                    });
+                } catch (RejectedExecutionException ex) {
+                    workerEpochs.complete(runId);
+                    throw ex;
+                } catch (RuntimeException ex) {
+                    workerEpochs.complete(runId);
+                    throw ex;
+                }
+            });
+            return;
+        }
         taskExecutor.execute(() -> {
             try {
                 startRun(runId);
@@ -250,6 +286,55 @@ public class RuntimeCommandService implements
     }
 
     public void dispatchProcessRunStep(UUID runId) {
+        if (workflowLocks == null || workerEpochs == null) {
+            dispatchProcessRunStepLegacy(runId);
+            return;
+        }
+        workflowLocks.withLock(runId, () -> dispatchProcessRunStepLocked(runId, workerEpochs.currentEpoch(runId)));
+    }
+
+    public void dispatchProcessRunStep(UUID runId, long capturedEpoch) {
+        if (workflowLocks == null || workerEpochs == null) {
+            dispatchProcessRunStepLegacy(runId);
+            return;
+        }
+        workflowLocks.withLock(runId, () -> dispatchProcessRunStepLocked(runId, capturedEpoch));
+    }
+
+    /** Reports executor acceptance for a committed continuation without scheduling a second live worker. */
+    public boolean tryDispatchContinuationStep(UUID runId, long capturedEpoch) {
+        return workflowLocks.withLock(runId, () -> {
+            if (!workerEpochs.isCurrent(runId, capturedEpoch) || !workerEpochs.isQuiescent(runId)) return false;
+            return dispatchProcessRunStepLocked(runId, capturedEpoch);
+        });
+    }
+
+    private boolean dispatchProcessRunStepLocked(UUID runId, long capturedEpoch) {
+        if (!workerEpochs.isCurrent(runId, capturedEpoch)) return false;
+        workerEpochs.register(runId);
+        try {
+            taskExecutor.execute(() -> {
+                try {
+                    if (workerEpochs.isCurrent(runId, capturedEpoch)) processRunStep(runId);
+                } catch (Exception ex) {
+                    log.error("async_run_failed operation=process_run_step run_id={}", runId, ex);
+                } finally {
+                    workerEpochs.complete(runId);
+                }
+            });
+            return true;
+        } catch (RejectedExecutionException ex) {
+            workerEpochs.complete(runId);
+            log.warn("async_run_dispatch_rejected operation=process_run_step run_id={} "
+                    + "error_code=task_submission_rejected error_category={}", runId, ex.getClass().getSimpleName());
+            return false;
+        } catch (RuntimeException ex) {
+            workerEpochs.complete(runId);
+            throw ex;
+        }
+    }
+
+    private void dispatchProcessRunStepLegacy(UUID runId) {
         try {
             taskExecutor.execute(() -> {
                 try {

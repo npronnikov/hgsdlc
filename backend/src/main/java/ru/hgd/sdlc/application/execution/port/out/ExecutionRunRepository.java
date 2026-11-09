@@ -71,7 +71,7 @@ public interface ExecutionRunRepository {
 
     RunListCounts countRuns(RunListFilter filter);
 
-    List<String> findDistinctRunCreators(UUID teamId);
+    List<String> findDistinctRunCreators(UUID teamId, Boolean debugMode);
 
     List<UUID> findOldestQueuedRunIds(int limit);
 

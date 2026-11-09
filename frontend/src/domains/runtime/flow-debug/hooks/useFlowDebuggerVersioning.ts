@@ -85,11 +85,11 @@ export function useFlowDebuggerVersioning(
       : `${currentMajor}.0`);
   const draftForMajor = getDraftForMajor(versions, currentMajor);
   const publishVersion = draftForMajor ? draftForMajor.value : nextDraftVersion;
-  const publishLabel = t('flowEditor.publishVersionLabel', { version: publishVersion });
+  const publishLabel = t('flowDebug.publishMinorVersion', { version: publishVersion });
   const maxPublishedMajor = getMaxPublishedMajor(versions);
   const releaseMajor = maxPublishedMajor === null ? 1 : maxPublishedMajor + 1;
   const releaseVersion = `${releaseMajor}.0`;
-  const releaseLabel = t('flowEditor.releaseVersionLabel', { version: releaseVersion });
+  const releaseLabel = t('flowDebug.publishMajorVersion', { version: releaseVersion });
 
   const draftPublicationStatus = String(draftVersion?.publication_status || '').toLowerCase();
   const hasPublicationRequest = ['pending_approval', 'approved', 'publishing', 'published'].includes(draftPublicationStatus);
