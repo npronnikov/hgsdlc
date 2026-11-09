@@ -26,7 +26,7 @@ class BenchmarkJdbcTimeBindingTest {
                 .tick();
         new BenchmarkEvidenceService(jdbc, null, null, null, null, json)
                 .collectPending();
-        new BenchmarkJudgeService(jdbc, json, null, null, null, null)
+        new BenchmarkJudgeService(jdbc, json, null, null, null, null, null)
                 .judgePending();
 
         assertFalse(jdbc.calls.stream().flatMap(call -> List.of(call.args()).stream())

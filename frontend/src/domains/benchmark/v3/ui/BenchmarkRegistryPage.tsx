@@ -19,8 +19,8 @@ export function BenchmarkRegistryPage(): JSX.Element {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     setError(null);
     try {
       const available = await listProjects();
@@ -30,11 +30,16 @@ export function BenchmarkRegistryPage(): JSX.Element {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed'));
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [t]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (!runs.some((run) => run.status === 'RUNNING')) return;
+    const timer = window.setInterval(() => void load(true), 5000);
+    return () => window.clearInterval(timer);
+  }, [runs, load]);
 
   const filtered = useMemo(() => projectId ? runs.filter((run) => run.projectId === projectId) : runs, [runs, projectId]);
   const complete = filtered.filter((run) => run.status === 'COMPLETED').length;

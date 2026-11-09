@@ -148,11 +148,21 @@ public class BenchmarkDispatcher {
             if (item.sourceRunId() == null) throw new IOException("Source Run was explicitly purged");
             RunEntity source = runs.findById(item.sourceRunId())
                     .orElseThrow(() -> new IOException("Source Run was explicitly purged"));
-            List<String> aliases = json.convertValue(json.readTree(item.aliasesJson()).path("repository_aliases"),
+            JsonNode config = json.readTree(item.aliasesJson());
+            List<String> aliases = json.convertValue(config.path("repository_aliases"),
                     json.getTypeFactory().constructCollectionType(List.class, String.class));
+            Map<String, Object> env = config.path("env").isObject()
+                    ? json.convertValue(config.path("env"),
+                            json.getTypeFactory().constructMapType(Map.class, String.class, Object.class))
+                    : Map.of();
+            Map<String, String> externalGateBindings = config.path("external_gate_bindings").isObject()
+                    ? json.convertValue(config.path("external_gate_bindings"),
+                            json.getTypeFactory().constructMapType(Map.class, String.class, String.class))
+                    : Map.of();
             var health = baskets.health(source.getId(), aliases);
-            if (!"HEALTHY".equals(health.status()) || !item.manifestJson().equals(json.writeValueAsString(health.manifest()))) {
-                throw new IOException("Source Run workspace changed: " + health.reason());
+            String changeReason = baskets.manifestChangeReason(item.manifestJson(), health);
+            if (changeReason != null) {
+                throw new IOException("Source Run workspace changed: " + changeReason);
             }
             JsonNode manifest = json.readTree(item.manifestJson());
             if (candidateId == null) {
@@ -168,9 +178,9 @@ public class BenchmarkDispatcher {
                 CreateRunCommand command = new CreateRunCommand(item.projectId(), source.getTargetBranch(),
                         item.challengerFlow(), item.featureRequest(), RunLaunchSource.BENCHMARK.apiValue(),
                         "isolated_attempt_sessions", "local", "require_all_gates", branch(item.id()),
-                        Map.of(), List.of(), false, null, null, aliases, Map.of(),
+                        env, List.of(), false, null, null, aliases, Map.of(),
                         flowRepositoryAlias(source, aliases), branches, null,
-                        false, List.of(), List.of(), Map.of());
+                        false, List.of(), List.of(), externalGateBindings);
                 candidateId = execution.createRun(command, null).getId();
             }
             jdbc.update("UPDATE benchmark_run_cases SET candidate_run_id=?, candidate_run_uuid=? WHERE id=? AND dispatch_token=?",

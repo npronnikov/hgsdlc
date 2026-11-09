@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Card, Descriptions, Drawer, Empty, Input, Modal, Select, Space, Spin, Table, Tabs, Typography } from 'antd';
+import { Alert, Button, Card, Collapse, Descriptions, Drawer, Empty, Input, Modal, Select, Space, Spin, Table, Tabs, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -24,6 +24,7 @@ export function BenchmarkRunPage(): JSX.Element {
   const [detail, setDetail] = useState<CaseDetail | null>(null);
   const [activeCase, setActiveCase] = useState<string | null>(null);
   const [tab, setTab] = useState('overall');
+  const [stage, setStage] = useState<(typeof stageKeys)[number]>('results');
   const [decisionOpen, setDecisionOpen] = useState(false);
   const [decision, setDecision] = useState<Decision['decision']>('ACCEPT');
   const [comment, setComment] = useState('');
@@ -49,7 +50,7 @@ export function BenchmarkRunPage(): JSX.Element {
     getBenchmarkCase(id, activeCase).then((value) => { if (active) setDetail(value); })
       .catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed')); });
     return () => { active = false; };
-  }, [id, activeCase, t]);
+  }, [id, activeCase, report, t]);
 
   const act = async (operation: () => Promise<unknown>): Promise<void> => {
     setBusy(true); setError(null);
@@ -80,8 +81,11 @@ export function BenchmarkRunPage(): JSX.Element {
         ? <Link to={`/run-console?runId=${item.candidateRunUuid}`}>{item.candidateRunUuid.slice(0, 8)}</Link>
         : `${item.candidateRunUuid.slice(0, 8)} · ${t('benchRebuild.unavailable')}` : '—' },
     { title: t('benchRebuild.candidateStatus'), key: 'candidateStatus', render: (_, item) => <BenchmarkBadge value={item.candidateStatus} /> },
+    { title: t('benchRebuild.currentNode'), key: 'candidateNodeId', render: (_, item) => item.candidateNodeId || '—' },
     { title: t('benchRebuild.finalJudge'), key: 'judgeStatus', render: (_, item) => <BenchmarkBadge value={item.judgeStatus} /> },
     { title: t('benchRebuild.status'), key: 'status', render: (_, item) => <BenchmarkBadge value={item.status} /> },
+    { title: t('benchRebuild.error'), key: 'error', render: (_, item) => item.errorMessage
+      ? <Typography.Text type="danger">{item.errorMessage}</Typography.Text> : '—' },
     { title: t('benchRebuild.verdict'), key: 'verdict', render: (_, item) => {
       const evaluation = latestEvaluations.get(item.id);
       return evaluation?.status === 'VALID' ? <span><BenchmarkLabel value={evaluation.reference?.verdict} /> → <BenchmarkLabel value={evaluation.challenger?.verdict} /></span> : '—';
@@ -93,6 +97,10 @@ export function BenchmarkRunPage(): JSX.Element {
 
   const run = report.run;
   const summary = report.summary;
+  const aliases = run.repositoryAliases || [];
+  const envKeys = run.envKeys || [];
+  const gateBindings = Object.entries(run.externalGateBindings || {});
+  const date = (instant: string | null): string => instant ? new Date(instant).toLocaleString(dateLocale) : '—';
   return <div className="bm-page bm-run-page">
     <HeaderActionsPortal><Space>
       <Button onClick={() => navigate('/benchmark')}>{t('benchRebuild.backToRegistry')}</Button>
@@ -102,17 +110,100 @@ export function BenchmarkRunPage(): JSX.Element {
       {run.status === 'DRAFT' && <Button onClick={() => navigate(`/benchmark/new?draftId=${run.id}`)}>
         {t('benchRebuild.editDraft')}</Button>}
     </Space></HeaderActionsPortal>
-    <p className="bm-subtitle">{run.referenceFlow} → {run.challengerFlow} · <BenchmarkLabel value={run.comparisonMode} /> · <BenchmarkLabel value={run.gateMode} /></p>
     {error && <Alert type="error" showIcon message={error} closable onClose={() => setError(null)} />}
     <div className="bm-layout">
       <div className="bm-side-stack"><Card className="bm-sidebar" title={t('benchRebuild.steps')}>
-        {stageKeys.map((name, index) => <div key={name} className={index === 5 ? 'active' : ''}>
-          <b>{index + 1}</b><span>{t(`benchRebuild.step.${name}`)}</span></div>)}
+        {stageKeys.map((name, index) => <button type="button" key={name} className={stage === name ? 'active' : ''}
+          aria-current={stage === name ? 'step' : undefined} onClick={() => setStage(name)}>
+          <b>{index + 1}</b><span>{t(`benchRebuild.step.${name}`)}</span></button>)}
       </Card><Card title={t('benchRebuild.frozenConfig')}><p><BenchmarkBadge value={run.comparisonMode} /> <BenchmarkBadge value={run.gateMode} /></p>
         <p className="bm-muted">{t('benchRebuild.configHash')}: <code>{run.configHash || '—'}</code></p>
         <p className="bm-muted">{t('benchRebuild.basket')}: <code>{run.basketId?.slice(0, 8) || '—'}</code></p>
       </Card></div>
       <div className="bm-run-content">
+        {stage === 'flows' ? <Card title={t('benchRebuild.step.flows')}>
+          <Descriptions column={1} bordered size="small" items={[
+            { key: 'project', label: t('benchRebuild.project'), children: run.projectId },
+            { key: 'reference', label: t('benchRebuild.referenceFlow'), children: run.referenceFlow },
+            { key: 'challenger', label: t('benchRebuild.challengerFlow'), children: run.challengerFlow },
+            { key: 'comparison', label: t('benchRebuild.comparison'), children: <BenchmarkBadge value={run.comparisonMode} /> },
+            { key: 'aliases', label: t('benchRebuild.aliases'), children: aliases.length ? aliases.join(', ') : '—' },
+            { key: 'env', label: t('runLaunch.envVarsTitle'), children: envKeys.length
+              ? <>{envKeys.map((key) => <code key={key} className="bm-inline-code">{`env.${key}`}</code>)}
+                <Typography.Text type="secondary">{t('benchRebuild.envValuesHidden')}</Typography.Text></> : '—' },
+          ]} />
+        </Card> : stage === 'basket' ? <Card className="bm-table-card" title={t('benchRebuild.step.basket')}
+          extra={<Typography.Text type="secondary">{run.basketId || '—'}</Typography.Text>}>
+          <Table rowKey="id" dataSource={cases} pagination={{ pageSize: 10 }} scroll={{ x: 900 }} columns={[
+            { title: '#', dataIndex: 'ordinal', key: 'ordinal', width: 65 },
+            { title: t('benchRebuild.sourceRun'), key: 'source', render: (_, item: BenchmarkCase) => item.sourceRunAvailable
+              ? <Link to={`/run-console?runId=${item.sourceRunUuid}`}>{item.sourceRunUuid.slice(0, 8)}</Link>
+              : item.sourceRunUuid.slice(0, 8) },
+            { title: t('runLaunch.fieldFeatureRequest'), dataIndex: 'featureRequest', key: 'featureRequest' },
+            { title: t('benchRebuild.health'), key: 'health', render: (_, item: BenchmarkCase) =>
+              <BenchmarkBadge value={item.availabilityStatus} /> },
+            { title: t('benchRebuild.lastHealth'), key: 'checked', render: (_, item: BenchmarkCase) => date(item.healthCheckedAt) },
+          ]} />
+        </Card> : stage === 'gates' ? <>
+          <Card title={t('benchRebuild.step.gates')}>
+            <Descriptions column={1} bordered size="small" items={[
+              { key: 'mode', label: t('benchRebuild.gateMode'), children: <BenchmarkBadge value={run.gateMode} /> },
+              { key: 'behavior', label: t('benchRebuild.gateBehavior'),
+                children: t(`benchRebuild.gate.${run.gateMode}.description`) },
+              { key: 'adapters', label: t('runLaunch.externalGatesTitle'), children: gateBindings.length
+                ? gateBindings.map(([node, adapter]) => <p key={node} className="bm-setting-row"><code>{node}</code> → <code>{adapter}</code></p>)
+                : t('benchRebuild.noExplicitAdapter') },
+            ]} />
+          </Card>
+          {cases.some((item) => item.status === 'ASSISTANCE_REQUIRED' || item.candidateStatus === 'WAITING_GATE') &&
+            <Card className="bm-table-card" title={t('benchRebuild.waitingHuman')}>
+              <Table rowKey="id" dataSource={cases.filter((item) => item.status === 'ASSISTANCE_REQUIRED'
+                || item.candidateStatus === 'WAITING_GATE')} pagination={false} columns={columns.filter((column) =>
+                ['ordinal', 'candidate', 'candidateStatus', 'status'].includes(String(column.key)))} />
+            </Card>}
+        </> : stage === 'judge' ? <Card title={t('benchRebuild.step.judge')}>
+          {report.judge ? <>
+            <Descriptions column={1} bordered size="small" items={[
+              { key: 'name', label: t('benchRebuild.judgeName'), children: report.judge.name },
+              { key: 'model', label: t('benchRebuild.judgeModel'), children: report.judge.model },
+              { key: 'skills', label: t('nav.skills'), children: report.judge.skills?.join(', ') || '—' },
+              { key: 'subagents', label: t('nav.subagents'), children: report.judge.subagents?.join(', ') || '—' },
+              { key: 'additional', label: t('benchRebuild.additionalJudgeInstruction'),
+                children: report.judge.additionalInstruction || '—' },
+              { key: 'additionalSchema', label: t('benchRebuild.additionalJudgeSchema'),
+                children: report.judge.additionalSchemaJson
+                  ? <pre className="bm-readonly-text">{report.judge.additionalSchemaJson}</pre> : '—' },
+            ]} />
+            <Collapse className="bm-readonly-sections" items={[
+              { key: 'instruction', label: t('benchRebuild.judgeInstruction'),
+                children: <pre className="bm-readonly-text">{report.judge.instruction}</pre> },
+              { key: 'schema', label: t('benchRebuild.jsonSchema'),
+                children: <pre className="bm-readonly-text">{report.judge.schemaJson}</pre> },
+            ]} />
+          </> : <Empty description={t('benchRebuild.noScoresYet')} />}
+        </Card> : stage === 'review' ? <Card title={t('benchRebuild.step.review')}>
+          <Descriptions column={1} bordered size="small" items={[
+            { key: 'id', label: t('benchRebuild.run'), children: run.id },
+            { key: 'status', label: t('benchRebuild.status'), children: <BenchmarkBadge value={run.status} /> },
+            { key: 'flows', label: t('benchRebuild.referenceChallenger'),
+              children: <>{run.referenceFlow} → {run.challengerFlow}</> },
+            { key: 'mode', label: t('benchRebuild.modeGates'),
+              children: <><BenchmarkBadge value={run.comparisonMode} /><BenchmarkBadge value={run.gateMode} /></> },
+            { key: 'basket', label: t('benchRebuild.basket'), children: run.basketId || '—' },
+            { key: 'cases', label: t('benchRebuild.cases'), children: cases.length },
+            { key: 'aliases', label: t('benchRebuild.aliases'), children: aliases.join(', ') || '—' },
+            { key: 'env', label: t('runLaunch.envVarsTitle'), children: envKeys.join(', ') || '—' },
+            { key: 'adapters', label: t('runLaunch.externalGatesTitle'), children: gateBindings.length
+              ? gateBindings.map(([node, adapter]) => `${node}: ${adapter}`).join(', ')
+              : t('benchRebuild.noExplicitAdapter') },
+            { key: 'judge', label: t('benchRebuild.finalJudge'),
+              children: report.judge ? `${report.judge.name} · ${report.judge.model}` : '—' },
+            { key: 'created', label: t('benchRebuild.createdAt'), children: date(run.createdAt) },
+            { key: 'started', label: t('benchRebuild.startedAt'), children: date(run.startedAt) },
+            { key: 'finished', label: t('benchRebuild.finishedAt'), children: date(run.finishedAt) },
+            { key: 'hash', label: t('benchRebuild.configHash'), children: <code>{run.configHash || '—'}</code> },
+          ]} />
+        </Card> : <>
         <div className="bm-stats bm-run-stats">
           <Card><strong>{evaluated} / {cases.length}</strong><span>{t('benchRebuild.casesCompleted')}</span><p><BenchmarkLabel value={run.status} /></p></Card>
           <Card><strong><BenchmarkLabel value={run.gateMode} /></strong><span>{t('benchRebuild.gateMode')}</span><p>{cases.some((item) => item.status === 'ASSISTANCE_REQUIRED')
@@ -122,6 +213,10 @@ export function BenchmarkRunPage(): JSX.Element {
         {cases.some((item) => item.status === 'ASSISTANCE_REQUIRED') && <Alert type="warning" showIcon
           message={t('benchRebuild.assistanceRequired')}
           description={t('benchRebuild.assistanceHint')} />}
+        {run.status !== 'DRAFT' && <Card className="bm-table-card" title={t('benchRebuild.candidateRuns')}>
+          <Table rowKey="id" dataSource={cases} pagination={{ pageSize: 10 }} scroll={{ x: 1100 }}
+            columns={columns.filter((column) => !['judgeStatus', 'verdict'].includes(String(column.key)))} />
+        </Card>}
         <Card className="bm-table-card bm-results-card">
           <Tabs activeKey={tab} onChange={setTab} items={[
             { key: 'overall', label: t('benchRebuild.overall') },
@@ -156,6 +251,7 @@ export function BenchmarkRunPage(): JSX.Element {
           </> : <Empty description={t('benchRebuild.noScoresYet')} /> : <Table rowKey="id" dataSource={cases}
             columns={columns} pagination={{ pageSize: 10 }} scroll={{ x: 900 }} />}
         </Card>
+        </>}
       </div>
     </div>
     <Drawer title={`${t('benchRebuild.case')} ${detail?.data.ordinal || ''}`} open={Boolean(activeCase)} width={720}
@@ -170,6 +266,8 @@ export function BenchmarkRunPage(): JSX.Element {
               ? <Link to={`/run-console?runId=${detail.data.candidateRunUuid}`}>{detail.data.candidateRunUuid}</Link>
               : <span>{detail.data.candidateRunUuid} · {t('benchRebuild.unavailable')}</span> : '—' },
           { key: 'status', label: t('benchRebuild.status'), children: <BenchmarkBadge value={detail.data.status} /> },
+          { key: 'candidateStatus', label: t('benchRebuild.candidateStatus'), children: <BenchmarkBadge value={detail.data.candidateStatus} /> },
+          { key: 'currentNode', label: t('benchRebuild.currentNode'), children: detail.data.candidateNodeId || '—' },
           { key: 'health', label: t('benchRebuild.health'), children: <BenchmarkBadge value={detail.data.availabilityStatus} /> },
           { key: 'checked', label: t('benchRebuild.lastHealth'), children: detail.data.healthCheckedAt
             ? new Date(detail.data.healthCheckedAt).toLocaleString(dateLocale) : '—' },

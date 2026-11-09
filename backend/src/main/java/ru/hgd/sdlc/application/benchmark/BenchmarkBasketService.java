@@ -136,6 +136,18 @@ public class BenchmarkBasketService {
         return inspect(run, normalizeAliases(aliases));
     }
 
+    public String manifestChangeReason(String savedManifestJson, Health health) {
+        if (!"HEALTHY".equals(health.status())) {
+            return health.reason() == null ? "Source Run is unavailable" : health.reason();
+        }
+        try {
+            if (json.readTree(savedManifestJson).equals(json.valueToTree(health.manifest()))) return null;
+        } catch (JsonProcessingException | IllegalArgumentException ex) {
+            return "Stored Source Run manifest is invalid";
+        }
+        return "Source Run workspace contents changed since the manifest was saved";
+    }
+
     public void lockBasket(UUID basketId) {
         List<UUID> rows = jdbc.query("SELECT id FROM benchmark_baskets WHERE id=? FOR UPDATE",
                 (rs, row) -> rs.getObject(1, UUID.class), basketId);

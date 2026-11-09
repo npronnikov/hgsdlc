@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,10 +20,15 @@ const report: Report = {
     gateMode: 'AUTOMATIC', status: 'RUNNING', configHash: 'hash',
     createdAt: '2026-11-09T09:00:00Z', startedAt: '2026-11-09T09:01:00Z', finishedAt: null,
     resourceVersion: 1,
+    env: {},
+    envKeys: [],
+    repositoryAliases: [],
+    externalGateBindings: {},
     cases: [{ id: '00000000-0000-4000-8000-000000000003', ordinal: 1,
       sourceRunUuid: '00000000-0000-4000-8000-000000000004', candidateRunUuid: null,
       sourceRunAvailable: true, candidateRunAvailable: false,
       featureRequest: 'Fix access control', status: 'RUNNING', candidateStatus: 'RUNNING',
+      candidateNodeId: 'implement',
       judgeStatus: null, availabilityStatus: 'HEALTHY', healthReason: null,
       healthCheckedAt: '2026-11-09T09:01:00Z', errorCode: null, errorMessage: null }],
   },
@@ -42,12 +47,64 @@ describe('BenchmarkRunPage', () => {
       <Route path="/benchmark/:runId" element={<BenchmarkRunPage />} />
     </Routes></MemoryRouter>);
 
-    expect(await screen.findByText(`reference@1 → challenger@2 · ${comparison} · ${gate}`)).toBeInTheDocument();
+    expect(await screen.findByText('0 / 1')).toBeInTheDocument();
+    expect(screen.queryByText(`reference@1 → challenger@2 · ${comparison} · ${gate}`)).not.toBeInTheDocument();
+    expect(screen.getAllByText(comparison).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(gate).length).toBeGreaterThan(0);
     expect(screen.getByText('0 / 1')).toBeInTheDocument();
+    expect(screen.getByText('implement')).toBeInTheDocument();
     expect(screen.getByText(gateLabel)).toBeInTheDocument();
     expect(screen.getAllByText(judgeLabel).length).toBeGreaterThan(0);
     expect(document.querySelector('.bm-results-card table')).toBeNull();
     expect(screen.queryByText('Stage Judges')).toBeNull();
     expect(vi.mocked(getBenchmarkReport)).toHaveBeenCalledWith(runId);
+  });
+
+  it('shows a candidate failure on the benchmark page', async () => {
+    await i18n.changeLanguage('en');
+    const failed = structuredClone(report);
+    failed.run.cases[0]!.candidateStatus = 'FAILED';
+    failed.run.cases[0]!.errorMessage = 'Missing env variables: ticket_number';
+    vi.mocked(getBenchmarkReport).mockResolvedValue(failed);
+    render(<MemoryRouter initialEntries={[`/benchmark/${runId}`]}><Routes>
+      <Route path="/benchmark/:runId" element={<BenchmarkRunPage />} />
+    </Routes></MemoryRouter>);
+
+    expect(await screen.findByText('Missing env variables: ticket_number')).toBeInTheDocument();
+  });
+
+  it('opens every saved stage read-only on a completed benchmark', async () => {
+    await i18n.changeLanguage('en');
+    const completed = structuredClone(report);
+    completed.run.status = 'COMPLETED';
+    completed.run.basketId = 'basket-1';
+    completed.run.finishedAt = '2026-11-09T09:30:00Z';
+    completed.run.repositoryAliases = ['api'];
+    completed.run.envKeys = ['ticket_number'];
+    completed.run.externalGateBindings = { approval: 'adapter-a' };
+    completed.judge = { name: 'Judge X', model: 'model-x', instruction: 'Full judge instruction',
+      additionalInstruction: 'Check tickets', skills: ['review@1'], subagents: ['security@1'],
+      schemaJson: '{}', additionalSchemaJson: '', schemaHash: 'schema-hash' };
+    vi.mocked(getBenchmarkReport).mockResolvedValue(completed);
+    render(<MemoryRouter initialEntries={[`/benchmark/${runId}`]}><Routes>
+      <Route path="/benchmark/:runId" element={<BenchmarkRunPage />} />
+    </Routes></MemoryRouter>);
+
+    expect(await screen.findByText('0 / 1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Flow 1 vs Flow 2/ }));
+    expect(screen.getByText('env.ticket_number')).toBeInTheDocument();
+    expect(screen.getByText('api')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Basket and cases/ }));
+    expect(screen.getByText('Fix access control')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Gates/ }));
+    expect(screen.getByText('adapter-a')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Final Judge/ }));
+    expect(screen.getByText('Judge X')).toBeInTheDocument();
+    expect(screen.getByText('Check tickets')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Review/ }));
+    expect(screen.getAllByText('basket-1').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: /Results/ }));
+    expect(screen.getByText('0 / 1')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 });

@@ -91,8 +91,9 @@ public class BenchmarkEvidenceService {
         List<String> aliases = json.convertValue(json.readTree(item.aliasesJson()).path("repository_aliases"),
                 json.getTypeFactory().constructCollectionType(List.class, String.class));
         var health = baskets.health(source.getId(), aliases);
-        if (!"HEALTHY".equals(health.status()) || !item.manifestJson().equals(json.writeValueAsString(health.manifest()))) {
-            throw new IOException("Source Run health changed: " + health.reason());
+        String changeReason = baskets.manifestChangeReason(item.manifestJson(), health);
+        if (changeReason != null) {
+            throw new IOException("Source Run health changed: " + changeReason);
         }
         Path sourceRoot = paths.resolveRunWorkspaceRoot(source);
         Path candidateRoot = paths.resolveRunWorkspaceRoot(candidate);

@@ -32,13 +32,15 @@ public class BenchmarkReportService {
     private final ObjectMapper json;
     private final BenchmarkRunService runs;
     private final PlatformTransactionManager transactionManager;
+    private final BenchmarkJudgeDefaults judgeDefaults;
 
     public record Evaluation(UUID id, UUID caseId, int attempt, String status, String schemaHash,
                              JsonNode reference, JsonNode challenger, List<String> errors, Instant createdAt) {}
     public record Recommendation(UUID id, UUID snapshotId, String flow, String reason, Instant createdAt) {}
     public record Decision(UUID id, String decision, String comment, String actor, Instant at) {}
-    public record JudgeConfig(String name, String model, String instruction, JsonNode skills,
-                              JsonNode subagents, String schemaJson, String schemaHash) {}
+    public record JudgeConfig(String name, String model, String instruction, String additionalInstruction,
+                              JsonNode skills, JsonNode subagents, String schemaJson,
+                              String additionalSchemaJson, String schemaHash) {}
     public record CaseDetail(BenchmarkRunService.CaseView data, JsonNode evidenceManifest,
                              JsonNode processMetrics, String evidenceRoot, List<Evaluation> evaluations) {}
     public record Report(BenchmarkRunService.RunView run, JsonNode summary, Recommendation recommendation,
@@ -72,7 +74,9 @@ public class BenchmarkReportService {
                 SELECT j.name, j.model, j.instruction, j.skills_json, j.subagents_json, j.schema_json, j.schema_hash
                 FROM benchmark_judge_configs j JOIN benchmark_runs b ON b.judge_config_id=j.id WHERE b.id=?
                 """, (rs, row) -> new JudgeConfig(rs.getString(1), rs.getString(2), rs.getString(3),
-                parse(rs.getString(4)), parse(rs.getString(5)), rs.getString(6), rs.getString(7)), runId)
+                judgeDefaults.additionalInstruction(rs.getString(3)), parse(rs.getString(4)),
+                parse(rs.getString(5)), rs.getString(6),
+                judgeDefaults.additionalSchema(rs.getString(6)), rs.getString(7)), runId)
                 .stream().findFirst().orElse(null);
         return new Report(run, summary.isEmpty() ? null : parse(summary.getFirst()), recommendation,
                 decisions, evaluations, judge);

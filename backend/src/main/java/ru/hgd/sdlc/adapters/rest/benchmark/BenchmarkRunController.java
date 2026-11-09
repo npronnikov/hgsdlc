@@ -17,6 +17,7 @@ import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkBasketService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkRunService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkDispatcher;
+import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeDefaults;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.auth.User;
 
@@ -31,10 +32,16 @@ public class BenchmarkRunController {
     private final BenchmarkRunService runs;
     private final BenchmarkBasketService baskets;
     private final BenchmarkDispatcher dispatcher;
+    private final BenchmarkJudgeDefaults judgeDefaults;
     private final AuthorizationService authorization;
 
     public record StartRequest(long resourceVersion) {}
     public record UpdateRequest(long resourceVersion, BenchmarkRunService.DraftRequest draft) {}
+
+    @GetMapping("/judge-defaults")
+    public BenchmarkJudgeDefaults.Defaults judgeDefaults(@RequestParam(defaultValue = "ru") String language) {
+        return judgeDefaults.get(language);
+    }
 
     @GetMapping("/runs")
     public List<BenchmarkRunService.RunView> list(@RequestParam UUID projectId,

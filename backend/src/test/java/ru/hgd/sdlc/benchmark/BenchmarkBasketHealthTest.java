@@ -14,17 +14,41 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class BenchmarkBasketHealthTest {
     @TempDir Path root;
+
+    @Test
+    void comparesManifestContentsAcrossDifferentJsonKeyOrders() {
+        BenchmarkBasketService service = new BenchmarkBasketService(mock(JdbcTemplate.class), null,
+                null, null, new ObjectMapper());
+        var health = new BenchmarkBasketService.Health(Instant.now(), "HEALTHY", null,
+                Map.of("repositories", Map.of("api", Map.of("base_sha", "base", "head_sha", "head")),
+                        "source_run_uuid", "source"));
+
+        assertNull(service.manifestChangeReason("""
+                {"source_run_uuid":"source","repositories":{"api":{"head_sha":"head","base_sha":"base"}}}
+                """, health));
+        assertEquals("Source Run workspace contents changed since the manifest was saved",
+                service.manifestChangeReason("""
+                        {"source_run_uuid":"source","repositories":{"api":{"head_sha":"different","base_sha":"base"}}}
+                        """, health));
+        assertEquals("Stored Source Run manifest is invalid", service.manifestChangeReason("{", health));
+        assertEquals("Source Run .hgsdlc directory is missing", service.manifestChangeReason("{}",
+                new BenchmarkBasketService.Health(Instant.now(), "UNAVAILABLE",
+                        "Source Run .hgsdlc directory is missing", Map.of())));
+    }
 
     @Test
     void acceptsSelfContainedLocalBaseWithoutRemoteBranchAndDetectsArtifactChanges() throws Exception {

@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.benchmark;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.networknt.schema.JsonSchemaFactory;
 import com.networknt.schema.SpecVersion;
 import lombok.RequiredArgsConstructor;
@@ -44,6 +45,7 @@ public class BenchmarkJudgeService {
     private final AcpProcessLifecyclePort processes;
     private final ExecutionRunRepository runs;
     private final BenchmarkBasketService baskets;
+    private final BenchmarkJudgeResources resources;
 
     private record Pending(UUID caseId, UUID sourceId, UUID candidateId, String sourceManifest,
                            String runConfig, UUID configId, String root,
@@ -107,8 +109,9 @@ public class BenchmarkJudgeService {
             List<String> aliases = json.convertValue(json.readTree(item.runConfig()).path("repository_aliases"),
                     json.getTypeFactory().constructCollectionType(List.class, String.class));
             var health = baskets.health(item.sourceId(), aliases);
-            if (!"HEALTHY".equals(health.status()) || !item.sourceManifest().equals(json.writeValueAsString(health.manifest()))) {
-                throw new IllegalStateException("Source Run health changed: " + health.reason());
+            String changeReason = baskets.manifestChangeReason(item.sourceManifest(), health);
+            if (changeReason != null) {
+                throw new IllegalStateException("Source Run health changed: " + changeReason);
             }
             jdbc.update("UPDATE benchmark_run_cases SET availability_status='HEALTHY', health_reason=NULL, health_checked_at=? WHERE id=?",
                     Timestamp.from(health.checkedAt()), item.caseId());
@@ -128,24 +131,24 @@ public class BenchmarkJudgeService {
             RunEntity candidate = runs.findById(item.candidateId())
                     .orElseThrow(() -> new IllegalStateException("Candidate Run was explicitly purged"));
             String codingAgent = json.readTree(candidate.getFlowSnapshotJson()).path("coding_agent").asText("qwen");
+            List<String> skillRefs = json.readValue(item.skillsJson(), new TypeReference<List<String>>() {});
+            List<String> subagentRefs = json.readValue(item.subagentsJson(), new TypeReference<List<String>>() {});
             Path judgeRoot = Path.of(item.root()).resolve("judge");
+            resources.materialize(judgeRoot, codingAgent, skillRefs, subagentRefs);
             Path resultFile = judgeRoot.resolve("attempt-" + attempt + "-result.json");
             Path promptFile = judgeRoot.resolve("attempt-" + attempt + ".prompt.md");
             Path stdoutFile = judgeRoot.resolve("attempt-" + attempt + ".stdout.log");
             Path stderrFile = judgeRoot.resolve("attempt-" + attempt + ".stderr.log");
             String prompt = item.instruction() + "\n\n"
-                    + "Read ../base and ../challenger without editing them. Use evidence-manifest.json, patches/ and process-metrics.json. "
-                    + "Evaluate REFERENCE and CHALLENGER using the same criteria. "
-                    + "Return JSON matching this schema and write it to " + resultFile.getFileName() + " in this judge directory. "
-                    + "PASS requires completeness >=90, correctness >=90, test_coverage >=80, "
-                    + "critical_vulnerabilities=0 and critical_errors=0. Missing evidence must be described in findings and yields FAIL.\n\n"
+                    + "Write the JSON result to " + resultFile.getFileName() + " in this judge directory.\n\n"
                     + "Schema:\n" + item.schema() + "\nSkills: " + item.skillsJson()
                     + "\nSubagents: " + item.subagentsJson();
             Files.writeString(promptFile, prompt, StandardCharsets.UTF_8);
             RunEntity judgeRun = RunEntity.builder().id(evaluationId).workspaceRoot(judgeRoot.toString())
-                    .flowSnapshotJson("{}").build();
+                    .flowSnapshotJson("{}").modelResolutionJson("{}").build();
             NodeModel judgeNode = NodeModel.builder().id("final-judge").nodeKind("ai")
-                    .type("ai").model(item.model()).instruction(prompt).build();
+                    .type("ai").model(item.model()).skillRefs(skillRefs).subagentRefs(subagentRefs)
+                    .instruction(prompt).build();
             NodeExecutionEntity execution = NodeExecutionEntity.builder().id(UUID.randomUUID())
                     .runId(evaluationId).nodeId("final-judge").nodeKind("ai").attemptNo(attempt)
                     .startedAt(Instant.now()).build();

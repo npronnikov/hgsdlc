@@ -39,6 +39,7 @@ export interface BenchmarkCase {
   featureRequest: string;
   status: string;
   candidateStatus: string | null;
+  candidateNodeId: string | null;
   judgeStatus: string | null;
   availabilityStatus: string;
   healthReason: string | null;
@@ -61,6 +62,10 @@ export interface BenchmarkRun {
   startedAt: string | null;
   finishedAt: string | null;
   resourceVersion: number;
+  env: Record<string, string>;
+  envKeys: string[];
+  repositoryAliases: string[];
+  externalGateBindings: Record<string, string>;
   cases: BenchmarkCase[];
 }
 
@@ -130,7 +135,18 @@ export interface Report {
   recommendation: Recommendation | null;
   decisions: Decision[];
   evaluations: Evaluation[];
-  judge: { name: string; model: string; instruction: string; skills: string[]; subagents: string[]; schemaJson: string; schemaHash: string } | null;
+  judge: { name: string; model: string; instruction: string; additionalInstruction: string;
+    skills: string[]; subagents: string[]; schemaJson: string; additionalSchemaJson: string; schemaHash: string } | null;
+}
+
+export interface JudgeDefaults {
+  language: 'ru' | 'en';
+  instruction: string;
+  schemaJson: string;
+}
+
+export function getJudgeDefaults(language: string): Promise<JudgeDefaults> {
+  return apiRequest<JudgeDefaults>(`${root}/judge-defaults?language=${encodeURIComponent(language)}`);
 }
 
 export interface CaseDetail {
@@ -147,10 +163,13 @@ export interface DraftPayload {
   gateMode: 'AUTOMATIC' | 'MANUAL';
   judgeName: string;
   judgeModel: string;
-  judgeInstruction: string;
+  language: 'ru' | 'en';
+  additionalInstruction: string;
   skills: string[];
   subagents: string[];
-  schemaJson?: string;
+  additionalSchemaJson?: string;
+  env: Record<string, string>;
+  externalGateBindings: Record<string, string>;
 }
 
 export function listSources(projectId: string, referenceFlow: string, aliases: string[]): Promise<SourceRun[]> {
