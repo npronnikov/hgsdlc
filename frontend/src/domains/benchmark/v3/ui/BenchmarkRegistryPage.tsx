@@ -5,7 +5,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import { listProjects, type Project } from '@domains/project/projects/api/projectsApi';
-import { listBenchmarkRuns, type BenchmarkRun } from '../api/benchmarkApi';
+import { listBenchmarks, type BenchmarkDefinition } from '../api/benchmarkApi';
 import { BenchmarkBadge } from './BenchmarkShared';
 import './benchmark.css';
 
@@ -14,7 +14,7 @@ export function BenchmarkRegistryPage(): JSX.Element {
   const dateLocale = i18n.resolvedLanguage?.startsWith('ru') ? 'ru-RU' : 'en-US';
   const navigate = useNavigate();
   const [projects, setProjects] = useState<Project[]>([]);
-  const [runs, setRuns] = useState<BenchmarkRun[]>([]);
+  const [benchmarks, setBenchmarks] = useState<BenchmarkDefinition[]>([]);
   const [projectId, setProjectId] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -25,8 +25,8 @@ export function BenchmarkRegistryPage(): JSX.Element {
     try {
       const available = await listProjects();
       setProjects(available);
-      const fetched = await Promise.all(available.map((project) => listBenchmarkRuns(project.id)));
-      setRuns(fetched.flat().sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+      const fetched = await Promise.all(available.map((project) => listBenchmarks(project.id)));
+      setBenchmarks(fetched.flat().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed'));
     } finally {
@@ -36,34 +36,36 @@ export function BenchmarkRegistryPage(): JSX.Element {
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    if (!runs.some((run) => run.status === 'RUNNING')) return;
+    if (!benchmarks.some((benchmark) => benchmark.runs.some((run) => run.status === 'RUNNING'))) return;
     const timer = window.setInterval(() => void load(true), 5000);
     return () => window.clearInterval(timer);
-  }, [runs, load]);
+  }, [benchmarks, load]);
 
-  const filtered = useMemo(() => projectId ? runs.filter((run) => run.projectId === projectId) : runs, [runs, projectId]);
-  const complete = filtered.filter((run) => run.status === 'COMPLETED').length;
-  const waiting = filtered.filter((run) => run.cases.some((item) => item.status === 'ASSISTANCE_REQUIRED')).length;
-  const latestCheck = filtered.flatMap((run) => run.cases).map((item) => item.healthCheckedAt)
+  const filtered = useMemo(() => projectId ? benchmarks.filter((item) => item.projectId === projectId) : benchmarks, [benchmarks, projectId]);
+  const allRuns = filtered.flatMap((benchmark) => benchmark.runs);
+  const complete = allRuns.filter((run) => run.status === 'COMPLETED').length;
+  const waiting = allRuns.filter((run) => run.cases.some((item) => item.status === 'ASSISTANCE_REQUIRED')).length;
+  const latestCheck = allRuns.flatMap((run) => run.cases).map((item) => item.healthCheckedAt)
     .filter((item): item is string => Boolean(item)).sort().at(-1);
 
-  const columns: ColumnsType<BenchmarkRun> = [
+  const columns: ColumnsType<BenchmarkDefinition> = [
     {
       title: t('benchRebuild.run'), dataIndex: 'id', key: 'id', width: 235,
-      render: (value: string, run) => <div><Link to={`/benchmark/${run.id}`}><strong>{`BM-${value.slice(0, 8).toUpperCase()}`}</strong></Link>
-        <small>{new Date(run.createdAt).toLocaleString(dateLocale)}</small></div>,
+      render: (value: string, benchmark) => <div><Link to={`/benchmark/${benchmark.id}`}><strong>{`BM-${value.slice(0, 8).toUpperCase()}`}</strong></Link>
+        <small>{new Date(benchmark.updatedAt).toLocaleString(dateLocale)}</small></div>,
     },
     {
       title: t('benchRebuild.referenceChallenger'), key: 'flows',
-      render: (_, run) => <span className="bm-code">{run.referenceFlow}<br />→ {run.challengerFlow}</span>,
+      render: (_, benchmark) => <span className="bm-code">{benchmark.basket.referenceFlow}<br />→ {benchmark.config.challengerFlow}</span>,
     },
-    { title: t('benchRebuild.basket'), key: 'basket', render: (_, run) => run.basketId?.slice(0, 8) || '—' },
+    { title: t('benchRebuild.basket'), key: 'basket', render: (_, benchmark) => benchmark.basket.cases.length },
     {
       title: t('benchRebuild.modeGates'), key: 'mode',
-      render: (_, run) => <><BenchmarkBadge value={run.comparisonMode} /><BenchmarkBadge value={run.gateMode} /></>,
+      render: (_, benchmark) => <BenchmarkBadge value={benchmark.config.gateMode} />,
     },
-    { title: t('benchRebuild.cases'), key: 'cases', width: 90, render: (_, run) => run.cases.length },
-    { title: t('benchRebuild.status'), key: 'status', width: 190, render: (_, run) => <BenchmarkBadge value={run.status} /> },
+    { title: t('benchRebuild.runsCount'), key: 'runs', width: 110, render: (_, benchmark) => benchmark.runs.length },
+    { title: t('benchRebuild.lastRun'), key: 'status', width: 190, render: (_, benchmark) =>
+      benchmark.runs[0] ? <BenchmarkBadge value={benchmark.runs[0].status} /> : t('benchRebuild.noBenchmarkRuns') },
   ];
 
   return <div className="bm-page">
@@ -74,16 +76,16 @@ export function BenchmarkRegistryPage(): JSX.Element {
     </HeaderActionsPortal>
     {error && <Alert type="error" showIcon message={error} action={<Button onClick={() => void load()}>{t('common.retry')}</Button>} />}
     <div className="bm-stats">
-      <Card><strong>{filtered.length}</strong><span>{t('benchRebuild.runsCount')}</span><p>{complete} {t('benchRebuild.completed')} · {waiting} {t('benchRebuild.waitingHuman')}</p></Card>
-      <Card><strong>{filtered.reduce((sum, run) => sum + run.cases.length, 0)}</strong><span>{t('benchRebuild.casesCount')}</span><p>{t('benchRebuild.fromProduction')}</p></Card>
+      <Card><strong>{filtered.length}</strong><span>{t('benchRebuild.title')}</span><p>{allRuns.length} {t('benchRebuild.runsCount')} · {complete} {t('benchRebuild.completed')}</p></Card>
+      <Card><strong>{allRuns.reduce((sum, run) => sum + run.cases.length, 0)}</strong><span>{t('benchRebuild.casesCount')}</span><p>{waiting} {t('benchRebuild.waitingHuman')}</p></Card>
       <Card><strong>{latestCheck ? new Date(latestCheck).toLocaleTimeString(dateLocale, { hour: '2-digit', minute: '2-digit' }) : '—'}</strong>
         <span>{t('benchRebuild.lastHealth')}</span><p>{t('benchRebuild.healthScope')}</p></Card>
     </div>
-    <Card className="bm-table-card" title={t('benchRebuild.recentRuns')} extra={<Select allowClear placeholder={t('benchRebuild.allProjects')}
+    <Card className="bm-table-card" title={t('benchRebuild.title')} extra={<Select allowClear placeholder={t('benchRebuild.allProjects')}
       style={{ width: 220 }} value={projectId} onChange={setProjectId} options={projects.map((project) => ({ value: project.id, label: project.name }))} />}>
       {loading ? <div className="bm-loading"><Spin /></div> : filtered.length ?
         <Table rowKey="id" dataSource={filtered} columns={columns} pagination={{ pageSize: 10 }} scroll={{ x: 950 }}
-          onRow={(run) => ({ onClick: () => navigate(`/benchmark/${run.id}`), className: 'bm-click-row' })} /> :
+          onRow={(benchmark) => ({ onClick: () => navigate(`/benchmark/${benchmark.id}`), className: 'bm-click-row' })} /> :
         <Empty description={t('benchRebuild.noRuns')} />}
     </Card>
   </div>;

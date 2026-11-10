@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.application.benchmark.BenchmarkBasketService;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -54,6 +55,14 @@ public class BenchmarkBasketController {
         var basket = baskets.get(id);
         authorization.requireProjectView(basket.projectId(), user);
         return basket;
+    }
+
+    @PostMapping("/baskets/{id}/copy")
+    @Idempotent(scope = "benchmark-basket-copy")
+    @ResponseStatus(HttpStatus.CREATED)
+    public BenchmarkBasketService.Basket copy(@PathVariable UUID id, @AuthenticationPrincipal User user) {
+        get(id, user);
+        return baskets.copy(id, user.getUsername());
     }
 
     @PostMapping("/baskets/{id}/cases")

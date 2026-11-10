@@ -58,6 +58,9 @@ public class BenchmarkBasketService {
                          long resourceVersion, List<BasketCase> cases) {}
     public record BasketCase(UUID id, UUID sourceRunId, String featureRequest, String healthStatus,
                              String healthReason, Instant checkedAt) {}
+    private record CopyCase(UUID sourceRunId, UUID sourceRunUuid, String sourceSnapshotHash,
+                            String sourceManifestJson, String featureRequest, Timestamp checkedAt,
+                            String healthStatus, String healthReason) {}
 
     public List<SourceOption> eligibleSources(UUID projectId, String flow, List<String> aliases) {
         List<String> normalized = normalizeAliases(aliases);
@@ -99,6 +102,7 @@ public class BenchmarkBasketService {
     @Transactional
     public Basket addCase(UUID basketId, UUID sourceRunId) {
         lockBasket(basketId);
+        requireUnassigned(basketId);
         Basket basket = get(basketId);
         RunEntity run = runs.findByIdForUpdate(sourceRunId)
                 .orElseThrow(() -> new NotFoundException("Source Run not found: " + sourceRunId));
@@ -124,6 +128,7 @@ public class BenchmarkBasketService {
     @Transactional
     public Basket removeCase(UUID basketId, UUID caseId) {
         lockBasket(basketId);
+        requireUnassigned(basketId);
         int removed = jdbc.update("DELETE FROM benchmark_basket_cases WHERE basket_id=? AND id=?", basketId, caseId);
         if (removed == 0) throw new NotFoundException("Benchmark basket case not found: " + caseId);
         jdbc.update("UPDATE benchmark_baskets SET updated_at=?, resource_version=resource_version+1 WHERE id=?", Timestamp.from(Instant.now()), basketId);
@@ -152,6 +157,44 @@ public class BenchmarkBasketService {
         List<UUID> rows = jdbc.query("SELECT id FROM benchmark_baskets WHERE id=? FOR UPDATE",
                 (rs, row) -> rs.getObject(1, UUID.class), basketId);
         if (rows.isEmpty()) throw new NotFoundException("Benchmark basket not found: " + basketId);
+    }
+
+    @Transactional
+    public Basket copy(UUID basketId, String actor) {
+        lockBasket(basketId);
+        Basket original = get(basketId);
+        UUID copyId = create(original.projectId(), original.referenceFlow(), original.aliases(), actor);
+        Instant now = Instant.now();
+        List<CopyCase> cases = jdbc.query("""
+                SELECT source_run_id, source_run_uuid, source_snapshot_hash, source_manifest_json,
+                       feature_request, checked_at, health_status, health_reason
+                FROM benchmark_basket_cases WHERE basket_id=? ORDER BY created_at, id
+                """, (rs, index) -> new CopyCase(rs.getObject("source_run_id", UUID.class),
+                rs.getObject("source_run_uuid", UUID.class), rs.getString("source_snapshot_hash"),
+                rs.getString("source_manifest_json"), rs.getString("feature_request"),
+                rs.getTimestamp("checked_at"), rs.getString("health_status"),
+                rs.getString("health_reason")), basketId);
+        int ordinal = 0;
+        for (CopyCase item : cases) {
+            ordinal++;
+            jdbc.update("""
+                    INSERT INTO benchmark_basket_cases(id, basket_id, source_run_id, source_run_uuid,
+                        source_snapshot_hash, source_manifest_json, feature_request, checked_at,
+                        health_status, health_reason, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                    """, UUID.randomUUID(), copyId, item.sourceRunId(), item.sourceRunUuid(),
+                    item.sourceSnapshotHash(), item.sourceManifestJson(), item.featureRequest(),
+                    item.checkedAt(), item.healthStatus(), item.healthReason(),
+                    Timestamp.from(now.plusMillis(ordinal)));
+        }
+        return get(copyId);
+    }
+
+    private void requireUnassigned(UUID basketId) {
+        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM benchmarks WHERE basket_id=?",
+                Integer.class, basketId);
+        if (count != null && count > 0) {
+            throw new ConflictException("Saved benchmark basket cannot be changed directly");
+        }
     }
 
     private boolean isEligible(RunEntity run, UUID projectId, String flow, List<String> aliases) {

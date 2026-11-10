@@ -9,13 +9,14 @@ import { BenchmarkRunPage } from './BenchmarkRunPage';
 vi.mock('@app/shell', () => ({ HeaderActionsPortal: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock('../api/benchmarkApi', () => ({
   getBenchmarkReport: vi.fn(), getBenchmarkCase: vi.fn(), recordDecision: vi.fn(),
-  retryFinalJudge: vi.fn(), startBenchmarkRun: vi.fn(), cancelBenchmarkCase: vi.fn(),
+  retryFinalJudge: vi.fn(), cancelBenchmarkCase: vi.fn(),
 }));
 
 const runId = '12345678-0000-4000-8000-000000000001';
 const report: Report = {
   run: {
-    id: runId, projectId: '00000000-0000-4000-8000-000000000002', basketId: null,
+    id: runId, benchmarkId: '00000000-0000-4000-8000-000000000005', benchmarkVersion: 0,
+    projectId: '00000000-0000-4000-8000-000000000002', basketId: null,
     referenceFlow: 'reference@1', challengerFlow: 'challenger@2', comparisonMode: 'OTHER_FLOW',
     gateMode: 'AUTOMATIC', status: 'RUNNING', configHash: 'hash',
     createdAt: '2026-11-09T09:00:00Z', startedAt: '2026-11-09T09:01:00Z', finishedAt: null,
@@ -43,8 +44,8 @@ describe('BenchmarkRunPage', () => {
     ['ru', 'Разные сценарии', 'Автоматически', 'Режим согласования', 'Итоговый судья'],
   ])('shows live progress in %s without inventing a Judge score', async (locale, comparison, gate, gateLabel, judgeLabel) => {
     await i18n.changeLanguage(locale);
-    render(<MemoryRouter initialEntries={[`/benchmark/${runId}`]}><Routes>
-      <Route path="/benchmark/:runId" element={<BenchmarkRunPage />} />
+    render(<MemoryRouter initialEntries={[`/benchmark/runs/${runId}`]}><Routes>
+      <Route path="/benchmark/runs/:runId" element={<BenchmarkRunPage />} />
     </Routes></MemoryRouter>);
 
     expect(await screen.findByText('0 / 1')).toBeInTheDocument();
@@ -66,8 +67,8 @@ describe('BenchmarkRunPage', () => {
     failed.run.cases[0]!.candidateStatus = 'FAILED';
     failed.run.cases[0]!.errorMessage = 'Missing env variables: ticket_number';
     vi.mocked(getBenchmarkReport).mockResolvedValue(failed);
-    render(<MemoryRouter initialEntries={[`/benchmark/${runId}`]}><Routes>
-      <Route path="/benchmark/:runId" element={<BenchmarkRunPage />} />
+    render(<MemoryRouter initialEntries={[`/benchmark/runs/${runId}`]}><Routes>
+      <Route path="/benchmark/runs/:runId" element={<BenchmarkRunPage />} />
     </Routes></MemoryRouter>);
 
     expect(await screen.findByText('Missing env variables: ticket_number')).toBeInTheDocument();
@@ -86,8 +87,8 @@ describe('BenchmarkRunPage', () => {
       additionalInstruction: 'Check tickets', skills: ['review@1'], subagents: ['security@1'],
       schemaJson: '{}', additionalSchemaJson: '', schemaHash: 'schema-hash' };
     vi.mocked(getBenchmarkReport).mockResolvedValue(completed);
-    render(<MemoryRouter initialEntries={[`/benchmark/${runId}`]}><Routes>
-      <Route path="/benchmark/:runId" element={<BenchmarkRunPage />} />
+    render(<MemoryRouter initialEntries={[`/benchmark/runs/${runId}`]}><Routes>
+      <Route path="/benchmark/runs/:runId" element={<BenchmarkRunPage />} />
     </Routes></MemoryRouter>);
 
     expect(await screen.findByText('0 / 1')).toBeInTheDocument();

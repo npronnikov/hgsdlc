@@ -50,6 +50,8 @@ export interface BenchmarkCase {
 
 export interface BenchmarkRun {
   id: string;
+  benchmarkId: string;
+  benchmarkVersion: number;
   projectId: string;
   basketId: string | null;
   referenceFlow: string;
@@ -172,6 +174,18 @@ export interface DraftPayload {
   externalGateBindings: Record<string, string>;
 }
 
+export interface BenchmarkDefinition {
+  id: string;
+  projectId: string;
+  basket: Basket;
+  config: DraftPayload;
+  resourceVersion: number;
+  createdAt: string;
+  updatedAt: string;
+  runs: BenchmarkRun[];
+  envKeys: string[];
+}
+
 export function listSources(projectId: string, referenceFlow: string, aliases: string[]): Promise<SourceRun[]> {
   const q = new URLSearchParams({ referenceFlow, repositoryAliases: aliases.join(',') });
   return apiRequest<SourceRun[]>(`${root}/projects/${encodeURIComponent(projectId)}/sources?${q}`);
@@ -186,6 +200,12 @@ export function createBasket(projectId: string, referenceFlow: string, aliases: 
 
 export function getBasket(id: string): Promise<Basket> {
   return apiRequest<Basket>(`${root}/baskets/${encodeURIComponent(id)}`);
+}
+
+export function copyBasket(id: string): Promise<Basket> {
+  return apiRequest<Basket>(`${root}/baskets/${encodeURIComponent(id)}/copy`, {
+    method: 'POST', headers: withIdempotencyKey(),
+  });
 }
 
 export function addBasketCase(id: string, sourceRunId: string): Promise<Basket> {
@@ -206,21 +226,29 @@ export function getBenchmarkRun(id: string): Promise<BenchmarkRun> {
   return apiRequest<BenchmarkRun>(`${root}/runs/${encodeURIComponent(id)}`);
 }
 
-export function createBenchmarkDraft(payload: DraftPayload): Promise<BenchmarkRun> {
-  return apiRequest<BenchmarkRun>(`${root}/runs`, {
+export function listBenchmarks(projectId: string): Promise<BenchmarkDefinition[]> {
+  return apiRequest<BenchmarkDefinition[]>(`${root}/benchmarks?projectId=${encodeURIComponent(projectId)}`);
+}
+
+export function getBenchmark(id: string): Promise<BenchmarkDefinition> {
+  return apiRequest<BenchmarkDefinition>(`${root}/benchmarks/${encodeURIComponent(id)}`);
+}
+
+export function createBenchmark(payload: DraftPayload): Promise<BenchmarkDefinition> {
+  return apiRequest<BenchmarkDefinition>(`${root}/benchmarks`, {
     method: 'POST', headers: withIdempotencyKey(), body: JSON.stringify(payload),
   });
 }
 
-export function updateBenchmarkDraft(id: string, resourceVersion: number, draft: DraftPayload): Promise<BenchmarkRun> {
-  return apiRequest<BenchmarkRun>(`${root}/runs/${encodeURIComponent(id)}`, {
-    method: 'PUT', body: JSON.stringify({ resourceVersion, draft }),
+export function updateBenchmark(id: string, resourceVersion: number, config: DraftPayload): Promise<BenchmarkDefinition> {
+  return apiRequest<BenchmarkDefinition>(`${root}/benchmarks/${encodeURIComponent(id)}`, {
+    method: 'PUT', body: JSON.stringify({ resourceVersion, config }),
   });
 }
 
-export function startBenchmarkRun(id: string, resourceVersion: number): Promise<BenchmarkRun> {
-  return apiRequest<BenchmarkRun>(`${root}/runs/${encodeURIComponent(id)}/start`, {
-    method: 'POST', headers: withIdempotencyKey(), body: JSON.stringify({ resourceVersion }),
+export function launchBenchmark(id: string, resourceVersion: number, basketVersion: number): Promise<BenchmarkRun> {
+  return apiRequest<BenchmarkRun>(`${root}/benchmarks/${encodeURIComponent(id)}/runs`, {
+    method: 'POST', headers: withIdempotencyKey(), body: JSON.stringify({ resourceVersion, basketVersion }),
   });
 }
 

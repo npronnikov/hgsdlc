@@ -676,8 +676,14 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         run.setLaunchSource(RunLaunchSource.BENCHMARK);
         run = runRepository.save(run);
         UUID benchmarkId = UUID.randomUUID();
-        jdbcTemplate.update("INSERT INTO benchmark_runs(id,project_id,reference_flow,challenger_flow,comparison_mode,gate_mode,status,config_json,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                benchmarkId, run.getProjectId(), "flow@1", "flow@2", "SELF_FLOW", mode, "RUNNING", "{}", "test", Instant.now());
+        UUID definitionId = UUID.randomUUID();
+        UUID basketId = UUID.randomUUID();
+        jdbcTemplate.update("INSERT INTO benchmark_baskets(id,project_id,reference_flow,repository_aliases_json,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+                basketId, run.getProjectId(), "flow@1", "[]", "test", Instant.now(), Instant.now());
+        jdbcTemplate.update("INSERT INTO benchmarks(id,project_id,basket_id,config_json,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+                definitionId, run.getProjectId(), basketId, "{}", "test", Instant.now(), Instant.now());
+        jdbcTemplate.update("INSERT INTO benchmark_runs(id,benchmark_id,project_id,reference_flow,challenger_flow,comparison_mode,gate_mode,status,config_json,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                benchmarkId, definitionId, run.getProjectId(), "flow@1", "flow@2", "SELF_FLOW", mode, "RUNNING", "{}", "test", Instant.now());
         jdbcTemplate.update("INSERT INTO benchmark_run_cases(id,benchmark_run_id,ordinal,source_run_uuid,candidate_run_id,candidate_run_uuid,source_manifest_json,feature_request,status,availability_status) VALUES(?,?,?,?,?,?,?,?,?,?)",
                 UUID.randomUUID(), benchmarkId, 1, UUID.randomUUID(), run.getId(), run.getId(), "{}", "Review task", "RUNNING", "HEALTHY");
         return benchmarkId;

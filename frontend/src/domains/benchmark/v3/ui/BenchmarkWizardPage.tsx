@@ -13,14 +13,13 @@ import { querySkills, querySubagents } from '@domains/runtime/flow-editor/api';
 import type { CatalogItem } from '@domains/runtime/lib/types';
 import type { PipelineFlow } from '@domains/project/pipeline';
 import {
-  addBasketCase, createBasket, createBenchmarkDraft, getBasket, getBenchmarkReport, getJudgeDefaults, listSources,
-  removeBasketCase, startBenchmarkRun, updateBenchmarkDraft,
+  addBasketCase, copyBasket, createBasket, createBenchmark, getBenchmark, getJudgeDefaults, launchBenchmark, listSources,
+  removeBasketCase, updateBenchmark,
   type Basket, type DraftPayload, type JudgeDefaults, type SourceRun,
 } from '../api/benchmarkApi';
 import { BenchmarkBadge } from './BenchmarkShared';
 import './benchmark.css';
 
-const storageKey = 'hgsdlc.benchmark.v3.wizard';
 const steps = ['flows', 'basket', 'gates', 'judge', 'review', 'results'] as const;
 
 interface DraftState {
@@ -29,31 +28,26 @@ interface DraftState {
   challengerFlow?: string;
   aliases: string[];
   env: Record<string, string>;
+  configuredEnvKeys: string[];
   externalGateBindings: Record<string, string>;
   basketId?: string;
   gateMode: 'AUTOMATIC' | 'MANUAL';
   judgeName: string;
   judgeModel: string;
+  judgeLanguage?: 'ru' | 'en';
   additionalInstruction: string;
   skills: string[];
   subagents: string[];
   additionalSchemaJson: string;
-  draftRunId?: string;
-  draftVersion?: number;
+  benchmarkId?: string;
+  benchmarkVersion?: number;
+  savedBasketId?: string;
 }
 
 function initial(defaultJudgeName: string): DraftState {
-  try {
-    const stored = localStorage.getItem(storageKey);
-    if (stored) {
-      const parsed = JSON.parse(stored) as DraftState;
-      return { ...parsed, env: {}, externalGateBindings: parsed.externalGateBindings || {},
-        skills: refs(parsed.skills), subagents: refs(parsed.subagents),
-        additionalInstruction: parsed.additionalInstruction || '', additionalSchemaJson: parsed.additionalSchemaJson || '' };
-    }
-  } catch { /* ignore corrupt local draft */ }
-  return { aliases: [], env: {}, externalGateBindings: {}, gateMode: 'AUTOMATIC', judgeName: defaultJudgeName, judgeModel: '',
-    additionalInstruction: '', skills: [], subagents: [], additionalSchemaJson: '' };
+  return { aliases: [], env: {}, configuredEnvKeys: [], externalGateBindings: {}, gateMode: 'AUTOMATIC',
+    judgeName: defaultJudgeName, judgeModel: '', additionalInstruction: '', skills: [], subagents: [],
+    additionalSchemaJson: '' };
 }
 
 function refs(value: string[] | string | undefined): string[] {
@@ -66,7 +60,7 @@ export function BenchmarkWizardPage(): JSX.Element {
   const dateLocale = i18n.resolvedLanguage?.startsWith('ru') ? 'ru-RU' : 'en-US';
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const draftId = searchParams.get('draftId');
+  const benchmarkId = searchParams.get('benchmarkId');
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<DraftState>(() => initial(t('benchRebuild.finalJudge')));
   const [judgeDefaults, setJudgeDefaults] = useState<JudgeDefaults | null>(null);
@@ -96,8 +90,6 @@ export function BenchmarkWizardPage(): JSX.Element {
   const [catalogReload, setCatalogReload] = useState(0);
 
   const update = useCallback((patch: Partial<DraftState>) => setDraft((current) => ({ ...current, ...patch })), []);
-  useEffect(() => { localStorage.setItem(storageKey, JSON.stringify({ ...draft, env: {} })); }, [draft]);
-
   useEffect(() => {
     let active = true;
     const language = i18n.resolvedLanguage?.startsWith('en') ? 'en' : 'ru';
@@ -113,31 +105,29 @@ export function BenchmarkWizardPage(): JSX.Element {
       if (!active) return;
       setProjects(projectData);
       setFlows(flowData.filter((flow) => flow.status?.toLowerCase() === 'published'));
-      if (draftId) {
+      if (benchmarkId) {
         try {
-          const report = await getBenchmarkReport(draftId);
-          if (report.run.status !== 'DRAFT' || !report.run.basketId) throw new Error(t('benchRebuild.draftUnavailable'));
-          const savedBasket = await getBasket(report.run.basketId);
+          const definition = await getBenchmark(benchmarkId);
           if (!active) return;
-          setBasket(savedBasket);
-          setDraft({ projectId: report.run.projectId, referenceFlow: report.run.referenceFlow,
-            challengerFlow: report.run.challengerFlow, aliases: savedBasket.aliases, env: report.run.env || {},
-            externalGateBindings: report.run.externalGateBindings || {},
-            basketId: savedBasket.id, gateMode: report.run.gateMode,
-            judgeName: report.judge?.name || t('benchRebuild.finalJudge'), judgeModel: report.judge?.model || '',
-            additionalInstruction: report.judge?.additionalInstruction || '',
-            skills: report.judge?.skills || [], subagents: report.judge?.subagents || [],
-            additionalSchemaJson: report.judge?.additionalSchemaJson || '', draftRunId: report.run.id,
-            draftVersion: report.run.resourceVersion });
+          setBasket(definition.basket);
+          setDraft({ projectId: definition.projectId, referenceFlow: definition.basket.referenceFlow,
+            challengerFlow: definition.config.challengerFlow, aliases: definition.basket.aliases,
+            env: {}, configuredEnvKeys: definition.envKeys || [],
+            externalGateBindings: definition.config.externalGateBindings || {},
+            basketId: definition.basket.id, gateMode: definition.config.gateMode,
+            judgeName: definition.config.judgeName || t('benchRebuild.finalJudge'),
+            judgeModel: definition.config.judgeModel || '', judgeLanguage: definition.config.language,
+            additionalInstruction: definition.config.additionalInstruction || '',
+            skills: refs(definition.config.skills), subagents: refs(definition.config.subagents),
+            additionalSchemaJson: definition.config.additionalSchemaJson || '',
+            benchmarkId: definition.id, benchmarkVersion: definition.resourceVersion,
+            savedBasketId: definition.basket.id });
         } catch (cause) { setError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed')); }
-      } else if (draft.basketId) {
-        try { setBasket(await getBasket(draft.basketId)); }
-        catch { update({ basketId: undefined }); }
       }
     }).catch((cause) => setError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed')))
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  // Initial draft is read once; subsequent edits should not re-fetch catalog data.
+  // Initial configuration is read once; subsequent edits should not re-fetch catalog data.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -229,7 +219,7 @@ export function BenchmarkWizardPage(): JSX.Element {
       flows.find((flow) => flow.canonical_name === draft.challengerFlow)?.flow_id ? 'SELF_FLOW' : 'OTHER_FLOW') : null;
 
   const envReady = envFlow === draft.challengerFlow && !envLoading && !envError
-    && requiredEnvVars.every((key) => Boolean(draft.env[key]?.trim()));
+    && requiredEnvVars.every((key) => Boolean(draft.env[key]?.trim()) || draft.configuredEnvKeys.includes(key));
   const gateReady = gatePreflightFor === `${draft.projectId}\u0000${draft.challengerFlow}`
     && !gateLoading && !gateError && gateNodes.every((node) => (node.status === 'ok'
       && (!draft.externalGateBindings[node.node_id] || node.active_adapters.some(
@@ -254,6 +244,11 @@ export function BenchmarkWizardPage(): JSX.Element {
     setBusy(true); setError(null);
     try {
       let current = basket;
+      if (current && draft.savedBasketId === current.id) {
+        current = await copyBasket(current.id);
+        setBasket(current);
+        update({ basketId: current.id });
+      }
       if (!current) {
         current = await createBasket(draft.projectId, draft.referenceFlow, draft.aliases);
         update({ basketId: current.id });
@@ -273,21 +268,24 @@ export function BenchmarkWizardPage(): JSX.Element {
       const payload: DraftPayload = {
         basketId: basket.id, challengerFlow: draft.challengerFlow, gateMode: draft.gateMode,
         judgeName: draft.judgeName, judgeModel: draft.judgeModel.trim(),
-        language: judgeDefaults?.language || (i18n.resolvedLanguage?.startsWith('en') ? 'en' : 'ru'),
+        language: draft.judgeLanguage || judgeDefaults?.language || (i18n.resolvedLanguage?.startsWith('en') ? 'en' : 'ru'),
         additionalInstruction: draft.additionalInstruction.trim(),
         skills: draft.skills, subagents: draft.subagents,
         additionalSchemaJson: draft.additionalSchemaJson.trim() || undefined,
-        env: Object.fromEntries(Object.entries(draft.env).filter(([key, value]) => key.trim() && value.trim())
+        env: Object.fromEntries(Object.entries(draft.env).filter(([key]) => key.trim())
           .map(([key, value]) => [key.trim(), value.trim()])),
         externalGateBindings: draft.externalGateBindings,
       };
-      const created = draft.draftRunId && draft.draftVersion != null
-        ? await updateBenchmarkDraft(draft.draftRunId, draft.draftVersion, payload)
-        : await createBenchmarkDraft(payload);
-      update({ draftRunId: created.id, draftVersion: created.resourceVersion });
-      if (launch) await startBenchmarkRun(created.id, created.resourceVersion);
-      localStorage.removeItem(storageKey);
-      navigate(`/benchmark/${created.id}`);
+      const saved = draft.benchmarkId && draft.benchmarkVersion != null
+        ? await updateBenchmark(draft.benchmarkId, draft.benchmarkVersion, payload)
+        : await createBenchmark(payload);
+      update({ benchmarkId: saved.id, benchmarkVersion: saved.resourceVersion });
+      if (launch) {
+        const run = await launchBenchmark(saved.id, saved.resourceVersion, basket.resourceVersion);
+        navigate(`/benchmark/runs/${run.id}`);
+      } else {
+        navigate(`/benchmark/${saved.id}`);
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('benchRebuild.saveFailed'));
     } finally { setBusy(false); }
@@ -330,13 +328,14 @@ export function BenchmarkWizardPage(): JSX.Element {
         <h2>{t(`benchRebuild.step.${steps[step]}`)}</h2></>} extra={comparisonMode && step > 0 ? <BenchmarkBadge value={comparisonMode} /> : null}>
         {loading ? <Spin /> : step === 0 ? <div className="bm-flow-grid">
           <div className="bm-field bm-span-2"><label>{t('benchRebuild.project')}</label><Select showSearch optionFilterProp="label"
+            disabled={Boolean(draft.benchmarkId)}
             value={draft.projectId} onChange={(value) => { const next = projects.find((item) => item.id === value);
               changeScope({ projectId: value, aliases: (next?.repositories || []).map((repo) => repo.alias).filter((alias): alias is string => Boolean(alias)) }); }}
             options={projects.map((item) => ({ value: item.id, label: item.name }))} /></div>
           <div className="bm-field"><label>{t('benchRebuild.flow1Reference')}</label><Select showSearch optionFilterProp="label" value={draft.referenceFlow}
             onChange={(value) => changeScope({ referenceFlow: value })} options={flowOptions} /></div>
           <div className="bm-field"><label>{t('benchRebuild.flow2Challenger')}</label><Select showSearch optionFilterProp="label" value={draft.challengerFlow}
-            onChange={(value) => update({ challengerFlow: value, env: {}, externalGateBindings: {} })} options={flowOptions} /></div>
+            onChange={(value) => update({ challengerFlow: value, env: {}, configuredEnvKeys: [], externalGateBindings: {} })} options={flowOptions} /></div>
           <div className="bm-field bm-span-2"><label>{t('benchRebuild.aliases')}</label><Select mode="multiple" value={draft.aliases}
             onChange={(value) => changeScope({ aliases: value })}
             options={aliases.map((alias) => ({ value: alias, label: alias }))} />
@@ -348,7 +347,10 @@ export function BenchmarkWizardPage(): JSX.Element {
             <div className="bm-flow-grid">{requiredEnvVars.map((key) => <div className="bm-field" key={key}>
               <label htmlFor={`benchmark-env-${key}`}>{`env.${key}`}</label>
               <Input id={`benchmark-env-${key}`} value={draft.env[key] || ''}
-                onChange={(event) => update({ env: { ...draft.env, [key]: event.target.value } })} />
+                placeholder={draft.configuredEnvKeys.includes(key) ? t('benchRebuild.envAlreadySet') : undefined}
+                onChange={(event) => update({ env: { ...draft.env, [key]: event.target.value },
+                  configuredEnvKeys: event.target.value.trim() ? draft.configuredEnvKeys
+                    : draft.configuredEnvKeys.filter((configured) => configured !== key) })} />
             </div>)}</div>
           </div>}
           {gateLoading && <Spin />}

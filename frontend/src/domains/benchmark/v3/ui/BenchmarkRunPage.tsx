@@ -5,7 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import {
-  cancelBenchmarkCase, getBenchmarkCase, getBenchmarkReport, recordDecision, retryFinalJudge, startBenchmarkRun,
+  cancelBenchmarkCase, getBenchmarkCase, getBenchmarkReport, recordDecision, retryFinalJudge,
   type BenchmarkCase, type CaseDetail, type Decision, type Report,
 } from '../api/benchmarkApi';
 import { BenchmarkBadge, BenchmarkLabel } from './BenchmarkShared';
@@ -103,12 +103,9 @@ export function BenchmarkRunPage(): JSX.Element {
   const date = (instant: string | null): string => instant ? new Date(instant).toLocaleString(dateLocale) : '—';
   return <div className="bm-page bm-run-page">
     <HeaderActionsPortal><Space>
-      <Button onClick={() => navigate('/benchmark')}>{t('benchRebuild.backToRegistry')}</Button>
+      <Button onClick={() => navigate(run.benchmarkId ? `/benchmark/${run.benchmarkId}` : '/benchmark')}>
+        {t('benchRebuild.backToBenchmark')}</Button>
       <Button onClick={() => void load()}>{t('benchRebuild.refresh')}</Button>
-      {run.status === 'DRAFT' && <Button className="bm-primary" type="primary" loading={busy}
-        onClick={() => void act(() => startBenchmarkRun(run.id, run.resourceVersion))}>{t('benchRebuild.launch')}</Button>}
-      {run.status === 'DRAFT' && <Button onClick={() => navigate(`/benchmark/new?draftId=${run.id}`)}>
-        {t('benchRebuild.editDraft')}</Button>}
     </Space></HeaderActionsPortal>
     {error && <Alert type="error" showIcon message={error} closable onClose={() => setError(null)} />}
     <div className="bm-layout">

@@ -72,15 +72,43 @@ public class BenchmarkRunService {
                           String status, String configHash, Instant createdAt, Instant startedAt,
                           Instant finishedAt, long resourceVersion, Map<String, String> env,
                           List<String> envKeys, List<String> repositoryAliases,
-                          Map<String, String> externalGateBindings, List<CaseView> cases) {}
+                          Map<String, String> externalGateBindings, List<CaseView> cases,
+                          UUID benchmarkId, long benchmarkVersion) {}
     public record CaseView(UUID id, int ordinal, UUID sourceRunUuid, UUID candidateRunUuid,
                            boolean sourceRunAvailable, boolean candidateRunAvailable,
                            String featureRequest, String status, String candidateStatus, String candidateNodeId,
                            String judgeStatus, String availabilityStatus, String healthReason,
                            Instant healthCheckedAt, String errorCode, String errorMessage) {}
 
+    public void validateDraft(DraftRequest request) {
+        if (request == null || request.basketId() == null) throw new ValidationException("basket_id is required");
+        var basket = baskets.get(request.basketId());
+        if (basket.cases().isEmpty()) throw new ValidationException("Basket needs at least one source Run");
+        requirePublished(basket.referenceFlow());
+        FlowVersion challenger = requirePublished(request.challengerFlow());
+        Set<String> requiredAliases = paths.extractProjectPathAliases(flowParser.parse(challenger.getFlowYaml()));
+        if (!basket.aliases().containsAll(requiredAliases)) {
+            throw new ValidationException("Challenger Flow requires aliases missing from the basket: " + requiredAliases);
+        }
+        String gateMode = request.gateMode() == null ? "AUTOMATIC" : request.gateMode().toUpperCase();
+        if (!Set.of("AUTOMATIC", "MANUAL").contains(gateMode)) throw new ValidationException("Invalid gate mode");
+        if (request.judgeModel() == null || request.judgeModel().isBlank()) {
+            throw new ValidationException("Final Judge model is required");
+        }
+        requireJudgeCatalog(challenger, request);
+        validatedEnv(challenger, request.env());
+        validatedGateBindings(basket.projectId(), challenger, request.externalGateBindings());
+        judgeDefaults.instruction(request.language(), request.additionalInstruction());
+        judgeDefaults.schema(request.additionalSchemaJson());
+    }
+
     @Transactional
-    public UUID createDraft(DraftRequest request, String actor) {
+    public RunView launch(UUID benchmarkId, long benchmarkVersion, DraftRequest request, String actor) {
+        UUID id = createDraft(benchmarkId, benchmarkVersion, request, actor);
+        return start(id, 0);
+    }
+
+    private UUID createDraft(UUID benchmarkId, long benchmarkVersion, DraftRequest request, String actor) {
         if (request == null || request.basketId() == null) throw new ValidationException("basket_id is required");
         var basket = baskets.get(request.basketId());
         if (basket.cases().isEmpty()) throw new ValidationException("Basket needs at least one source Run");
@@ -106,8 +134,8 @@ public class BenchmarkRunService {
         Instant now = Instant.now();
         String comparisonMode = reference.getFlowId().equals(challenger.getFlowId()) ? "SELF_FLOW" : "OTHER_FLOW";
         String config = config(basket, reference, challenger, env, externalGateBindings);
-        jdbc.update("INSERT INTO benchmark_runs(id, project_id, basket_id, reference_flow, challenger_flow, comparison_mode, gate_mode, status, config_json, judge_config_id, created_by, created_at, resource_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,0)",
-                id, basket.projectId(), basket.id(), basket.referenceFlow(), request.challengerFlow(),
+        jdbc.update("INSERT INTO benchmark_runs(id, benchmark_id, benchmark_version, project_id, basket_id, reference_flow, challenger_flow, comparison_mode, gate_mode, status, config_json, judge_config_id, created_by, created_at, resource_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)",
+                id, benchmarkId, benchmarkVersion, basket.projectId(), basket.id(), basket.referenceFlow(), request.challengerFlow(),
                 comparisonMode, gateMode, "DRAFT", config, null, actor, Timestamp.from(now));
         jdbc.update("INSERT INTO benchmark_judge_configs(id, benchmark_run_id, name, model, instruction, skills_json, subagents_json, schema_json, schema_hash, created_at, resource_version) VALUES(?,?,?,?,?,?,?,?,?,?,0)",
                 configId, id, request.judgeName() == null || request.judgeName().isBlank() ? "Final Judge" : request.judgeName(),
@@ -117,55 +145,7 @@ public class BenchmarkRunService {
         return id;
     }
 
-    @Transactional
-    public RunView updateDraft(UUID id, DraftRequest request, long expectedVersion) {
-        RunView run = get(id);
-        if (!"DRAFT".equals(run.status()) || run.resourceVersion() != expectedVersion) {
-            throw new ConflictException("Benchmark draft changed before update");
-        }
-        if (request == null || request.basketId() == null) throw new ValidationException("basket_id is required");
-        var basket = baskets.get(request.basketId());
-        if (!run.projectId().equals(basket.projectId()) || basket.cases().isEmpty()) {
-            throw new ValidationException("Basket must belong to this project and contain source Runs");
-        }
-        FlowVersion reference = requirePublished(basket.referenceFlow());
-        FlowVersion challenger = requirePublished(request.challengerFlow());
-        Set<String> requiredAliases = paths.extractProjectPathAliases(flowParser.parse(challenger.getFlowYaml()));
-        if (!basket.aliases().containsAll(requiredAliases)) {
-            throw new ValidationException("Challenger Flow requires aliases missing from the basket: " + requiredAliases);
-        }
-        String gateMode = request.gateMode() == null ? "AUTOMATIC" : request.gateMode().toUpperCase();
-        if (!Set.of("AUTOMATIC", "MANUAL").contains(gateMode)) throw new ValidationException("Invalid gate mode");
-        if (request.judgeModel() == null || request.judgeModel().isBlank()) {
-            throw new ValidationException("Final Judge model is required");
-        }
-        requireJudgeCatalog(challenger, request);
-        Map<String, String> env = validatedEnv(challenger, request.env());
-        Map<String, String> externalGateBindings = validatedGateBindings(basket.projectId(), challenger,
-                request.externalGateBindings());
-        String instruction = judgeDefaults.instruction(request.language(), request.additionalInstruction());
-        String schema = judgeDefaults.schema(request.additionalSchemaJson());
-        String mode = reference.getFlowId().equals(challenger.getFlowId()) ? "SELF_FLOW" : "OTHER_FLOW";
-        String config = config(basket, reference, challenger, env, externalGateBindings);
-        int updated = jdbc.update("""
-                UPDATE benchmark_runs SET basket_id=?, reference_flow=?, challenger_flow=?, comparison_mode=?,
-                    gate_mode=?, config_json=?, resource_version=resource_version+1
-                WHERE id=? AND status='DRAFT' AND resource_version=?
-                """, basket.id(), basket.referenceFlow(), request.challengerFlow(), mode,
-                gateMode, config, id, expectedVersion);
-        if (updated != 1) throw new ConflictException("Benchmark draft changed before update");
-        jdbc.update("""
-                UPDATE benchmark_judge_configs SET name=?, model=?, instruction=?, skills_json=?, subagents_json=?,
-                    schema_json=?, schema_hash=?, resource_version=resource_version+1
-                WHERE id=(SELECT judge_config_id FROM benchmark_runs WHERE id=?)
-                """, request.judgeName() == null || request.judgeName().isBlank() ? "Final Judge" : request.judgeName(),
-                request.judgeModel(), instruction, encode(safeList(request.skills())),
-                encode(safeList(request.subagents())), schema, hash(schema), id);
-        return get(id);
-    }
-
-    @Transactional
-    public RunView start(UUID id, long expectedVersion) {
+    private RunView start(UUID id, long expectedVersion) {
         RunView run = get(id);
         if (!"DRAFT".equals(run.status()) || run.resourceVersion() != expectedVersion) {
             throw new ConflictException("Benchmark draft changed before start");
@@ -196,20 +176,29 @@ public class BenchmarkRunService {
             jdbc.update("INSERT INTO benchmark_run_cases(id, benchmark_run_id, ordinal, source_run_id, source_run_uuid, source_manifest_json, feature_request, status, availability_status, health_checked_at, resource_version) VALUES(?,?,?,?,?,?,?,?,?,?,0)",
                     caseId, id, ordinal, basketCase.sourceRunId(), basketCase.sourceRunId(), original,
                     basketCase.featureRequest(), "PENDING", "HEALTHY", Timestamp.from(health.checkedAt()));
-            frozen.add(Map.of("case_id", caseId, "source_run_uuid", basketCase.sourceRunId(),
-                    "manifest_sha256", hash(original)));
+            Map<String, Object> caseFingerprint = new LinkedHashMap<>();
+            caseFingerprint.put("source_run_uuid", basketCase.sourceRunId());
+            caseFingerprint.put("manifest_sha256", hash(original));
+            frozen.add(caseFingerprint);
         }
         Map<String, Object> judge = jdbc.queryForMap("""
-                SELECT schema_hash, model, instruction FROM benchmark_judge_configs
+                SELECT schema_hash, model, instruction, skills_json, subagents_json FROM benchmark_judge_configs
                 WHERE id=(SELECT judge_config_id FROM benchmark_runs WHERE id=?)
                 """, id);
-        String configHash = hash(encode(Map.of(
-                "reference_flow", run.referenceFlow(), "challenger_flow", run.challengerFlow(),
-                "comparison_mode", run.comparisonMode(), "gate_mode", run.gateMode(),
-                "env", run.env(),
-                "external_gate_bindings", run.externalGateBindings(),
-                "judge_schema_hash", judge.get("schema_hash"), "judge_model", judge.get("model"),
-                "judge_instruction_sha256", hash((String) judge.get("instruction")), "cases", frozen)));
+        Map<String, Object> frozenConfig = new LinkedHashMap<>();
+        frozenConfig.put("reference_flow", run.referenceFlow());
+        frozenConfig.put("challenger_flow", run.challengerFlow());
+        frozenConfig.put("comparison_mode", run.comparisonMode());
+        frozenConfig.put("gate_mode", run.gateMode());
+        frozenConfig.put("env", new java.util.TreeMap<>(run.env()));
+        frozenConfig.put("external_gate_bindings", new java.util.TreeMap<>(run.externalGateBindings()));
+        frozenConfig.put("judge_schema_hash", judge.get("schema_hash"));
+        frozenConfig.put("judge_model", judge.get("model"));
+        frozenConfig.put("judge_instruction_sha256", hash((String) judge.get("instruction")));
+        frozenConfig.put("judge_skills_sha256", hash((String) judge.get("skills_json")));
+        frozenConfig.put("judge_subagents_sha256", hash((String) judge.get("subagents_json")));
+        frozenConfig.put("cases", frozen);
+        String configHash = hash(encode(frozenConfig));
         int updated = jdbc.update("UPDATE benchmark_runs SET status='RUNNING', config_hash=?, started_at=?, resource_version=resource_version+1 WHERE id=? AND status='DRAFT' AND resource_version=?",
                 configHash, Timestamp.from(Instant.now()), id, expectedVersion);
         if (updated != 1) throw new ConflictException("Benchmark draft changed before start");
@@ -217,7 +206,7 @@ public class BenchmarkRunService {
     }
 
     public RunView get(UUID id) {
-        List<RunView> rows = jdbc.query("SELECT id, project_id, basket_id, reference_flow, challenger_flow, comparison_mode, gate_mode, status, config_hash, config_json, created_at, started_at, finished_at, resource_version FROM benchmark_runs WHERE id=?",
+        List<RunView> rows = jdbc.query("SELECT id, benchmark_id, benchmark_version, project_id, basket_id, reference_flow, challenger_flow, comparison_mode, gate_mode, status, config_hash, config_json, created_at, started_at, finished_at, resource_version FROM benchmark_runs WHERE id=?",
                 (rs, row) -> {
                     String config = rs.getString("config_json");
                     Map<String, String> storedEnv = readStringMap(config, "env");
@@ -229,7 +218,8 @@ public class BenchmarkRunService {
                             rs.getTimestamp("finished_at") == null ? null : rs.getTimestamp("finished_at").toInstant(),
                             rs.getLong("resource_version"), "DRAFT".equals(rs.getString("status")) ? storedEnv : Map.of(),
                             List.copyOf(storedEnv.keySet()), readStringList(config, "repository_aliases"),
-                            readStringMap(config, "external_gate_bindings"), List.of());
+                            readStringMap(config, "external_gate_bindings"), List.of(),
+                            rs.getObject("benchmark_id", UUID.class), rs.getLong("benchmark_version"));
                 }, id);
         if (rows.isEmpty()) throw new NotFoundException("Benchmark Run not found: " + id);
         RunView run = rows.getFirst();
@@ -237,12 +227,18 @@ public class BenchmarkRunService {
                 run.comparisonMode(), run.gateMode(), run.status(), run.configHash(), run.createdAt(),
                 run.startedAt(), run.finishedAt(), run.resourceVersion(), run.env(),
                 run.envKeys(), run.repositoryAliases(),
-                run.externalGateBindings(), cases(id));
+                run.externalGateBindings(), cases(id), run.benchmarkId(), run.benchmarkVersion());
     }
 
     public List<RunView> list(UUID projectId) {
         List<UUID> ids = jdbc.query("SELECT id FROM benchmark_runs WHERE project_id=? ORDER BY created_at DESC",
                 (rs, row) -> rs.getObject(1, UUID.class), projectId);
+        return ids.stream().map(this::get).toList();
+    }
+
+    public List<RunView> listForBenchmark(UUID benchmarkId) {
+        List<UUID> ids = jdbc.query("SELECT id FROM benchmark_runs WHERE benchmark_id=? ORDER BY created_at DESC",
+                (rs, row) -> rs.getObject(1, UUID.class), benchmarkId);
         return ids.stream().map(this::get).toList();
     }
 

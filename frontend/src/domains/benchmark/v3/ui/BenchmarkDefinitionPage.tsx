@@ -1,0 +1,90 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Alert, Button, Card, Descriptions, Empty, Space, Spin, Table } from 'antd';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { HeaderActionsPortal } from '@app/shell';
+import { getBenchmark, launchBenchmark, type BenchmarkDefinition, type BenchmarkRun } from '../api/benchmarkApi';
+import { BenchmarkBadge } from './BenchmarkShared';
+import './benchmark.css';
+
+export function BenchmarkDefinitionPage(): JSX.Element {
+  const { benchmarkId } = useParams();
+  const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
+  const dateLocale = i18n.resolvedLanguage?.startsWith('ru') ? 'ru-RU' : 'en-US';
+  const [benchmark, setBenchmark] = useState<BenchmarkDefinition | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!benchmarkId) return;
+    try { setBenchmark(await getBenchmark(benchmarkId)); setError(null); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed')); }
+    finally { setLoading(false); }
+  }, [benchmarkId, t]);
+
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    if (!benchmark?.runs.some((run) => run.status === 'RUNNING')) return;
+    const timer = window.setInterval(() => void load(), 5000);
+    return () => window.clearInterval(timer);
+  }, [benchmark?.runs, load]);
+
+  const launch = async (): Promise<void> => {
+    if (!benchmark || busy) return;
+    setBusy(true); setError(null);
+    try {
+      const run = await launchBenchmark(benchmark.id, benchmark.resourceVersion, benchmark.basket.resourceVersion);
+      navigate(`/benchmark/runs/${run.id}`);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : t('benchRebuild.saveFailed')); }
+    finally { setBusy(false); }
+  };
+
+  if (loading && !benchmark) return <div className="bm-loading"><Spin /></div>;
+  if (!benchmark) return <Alert type="error" showIcon message={error} action={<Button onClick={() => void load()}>{t('common.retry')}</Button>} />;
+
+  return <div className="bm-page bm-run-page">
+    <HeaderActionsPortal><Space>
+      <Button onClick={() => navigate('/benchmark')}>{t('benchRebuild.backToRegistry')}</Button>
+      <Button onClick={() => navigate(`/benchmark/new?benchmarkId=${benchmark.id}`)}>{t('benchRebuild.editDraft')}</Button>
+      <Button className="bm-primary" type="primary" loading={busy} onClick={() => void launch()}>
+        {benchmark.runs.length ? t('benchRebuild.launchAgain') : t('benchRebuild.launch')}
+      </Button>
+    </Space></HeaderActionsPortal>
+    {error && <Alert type="error" showIcon message={error} closable onClose={() => setError(null)} />}
+    <Card title={`${t('benchRebuild.title')} BM-${benchmark.id.slice(0, 8).toUpperCase()}`}>
+      <Descriptions column={1} bordered size="small" items={[
+        { key: 'project', label: t('benchRebuild.project'), children: benchmark.projectId },
+        { key: 'reference', label: t('benchRebuild.referenceFlow'), children: benchmark.basket.referenceFlow },
+        { key: 'challenger', label: t('benchRebuild.challengerFlow'), children: benchmark.config.challengerFlow },
+        { key: 'basket', label: t('benchRebuild.basket'), children: benchmark.basket.cases.length },
+        { key: 'gate', label: t('benchRebuild.gateMode'), children: <BenchmarkBadge value={benchmark.config.gateMode} /> },
+        { key: 'judge', label: t('benchRebuild.finalJudge'), children: `${benchmark.config.judgeName} · ${benchmark.config.judgeModel}` },
+        { key: 'skills', label: t('nav.skills'), children: benchmark.config.skills.join(', ') || '—' },
+        { key: 'subagents', label: t('nav.subagents'), children: benchmark.config.subagents.join(', ') || '—' },
+        { key: 'env', label: t('runLaunch.envVarsTitle'), children: benchmark.envKeys.join(', ') || '—' },
+      ]} />
+    </Card>
+    <Card className="bm-table-card" title={t('benchRebuild.step.basket')}>
+      <Table rowKey="id" dataSource={benchmark.basket.cases} pagination={{ pageSize: 10 }} columns={[
+        { title: t('benchRebuild.sourceRun'), key: 'source', render: (_, item) =>
+          <Link to={`/run-console?runId=${item.sourceRunId}`}>{item.sourceRunId.slice(0, 8)}</Link> },
+        { title: t('runLaunch.fieldFeatureRequest'), dataIndex: 'featureRequest', key: 'request' },
+        { title: t('benchRebuild.health'), key: 'health', render: (_, item) => <BenchmarkBadge value={item.healthStatus} /> },
+      ]} />
+    </Card>
+    <Card className="bm-table-card" title={t('benchRebuild.recentRuns')}>
+      {benchmark.runs.length ? <Table<BenchmarkRun> rowKey="id" dataSource={benchmark.runs}
+        columns={[
+          { title: t('benchRebuild.run'), key: 'id', render: (_, run) =>
+            <Link to={`/benchmark/runs/${run.id}`}>{`BM-${run.id.slice(0, 8).toUpperCase()}`}</Link> },
+          { title: t('benchRebuild.createdAt'), key: 'created', render: (_, run) =>
+            new Date(run.createdAt).toLocaleString(dateLocale) },
+          { title: t('benchRebuild.configVersion'), dataIndex: 'benchmarkVersion', key: 'configVersion' },
+          { title: t('benchRebuild.status'), key: 'status', render: (_, run) => <BenchmarkBadge value={run.status} /> },
+          { title: t('benchRebuild.cases'), key: 'cases', render: (_, run) => run.cases.length },
+        ]} pagination={{ pageSize: 10 }} /> : <Empty description={t('benchRebuild.noBenchmarkRuns')} />}
+    </Card>
+  </div>;
+}

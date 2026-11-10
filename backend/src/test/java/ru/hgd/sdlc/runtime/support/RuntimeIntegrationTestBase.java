@@ -136,6 +136,7 @@ public abstract class RuntimeIntegrationTestBase {
                 "UPDATE benchmark_runs SET judge_config_id=NULL",
                 "DELETE FROM benchmark_judge_configs",
                 "DELETE FROM benchmark_runs",
+                "DELETE FROM benchmarks",
                 "DELETE FROM benchmark_basket_cases",
                 "DELETE FROM benchmark_baskets",
                 "DELETE FROM run_purge_audit",

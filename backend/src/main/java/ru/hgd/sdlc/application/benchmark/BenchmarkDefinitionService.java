@@ -1,0 +1,156 @@
+package ru.hgd.sdlc.application.benchmark;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+
+@Service
+@RequiredArgsConstructor
+public class BenchmarkDefinitionService {
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper json;
+    private final BenchmarkBasketService baskets;
+    private final BenchmarkRunService runs;
+
+    public record View(UUID id, UUID projectId, BenchmarkBasketService.Basket basket,
+                       BenchmarkRunService.DraftRequest config, long resourceVersion,
+                       Instant createdAt, Instant updatedAt, List<BenchmarkRunService.RunView> runs,
+                       List<String> envKeys) {}
+
+    private record Row(UUID id, UUID projectId, UUID basketId, String configJson,
+                       long resourceVersion, Instant createdAt, Instant updatedAt) {}
+
+    @Transactional
+    public View create(BenchmarkRunService.DraftRequest config, String actor) {
+        runs.validateDraft(config);
+        var basket = baskets.get(config.basketId());
+        requireUnassignedBasket(basket.id(), null);
+        UUID id = UUID.randomUUID();
+        Instant now = Instant.now();
+        jdbc.update("""
+                INSERT INTO benchmarks(id, project_id, basket_id, config_json, created_by, created_at,
+                                       updated_at, resource_version) VALUES(?,?,?,?,?,?,?,0)
+                """, id, basket.projectId(), basket.id(), encode(config), actor,
+                Timestamp.from(now), Timestamp.from(now));
+        return get(id);
+    }
+
+    @Transactional
+    public View update(UUID id, BenchmarkRunService.DraftRequest config, long expectedVersion) {
+        if (config == null) throw new ValidationException("Benchmark configuration is required");
+        Row current = row(id, true);
+        if (current.resourceVersion() != expectedVersion) {
+            throw new ConflictException("Benchmark configuration changed before update");
+        }
+        BenchmarkRunService.DraftRequest effective = withEnv(decode(current.configJson()), config);
+        runs.validateDraft(effective);
+        var basket = baskets.get(config.basketId());
+        if (!current.projectId().equals(basket.projectId())) {
+            throw new ValidationException("Basket must belong to this project");
+        }
+        requireUnassignedBasket(basket.id(), id);
+        int updated = jdbc.update("""
+                UPDATE benchmarks SET basket_id=?, config_json=?, updated_at=?,
+                                      resource_version=resource_version+1
+                WHERE id=? AND resource_version=?
+                """, basket.id(), encode(effective), Timestamp.from(Instant.now()), id, expectedVersion);
+        if (updated != 1) throw new ConflictException("Benchmark configuration changed before update");
+        return get(id);
+    }
+
+    @Transactional
+    public BenchmarkRunService.RunView launch(UUID id, long expectedVersion,
+                                               long expectedBasketVersion, String actor) {
+        Row current = row(id, true);
+        if (current.resourceVersion() != expectedVersion) {
+            throw new ConflictException("Benchmark configuration changed before launch");
+        }
+        baskets.lockBasket(current.basketId());
+        var basket = baskets.get(current.basketId());
+        if (basket.resourceVersion() != expectedBasketVersion) {
+            throw new ConflictException("Benchmark basket changed before launch");
+        }
+        return runs.launch(id, current.resourceVersion(), decode(current.configJson()), actor);
+    }
+
+    public View get(UUID id) {
+        Row row = row(id, false);
+        BenchmarkRunService.DraftRequest config = decode(row.configJson());
+        return new View(row.id(), row.projectId(), baskets.get(row.basketId()),
+                withoutEnv(config), row.resourceVersion(), row.createdAt(), row.updatedAt(),
+                runs.listForBenchmark(id), config.env() == null ? List.of() : List.copyOf(config.env().keySet()));
+    }
+
+    public List<View> list(UUID projectId) {
+        List<UUID> ids = jdbc.query("SELECT id FROM benchmarks WHERE project_id=? ORDER BY updated_at DESC",
+                (rs, index) -> rs.getObject(1, UUID.class), projectId);
+        return ids.stream().map(this::get).toList();
+    }
+
+    private Row row(UUID id, boolean forUpdate) {
+        String sql = "SELECT id, project_id, basket_id, config_json, resource_version, created_at, updated_at "
+                + "FROM benchmarks WHERE id=?" + (forUpdate ? " FOR UPDATE" : "");
+        List<Row> rows = jdbc.query(sql, (rs, index) -> new Row(rs.getObject("id", UUID.class),
+                rs.getObject("project_id", UUID.class), rs.getObject("basket_id", UUID.class),
+                rs.getString("config_json"), rs.getLong("resource_version"),
+                rs.getTimestamp("created_at").toInstant(), rs.getTimestamp("updated_at").toInstant()), id);
+        if (rows.isEmpty()) throw new NotFoundException("Benchmark not found: " + id);
+        return rows.getFirst();
+    }
+
+    private void requireUnassignedBasket(UUID basketId, UUID currentId) {
+        List<UUID> owners = jdbc.query("SELECT id FROM benchmarks WHERE basket_id=?",
+                (rs, index) -> rs.getObject(1, UUID.class), basketId);
+        if (!owners.isEmpty() && !owners.getFirst().equals(currentId)) {
+            throw new ConflictException("Basket belongs to another benchmark");
+        }
+    }
+
+    private String encode(BenchmarkRunService.DraftRequest config) {
+        try { return json.writeValueAsString(config); }
+        catch (JsonProcessingException ex) { throw new IllegalStateException(ex); }
+    }
+
+    private BenchmarkRunService.DraftRequest decode(String config) {
+        try { return json.readValue(config, BenchmarkRunService.DraftRequest.class); }
+        catch (JsonProcessingException ex) { throw new IllegalStateException("Invalid benchmark configuration", ex); }
+    }
+
+    private BenchmarkRunService.DraftRequest withoutEnv(BenchmarkRunService.DraftRequest config) {
+        return new BenchmarkRunService.DraftRequest(config.basketId(), config.challengerFlow(),
+                config.gateMode(), config.judgeName(), config.judgeModel(), config.language(),
+                config.additionalInstruction(), config.skills(), config.subagents(),
+                config.additionalSchemaJson(), Map.of(), config.externalGateBindings());
+    }
+
+    private BenchmarkRunService.DraftRequest withEnv(BenchmarkRunService.DraftRequest stored,
+                                                     BenchmarkRunService.DraftRequest update) {
+        Map<String, String> env = new LinkedHashMap<>();
+        if (Objects.equals(stored.challengerFlow(), update.challengerFlow()) && stored.env() != null) {
+            env.putAll(stored.env());
+        }
+        if (update.env() != null) update.env().forEach((key, value) -> {
+            if (key == null || key.isBlank()) return;
+            if (value == null || value.isBlank()) env.remove(key.trim());
+            else env.put(key.trim(), value.trim());
+        });
+        return new BenchmarkRunService.DraftRequest(update.basketId(), update.challengerFlow(),
+                update.gateMode(), update.judgeName(), update.judgeModel(), update.language(),
+                update.additionalInstruction(), update.skills(), update.subagents(),
+                update.additionalSchemaJson(), env, update.externalGateBindings());
+    }
+}

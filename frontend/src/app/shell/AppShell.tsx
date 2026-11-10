@@ -144,8 +144,9 @@ export function AppShell(): JSX.Element {
   const projectIdFromSettingsPath = isProjectSettingsRoute ? location.pathname.split('/')[2] : null;
   const isBenchmarkRoute = location.pathname === '/benchmark' || location.pathname.startsWith('/benchmark/');
   const isBenchmarkWizardRoute = location.pathname === '/benchmark/new';
-  const isBenchmarkRunRoute = /^\/benchmark\/[^/]+$/.test(location.pathname) && !isBenchmarkWizardRoute;
-  const benchmarkRunId = isBenchmarkRunRoute ? location.pathname.split('/')[2] : null;
+  const isBenchmarkDefinitionRoute = /^\/benchmark\/[^/]+$/.test(location.pathname) && !isBenchmarkWizardRoute;
+  const isBenchmarkRunRoute = /^\/benchmark\/runs\/[^/]+$/.test(location.pathname);
+  const benchmarkRunId = isBenchmarkRunRoute || isBenchmarkDefinitionRoute ? location.pathname.split('/').at(-1) : null;
   const searchParams = new URLSearchParams(location.search || '');
   const isFlowDebugRoute = location.pathname === '/flow-debug';
   const flowDebugId = isFlowDebugRoute ? (searchParams.get('flowId') || '').split('@')[0] : null;
@@ -231,14 +232,15 @@ export function AppShell(): JSX.Element {
 
   // Крошка страницы Benchmark Run — короткий ID запуска.
   useEffect(() => {
-    if (!isBenchmarkRunRoute || !benchmarkRunId) {
+    if ((!isBenchmarkRunRoute && !isBenchmarkDefinitionRoute) || !benchmarkRunId) {
       setBenchmarkRunLabel(null);
       return;
     }
     let active = true;
     const loadRunLabel = async (): Promise<void> => {
       try {
-        const run = await apiRequest<{ id?: string } | null>(`/benchmark/v3/runs/${encodeURIComponent(benchmarkRunId)}`);
+        const resource = isBenchmarkRunRoute ? 'runs' : 'benchmarks';
+        const run = await apiRequest<{ id?: string } | null>(`/benchmark/v3/${resource}/${encodeURIComponent(benchmarkRunId)}`);
         if (!active) return;
         setBenchmarkRunLabel(run?.id ? `BM-${run.id.slice(0, 8).toUpperCase()}` : benchmarkRunId);
       } catch {
@@ -248,7 +250,7 @@ export function AppShell(): JSX.Element {
     };
     void loadRunLabel();
     return () => { active = false; };
-  }, [isBenchmarkRunRoute, benchmarkRunId]);
+  }, [isBenchmarkRunRoute, isBenchmarkDefinitionRoute, benchmarkRunId]);
 
   useEffect(() => {
     if (!user || typeof window === 'undefined') {
@@ -472,7 +474,7 @@ export function AppShell(): JSX.Element {
                         </button>
                       </>
                     )}
-                    {isBenchmarkRunRoute && benchmarkRunId && (
+                    {(isBenchmarkRunRoute || isBenchmarkDefinitionRoute) && benchmarkRunId && (
                       <>
                         <span>/</span>
                         <button type="button" onClick={() => navigate(location.pathname)}>

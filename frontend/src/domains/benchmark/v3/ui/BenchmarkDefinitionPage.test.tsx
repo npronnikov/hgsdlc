@@ -1,0 +1,39 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import type { ReactNode } from 'react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import i18n from '@shared/i18n/index';
+import { getBenchmark, launchBenchmark, type BenchmarkDefinition, type BenchmarkRun } from '../api/benchmarkApi';
+import { BenchmarkDefinitionPage } from './BenchmarkDefinitionPage';
+
+vi.mock('@app/shell', () => ({ HeaderActionsPortal: ({ children }: { children: ReactNode }) => <>{children}</> }));
+vi.mock('../api/benchmarkApi', () => ({ getBenchmark: vi.fn(), launchBenchmark: vi.fn() }));
+
+const benchmark: BenchmarkDefinition = {
+  id: 'benchmark-id', projectId: 'project-id', resourceVersion: 3, envKeys: [],
+  createdAt: '2026-11-09T09:00:00Z', updatedAt: '2026-11-09T09:00:00Z', runs: [],
+  basket: { id: 'basket-id', projectId: 'project-id', referenceFlow: 'reference@1',
+    aliases: ['code'], resourceVersion: 2, cases: [{ id: 'case-id', sourceRunId: 'source-id',
+      featureRequest: 'Feature', healthStatus: 'HEALTHY', healthReason: null,
+      checkedAt: '2026-11-09T09:00:00Z' }] },
+  config: { basketId: 'basket-id', challengerFlow: 'challenger@1', gateMode: 'AUTOMATIC',
+    judgeName: 'Judge', judgeModel: 'model', language: 'en', additionalInstruction: '',
+    skills: [], subagents: [], env: {}, externalGateBindings: {} },
+};
+
+beforeEach(async () => {
+  await i18n.changeLanguage('en');
+  vi.mocked(getBenchmark).mockReset().mockResolvedValue(benchmark);
+  vi.mocked(launchBenchmark).mockReset().mockResolvedValue({ id: 'run-id' } as BenchmarkRun);
+});
+
+it('launches a new run from a saved benchmark and opens that run', async () => {
+  render(<MemoryRouter initialEntries={['/benchmark/benchmark-id']}><Routes>
+    <Route path="/benchmark/:benchmarkId" element={<BenchmarkDefinitionPage />} />
+    <Route path="/benchmark/runs/:runId" element={<div>Run details</div>} />
+  </Routes></MemoryRouter>);
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Launch' }));
+  await waitFor(() => expect(launchBenchmark).toHaveBeenCalledWith('benchmark-id', 3, 2));
+  expect(await screen.findByText('Run details')).toBeInTheDocument();
+});

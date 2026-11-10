@@ -1,10 +1,12 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '@shared/i18n/index';
 import { BenchmarkWizardPage } from './BenchmarkWizardPage';
-import { getJudgeDefaults } from '../api/benchmarkApi';
+import { copyBasket, createBenchmark, getBenchmark, getJudgeDefaults, launchBenchmark, listSources,
+  removeBasketCase, updateBenchmark,
+  type BenchmarkDefinition } from '../api/benchmarkApi';
 import { fetchExternalGatePreflight, fetchFlowDetails, preflightRunModels } from '@domains/runtime/run-launch/api/runLaunchApi';
 import { querySkills, querySubagents } from '@domains/runtime/flow-editor/api';
 
@@ -25,15 +27,71 @@ vi.mock('@domains/runtime/flow-editor/api', () => ({
   querySubagents: vi.fn().mockResolvedValue([{ canonical: 'security@1', name: 'Security', version: '1',
     codingAgent: 'qwen', status: 'published', lifecycleStatus: 'active' }]),
 }));
-vi.mock('../api/benchmarkApi', () => ({ getJudgeDefaults: vi.fn().mockResolvedValue({
-  language: 'ru', instruction: '# Судья', schemaJson: '{}',
-}) }));
+vi.mock('../api/benchmarkApi', () => ({
+  getJudgeDefaults: vi.fn().mockResolvedValue({ language: 'ru', instruction: '# Судья', schemaJson: '{}' }),
+  getBenchmark: vi.fn(), listSources: vi.fn().mockResolvedValue([]), copyBasket: vi.fn(),
+  removeBasketCase: vi.fn(),
+  createBenchmark: vi.fn(), updateBenchmark: vi.fn(), launchBenchmark: vi.fn(),
+}));
+
+const definition: BenchmarkDefinition = {
+  id: 'benchmark', projectId: 'project', resourceVersion: 0, envKeys: [],
+  createdAt: '2026-11-09T09:00:00Z', updatedAt: '2026-11-09T09:00:00Z', runs: [],
+  basket: { id: 'basket', projectId: 'project', referenceFlow: 'reference', aliases: ['code'],
+    resourceVersion: 0, cases: [{ id: 'case', sourceRunId: 'source', featureRequest: 'Feature',
+      healthStatus: 'HEALTHY', healthReason: null, checkedAt: '2026-11-09T09:00:00Z' }] },
+  config: { basketId: 'basket', challengerFlow: 'challenger', gateMode: 'AUTOMATIC', judgeName: 'Judge',
+    judgeModel: 'model', language: 'en', additionalInstruction: '', skills: [], subagents: [],
+    env: {}, externalGateBindings: {} },
+};
 
 describe('BenchmarkWizardPage localization', () => {
   beforeEach(() => {
-    localStorage.removeItem('hgsdlc.benchmark.v3.wizard');
     vi.mocked(getJudgeDefaults).mockClear();
+    vi.mocked(getBenchmark).mockReset().mockResolvedValue(definition);
+    vi.mocked(createBenchmark).mockReset();
+    vi.mocked(updateBenchmark).mockReset().mockResolvedValue({ ...definition, resourceVersion: 1 });
+    vi.mocked(launchBenchmark).mockReset();
+    vi.mocked(listSources).mockReset().mockResolvedValue([]);
+    vi.mocked(copyBasket).mockReset();
+    vi.mocked(removeBasketCase).mockReset();
     vi.mocked(fetchExternalGatePreflight).mockReset().mockResolvedValue([]);
+  });
+
+  it('copies saved cases before changing the basket in the editor', async () => {
+    await i18n.changeLanguage('en');
+    vi.mocked(listSources).mockResolvedValue([{ runId: 'source', featureRequest: 'Feature',
+      finishedAt: '2026-11-09T09:00:00Z', flow: 'reference', aliases: ['code'], protectedRun: true }]);
+    vi.mocked(copyBasket).mockResolvedValue({ ...definition.basket, id: 'basket-copy',
+      cases: [{ ...definition.basket.cases[0]!, id: 'case-copy' }] });
+    vi.mocked(removeBasketCase).mockResolvedValue({ ...definition.basket, id: 'basket-copy', cases: [] });
+    render(<MemoryRouter initialEntries={['/benchmark/new?benchmarkId=benchmark']}><BenchmarkWizardPage /></MemoryRouter>);
+    fireEvent.change(await screen.findByLabelText('env.ticket_number'), { target: { value: 'TICKET-42' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.click(await screen.findByRole('checkbox'));
+
+    await waitFor(() => expect(copyBasket).toHaveBeenCalledWith('basket'));
+    expect(removeBasketCase).toHaveBeenCalledWith('basket-copy', 'case-copy');
+  });
+
+  it('saves benchmark configuration without creating a run', async () => {
+    await i18n.changeLanguage('en');
+    render(<MemoryRouter initialEntries={['/benchmark/new?benchmarkId=benchmark']}><BenchmarkWizardPage /></MemoryRouter>);
+    fireEvent.change(await screen.findByLabelText('env.ticket_number'), { target: { value: 'TICKET-42' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(updateBenchmark).toHaveBeenCalledOnce());
+    expect(createBenchmark).not.toHaveBeenCalled();
+    expect(launchBenchmark).not.toHaveBeenCalled();
   });
 
   it('updates form labels when the language changes', async () => {
@@ -54,12 +112,7 @@ describe('BenchmarkWizardPage localization', () => {
 
   it('uses catalog selectors and keeps the base text in collapsed sections', async () => {
     await i18n.changeLanguage('ru');
-    localStorage.setItem('hgsdlc.benchmark.v3.wizard', JSON.stringify({
-      projectId: 'project', referenceFlow: 'reference', challengerFlow: 'challenger', aliases: ['code'],
-      gateMode: 'AUTOMATIC', judgeName: 'Judge', judgeModel: 'model', skills: [], subagents: [],
-      additionalInstruction: '', additionalSchemaJson: '',
-    }));
-    render(<MemoryRouter><BenchmarkWizardPage /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/benchmark/new?benchmarkId=benchmark']}><BenchmarkWizardPage /></MemoryRouter>);
     expect(await screen.findByText('Сценарий 1 · эталон')).toBeInTheDocument();
     const envInput = await screen.findByLabelText('env.ticket_number');
     expect(screen.getByRole('button', { name: 'Продолжить' })).toBeDisabled();
@@ -89,12 +142,9 @@ describe('BenchmarkWizardPage localization', () => {
       status: 'choice_required', active_adapters: [
         { id: 'adapter-a', display_name: 'Adapter A' }, { id: 'adapter-b', display_name: 'Adapter B' },
       ] }]);
-    localStorage.setItem('hgsdlc.benchmark.v3.wizard', JSON.stringify({
-      projectId: 'project', referenceFlow: 'reference', challengerFlow: 'challenger', aliases: ['code'],
-      gateMode: 'MANUAL', judgeName: 'Judge', judgeModel: 'model', skills: [], subagents: [],
-      additionalInstruction: '', additionalSchemaJson: '',
-    }));
-    render(<MemoryRouter><BenchmarkWizardPage /></MemoryRouter>);
+    vi.mocked(getBenchmark).mockResolvedValue({ ...definition,
+      config: { ...definition.config, gateMode: 'MANUAL' } });
+    render(<MemoryRouter initialEntries={['/benchmark/new?benchmarkId=benchmark']}><BenchmarkWizardPage /></MemoryRouter>);
     fireEvent.change(await screen.findByLabelText('env.ticket_number'), { target: { value: 'TICKET-42' } });
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
     fireEvent.mouseDown(screen.getByText('Select adapter'));

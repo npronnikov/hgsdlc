@@ -79,6 +79,7 @@ const AnalyticsPage = lazyWithRetry(() => import('@domains/analytics').then((m) 
 const SettingsPage = lazyWithRetry(() => import('@domains/platform').then((m) => ({ default: m.SettingsPage })));
 const BenchmarkRegistryPage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.RegistryPage })));
 const BenchmarkWizardPage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.WizardPage })));
+const BenchmarkDefinitionPage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.BenchmarkDefinitionPage })));
 const BenchmarkRunPage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.BenchmarkRunPage })));
 
 /**
@@ -290,7 +291,15 @@ export function AppRoutes(): JSX.Element {
           }
         />
         <Route
-          path="benchmark/:runId"
+          path="benchmark/:benchmarkId"
+          element={
+            <RequireBenchmark>
+              <BenchmarkDefinitionPage />
+            </RequireBenchmark>
+          }
+        />
+        <Route
+          path="benchmark/runs/:runId"
           element={
             <RequireBenchmark>
               <BenchmarkRunPage />
