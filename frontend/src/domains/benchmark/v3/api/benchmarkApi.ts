@@ -77,7 +77,7 @@ export interface Evaluation {
   attempt: number;
   status: string;
   schemaHash: string;
-  reference: Score | null;
+  reference: ReferenceMetrics | null;
   challenger: Score | null;
   errors: string[];
   createdAt: string;
@@ -101,12 +101,18 @@ export interface Score {
   findings: string[];
 }
 
-export interface Aggregate {
+export type ReferenceMetrics = Pick<Score, 'completeness' | 'correctness' | 'test_coverage'
+  | 'critical_vulnerabilities' | 'critical_errors'>;
+
+export interface AggregateMetrics {
   completeness: number | null;
   correctness: number | null;
   test_coverage: number | null;
   critical_vulnerabilities: number | null;
   critical_errors: number | null;
+}
+
+export interface Aggregate extends AggregateMetrics {
   pass: number;
   fail: number;
 }
@@ -117,7 +123,7 @@ export interface ComparisonSummary {
   coverage: number;
   schema_hash: string;
   evaluation_ids: string[];
-  reference: Aggregate;
+  reference: AggregateMetrics;
   challenger: Aggregate;
   excluded_cases: Array<{ case_id: string; status: string }>;
 }
@@ -207,6 +213,14 @@ export interface BenchmarkDefinition {
   updatedAt: string;
   runs: BenchmarkRun[];
   envKeys: string[];
+}
+
+export function deleteBenchmark(id: string): Promise<void> {
+  return apiRequest<void>(`${root}/benchmarks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export function deleteBenchmarkRun(id: string): Promise<void> {
+  return apiRequest<void>(`${root}/runs/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 export function listSources(projectId: string, referenceFlow: string, aliases: string[]): Promise<SourceRun[]> {

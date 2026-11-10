@@ -1,9 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '@shared/i18n/index';
-import { getBenchmarkCase, getBenchmarkReport, getJudgeLog, retryFinalJudge, type Report } from '../api/benchmarkApi';
+import { deleteBenchmarkRun, getBenchmarkCase, getBenchmarkReport, getJudgeLog, retryFinalJudge, type Report } from '../api/benchmarkApi';
 import { BenchmarkRunPage } from './BenchmarkRunPage';
 import { BenchmarkCasePage } from './BenchmarkCasePage';
 
@@ -11,6 +11,7 @@ vi.mock('@app/shell', () => ({ HeaderActionsPortal: ({ children }: { children: R
 vi.mock('../api/benchmarkApi', () => ({
   getBenchmarkReport: vi.fn(), getBenchmarkCase: vi.fn(), getJudgeLog: vi.fn(), recordDecision: vi.fn(),
   retryFinalJudge: vi.fn(), cancelBenchmarkCase: vi.fn(),
+  deleteBenchmarkRun: vi.fn(),
 }));
 
 const runId = '12345678-0000-4000-8000-000000000001';
@@ -39,6 +40,24 @@ const report: Report = {
 
 describe('BenchmarkRunPage', () => {
   beforeEach(() => { vi.mocked(getBenchmarkReport).mockResolvedValue(report); });
+
+  it('deletes a completed run and returns to its benchmark', async () => {
+    await i18n.changeLanguage('en');
+    vi.mocked(deleteBenchmarkRun).mockReset().mockResolvedValue(undefined);
+    vi.mocked(getBenchmarkReport).mockResolvedValue({ ...report, run: { ...report.run, status: 'COMPLETED' } });
+    render(<MemoryRouter initialEntries={[`/benchmark/runs/${runId}`]}><Routes>
+      <Route path="/benchmark/runs/:runId" element={<BenchmarkRunPage />} />
+      <Route path="/benchmark/:benchmarkId" element={<div>Benchmark details</div>} />
+    </Routes></MemoryRouter>);
+
+    expect(await screen.findByText('0 / 1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete run' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete run' }));
+
+    await waitFor(() => expect(deleteBenchmarkRun).toHaveBeenCalledWith(runId));
+    expect(await screen.findByText('Benchmark details')).toBeInTheDocument();
+  });
 
   it.each([
     ['en', 'Different Flows', 'Automatic', 'Gate mode', 'Judge'],
@@ -126,7 +145,7 @@ describe('BenchmarkRunPage', () => {
     completed.summary = { total_cases: 1, comparable_cases: 1, coverage: 1, schema_hash: 'schema',
       evaluation_ids: ['evaluation-1'], excluded_cases: [],
       reference: { completeness: 90, correctness: 90, test_coverage: 90, critical_vulnerabilities: 0,
-        critical_errors: 0, pass: 1, fail: 0 },
+        critical_errors: 0 },
       challenger: { completeness: 100, correctness: 100, test_coverage: 100, critical_vulnerabilities: 0,
         critical_errors: 0, pass: 0, fail: 1 } };
     completed.recommendation = { id: 'recommendation-1', snapshotId: 'snapshot-1', flow: 'challenger@2',
@@ -151,13 +170,13 @@ describe('BenchmarkRunPage', () => {
     completed.summary = { total_cases: 1, comparable_cases: 1, coverage: 1, schema_hash: 'schema',
       evaluation_ids: ['evaluation-1'], excluded_cases: [],
       reference: { completeness: 90, correctness: 90, test_coverage: 90, critical_vulnerabilities: 0,
-        critical_errors: 0, pass: 1, fail: 0 },
+        critical_errors: 0 },
       challenger: { completeness: 95, correctness: 95, test_coverage: 95, critical_vulnerabilities: 0,
         critical_errors: 0, pass: 1, fail: 0 } };
     completed.evaluations = [{ id: 'evaluation-1', caseId: completed.run.cases[0]!.id, attempt: 1,
       status: 'VALID', schemaHash: 'schema', createdAt: '2026-11-09T09:30:00Z', errors: [],
       reference: { completeness: 90, correctness: 90, test_coverage: 90, critical_vulnerabilities: 0,
-        critical_errors: 0, verdict: 'PASS', summary: '', findings: [] },
+        critical_errors: 0 },
       challenger: { completeness: 95, correctness: 95, test_coverage: 95, critical_vulnerabilities: 0,
         critical_errors: 0, verdict: 'PASS', summary: '', findings: [] } }];
     completed.recommendation = { id: 'recommendation-1', snapshotId: 'snapshot-1', flow: 'challenger@2',
@@ -168,7 +187,8 @@ describe('BenchmarkRunPage', () => {
     </Routes></MemoryRouter>);
 
     expect(await screen.findByText('Рекомендовать кандидата')).toBeInTheDocument();
-    expect(container.querySelector('.bm-recommendation--success')).toHaveTextContent('прошли все кейсы');
+    expect(container.querySelector('.bm-recommendation--success')).toHaveTextContent('прошёл все кейсы');
+    expect(screen.getByText('Принятый эталон')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Действия' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Решение пользователя' }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
@@ -184,7 +204,10 @@ describe('BenchmarkRunPage', () => {
     completed.run.cases[0]!.candidateRunAvailable = true;
     const evaluation = {
       id: '00000000-0000-4000-8000-000000000006', caseId: completed.run.cases[0]!.id,
-      attempt: 1, status: 'VALID', schemaHash: 'hash', reference: null, challenger: null,
+      attempt: 1, status: 'VALID', schemaHash: 'hash',
+      reference: { completeness: 70, correctness: 75, test_coverage: 30, critical_vulnerabilities: 0, critical_errors: 0 },
+      challenger: { completeness: 70, correctness: 75, test_coverage: 30, critical_vulnerabilities: 0,
+        critical_errors: 0, verdict: 'PASS' as const, summary: 'Same result', findings: [] },
       errors: [], createdAt: '2026-11-09T09:20:00Z',
     };
     completed.evaluations = [evaluation];
@@ -212,6 +235,10 @@ describe('BenchmarkRunPage', () => {
 
     expect(screen.queryByRole('link', { name: 'Back to benchmark run' })).not.toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Retry Judge' })).toBeInTheDocument();
+    expect(screen.getByText('Same result')).toBeInTheDocument();
+    expect(screen.getByText('Candidate verdict')).toBeInTheDocument();
+    expect(screen.getByText('Completeness').closest('tr')).toHaveTextContent(/70.*70/);
+    expect(screen.getByText('Tested scenarios').closest('tr')).toHaveTextContent(/30.*30/);
     const sourceLink = screen.getByRole('link', { name: '00000000-0000-4000-8000-000000000004' });
     const caseDetails = sourceLink.closest('.ant-descriptions-view');
     const fieldValue = (label: string) => screen.getByText(label).closest('th')?.nextElementSibling;

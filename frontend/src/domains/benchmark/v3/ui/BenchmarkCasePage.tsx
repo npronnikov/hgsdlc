@@ -1,9 +1,9 @@
-import { Alert, Button, Card, Collapse, Descriptions, Empty, Modal, Spin, Tabs, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Collapse, Descriptions, Empty, Modal, Spin, Table, Tabs, Tag, Typography } from 'antd';
 import { Link, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import { useBenchmarkCase, useJudgeAttemptLog } from '../hooks/useBenchmarkCase';
-import type { BenchmarkTokenUsage } from '../api/benchmarkApi';
+import type { BenchmarkTokenUsage, ReferenceMetrics } from '../api/benchmarkApi';
 import { BenchmarkBadge } from './BenchmarkShared';
 import './benchmark.css';
 
@@ -48,6 +48,13 @@ function JudgeAttemptLog({ runId, caseId, evaluationId, running }: {
 }
 
 const fullRowSpan = 'filled' as const;
+const scoreKeys: Array<keyof ReferenceMetrics> = [
+  'completeness', 'correctness', 'test_coverage', 'critical_vulnerabilities', 'critical_errors',
+];
+const scoreLabels: Record<keyof ReferenceMetrics, string> = {
+  completeness: 'completeness', correctness: 'correctness', test_coverage: 'testCoverage',
+  critical_vulnerabilities: 'criticalVulnerabilities', critical_errors: 'criticalErrors',
+};
 
 export function BenchmarkCasePage(): JSX.Element {
   const { runId, caseId } = useParams();
@@ -117,11 +124,17 @@ export function BenchmarkCasePage(): JSX.Element {
         { key: 'result', label: t('benchRebuild.verdict'), children: detail.evaluations.length
           ? detail.evaluations.map((evaluation) => <div key={evaluation.id} className="bm-evaluation">
             <p>{t('benchRebuild.attempt')} {evaluation.attempt} <BenchmarkBadge value={evaluation.status} /></p>
-            {evaluation.status === 'VALID' ? <div className="bm-review-grid">
-              <div><strong>{t('benchRebuild.reference')}</strong><p>{evaluation.reference?.summary}</p><BenchmarkBadge value={evaluation.reference?.verdict} />
-                <ul>{evaluation.reference?.findings.map((finding, index) => <li key={index}>{finding}</li>)}</ul></div>
-              <div><strong>{t('benchRebuild.challenger')}</strong><p>{evaluation.challenger?.summary}</p><BenchmarkBadge value={evaluation.challenger?.verdict} />
-                <ul>{evaluation.challenger?.findings.map((finding, index) => <li key={index}>{finding}</li>)}</ul></div>
+            {evaluation.status === 'VALID' ? <div>
+              <Table size="small" pagination={false} rowKey="key" dataSource={scoreKeys.map((key) => ({ key }))}
+                columns={[
+                  { title: t('benchRebuild.metricName'), dataIndex: 'key', render: (key: keyof ReferenceMetrics) => t(`benchRebuild.${scoreLabels[key]}`) },
+                  { title: t('benchRebuild.reference'), key: 'reference', render: (_, row) => evaluation.reference?.[row.key] ?? '—' },
+                  { title: t('benchRebuild.challenger'), key: 'challenger', render: (_, row) => evaluation.challenger?.[row.key] ?? '—' },
+                ]} />
+              <p className="bm-muted">{t('benchRebuild.metricExplanation')}</p>
+              <strong>{t('benchRebuild.candidateVerdict')}</strong><p>{evaluation.challenger?.summary}</p>
+              <BenchmarkBadge value={evaluation.challenger?.verdict} />
+              <ul>{evaluation.challenger?.findings.map((finding, index) => <li key={index}>{finding}</li>)}</ul>
             </div> : <Typography.Text type="secondary">{evaluation.errors.join('; ')}</Typography.Text>}
           </div>) : <Empty description={t('benchRebuild.noScoresYet')} /> },
         { key: 'log', label: t('benchRebuild.judgeLog'), children: detail.evaluations.length && runId

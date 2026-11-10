@@ -7,8 +7,8 @@ import { BenchmarkWizardPage } from './BenchmarkWizardPage';
 import { copyBasket, createBenchmark, getBenchmark, getJudgeDefaults, launchBenchmark, listSources,
   removeBasketCase, updateBenchmark,
   type BenchmarkDefinition } from '../api/benchmarkApi';
-import { fetchExternalGatePreflight, fetchFlowDetails, preflightRunModels } from '@domains/runtime/run-launch/api/runLaunchApi';
-import { querySkills, querySubagents } from '@domains/runtime/flow-editor/api';
+import { fetchExternalGatePreflight, preflightRunModels } from '@domains/runtime/run-launch/api/runLaunchApi';
+import { fetchFlowVersion, fetchVersions, querySkills, querySubagents } from '@domains/runtime/flow-editor/api';
 
 vi.mock('@app/shell', () => ({ HeaderActionsPortal: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock('@domains/project/projects/api/projectsApi', () => ({ listProjects: vi.fn().mockResolvedValue([]) }));
@@ -16,12 +16,14 @@ vi.mock('@domains/runtime/run-launch/api/runLaunchApi', () => ({
   fetchExternalGatePreflight: vi.fn().mockResolvedValue([]),
   fetchFlows: vi.fn().mockResolvedValue([{ flow_id: 'challenger', canonical_name: 'challenger',
     coding_agent: 'qwen', status: 'published' }]),
-  fetchFlowDetails: vi.fn().mockResolvedValue({ flow_yaml: 'nodes:\n  - type: ai\n    instruction: "Use ${env.ticket_number}"\n' }),
   preflightRunModels: vi.fn().mockResolvedValue({ available_models: [
     { model_id: 'model', name: 'Model X' }, { model_id: 'other', name: 'Model Y' },
   ], selected_model: 'model', defaulted_node_ids: [], unavailable_model_nodes: [] }),
 }));
 vi.mock('@domains/runtime/flow-editor/api', () => ({
+  fetchVersions: vi.fn().mockResolvedValue([{ flow_id: 'challenger', version: '1',
+    canonical_name: 'challenger', status: 'published' }]),
+  fetchFlowVersion: vi.fn().mockResolvedValue({ flow_yaml: 'nodes:\n  - type: ai\n    instruction: "Use ${env.ticket_number}"\n' }),
   querySkills: vi.fn().mockResolvedValue([{ canonical: 'review@1', name: 'Review', version: '1',
     codingAgent: 'qwen', status: 'published', lifecycleStatus: 'active' }]),
   querySubagents: vi.fn().mockResolvedValue([{ canonical: 'security@1', name: 'Security', version: '1',
@@ -56,6 +58,9 @@ describe('BenchmarkWizardPage localization', () => {
     vi.mocked(copyBasket).mockReset();
     vi.mocked(removeBasketCase).mockReset();
     vi.mocked(fetchExternalGatePreflight).mockReset().mockResolvedValue([]);
+    vi.mocked(fetchVersions).mockReset().mockResolvedValue([{ flow_id: 'challenger', version: '1',
+      canonical_name: 'challenger', status: 'published' }]);
+    vi.mocked(fetchFlowVersion).mockReset().mockResolvedValue({ flow_yaml: 'nodes:\n  - type: ai\n    instruction: "Use ${env.ticket_number}"\n' });
   });
 
   it('copies saved cases before changing the basket in the editor', async () => {
@@ -110,6 +115,31 @@ describe('BenchmarkWizardPage localization', () => {
     expect(getJudgeDefaults).toHaveBeenCalledWith('en');
   });
 
+  it('offers the latest published version and draft with a warning', async () => {
+    await i18n.changeLanguage('en');
+    vi.mocked(fetchVersions).mockResolvedValue([
+      { flow_id: 'challenger', version: '3', canonical_name: 'challenger@3', status: 'draft' },
+      { flow_id: 'challenger', version: '2', canonical_name: 'challenger@2', status: 'published' },
+      { flow_id: 'challenger', version: '1', canonical_name: 'challenger@1', status: 'published' },
+    ]);
+    vi.mocked(getBenchmark).mockResolvedValue({ ...definition,
+      config: { ...definition.config, challengerFlow: 'challenger@3' } });
+    render(<MemoryRouter initialEntries={['/benchmark/new?benchmarkId=benchmark']}><BenchmarkWizardPage /></MemoryRouter>);
+
+    const warning = i18n.t('benchRebuild.draftFlowWarning');
+    const warningTrigger = await screen.findByLabelText(warning);
+    fireEvent.mouseEnter(warningTrigger);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(warning);
+    expect(fetchFlowVersion).toHaveBeenCalledWith('challenger', '3');
+    await waitFor(() => expect(fetchExternalGatePreflight).toHaveBeenCalledWith(
+      'project', 'challenger@3', expect.any(AbortSignal), true));
+
+    fireEvent.mouseDown(screen.getAllByRole('combobox')[2]!);
+    expect(await screen.findByText('challenger · challenger@2')).toBeInTheDocument();
+    expect(screen.getAllByText('challenger · challenger@3 (Draft)')).toHaveLength(2);
+    expect(screen.queryByText('challenger · challenger@1')).not.toBeInTheDocument();
+  });
+
   it('uses catalog selectors and keeps the base text in collapsed sections', async () => {
     await i18n.changeLanguage('ru');
     render(<MemoryRouter initialEntries={['/benchmark/new?benchmarkId=benchmark']}><BenchmarkWizardPage /></MemoryRouter>);
@@ -118,7 +148,7 @@ describe('BenchmarkWizardPage localization', () => {
     expect(screen.getByRole('button', { name: 'Продолжить' })).toBeDisabled();
     fireEvent.change(envInput, { target: { value: 'TICKET-42' } });
     expect(screen.getByRole('button', { name: 'Продолжить' })).toBeEnabled();
-    expect(fetchFlowDetails).toHaveBeenCalledWith('challenger');
+    expect(fetchFlowVersion).toHaveBeenCalledWith('challenger', '1');
     fireEvent.click(screen.getByRole('button', { name: /Судья/ }));
     expect(await screen.findByText('Model X (model)')).toBeInTheDocument();
     expect(preflightRunModels).toHaveBeenCalled();

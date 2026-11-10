@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
 import java.util.List;
@@ -26,6 +27,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -78,7 +80,7 @@ class BenchmarkRunLaunchTest {
         WorkflowRepository flows = mock(WorkflowRepository.class);
         FlowVersion reference = FlowVersion.builder().flowId("reference").status(FlowStatus.PUBLISHED)
                 .flowYaml("yaml").codingAgent("qwen").build();
-        FlowVersion challenger = FlowVersion.builder().flowId("challenger").status(FlowStatus.PUBLISHED)
+        FlowVersion challenger = FlowVersion.builder().flowId("challenger").status(FlowStatus.DRAFT)
                 .flowYaml("yaml").codingAgent("qwen").build();
         when(flows.findFirstByCanonicalName("reference@1")).thenReturn(Optional.of(reference));
         when(flows.findFirstByCanonicalName("challenger@1")).thenReturn(Optional.of(challenger));
@@ -110,5 +112,8 @@ class BenchmarkRunLaunchTest {
         assertEquals(1, second.cases().size());
         assertNotEquals(first.cases().getFirst().id(), second.cases().getFirst().id());
         assertEquals(first.configHash(), second.configHash());
+
+        reference.setStatus(FlowStatus.DRAFT);
+        assertThrows(ValidationException.class, () -> service.validateDraft(config));
     }
 }

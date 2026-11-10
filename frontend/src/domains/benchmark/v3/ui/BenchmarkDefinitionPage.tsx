@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Card, Descriptions, Dropdown, Empty, Spin, Table } from 'antd';
+import { Alert, Button, Card, Descriptions, Dropdown, Empty, Modal, Spin, Table } from 'antd';
 import { DownOutlined, HolderOutlined } from '@ant-design/icons';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
-import { getBenchmark, launchBenchmark, type BenchmarkDefinition, type BenchmarkRun } from '../api/benchmarkApi';
+import { deleteBenchmark, deleteBenchmarkRun, getBenchmark, launchBenchmark, type BenchmarkDefinition, type BenchmarkRun } from '../api/benchmarkApi';
 import { BenchmarkBadge } from './BenchmarkShared';
 import './benchmark.css';
+
+const canDeleteRun = (run: BenchmarkRun): boolean => ['COMPLETED', 'FAILED', 'CANCELLED', 'DRAFT'].includes(run.status);
 
 export function BenchmarkDefinitionPage(): JSX.Element {
   const { benchmarkId } = useParams();
@@ -16,6 +18,7 @@ export function BenchmarkDefinitionPage(): JSX.Element {
   const [benchmark, setBenchmark] = useState<BenchmarkDefinition | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<BenchmarkRun | 'benchmark' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -42,6 +45,22 @@ export function BenchmarkDefinitionPage(): JSX.Element {
     finally { setBusy(false); }
   };
 
+  const remove = async (): Promise<void> => {
+    if (!benchmark || !deleteTarget || busy) return;
+    setBusy(true); setError(null);
+    try {
+      if (deleteTarget === 'benchmark') {
+        await deleteBenchmark(benchmark.id);
+        navigate('/benchmark');
+      } else {
+        await deleteBenchmarkRun(deleteTarget.id);
+        setDeleteTarget(null);
+        setBenchmark(await getBenchmark(benchmark.id));
+      }
+    } catch (cause) { setError(cause instanceof Error ? cause.message : t('benchRebuild.deleteFailed')); }
+    finally { setBusy(false); }
+  };
+
   if (loading && !benchmark) return <div className="bm-loading"><Spin /></div>;
   if (!benchmark) return <Alert type="error" showIcon message={error} action={<Button onClick={() => void load()}>{t('common.retry')}</Button>} />;
 
@@ -50,9 +69,12 @@ export function BenchmarkDefinitionPage(): JSX.Element {
       <Dropdown trigger={['click']} menu={{ items: [
         { key: 'launch', label: benchmark.runs.length ? t('benchRebuild.launchAgain') : t('benchRebuild.launch') },
         { key: 'edit', label: t('benchRebuild.editDraft') },
+        { key: 'delete', label: t('benchRebuild.deleteBenchmark'), danger: true,
+          disabled: benchmark.runs.some((run) => !canDeleteRun(run)) },
       ], onClick: ({ key }) => {
         if (key === 'launch') void launch();
         if (key === 'edit') navigate(`/benchmark/new?benchmarkId=${benchmark.id}`);
+        if (key === 'delete') setDeleteTarget('benchmark');
       } }}>
         <Button className="bm-primary" type="primary" loading={busy} icon={<HolderOutlined aria-hidden="true" />}>
           {t('common.actions')} <DownOutlined aria-hidden="true" />
@@ -93,7 +115,20 @@ export function BenchmarkDefinitionPage(): JSX.Element {
           { title: t('benchRebuild.configVersion'), dataIndex: 'benchmarkVersion', key: 'configVersion' },
           { title: t('benchRebuild.status'), key: 'status', render: (_, run) => <BenchmarkBadge value={run.status} /> },
           { title: t('benchRebuild.cases'), key: 'cases', render: (_, run) => run.cases.length },
+          { title: t('common.actions'), key: 'actions', render: (_, run) => <Button danger size="small"
+            disabled={!canDeleteRun(run)} title={!canDeleteRun(run) ? t('benchRebuild.deleteActiveHint') : undefined}
+            onClick={() => setDeleteTarget(run)}>
+            {t('benchRebuild.deleteRun')}
+          </Button> },
         ]} pagination={{ pageSize: 10 }} /> : <Empty description={t('benchRebuild.noBenchmarkRuns')} />}
     </Card>
+    <Modal open={deleteTarget !== null} title={t(deleteTarget === 'benchmark' ? 'benchRebuild.deleteBenchmark' : 'benchRebuild.deleteRun')}
+      okText={t(deleteTarget === 'benchmark' ? 'benchRebuild.deleteBenchmark' : 'benchRebuild.deleteRun')}
+      okButtonProps={{ danger: true }} confirmLoading={busy} onOk={() => void remove()}
+      onCancel={() => { if (!busy) setDeleteTarget(null); }}>
+      <p>{deleteTarget === 'benchmark'
+        ? t('benchRebuild.deleteBenchmarkConfirm', { count: benchmark.runs.length })
+        : t('benchRebuild.deleteRunConfirm')}</p>
+    </Modal>
   </div>;
 }

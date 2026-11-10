@@ -32,15 +32,19 @@ class BenchmarkJudgeDefaultsTest {
     }
 
     @Test
-    void additionalSchemaExtendsBothResultsWithoutChangingCoreFields() throws Exception {
+    void additionalSchemaExtendsCandidateResultWithoutChangingCoreFields() throws Exception {
         String addition = """
                 {"properties":{"maintainability":{"type":"integer","minimum":0,"maximum":5}},
                  "required":["maintainability"]}
                 """;
         String merged = defaults.schema(addition);
         var result = json.readTree(merged).path("$defs").path("result");
+        var reference = json.readTree(merged).path("$defs").path("metrics");
+        assertEquals("#/$defs/metrics", json.readTree(merged).path("properties").path("reference").path("$ref").asText());
         assertEquals(100, result.path("properties").path("correctness").path("maximum").asInt());
         assertEquals(5, result.path("properties").path("maintainability").path("maximum").asInt());
+        assertFalse(reference.path("properties").has("maintainability"));
+        assertFalse(reference.path("properties").has("verdict"));
         assertTrue(result.path("required").toString().contains("maintainability"));
         assertEquals(addition.replaceAll("\\s+", ""),
                 defaults.additionalSchema(merged).replaceAll("\\s+", ""));

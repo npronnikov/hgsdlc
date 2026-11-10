@@ -17,51 +17,52 @@ class BenchmarkRecommendationPolicyTest {
 
     @Test
     void failedChallengerCannotBeRecommendedDespiteHigherScores() {
-        var choice = BenchmarkReportService.recommend(List.of(evaluation("PASS", 90, "FAIL", 100)),
+        var choice = BenchmarkReportService.recommend(List.of(evaluation("FAIL", 70, 100)),
                 REFERENCE, CHALLENGER, 1);
 
         assertEquals(REFERENCE, choice.flow());
     }
 
     @Test
-    void challengerThatPassesWhileReferenceFailsIsRecommended() {
-        var choice = BenchmarkReportService.recommend(List.of(evaluation("FAIL", 100, "PASS", 90)),
+    void improvedPassingChallengerIsRecommended() {
+        var choice = BenchmarkReportService.recommend(List.of(evaluation("PASS", 70, 80)),
                 REFERENCE, CHALLENGER, 1);
 
         assertEquals(CHALLENGER, choice.flow());
     }
 
     @Test
-    void neitherFlowIsRecommendedWhenBothFailOrCoverageIsIncomplete() {
-        assertNull(BenchmarkReportService.recommend(List.of(evaluation("FAIL", 90, "FAIL", 100)),
-                REFERENCE, CHALLENGER, 1).flow());
-        assertNull(BenchmarkReportService.recommend(List.of(evaluation("PASS", 90, "PASS", 100)),
+    void incompleteCoverageCannotRecommendCandidate() {
+        assertNull(BenchmarkReportService.recommend(List.of(evaluation("PASS", 70, 80)),
                 REFERENCE, CHALLENGER, 2).flow());
     }
 
     @Test
-    void scoresChooseLeaderOnlyWhenBothFlowsPassAllCases() {
-        assertEquals(CHALLENGER, BenchmarkReportService.recommend(
-                List.of(evaluation("PASS", 90, "PASS", 100)), REFERENCE, CHALLENGER, 1).flow());
+    void parityWithMeasuredReferenceIsNotAnImprovement() {
         assertNull(BenchmarkReportService.recommend(
-                List.of(evaluation("PASS", 90, "PASS", 90)), REFERENCE, CHALLENGER, 1).flow());
+                List.of(evaluation("PASS", 70, 70)), REFERENCE, CHALLENGER, 1).flow());
     }
 
-    private static BenchmarkReportService.Evaluation evaluation(String referenceVerdict, int referenceScore,
-                                                                 String challengerVerdict, int challengerScore) {
+    private static BenchmarkReportService.Evaluation evaluation(String challengerVerdict,
+                                                                 int referenceScore, int challengerScore) {
         return new BenchmarkReportService.Evaluation(UUID.randomUUID(), UUID.randomUUID(), 1, "VALID", "schema",
-                score(referenceVerdict, referenceScore), score(challengerVerdict, challengerScore),
+                score(referenceScore), score(challengerVerdict, challengerScore),
                 List.of(), java.time.Instant.now());
     }
 
-    private static JsonNode score(String verdict, int total) {
+    private static JsonNode score(int points) {
         var result = JSON.createObjectNode();
-        result.put("verdict", verdict);
-        result.put("completeness", total);
-        result.put("correctness", total);
-        result.put("test_coverage", total);
+        result.put("completeness", points);
+        result.put("correctness", points);
+        result.put("test_coverage", points);
         result.put("critical_vulnerabilities", 0);
         result.put("critical_errors", 0);
+        return result;
+    }
+
+    private static JsonNode score(String verdict, int points) {
+        var result = score(points).deepCopy();
+        ((com.fasterxml.jackson.databind.node.ObjectNode) result).put("verdict", verdict);
         return result;
     }
 }

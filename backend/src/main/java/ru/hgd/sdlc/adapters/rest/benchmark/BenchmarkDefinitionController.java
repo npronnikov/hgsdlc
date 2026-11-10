@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkBasketService;
+import ru.hgd.sdlc.application.benchmark.BenchmarkDeletionService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkDefinitionService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkRunService;
 import ru.hgd.sdlc.domain.auth.User;
@@ -30,6 +32,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class BenchmarkDefinitionController {
     private final BenchmarkDefinitionService definitions;
+    private final BenchmarkDeletionService deletion;
     private final BenchmarkBasketService baskets;
     private final AuthorizationService authorization;
 
@@ -59,6 +62,13 @@ public class BenchmarkDefinitionController {
         var definition = definitions.get(id);
         authorization.requireProjectView(definition.projectId(), user);
         return definition;
+    }
+
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@PathVariable UUID id, @AuthenticationPrincipal User user) {
+        get(id, user);
+        deletion.deleteBenchmark(id);
     }
 
     @PutMapping("/{id}")

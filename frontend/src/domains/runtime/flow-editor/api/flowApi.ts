@@ -46,6 +46,7 @@ export interface FlowApiResponse {
 export interface FlowVersionApiEntry {
   version: string;
   status: string;
+  title?: string;
   scope?: string;
   flow_id?: string;
   resource_version?: number;

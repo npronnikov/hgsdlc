@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Card, Checkbox, Collapse, Empty, Input, Select, Space, Spin, Table, Typography } from 'antd';
+import { Alert, Button, Card, Checkbox, Collapse, Empty, Input, Select, Space, Spin, Table, Tooltip, Typography } from 'antd';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import { listProjects, type Project } from '@domains/project/projects/api/projectsApi';
-import { fetchExternalGatePreflight, fetchFlowDetails, fetchFlows, preflightRunModels,
+import { fetchExternalGatePreflight, fetchFlows, preflightRunModels,
   type ExternalGatePreflightNode } from '@domains/runtime/run-launch/api/runLaunchApi';
 import { parseFlowSnapshot } from '@domains/runtime/run-launch/hooks/runLaunchHelpers';
 import { collectRequiredEnvVarsFromNodes } from '@shared/lib/envVariables';
 import type { CodingAgentModel } from '@domains/runtime/run-launch/model/types';
-import { querySkills, querySubagents } from '@domains/runtime/flow-editor/api';
+import { fetchFlowVersion, fetchVersions, querySkills, querySubagents } from '@domains/runtime/flow-editor/api';
 import type { CatalogItem } from '@domains/runtime/lib/types';
 import type { PipelineFlow } from '@domains/project/pipeline';
 import {
@@ -102,9 +102,16 @@ export function BenchmarkWizardPage(): JSX.Element {
   useEffect(() => {
     let active = true;
     Promise.all([listProjects(), fetchFlows()]).then(async ([projectData, flowData]) => {
+      const versions = await Promise.all(flowData.map(async (flow) => {
+        const allVersions = await fetchVersions(flow.flow_id);
+        return ['published', 'draft'].flatMap((status) => {
+          const version = allVersions.find((item) => item.status.toLowerCase() === status);
+          return version ? [{ ...flow, ...version }] : [];
+        });
+      }));
       if (!active) return;
       setProjects(projectData);
-      setFlows(flowData.filter((flow) => flow.status?.toLowerCase() === 'published'));
+      setFlows(versions.flat());
       if (benchmarkId) {
         try {
           const definition = await getBenchmark(benchmarkId);
@@ -136,7 +143,7 @@ export function BenchmarkWizardPage(): JSX.Element {
     if (!flow) { setRequiredEnvVars([]); setEnvFlow(null); return; }
     let active = true;
     setEnvLoading(true); setEnvError(null); setEnvFlow(null);
-    fetchFlowDetails(flow.flow_id)
+    fetchFlowVersion(flow.flow_id, flow.version || '')
       .then((details) => {
         if (!active) return;
         setRequiredEnvVars(collectRequiredEnvVarsFromNodes(parseFlowSnapshot(details.flow_yaml).rawNodes));
@@ -153,7 +160,8 @@ export function BenchmarkWizardPage(): JSX.Element {
     }
     const controller = new AbortController();
     setGateLoading(true); setGateError(null); setGateNodes([]); setGatePreflightFor(null);
-    fetchExternalGatePreflight(draft.projectId, draft.challengerFlow, controller.signal)
+    fetchExternalGatePreflight(draft.projectId, draft.challengerFlow, controller.signal,
+      flows.find((flow) => flow.canonical_name === draft.challengerFlow)?.status?.toLowerCase() === 'draft')
       .then((nodes) => {
         if (!controller.signal.aborted) {
           setGateNodes(nodes);
@@ -163,7 +171,7 @@ export function BenchmarkWizardPage(): JSX.Element {
       .catch((cause) => { if (!controller.signal.aborted) setGateError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed')); })
       .finally(() => { if (!controller.signal.aborted) setGateLoading(false); });
     return () => controller.abort();
-  }, [draft.projectId, draft.challengerFlow, t]);
+  }, [draft.projectId, draft.challengerFlow, flows, t]);
 
   useEffect(() => {
     if (step !== 1 || !draft.projectId || !draft.referenceFlow || !draft.aliases.length) return;
@@ -178,7 +186,8 @@ export function BenchmarkWizardPage(): JSX.Element {
     if (step !== 3 || !draft.projectId || !draft.challengerFlow) return;
     const controller = new AbortController();
     setModelsLoading(true); setModelsError(null); setModels([]);
-    preflightRunModels(draft.projectId, draft.challengerFlow, undefined, controller.signal)
+    preflightRunModels(draft.projectId, draft.challengerFlow, undefined, controller.signal,
+      flows.find((flow) => flow.canonical_name === draft.challengerFlow)?.status?.toLowerCase() === 'draft')
       .then((result) => {
         if (controller.signal.aborted) return;
         setModels(result.available_models);
@@ -188,7 +197,7 @@ export function BenchmarkWizardPage(): JSX.Element {
       .catch((cause) => { if (!controller.signal.aborted) setModelsError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed')); })
       .finally(() => { if (!controller.signal.aborted) setModelsLoading(false); });
     return () => controller.abort();
-  }, [step, draft.projectId, draft.challengerFlow, modelsReload, t]);
+  }, [step, draft.projectId, draft.challengerFlow, flows, modelsReload, t]);
 
   useEffect(() => {
     if (step !== 3) return;
@@ -204,7 +213,12 @@ export function BenchmarkWizardPage(): JSX.Element {
   const project = projects.find((item) => item.id === draft.projectId);
   const aliases = useMemo(() => (project?.repositories || []).map((item) => item.alias).filter((item): item is string => Boolean(item)), [project]);
   const flowOptions = flows.map((flow) => ({ value: flow.canonical_name || flow.flow_id,
-    label: `${flow.title || flow.flow_id} · ${flow.canonical_name || flow.flow_id}` }));
+    label: `${flow.title || flow.flow_id} · ${flow.canonical_name || flow.flow_id}`
+      + (flow.status?.toLowerCase() === 'draft' ? ` (${t('benchRebuild.draftFlowStatus')})` : '') }));
+  const referenceFlowOptions = flowOptions.filter((option) =>
+    flows.find((flow) => flow.canonical_name === option.value)?.status?.toLowerCase() === 'published');
+  const challengerIsDraft = flows.find((flow) => flow.canonical_name === draft.challengerFlow)
+    ?.status?.toLowerCase() === 'draft';
   const codingAgent = flows.find((flow) => flow.canonical_name === draft.challengerFlow)?.coding_agent?.toLowerCase() || '';
   const catalogOptions = (items: CatalogItem[]) => items
     .filter((item) => item.canonical && item.status === 'published'
@@ -332,8 +346,10 @@ export function BenchmarkWizardPage(): JSX.Element {
               changeScope({ projectId: value, aliases: (next?.repositories || []).map((repo) => repo.alias).filter((alias): alias is string => Boolean(alias)) }); }}
             options={projects.map((item) => ({ value: item.id, label: item.name }))} /></div>
           <div className="bm-field"><label>{t('benchRebuild.flow1Reference')}</label><Select showSearch optionFilterProp="label" value={draft.referenceFlow}
-            onChange={(value) => changeScope({ referenceFlow: value })} options={flowOptions} /></div>
-          <div className="bm-field"><label>{t('benchRebuild.flow2Challenger')}</label><Select showSearch optionFilterProp="label" value={draft.challengerFlow}
+            onChange={(value) => changeScope({ referenceFlow: value })} options={referenceFlowOptions} /></div>
+          <div className="bm-field"><label>{t('benchRebuild.flow2Challenger')}{challengerIsDraft && <Tooltip title={t('benchRebuild.draftFlowWarning')}>
+            <span role="img" aria-label={t('benchRebuild.draftFlowWarning')} style={{ marginLeft: 6, cursor: 'help' }}>ⓘ</span>
+          </Tooltip>}</label><Select showSearch optionFilterProp="label" value={draft.challengerFlow}
             onChange={(value) => update({ challengerFlow: value, env: {}, configuredEnvKeys: [], externalGateBindings: {} })} options={flowOptions} /></div>
           <div className="bm-field bm-span-2"><label>{t('benchRebuild.aliases')}</label><Select mode="multiple" value={draft.aliases}
             onChange={(value) => changeScope({ aliases: value })}

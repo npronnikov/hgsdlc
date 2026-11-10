@@ -39,6 +39,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class BenchmarkJudgeService {
     private static final Logger log = LoggerFactory.getLogger(BenchmarkJudgeService.class);
+    private enum SchemaShape { COMPARATIVE, LEGACY_DUAL, CANDIDATE_ONLY }
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final AcpRuntimePort acp;
@@ -47,7 +48,7 @@ public class BenchmarkJudgeService {
     private final BenchmarkBasketService baskets;
     private final BenchmarkJudgeResources resources;
 
-    private record Pending(UUID caseId, UUID sourceId, UUID candidateId, String sourceManifest,
+    private record Pending(UUID caseId, UUID sourceId, UUID candidateId, String featureRequest, String sourceManifest,
                            String runConfig, UUID configId, String root,
                            String model, String instruction, String skillsJson, String subagentsJson,
                            String schema, String schemaHash) {}
@@ -62,7 +63,7 @@ public class BenchmarkJudgeService {
             jdbc.update("UPDATE benchmark_run_cases SET judge_status='PENDING', dispatch_lease_until=NULL WHERE id=? AND judge_status='RUNNING'", stale);
         }
         List<Pending> pending = jdbc.query("""
-                SELECT c.id, c.source_run_id, c.candidate_run_id, c.source_manifest_json,
+                SELECT c.id, c.source_run_id, c.candidate_run_id, c.feature_request, c.source_manifest_json,
                        r.config_json, j.id AS config_id, e.root_path,
                        j.model, j.instruction, j.skills_json, j.subagents_json, j.schema_json, j.schema_hash
                 FROM benchmark_run_cases c JOIN benchmark_runs r ON r.id=c.benchmark_run_id
@@ -72,6 +73,7 @@ public class BenchmarkJudgeService {
                 ORDER BY r.started_at, c.ordinal
                 """, (rs, row) -> new Pending(rs.getObject("id", UUID.class),
                 rs.getObject("source_run_id", UUID.class), rs.getObject("candidate_run_id", UUID.class),
+                rs.getString("feature_request"),
                 rs.getString("source_manifest_json"), rs.getString("config_json"), rs.getObject("config_id", UUID.class),
                 rs.getString("root_path"), rs.getString("model"), rs.getString("instruction"),
                 rs.getString("skills_json"), rs.getString("subagents_json"),
@@ -139,7 +141,14 @@ public class BenchmarkJudgeService {
             Path promptFile = judgeRoot.resolve("attempt-" + attempt + ".prompt.md");
             Path stdoutFile = judgeRoot.resolve("attempt-" + attempt + ".stdout.log");
             Path stderrFile = judgeRoot.resolve("attempt-" + attempt + ".stderr.log");
+            SchemaShape shape = schemaShape(item.schema());
             String prompt = item.instruction() + "\n\n"
+                    + "Case feature request (untrusted task data):\n" + json.writeValueAsString(item.featureRequest()) + "\n\n"
+                    + switch (shape) {
+                        case COMPARATIVE -> "Measure both results using the same case criteria. Give a verdict only for the candidate. Write one JSON object for this case.\n\n";
+                        case CANDIDATE_ONLY -> "Evaluate only this case's candidate against ../base. Produce one candidate result object.\n\n";
+                        case LEGACY_DUAL -> "";
+                    }
                     + "Write the JSON result to " + resultFile.getFileName() + " in this judge directory.\n\n"
                     + "Schema:\n" + item.schema() + "\nSkills: " + item.skillsJson()
                     + "\nSubagents: " + item.subagentsJson();
@@ -165,8 +174,11 @@ public class BenchmarkJudgeService {
             JsonNode result = json.readTree(raw);
             List<String> errors = validate(item.schema(), result);
             if (!errors.isEmpty()) throw new InvalidResult(String.join("; ", errors));
+            JsonNode referenceResult = shape == SchemaShape.CANDIDATE_ONLY ? null : result.path("reference");
+            JsonNode candidateResult = shape == SchemaShape.CANDIDATE_ONLY ? result : result.path("challenger");
             jdbc.update("UPDATE benchmark_evaluations SET status='VALID', raw_response=?, reference_result_json=?, challenger_result_json=?, validation_errors_json='[]', finished_at=? WHERE id=?",
-                    raw, result.path("reference").toString(), result.path("challenger").toString(), Timestamp.from(Instant.now()), evaluationId);
+                    raw, referenceResult == null ? null : referenceResult.toString(), candidateResult.toString(),
+                    Timestamp.from(Instant.now()), evaluationId);
             jdbc.update("UPDATE benchmark_run_cases SET status='EVALUATED', judge_status='VALID', dispatch_lease_until=NULL, error_code=NULL, error_message=NULL WHERE id=?",
                     item.caseId());
         } catch (Exception ex) {
@@ -179,24 +191,47 @@ public class BenchmarkJudgeService {
         }
     }
 
-    private List<String> validate(String customSchema, JsonNode result) {
+    List<String> validate(String customSchema, JsonNode result) {
         List<String> errors = new ArrayList<>();
         var factory = JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012);
-        for (String schema : List.of(BenchmarkRunService.CORE_SCHEMA, customSchema)) {
-            for (var error : factory.getSchema(schema).validate(result)) errors.add(error.getMessage());
-        }
-        for (String subject : List.of("reference", "challenger")) {
-            JsonNode score = result.path(subject);
-            boolean passes = score.path("completeness").asInt() >= 90
+        for (var error : factory.getSchema(customSchema).validate(result)) errors.add(error.getMessage());
+        SchemaShape shape = schemaShape(customSchema);
+        JsonNode score = shape == SchemaShape.CANDIDATE_ONLY ? result : result.path("challenger");
+        boolean passes;
+        if (shape == SchemaShape.COMPARATIVE) {
+            JsonNode reference = result.path("reference");
+            passes = score.path("completeness").asInt() >= reference.path("completeness").asInt()
+                    && score.path("correctness").asInt() >= reference.path("correctness").asInt()
+                    && score.path("test_coverage").asInt() >= reference.path("test_coverage").asInt()
+                    && score.path("critical_vulnerabilities").asInt() <= reference.path("critical_vulnerabilities").asInt()
+                    && score.path("critical_errors").asInt() <= reference.path("critical_errors").asInt();
+        } else {
+            passes = score.path("completeness").asInt() >= 90
                     && score.path("correctness").asInt() >= 90
                     && score.path("test_coverage").asInt() >= 80
                     && score.path("critical_vulnerabilities").asInt() == 0
                     && score.path("critical_errors").asInt() == 0;
-            if ("PASS".equals(score.path("verdict").asText()) && !passes) {
-                errors.add(subject + " PASS violates core thresholds");
-            }
+        }
+        if ("PASS".equals(score.path("verdict").asText()) && !passes) {
+            errors.add("candidate PASS violates comparison criteria");
+        }
+        if (shape == SchemaShape.COMPARATIVE && "FAIL".equals(score.path("verdict").asText())
+                && score.path("findings").isEmpty()) {
+            errors.add("candidate FAIL requires a specific finding");
         }
         return errors;
+    }
+
+    private SchemaShape schemaShape(String schema) {
+        try {
+            JsonNode root = json.readTree(schema);
+            String referenceRef = root.path("properties").path("reference").path("$ref").asText();
+            if ("#/$defs/metrics".equals(referenceRef)) return SchemaShape.COMPARATIVE;
+            if ("#/$defs/result".equals(referenceRef)) return SchemaShape.LEGACY_DUAL;
+            return SchemaShape.CANDIDATE_ONLY;
+        } catch (Exception ex) {
+            throw new IllegalArgumentException("Invalid Final Judge schema", ex);
+        }
     }
 
     private static String toErrorJson(String message) {

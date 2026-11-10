@@ -2,26 +2,29 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Card, Collapse, Descriptions, Dropdown, Empty, Input, Modal, Select, Spin, Table, Tabs, Typography } from 'antd';
 import { DownOutlined, HolderOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
-import { getBenchmarkReport, recordDecision, type BenchmarkCase, type Decision, type Report } from '../api/benchmarkApi';
+import { deleteBenchmarkRun, getBenchmarkReport, recordDecision, type BenchmarkCase, type Decision, type Report } from '../api/benchmarkApi';
 import { BenchmarkBadge, BenchmarkLabel } from './BenchmarkShared';
 import { getBenchmarkRecommendation } from '../model/benchmarkRecommendation';
 import './benchmark.css';
 
 const stageKeys = ['flows', 'basket', 'gates', 'judge', 'review', 'results'] as const;
+const canDeleteRun = (status: string): boolean => ['COMPLETED', 'FAILED', 'CANCELLED', 'DRAFT'].includes(status);
 
 function value(number: number | null): string { return number == null ? '—' : Number.isInteger(number) ? String(number) : number.toFixed(1); }
 
 export function BenchmarkRunPage(): JSX.Element {
   const { runId: id } = useParams();
+  const navigate = useNavigate();
   const { t, i18n } = useTranslation();
   const dateLocale = i18n.resolvedLanguage?.startsWith('ru') ? 'ru-RU' : 'en-US';
   const [report, setReport] = useState<Report | null>(null);
   const [tab, setTab] = useState('overall');
   const [stage, setStage] = useState<(typeof stageKeys)[number]>('results');
   const [decisionOpen, setDecisionOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [decision, setDecision] = useState<Decision['decision']>('ACCEPT');
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
@@ -52,6 +55,17 @@ export function BenchmarkRunPage(): JSX.Element {
     void act(async () => { await recordDecision(id, report.recommendation!.id, decision, comment); setDecisionOpen(false); setComment(''); });
   };
 
+  const remove = async (): Promise<void> => {
+    if (!id || !report || busy) return;
+    setBusy(true); setError(null);
+    try {
+      await deleteBenchmarkRun(id);
+      setDeleteOpen(false);
+      navigate(`/benchmark/${report.run.benchmarkId}`);
+    } catch (cause) { setError(cause instanceof Error ? cause.message : t('benchRebuild.deleteFailed')); }
+    finally { setBusy(false); }
+  };
+
   const cases = report?.run.cases || [];
   const evaluated = cases.filter((item) => item.status === 'EVALUATED').length;
   const latestEvaluations = useMemo(() => {
@@ -76,7 +90,7 @@ export function BenchmarkRunPage(): JSX.Element {
       ? <Typography.Text type="danger">{item.errorMessage}</Typography.Text> : '—' },
     { title: t('benchRebuild.verdict'), key: 'verdict', render: (_, item) => {
       const evaluation = latestEvaluations.get(item.id);
-      return evaluation?.status === 'VALID' ? <span><BenchmarkLabel value={evaluation.reference?.verdict} /> → <BenchmarkLabel value={evaluation.challenger?.verdict} /></span> : '—';
+      return evaluation?.status === 'VALID' ? <BenchmarkLabel value={evaluation.challenger?.verdict} /> : '—';
     } },
   ];
 
@@ -97,9 +111,11 @@ export function BenchmarkRunPage(): JSX.Element {
       <Dropdown trigger={['click']} menu={{ items: [
         ...(canRecordDecision ? [{ key: 'decision', label: t('benchRebuild.userDecision') }] : []),
         { key: 'refresh', label: t('benchRebuild.refresh') },
+        { key: 'delete', label: t('benchRebuild.deleteRun'), danger: true, disabled: !canDeleteRun(run.status) },
       ], onClick: ({ key }) => {
         if (key === 'decision') setDecisionOpen(true);
         if (key === 'refresh') void load();
+        if (key === 'delete') setDeleteOpen(true);
       } }}>
         <Button className="bm-primary" type="primary" icon={<HolderOutlined aria-hidden="true" />}>
           {t('common.actions')} <DownOutlined aria-hidden="true" />
@@ -235,15 +251,15 @@ export function BenchmarkRunPage(): JSX.Element {
               <h2>{t(`benchRebuild.recommendation.${guidance.kind}.title`)}</h2>
               <p>{t(`benchRebuild.recommendation.${guidance.kind}.reason`, {
                 reference: run.referenceFlow, challenger: run.challengerFlow,
-                referenceFails: summary.reference.fail, challengerFails: summary.challenger.fail,
+                challengerFails: summary.challenger.fail,
                 comparable: summary.comparable_cases, total: summary.total_cases,
               })}</p>
               <span>{summary.comparable_cases} / {summary.total_cases} {t('benchRebuild.comparableCases')}</span>
             </div>
             <Card className="bm-inner-card" title={t('benchRebuild.overallByFlow')}>
-              <Table pagination={false} rowKey="flow" scroll={{ x: 850 }} dataSource={[
-                { flow: run.referenceFlow, role: t('benchRebuild.reference'), ...summary.reference },
-                { flow: run.challengerFlow, role: t('benchRebuild.challenger'), ...summary.challenger },
+              <Table pagination={false} rowKey="role" scroll={{ x: 850 }} dataSource={[
+                { flow: run.referenceFlow, role: t('benchRebuild.reference'), isReference: true as const, ...summary.reference },
+                { flow: run.challengerFlow, role: t('benchRebuild.challenger'), isReference: false as const, ...summary.challenger },
               ]} columns={[
                 { title: t('benchRebuild.flow'), dataIndex: 'flow', key: 'flow', render: (text: string, row) => <><strong>{text}</strong><small>{row.role}</small></> },
                 { title: t('benchRebuild.completeness'), dataIndex: 'completeness', key: 'completeness', render: value },
@@ -251,8 +267,11 @@ export function BenchmarkRunPage(): JSX.Element {
                 { title: t('benchRebuild.testCoverage'), dataIndex: 'test_coverage', key: 'test_coverage', render: value },
                 { title: t('benchRebuild.criticalVulnerabilities'), dataIndex: 'critical_vulnerabilities', key: 'critical_vulnerabilities', render: value },
                 { title: t('benchRebuild.criticalErrors'), dataIndex: 'critical_errors', key: 'critical_errors', render: value },
-                { title: t('benchRebuild.verdict'), key: 'verdict', render: (_, row) => t('benchRebuild.verdictCount', { pass: row.pass, fail: row.fail }) },
+                { title: t('benchRebuild.verdict'), key: 'verdict', render: (_, row) => row.isReference
+                  ? t('benchRebuild.acceptedBaseline')
+                  : t('benchRebuild.verdictCount', { pass: row.pass, fail: row.fail }) },
               ]} />
+              <p className="bm-muted">{t('benchRebuild.metricExplanation')}</p>
               <p className="bm-muted">{t('benchRebuild.coverage')}: {(summary.coverage * 100).toFixed(0)}%</p>
             </Card>
             {report.decisions.length > 0 && <Card className="bm-inner-card" title={t('benchRebuild.decisionHistory')}>
@@ -270,6 +289,11 @@ export function BenchmarkRunPage(): JSX.Element {
         options={(['ACCEPT', 'REJECT', 'DEFER'] as const).map((value) => ({ value, label: t(`benchRebuild.decision.${value}`) }))} />
       <Input.TextArea rows={4} value={comment} onChange={(event) => setComment(event.target.value)}
         placeholder={t('benchRebuild.decisionComment')} />
+    </Modal>
+    <Modal title={t('benchRebuild.deleteRun')} open={deleteOpen} onCancel={() => { if (!busy) setDeleteOpen(false); }}
+      okText={t('benchRebuild.deleteRun')} okButtonProps={{ danger: true }} confirmLoading={busy}
+      onOk={() => void remove()}>
+      <p>{t('benchRebuild.deleteRunConfirm')}</p>
     </Modal>
   </div>;
 }

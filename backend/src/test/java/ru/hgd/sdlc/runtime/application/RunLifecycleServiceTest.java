@@ -1856,6 +1856,30 @@ class RunLifecycleServiceTest {
         Mockito.verify(flowYamlParser).parseNormalizedTree("id: my-flow\n");
     }
 
+    @Test
+    void benchmarkCanLaunchDraftWithoutEnablingDebugMode() {
+        UUID projectId = UUID.randomUUID();
+        arrangeSuccessfulCreateRun(projectId, List.of(
+                projectRepository(projectId, "main", "https://git.example.com/main.git", "main")));
+        FlowVersion flow = flowVersionRepository.findFirstByCanonicalName("my-flow@1.0").orElseThrow();
+        flow.setStatus(FlowStatus.DRAFT);
+        Mockito.when(createRunValidator.resolveLaunchSource("benchmark"))
+                .thenReturn(RunLaunchSource.BENCHMARK);
+
+        CreateRunCommand benchmark = new CreateRunCommand(
+                projectId, "main", "my-flow@1.0", "Implement feature",
+                "benchmark", "isolated_attempt_sessions", "local", null, null, false);
+        RunEntity candidate = service.createRun(benchmark, null);
+
+        Assertions.assertEquals(RunStatus.CREATED, candidate.getStatus());
+        Mockito.verify(flowYamlParser).parse("id: my-flow\n");
+
+        CreateRunCommand ordinary = new CreateRunCommand(
+                projectId, "main", "my-flow@1.0", "Implement feature",
+                "run_console", "isolated_attempt_sessions", "local", null, null, false);
+        Assertions.assertThrows(ValidationException.class, () -> service.createRun(ordinary, null));
+    }
+
     private void arrangeSuccessfulCreateRun(UUID projectId, List<ProjectRepositoryEntity> selectedRepositories) {
         Project project = Project.builder()
                 .id(projectId)

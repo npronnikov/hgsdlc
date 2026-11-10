@@ -133,8 +133,9 @@ public class RunLifecycleService {
             throw new ru.hgd.sdlc.domain.shared.ConflictException("Draft changed before debug launch; refresh launch parameters");
         }
         if (flowVersion.getStatus() != FlowStatus.PUBLISHED) {
-            boolean draftDebugOk = debugMode && flowVersion.getStatus() == FlowStatus.DRAFT;
-            if (!draftDebugOk) {
+            boolean draftLaunchOk = flowVersion.getStatus() == FlowStatus.DRAFT
+                    && (debugMode || launchSource == RunLaunchSource.BENCHMARK);
+            if (!draftLaunchOk) {
                 throw new ValidationException("Flow is not published: " + command.flowCanonicalName());
             }
         }

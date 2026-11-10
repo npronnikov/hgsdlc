@@ -194,21 +194,24 @@ public class BenchmarkReportService {
 
     private static Map<String, Object> aggregate(List<Evaluation> values, boolean reference) {
         Map<String, Object> result = new LinkedHashMap<>();
-        if (values.isEmpty()) {
+        List<JsonNode> scores = values.stream().map(e -> reference ? e.reference() : e.challenger())
+                .filter(Objects::nonNull).toList();
+        if (scores.isEmpty()) {
             result.put("completeness", null); result.put("correctness", null); result.put("test_coverage", null);
             result.put("critical_vulnerabilities", null); result.put("critical_errors", null);
-            result.put("pass", 0); result.put("fail", 0);
+            if (!reference) { result.put("pass", 0); result.put("fail", 0); }
             return result;
         }
-        List<JsonNode> scores = values.stream().map(e -> reference ? e.reference() : e.challenger()).toList();
         for (String metric : List.of("completeness", "correctness", "test_coverage")) {
             result.put(metric, scores.stream().mapToInt(s -> s.path(metric).asInt()).average().orElseThrow());
         }
         for (String metric : List.of("critical_vulnerabilities", "critical_errors")) {
             result.put(metric, scores.stream().mapToInt(s -> s.path(metric).asInt()).sum());
         }
-        result.put("pass", scores.stream().filter(s -> "PASS".equals(s.path("verdict").asText())).count());
-        result.put("fail", scores.stream().filter(s -> "FAIL".equals(s.path("verdict").asText())).count());
+        if (!reference) {
+            result.put("pass", scores.stream().filter(s -> "PASS".equals(s.path("verdict").asText())).count());
+            result.put("fail", scores.stream().filter(s -> "FAIL".equals(s.path("verdict").asText())).count());
+        }
         return result;
     }
 
@@ -216,27 +219,21 @@ public class BenchmarkReportService {
         if (values.size() < total || values.isEmpty()) {
             return new RecommendationChoice(null, "Not all cases have valid comparable evaluations");
         }
-        boolean referenceFailed = values.stream().anyMatch(value -> "FAIL".equals(value.reference().path("verdict").asText()));
         boolean challengerFailed = values.stream().anyMatch(value -> "FAIL".equals(value.challenger().path("verdict").asText()));
-        if (challengerFailed && referenceFailed) {
-            return new RecommendationChoice(null, "Both flows failed at least one case");
-        }
         if (challengerFailed) {
             return new RecommendationChoice(reference, "Challenger failed at least one case; keep the reference flow");
-        }
-        if (referenceFailed) {
-            return new RecommendationChoice(challenger, "Challenger passed all cases while reference failed");
         }
         int wins = 0;
         int losses = 0;
         for (Evaluation value : values) {
-            double base = score(value.reference());
             double candidate = score(value.challenger());
-            if (candidate > base) wins++; else if (candidate < base) losses++;
+            double baseline = value.reference() == null ? 260 : score(value.reference());
+            if (candidate > baseline) wins++;
+            else if (candidate < baseline) losses++;
         }
-        if (wins > losses) return new RecommendationChoice(challenger, "Challenger passed all cases and leads on Judge scores");
-        if (losses > wins) return new RecommendationChoice(reference, "Reference passed all cases and leads on Judge scores");
-        return new RecommendationChoice(null, "Both flows passed all cases without a clear score leader");
+        if (wins > losses) return new RecommendationChoice(challenger, "Challenger passed all cases and improved on the reference baseline");
+        if (losses > wins) return new RecommendationChoice(reference, "Reference leads on comparable Judge metrics");
+        return new RecommendationChoice(null, "Challenger passed all cases without a clear metric advantage");
     }
 
     private static double score(JsonNode value) {

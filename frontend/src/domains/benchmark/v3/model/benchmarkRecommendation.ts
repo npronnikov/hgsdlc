@@ -9,12 +9,12 @@ interface Score {
 interface RecommendationReport {
   run: { referenceFlow: string; challengerFlow: string };
   summary: { total_cases: number; comparable_cases: number; evaluation_ids: string[];
-    reference: { fail: number }; challenger: { fail: number } } | null;
+    challenger: { fail: number } } | null;
   evaluations: Array<{ id: string; status: string; reference: Score | null; challenger: Score | null }>;
 }
 
-export type RecommendationKind = 'noComparable' | 'unavailable' | 'partial' | 'bothFailed' | 'challengerFailed'
-  | 'challengerPassed' | 'challengerLeads' | 'referenceLeads' | 'tie';
+export type RecommendationKind = 'noComparable' | 'unavailable' | 'partial' | 'challengerFailed'
+  | 'challengerLeads' | 'referenceLeads' | 'tie';
 
 export interface RecommendationView {
   kind: RecommendationKind;
@@ -32,18 +32,12 @@ export function getBenchmarkRecommendation(report: RecommendationReport): Recomm
   if (!summary || summary.comparable_cases === 0) {
     return { kind: 'noComparable', tone: 'neutral', flow: null };
   }
-  if (summary.challenger.fail > 0 && summary.reference.fail > 0) {
-    return { kind: 'bothFailed', tone: 'danger', flow: null };
-  }
   if (summary.challenger.fail > 0) {
     return { kind: 'challengerFailed', tone: 'danger',
       flow: summary.comparable_cases === summary.total_cases ? run.referenceFlow : null };
   }
   if (summary.comparable_cases < summary.total_cases) {
     return { kind: 'partial', tone: 'warning', flow: null };
-  }
-  if (summary.reference.fail > 0) {
-    return { kind: 'challengerPassed', tone: 'success', flow: run.challengerFlow };
   }
   if (summary.evaluation_ids.length !== summary.comparable_cases) {
     return { kind: 'unavailable', tone: 'neutral', flow: null };
@@ -54,10 +48,11 @@ export function getBenchmarkRecommendation(report: RecommendationReport): Recomm
   let losses = 0;
   for (const id of summary.evaluation_ids) {
     const evaluation = evaluations.get(id);
-    if (evaluation?.status !== 'VALID' || !evaluation.reference || !evaluation.challenger) {
+    if (evaluation?.status !== 'VALID' || !evaluation.challenger) {
       return { kind: 'unavailable', tone: 'neutral', flow: null };
     }
-    const difference = score(evaluation.challenger) - score(evaluation.reference);
+    const baseline = evaluation.reference ? score(evaluation.reference) : 260;
+    const difference = score(evaluation.challenger) - baseline;
     if (difference > 0) wins++;
     if (difference < 0) losses++;
   }

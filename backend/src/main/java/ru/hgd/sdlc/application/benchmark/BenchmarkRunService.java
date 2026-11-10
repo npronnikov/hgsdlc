@@ -37,9 +37,16 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class BenchmarkRunService {
     public static final String CORE_SCHEMA = """
-            {"type":"object","additionalProperties":true,"required":["reference","challenger"],
-            "properties":{"reference":{"$ref":"#/$defs/result"},"challenger":{"$ref":"#/$defs/result"}},
-            "$defs":{"result":{"type":"object","additionalProperties":true,
+            {"type":"object","additionalProperties":false,"required":["reference","challenger"],
+            "properties":{"reference":{"$ref":"#/$defs/metrics"},"challenger":{"$ref":"#/$defs/result"}},
+            "$defs":{"metrics":{"type":"object","additionalProperties":false,
+            "required":["completeness","correctness","test_coverage","critical_vulnerabilities","critical_errors"],
+            "properties":{"completeness":{"type":"integer","minimum":0,"maximum":100},
+            "correctness":{"type":"integer","minimum":0,"maximum":100},
+            "test_coverage":{"type":"integer","minimum":0,"maximum":100},
+            "critical_vulnerabilities":{"type":"integer","minimum":0},
+            "critical_errors":{"type":"integer","minimum":0}}},
+            "result":{"type":"object","additionalProperties":true,
             "required":["completeness","correctness","test_coverage","critical_vulnerabilities","critical_errors","verdict","summary","findings"],
             "properties":{"completeness":{"type":"integer","minimum":0,"maximum":100},
             "correctness":{"type":"integer","minimum":0,"maximum":100},
@@ -85,7 +92,7 @@ public class BenchmarkRunService {
         var basket = baskets.get(request.basketId());
         if (basket.cases().isEmpty()) throw new ValidationException("Basket needs at least one source Run");
         requirePublished(basket.referenceFlow());
-        FlowVersion challenger = requirePublished(request.challengerFlow());
+        FlowVersion challenger = requireFlow(request.challengerFlow());
         Set<String> requiredAliases = paths.extractProjectPathAliases(flowParser.parse(challenger.getFlowYaml()));
         if (!basket.aliases().containsAll(requiredAliases)) {
             throw new ValidationException("Challenger Flow requires aliases missing from the basket: " + requiredAliases);
@@ -113,7 +120,7 @@ public class BenchmarkRunService {
         var basket = baskets.get(request.basketId());
         if (basket.cases().isEmpty()) throw new ValidationException("Basket needs at least one source Run");
         FlowVersion reference = requirePublished(basket.referenceFlow());
-        FlowVersion challenger = requirePublished(request.challengerFlow());
+        FlowVersion challenger = requireFlow(request.challengerFlow());
         Set<String> requiredAliases = paths.extractProjectPathAliases(flowParser.parse(challenger.getFlowYaml()));
         if (!basket.aliases().containsAll(requiredAliases)) {
             throw new ValidationException("Challenger Flow requires aliases missing from the basket: " + requiredAliases);
@@ -150,7 +157,7 @@ public class BenchmarkRunService {
         if (!"DRAFT".equals(run.status()) || run.resourceVersion() != expectedVersion) {
             throw new ConflictException("Benchmark draft changed before start");
         }
-        FlowVersion challenger = requirePublished(run.challengerFlow());
+        FlowVersion challenger = requireFlow(run.challengerFlow());
         validatedEnv(challenger, run.env());
         validatedGateBindings(run.projectId(), challenger, run.externalGateBindings());
         if (run.basketId() == null) throw new ConflictException("Benchmark basket is unavailable");
@@ -266,11 +273,15 @@ public class BenchmarkRunService {
     }
 
     private FlowVersion requirePublished(String canonicalName) {
-        if (canonicalName == null || canonicalName.isBlank()) throw new ValidationException("Flow is required");
-        FlowVersion flow = flows.findFirstByCanonicalName(canonicalName)
-                .orElseThrow(() -> new NotFoundException("Flow not found: " + canonicalName));
+        FlowVersion flow = requireFlow(canonicalName);
         if (flow.getStatus() != FlowStatus.PUBLISHED) throw new ValidationException("Flow is not published: " + canonicalName);
         return flow;
+    }
+
+    private FlowVersion requireFlow(String canonicalName) {
+        if (canonicalName == null || canonicalName.isBlank()) throw new ValidationException("Flow is required");
+        return flows.findFirstByCanonicalName(canonicalName)
+                .orElseThrow(() -> new NotFoundException("Flow not found: " + canonicalName));
     }
 
     private void requireJudgeCatalog(FlowVersion challenger, DraftRequest request) {
