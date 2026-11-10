@@ -3355,7 +3355,6 @@
     "evidencePending": "Материалы ещё не подготовлены",
     "unavailable": "недоступен",
     "processMetrics": "Показатели выполнения",
-    "metricName": "Показатель",
     "metric": {
       "node_executions": "Выполнения узлов",
       "gate_instances": "Согласования",
@@ -3363,13 +3362,7 @@
       "takeover_events": "Передачи человеку"
     },
     "tokenMetric": {
-      "total_tokens": "Токены · всего",
-      "input_tokens": "Токены · вход",
-      "output_tokens": "Токены · выход",
-      "cached_input_tokens": "Токены · из кэша",
-      "cache_creation_input_tokens": "Токены · создание кэша",
-      "cache_read_input_tokens": "Токены · чтение кэша",
-      "reasoning_output_tokens": "Токены · размышления"
+      "total_tokens": "Токены всего"
     },
     "attempt": "Попытка",
     "saveDecision": "Записать решение",

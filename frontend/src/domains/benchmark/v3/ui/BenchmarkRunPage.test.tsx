@@ -212,13 +212,15 @@ describe('BenchmarkRunPage', () => {
 
     expect(screen.queryByRole('link', { name: 'Back to benchmark run' })).not.toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Retry Judge' })).toBeInTheDocument();
-    const metricsTable = screen.getByRole('row', { name: 'Node executions 2 3' }).closest('table');
-    expect(metricsTable).toHaveTextContent('Node executions');
-    expect(metricsTable).toHaveTextContent('3');
-    expect(metricsTable).toHaveTextContent('Tokens · total');
-    expect(screen.getByRole('row', { name: 'Tokens · total 1,234 5,678 partial' })).toBeInTheDocument();
-    expect(screen.getByRole('row', { name: 'Tokens · input 900 4,000' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '00000000-0000-4000-8000-000000000004' })).toBeInTheDocument();
+    const sourceLink = screen.getByRole('link', { name: '00000000-0000-4000-8000-000000000004' });
+    const caseDetails = sourceLink.closest('.ant-descriptions-view');
+    expect(caseDetails).toContainElement(screen.getByText('Node executions'));
+    expect(screen.getByText('Node executions').closest('tr')).toHaveTextContent(/Source Run\s*2.*Candidate Run\s*3/);
+    expect(screen.getByText('Rework events').closest('tr')).toHaveTextContent(/Source Run\s*0.*Candidate Run\s*1/);
+    expect(screen.getByText('Human takeovers').closest('tr')).toHaveTextContent(/Source Run\s*0.*Candidate Run\s*0/);
+    expect(screen.getByText('Total tokens').closest('tr')).toHaveTextContent(/Source Run\s*1,234.*Candidate Run\s*5,678.*partial/);
+    expect(screen.queryByRole('heading', { name: 'Process metrics' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Tokens · input')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: '00000000-0000-4000-8000-000000000007' })).toBeInTheDocument();
     expect(Array.from(document.querySelectorAll('.bm-case-page > .ant-card .ant-card-head-title'))
       .map((heading) => heading.textContent)).toEqual(['Case', 'Judge']);

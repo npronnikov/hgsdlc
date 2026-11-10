@@ -3347,7 +3347,6 @@
     "evidencePending": "Evidence is not ready",
     "unavailable": "unavailable",
     "processMetrics": "Process metrics",
-    "metricName": "Metric",
     "metric": {
       "node_executions": "Node executions",
       "gate_instances": "Gate instances",
@@ -3355,13 +3354,7 @@
       "takeover_events": "Human takeovers"
     },
     "tokenMetric": {
-      "total_tokens": "Tokens · total",
-      "input_tokens": "Tokens · input",
-      "output_tokens": "Tokens · output",
-      "cached_input_tokens": "Tokens · cached",
-      "cache_creation_input_tokens": "Tokens · cache creation",
-      "cache_read_input_tokens": "Tokens · cache read",
-      "reasoning_output_tokens": "Tokens · reasoning"
+      "total_tokens": "Total tokens"
     },
     "attempt": "Attempt",
     "saveDecision": "Record decision",

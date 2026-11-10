@@ -103,10 +103,9 @@
 .bm-judge-log { min-height: 100px; max-height: 480px; }
 .bm-case-page { display: flex; flex-direction: column; gap: 16px; }
 .bm-case-page .ant-descriptions-item-content { overflow-wrap: anywhere; }
-.bm-case-metrics { margin-top: 20px; }
-.bm-case-metrics .ant-typography { margin-bottom: 12px; font-size: var(--fs-14); }
-.bm-case-metrics .ant-table-wrapper { width: 100%; }
-.bm-case-token-total td { font-weight: 600; border-top: 1px solid var(--bm-border); }
+.bm-case-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 20px; width: 100%; }
+.bm-case-comparison > span { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.bm-case-comparison strong { font-weight: 600; overflow-wrap: anywhere; }
 .bm-case-token-partial { margin-inline-start: 8px; font-weight: 400; }
 .bm-case-page .bm-evaluation:last-child { border-bottom: 0; }
 .bm-case-page > .ant-collapse { background: var(--bm-surface); border-color: var(--bm-border); }
@@ -123,5 +122,6 @@
   .bm-sidebar button, .bm-sidebar .ant-card-body > div { flex: 0 0 auto; width: auto; white-space: nowrap; }
   .bm-stats { grid-template-columns: 1fr; }
   .bm-flow-grid, .bm-choice-grid, .bm-review-grid { grid-template-columns: 1fr; }
+  .bm-case-comparison { grid-template-columns: 1fr; }
   .bm-span-2 { grid-column: auto; }
 }
