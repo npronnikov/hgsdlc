@@ -83,6 +83,13 @@ export interface Evaluation {
   createdAt: string;
 }
 
+export interface JudgeLogChunk {
+  content: string;
+  offset: number;
+  size: number;
+  running: boolean;
+}
+
 export interface Score {
   completeness: number;
   correctness: number;
@@ -264,6 +271,12 @@ export function getBenchmarkReport(id: string): Promise<Report> {
 
 export function getBenchmarkCase(id: string, caseId: string): Promise<CaseDetail> {
   return apiRequest<CaseDetail>(`${root}/runs/${encodeURIComponent(id)}/cases/${encodeURIComponent(caseId)}`);
+}
+
+export function getJudgeLog(id: string, caseId: string, evaluationId: string,
+  source: 'stdout' | 'stderr', offset: number): Promise<JudgeLogChunk> {
+  return apiRequest<JudgeLogChunk>(`${root}/runs/${encodeURIComponent(id)}/cases/${encodeURIComponent(caseId)}`
+    + `/evaluations/${encodeURIComponent(evaluationId)}/log?source=${source}&offset=${offset}`);
 }
 
 export function retryFinalJudge(id: string, caseId: string): Promise<Report> {

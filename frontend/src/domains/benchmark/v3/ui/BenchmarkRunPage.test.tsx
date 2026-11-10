@@ -3,12 +3,12 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '@shared/i18n/index';
-import { getBenchmarkReport, type Report } from '../api/benchmarkApi';
+import { getBenchmarkCase, getBenchmarkReport, getJudgeLog, type Report } from '../api/benchmarkApi';
 import { BenchmarkRunPage } from './BenchmarkRunPage';
 
 vi.mock('@app/shell', () => ({ HeaderActionsPortal: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock('../api/benchmarkApi', () => ({
-  getBenchmarkReport: vi.fn(), getBenchmarkCase: vi.fn(), recordDecision: vi.fn(),
+  getBenchmarkReport: vi.fn(), getBenchmarkCase: vi.fn(), getJudgeLog: vi.fn(), recordDecision: vi.fn(),
   retryFinalJudge: vi.fn(), cancelBenchmarkCase: vi.fn(),
 }));
 
@@ -107,5 +107,35 @@ describe('BenchmarkRunPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Results/ }));
     expect(screen.getByText('0 / 1')).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+  });
+
+  it('shows a saved Judge attempt log and offers a rerun for a valid verdict', async () => {
+    await i18n.changeLanguage('en');
+    const completed = structuredClone(report);
+    completed.run.status = 'COMPLETED';
+    completed.run.cases[0]!.status = 'EVALUATED';
+    completed.run.cases[0]!.judgeStatus = 'VALID';
+    const evaluation = {
+      id: '00000000-0000-4000-8000-000000000006', caseId: completed.run.cases[0]!.id,
+      attempt: 1, status: 'VALID', schemaHash: 'hash', reference: null, challenger: null,
+      errors: [], createdAt: '2026-11-09T09:20:00Z',
+    };
+    completed.evaluations = [evaluation];
+    vi.mocked(getBenchmarkReport).mockResolvedValue(completed);
+    vi.mocked(getBenchmarkCase).mockResolvedValue({ data: completed.run.cases[0]!, evidenceManifest: null,
+      processMetrics: null, evidenceRoot: null, evaluations: [evaluation] });
+    vi.mocked(getJudgeLog).mockImplementation(async (_id, _caseId, _evaluationId, source) => ({
+      content: source === 'stdout' ? '{"type":"tool_call","data":{"title":"Checking files","status":"running"}}\n' : '',
+      offset: source === 'stdout' ? 78 : 0, size: source === 'stdout' ? 78 : 0, running: false,
+    }));
+    render(<MemoryRouter initialEntries={[`/benchmark/runs/${runId}`]}><Routes>
+      <Route path="/benchmark/runs/:runId" element={<BenchmarkRunPage />} />
+    </Routes></MemoryRouter>);
+
+    fireEvent.click(await screen.findByRole('button', { name: '00000000' }));
+    expect(await screen.findByRole('button', { name: 'Retry Final Judge' })).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Judge log'));
+    expect(await screen.findByText(/Checking files — running/)).toBeInTheDocument();
+    expect(vi.mocked(getJudgeLog)).toHaveBeenCalledWith(runId, evaluation.caseId, evaluation.id, 'stdout', 0);
   });
 });

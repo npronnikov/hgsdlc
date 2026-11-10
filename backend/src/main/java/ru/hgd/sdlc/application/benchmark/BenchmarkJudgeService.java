@@ -92,11 +92,11 @@ public class BenchmarkJudgeService {
         int updated = jdbc.update("""
                 UPDATE benchmark_run_cases SET status='JUDGING', judge_status='PENDING',
                     dispatch_lease_until=NULL, error_code=NULL, error_message=NULL, resource_version=resource_version+1
-                WHERE id=? AND status='EVALUATION_FAILED' AND EXISTS
+                WHERE id=? AND status IN ('EVALUATION_FAILED','EVALUATED') AND EXISTS
                     (SELECT 1 FROM benchmark_case_evidence e WHERE e.run_case_id=benchmark_run_cases.id)
                   AND source_run_id IS NOT NULL AND candidate_run_id IS NOT NULL
                 """, caseId);
-        if (updated != 1) throw new ru.hgd.sdlc.domain.shared.ConflictException("Final Judge retry requires failed evaluation and complete evidence");
+        if (updated != 1) throw new ru.hgd.sdlc.domain.shared.ConflictException("Final Judge rerun requires a completed evaluation and complete evidence");
         jdbc.update("UPDATE benchmark_runs SET status='RUNNING', finished_at=NULL, resource_version=resource_version+1 WHERE id=?",
                 benchmarkIds.getFirst());
     }

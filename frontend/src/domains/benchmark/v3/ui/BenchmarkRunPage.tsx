@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Collapse, Descriptions, Drawer, Empty, Input, Modal, Select, Space, Spin, Table, Tabs, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import {
-  cancelBenchmarkCase, getBenchmarkCase, getBenchmarkReport, recordDecision, retryFinalJudge,
+  cancelBenchmarkCase, getBenchmarkCase, getBenchmarkReport, getJudgeLog, recordDecision, retryFinalJudge,
   type BenchmarkCase, type CaseDetail, type Decision, type Report,
 } from '../api/benchmarkApi';
 import { BenchmarkBadge, BenchmarkLabel } from './BenchmarkShared';
@@ -14,6 +14,88 @@ import './benchmark.css';
 const stageKeys = ['flows', 'basket', 'gates', 'judge', 'review', 'results'] as const;
 
 function value(number: number | null): string { return number == null ? '—' : Number.isInteger(number) ? String(number) : number.toFixed(1); }
+
+function readableJudgeLog(raw: string): string {
+  let output = '';
+  for (const line of raw.split('\n').slice(0, -1)) {
+    if (!line) continue;
+    try {
+      const event = JSON.parse(line) as { type?: string; data?: unknown };
+      const data = event.data;
+      if (event.type === 'agent_message_chunk' || event.type === 'agent_thought_chunk') {
+        output += typeof data === 'string' ? data : '';
+      } else if (event.type === 'tool_call' && data && typeof data === 'object') {
+        const tool = data as { title?: string; kind?: string; status?: string };
+        output += `\n[tool] ${tool.title || tool.kind || ''}${tool.status ? ` — ${tool.status}` : ''}\n`;
+      } else if (event.type === 'tool_call_update' && data && typeof data === 'object') {
+        const tool = data as { tool_call_id?: string; status?: string };
+        output += `\n[tool] ${tool.tool_call_id || ''}${tool.status ? ` — ${tool.status}` : ''}\n`;
+      } else if (event.type === 'done' || event.type === 'error') {
+        output += `\n[${event.type}] ${typeof data === 'string' ? data : ''}\n`;
+      }
+    } catch { output += `${line}\n`; }
+  }
+  return output.trim();
+}
+
+function JudgeAttemptLog({ runId, caseId, evaluationId, running }: {
+  runId: string; caseId: string; evaluationId: string; running: boolean;
+}): JSX.Element {
+  const { t } = useTranslation();
+  const [stdout, setStdout] = useState('');
+  const [stderr, setStderr] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const offsets = useRef({ stdout: 0, stderr: 0 });
+
+  useEffect(() => {
+    let active = true;
+    let loading = false;
+    const load = async (): Promise<void> => {
+      if (loading) return;
+      loading = true;
+      let hasMore = false;
+      try {
+        await Promise.all((['stdout', 'stderr'] as const).map(async (source) => {
+          for (let page = 0; page < 8 && active; page++) {
+            const chunk = await getJudgeLog(runId, caseId, evaluationId, source, offsets.current[source]);
+            if (!active) return;
+            if (chunk.offset < offsets.current[source]) {
+              offsets.current[source] = 0;
+              if (source === 'stdout') setStdout(''); else setStderr('');
+              continue;
+            }
+            offsets.current[source] = chunk.offset;
+            if (chunk.content) {
+              if (source === 'stdout') setStdout((previous) => previous + chunk.content);
+              else setStderr((previous) => previous + chunk.content);
+            }
+            if (chunk.offset >= chunk.size || !chunk.content) break;
+            if (page === 7) hasMore = true;
+          }
+        }));
+        if (active) setError(null);
+      } catch (cause) {
+        if (active) setError(cause instanceof Error ? cause.message : t('benchRebuild.judgeLogFailed'));
+      } finally {
+        loading = false;
+        if (active && hasMore) window.setTimeout(() => void load(), 500);
+      }
+    };
+    void load();
+    const timer = running ? window.setInterval(() => void load(), 3000) : undefined;
+    return () => { active = false; if (timer) window.clearInterval(timer); };
+  }, [runId, caseId, evaluationId, running, t]);
+
+  return <div>
+    {error && <Alert type="error" showIcon message={error} />}
+    <Tabs size="small" items={[
+      { key: 'stdout', label: t('benchRebuild.judgeLog'), children: <pre className="bm-json bm-judge-log">{readableJudgeLog(stdout)
+        || t(running ? 'benchRebuild.judgeLogWaiting' : 'benchRebuild.judgeLogEmpty')}</pre> },
+      { key: 'stderr', label: 'stderr', children: <pre className="bm-json bm-judge-log">{stderr
+        || t(running ? 'benchRebuild.judgeLogWaiting' : 'benchRebuild.judgeLogEmpty')}</pre> },
+    ]} />
+  </div>;
+}
 
 export function BenchmarkRunPage(): JSX.Element {
   const { runId: id } = useParams();
@@ -210,9 +292,11 @@ export function BenchmarkRunPage(): JSX.Element {
         {cases.some((item) => item.status === 'ASSISTANCE_REQUIRED') && <Alert type="warning" showIcon
           message={t('benchRebuild.assistanceRequired')}
           description={t('benchRebuild.assistanceHint')} />}
+        {summary && cases.some((item) => item.status === 'JUDGING') && <Alert type="info" showIcon
+          message={t('benchRebuild.previousComparison')} />}
         {run.status !== 'DRAFT' && <Card className="bm-table-card" title={t('benchRebuild.candidateRuns')}>
           <Table rowKey="id" dataSource={cases} pagination={{ pageSize: 10 }} scroll={{ x: 1100 }}
-            columns={columns.filter((column) => !['judgeStatus', 'verdict'].includes(String(column.key)))} />
+            columns={columns.filter((column) => column.key !== 'verdict')} />
         </Card>}
         <Card className="bm-table-card bm-results-card">
           <Tabs activeKey={tab} onChange={setTab} items={[
@@ -275,8 +359,11 @@ export function BenchmarkRunPage(): JSX.Element {
         {(detail.data.errorMessage || detail.data.healthReason) && <Alert type="warning" showIcon
           message={detail.data.errorCode || t('benchRebuild.health')}
           description={detail.data.errorMessage || detail.data.healthReason} />}
-        {detail.data.status === 'EVALUATION_FAILED' && id && <Button loading={busy}
-          onClick={() => void act(async () => { await retryFinalJudge(id, detail.data.id); setDetail(await getBenchmarkCase(id, detail.data.id)); })}>
+        {['EVALUATION_FAILED', 'EVALUATED'].includes(detail.data.status) && id && <Button loading={busy}
+          onClick={() => Modal.confirm({
+            title: t('benchRebuild.rerunJudgeConfirm'),
+            onOk: () => act(async () => { await retryFinalJudge(id, detail.data.id); setDetail(await getBenchmarkCase(id, detail.data.id)); }),
+          })}>
           {t('benchRebuild.retryJudge')}</Button>}
         {id && ['PENDING', 'PREPARING', 'RUNNING', 'ASSISTANCE_REQUIRED'].includes(detail.data.status) &&
           <Button danger loading={busy} onClick={() => Modal.confirm({
@@ -288,6 +375,8 @@ export function BenchmarkRunPage(): JSX.Element {
         <Card title={t('benchRebuild.processMetrics')}><pre className="bm-json">{detail.processMetrics
           ? JSON.stringify(detail.processMetrics, null, 2) : '—'}</pre></Card>
         <Card title={t('benchRebuild.finalJudge')}>
+          {detail.data.status === 'JUDGING' && <Alert type="info" showIcon
+            message={t(detail.data.judgeStatus === 'PENDING' ? 'benchRebuild.judgeQueued' : 'benchRebuild.judgeRunning')} />}
           {detail.evaluations.length ? detail.evaluations.map((item) => <div key={item.id} className="bm-evaluation">
             <p>{t('benchRebuild.attempt')} {item.attempt} <BenchmarkBadge value={item.status} /></p>
             {item.status === 'VALID' ? <div className="bm-review-grid">
@@ -296,6 +385,9 @@ export function BenchmarkRunPage(): JSX.Element {
               <div><strong>{t('benchRebuild.challenger')}</strong><p>{item.challenger?.summary}</p><BenchmarkBadge value={item.challenger?.verdict} />
                 <ul>{item.challenger?.findings.map((finding, index) => <li key={index}>{finding}</li>)}</ul></div>
             </div> : <Typography.Text type="secondary">{item.errors.join('; ')}</Typography.Text>}
+            {id && <Collapse size="small" items={[{ key: 'log', label: t('benchRebuild.judgeLog'),
+              children: <JudgeAttemptLog runId={id} caseId={detail.data.id} evaluationId={item.id}
+                running={item.status === 'RUNNING'} /> }]} />}
           </div>) : <Empty description={t('benchRebuild.noScoresYet')} />}
         </Card>
       </Space>}

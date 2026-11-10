@@ -8,9 +8,11 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeService;
+import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkReportService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkRunService;
 import ru.hgd.sdlc.domain.auth.User;
@@ -26,6 +28,7 @@ public class BenchmarkReportController {
     private final BenchmarkReportService reports;
     private final BenchmarkRunService runs;
     private final BenchmarkJudgeService judges;
+    private final BenchmarkJudgeLogService judgeLogs;
     private final AuthorizationService authorization;
 
     public record DecisionRequest(String decision, String comment) {}
@@ -43,6 +46,15 @@ public class BenchmarkReportController {
         var run = runs.get(id);
         authorization.requireProjectView(run.projectId(), user);
         return reports.caseDetail(id, caseId);
+    }
+
+    @GetMapping("/runs/{id}/cases/{caseId}/evaluations/{evaluationId}/log")
+    public BenchmarkJudgeLogService.LogChunk judgeLog(@PathVariable UUID id, @PathVariable UUID caseId,
+            @PathVariable UUID evaluationId, @RequestParam(defaultValue = "stdout") String source,
+            @RequestParam(defaultValue = "0") long offset, @AuthenticationPrincipal User user) {
+        var run = runs.get(id);
+        authorization.requireProjectView(run.projectId(), user);
+        return judgeLogs.read(id, caseId, evaluationId, source, offset);
     }
 
     @PostMapping("/runs/{id}/cases/{caseId}/judge/retry")
