@@ -1,10 +1,11 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '@shared/i18n/index';
-import { getBenchmarkCase, getBenchmarkReport, getJudgeLog, type Report } from '../api/benchmarkApi';
+import { getBenchmarkCase, getBenchmarkReport, getJudgeLog, retryFinalJudge, type Report } from '../api/benchmarkApi';
 import { BenchmarkRunPage } from './BenchmarkRunPage';
+import { BenchmarkCasePage } from './BenchmarkCasePage';
 
 vi.mock('@app/shell', () => ({ HeaderActionsPortal: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock('../api/benchmarkApi', () => ({
@@ -40,8 +41,8 @@ describe('BenchmarkRunPage', () => {
   beforeEach(() => { vi.mocked(getBenchmarkReport).mockResolvedValue(report); });
 
   it.each([
-    ['en', 'Different Flows', 'Automatic', 'Gate mode', 'Final Judge'],
-    ['ru', 'Разные сценарии', 'Автоматически', 'Режим согласования', 'Итоговый судья'],
+    ['en', 'Different Flows', 'Automatic', 'Gate mode', 'Judge'],
+    ['ru', 'Разные сценарии', 'Автоматически', 'Режим согласования', 'Судья'],
   ])('shows live progress in %s without inventing a Judge score', async (locale, comparison, gate, gateLabel, judgeLabel) => {
     await i18n.changeLanguage(locale);
     render(<MemoryRouter initialEntries={[`/benchmark/runs/${runId}`]}><Routes>
@@ -49,8 +50,14 @@ describe('BenchmarkRunPage', () => {
     </Routes></MemoryRouter>);
 
     expect(await screen.findByText('0 / 1')).toBeInTheDocument();
+    const actionsButton = screen.getByRole('button', { name: i18n.t('common.actions') });
+    expect(actionsButton.querySelector('.anticon-holder')).toBeInTheDocument();
+    fireEvent.click(actionsButton);
+    const callsBeforeRefresh = vi.mocked(getBenchmarkReport).mock.calls.length;
+    fireEvent.click(await screen.findByRole('menuitem', { name: i18n.t('benchRebuild.refresh') }));
+    await waitFor(() => expect(vi.mocked(getBenchmarkReport)).toHaveBeenCalledTimes(callsBeforeRefresh + 1));
+    expect(screen.queryByText(i18n.t('benchRebuild.frozenConfig'))).not.toBeInTheDocument();
     expect(screen.queryByText(`reference@1 → challenger@2 · ${comparison} · ${gate}`)).not.toBeInTheDocument();
-    expect(screen.getAllByText(comparison).length).toBeGreaterThan(0);
     expect(screen.getAllByText(gate).length).toBeGreaterThan(0);
     expect(screen.getByText('0 / 1')).toBeInTheDocument();
     expect(screen.getByText('implement')).toBeInTheDocument();
@@ -58,6 +65,8 @@ describe('BenchmarkRunPage', () => {
     expect(screen.getAllByText(judgeLabel).length).toBeGreaterThan(0);
     expect(document.querySelector('.bm-results-card table')).toBeNull();
     expect(screen.queryByText('Stage Judges')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^1 / }));
+    expect(screen.getByText(comparison)).toBeInTheDocument();
     expect(vi.mocked(getBenchmarkReport)).toHaveBeenCalledWith(runId);
   });
 
@@ -99,7 +108,7 @@ describe('BenchmarkRunPage', () => {
     expect(screen.getByText('Fix access control')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Gates/ }));
     expect(screen.getByText('adapter-a')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Final Judge/ }));
+    fireEvent.click(screen.getByRole('button', { name: '4 Judge' }));
     expect(screen.getByText('Judge X')).toBeInTheDocument();
     expect(screen.getByText('Check tickets')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Review/ }));
@@ -109,7 +118,63 @@ describe('BenchmarkRunPage', () => {
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 
-  it('shows a saved Judge attempt log and offers a rerun for a valid verdict', async () => {
+  it('shows a localized danger recommendation when a legacy winner failed the Judge verdict', async () => {
+    await i18n.changeLanguage('ru');
+    const completed = structuredClone(report);
+    completed.run.status = 'COMPLETED';
+    completed.run.cases[0]!.status = 'EVALUATED';
+    completed.summary = { total_cases: 1, comparable_cases: 1, coverage: 1, schema_hash: 'schema',
+      evaluation_ids: ['evaluation-1'], excluded_cases: [],
+      reference: { completeness: 90, correctness: 90, test_coverage: 90, critical_vulnerabilities: 0,
+        critical_errors: 0, pass: 1, fail: 0 },
+      challenger: { completeness: 100, correctness: 100, test_coverage: 100, critical_vulnerabilities: 0,
+        critical_errors: 0, pass: 0, fail: 1 } };
+    completed.recommendation = { id: 'recommendation-1', snapshotId: 'snapshot-1', flow: 'challenger@2',
+      reason: 'Challenger leads on valid comparable Final Judge results', createdAt: '2026-11-09T09:30:00Z' };
+    vi.mocked(getBenchmarkReport).mockResolvedValue(completed);
+    const { container } = render(<MemoryRouter initialEntries={[`/benchmark/runs/${runId}`]}><Routes>
+      <Route path="/benchmark/runs/:runId" element={<BenchmarkRunPage />} />
+    </Routes></MemoryRouter>);
+
+    expect(await screen.findByText('Кандидат не рекомендован')).toBeInTheDocument();
+    expect(container.querySelector('.bm-recommendation--danger')).toHaveTextContent('не прошёл 1 из 1');
+    expect(screen.queryByText(/Challenger leads on valid comparable/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Действия' }));
+    expect(screen.queryByRole('menuitem', { name: 'Решение пользователя' })).not.toBeInTheDocument();
+  });
+
+  it('shows a localized passing recommendation and allows recording the decision', async () => {
+    await i18n.changeLanguage('ru');
+    const completed = structuredClone(report);
+    completed.run.status = 'COMPLETED';
+    completed.run.cases[0]!.status = 'EVALUATED';
+    completed.summary = { total_cases: 1, comparable_cases: 1, coverage: 1, schema_hash: 'schema',
+      evaluation_ids: ['evaluation-1'], excluded_cases: [],
+      reference: { completeness: 90, correctness: 90, test_coverage: 90, critical_vulnerabilities: 0,
+        critical_errors: 0, pass: 1, fail: 0 },
+      challenger: { completeness: 95, correctness: 95, test_coverage: 95, critical_vulnerabilities: 0,
+        critical_errors: 0, pass: 1, fail: 0 } };
+    completed.evaluations = [{ id: 'evaluation-1', caseId: completed.run.cases[0]!.id, attempt: 1,
+      status: 'VALID', schemaHash: 'schema', createdAt: '2026-11-09T09:30:00Z', errors: [],
+      reference: { completeness: 90, correctness: 90, test_coverage: 90, critical_vulnerabilities: 0,
+        critical_errors: 0, verdict: 'PASS', summary: '', findings: [] },
+      challenger: { completeness: 95, correctness: 95, test_coverage: 95, critical_vulnerabilities: 0,
+        critical_errors: 0, verdict: 'PASS', summary: '', findings: [] } }];
+    completed.recommendation = { id: 'recommendation-1', snapshotId: 'snapshot-1', flow: 'challenger@2',
+      reason: 'Challenger leads on valid comparable Final Judge results', createdAt: '2026-11-09T09:30:00Z' };
+    vi.mocked(getBenchmarkReport).mockResolvedValue(completed);
+    const { container } = render(<MemoryRouter initialEntries={[`/benchmark/runs/${runId}`]}><Routes>
+      <Route path="/benchmark/runs/:runId" element={<BenchmarkRunPage />} />
+    </Routes></MemoryRouter>);
+
+    expect(await screen.findByText('Рекомендовать кандидата')).toBeInTheDocument();
+    expect(container.querySelector('.bm-recommendation--success')).toHaveTextContent('прошли все кейсы');
+    fireEvent.click(screen.getByRole('button', { name: 'Действия' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Решение пользователя' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('opens a case page with the saved Judge attempt log and rerun action', async () => {
     await i18n.changeLanguage('en');
     const completed = structuredClone(report);
     completed.run.status = 'COMPLETED';
@@ -122,20 +187,38 @@ describe('BenchmarkRunPage', () => {
     };
     completed.evaluations = [evaluation];
     vi.mocked(getBenchmarkReport).mockResolvedValue(completed);
-    vi.mocked(getBenchmarkCase).mockResolvedValue({ data: completed.run.cases[0]!, evidenceManifest: null,
-      processMetrics: null, evidenceRoot: null, evaluations: [evaluation] });
+    vi.mocked(getBenchmarkCase).mockResolvedValue({ data: completed.run.cases[0]!,
+      evidenceManifest: { source_run_uuid: 'source-id' },
+      processMetrics: { reference: { node_executions: 2, gate_instances: 1, rework_events: 0, takeover_events: 0 },
+        challenger: { node_executions: 3, gate_instances: 2, rework_events: 1, takeover_events: 0 } },
+      evidenceRoot: null, evaluations: [evaluation] });
     vi.mocked(getJudgeLog).mockImplementation(async (_id, _caseId, _evaluationId, source) => ({
-      content: source === 'stdout' ? '{"type":"tool_call","data":{"title":"Checking files","status":"running"}}\n' : '',
-      offset: source === 'stdout' ? 78 : 0, size: source === 'stdout' ? 78 : 0, running: false,
+      content: source === 'stdout' ? '{"type":"agent_thought_chunk","data":"Checking rationale. "}\n{"type":"tool_call","data":{"title":"Checking files","status":"running"}}\n' : '',
+      offset: source === 'stdout' ? 137 : 0, size: source === 'stdout' ? 137 : 0, running: false,
     }));
     render(<MemoryRouter initialEntries={[`/benchmark/runs/${runId}`]}><Routes>
       <Route path="/benchmark/runs/:runId" element={<BenchmarkRunPage />} />
+      <Route path="/benchmark/runs/:runId/cases/:caseId" element={<BenchmarkCasePage />} />
     </Routes></MemoryRouter>);
 
-    fireEvent.click(await screen.findByRole('button', { name: '00000000' }));
-    expect(await screen.findByRole('button', { name: 'Retry Final Judge' })).toBeInTheDocument();
-    fireEvent.click(screen.getByText('Judge log'));
+    fireEvent.click(await screen.findByRole('link', { name: '00000000' }));
+    expect(screen.queryByRole('link', { name: 'Back to benchmark run' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Retry Judge' })).toBeInTheDocument();
+    const metricsTable = screen.getByRole('row', { name: 'Node executions 2 3' }).closest('table');
+    expect(metricsTable).toHaveTextContent('Node executions');
+    expect(metricsTable).toHaveTextContent('3');
+    expect(Array.from(document.querySelectorAll('.bm-case-page > .ant-card .ant-card-head-title'))
+      .map((heading) => heading.textContent)).toEqual(['Case', 'Judge', 'Process metrics']);
+    expect(screen.queryByText('source-id')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Evidence'));
+    expect(screen.getByText(/source-id/)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Judge log' }));
+    expect(await screen.findByText(/Checking rationale/)).toBeInTheDocument();
     expect(await screen.findByText(/Checking files — running/)).toBeInTheDocument();
     expect(vi.mocked(getJudgeLog)).toHaveBeenCalledWith(runId, evaluation.caseId, evaluation.id, 'stdout', 0);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Judge' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'OK' }));
+    await waitFor(() => expect(vi.mocked(retryFinalJudge)).toHaveBeenCalledWith(runId, evaluation.caseId));
   });
 });

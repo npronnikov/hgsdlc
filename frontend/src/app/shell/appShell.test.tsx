@@ -2,8 +2,10 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { VersionModal } from './versionModal';
-import { buildNavItems } from './AppShell';
+import { AppShell, buildNavItems } from './AppShell';
+import i18n from '@shared/i18n/index';
 
 // Канонический мок-харнесс '@shared/index': AppShell.tsx импортирует из барреля ~15
 // символов (useAuth, canUse*, useThemeMode, setLocale, ...), поэтому голая фабрика
@@ -17,7 +19,29 @@ vi.mock('@shared/index', async () => {
     ...actual,
     apiRequest: apiRequestMock,
     message: { success: vi.fn(), error: vi.fn(), errorFrom: vi.fn() },
+    useAuth: () => ({ user: { username: 'tester', permissions: { benchmark: true } },
+      logout: vi.fn(), refreshUser: vi.fn(), permissionsLoading: false, permissionsError: null }),
+    useThemeMode: () => ({ isDark: false, toggleMode: vi.fn() }),
   };
+});
+
+it('shows benchmark, run, and case breadcrumbs with working parent links', async () => {
+  await i18n.changeLanguage('en');
+  window.matchMedia = vi.fn().mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  apiRequestMock.mockResolvedValue({ benchmarkId: '96e94d56-8502-476e-b15f-992c009476dd',
+    cases: [{ id: '2f111025-84ad-4cd6-a329-e3e89a7864a8', ordinal: 1 }] });
+  render(<MemoryRouter initialEntries={['/benchmark/runs/12519547-a8f2-4de3-866c-25bce05bc17e/cases/2f111025-84ad-4cd6-a329-e3e89a7864a8']}>
+    <Routes><Route path="*" element={<AppShell />} /></Routes>
+  </MemoryRouter>);
+
+  expect(await screen.findByRole('button', { name: 'BM-96E94D56' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Benchmark Run BM-12519547' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Case 1' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Benchmark Run BM-12519547' }));
+  expect(screen.queryByRole('button', { name: 'Case 1' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'BM-96E94D56' }));
+  expect(screen.queryByRole('button', { name: 'Benchmark Run BM-12519547' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'BM-96E94D56' })).toBeInTheDocument();
 });
 
 describe('AppShell.version.test', () => {

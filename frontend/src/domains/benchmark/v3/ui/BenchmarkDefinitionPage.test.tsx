@@ -27,13 +27,20 @@ beforeEach(async () => {
   vi.mocked(launchBenchmark).mockReset().mockResolvedValue({ id: 'run-id' } as BenchmarkRun);
 });
 
-it('launches a new run from a saved benchmark and opens that run', async () => {
-  render(<MemoryRouter initialEntries={['/benchmark/benchmark-id']}><Routes>
+it('groups configuration and cases above runs, and launches from the actions menu', async () => {
+  const { container } = render(<MemoryRouter initialEntries={['/benchmark/benchmark-id']}><Routes>
     <Route path="/benchmark/:benchmarkId" element={<BenchmarkDefinitionPage />} />
     <Route path="/benchmark/runs/:runId" element={<div>Run details</div>} />
   </Routes></MemoryRouter>);
 
-  fireEvent.click(await screen.findByRole('button', { name: 'Launch' }));
+  expect(await screen.findByText('Benchmark BM-BENCHMAR')).toBeInTheDocument();
+  expect(Array.from(container.querySelectorAll('.bm-definition-grid > .ant-card .ant-card-head-title'))
+    .map((heading) => heading.textContent)).toEqual(['Benchmark BM-BENCHMAR', 'Basket and cases']);
+  expect(container.querySelectorAll('.bm-definition-grid > .ant-card')).toHaveLength(2);
+  expect(screen.getByRole('button', { name: 'Actions' }).querySelector('.anticon-holder')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+  expect(await screen.findByRole('menuitem', { name: 'Edit settings' })).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Launch' }));
   await waitFor(() => expect(launchBenchmark).toHaveBeenCalledWith('benchmark-id', 3, 2));
   expect(await screen.findByText('Run details')).toBeInTheDocument();
 });

@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
@@ -45,6 +46,8 @@ public class BenchmarkReportService {
                              JsonNode processMetrics, String evidenceRoot, List<Evaluation> evaluations) {}
     public record Report(BenchmarkRunService.RunView run, JsonNode summary, Recommendation recommendation,
                          List<Decision> decisions, List<Evaluation> evaluations, JudgeConfig judge) {}
+    record RecommendationChoice(String flow, String reason) {}
+    private record PreviousComparison(String evaluationIdsJson, UUID recommendationId, String recommendedFlow) {}
 
     public Report get(UUID runId) {
         var run = runs.get(runId);
@@ -142,15 +145,22 @@ public class BenchmarkReportService {
                 parseErrors(rs.getString(8)), rs.getTimestamp(9).toInstant()), runId);
         List<UUID> ids = latest.stream().map(Evaluation::id).toList();
         String idsJson = encode(ids);
-        List<String> previous = jdbc.query("SELECT evaluation_ids_json FROM benchmark_comparison_snapshots WHERE benchmark_run_id=? ORDER BY version_no DESC LIMIT 1",
-                (rs, row) -> rs.getString(1), runId);
-        if (!previous.isEmpty() && previous.getFirst().equals(idsJson)) return;
+        int total = run.cases().size();
+        int comparable = latest.size();
+        RecommendationChoice choice = recommend(latest, run.referenceFlow(), run.challengerFlow(), total);
+        List<PreviousComparison> previous = jdbc.query("""
+                SELECT s.evaluation_ids_json, r.id, r.recommended_flow
+                FROM benchmark_comparison_snapshots s
+                LEFT JOIN benchmark_recommendations r ON r.comparison_snapshot_id=s.id
+                WHERE s.benchmark_run_id=? ORDER BY s.version_no DESC LIMIT 1
+                """, (rs, row) -> new PreviousComparison(rs.getString(1), rs.getObject(2, UUID.class), rs.getString(3)), runId);
+        if (!previous.isEmpty() && previous.getFirst().evaluationIdsJson().equals(idsJson)
+                && (comparable == 0 || (previous.getFirst().recommendationId() != null
+                && Objects.equals(previous.getFirst().recommendedFlow(), choice.flow())))) return;
         String schemaHash = latest.isEmpty() ? "NO_VALID_EVALUATIONS" : latest.getFirst().schemaHash();
         if (latest.stream().anyMatch(e -> !schemaHash.equals(e.schemaHash()))) {
             throw new ConflictException("Final Judge evaluations use incompatible schema hashes");
         }
-        int total = run.cases().size();
-        int comparable = latest.size();
         Map<String, Object> summary = new LinkedHashMap<>();
         summary.put("total_cases", total);
         summary.put("comparable_cases", comparable);
@@ -167,12 +177,8 @@ public class BenchmarkReportService {
         jdbc.update("INSERT INTO benchmark_comparison_snapshots(id, benchmark_run_id, version_no, schema_hash, evaluation_ids_json, summary_json, created_at) VALUES(?,?,?,?,?,?,?)",
                 snapshotId, runId, version, schemaHash, idsJson, encode(summary), Timestamp.from(Instant.now()));
         if (comparable > 0) {
-            String recommendation = recommend(latest, run.referenceFlow(), run.challengerFlow());
-            String reason = recommendation == null ? "Comparable evidence is inconclusive" :
-                    recommendation.equals(run.challengerFlow()) ? "Challenger leads on valid comparable Final Judge results" :
-                            "Reference remains stronger on valid comparable Final Judge results";
             jdbc.update("INSERT INTO benchmark_recommendations(id, benchmark_run_id, comparison_snapshot_id, recommended_flow, reason, created_at) VALUES(?,?,?,?,?,?)",
-                    UUID.randomUUID(), runId, snapshotId, recommendation, reason, Timestamp.from(Instant.now()));
+                    UUID.randomUUID(), runId, snapshotId, choice.flow(), choice.reason(), Timestamp.from(Instant.now()));
         }
     }
 
@@ -196,7 +202,21 @@ public class BenchmarkReportService {
         return result;
     }
 
-    private static String recommend(List<Evaluation> values, String reference, String challenger) {
+    static RecommendationChoice recommend(List<Evaluation> values, String reference, String challenger, int total) {
+        if (values.size() < total || values.isEmpty()) {
+            return new RecommendationChoice(null, "Not all cases have valid comparable evaluations");
+        }
+        boolean referenceFailed = values.stream().anyMatch(value -> "FAIL".equals(value.reference().path("verdict").asText()));
+        boolean challengerFailed = values.stream().anyMatch(value -> "FAIL".equals(value.challenger().path("verdict").asText()));
+        if (challengerFailed && referenceFailed) {
+            return new RecommendationChoice(null, "Both flows failed at least one case");
+        }
+        if (challengerFailed) {
+            return new RecommendationChoice(reference, "Challenger failed at least one case; keep the reference flow");
+        }
+        if (referenceFailed) {
+            return new RecommendationChoice(challenger, "Challenger passed all cases while reference failed");
+        }
         int wins = 0;
         int losses = 0;
         for (Evaluation value : values) {
@@ -204,9 +224,9 @@ public class BenchmarkReportService {
             double candidate = score(value.challenger());
             if (candidate > base) wins++; else if (candidate < base) losses++;
         }
-        if (wins > losses) return challenger;
-        if (losses > wins) return reference;
-        return null;
+        if (wins > losses) return new RecommendationChoice(challenger, "Challenger passed all cases and leads on Judge scores");
+        if (losses > wins) return new RecommendationChoice(reference, "Reference passed all cases and leads on Judge scores");
+        return new RecommendationChoice(null, "Both flows passed all cases without a clear score leader");
     }
 
     private static double score(JsonNode value) {

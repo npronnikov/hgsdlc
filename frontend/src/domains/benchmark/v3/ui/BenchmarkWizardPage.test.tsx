@@ -119,7 +119,7 @@ describe('BenchmarkWizardPage localization', () => {
     fireEvent.change(envInput, { target: { value: 'TICKET-42' } });
     expect(screen.getByRole('button', { name: 'Продолжить' })).toBeEnabled();
     expect(fetchFlowDetails).toHaveBeenCalledWith('challenger');
-    fireEvent.click(screen.getByRole('button', { name: /Итоговый судья/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Судья/ }));
     expect(await screen.findByText('Model X (model)')).toBeInTheDocument();
     expect(preflightRunModels).toHaveBeenCalled();
     expect(querySkills).toHaveBeenCalled();

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Card, Empty, Select, Spin, Table } from 'antd';
+import { Alert, Button, Card, Empty, Select, Spin, Table, Typography } from 'antd';
+import { CheckCircleOutlined, ClockCircleOutlined, ExperimentOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -76,10 +77,24 @@ export function BenchmarkRegistryPage(): JSX.Element {
     </HeaderActionsPortal>
     {error && <Alert type="error" showIcon message={error} action={<Button onClick={() => void load()}>{t('common.retry')}</Button>} />}
     <div className="bm-stats">
-      <Card><strong>{filtered.length}</strong><span>{t('benchRebuild.title')}</span><p>{allRuns.length} {t('benchRebuild.runsCount')} · {complete} {t('benchRebuild.completed')}</p></Card>
-      <Card><strong>{allRuns.reduce((sum, run) => sum + run.cases.length, 0)}</strong><span>{t('benchRebuild.casesCount')}</span><p>{waiting} {t('benchRebuild.waitingHuman')}</p></Card>
-      <Card><strong>{latestCheck ? new Date(latestCheck).toLocaleTimeString(dateLocale, { hour: '2-digit', minute: '2-digit' }) : '—'}</strong>
-        <span>{t('benchRebuild.lastHealth')}</span><p>{t('benchRebuild.healthScope')}</p></Card>
+      <Card className="metric-card overview-metric-card" size="small" loading={loading}>
+        <div className="overview-metric-head"><Typography.Text type="secondary" className="card-label">{t('benchRebuild.title')}</Typography.Text>
+          <span className="overview-metric-icon"><ExperimentOutlined /></span></div>
+        <div className="metric-value">{filtered.length}</div>
+        <Typography.Text type="secondary">{allRuns.length} {t('benchRebuild.runsCount')} · {complete} {t('benchRebuild.completed')}</Typography.Text>
+      </Card>
+      <Card className="metric-card overview-metric-card" size="small" loading={loading}>
+        <div className="overview-metric-head"><Typography.Text type="secondary" className="card-label">{t('benchRebuild.casesCount')}</Typography.Text>
+          <span className="overview-metric-icon"><CheckCircleOutlined /></span></div>
+        <div className="metric-value">{allRuns.reduce((sum, run) => sum + run.cases.length, 0)}</div>
+        <Typography.Text type="secondary">{waiting} {t('benchRebuild.waitingHuman')}</Typography.Text>
+      </Card>
+      <Card className="metric-card overview-metric-card" size="small" loading={loading}>
+        <div className="overview-metric-head"><Typography.Text type="secondary" className="card-label">{t('benchRebuild.lastHealth')}</Typography.Text>
+          <span className="overview-metric-icon"><ClockCircleOutlined /></span></div>
+        <div className="metric-value">{latestCheck ? new Date(latestCheck).toLocaleTimeString(dateLocale, { hour: '2-digit', minute: '2-digit' }) : '—'}</div>
+        <Typography.Text type="secondary">{t('benchRebuild.healthScope')}</Typography.Text>
+      </Card>
     </div>
     <Card className="bm-table-card" title={t('benchRebuild.title')} extra={<Select allowClear placeholder={t('benchRebuild.allProjects')}
       style={{ width: 220 }} value={projectId} onChange={setProjectId} options={projects.map((project) => ({ value: project.id, label: project.name }))} />}>
