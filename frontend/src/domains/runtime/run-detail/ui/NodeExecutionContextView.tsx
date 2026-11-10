@@ -124,12 +124,15 @@ export function NodeExecutionContextView({
         <div>
           <Text strong>{t('runInfo.producedArtifacts')}</Text>
           <ul style={{ margin: '4px 0 0', paddingLeft: 20 }}>
-            {producedArtifacts.map((a, i) => (
-              <li key={i}>
-                <Text code>{String(a.artifact_key || a.artifactKey)}</Text>
-                {a.path ? <Text type="secondary"> → {String(a.path)}</Text> : null}
-              </li>
-            ))}
+            {producedArtifacts.map((a, i) => {
+              const label = a.artifact_key || a.artifactKey || a.scope;
+              return (
+                <li key={i}>
+                  {label ? <Text code>{String(label)}</Text> : null}
+                  {a.path ? <Text type="secondary">{label ? ' → ' : ''}{String(a.path)}</Text> : null}
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}
