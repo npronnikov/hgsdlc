@@ -42,8 +42,10 @@ public class BenchmarkReportService {
     public record JudgeConfig(String name, String model, String instruction, String additionalInstruction,
                               JsonNode skills, JsonNode subagents, String schemaJson,
                               String additionalSchemaJson, String schemaHash) {}
+    public record TokenUsagePair(JsonNode reference, JsonNode challenger) {}
     public record CaseDetail(BenchmarkRunService.CaseView data, JsonNode evidenceManifest,
-                             JsonNode processMetrics, String evidenceRoot, List<Evaluation> evaluations) {}
+                             JsonNode processMetrics, TokenUsagePair tokenUsage,
+                             String evidenceRoot, List<Evaluation> evaluations) {}
     public record Report(BenchmarkRunService.RunView run, JsonNode summary, Recommendation recommendation,
                          List<Decision> decisions, List<Evaluation> evaluations, JudgeConfig judge) {}
     record RecommendationChoice(String flow, String reason) {}
@@ -93,8 +95,16 @@ public class BenchmarkReportService {
                 (rs, row) -> new Object[]{rs.getString(1), rs.getString(2)}, caseId);
         List<String> metrics = jdbc.query("SELECT metrics_json FROM benchmark_process_metrics WHERE run_case_id=?",
                 (rs, row) -> rs.getString(1), caseId);
+        List<TokenUsagePair> tokenUsage = jdbc.query("""
+                SELECT source.token_usage_json, candidate.token_usage_json
+                FROM benchmark_run_cases c
+                LEFT JOIN runs source ON source.id=c.source_run_id
+                LEFT JOIN runs candidate ON candidate.id=c.candidate_run_id
+                WHERE c.id=?
+                """, (rs, row) -> new TokenUsagePair(parse(rs.getString(1)), parse(rs.getString(2))), caseId);
         return new CaseDetail(data, evidence.isEmpty() ? null : parse((String) evidence.getFirst()[0]),
                 metrics.isEmpty() ? null : parse(metrics.getFirst()),
+                tokenUsage.isEmpty() ? new TokenUsagePair(null, null) : tokenUsage.getFirst(),
                 evidence.isEmpty() ? null : (String) evidence.getFirst()[1],
                 report.evaluations().stream().filter(item -> item.caseId().equals(caseId)).toList());
     }

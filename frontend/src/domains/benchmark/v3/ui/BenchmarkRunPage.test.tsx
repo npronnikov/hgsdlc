@@ -180,6 +180,8 @@ describe('BenchmarkRunPage', () => {
     completed.run.status = 'COMPLETED';
     completed.run.cases[0]!.status = 'EVALUATED';
     completed.run.cases[0]!.judgeStatus = 'VALID';
+    completed.run.cases[0]!.candidateRunUuid = '00000000-0000-4000-8000-000000000007';
+    completed.run.cases[0]!.candidateRunAvailable = true;
     const evaluation = {
       id: '00000000-0000-4000-8000-000000000006', caseId: completed.run.cases[0]!.id,
       attempt: 1, status: 'VALID', schemaHash: 'hash', reference: null, challenger: null,
@@ -191,24 +193,35 @@ describe('BenchmarkRunPage', () => {
       evidenceManifest: { source_run_uuid: 'source-id' },
       processMetrics: { reference: { node_executions: 2, gate_instances: 1, rework_events: 0, takeover_events: 0 },
         challenger: { node_executions: 3, gate_instances: 2, rework_events: 1, takeover_events: 0 } },
+      tokenUsage: {
+        reference: { known: true, missing_node_executions: 0, total_tokens: 1234, input_tokens: 900,
+          output_tokens: 334, cached_input_tokens: 100, cache_creation_input_tokens: 0,
+          cache_read_input_tokens: 100, reasoning_output_tokens: 40 },
+        challenger: { known: true, missing_node_executions: 1, total_tokens: 5678, input_tokens: 4000,
+          output_tokens: 1678, cached_input_tokens: 300, cache_creation_input_tokens: 50,
+          cache_read_input_tokens: 250, reasoning_output_tokens: 200 },
+      },
       evidenceRoot: null, evaluations: [evaluation] });
     vi.mocked(getJudgeLog).mockImplementation(async (_id, _caseId, _evaluationId, source) => ({
       content: source === 'stdout' ? '{"type":"agent_thought_chunk","data":"Checking rationale. "}\n{"type":"tool_call","data":{"title":"Checking files","status":"running"}}\n' : '',
       offset: source === 'stdout' ? 137 : 0, size: source === 'stdout' ? 137 : 0, running: false,
     }));
-    render(<MemoryRouter initialEntries={[`/benchmark/runs/${runId}`]}><Routes>
-      <Route path="/benchmark/runs/:runId" element={<BenchmarkRunPage />} />
+    render(<MemoryRouter initialEntries={[`/benchmark/runs/${runId}/cases/${evaluation.caseId}`]}><Routes>
       <Route path="/benchmark/runs/:runId/cases/:caseId" element={<BenchmarkCasePage />} />
     </Routes></MemoryRouter>);
 
-    fireEvent.click(await screen.findByRole('link', { name: '00000000' }));
     expect(screen.queryByRole('link', { name: 'Back to benchmark run' })).not.toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Retry Judge' })).toBeInTheDocument();
     const metricsTable = screen.getByRole('row', { name: 'Node executions 2 3' }).closest('table');
     expect(metricsTable).toHaveTextContent('Node executions');
     expect(metricsTable).toHaveTextContent('3');
+    expect(metricsTable).toHaveTextContent('Tokens · total');
+    expect(screen.getByRole('row', { name: 'Tokens · total 1,234 5,678 partial' })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: 'Tokens · input 900 4,000' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '00000000-0000-4000-8000-000000000004' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '00000000-0000-4000-8000-000000000007' })).toBeInTheDocument();
     expect(Array.from(document.querySelectorAll('.bm-case-page > .ant-card .ant-card-head-title'))
-      .map((heading) => heading.textContent)).toEqual(['Case', 'Judge', 'Process metrics']);
+      .map((heading) => heading.textContent)).toEqual(['Case', 'Judge']);
     expect(screen.queryByText('source-id')).not.toBeInTheDocument();
     fireEvent.click(screen.getByText('Evidence'));
     expect(screen.getByText(/source-id/)).toBeInTheDocument();

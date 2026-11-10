@@ -162,8 +162,24 @@ export interface CaseDetail {
   data: BenchmarkCase;
   evidenceManifest: Record<string, unknown> | null;
   processMetrics: Record<string, unknown> | null;
+  tokenUsage: {
+    reference: BenchmarkTokenUsage | null;
+    challenger: BenchmarkTokenUsage | null;
+  };
   evidenceRoot: string | null;
   evaluations: Evaluation[];
+}
+
+export interface BenchmarkTokenUsage {
+  known: boolean;
+  missing_node_executions: number;
+  total_tokens: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_input_tokens: number;
+  cache_creation_input_tokens: number;
+  cache_read_input_tokens: number;
+  reasoning_output_tokens: number;
 }
 
 export interface DraftPayload {
@@ -269,8 +285,25 @@ export function getBenchmarkReport(id: string): Promise<Report> {
   return apiRequest<Report>(`${root}/runs/${encodeURIComponent(id)}/report`);
 }
 
-export function getBenchmarkCase(id: string, caseId: string): Promise<CaseDetail> {
-  return apiRequest<CaseDetail>(`${root}/runs/${encodeURIComponent(id)}/cases/${encodeURIComponent(caseId)}`);
+export async function getBenchmarkCase(id: string, caseId: string): Promise<CaseDetail> {
+  const detail = await apiRequest<CaseDetail>(`${root}/runs/${encodeURIComponent(id)}/cases/${encodeURIComponent(caseId)}`);
+  if (detail.tokenUsage) return detail;
+
+  // Older running servers do not include token usage in the case response yet.
+  const runUsage = (runId: string | null, available: boolean): Promise<BenchmarkTokenUsage | null> => (
+    runId && available
+      ? apiRequest<{ token_usage?: BenchmarkTokenUsage | null }>(`/runs/${encodeURIComponent(runId)}`)
+        .then((run) => run.token_usage ?? null)
+      : Promise.resolve(null)
+  );
+  const [reference, challenger] = await Promise.allSettled([
+    runUsage(detail.data.sourceRunUuid, detail.data.sourceRunAvailable),
+    runUsage(detail.data.candidateRunUuid, detail.data.candidateRunAvailable),
+  ]);
+  return { ...detail, tokenUsage: {
+    reference: reference.status === 'fulfilled' ? reference.value : null,
+    challenger: challenger.status === 'fulfilled' ? challenger.value : null,
+  } };
 }
 
 export function getJudgeLog(id: string, caseId: string, evaluationId: string,

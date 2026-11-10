@@ -1,8 +1,9 @@
-import { Alert, Button, Card, Collapse, Descriptions, Empty, Modal, Spin, Table, Tabs, Typography } from 'antd';
+import { Alert, Button, Card, Collapse, Descriptions, Empty, Modal, Spin, Table, Tabs, Tag, Typography } from 'antd';
 import { Link, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import { useBenchmarkCase, useJudgeAttemptLog } from '../hooks/useBenchmarkCase';
+import type { BenchmarkTokenUsage } from '../api/benchmarkApi';
 import { BenchmarkBadge } from './BenchmarkShared';
 import './benchmark.css';
 
@@ -47,6 +48,9 @@ function JudgeAttemptLog({ runId, caseId, evaluationId, running }: {
 }
 
 const processMetricKeys = ['node_executions', 'gate_instances', 'rework_events', 'takeover_events'] as const;
+const tokenMetricKeys = ['total_tokens', 'input_tokens', 'output_tokens', 'cached_input_tokens',
+  'cache_creation_input_tokens', 'cache_read_input_tokens', 'reasoning_output_tokens'] as const;
+type TokenMetricKey = typeof tokenMetricKeys[number];
 
 export function BenchmarkCasePage(): JSX.Element {
   const { runId, caseId } = useParams();
@@ -62,6 +66,20 @@ export function BenchmarkCasePage(): JSX.Element {
   const metrics = detail.processMetrics as {
     reference?: Record<string, number>; challenger?: Record<string, number>;
   } | null;
+  const tokenValue = (usage: BenchmarkTokenUsage | null | undefined, key: TokenMetricKey) => {
+    if (!usage?.known || !Number.isFinite(usage[key])) return '—';
+    return <span>{usage[key].toLocaleString(dateLocale)}{key === 'total_tokens' && usage.missing_node_executions > 0
+      && <Tag color="warning" className="bm-case-token-partial">{t('runDetail.tokenPartial')}</Tag>}</span>;
+  };
+  const metricRows = processMetricKeys.map((key) => ({
+    key, label: t(`benchRebuild.metric.${key}`),
+    reference: metrics?.reference?.[key] ?? '—', challenger: metrics?.challenger?.[key] ?? '—',
+  }));
+  const tokenRows = tokenMetricKeys.map((key) => ({
+    key, label: t(`benchRebuild.tokenMetric.${key}`),
+    reference: tokenValue(detail.tokenUsage?.reference, key),
+    challenger: tokenValue(detail.tokenUsage?.challenger, key),
+  }));
   return <div className="bm-page bm-case-page">
     <HeaderActionsPortal><Button onClick={() => void load()}>{t('benchRebuild.refresh')}</Button></HeaderActionsPortal>
     {error && <Alert type="error" showIcon message={error} closable onClose={clearError} />}
@@ -75,8 +93,8 @@ export function BenchmarkCasePage(): JSX.Element {
       <Button danger loading={busy} onClick={() => Modal.confirm({
         title: t('benchRebuild.cancelCaseConfirm'), onOk: cancel,
       })}>{t('benchRebuild.cancelCase')}</Button>}>
-      <Descriptions column={{ xs: 1, sm: 1, md: 2 }} bordered size="small" items={[
-        { key: 'request', label: t('runLaunch.fieldFeatureRequest'), children: item.featureRequest || '—' },
+      <Descriptions column={{ xs: 1, sm: 1, md: 2, lg: 2, xl: 2, xxl: 2 }} bordered size="small" items={[
+        { key: 'request', label: t('runLaunch.fieldFeatureRequest'), span: 2, children: item.featureRequest || '—' },
         { key: 'source', label: t('benchRebuild.sourceRun'), children: item.sourceRunAvailable
           ? <Link to={`/run-console?runId=${item.sourceRunUuid}`}>{item.sourceRunUuid}</Link>
           : <span>{item.sourceRunUuid} · {t('benchRebuild.unavailable')}</span> },
@@ -91,6 +109,15 @@ export function BenchmarkCasePage(): JSX.Element {
         { key: 'checked', label: t('benchRebuild.lastHealth'), children: item.healthCheckedAt
           ? new Date(item.healthCheckedAt).toLocaleString(dateLocale) : '—' },
       ]} />
+      <div className="bm-case-metrics">
+        <Typography.Title level={5}>{t('benchRebuild.processMetrics')}</Typography.Title>
+        <Table size="small" rowKey="key" pagination={false} scroll={{ x: 600 }}
+          dataSource={[...metricRows, ...tokenRows]} columns={[
+            { title: t('benchRebuild.metricName'), dataIndex: 'label', key: 'label' },
+            { title: t('benchRebuild.sourceRun'), dataIndex: 'reference', key: 'reference' },
+            { title: t('benchRebuild.candidate'), dataIndex: 'challenger', key: 'challenger' },
+          ]} rowClassName={(row) => row.key === 'total_tokens' ? 'bm-case-token-total' : ''} />
+      </div>
     </Card>
     <Card title={t('benchRebuild.finalJudge')} extra={['EVALUATION_FAILED', 'EVALUATED'].includes(item.status) && runId &&
       <Button loading={busy} onClick={() => Modal.confirm({
@@ -115,16 +142,6 @@ export function BenchmarkCasePage(): JSX.Element {
             <JudgeAttemptLog runId={runId} caseId={item.id} evaluationId={evaluation.id}
               running={evaluation.status === 'RUNNING'} />
           </div>) : <Empty description={t('benchRebuild.noScoresYet')} /> },
-      ]} />
-    </Card>
-    <Card title={t('benchRebuild.processMetrics')} className="bm-table-card">
-      <Table size="small" rowKey="key" pagination={false} dataSource={processMetricKeys.map((key) => ({
-        key, label: t(`benchRebuild.metric.${key}`),
-        reference: metrics?.reference?.[key] ?? '—', challenger: metrics?.challenger?.[key] ?? '—',
-      }))} columns={[
-        { title: t('benchRebuild.processMetrics'), dataIndex: 'label', key: 'label' },
-        { title: t('benchRebuild.reference'), dataIndex: 'reference', key: 'reference' },
-        { title: t('benchRebuild.challenger'), dataIndex: 'challenger', key: 'challenger' },
       ]} />
     </Card>
     <Collapse items={[{ key: 'evidence', label: t('benchRebuild.evidence'), children: <pre className="bm-json">{
