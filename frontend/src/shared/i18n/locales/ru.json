@@ -3314,6 +3314,8 @@
     "reference": "Эталон",
     "challenger": "Кандидат",
     "sourceRun": "Исходный запуск",
+    "sourceShort": "исходный",
+    "candidateShort": "кандидат",
     "finalJudge": "Судья",
     "gateMode": "Режим согласования",
     "modelId": "Идентификатор модели",

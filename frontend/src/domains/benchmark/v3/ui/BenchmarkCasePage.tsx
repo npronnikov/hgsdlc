@@ -1,5 +1,4 @@
 import { Alert, Button, Card, Collapse, Descriptions, Empty, Modal, Spin, Tabs, Tag, Typography } from 'antd';
-import type { ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
@@ -48,7 +47,6 @@ function JudgeAttemptLog({ runId, caseId, evaluationId, running }: {
   </div>;
 }
 
-const processMetricKeys = ['node_executions', 'gate_instances', 'rework_events', 'takeover_events'] as const;
 const fullRowSpan = 'filled' as const;
 
 export function BenchmarkCasePage(): JSX.Element {
@@ -70,10 +68,12 @@ export function BenchmarkCasePage(): JSX.Element {
     return <span>{usage.total_tokens.toLocaleString(dateLocale)}{usage.missing_node_executions > 0
       && <Tag color="warning" className="bm-case-token-partial">{t('runDetail.tokenPartial')}</Tag>}</span>;
   };
-  const comparison = (reference: ReactNode, challenger: ReactNode) => <div className="bm-case-comparison">
-    <span><span className="bm-muted">{t('benchRebuild.sourceRun')}</span><strong>{reference}</strong></span>
-    <span><span className="bm-muted">{t('benchRebuild.candidate')}</span><strong>{challenger}</strong></span>
-  </div>;
+  const metricPair = (key: 'rework_events' | 'takeover_events' | 'gate_instances') => [
+    { key: `${key}-source`, label: `${t(`benchRebuild.metric.${key}`)} · ${t('benchRebuild.sourceShort')}`,
+      children: metrics?.reference?.[key] ?? '—' },
+    { key: `${key}-candidate`, label: `${t(`benchRebuild.metric.${key}`)} · ${t('benchRebuild.candidateShort')}`,
+      children: metrics?.challenger?.[key] ?? '—' },
+  ];
   return <div className="bm-page bm-case-page">
     <HeaderActionsPortal><Button onClick={() => void load()}>{t('benchRebuild.refresh')}</Button></HeaderActionsPortal>
     {error && <Alert type="error" showIcon message={error} closable onClose={clearError} />}
@@ -96,18 +96,15 @@ export function BenchmarkCasePage(): JSX.Element {
           ? item.candidateRunAvailable
             ? <Link to={`/run-console?runId=${item.candidateRunUuid}`}>{item.candidateRunUuid}</Link>
             : <span>{item.candidateRunUuid} · {t('benchRebuild.unavailable')}</span> : '—' },
-        ...processMetricKeys.map((key) => ({
-          key, label: t(`benchRebuild.metric.${key}`), span: fullRowSpan,
-          children: comparison(metrics?.reference?.[key] ?? '—', metrics?.challenger?.[key] ?? '—'),
-        })),
-        { key: 'totalTokens', label: t('benchRebuild.tokenMetric.total_tokens'), span: fullRowSpan,
-          children: comparison(tokenTotal(detail.tokenUsage?.reference), tokenTotal(detail.tokenUsage?.challenger)) },
+        ...metricPair('rework_events'),
+        ...metricPair('takeover_events'),
+        { key: 'sourceTokens', label: `${t('benchRebuild.tokenMetric.total_tokens')} · ${t('benchRebuild.sourceShort')}`,
+          children: tokenTotal(detail.tokenUsage?.reference) },
+        { key: 'candidateTokens', label: `${t('benchRebuild.tokenMetric.total_tokens')} · ${t('benchRebuild.candidateShort')}`,
+          children: tokenTotal(detail.tokenUsage?.challenger) },
+        ...metricPair('gate_instances'),
         { key: 'status', label: t('benchRebuild.status'), children: <BenchmarkBadge value={item.status} /> },
         { key: 'candidateStatus', label: t('benchRebuild.candidateStatus'), children: <BenchmarkBadge value={item.candidateStatus} /> },
-        { key: 'currentNode', label: t('benchRebuild.currentNode'), children: item.candidateNodeId || '—' },
-        { key: 'health', label: t('benchRebuild.health'), children: <BenchmarkBadge value={item.availabilityStatus} /> },
-        { key: 'checked', label: t('benchRebuild.lastHealth'), span: fullRowSpan, children: item.healthCheckedAt
-          ? new Date(item.healthCheckedAt).toLocaleString(dateLocale) : '—' },
       ]} />
     </Card>
     <Card title={t('benchRebuild.finalJudge')} extra={['EVALUATION_FAILED', 'EVALUATED'].includes(item.status) && runId &&

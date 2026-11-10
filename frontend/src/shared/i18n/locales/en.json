@@ -3306,6 +3306,8 @@
     "reference": "Reference",
     "challenger": "Challenger",
     "sourceRun": "Source Run",
+    "sourceShort": "source",
+    "candidateShort": "candidate",
     "finalJudge": "Judge",
     "gateMode": "Gate mode",
     "modelId": "Model ID",
