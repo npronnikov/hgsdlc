@@ -306,7 +306,6 @@ export function BenchmarkWizardPage(): JSX.Element {
   return <div className="bm-page bm-wizard">
     <HeaderActionsPortal>
       <Space>
-        <Button type="link" onClick={() => navigate('/benchmark')}>{t('benchRebuild.cancelDraft')}</Button>
         <Button disabled={step === 0 || busy} onClick={() => setStep((value) => Math.max(0, value - 1))}>{t('benchRebuild.back')}</Button>
         {step < steps.length - 1 ? <Button className="bm-primary" type="primary" disabled={!canContinue || busy}
           onClick={() => setStep((value) => value + 1)}>{t('benchRebuild.continue')}</Button> : <>

@@ -3206,7 +3206,6 @@
     "status": "Status",
     "loadFailed": "Could not load benchmarks",
     "saveFailed": "Could not save benchmark",
-    "cancelDraft": "Back to benchmarks",
     "back": "Back",
     "continue": "Continue",
     "saveDraft": "Save",
