@@ -2400,6 +2400,37 @@ describe('flowValidator multirepository project paths', () => {
   });
 });
 
+describe('flowValidator implicit failure route', () => {
+  it('accepts a separate failure terminal and still rejects unrelated orphan nodes', () => {
+    const ai = {
+      id: 'ai',
+      position: { x: 0, y: 0 },
+      data: {
+        type: 'ai',
+        routingType: 'static',
+        instruction: 'Create a file',
+        onSuccess: 'end',
+        executionContext: [],
+        producedArtifacts: [],
+      },
+    } as FlowGraphNode;
+    const failed = {
+      id: 'failed',
+      position: { x: 0, y: 0 },
+      data: { type: 'terminal', executionContext: [] },
+    } as FlowGraphNode;
+    const nodes = [ai, terminalNode(), failed];
+    const meta = baseMeta({ failureNodeId: 'failed' });
+
+    expect(validateFlow(nodes, meta, [], [])).toEqual([]);
+    expect(validateFlow([...nodes, {
+      id: 'orphan',
+      position: { x: 0, y: 0 },
+      data: { type: 'terminal', executionContext: [] },
+    } as FlowGraphNode], meta, [], [])).toContain('Unreachable node: orphan');
+  });
+});
+
 describe('flowValidator cyclic on_success max_loop_count', () => {
   it('accepts cyclic on_success when parsed max_loop_count is present', () => {
     const data: FlowNodeData = {

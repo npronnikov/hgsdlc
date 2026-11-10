@@ -1577,6 +1577,47 @@ class FlowValidatorTest {
     }
 
     @Test
+    void separateFailureTerminalIsReachableThroughImplicitFailure() {
+        NodeModel ai = NodeModel.builder()
+                .id("ai")
+                .type("ai")
+                .routingType("static")
+                .instruction("Create a file")
+                .executionContext(List.of())
+                .handlers(aiHandlers("done"))
+                .build();
+        NodeModel done = NodeModel.builder()
+                .id("done")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        NodeModel failed = NodeModel.builder()
+                .id("failed")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        FlowModel flow = FlowModel.builder()
+                .id("f")
+                .version("1.0")
+                .canonicalName("f@1.0")
+                .title("flow")
+                .startNodeId("ai")
+                .failureNodeId("failed")
+                .nodes(List.of(ai, done, failed))
+                .build();
+
+        Assertions.assertEquals(List.of(), validator.validate(flow));
+
+        NodeModel orphan = NodeModel.builder()
+                .id("orphan")
+                .type("terminal")
+                .executionContext(List.of())
+                .build();
+        flow.setNodes(List.of(ai, done, failed, orphan));
+        Assertions.assertTrue(validator.validate(flow).contains("Unreachable node: orphan"));
+    }
+
+    @Test
     void aiStaticRequiresOnSuccess() {
         NodeModel ai = NodeModel.builder()
                 .id("ai")

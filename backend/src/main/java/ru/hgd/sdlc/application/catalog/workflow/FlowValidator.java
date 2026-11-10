@@ -95,6 +95,11 @@ public class FlowValidator {
 
         if (flow.getStartNodeId() != null && nodesById.containsKey(flow.getStartNodeId())) {
             Set<String> reachable = computeReachable(flow.getStartNodeId(), nodesById);
+            // Runtime routes unrecoverable errors to this terminal without an explicit handler.
+            NodeModel failureNode = nodesById.get(flow.getFailureNodeId());
+            if (failureNode != null && NodeKind.TERMINAL.equals(normalizeNodeKind(failureNode))) {
+                reachable.add(flow.getFailureNodeId());
+            }
             for (String nodeId : nodesById.keySet()) {
                 if (!reachable.contains(nodeId)) {
                     errors.add("Unreachable node: " + nodeId);
