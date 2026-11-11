@@ -14,7 +14,7 @@ import {
 import type { ConversationSummary } from '../api';
 import type { ChatModelOption } from '@domains/runtime/gate';
 import type { ChatMessage, DerivedPageContext } from '../model';
-import { AssistantScreen, buildFlowEditorChanges, prependOlderMessages } from '../model';
+import { AssistantScreen, buildFlowEditorChanges, buildFlowDebugChanges, prependOlderMessages } from '../model';
 import type { AssistantMode } from './useAssistantMode';
 import { isAbort, nowIso } from './assistantThreadStore';
 
@@ -396,12 +396,10 @@ export function useAssistantThreads({
       try {
         // Выводим каждый чанк сразу, как пришёл; переключение треда отменяет
         // контроллер, а ref-гард (#19) направляет чанки в правильный кэш.
-        // P1-4: on the Flow Editor, ship the LIVE (unsaved) editor snapshot
-        // published into the assistant store; on every other screen send [] so
-        // the backend keeps the saved-only behavior.
+        // Editor/debug snapshots are scoped to the current page at send time.
         const changes = pageCtx.screen === AssistantScreen.FlowEditor
           ? buildFlowEditorChanges()
-          : [];
+          : pageCtx.screen === AssistantScreen.FlowDebug ? buildFlowDebugChanges(pageCtx) : [];
         const ctx = buildChatContext(trimmed, pageCtx, changes, model || undefined);
         const finished = await streamAssistantMessage(conversationId, ctx, controller.signal, (event) => {
           if (controller.signal.aborted) return;

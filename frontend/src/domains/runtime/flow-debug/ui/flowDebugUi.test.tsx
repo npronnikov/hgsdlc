@@ -9,6 +9,7 @@ import { RunDraftModal } from './RunDraftModal';
 import type { RunDraftModalProps } from './RunDraftModal';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import * as debugApi from '../api/flowDebugApi';
+import { buildFlowDebugChanges, derivePageContext } from '@domains/assistant/model';
 import * as flowApi from '@domains/runtime/flow-editor/api/flowApi';
 import * as runLaunchApi from '@domains/runtime/run-launch';
 import * as runConsoleApi from '@domains/runtime/run-console';
@@ -210,19 +211,28 @@ describe('FlowDebuggerPage — URL sync of panel selections', () => {
 
   afterEach(() => { vi.restoreAllMocks(); });
 
-  it('auto-select on load does not write runId to URL; explicit run click does, keeping other params', async () => {
+  it('keeps the assistant URL context in sync with automatic and explicit run selection', async () => {
     const captured: { current: string | null } = { current: null };
     renderPage('/flow-debug?flowId=my-flow&keep=1', captured);
     const rows = await waitFor(() => screen.getAllByTestId(TESTIDS.flowDebug.runsRow));
     expect(rows).toHaveLength(2);
-    // авто-выбор первого рана — URL без runId
-    expect(searchParam(captured, 'runId')).toBeNull();
+    await waitFor(() => expect(searchParam(captured, 'runId')).toBe('run-1'));
+    await waitFor(() => expect(buildFlowDebugChanges(derivePageContext('/flow-debug', captured.current!))[0])
+      .toMatchObject({ flowCanonicalName: 'my-flow@1.1', draftDirty: false }));
     expect(searchParam(captured, 'keep')).toBe('1');
 
     act(() => { rows[1]!.click(); });
     await waitFor(() => expect(searchParam(captured, 'runId')).toBe('run-2'));
     expect(searchParam(captured, 'keep')).toBe('1');
     expect(searchParam(captured, 'flowId')).toBe('my-flow');
+  });
+
+  it('clears a stale runId when the debugger has no runs', async () => {
+    vi.mocked(debugApi.loadDebugRuns).mockResolvedValue([]);
+    const captured: { current: string | null } = { current: null };
+    renderPage('/flow-debug?flowId=my-flow&runId=deleted&keep=1', captured);
+    await waitFor(() => expect(searchParam(captured, 'runId')).toBeNull());
+    expect(searchParam(captured, 'keep')).toBe('1');
   });
 
   it('does not expose versions in Flow Debug', async () => {

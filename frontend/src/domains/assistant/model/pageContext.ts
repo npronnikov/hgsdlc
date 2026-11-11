@@ -48,6 +48,10 @@ export interface ChatChange {
   currentYaml?: string | null;
   selectedNodeId?: string | null;
   validationErrors?: string[];
+  selectedNodeExecutionId?: string | null;
+  flowCanonicalName?: string | null;
+  draftDirty?: boolean;
+  tab?: string;
 }
 
 export interface ChatModal {

@@ -19,6 +19,7 @@ import { subscribeGateAskSettled, useGateChat, notifyGateAskSettled } from './us
 import type { UseGateChat } from './useGateChat';
 import { buildGateRows, isGateOpenForChat, useRunGateRows } from './useRunGateRows';
 import type { UseRunGateRows } from './useRunGateRows';
+import { setFlowDebugLiveState, setFlowDebugDraftState } from '../model/flowDebugLiveState';
 
 // Канонический мок-харнесс assistant-хуков (рецепт gate-домена): '../api' и
 // '@shared/index' — importActual-spread (union-граф: один голодный мок '../api'
@@ -537,6 +538,27 @@ describe('useAssistantThreads scope/context list contract', () => {
 });
 
 describe('useAssistantThreads send() contract', () => {
+  it('sends debug selection and current unsaved YAML on every turn', async () => {
+    const pageCtx = derivePageContext('/flow-debug', '?flowId=flow&runId=run-1');
+    setFlowDebugLiveState({ flowId: 'flow', flowCanonicalName: 'flow@1.2', runId: 'run-1',
+      selectedNodeId: 'ai', selectedNodeExecutionId: 'attempt-1', draftDirty: true, tab: 'edit' });
+    setFlowDebugDraftState({ canonicalName: 'flow@1.2', yaml: 'instruction: first edit' });
+    try {
+      const out = renderThreads({ pageCtx, contextKey: 'run:run-1' });
+      await waitFor(() => expect(out.hook.modelsReady).toBe(true));
+      await sendTurn(out, 'explain');
+      expect(vi.mocked(streamAssistantMessage).mock.lastCall?.[1].changes[0]).toMatchObject({
+        selectedNodeExecutionId: 'attempt-1', currentYaml: 'instruction: first edit', draftDirty: true,
+      });
+      setFlowDebugDraftState({ canonicalName: 'flow@1.2', yaml: 'instruction: second edit' });
+      await sendTurn(out, 'now?');
+      expect(vi.mocked(streamAssistantMessage).mock.lastCall?.[1].changes[0]?.currentYaml).toBe('instruction: second edit');
+    } finally {
+      setFlowDebugLiveState(null);
+      setFlowDebugDraftState(null);
+    }
+  });
+
   it('consumes the model pick after a completed turn, adopting the session model', async () => {
     const out = renderThreads();
     await waitFor(() => expect(out.hook.modelsReady).toBe(true));

@@ -5,6 +5,8 @@ description: "Запуск рана (параметры, вложения) и ж
 
 # run — хаб домена рана
 
+Если `RUN.debugMode=true` или экран FLOW_DEBUG, сначала читай `flow-debug`: обычные Retry/Recover запрещены, а CANCELLED может допускать checkpoint-продолжение. Общие советы восстановления ниже относятся к обычным run.
+
 Экраны: RUN_LAUNCH, RUN_CONSOLE, FLOW_DEBUG (run-цепочка контекста приходит на любом экране с runId в entity_ids — в т.ч. HUMAN_GATE и AUDIT-экраны)
 Назначение: запуск рана флоу кодинг-агента, слежение за ним и первое действие по статусу. Это хаб: карта того, что реально есть в контексте, полный enum статусов и маршрутизация в справочники. Глубина: разбор статуса и симптом-карта → `run-status-triage`; каталог errorCode → `run-node-error-codes`; пайплайн публикации → `run-publish-codes`; ошибки действий 4xx и «зелёный» ран → `run-actions-and-symptoms`. Все справочники всегда на диске — читай по ключу вопроса, а не все подряд.
 
@@ -15,8 +17,8 @@ description: "Запуск рана (параметры, вложения) и ж
 - `GATE` — текущий гейт: status, gateKind, nodeId, assigneeRole, openedAt. Полей формы human_input (объявленных артефактов) НЕТ.
 - `PROJECT` — id, name, status.
 - `AUDIT` — ≤10 событий, отобранных failure-first из последних 50 (selection/scanned/total в блоке); payload ≤1 КБ, секреты замаскированы. (На AUDIT-экранах цепочка та же, но выборка другая: AUDIT_RUNTIME — 50 без отбора, AUDIT_AGENT — 10 только AGENT.)
-- `NODE_EXECUTIONS` — ≤50 попыток (есть truncated-флаг): nodeId, nodeKind, attemptNo, status, тайминги, durationMs, errorCode + errorMessage/stepSummary/agentSessionId/effectiveModel (каждое ≤400 симв.).
-- `NODE_LOG` — хвост лога (≤200 строк / 8 КБ, замаскирован): при отказе — последней FAILED **non-ai** ноды (command.stdout), иначе — текущей ноды любого kind (для ai это распарсенный agent.stdout — обычное состояние RUNNING-рана; и после CRASHED/FAILED без failure-перехода currentNodeId остаётся на ai-ноде). `agent.stderr` не инлайнится никогда.
+- `NODE_EXECUTIONS` — ≤50 попыток (есть truncated-флаг): nodeExecutionId, currentLine, nodeId, nodeKind, attemptNo, status, тайминги, durationMs, errorCode + errorMessage/stepSummary/agentSessionId/effectiveModel (каждое ≤400 симв.). currentLine=false означает историческую попытку после отката; не выдавай её ошибку за актуальную.
+- `NODE_LOG` — на FLOW_DEBUG при выборе попытки её лог (selection=selected, nodeExecutionId/attemptNo/currentLine); без выбора исторические currentLine=false исключены. Хвост лога (≤200 строк / 8 КБ, замаскирован): при отказе — последней FAILED **non-ai** ноды (command.stdout), иначе — текущей ноды любого kind (для ai это распарсенный agent.stdout — обычное состояние RUNNING-рана; и после CRASHED/FAILED без failure-перехода currentNodeId остаётся на ai-ноде). `agent.stderr` не инлайнится никогда.
 - `FLOW_NODES` — структура снапшота ≤30 нод: kind, model, routingType, retryOnErrors, produced/expectedMutations/executionContext, handlers, skill/subagent/mcp refs. Instruction нод НЕТ.
 - `ARTIFACTS_LIST` — ≤20 артефактов, только метаданные (path, kind, scope, sizeBytes, versionNo). Содержимого НЕТ.
 - `RUN_REPOSITORIES` — ≤10: alias, targetBranch/workBranch, publishStatus/pushStatus/prStatus, publishCommitSha, prUrl, prNumber.

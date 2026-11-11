@@ -14,8 +14,16 @@ import java.util.List;
 public record ChatChange(
         String currentYaml,
         String selectedNodeId,
-        List<String> validationErrors
+        List<String> validationErrors,
+        String selectedNodeExecutionId,
+        String flowCanonicalName,
+        Boolean draftDirty,
+        String tab
 ) {
+    public ChatChange(String currentYaml, String selectedNodeId, List<String> validationErrors) {
+        this(currentYaml, selectedNodeId, validationErrors, null, null, null, null);
+    }
+
     public ChatChange {
         validationErrors = validationErrors == null ? List.of() : validationErrors;
     }

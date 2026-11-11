@@ -6,6 +6,7 @@ import org.springframework.stereotype.Component;
 import com.fasterxml.jackson.databind.JsonNode;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
+import ru.hgd.sdlc.application.assistant.model.ChatChange;
 import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
 import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
@@ -126,10 +127,11 @@ public class RunContextFetcher {
             PageDataFence.Budget budget,
             Map<UUID, GateInstanceEntity> gateByRun,
             Set<UUID> emittedProjectIds,
-            ContextDedup dedup
+            ContextDedup dedup,
+            ChatChange selection
     ) {
         for (RunEntity run : authorized.runsById.values()) {
-            appendRunBlock(blocks, run, user, screen, budget, gateByRun, authorized, emittedProjectIds, dedup);
+            appendRunBlock(blocks, run, user, screen, budget, gateByRun, authorized, emittedProjectIds, dedup, selection);
         }
     }
 
@@ -145,7 +147,8 @@ public class RunContextFetcher {
             Map<UUID, GateInstanceEntity> gateByRun,
             Authorized authorized,
             Set<UUID> emittedProjectIds,
-            ContextDedup dedup
+            ContextDedup dedup,
+            ChatChange selection
     ) {
         UUID runId = run.getId();
         // Freshness gate: the dedup only suppresses EMISSION, so an unchanged run would still be
@@ -155,7 +158,8 @@ public class RunContextFetcher {
         // The token must also key the screen (audit fetch is screen-shaped) and the audit count.
         long auditTotal = countAuditSafe(runId);
         String runFetchHash = ContextDedup.blockHash("RUN_FETCH", String.valueOf(runId),
-                screen + "|" + auditTotal + "|" + runFreshnessToken(run));
+                screen + "|" + auditTotal + "|" + runFreshnessToken(run)
+                        + "|" + (selection == null ? "" : selection.selectedNodeId() + "|" + selection.selectedNodeExecutionId()));
         boolean skipRunFetch = dedup != null && dedup.shouldSkipRun(runFetchHash);
 
         PageDataFence.appendBlock(blocks, "RUN", String.valueOf(runId), runScalarsJson(run), budget, dedup);
@@ -194,13 +198,19 @@ public class RunContextFetcher {
             return;
         }
 
+        // Explicit selection takes precedence and is emitted before bulky audit/history.
+        boolean hasSelection = selection != null
+                && (selection.selectedNodeId() != null || selection.selectedNodeExecutionId() != null);
+        if (hasSelection) {
+            appendSelectedNodeLog(blocks, run, selection, budget, null);
+        }
         if (skipRunFetch) {
             return;
         }
 
         try {
             AuditQueryResult audit;
-            String selection = null;
+            String auditSelection = null;
             if (screen == AssistantScreen.AUDIT_RUNTIME) {
                 audit = runtimeQueryService.findAuditEvents(runId, null, null, null, null, AUDIT_RUNTIME_LIMIT);
             } else if (screen == AssistantScreen.AUDIT_AGENT) {
@@ -209,10 +219,10 @@ public class RunContextFetcher {
                 // Run screens: scan a wide window and keep failure events first, so the
                 // triage signal is not pushed out by later transition/checkpoint noise.
                 audit = runtimeQueryService.findAuditEvents(runId, null, null, null, null, AUDIT_SCAN_LIMIT);
-                selection = "failure-first";
+                auditSelection = "failure-first";
             }
             PageDataFence.appendBlock(blocks, "AUDIT", String.valueOf(runId),
-                    auditJson(audit, auditTotal, selection), budget, dedup);
+                    auditJson(audit, auditTotal, auditSelection), budget, dedup);
         } catch (RuntimeException ex) {
             log.debug("assistant context: findAuditEvents failed for run {}: {}", runId, ex.toString());
         }
@@ -236,7 +246,7 @@ public class RunContextFetcher {
             return;
         }
 
-        appendNodeLogBlock(blocks, run, execs, budget, dedup);
+        if (!hasSelection) appendNodeLogBlock(blocks, run, execs, budget, dedup);
         if (budget.exhausted()) {
             return;
         }
@@ -314,6 +324,31 @@ public class RunContextFetcher {
                 + "|" + run.getAcpProcessStatus() + "|" + run.getResourceVersion();
     }
 
+    private void appendSelectedNodeLog(StringBuilder blocks, RunEntity run, ChatChange selection,
+            PageDataFence.Budget budget, ContextDedup dedup) {
+        UUID executionId = AssistantContextRender.parseUuid(selection.selectedNodeExecutionId());
+        NodeExecutionEntity execution = null;
+        if (executionId != null) {
+            // Never read an execution/log from a different run, even for forged client state.
+            execution = nodeExecutionRepository.findByIdAndRunId(executionId, run.getId()).orElse(null);
+            if (execution != null && selection.selectedNodeId() != null
+                    && !selection.selectedNodeId().equals(execution.getNodeId())) execution = null;
+        } else if (selection.selectedNodeExecutionId() == null && selection.selectedNodeId() != null) {
+            execution = nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(
+                    run.getId(), selection.selectedNodeId()).filter(e -> !Boolean.FALSE.equals(e.getCurrentLine())).orElse(null);
+        }
+        if (execution == null) {
+            PageDataFence.appendBlock(blocks, "NODE_SELECTION", run.getId().toString(),
+                    "{\"available\":false,\"reason\":\"SELECTED_ATTEMPT_UNAVAILABLE\"}", budget, dedup);
+            return;
+        }
+        PageDataFence.appendBlock(blocks, "NODE_SELECTION", execution.getId().toString(),
+                nodeExecutionsJson(List.of(execution)), budget, dedup);
+        String content = readNodeLogContent(run.getId(), execution);
+        PageDataFence.appendBlock(blocks, "NODE_LOG", execution.getId().toString(),
+                nodeLogJson(content, execution, "selected"), budget, dedup);
+    }
+
     /**
      * NODE_LOG target: the last FAILED non-ai node wins — after a failure the run's
      * currentNodeId has already moved on (failure transition/terminal), so the old
@@ -329,7 +364,7 @@ public class RunContextFetcher {
         if (execs != null) {
             for (int i = execs.size() - 1; i >= 0; i--) {
                 NodeExecutionEntity e = execs.get(i);
-                if (e != null && e.getStatus() == NodeExecutionStatus.FAILED
+                if (e != null && !Boolean.FALSE.equals(e.getCurrentLine()) && e.getStatus() == NodeExecutionStatus.FAILED
                         && (e.getNodeKind() == null || !"ai".equalsIgnoreCase(e.getNodeKind()))) {
                     failedExec = e;
                     break;
@@ -340,7 +375,7 @@ public class RunContextFetcher {
             String content = readNodeLogContent(runId, failedExec);
             if (content != null && !content.isBlank()) {
                 PageDataFence.appendBlock(blocks, "NODE_LOG", String.valueOf(failedExec.getId()),
-                        nodeLogJson(content), budget, dedup);
+                        nodeLogJson(content, failedExec, "last_failed_current_line"), budget, dedup);
             }
             return;
         }
@@ -350,11 +385,12 @@ public class RunContextFetcher {
         }
         try {
             nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, currentNodeId)
+                    .filter(e -> !Boolean.FALSE.equals(e.getCurrentLine()))
                     .ifPresent(nodeExec -> {
                         String content = readNodeLogContent(runId, nodeExec);
                         if (content != null && !content.isBlank()) {
                             PageDataFence.appendBlock(blocks, "NODE_LOG", String.valueOf(nodeExec.getId()),
-                                    nodeLogJson(content), budget, dedup);
+                                    nodeLogJson(content, nodeExec, "current_node"), budget, dedup);
                         }
                     });
         } catch (RuntimeException ex) {
@@ -379,6 +415,7 @@ public class RunContextFetcher {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", run.getId() == null ? null : run.getId().toString());
         m.put("status", run.getStatus() == null ? null : run.getStatus().name());
+        m.put("debugMode", run.isDebugMode());
         m.put("currentNodeId", run.getCurrentNodeId());
         m.put("flowCanonicalName", run.getFlowCanonicalName());
         m.put("projectId", run.getProjectId() == null ? null : run.getProjectId().toString());
@@ -509,6 +546,8 @@ public class RunContextFetcher {
                     continue;
                 }
                 Map<String, Object> m = new LinkedHashMap<>();
+                m.put("nodeExecutionId", e.getId());
+                m.put("currentLine", e.getCurrentLine());
                 m.put("nodeId", e.getNodeId());
                 m.put("nodeKind", e.getNodeKind());
                 m.put("attemptNo", e.getAttemptNo());
@@ -822,8 +861,14 @@ public class RunContextFetcher {
     }
 
     /** Node-log content: redact, then tail-cap (min last 200 lines, last 16 KiB). */
-    private String nodeLogJson(String rawContent) {
+    private String nodeLogJson(String rawContent, NodeExecutionEntity execution, String selection) {
         Map<String, Object> m = new LinkedHashMap<>();
+        m.put("nodeExecutionId", execution.getId());
+        m.put("nodeId", execution.getNodeId());
+        m.put("attemptNo", execution.getAttemptNo());
+        m.put("currentLine", execution.getCurrentLine());
+        m.put("selection", selection);
+        m.put("available", rawContent != null);
         m.put("content", AssistantContextRender.tailOf(
                 SecretRedactor.redact(rawContent), NODE_LOG_MAX_LINES, NODE_LOG_MAX_BYTES));
         return toJson(m);

@@ -26,6 +26,7 @@
  */
 
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
+import { setFlowDebugLiveState } from '@domains/assistant';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Alert, Badge, Button, Form, Modal, Spin, Space } from 'antd';
 import { useSearchParams } from 'react-router-dom';
@@ -71,11 +72,12 @@ export function FlowDebuggerPage(): JSX.Element {
 
   // URL — источник контекста ассистента (run:{id} / flow-debug:{flowId}): выборы панели
   // пишутся в query с replace-семантикой (Back не листает выборы), прочие params сохраняются.
-  const replaceQueryParam = useCallback((key: string, value: string) => {
+  const replaceQueryParam = useCallback((key: string, value: string | null) => {
     if (searchParams.get(key) === value) return;
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
-      next.set(key, value);
+      if (value === null) next.delete(key);
+      else next.set(key, value);
       return next;
     }, { replace: true });
   }, [searchParams, setSearchParams]);
@@ -136,6 +138,17 @@ export function FlowDebuggerPage(): JSX.Element {
     continuationNodeId, continuationOptions, continuationOperation, continuationLoading, continuationSubmitting,
     openContinuation, closeContinuation, confirmContinuation, retryContinuation, draftSaveConfirmed,
   } = dbg;
+
+  useEffect(() => {
+    setFlowDebugLiveState(!loading && !loadError && baseFlowId ? {
+      flowId: baseFlowId, flowCanonicalName: debugCanonicalName, runId: selectedRunId,
+      selectedNodeId, selectedNodeExecutionId: selectedNodeExec?.node_execution_id
+        ? String(selectedNodeExec.node_execution_id) : null,
+      draftDirty: isDraftDirty, tab: centerTab,
+    } : null);
+    return () => setFlowDebugLiveState(null);
+  }, [loading, loadError, baseFlowId, debugCanonicalName, selectedRunId, selectedNodeId,
+    selectedNodeExec, isDraftDirty, centerTab]);
 
   useEffect(() => {
     setDetailTabKey('run-info');

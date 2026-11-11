@@ -29,7 +29,7 @@ public class PageSkillResolver implements SkillMaterializerPort {
 
     /** Canonical ordered run-console stems; the single source for both uses below. */
     private static final List<String> RUN_CONSOLE_STEMS = List.of(
-            "run", "run-status-triage", "run-node-error-codes", "run-publish-codes", "run-actions-and-symptoms");
+            "run", "run-status-triage", "run-node-error-codes", "run-publish-codes", "run-actions-and-symptoms", "flow-debug");
 
     /** Derived from {@link #RUN_CONSOLE_STEMS} so the materialized set and the hint never drift. */
     public static final Set<String> RUN_SKILL_STEMS = Set.copyOf(RUN_CONSOLE_STEMS);
@@ -39,7 +39,7 @@ public class PageSkillResolver implements SkillMaterializerPort {
             Map.entry(AssistantScreen.RUN_CONSOLE, RUN_CONSOLE_STEMS),
             Map.entry(AssistantScreen.RUN_LAUNCH, List.of("run")),
             Map.entry(AssistantScreen.FLOW_DEBUG, List.of(
-                    "flow", "run", "run-status-triage", "run-node-error-codes", "run-actions-and-symptoms")),
+                    "flow-debug", "flow", "run", "run-status-triage", "run-node-error-codes", "run-actions-and-symptoms")),
             Map.entry(AssistantScreen.HUMAN_GATE, List.of("gate", "run-status-triage", "run-actions-and-symptoms", "app-logs")),
             Map.entry(AssistantScreen.GATES_INBOX, List.of("gate", "run-actions-and-symptoms", "app-logs")),
             Map.entry(AssistantScreen.FLOW_EDITOR, List.of("flow", "flow-yaml", "flow-validation", "proposals")),
