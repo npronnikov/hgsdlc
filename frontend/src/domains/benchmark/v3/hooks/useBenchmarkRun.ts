@@ -40,7 +40,7 @@ export function useBenchmarkRun(id?: string) {
   };
 
   const saveDecision = (): void => {
-    if (!id || !report?.recommendation) return;
+    if (!id || !report?.recommendation || report.decisions.length > 0 || busy) return;
     void act(async () => { await recordDecision(id, report.recommendation!.id, decision, comment); setDecisionOpen(false); setComment(''); });
   };
 

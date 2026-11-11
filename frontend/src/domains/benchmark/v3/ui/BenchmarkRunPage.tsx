@@ -60,7 +60,12 @@ export function BenchmarkRunPage(): JSX.Element {
   const runLabel = `BM-${run.id.slice(0, 8).toUpperCase()}`;
   const activeTab = tab ?? (summary ? 'overall' : 'cases');
   const guidance = getBenchmarkRecommendation(report);
-  const canRecordDecision = Boolean(report.recommendation && guidance.flow
+  const userDecision = report.decisions[0];
+  const decidedFlow = userDecision?.recommendedFlow === undefined
+    ? report.recommendation?.flow : userDecision.recommendedFlow;
+  const userRecommendsCandidate = userDecision?.decision === 'ACCEPT'
+    ? decidedFlow === run.challengerFlow : decidedFlow === run.referenceFlow;
+  const canRecordDecision = Boolean(!userDecision && report.recommendation && guidance.flow
     && report.recommendation.flow === guidance.flow);
   const aliases = run.repositoryAliases || [];
   const envKeys = run.envKeys || [];
@@ -190,7 +195,7 @@ export function BenchmarkRunPage(): JSX.Element {
               <div className={`bm-recommendation bm-recommendation--${guidance.tone}`}>
                 <div className="bm-recommendation-header">
                   <small>{t('benchRebuild.systemRecommendation')}</small>
-                  <span>{summary.comparable_cases} / {summary.total_cases} {t('benchRebuild.comparableCases')}</span>
+                  {!userDecision && <span className="bm-decision-pending">{t('benchRebuild.decisionPending')}</span>}
                 </div>
                 <h2>{t(`benchRebuild.recommendation.${guidance.kind}.title`)}</h2>
                 <p>{t(`benchRebuild.recommendation.${guidance.kind}.reason`, {
@@ -198,6 +203,14 @@ export function BenchmarkRunPage(): JSX.Element {
                   challengerFails: summary.challenger.fail,
                   comparable: summary.comparable_cases, total: summary.total_cases,
                 })}</p>
+                <div className="bm-recommendation-coverage">{summary.comparable_cases} / {summary.total_cases} {t('benchRebuild.comparableCases')}</div>
+                {userDecision && <div className="bm-user-decision">
+                  <small>{t('benchRebuild.userDecision')}</small>
+                  <strong>{t(`benchRebuild.userRecommendation.${userDecision.decision === 'DEFER' || !decidedFlow
+                    ? 'deferred' : userRecommendsCandidate ? 'recommended' : 'notRecommended'}`)}</strong>
+                  <span className="bm-muted">{userDecision.actor} · {date(userDecision.at)}</span>
+                  {userDecision.comment && <p className="bm-decision-comment">{userDecision.comment}</p>}
+                </div>}
               </div>
               <Card className="bm-inner-card" title={t('benchRebuild.overallByFlow')}>
                 <Table size="small" pagination={false} rowKey="role" scroll={{ x: 850 }} dataSource={[
@@ -215,9 +228,7 @@ export function BenchmarkRunPage(): JSX.Element {
                     : t('benchRebuild.verdictCount', { pass: row.pass, fail: row.fail }) },
                 ]} />
               </Card>
-              {report.decisions.length > 0 && <Card className="bm-inner-card" title={t('benchRebuild.decisionHistory')}>
-                {report.decisions.map((item) => <p key={item.id}><BenchmarkBadge value={item.decision} /> {item.actor} · {new Date(item.at).toLocaleString(dateLocale)} {item.comment}</p>)}
-              </Card>}
+
             </> : <Empty description={t('benchRebuild.noScoresYet')} /> : <>
               <p className="bm-muted bm-case-runs-hint">{t('benchRebuild.caseRunsHint')}</p>
               <Table rowKey="id" dataSource={cases} columns={columns} pagination={{ pageSize: 10 }} scroll={{ x: 1100 }} />
@@ -227,11 +238,14 @@ export function BenchmarkRunPage(): JSX.Element {
         </>}
       </div>
     </div>
-    <Modal title={t('benchRebuild.userDecision')} open={decisionOpen} onCancel={() => setDecisionOpen(false)}
+    <Modal title={t('benchRebuild.userDecision')} open={decisionOpen && canRecordDecision} onCancel={() => setDecisionOpen(false)}
       onOk={saveDecision} confirmLoading={busy} okText={t('benchRebuild.saveDecision')}>
       <p>{t('benchRebuild.decisionScope', { run: runLabel })}</p>
-      <Select value={decision} style={{ width: '100%', marginBottom: 16 }} onChange={setDecision}
-        options={(['ACCEPT', 'REJECT', 'DEFER'] as const).map((value) => ({ value, label: t(`benchRebuild.decision.${value}`) }))} />
+      <p>{t('benchRebuild.decisionFinal')}</p>
+      <Select aria-label={t('benchRebuild.userDecision')} value={decision} style={{ width: '100%', marginBottom: 16 }} onChange={setDecision}
+        options={(['ACCEPT', 'REJECT'] as const).map((value) => ({ value,
+          label: t(`benchRebuild.userRecommendation.${(value === 'ACCEPT') === (guidance.flow === run.challengerFlow)
+            ? 'recommended' : 'notRecommended'}`) }))} />
       <Input.TextArea rows={4} value={comment} onChange={(event) => setComment(event.target.value)}
         placeholder={t('benchRebuild.decisionComment')} />
     </Modal>

@@ -3183,6 +3183,12 @@
     }
   },
   "benchRebuild": {
+    "registryCases": "Case count",
+    "registryRuns": "Run count",
+    "lastRunStatus": "Latest run status",
+    "decisionPending": "Awaiting user decision",
+    "decisionFinal": "You can make this decision only once. It cannot be changed after saving.",
+    "userRecommendation": {"recommended": "Candidate recommended", "notRecommended": "Candidate not recommended", "deferred": "Decision deferred"},
     "benchmarkSingular": "Benchmark",
     "editDraft": "Edit settings",
     "backToBenchmark": "Back to benchmark",
@@ -3312,7 +3318,7 @@
     "overall": "Run summary",
     "byCase": "Run cases ({{count}})",
     "caseRunsHint": "Each row is a case in this run, with its candidate execution, current status, and Judge evaluation.",
-    "systemRecommendation": "Recommendation for the entire run",
+    "systemRecommendation": "System recommendation for this run",
     "inconclusive": "Inconclusive",
     "noComparable": "No valid comparable cases.",
     "recommendation": {

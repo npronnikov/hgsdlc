@@ -38,7 +38,7 @@ public class BenchmarkReportService {
     public record Evaluation(UUID id, UUID caseId, int attempt, String status, String schemaHash,
                              JsonNode reference, JsonNode challenger, List<String> errors, Instant createdAt) {}
     public record Recommendation(UUID id, UUID snapshotId, String flow, String reason, Instant createdAt) {}
-    public record Decision(UUID id, String decision, String comment, String actor, Instant at) {}
+    public record Decision(UUID id, String decision, String comment, String actor, Instant at, String recommendedFlow) {}
     public record JudgeConfig(String name, String model, String instruction, String additionalInstruction,
                               JsonNode skills, JsonNode subagents, String schemaJson,
                               String additionalSchemaJson, String schemaHash) {}
@@ -62,11 +62,7 @@ public class BenchmarkReportService {
                             WHERE benchmark_run_id=? ORDER BY version_no DESC LIMIT 1)
                 """, (rs, row) -> new Recommendation(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                 rs.getString(3), rs.getString(4), rs.getTimestamp(5).toInstant()), runId).stream().findFirst().orElse(null);
-        List<Decision> decisions = recommendation == null ? List.of() : jdbc.query("""
-                SELECT id, decision, comment, decided_by, decided_at FROM benchmark_user_decisions
-                WHERE recommendation_id=? ORDER BY decided_at, id
-                """, (rs, row) -> new Decision(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
-                rs.getString(4), rs.getTimestamp(5).toInstant()), recommendation.id());
+        List<Decision> decisions = decisionsForRun(runId);
         List<Evaluation> evaluations = jdbc.query("""
                 SELECT e.id, e.run_case_id, e.attempt_no, e.status, e.schema_hash,
                        e.reference_result_json, e.challenger_result_json, e.validation_errors_json, e.created_at
@@ -109,16 +105,33 @@ public class BenchmarkReportService {
                 report.evaluations().stream().filter(item -> item.caseId().equals(caseId)).toList());
     }
 
+    List<Decision> decisionsForRun(UUID runId) {
+        return jdbc.query("""
+                SELECT d.id, d.decision, d.comment, d.decided_by, d.decided_at, r.recommended_flow
+                FROM benchmark_user_decisions d JOIN benchmark_recommendations r ON r.id=d.recommendation_id
+                WHERE r.benchmark_run_id=? ORDER BY d.decided_at DESC, d.id DESC LIMIT 1
+                """, (rs, row) -> new Decision(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
+                rs.getString(4), rs.getTimestamp(5).toInstant(), rs.getString(6)), runId);
+    }
+
     @Transactional
     public Decision decide(UUID recommendationId, String choice, String comment, String actor) {
-        if (!Set.of("ACCEPT", "REJECT", "DEFER").contains(choice)) throw new ValidationException("Invalid benchmark decision");
-        Integer exists = jdbc.queryForObject("SELECT COUNT(*) FROM benchmark_recommendations WHERE id=?", Integer.class, recommendationId);
-        if (exists == null || exists == 0) throw new NotFoundException("Benchmark recommendation not found: " + recommendationId);
+        if (choice == null || !Set.of("ACCEPT", "REJECT").contains(choice)) {
+            throw new ValidationException("Invalid benchmark decision");
+        }
+        UUID runId = runIdForRecommendation(recommendationId);
+        // Serialize decisions across every recommendation version of the same run.
+        jdbc.queryForObject("SELECT id FROM benchmark_runs WHERE id=? FOR UPDATE", UUID.class, runId);
+        if (!decisionsForRun(runId).isEmpty()) {
+            throw new ConflictException("A user decision has already been recorded for this benchmark run");
+        }
         UUID id = UUID.randomUUID();
         Instant now = Instant.now();
+        String recommendedFlow = jdbc.queryForObject(
+                "SELECT recommended_flow FROM benchmark_recommendations WHERE id=?", String.class, recommendationId);
         jdbc.update("INSERT INTO benchmark_user_decisions(id, recommendation_id, decision, comment, decided_by, decided_at) VALUES(?,?,?,?,?,?)",
                 id, recommendationId, choice, comment, actor, Timestamp.from(now));
-        return new Decision(id, choice, comment, actor, now);
+        return new Decision(id, choice, comment, actor, now, recommendedFlow);
     }
 
     public UUID runIdForRecommendation(UUID recommendationId) {

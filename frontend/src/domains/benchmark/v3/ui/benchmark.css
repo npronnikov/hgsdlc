@@ -155,6 +155,14 @@
 .bm-recommendation small { margin-top: 0; text-transform: uppercase; letter-spacing: .03em; font-weight: 650; }
 .bm-recommendation h2 { margin: 4px 0; font-size: 16px; color: var(--bm-recommendation-accent); }
 .bm-recommendation p { color: var(--bm-text); margin: 0; }
+.bm-recommendation-coverage { margin-top: 8px; color: var(--bm-muted); font-size: var(--fs-12); }
+.bm-recommendation-header .bm-decision-pending { color: var(--bm-text); }
+.bm-user-decision { display: flex; flex-direction: column; gap: 4px; margin-top: 14px; padding-top: 12px;
+  border-top: 1px solid var(--bm-border); }
+.bm-user-decision > strong { font-size: 16px; }
+.bm-user-decision > span { font-size: var(--fs-12); }
+.bm-decision-comment { white-space: pre-wrap; overflow-wrap: anywhere; }
+
 .bm-inner-card { margin: 0 0 12px; }
 .bm-inner-card:last-child { margin-bottom: 0; }
 .bm-inner-card .ant-card-body { padding: 8px; }

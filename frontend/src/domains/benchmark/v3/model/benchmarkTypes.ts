@@ -135,6 +135,7 @@ export interface Recommendation {
 }
 
 export interface Decision {
+  recommendedFlow?: string | null;
   id: string;
   decision: 'ACCEPT' | 'REJECT' | 'DEFER';
   comment: string | null;

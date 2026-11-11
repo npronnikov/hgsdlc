@@ -25,7 +25,7 @@ export function BenchmarkRegistryPage(): JSX.Element {
 
   const columns: ColumnsType<BenchmarkDefinition> = [
     {
-      title: t('benchRebuild.run'), dataIndex: 'id', key: 'id', width: 235,
+      title: t('benchRebuild.benchmarkSingular'), dataIndex: 'id', key: 'id', width: 235,
       render: (value: string, benchmark) => <div><Link to={`/benchmark/${benchmark.id}`}><strong>{`BM-${value.slice(0, 8).toUpperCase()}`}</strong></Link>
         <small>{new Date(benchmark.updatedAt).toLocaleString(dateLocale)}</small></div>,
     },
@@ -33,13 +33,13 @@ export function BenchmarkRegistryPage(): JSX.Element {
       title: t('benchRebuild.referenceChallenger'), key: 'flows',
       render: (_, benchmark) => <span className="bm-code">{benchmark.basket.referenceFlow}<br />→ {benchmark.config.challengerFlow}</span>,
     },
-    { title: t('benchRebuild.basket'), key: 'basket', render: (_, benchmark) => benchmark.basket.cases.length },
+    { title: t('benchRebuild.registryCases'), key: 'basket', render: (_, benchmark) => benchmark.basket.cases.length },
     {
-      title: t('benchRebuild.modeGates'), key: 'mode',
+      title: t('benchRebuild.gateMode'), key: 'mode',
       render: (_, benchmark) => <BenchmarkBadge value={benchmark.config.gateMode} />,
     },
-    { title: t('benchRebuild.runsCount'), key: 'runs', width: 110, render: (_, benchmark) => benchmark.runs.length },
-    { title: t('benchRebuild.lastRun'), key: 'status', width: 190, render: (_, benchmark) =>
+    { title: t('benchRebuild.registryRuns'), key: 'runs', width: 110, render: (_, benchmark) => benchmark.runs.length },
+    { title: t('benchRebuild.lastRunStatus'), key: 'status', width: 190, render: (_, benchmark) =>
       benchmark.runs[0] ? <BenchmarkBadge value={benchmark.runs[0].status} /> : t('benchRebuild.noBenchmarkRuns') },
   ];
 

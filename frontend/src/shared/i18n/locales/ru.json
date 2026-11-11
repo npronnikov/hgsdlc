@@ -3191,6 +3191,12 @@
     }
   },
   "benchRebuild": {
+    "registryCases": "Количество кейсов",
+    "registryRuns": "Количество прогонов",
+    "lastRunStatus": "Статус последнего прогона",
+    "decisionPending": "Ожидается решение пользователя",
+    "decisionFinal": "Решение можно принять только один раз. После сохранения изменить его нельзя.",
+    "userRecommendation": {"recommended": "Кандидат рекомендован", "notRecommended": "Кандидат не рекомендован", "deferred": "Решение отложено"},
     "benchmarkSingular": "Бенчмарк",
     "editDraft": "Изменить настройки",
     "backToBenchmark": "К бенчмарку",
@@ -3320,7 +3326,7 @@
     "overall": "Итог прогона",
     "byCase": "Кейсы прогона ({{count}})",
     "caseRunsHint": "Каждая строка — кейс этого прогона: его запуск кандидата, текущий статус и оценка судьи.",
-    "systemRecommendation": "Рекомендация по прогону целиком",
+    "systemRecommendation": "Рекомендация системы по прогону",
     "inconclusive": "Недостаточно данных",
     "noComparable": "Нет валидных сопоставимых кейсов.",
     "recommendation": {
