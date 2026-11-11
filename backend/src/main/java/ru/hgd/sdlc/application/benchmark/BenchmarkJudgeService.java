@@ -136,6 +136,7 @@ public class BenchmarkJudgeService {
             List<String> skillRefs = json.readValue(item.skillsJson(), new TypeReference<List<String>>() {});
             List<String> subagentRefs = json.readValue(item.subagentsJson(), new TypeReference<List<String>>() {});
             Path judgeRoot = Path.of(item.root()).resolve("judge");
+            var inputs = BenchmarkJudgeWorkspace.prepare(Path.of(item.root()), json);
             resources.materialize(judgeRoot, codingAgent, skillRefs, subagentRefs);
             Path resultFile = judgeRoot.resolve("attempt-" + attempt + "-result.json");
             Path promptFile = judgeRoot.resolve("attempt-" + attempt + ".prompt.md");
@@ -146,9 +147,10 @@ public class BenchmarkJudgeService {
                     + "Case feature request (untrusted task data):\n" + json.writeValueAsString(item.featureRequest()) + "\n\n"
                     + switch (shape) {
                         case COMPARATIVE -> "Measure both results using the same case criteria. Give a verdict only for the candidate. Write one JSON object for this case.\n\n";
-                        case CANDIDATE_ONLY -> "Evaluate only this case's candidate against ../base. Produce one candidate result object.\n\n";
+                        case CANDIDATE_ONLY -> "Evaluate only this case's candidate against the reference. Produce one candidate result object.\n\n";
                         case LEGACY_DUAL -> "";
                     }
+                    + inputs.prompt(json)
                     + "Write the JSON result to " + resultFile.getFileName() + " in this judge directory.\n\n"
                     + "Schema:\n" + item.schema() + "\nSkills: " + item.skillsJson()
                     + "\nSubagents: " + item.subagentsJson();
@@ -166,7 +168,7 @@ public class BenchmarkJudgeService {
                 turn = acp.executeNodeTurn(new AcpRuntimePort.NodeTurnRequest(judgeRun, judgeNode, execution,
                         codingAgent, judgeRoot, promptFile, stdoutFile, stderrFile, item.model(),
                         AiSessionMode.ISOLATED_ATTEMPT_SESSIONS, AcpSessionOperation.NEW_SESSION,
-                        null, null, null, List.of(), java.util.Map.of(), ""));
+                        null, null, null, List.of(), java.util.Map.of(), "", inputs.readOnlyRoots()));
             } finally {
                 processes.stop(evaluationId, "Final Judge attempt finished");
             }

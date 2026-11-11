@@ -112,6 +112,30 @@ class AcpRuntimeAdapterTest {
     }
 
     @Test
+    void judgeTurnPassesReadOnlyRootsToConnection() throws Exception {
+        AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
+        AcpRuntimeAdapter adapter = new AcpRuntimeAdapter(processManager, settingsService(), new ObjectMapper());
+        AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
+        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
+        Path promptPath = Files.writeString(tempDir.resolve("judge.prompt.md"), "compare");
+        List<Path> inputs = List.of(tempDir.resolve("reference"), tempDir.resolve("candidate"));
+        Mockito.when(processManager.ensureRunProcess(run, "claude", List.of(), Map.of(), "", null))
+                .thenReturn(runProcess(run, connection));
+        Mockito.when(connection.newSession(Mockito.eq(tempDir), Mockito.any(Duration.class)))
+                .thenReturn(new AcpClientSideConnection.SessionResult("judge-session", null));
+        Mockito.when(connection.prompt(Mockito.eq("judge-session"), Mockito.eq("compare"),
+                Mockito.eq(AcpTurnPolicy.AI_NODE), Mockito.any(AcpTurnListener.class),
+                Mockito.any(Duration.class), Mockito.eq(inputs)))
+                .thenReturn(new AcpClientSideConnection.PromptTurnResult("end_turn", "compared"));
+
+        var result = adapter.executeNodeTurn(new AcpRuntimePort.NodeTurnRequest(
+                run, null, null, "claude", tempDir, promptPath, tempDir.resolve("judge.stdout.log"), null,
+                null, null, null, null, null, null, List.of(), Map.of(), "", inputs));
+
+        Assertions.assertEquals("compared", result.text());
+    }
+
+    @Test
     void nodeTurnWithoutStderrLeavesNoStderrFile() throws Exception {
         AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
         AcpRuntimeAdapter adapter = new AcpRuntimeAdapter(processManager, settingsService(), new ObjectMapper());

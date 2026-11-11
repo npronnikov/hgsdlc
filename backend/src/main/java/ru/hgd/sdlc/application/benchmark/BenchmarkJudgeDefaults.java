@@ -45,10 +45,16 @@ public class BenchmarkJudgeDefaults {
     public String additionalInstruction(String stored) {
         for (String language : new String[]{"ru", "en"}) {
             String base = get(language).instruction();
-            if (stored.startsWith(base)) {
-                String remainder = stored.substring(base.length()).trim();
-                String heading = "## Additional instructions / Дополнительные инструкции";
-                return remainder.startsWith(heading) ? remainder.substring(heading.length()).trim() : remainder;
+            // Saved definitions may still contain the instruction used before workspace links.
+            String legacyBase = base.replace("`reference`", "`../base`")
+                    .replace("`candidate`", "`../challenger`")
+                    .replaceAll("(?m)^(Use the evidence locations supplied for this attempt:|Используй пути к материалам, переданные для этой попытки:).*\\R\\R", "");
+            for (String prefix : new String[]{base, legacyBase}) {
+                if (stored.startsWith(prefix)) {
+                    String remainder = stored.substring(prefix.length()).trim();
+                    String heading = "## Additional instructions / Дополнительные инструкции";
+                    return remainder.startsWith(heading) ? remainder.substring(heading.length()).trim() : remainder;
+                }
             }
         }
         return stored;

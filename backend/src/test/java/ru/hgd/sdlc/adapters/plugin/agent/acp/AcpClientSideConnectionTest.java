@@ -293,6 +293,43 @@ class AcpClientSideConnectionTest {
     }
 
     @Test
+    void benchmarkCanReadAbsoluteInputsOnlyDuringItsOwnTurn() throws Exception {
+        Path judge = Files.createDirectories(workspaceRoot.resolve("judge"));
+        Path source = Files.createDirectories(workspaceRoot.resolve("source"));
+        Path target = Files.writeString(source.resolve("result.txt"), "reference");
+        TurnPolicyWriteRequestProcess process = new TurnPolicyWriteRequestProcess(objectMapper, target, "fs/read_text_file");
+        try (AcpClientSideConnection connection = new AcpClientSideConnection(process, judge, objectMapper)) {
+            connection.prompt("session-1", "judge", AcpTurnPolicy.AI_NODE, null, Duration.ofSeconds(2), List.of(source));
+            connection.prompt("session-1", "ordinary", AcpTurnPolicy.AI_NODE, null, Duration.ofSeconds(2));
+        }
+        process.assertNoFailure();
+        assertEquals("reference", process.writeResponses().get(0).path("result").path("content").asText());
+        org.junit.jupiter.api.Assertions.assertTrue(process.writeResponses().get(1).has("error"));
+    }
+
+    @Test
+    void benchmarkCannotWriteThroughLinksOrAbsolutePathsIncludingNewFiles() throws Exception {
+        Path judge = Files.createDirectories(workspaceRoot.resolve("judge"));
+        Path source = Files.createDirectories(workspaceRoot.resolve("source"));
+        Path target = Files.writeString(source.resolve("result.txt"), "reference");
+        Files.createSymbolicLink(judge.resolve("reference"), source);
+        for (Path writeTarget : List.of(target, judge.resolve("reference/result.txt"),
+                judge.resolve("reference/new/nested.txt"))) {
+            TurnPolicyWriteRequestProcess process = new TurnPolicyWriteRequestProcess(objectMapper, writeTarget);
+            try (AcpClientSideConnection connection = new AcpClientSideConnection(process, judge, objectMapper)) {
+                connection.prompt("session-1", "judge", AcpTurnPolicy.AI_NODE, null, Duration.ofSeconds(2), List.of(source));
+                connection.prompt("session-1", "ask", AcpTurnPolicy.ASK_AGENT, null, Duration.ofSeconds(2));
+            }
+            process.assertNoFailure();
+            org.junit.jupiter.api.Assertions.assertTrue(process.writeResponses().get(0).has("error"));
+            org.junit.jupiter.api.Assertions.assertTrue(process.writeResponses().get(0)
+                    .path("error").path("message").asText().contains("read-only"));
+        }
+        assertEquals("reference", Files.readString(target));
+        org.junit.jupiter.api.Assertions.assertFalse(Files.exists(source.resolve("new")));
+    }
+
+    @Test
     void promptPropagatesListenerFailureAndCancelsSession() throws Exception {
         ListenerFailureProcess process = new ListenerFailureProcess(objectMapper);
         try (AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
@@ -855,6 +892,7 @@ class AcpClientSideConnectionTest {
     private static final class TurnPolicyWriteRequestProcess extends Process {
         private final ObjectMapper objectMapper;
         private final Path target;
+        private final String fileMethod;
         private final PipedOutputStream agentToClient = new PipedOutputStream();
         private final PipedInputStream clientInput = new PipedInputStream(agentToClient);
         private final PipedOutputStream clientToAgent = new PipedOutputStream();
@@ -866,8 +904,13 @@ class AcpClientSideConnectionTest {
         private volatile boolean alive = true;
 
         TurnPolicyWriteRequestProcess(ObjectMapper objectMapper, Path target) throws IOException {
+            this(objectMapper, target, "fs/write_text_file");
+        }
+
+        TurnPolicyWriteRequestProcess(ObjectMapper objectMapper, Path target, String fileMethod) throws IOException {
             this.objectMapper = objectMapper;
             this.target = target;
+            this.fileMethod = fileMethod;
             this.agentThread = new Thread(this::servePrompts, "fake-acp-policy-agent");
             this.agentThread.setDaemon(true);
             this.agentThread.start();
@@ -901,7 +944,7 @@ class AcpClientSideConnectionTest {
             ObjectNode envelope = objectMapper.createObjectNode();
             envelope.put("jsonrpc", "2.0");
             envelope.put("id", requestId);
-            envelope.put("method", "fs/write_text_file");
+            envelope.put("method", fileMethod);
             ObjectNode params = objectMapper.createObjectNode();
             params.put("path", target.toString());
             params.put("content", content);

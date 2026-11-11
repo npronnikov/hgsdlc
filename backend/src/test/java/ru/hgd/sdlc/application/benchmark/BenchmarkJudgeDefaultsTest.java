@@ -32,6 +32,21 @@ class BenchmarkJudgeDefaultsTest {
     }
 
     @Test
+    void editingLegacyInstructionsRecoversOnlyTheUserAddition() {
+        for (String language : new String[]{"ru", "en"}) {
+            String legacy = defaults.get(language).instruction()
+                    .replace("`reference`", "`../base`").replace("`candidate`", "`../challenger`")
+                    .lines().filter(line -> !line.startsWith("Use the evidence locations")
+                            && !line.startsWith("Используй пути к материалам"))
+                    .collect(java.util.stream.Collectors.joining("\n"))
+                    .replace("\n\n\n", "\n\n") + "\n";
+            assertEquals("", defaults.additionalInstruction(legacy));
+            assertEquals("Check docs", defaults.additionalInstruction(
+                    legacy + "\n## Additional instructions / Дополнительные инструкции\n\nCheck docs\n"));
+        }
+    }
+
+    @Test
     void additionalSchemaExtendsCandidateResultWithoutChangingCoreFields() throws Exception {
         String addition = """
                 {"properties":{"maintainability":{"type":"integer","minimum":0,"maximum":5}},

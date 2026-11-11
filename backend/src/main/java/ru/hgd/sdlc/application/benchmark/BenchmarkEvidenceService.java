@@ -17,12 +17,9 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
@@ -95,8 +92,8 @@ public class BenchmarkEvidenceService {
         if (changeReason != null) {
             throw new IOException("Source Run health changed: " + changeReason);
         }
-        Path sourceRoot = paths.resolveRunWorkspaceRoot(source);
-        Path candidateRoot = paths.resolveRunWorkspaceRoot(candidate);
+        Path sourceRoot = paths.resolveRunWorkspaceRoot(source).toAbsolutePath().normalize();
+        Path candidateRoot = paths.resolveRunWorkspaceRoot(candidate).toAbsolutePath().normalize();
         if (!Files.isDirectory(candidateRoot.resolve(".hgsdlc"))) throw new IOException("Candidate .hgsdlc is missing");
         Path finalRoot = Path.of(settings.getWorkspaceRoot()).toAbsolutePath().normalize()
                 .resolve("benchmark-evidence").resolve(item.benchmarkRunId().toString()).resolve("case-" + item.ordinal());
@@ -105,8 +102,6 @@ public class BenchmarkEvidenceService {
             Path temp = finalRoot.getParent().resolve(".case-" + item.ordinal() + "-" + UUID.randomUUID());
             Files.createDirectories(temp);
             try {
-                copyTree(sourceRoot, temp.resolve("base"));
-                copyTree(candidateRoot, temp.resolve("challenger"));
                 Path judge = temp.resolve("judge");
                 Files.createDirectories(judge.resolve("patches"));
                 JsonNode sourceManifest = json.readTree(item.manifestJson());
@@ -114,8 +109,8 @@ public class BenchmarkEvidenceService {
                 for (String alias : aliases) {
                     String base = sourceManifest.path("repositories").path(alias).path("base_sha").asText(null);
                     if (base == null) throw new IOException("B[" + alias + "] is missing");
-                    Path sourceRepo = temp.resolve("base").resolve(alias);
-                    Path candidateRepo = temp.resolve("challenger").resolve(alias);
+                    Path sourceRepo = sourceRoot.resolve(alias);
+                    Path candidateRepo = candidateRoot.resolve(alias);
                     String sourceHead = git(sourceRepo, "rev-parse", "HEAD");
                     String candidateHead = git(candidateRepo, "rev-parse", "HEAD");
                     git(sourceRepo, "cat-file", "-e", base + "^{commit}");
@@ -133,15 +128,17 @@ public class BenchmarkEvidenceService {
                 Map<String, Object> metrics = metrics(source.getId(), candidate.getId());
                 Files.writeString(judge.resolve("process-metrics.json"), json.writeValueAsString(metrics), StandardCharsets.UTF_8);
                 Map<String, Object> manifest = new LinkedHashMap<>();
+                manifest.put("storage_mode", "RUN_WORKSPACES");
+                manifest.put("source_workspace", sourceRoot.toString());
+                manifest.put("candidate_workspace", candidateRoot.toString());
                 manifest.put("source_run_uuid", source.getId().toString());
                 manifest.put("candidate_run_uuid", candidate.getId().toString());
-                manifest.put("source_runtime_sha256", hashTree(temp.resolve("base/.hgsdlc")));
-                manifest.put("candidate_runtime_sha256", hashTree(temp.resolve("challenger/.hgsdlc")));
+                manifest.put("source_runtime_sha256", hashTree(sourceRoot.resolve(".hgsdlc")));
+                manifest.put("candidate_runtime_sha256", hashTree(candidateRoot.resolve(".hgsdlc")));
                 manifest.put("aliases", aliasManifest);
                 manifest.put("process_metrics_sha256", hash(judge.resolve("process-metrics.json")));
                 Files.writeString(judge.resolve("evidence-manifest.json"), json.writeValueAsString(manifest), StandardCharsets.UTF_8);
-                makeReadOnly(temp.resolve("base"));
-                makeReadOnly(temp.resolve("challenger"));
+                BenchmarkJudgeWorkspace.prepare(temp, json);
                 Files.move(temp, finalRoot, StandardCopyOption.ATOMIC_MOVE);
             } catch (Exception ex) {
                 deleteTree(temp);
@@ -176,27 +173,6 @@ public class BenchmarkEvidenceService {
         result.put("rework_events", jdbc.queryForObject("SELECT COUNT(*) FROM audit_events WHERE run_id=? AND event_type LIKE '%rework%'", Integer.class, runId));
         result.put("takeover_events", jdbc.queryForObject("SELECT COUNT(*) FROM audit_events WHERE run_id=? AND event_type LIKE '%takeover%'", Integer.class, runId));
         return result;
-    }
-
-    private static void copyTree(Path source, Path target) throws IOException {
-        if (!Files.isDirectory(source)) throw new IOException("Workspace is missing: " + source);
-        Files.walkFileTree(source, new SimpleFileVisitor<>() {
-            @Override public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
-                Files.createDirectories(target.resolve(source.relativize(dir)));
-                return FileVisitResult.CONTINUE;
-            }
-            @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
-                if (Files.isSymbolicLink(file)) {
-                    Path link = Files.readSymbolicLink(file);
-                    Path resolved = file.getParent().resolve(link).normalize();
-                    if (link.isAbsolute() || !resolved.startsWith(source)) throw new IOException("External workspace symlink: " + file);
-                    Files.createSymbolicLink(target.resolve(source.relativize(file)), link);
-                } else {
-                    Files.copy(file, target.resolve(source.relativize(file)), StandardCopyOption.COPY_ATTRIBUTES);
-                }
-                return FileVisitResult.CONTINUE;
-            }
-        });
     }
 
     private static String patch(Path repository, String base) throws IOException {
@@ -263,15 +239,6 @@ public class BenchmarkEvidenceService {
     private static MessageDigest digest() {
         try { return MessageDigest.getInstance("SHA-256"); }
         catch (NoSuchAlgorithmException ex) { throw new IllegalStateException(ex); }
-    }
-
-    private static void makeReadOnly(Path root) throws IOException {
-        try (var files = Files.walk(root)) {
-            for (Path path : files.sorted(Comparator.reverseOrder()).toList()) {
-                if (Files.isSymbolicLink(path)) continue;
-                path.toFile().setWritable(false, false);
-            }
-        }
     }
 
     private static void deleteTree(Path root) throws IOException {

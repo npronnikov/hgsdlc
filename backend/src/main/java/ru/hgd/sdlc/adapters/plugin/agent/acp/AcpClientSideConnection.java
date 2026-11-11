@@ -132,7 +132,15 @@ public class AcpClientSideConnection implements AutoCloseable {
             AcpTurnListener listener,
             Duration timeout
     ) {
-        TurnScope scope = new TurnScope(sessionId, turnPolicy, listener);
+        return prompt(sessionId, text, turnPolicy, listener, timeout, List.of());
+    }
+
+    public PromptTurnResult prompt(
+            String sessionId, String text, AcpTurnPolicy turnPolicy, AcpTurnListener listener,
+            Duration timeout, List<Path> readOnlyRoots
+    ) {
+        TurnScope scope = new TurnScope(sessionId, turnPolicy, listener,
+                readOnlyRoots.stream().map(AcpClientSideConnection::resolvedPath).toList());
         if (!activeTurn.compareAndSet(null, scope)) {
             throw new AcpRuntimeException("ACP_TURN_ALREADY_ACTIVE", "Another ACP turn is already active");
         }
@@ -244,7 +252,7 @@ public class AcpClientSideConnection implements AutoCloseable {
 
     private Object handleReadTextFile(JsonNode params) {
         ReadTextFileParams request = objectMapper.convertValue(params, ReadTextFileParams.class);
-        Path path = guardedPath(request.path());
+        Path path = guardedPath(request.path(), false);
         try {
             List<String> lines = Files.readAllLines(path);
             int start = request.line() == null ? 0 : Math.max(request.line() - 1, 0);
@@ -264,7 +272,7 @@ public class AcpClientSideConnection implements AutoCloseable {
             throw new AcpRuntimeException("ACP_WRITE_DENIED", "Ask-agent turns cannot write files");
         }
         WriteTextFileParams request = objectMapper.convertValue(params, WriteTextFileParams.class);
-        Path path = guardedPath(request.path());
+        Path path = guardedPath(request.path(), true);
         try {
             if (path.getParent() != null) {
                 Files.createDirectories(path.getParent());
@@ -276,12 +284,37 @@ public class AcpClientSideConnection implements AutoCloseable {
         }
     }
 
-    private Path guardedPath(String rawPath) {
+    private Path guardedPath(String rawPath, boolean write) {
         Path path = Path.of(rawPath == null ? "" : rawPath).toAbsolutePath().normalize();
+        TurnScope scope = activeTurn.get();
+        List<Path> readOnlyRoots = scope == null ? List.of() : scope.readOnlyRoots();
+        if (!readOnlyRoots.isEmpty()) {
+            Path resolved = resolvedPath(path);
+            boolean inReadOnlyRoot = readOnlyRoots.stream().anyMatch(resolved::startsWith);
+            if (inReadOnlyRoot) {
+                if (write) throw new AcpRuntimeException("ACP_WRITE_DENIED", "Benchmark input workspaces are read-only");
+                return resolved;
+            }
+            // Do not let an input symlink grant access beyond the explicitly permitted roots.
+            if (!resolved.startsWith(resolvedPath(workspaceRoot))) {
+                throw new AcpRuntimeException("ACP_PATH_DENIED", "ACP file path escapes permitted workspaces");
+            }
+        }
         if (!path.startsWith(workspaceRoot)) {
             throw new AcpRuntimeException("ACP_PATH_DENIED", "ACP file path escapes run workspace");
         }
         return path;
+    }
+
+    private static Path resolvedPath(Path path) {
+        Path absolute = path.toAbsolutePath().normalize();
+        try {
+            if (Files.exists(absolute, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return absolute.toRealPath();
+            Path parent = absolute.getParent();
+            return parent == null ? absolute : resolvedPath(parent).resolve(absolute.getFileName());
+        } catch (IOException ex) {
+            throw new AcpRuntimeException("ACP_PATH_DENIED", "Cannot resolve ACP file path: " + path);
+        }
     }
 
     private TurnScope requireActiveTurn() {
@@ -334,15 +367,16 @@ public class AcpClientSideConnection implements AutoCloseable {
             String sessionId,
             AcpTurnPolicy turnPolicy,
             AcpTurnListener listener,
-            StringBuilder message
+            StringBuilder message,
+            List<Path> readOnlyRoots
     ) {
-        TurnScope(String sessionId, AcpTurnPolicy turnPolicy, AcpTurnListener listener) {
+        TurnScope(String sessionId, AcpTurnPolicy turnPolicy, AcpTurnListener listener, List<Path> readOnlyRoots) {
             this(sessionId, turnPolicy, listener == null ? new AcpTurnListener() {
                 @Override
                 public AcpTurnPolicy turnPolicy() {
                     return turnPolicy;
                 }
-            } : listener, new StringBuilder());
+            } : listener, new StringBuilder(), List.copyOf(readOnlyRoots));
         }
     }
 
