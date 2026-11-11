@@ -338,7 +338,7 @@ for (const [width, intent] of [[390, 'review'], [1440, 'direct']] as const) {
       permissions: { ...reviewFixture().permissions, can_start_review: true },
     }), 'en', false, comments);
     let longContentTop = 0;
-    for (const count of [24, 2, 0]) {
+    for (const count of [24, 2, 1, 0]) {
       if (count !== 24) {
         model.comments = comments.slice(0, count);
         await page.reload();
@@ -365,9 +365,17 @@ for (const [width, intent] of [[390, 'review'], [1440, 'direct']] as const) {
         await expect(drawer.getByRole('button', { name: 'OK', exact: true })).toBeInViewport({ ratio: 1 });
         await page.setViewportSize({ width, height: 900 });
       } else {
-        expect(top).toBeLessThan(longContentTop);
-        const instruction = (await drawer.getByTestId('gate-rework-instruction').boundingBox())!;
-        expect(top - instruction.y - instruction.height).toBeLessThanOrEqual(40);
+        // Two wrapped comments still overflow on mobile. The policy follows the
+        // content only once it fits; otherwise it stays outside the scroll area.
+        const overflows = await content.evaluate(element => element.scrollHeight > element.clientHeight + 1);
+        if (count <= 1) expect(overflows).toBe(false);
+        if (overflows) {
+          expect(Math.abs(top - longContentTop)).toBeLessThanOrEqual(1);
+        } else {
+          expect(top).toBeLessThan(longContentTop);
+          const instruction = (await drawer.getByTestId('gate-rework-instruction').boundingBox())!;
+          expect(top - instruction.y - instruction.height).toBeLessThanOrEqual(40);
+        }
       }
       await capture(page, `rework-session-${count}-${width}-${intent}`);
     }
