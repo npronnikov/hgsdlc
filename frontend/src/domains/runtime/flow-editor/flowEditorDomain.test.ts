@@ -69,7 +69,6 @@ const base: CanOpenDebugRunInput = {
   isCreateMode: false,
   startedInCreateMode: false,
   status: 'draft',
-  draftForMajor: false,
 };
 
 describe('canOpenDebugRun', () => {
@@ -77,7 +76,6 @@ describe('canOpenDebugRun', () => {
     ['draft', {}, true],
     ['uppercase status is normalized', { status: 'Draft' }, true],
     ['published', { status: 'published' }, false],
-    ['published with same-major draft', { status: 'published', draftForMajor: true }, true],
     ['create mode', { isCreateMode: true }, false],
     ['started in create mode', { startedInCreateMode: true }, false],
     ['create mode with both flags', { isCreateMode: true, startedInCreateMode: true }, false],
