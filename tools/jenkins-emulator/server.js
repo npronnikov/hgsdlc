@@ -69,6 +69,23 @@ function callbackContext(params) {
   };
 }
 
+function logRequestParameters(number, body, headers, query) {
+  const sections = [
+    ['body', body],
+    ['headers', Object.entries(headers)],
+    ['query', query],
+  ];
+  const lines = [`[Jenkins emulator] Build #${number}: received request parameters`];
+  for (const [source, entries] of sections) {
+    const values = [...entries].map(([name, value]) => {
+      const hidden = /authorization|cookie|token|password|secret|jenkins-crumb/i.test(name);
+      return `  ${JSON.stringify(name)} = ${JSON.stringify(hidden ? '[REDACTED]' : value)}`;
+    });
+    lines.push(`${source}:${values.length ? `\n${values.join('\n')}` : ' (empty)'}`);
+  }
+  console.log(lines.join('\n'));
+}
+
 export function createEmulator(options = {}) {
   const host = options.host ?? process.env.HOST ?? '127.0.0.1';
   const port = nonnegativeInteger(options.port ?? process.env.PORT ?? 8089, 'PORT');
@@ -223,6 +240,7 @@ export function createEmulator(options = {}) {
         }
         const params = new URLSearchParams(await readBody(req));
         const number = state.nextNumber++;
+        logRequestParameters(number, params, req.headers, url.searchParams);
         const plannedResult = state.mode === 'sequence'
           ? (number === 1 ? 'FAILURE' : 'SUCCESS')
           : state.mode.toUpperCase();
