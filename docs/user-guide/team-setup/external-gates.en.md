@@ -39,7 +39,51 @@ job:
   path: folder/job-name
 ```
 
-`job.path` is a job path, not a full URL. Put optional parameters in `job.parameters`; `HGSDLC_*` names are reserved.
+`job.path` is a job path, not a full URL. Legacy `job.parameters` remain literal,
+including `${...}` strings. `HGSDLC_*` names are reserved.
+
+### Additional Jenkins parameters
+
+In the outbound tab, add rows with a freely entered name, a text value and
+`body`, `header` or `query`. Values accept text, placeholders or both. Expand
+the variable reference below each value, as with commit templates.
+
+![Jenkins additional parameter settings](../../images/external-gates/jenkins-request-parameters.en.png)
+
+```yaml
+request:
+  parameters:
+    - name: ENVIRONMENT
+      value: '${env.ENVIRONMENT!"staging"}'
+      in: body
+    - name: X-Run-Id
+      value: '${run.id}'
+      in: header
+    - name: label
+      value: 'build-${run.id}'
+      in: query
+```
+
+Place `request` alongside `connection` and `job`. Available variables are
+`run.id`, `run.flow`, `run.target_branch`, `run.feature_request`, `run.created_by`
+and `${env.NAME}` / `${env["KEY"]}`. Repository data and step history are not
+part of this context. Launch, Debug and schedule forms show env fields for
+the selected adapter. Missing values reject launch unless a fallback such
+as `!"staging"` is provided.
+
+If an existing env value is a list or object, `${env.OPTIONS}` sends compact
+JSON as one parameter. The request body stays form-urlencoded. JSON text
+remains a string; collections cannot be embedded in composite text.
+Headers require printable ASCII. System names, managed headers, duplicates
+and crumb collisions are rejected. New parameters apply only to trigger
+requests and their values are masked in the request journal.
+
+Retries evaluate the same saved run/env and binding configuration. Editing
+an adapter affects new Runs. Current time and executable directives are
+unavailable; env contents are never evaluated a second time. No schema or
+data migration is needed. Connection credentials remain in the separate secret field.
+
+### GitLab CI
 
 GitLab CI YAML example (the separate secret is an access token):
 

@@ -1,7 +1,7 @@
 ---
 version: "1.0"
 status: implemented
-last_updated: 2026-10-30
+last_updated: 2026-11-11
 ---
 
 # Спецификация: External Gate (Внешний гейт)
@@ -14,6 +14,10 @@ polling или входящий callback и продолжает Flow по од�
 `on_success` / `on_rework` / `on_timeout`.
 
 См. [design.md](design.md) для модели данных, классов и Jenkins-side runbook.
+
+Расширение: [параметры вызова Jenkins](../external_gate_request_parameters/spec.md)
+— дополнительные body/header/query-параметры с текстом и плейсхолдерами
+существующих run/env, без добавления новых переменных.
 
 ---
 

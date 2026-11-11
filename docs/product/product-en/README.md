@@ -4,7 +4,7 @@ title: About
 group: About
 order: 0
 status: active
-last_updated: 2026-09-29
+last_updated: 2026-11-11
 ---
 
 # HG SDLC - from a task to changes in your project
@@ -129,7 +129,9 @@ Flows, Skills, Subagents, and the test catalog branch must match the selected **
 
 - [Developer onboarding](../../onboarding/developer-onboarding.md).
 - [Technical specification index](../../spec/README.md).
-- [Release notes 2.1](../../releases/release-notes-2.1.0.md) — the release 2.1 notes linked in the README; this handbook targets version 2.2.0.
+- [Release notes 2.4.0](../../releases/release-notes-2.4.0.md) (Russian) — benchmarks, project MCP settings, Flow Debug, and fixes.
+- [Upgrade 2.3.1 → 2.4.0](../../releases/upgrade-2.3.1-to-2.4.0.md) (Russian).
+- [Release notes 2.1](../../releases/release-notes-2.1.0.md) — release history.
 - [Contributing](../../../CONTRIBUTING.md).
 - [Building the handbook and publishing to GitVerse Pages](publishing.md).
 
@@ -153,8 +155,8 @@ The team's lasting asset is knowledge of the product and system, constraints, ar
 
 ## Documentation version
 
-- Handbook revision date: **September 29, 2026**.
-- Target product version: **2.2.0**.
+- Handbook revision date: **November 11, 2026**.
+- Original handbook baseline: **2.2.0**; benchmark, MCP, and Flow Debug sections are updated for **2.4.0**. See [release notes 2.4.0](../../releases/release-notes-2.4.0.md) (Russian) for other changes.
 - Baseline for capability descriptions: tag **`v2.2.0`**, commit **`ee2b155d`**.
 - Release branch: **`release/2.2.0`**.
 

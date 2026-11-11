@@ -53,6 +53,7 @@ Flow, Skills, Subagents и ветка тестового каталога дол
 - [Полное руководство пользователя](docs/user-guide/README.md)
 - [Установка и первый запуск](docs/user-guide/getting-started/README.md)
 - [Учебные сценарии](docs/user-guide/tutorials/README.md)
+- [Бенчмарки: сравнение Flow на завершённых Run](docs/benchmark-runs.md)
 - [Создание Flow, Skill и Subagent](docs/user-guide/flow-authoring/README.md)
 - [Пользователи, команды и области видимости](docs/user-guide/team-setup/README.md)
 - [Справочник системы](docs/user-guide/reference/README.md)
@@ -63,6 +64,8 @@ Flow, Skills, Subagents и ветка тестового каталога дол
 
 - [Developer onboarding](docs/onboarding/developer-onboarding.md)
 - [Индекс технических спецификаций](docs/spec/README.md)
+- [Release notes 2.4.0 — бенчмарки, проектные MCP и Flow Debug](docs/releases/release-notes-2.4.0.md)
+- [Обновление 2.3.1 → 2.4.0](docs/releases/upgrade-2.3.1-to-2.4.0.md)
 - [Release notes 2.3.1 — исправления ошибок](docs/releases/release-notes-2.3.1.md)
 - [Обновление 2.3.0 → 2.3.1](docs/releases/upgrade-2.3.0-to-2.3.1.md)
 - [Release notes 2.3.0](docs/releases/release-notes-2.3.0.md)

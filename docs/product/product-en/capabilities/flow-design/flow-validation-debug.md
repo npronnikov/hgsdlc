@@ -4,14 +4,14 @@ title: Flow validation and debug Runs
 group: Flow design
 order: 16
 status: implemented
-last_updated: 2026-11-09
+last_updated: 2026-11-11
 id: FLW-002
 domain: flow-design
 ---
 
 # Flow validation and debug Runs
 
-Test a draft Flow on a test project before publishing it. You can see how steps execute, where errors occur, and what changes in the code. A debug Run keeps its result local, without a push or PR/MR.
+Test a draft Flow on a test project before publishing it. You can see how steps execute, where errors occur, and what changes in the code. Final publication of a debug Run keeps its result local, without a push or PR/MR. External gates can push the working branch for CI and perform other external actions.
 
 ## Who can use it
 
@@ -37,7 +37,7 @@ Test a draft Flow on a test project before publishing it. You can see how steps 
 - A schema error blocks Run creation.
 - If a model or catalog dependency is unavailable, preflight validation or launch fails. Read the error message and check the model settings or catalog references. MCP refs unavailable for the selected project appear before launch as node → server mappings and block launch.
 - If the error does not allow a retry, the node retry action is unavailable.
-- The local debug branch and checkpoints remain available until the Run Workspace is cleaned up; they are not pushed to the remote server.
+- The local debug branch and checkpoints remain available until the Run Workspace is cleaned up. A Git rollback does not undo external actions.
 
 ## Parameters and result
 
@@ -50,6 +50,7 @@ Test a draft Flow on a test project before publishing it. You can see how steps 
 
 ## Further reading
 
+- [Changes in 2.4.0](../../../../releases/release-notes-2.4.0.md) (Russian)
 - [Editing a Flow](flow-authoring.md)
 - [Launching a Flow](../execution/run-launch.md)
 - [Run Console and audit](../observability/run-observability.md)

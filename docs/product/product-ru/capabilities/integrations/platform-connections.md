@@ -4,7 +4,7 @@ title: SCM, MCP и подключения ИИ-агентов
 group: Интеграции
 order: 26
 status: implemented
-last_updated: 2026-11-09
+last_updated: 2026-11-11
 id: INT-002
 domain: integrations
 ---
@@ -54,6 +54,7 @@ domain: integrations
 
 ## Подробнее
 
+- [Изменения в 2.4.0](../../../../releases/release-notes-2.4.0.md)
 - [Управление проектами](../projects/project-management.md)
 - [Запуск сценария](../execution/run-launch.md)
 - [Публикация результата](../publication/run-result-publication.md)
