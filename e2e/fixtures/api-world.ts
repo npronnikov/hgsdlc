@@ -444,6 +444,7 @@ export class World {
     repositoryAliases,
     flowRepositoryAlias,
     externalGateBindings,
+    env,
   }: {
     flow?: string;
     featureRequest?: string;
@@ -452,6 +453,7 @@ export class World {
     flowRepositoryAlias?: string;
     /** Явный выбор адаптеров внешних гейтов: node_id → adapter_id (late binding). */
     externalGateBindings?: Record<string, string>;
+    env?: Record<string, unknown>;
   } = {}): Promise<this> {
     if (!this.projectId) throw new Error('launchRun: call withProject() first');
     if (!flow) throw new Error('launchRun: no flow (call importFlow() or pass flow=)');
@@ -466,6 +468,7 @@ export class World {
         ...(repositoryAliases ? { repository_aliases: repositoryAliases } : {}),
         ...(flowRepositoryAlias ? { flow_repository_alias: flowRepositoryAlias } : {}),
         ...(externalGateBindings ? { external_gate_bindings: externalGateBindings } : {}),
+        ...(env ? { env } : {}),
       },
     });
     if (!res.ok()) throw new Error(`launchRun failed: HTTP ${res.status()} ${await res.text()}`);

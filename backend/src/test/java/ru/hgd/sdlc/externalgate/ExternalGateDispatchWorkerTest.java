@@ -52,6 +52,7 @@ class ExternalGateDispatchWorkerTest {
     private ExternalGateResolutionService resolutionService;
     private ExternalGateDispatchWorker worker;
     private ExternalGateProviderPort provider;
+    private ru.hgd.sdlc.application.externalgate.service.ExternalGateRequestParameterService requestParameters;
 
     private final UUID executionId = UUID.randomUUID();
     private final UUID bindingId = UUID.randomUUID();
@@ -66,6 +67,7 @@ class ExternalGateDispatchWorkerTest {
         txService = mock(ExternalGateTxService.class);
         resolutionService = mock(ExternalGateResolutionService.class);
         provider = mock(ExternalGateProviderPort.class);
+        requestParameters = mock(ru.hgd.sdlc.application.externalgate.service.ExternalGateRequestParameterService.class);
         when(provider.type()).thenReturn("jenkins");
         var runRepository = mock(ExecutionRunRepository.class);
         var runRepoRepository = mock(RunRepositoryRepository.class);
@@ -108,7 +110,21 @@ class ExternalGateDispatchWorkerTest {
                 resolutionService,
                 runRepository,
                 runRepoRepository,
-                new ExternalGateProperties());
+                new ExternalGateProperties(),
+                requestParameters);
+    }
+
+    @Test
+    void unresolvedParameterFailsBeforeDispatchAndDoesNotRetry() {
+        when(secretStore.resolve("encdb://1")).thenReturn("token".getBytes(StandardCharsets.UTF_8));
+        when(provider.parseAndValidate(anyString())).thenReturn(mock(ExternalGateProviderPort.ProviderConfig.class));
+        when(requestParameters.resolve(any(), any())).thenThrow(
+                new ru.hgd.sdlc.application.externalgate.model.RequestParameterException("TEMPLATE_VAR_UNRESOLVED", "body parameter CUSTOM"));
+        worker.dispatchPending();
+        verify(resolutionService).technicalFailure(eq(executionId), eq("TEMPLATE_VAR_UNRESOLVED"), anyString());
+        verify(transport, never()).execute(any(), any());
+        verify(txService, never()).beginDispatch(any());
+        verify(txService, never()).scheduleDispatchRetry(any(), any());
     }
 
     @Test

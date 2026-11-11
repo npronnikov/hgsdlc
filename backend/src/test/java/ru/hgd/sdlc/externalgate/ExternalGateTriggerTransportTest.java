@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Сквозной разбор trigger-ответа через настоящий JDK-транспорт: Location из
@@ -21,6 +22,20 @@ import static org.assertj.core.api.Assertions.assertThat;
  * парсился как INVALID_RESPONSE). Здесь же — потолок чтения тела ответа.
  */
 class ExternalGateTriggerTransportTest {
+
+    @Test
+    void invalidRequestNeverLeaksQueryOrHeaderValuesThroughExceptionCauses() {
+        var transport = new JdkExternalHttpTransport(new ExternalGateProperties());
+        var request = new ExternalGateProviderPort.ExternalGateHttpRequest("POST",
+                "http://localhost/job/test/buildWithParameters?CUSTOM=private-query-value",
+                Map.of("X-Custom", "private-header\r\ninvalid"), "");
+        assertThatThrownBy(() -> transport.execute(request, Duration.ofSeconds(1)))
+                .isInstanceOf(ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort.ExternalGateTransportException.class)
+                .hasMessageContaining("<redacted>")
+                .hasMessageNotContaining("private-query-value")
+                .hasMessageNotContaining("private-header")
+                .hasNoCause();
+    }
 
     @Test
     void jdk202WithLocationHeaderIsAccepted() throws Exception {

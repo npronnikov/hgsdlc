@@ -7,6 +7,7 @@ import { ApiOutlined, PlusOutlined } from '@ant-design/icons';
 import { ADAPTER_YAML_MODEL_PATH, configureAdapterYamlSchemas } from '../lib/adapterYamlSchemas';
 import { useExternalGates } from '../hooks/useExternalGates';
 import { CallbackTokenRevealModal } from './CallbackTokenRevealModal';
+import { JenkinsRequestParametersEditor } from './JenkinsRequestParametersEditor';
 
 type ExternalAdapterConfig = ReturnType<typeof useExternalGates>['adapters'][number];
 type AdapterPayload = Parameters<ReturnType<typeof useExternalGates>['create']>[0];
@@ -84,6 +85,7 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
       ? 'projectSettings.externalGatesCallbackTokenExisting'
       : 'projectSettings.externalGatesCallbackTokenEnable';
   const [saving, setSaving] = useState(false);
+  const [parametersInvalid, setParametersInvalid] = useState(false);
   const rotating = useRef(new Set<string>());
   const [rotatingIds, setRotatingIds] = useState<string[]>([]);
 
@@ -113,6 +115,7 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
     setOpen(true);
   };
   const submit = async () => {
+    if (providerType === 'jenkins' && parametersInvalid) return;
     let values: FormValues;
     try { values = await form.validateFields(); } catch { return; }
     setSaving(true);
@@ -215,7 +218,7 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
       ]} />
     <Modal title={editing ? t('projectSettings.externalGatesEditTitle', { name: editing.display_name }) : t('projectSettings.externalGatesAdd')} open={open}
       onCancel={() => setOpen(false)} onOk={() => void submit()} okText={t(editing ? 'common.save' : 'common.create')} confirmLoading={saving}
-      okButtonProps={{ disabled: !editing && !canCreate }}
+      okButtonProps={{ disabled: (!editing && !canCreate) || (providerType === 'jenkins' && parametersInvalid) }}
       destroyOnHidden width={720}>
       <Form form={form} layout="vertical" preserve>
         <Space wrap>
@@ -245,6 +248,8 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
             <Form.Item name="configYaml" label={t('projectSettings.externalGatesYaml')} rules={[{ required: true }]}>
               <AdapterYamlEditor providerType={providerType} theme={monacoTheme} />
             </Form.Item>
+            {providerType === 'jenkins' && <JenkinsRequestParametersEditor value={configYaml ?? ''}
+              onChange={yaml => form.setFieldValue('configYaml', yaml)} onValidityChange={setParametersInvalid} />}
             <Form.Item name="secretInput" label={t('projectSettings.externalGatesSecret')}
               rules={editing ? [] : [{ required: true }]}
               extra={editing ? t('projectSettings.externalGatesSecretKeep') : undefined}>

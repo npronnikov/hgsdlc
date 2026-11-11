@@ -4,6 +4,12 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.Locale;
+import java.util.HashSet;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import ru.hgd.sdlc.application.externalgate.model.RequestParameter;
+import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ExternalGateHttpRequest;
 
 /**
  * Редактирование секретов ДО записи в журнал exchange: заголовки авторизации,
@@ -25,13 +31,55 @@ public final class ExternalGateRedactor {
     private ExternalGateRedactor() {
     }
 
+    public static ExternalGateHttpRequest redactRequest(ExternalGateHttpRequest request) {
+        if (request.privateParameters().isEmpty()) return request;
+        Set<String> body = new HashSet<>();
+        Set<String> query = new HashSet<>();
+        Map<String, String> headers = new LinkedHashMap<>(request.headers());
+        for (RequestParameter parameter : request.privateParameters()) {
+            switch (parameter.in()) {
+                case BODY -> body.add(parameter.name());
+                case QUERY -> query.add(parameter.name());
+                case HEADER -> headers.replaceAll((name, value) ->
+                        name.equalsIgnoreCase(parameter.name()) ? REDACTED : value);
+            }
+        }
+        String url = request.url();
+        int question = url.indexOf('?');
+        if (question >= 0) url = url.substring(0, question + 1) + redactForm(url.substring(question + 1), query);
+        return new ExternalGateHttpRequest(request.method(), url, headers, redactForm(request.body(), body));
+    }
+
+    private static String redactForm(String encoded, Set<String> names) {
+        if (encoded == null || names.isEmpty()) return encoded;
+        String[] fields = encoded.split("&", -1);
+        for (int i = 0; i < fields.length; i++) {
+            int equals = fields[i].indexOf('=');
+            String key = equals < 0 ? fields[i] : fields[i].substring(0, equals);
+            try {
+                if (names.contains(URLDecoder.decode(key, StandardCharsets.UTF_8))) fields[i] = key + "=" + REDACTED;
+            } catch (IllegalArgumentException ex) { fields[i] = REDACTED; }
+        }
+        return String.join("&", fields);
+    }
+
+    /** Transport failures may include URLs; retain the route but never query values or userinfo. */
+    public static String safeUrl(String url) {
+        try {
+            java.net.URI uri = java.net.URI.create(url);
+            String route = new java.net.URI(uri.getScheme(), null, uri.getHost(), uri.getPort(),
+                    uri.getPath(), null, null).toASCIIString();
+            return uri.getRawQuery() == null ? route : route + "?" + REDACTED;
+        } catch (Exception ex) { return "<invalid-url>"; }
+    }
+
     public static Map<String, String> redactHeaders(Map<String, String> headers) {
         if (headers == null) {
             return Map.of();
         }
         Map<String, String> result = new LinkedHashMap<>();
         headers.forEach((name, value) -> result.put(name,
-                SENSITIVE_HEADERS.contains(name.toLowerCase()) ? REDACTED : value));
+                SENSITIVE_HEADERS.contains(name.toLowerCase(Locale.ROOT)) ? REDACTED : value));
         return result;
     }
 

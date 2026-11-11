@@ -24,7 +24,9 @@ import java.util.List;
 @Service
 public class ExternalGatePreflightService {
 
-    public record AdapterOption(String id, String displayName) {
+    public record AdapterOption(String id, String displayName, List<String> referencedEnvKeys,
+                                List<String> parameterLocations) {
+        public AdapterOption(String id, String displayName) { this(id, displayName, List.of(), List.of()); }
     }
 
     public record NodePreflight(
@@ -40,19 +42,22 @@ public class ExternalGatePreflightService {
     private final FlowYamlParser flowYamlParser;
     private final ExternalAdapterConfigRepository adapterConfigRepository;
     private final AuthorizationService authorizationService;
+    private final ExternalGateRequestParameterService requestParameters;
 
     public ExternalGatePreflightService(
             WorkflowRepository flowVersionRepository,
             CatalogContentResolver catalogContentResolver,
             FlowYamlParser flowYamlParser,
             ExternalAdapterConfigRepository adapterConfigRepository,
-            AuthorizationService authorizationService
+            AuthorizationService authorizationService,
+            ExternalGateRequestParameterService requestParameters
     ) {
         this.flowVersionRepository = flowVersionRepository;
         this.catalogContentResolver = catalogContentResolver;
         this.flowYamlParser = flowYamlParser;
         this.adapterConfigRepository = adapterConfigRepository;
         this.authorizationService = authorizationService;
+        this.requestParameters = requestParameters;
     }
 
     /**
@@ -108,7 +113,9 @@ public class ExternalGatePreflightService {
                     : adapterConfigRepository.findActiveByProjectIdAndProviderType(projectId, providerType);
             String status = active.isEmpty() ? "missing" : active.size() > 1 ? "choice_required" : "ok";
             List<AdapterOption> options = active.stream()
-                    .map(adapter -> new AdapterOption(adapter.getId(), adapter.getDisplayName()))
+                    .map(adapter -> new AdapterOption(adapter.getId(), adapter.getDisplayName(),
+                            requestParameters.referencedEnvironment(adapter),
+                            "jenkins".equals(adapter.getProviderType()) ? List.of("body", "header", "query") : List.of()))
                     .toList();
             result.add(new NodePreflight(node.getId(), providerType, status, options));
         }

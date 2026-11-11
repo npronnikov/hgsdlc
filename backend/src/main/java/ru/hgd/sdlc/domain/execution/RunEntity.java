@@ -21,10 +21,10 @@ public class RunEntity {
     @Column(name = "project_id", nullable = false)
     private UUID projectId;
 
-    @Column(name = "target_branch", nullable = false, length = 255)
+    @Column(name = "target_branch", nullable = false, updatable = false, length = 255)
     private String targetBranch;
 
-    @Column(name = "flow_canonical_name", nullable = false, length = 255)
+    @Column(name = "flow_canonical_name", nullable = false, updatable = false, length = 255)
     private String flowCanonicalName;
 
     @Column(name = "flow_snapshot_json", nullable = false, columnDefinition = "TEXT")
@@ -115,10 +115,11 @@ public class RunEntity {
     @Column(name = "current_node_id", nullable = false, length = 255)
     private String currentNodeId;
 
-    @Column(name = "feature_request", nullable = false, columnDefinition = "TEXT")
+    @Column(name = "feature_request", nullable = false, updatable = false, columnDefinition = "TEXT")
     private String featureRequest;
 
-    @Column(name = "environment_json", columnDefinition = "TEXT")
+    /** Immutable launch input: parameter retries render from this persisted snapshot. */
+    @Column(name = "environment_json", updatable = false, columnDefinition = "TEXT")
     private String environmentJson;
 
     @Column(name = "launch_params_json", columnDefinition = "TEXT")
@@ -158,7 +159,7 @@ public class RunEntity {
     @Builder.Default
     private RunGateMode gateMode = RunGateMode.REQUIRE_ALL_GATES;
 
-    @Column(name = "created_by", nullable = false, length = 128)
+    @Column(name = "created_by", nullable = false, updatable = false, length = 128)
     private String createdBy;
 
     @Column(name = "created_at", nullable = false)

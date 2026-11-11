@@ -251,7 +251,7 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
           )}
 
           <ScheduleExternalGateBindings form={form} open={createOpen}
-            flows={flowOptions} editingSchedule={editingSchedule} />
+            flows={flowOptions} editingSchedule={editingSchedule} existingEnvKeys={requiredEnvVars} />
 
           <Form.Item
             name="publish_mode"

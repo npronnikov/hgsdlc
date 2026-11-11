@@ -13,15 +13,23 @@ describe('adapterYamlSchemas', () => {
       additionalProperties: boolean;
       properties: Record<string, { properties: Record<string, unknown>; required?: string[] }>;
     };
-    // корень: только connection/job
+    // request is optional; existing connection/job configurations remain valid.
     expect(schema.additionalProperties).toBe(false);
     expect(schema.required).toEqual(['connection', 'job']);
-    expect(Object.keys(schema.properties).sort()).toEqual(['connection', 'job']);
+    expect(Object.keys(schema.properties).sort()).toEqual(['connection', 'job', 'request']);
     expect(schema.properties.connection!.required).toEqual(['baseUrl', 'username']);
     // crumb — auto|on|off, как CrumbMode на бэкенде
     expect((schema.properties.connection!.properties.crumb as { enum: string[] }).enum)
       .toEqual(['auto', 'on', 'off']);
     expect(schema.properties.job!.required).toEqual(['path']);
+    expect(schema.properties.request!.required).toEqual(['parameters']);
+    const parameters = schema.properties.request!.properties.parameters as {
+      items: { required: string[]; additionalProperties: boolean; properties: Record<string, { enum?: string[]; type?: string }> };
+    };
+    expect(parameters.items.required).toEqual(['name', 'value', 'in']);
+    expect(parameters.items.additionalProperties).toBe(false);
+    expect(parameters.items.properties.value!.type).toBe('string');
+    expect(parameters.items.properties.in!.enum).toEqual(['body', 'header', 'query']);
   });
 
   it('gitlab schema mirrors server-side contract', () => {

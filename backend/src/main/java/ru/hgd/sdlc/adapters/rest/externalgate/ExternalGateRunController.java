@@ -55,7 +55,9 @@ public class ExternalGateRunController {
                     view.put("adapter_type", node.adapterType());
                     view.put("status", node.status());
                     view.put("active_adapters", node.activeAdapters().stream()
-                            .map(adapter -> Map.of("id", adapter.id(), "display_name", adapter.displayName()))
+                            .map(adapter -> Map.of("id", adapter.id(), "display_name", adapter.displayName(),
+                                    "referenced_env_keys", adapter.referencedEnvKeys(),
+                                    "parameter_locations", adapter.parameterLocations()))
                             .toList());
                     return view;
                 })

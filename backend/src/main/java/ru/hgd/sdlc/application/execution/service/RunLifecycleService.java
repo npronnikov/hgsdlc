@@ -261,17 +261,24 @@ public class RunLifecycleService {
                 ? RunPublishStatus.PENDING
                 : RunPublishStatus.SKIPPED;
 
+        String environmentJson = jsonPayloads.toJson(command.env() == null ? Map.of() : command.env());
+        String createdBy = identityPort.resolveActorId(user);
+        externalGateBindingService.validateParameters(RunEntity.builder()
+                        .id(runId).projectId(project.getId()).flowCanonicalName(flowVersion.getCanonicalName())
+                        .targetBranch(normalizedBranch).workBranch(workBranch)
+                        .featureRequest(command.featureRequest().trim()).createdBy(createdBy)
+                        .environmentJson(environmentJson).build(),
+                flowModel, command.externalGateBindings());
+
         var runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), runId);
         List<RunUserFileService.StoredUserFile> storedUserFiles = List.of();
         McpRunSnapshot mcpSnapshot;
         Instant createdAt;
-        String createdBy;
         RunEntity run;
         try {
             storedUserFiles = runUserFileService.storeUserFiles(runWorkspaceRoot, command.userFiles());
             workspaceFs.createDirectories(runWorkspaceRoot);
 
-            String environmentJson = jsonPayloads.toJson(command.env() == null ? Map.of() : command.env());
             String launchParamsJson = jsonPayloads.toJson(new RunLaunchSnapshot(
                     command.featureRequest().trim(),
                     aiSessionMode.apiValue(),
@@ -316,7 +323,6 @@ public class RunLifecycleService {
             createdAt = clockPort.now();
             String flowSnapshotJson = jsonPayloads.toJson(flowModel);
             String manifestJson = jsonPayloads.toJson(manifestEntries);
-            createdBy = identityPort.resolveActorId(user);
             java.util.concurrent.atomic.AtomicInteger selectionOrder = new java.util.concurrent.atomic.AtomicInteger();
             List<RunRepositoryEntity> runRepositories = selectedRepositories.stream()
                     .<RunRepositoryEntity>map(projectRepo -> RunRepositoryEntity.builder()

@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
+import ru.hgd.sdlc.application.externalgate.model.RequestParameterException;
 import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
@@ -55,6 +56,7 @@ public class ExternalGateDispatchWorker {
     private final ExecutionRunRepository runRepository;
     private final RunRepositoryRepository runRepoRepository;
     private final ExternalGateProperties properties;
+    private final ExternalGateRequestParameterService requestParameters;
 
     public ExternalGateDispatchWorker(
             ExternalGateExecutionRepository executionRepository,
@@ -67,7 +69,8 @@ public class ExternalGateDispatchWorker {
             ExternalGateResolutionService resolutionService,
             ExecutionRunRepository runRepository,
             RunRepositoryRepository runRepoRepository,
-            ExternalGateProperties properties
+            ExternalGateProperties properties,
+            ExternalGateRequestParameterService requestParameters
     ) {
         this.executionRepository = executionRepository;
         this.bindingRepository = bindingRepository;
@@ -80,6 +83,7 @@ public class ExternalGateDispatchWorker {
         this.runRepository = runRepository;
         this.runRepoRepository = runRepoRepository;
         this.properties = properties;
+        this.requestParameters = requestParameters;
     }
 
     @Scheduled(fixedDelayString = "${runtime.external-gate.dispatch-interval-ms:5000}")
@@ -166,14 +170,20 @@ public class ExternalGateDispatchWorker {
                 ? buildGenericCallbackUrl(execution)
                 : null;
 
-        ExternalGateProviderPort.ExternalGateHttpRequest request = provider.buildTriggerRequest(
+        ExternalGateProviderPort.ExternalGateHttpRequest request;
+        try {
+            request = provider.buildTriggerRequest(
                 config,
                 secret,
                 new ExternalGateProviderPort.TriggerContext(
                         execution.getId(),
                         completionMode,
                         callbackUrl,
-                        runContextParams(run)));
+                        runContextParams(run), requestParameters.resolve(config, run)));
+        } catch (RequestParameterException ex) {
+            resolutionService.technicalFailure(execution.getId(), ex.code(), ex.getMessage());
+            return;
+        }
 
         // Crumb: авто-детект — один GET перед триггером, результат применяется к POST
         Optional<ExternalGateProviderPort.ExternalGateHttpRequest> crumbRequest =
@@ -185,11 +195,15 @@ public class ExternalGateDispatchWorker {
                 if (crumbResponse.statusCode() == 200) {
                     request = provider.applyCrumb(config, request, crumbResponse);
                 }
+            } catch (RequestParameterException ex) {
+                resolutionService.technicalFailure(execution.getId(), ex.code(), ex.getMessage());
+                return;
             } catch (RuntimeException ex) {
                 log.info("external_gate_crumb_fetch_failed executionId={}: {}", execution.getId(), ex.getMessage());
             }
         }
 
+        var journalRequest = ExternalGateRedactor.redactRequest(request);
         long started = System.nanoTime();
         if (!txService.beginDispatch(execution.getId())) {
             return;
@@ -207,10 +221,10 @@ public class ExternalGateDispatchWorker {
                         ? Instant.now().plusSeconds(adapter.getPollIntervalSeconds())
                         : null;
                 txService.triggerAccepted(execution.getId(), outcome.queueUrl(), nextPollAt);
-                ExternalGateExchangeJournalHelper.appendTriggerQuietly(txService, execution, request, response,
+                ExternalGateExchangeJournalHelper.appendTriggerQuietly(txService, execution, journalRequest, response,
                         "ACCEPTED", null, durationMs);
             } else {
-                ExternalGateExchangeJournalHelper.appendTriggerQuietly(txService, execution, request, response,
+                ExternalGateExchangeJournalHelper.appendTriggerQuietly(txService, execution, journalRequest, response,
                         "ERROR", outcome.errorCode(), durationMs);
                 if (response.statusCode() >= 500
                         || (response.statusCode() >= 200 && response.statusCode() < 300)) {
@@ -226,15 +240,15 @@ public class ExternalGateDispatchWorker {
                 // Триггер мог дойти: повтор небезопасен (двойной запуск job), ждём deadline.
                 // Сначала фиксируем DELIVERY_UNKNOWN; журнал ниже — best-effort.
                 txService.markDeliveryUnknown(execution.getId(), ex.getMessage());
-                ExternalGateExchangeJournalHelper.appendTriggerError(txService, execution, request,
+                ExternalGateExchangeJournalHelper.appendTriggerError(txService, execution, journalRequest,
                         ex.getMessage());
             } else {
                 try {
                     txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
                             execution.getId(),
                             ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeDirection.OUTBOUND,
-                            "TRIGGER", null, request.method(), request.url(), request.headers(),
-                            request.body(), null, null, ex.getMessage(), "ERROR",
+                            "TRIGGER", null, journalRequest.method(), journalRequest.url(), journalRequest.headers(),
+                            journalRequest.body(), null, null, ex.getMessage(), "ERROR",
                             "TRANSPORT_UNREACHABLE", null));
                 } catch (RuntimeException journalFailure) {
                     log.warn("external_gate_trigger_journal_failed executionId={}", execution.getId(),

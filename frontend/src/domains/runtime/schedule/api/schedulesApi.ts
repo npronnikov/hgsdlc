@@ -29,7 +29,8 @@ export interface ScheduleGatePreflightNode {
   node_id: string;
   adapter_type: string;
   status: 'ok' | 'choice_required' | 'missing';
-  active_adapters: { id: string; display_name: string }[];
+  active_adapters: { id: string; display_name: string; referenced_env_keys?: string[];
+    parameter_locations?: ('body' | 'header' | 'query')[] }[];
 }
 
 export function fetchScheduleGatePreflight(projectId: string, flowName: string, signal?: AbortSignal) {

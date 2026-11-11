@@ -40,6 +40,22 @@ const jenkinsSchema = {
         },
       },
     },
+    request: {
+      type: 'object', additionalProperties: false, required: ['parameters'],
+      properties: {
+        parameters: {
+          type: 'array', maxItems: 100,
+          items: {
+            type: 'object', additionalProperties: false, required: ['name', 'value', 'in'],
+            properties: {
+              name: { type: 'string', minLength: 1, maxLength: 128 },
+              value: { type: 'string', description: 'Текст с плейсхолдерами существующих run/env.' },
+              in: { type: 'string', enum: ['body', 'header', 'query'], default: 'body' },
+            },
+          },
+        },
+      },
+    },
     job: {
       type: 'object',
       additionalProperties: false,

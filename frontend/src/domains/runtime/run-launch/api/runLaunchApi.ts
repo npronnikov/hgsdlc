@@ -104,6 +104,8 @@ export function fileToBase64(file: File | Blob): Promise<string> {
 export interface ExternalGatePreflightAdapter {
   id: string;
   display_name: string;
+  referenced_env_keys?: string[];
+  parameter_locations?: ('body' | 'header' | 'query')[];
 }
 
 export interface ExternalGatePreflightNode {

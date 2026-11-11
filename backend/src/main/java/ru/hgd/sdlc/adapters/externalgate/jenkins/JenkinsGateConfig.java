@@ -3,6 +3,8 @@ package ru.hgd.sdlc.adapters.externalgate.jenkins;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.List;
+import ru.hgd.sdlc.application.externalgate.model.RequestParameter;
 
 /**
  * Разобранный YAML конфигурации jenkins-адаптера. Каноническая структура:
@@ -17,7 +19,8 @@ public record JenkinsGateConfig(
         String username,
         CrumbMode crumb,
         String jobPath,
-        Map<String, String> parameters
+        Map<String, String> parameters,
+        List<RequestParameter> requestParameters
 ) implements ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ProviderConfig {
 
     public enum CrumbMode { AUTO, ON, OFF }

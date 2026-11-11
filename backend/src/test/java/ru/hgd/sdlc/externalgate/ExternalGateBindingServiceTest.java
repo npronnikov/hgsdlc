@@ -64,7 +64,7 @@ class ExternalGateBindingServiceTest {
         bindingRepository = mock(RunExternalGateBindingRepository.class);
         var runRepository = mock(ExecutionRunRepository.class);
         var projectRepository = mock(ProjectRepository.class);
-        service = new ExternalGateBindingService(configRepository, bindingRepository, runRepository);
+        service = new ExternalGateBindingService(configRepository, bindingRepository, runRepository, mock(ru.hgd.sdlc.application.externalgate.service.ExternalGateRequestParameterService.class));
         when(bindingRepository.findByRunIdAndNodeId(any(), any())).thenReturn(Optional.empty());
 
         ru.hgd.sdlc.domain.execution.RunEntity run = new ru.hgd.sdlc.domain.execution.RunEntity();
