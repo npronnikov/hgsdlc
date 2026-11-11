@@ -3188,7 +3188,7 @@
     "lastRunStatus": "Latest run status",
     "decisionPending": "Awaiting user decision",
     "decisionFinal": "You can make this decision only once. It cannot be changed after saving.",
-    "userRecommendation": {"recommended": "Candidate recommended", "notRecommended": "Candidate not recommended", "deferred": "Decision deferred"},
+    "userRecommendation": {"recommended": "Candidate recommended", "notRecommended": "Candidate not recommended", "deferred": "Decision deferred", "inconclusive": "No clear recommendation"},
     "benchmarkSingular": "Benchmark",
     "editDraft": "Edit settings",
     "backToBenchmark": "Back to benchmark",
@@ -3374,6 +3374,7 @@
       "ACCEPT": "Accepted", "REJECT": "Rejected", "DEFER": "Deferred"
     },
     "verdict": "Verdicts",
+    "runVerdict": "Verdict",
     "coverage": "Coverage",
     "userDecision": "User decision",
     "decisionScope": "This decision applies to the overall recommendation across all cases in run {{run}}.",

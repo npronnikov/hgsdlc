@@ -209,4 +209,8 @@ export interface BenchmarkDefinition {
   updatedAt: string;
   runs: BenchmarkRun[];
   envKeys: string[];
+  runVerdicts?: Record<string, {
+    systemRecommendation: 'RECOMMEND' | 'NOT_RECOMMEND' | 'INCONCLUSIVE' | null;
+    userDecision: 'RECOMMEND' | 'NOT_RECOMMEND' | 'DEFER' | null;
+  }>;
 }

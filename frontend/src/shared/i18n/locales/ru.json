@@ -3196,7 +3196,7 @@
     "lastRunStatus": "Статус последнего прогона",
     "decisionPending": "Ожидается решение пользователя",
     "decisionFinal": "Решение можно принять только один раз. После сохранения изменить его нельзя.",
-    "userRecommendation": {"recommended": "Кандидат рекомендован", "notRecommended": "Кандидат не рекомендован", "deferred": "Решение отложено"},
+    "userRecommendation": {"recommended": "Кандидат рекомендован", "notRecommended": "Кандидат не рекомендован", "deferred": "Решение отложено", "inconclusive": "Нет однозначной рекомендации"},
     "benchmarkSingular": "Бенчмарк",
     "editDraft": "Изменить настройки",
     "backToBenchmark": "К бенчмарку",
@@ -3382,6 +3382,7 @@
       "ACCEPT": "Принято", "REJECT": "Отклонено", "DEFER": "Отложено"
     },
     "verdict": "Вердикты",
+    "runVerdict": "Вердикт",
     "coverage": "Покрытие",
     "userDecision": "Решение пользователя",
     "decisionScope": "Решение относится к общей рекомендации по всем кейсам прогона {{run}}.",

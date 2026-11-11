@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Descriptions, Dropdown, Empty, Modal, Spin, Table } from 'antd';
+import { Alert, Button, Card, Descriptions, Dropdown, Empty, Modal, Spin, Table, Tag } from 'antd';
 import { DownOutlined, HolderOutlined } from '@ant-design/icons';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -72,13 +72,26 @@ export function BenchmarkDefinitionPage(): JSX.Element {
             new Date(run.createdAt).toLocaleString(dateLocale) },
           { title: t('benchRebuild.configVersion'), dataIndex: 'benchmarkVersion', key: 'configVersion' },
           { title: t('benchRebuild.status'), key: 'status', render: (_, run) => <BenchmarkBadge value={run.status} /> },
+          { title: t('benchRebuild.runVerdict'), key: 'verdict', width: 280, render: (_, run) => {
+            const verdict = benchmark.runVerdicts?.[run.id];
+            const result = verdict?.userDecision ?? verdict?.systemRecommendation;
+            if (!result) return '—';
+            const label = result === 'RECOMMEND' ? 'recommended' : result === 'NOT_RECOMMEND'
+              ? 'notRecommended' : result === 'DEFER' ? 'deferred' : 'inconclusive';
+            return <div className="bm-run-verdict">
+              <Tag color={result === 'RECOMMEND' ? 'green' : result === 'NOT_RECOMMEND' ? 'red' : 'default'}>
+                {t(`benchRebuild.userRecommendation.${label}`)}
+              </Tag>
+              <small>{t(verdict?.userDecision ? 'benchRebuild.userDecision' : 'benchRebuild.systemRecommendation')}</small>
+            </div>;
+          } },
           { title: t('benchRebuild.cases'), key: 'cases', render: (_, run) => run.cases.length },
           { title: t('common.actions'), key: 'actions', render: (_, run) => <Button danger size="small"
             disabled={!canDeleteRun(run)} title={!canDeleteRun(run) ? t('benchRebuild.deleteActiveHint') : undefined}
             onClick={() => setDeleteTarget(run)}>
             {t('benchRebuild.deleteRun')}
           </Button> },
-        ]} pagination={{ pageSize: 10 }} scroll={{ x: 900, y: '100%' }} /> : <Empty description={t('benchRebuild.noBenchmarkRuns')} />}
+        ]} pagination={{ pageSize: 10 }} scroll={{ x: 1100, y: '100%' }} /> : <Empty description={t('benchRebuild.noBenchmarkRuns')} />}
     </Card>
     <Modal open={deleteTarget !== null} title={t(deleteTarget === 'benchmark' ? 'benchRebuild.deleteBenchmark' : 'benchRebuild.deleteRun')}
       okText={t(deleteTarget === 'benchmark' ? 'benchRebuild.deleteBenchmark' : 'benchRebuild.deleteRun')}

@@ -78,3 +78,40 @@ it('groups configuration and cases above runs, and launches from the actions men
   await waitFor(() => expect(launchBenchmark).toHaveBeenCalledWith('benchmark-id', 3, 2));
   expect(await screen.findByText('Run details')).toBeInTheDocument();
 });
+
+it('shows the saved verdict with user decisions taking precedence over system recommendations', async () => {
+  await i18n.changeLanguage('ru');
+  const runVerdicts: NonNullable<BenchmarkDefinition['runVerdicts']> = {
+    'system-yes': { systemRecommendation: 'RECOMMEND', userDecision: null },
+    'system-no': { systemRecommendation: 'NOT_RECOMMEND', userDecision: null },
+    'user-yes': { systemRecommendation: 'NOT_RECOMMEND', userDecision: 'RECOMMEND' },
+    'user-no': { systemRecommendation: 'RECOMMEND', userDecision: 'NOT_RECOMMEND' },
+    'tie': { systemRecommendation: 'INCONCLUSIVE', userDecision: null },
+    'deferred': { systemRecommendation: 'RECOMMEND', userDecision: 'DEFER' },
+    'pending': { systemRecommendation: null, userDecision: null },
+  };
+  vi.mocked(getBenchmark).mockResolvedValue({ ...benchmark, runVerdicts,
+    runs: Object.keys(runVerdicts).map(id => ({ id, status: 'COMPLETED', cases: [],
+      createdAt: '2026-11-12T09:00:00Z' } as unknown as BenchmarkRun)) });
+  render(<MemoryRouter initialEntries={['/benchmark/benchmark-id']}><Routes>
+    <Route path="/benchmark/:benchmarkId" element={<BenchmarkDefinitionPage />} />
+  </Routes></MemoryRouter>);
+
+  expect(await screen.findByRole('columnheader', { name: 'Вердикт' })).toBeInTheDocument();
+  for (const [id, label, source] of [
+    ['system-yes', 'Кандидат рекомендован', 'Рекомендация системы по прогону'],
+    ['system-no', 'Кандидат не рекомендован', 'Рекомендация системы по прогону'],
+    ['user-yes', 'Кандидат рекомендован', 'Решение пользователя'],
+    ['user-no', 'Кандидат не рекомендован', 'Решение пользователя'],
+    ['tie', 'Нет однозначной рекомендации', 'Рекомендация системы по прогону'],
+    ['deferred', 'Решение отложено', 'Решение пользователя'],
+  ]) {
+    const row = screen.getByRole('link', { name: `BM-${id!.slice(0, 8).toUpperCase()}` }).closest('tr')!;
+    const verdict = within(row).getAllByRole('cell')[4]!;
+    expect(verdict).toHaveTextContent(label!);
+    expect(verdict).toHaveTextContent(source!);
+    expect(verdict.querySelectorAll('.ant-tag')).toHaveLength(1);
+  }
+  const pending = screen.getByRole('link', { name: 'BM-PENDING' }).closest('tr')!;
+  expect(within(pending).getAllByRole('cell')[4]).toHaveTextContent('—');
+});

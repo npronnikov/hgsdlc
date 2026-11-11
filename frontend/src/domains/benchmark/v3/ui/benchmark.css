@@ -11,6 +11,7 @@
 
 .bm-page h2 { font-size: var(--fs-20); line-height: 1.35; margin: 3px 0 0; color: var(--bm-text); }
 .bm-muted, .bm-page small { color: var(--bm-muted); }
+.bm-run-verdict { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .bm-page small { display: block; font-size: var(--fs-12); margin-top: 4px; }
 .bm-code, .bm-page code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
 .bm-primary.ant-btn-primary { background: var(--bm-green); border-color: var(--bm-green); box-shadow: none; font-weight: 600; }

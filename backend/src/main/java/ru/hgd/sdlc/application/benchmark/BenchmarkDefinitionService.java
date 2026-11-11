@@ -29,7 +29,9 @@ public class BenchmarkDefinitionService {
     public record View(UUID id, UUID projectId, BenchmarkBasketService.Basket basket,
                        BenchmarkRunService.DraftRequest config, long resourceVersion,
                        Instant createdAt, Instant updatedAt, List<BenchmarkRunService.RunView> runs,
-                       List<String> envKeys) {}
+                       List<String> envKeys, Map<UUID, RunVerdict> runVerdicts) {}
+
+    public record RunVerdict(String systemRecommendation, String userDecision) {}
 
     private record Row(UUID id, UUID projectId, UUID basketId, String configJson,
                        long resourceVersion, Instant createdAt, Instant updatedAt) {}
@@ -90,9 +92,46 @@ public class BenchmarkDefinitionService {
     public View get(UUID id) {
         Row row = row(id, false);
         BenchmarkRunService.DraftRequest config = decode(row.configJson());
+        var benchmarkRuns = runs.listForBenchmark(id);
         return new View(row.id(), row.projectId(), baskets.get(row.basketId()),
                 withoutEnv(config), row.resourceVersion(), row.createdAt(), row.updatedAt(),
-                runs.listForBenchmark(id), config.env() == null ? List.of() : List.copyOf(config.env().keySet()));
+                benchmarkRuns, config.env() == null ? List.of() : List.copyOf(config.env().keySet()),
+                benchmarkRuns.isEmpty() ? Map.of() : verdictsForBenchmark(id));
+    }
+
+    Map<UUID, RunVerdict> verdictsForBenchmark(UUID benchmarkId) {
+        Map<UUID, RunVerdict> verdicts = new LinkedHashMap<>();
+        jdbc.query("""
+                SELECT b.id, b.reference_flow, b.challenger_flow, r.id AS recommendation_id,
+                       r.recommended_flow, d.decision, dr.recommended_flow AS decided_flow
+                FROM benchmark_runs b
+                LEFT JOIN benchmark_comparison_snapshots s ON s.id=(
+                    SELECT id FROM benchmark_comparison_snapshots
+                    WHERE benchmark_run_id=b.id ORDER BY version_no DESC LIMIT 1)
+                LEFT JOIN benchmark_recommendations r ON r.comparison_snapshot_id=s.id
+                LEFT JOIN benchmark_user_decisions d ON d.id=(
+                    SELECT ud.id FROM benchmark_user_decisions ud
+                    JOIN benchmark_recommendations ur ON ur.id=ud.recommendation_id
+                    WHERE ur.benchmark_run_id=b.id ORDER BY ud.decided_at DESC, ud.id DESC LIMIT 1)
+                LEFT JOIN benchmark_recommendations dr ON dr.id=d.recommendation_id
+                WHERE b.benchmark_id=?
+                """, (org.springframework.jdbc.core.RowCallbackHandler) rs -> {
+            String reference = rs.getString("reference_flow");
+            String challenger = rs.getString("challenger_flow");
+            String recommendedFlow = rs.getString("recommended_flow");
+            String system = rs.getObject("recommendation_id") == null ? null
+                    : recommendedFlow == null ? "INCONCLUSIVE"
+                    : recommendedFlow.equals(challenger) ? "RECOMMEND" : "NOT_RECOMMEND";
+            String decision = rs.getString("decision");
+            String decidedFlow = rs.getString("decided_flow");
+            if ("ACCEPT".equals(decision) || "REJECT".equals(decision)) {
+                decision = decidedFlow == null ? "DEFER"
+                        : decidedFlow.equals("ACCEPT".equals(decision) ? challenger : reference)
+                        ? "RECOMMEND" : "NOT_RECOMMEND";
+            }
+            verdicts.put(rs.getObject("id", UUID.class), new RunVerdict(system, decision));
+        }, benchmarkId);
+        return verdicts;
     }
 
     public List<View> list(UUID projectId) {
