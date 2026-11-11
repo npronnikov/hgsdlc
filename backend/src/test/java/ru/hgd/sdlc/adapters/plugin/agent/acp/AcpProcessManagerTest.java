@@ -65,6 +65,26 @@ class AcpProcessManagerTest {
     }
 
     @Test
+    void ensureRunProcessRejectsStaleSnapshotOfCancelledRun() {
+        var settings = Mockito.mock(SettingsService.class);
+        var runRepository = Mockito.mock(ExecutionRunRepository.class);
+        var launcher = Mockito.mock(AcpProcessLauncher.class);
+        var manager = new AcpProcessManager(
+                settings, Mockito.mock(RunWorkspacePaths.class), runRepository, new ObjectMapper(),
+                Mockito.mock(ApplicationEventPublisher.class), launcher, java.time.Duration.ofMillis(300));
+        UUID runId = UUID.randomUUID();
+        RunEntity running = RunEntity.builder().id(runId).status(RunStatus.RUNNING).build();
+        RunEntity cancelled = RunEntity.builder().id(runId).status(RunStatus.CANCELLED).build();
+        Mockito.when(runRepository.findById(runId)).thenReturn(java.util.Optional.of(cancelled));
+
+        AcpRuntimeException error = Assertions.assertThrows(
+                AcpRuntimeException.class, () -> manager.ensureRunProcess(running, "claude"));
+
+        Assertions.assertEquals("RUN_CANCELLED", error.getErrorCode());
+        Mockito.verifyNoInteractions(launcher);
+    }
+
+    @Test
     void transientModelProbeUsesSharedCapacityAndPublishesRelease() {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
