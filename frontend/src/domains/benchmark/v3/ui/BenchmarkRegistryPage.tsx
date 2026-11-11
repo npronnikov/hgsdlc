@@ -69,7 +69,7 @@ export function BenchmarkRegistryPage(): JSX.Element {
       benchmark.runs[0] ? <BenchmarkBadge value={benchmark.runs[0].status} /> : t('benchRebuild.noBenchmarkRuns') },
   ];
 
-  return <div className="bm-page">
+  return <div className="bm-page bm-viewport-page">
     <HeaderActionsPortal>
       <Button className="bm-primary" type="primary" onClick={() => navigate('/benchmark/new')}>
         {t('benchRebuild.newRun')}
@@ -77,29 +77,29 @@ export function BenchmarkRegistryPage(): JSX.Element {
     </HeaderActionsPortal>
     {error && <Alert type="error" showIcon message={error} action={<Button onClick={() => void load()}>{t('common.retry')}</Button>} />}
     <div className="bm-stats">
-      <Card className="metric-card overview-metric-card" size="small" loading={loading}>
+      <Card className="metric-card overview-metric-card" hoverable size="small" loading={loading}>
         <div className="overview-metric-head"><Typography.Text type="secondary" className="card-label">{t('benchRebuild.title')}</Typography.Text>
           <span className="overview-metric-icon"><ExperimentOutlined /></span></div>
         <div className="metric-value">{filtered.length}</div>
         <Typography.Text type="secondary">{allRuns.length} {t('benchRebuild.runsCount')} · {complete} {t('benchRebuild.completed')}</Typography.Text>
       </Card>
-      <Card className="metric-card overview-metric-card" size="small" loading={loading}>
+      <Card className="metric-card overview-metric-card" hoverable size="small" loading={loading}>
         <div className="overview-metric-head"><Typography.Text type="secondary" className="card-label">{t('benchRebuild.casesCount')}</Typography.Text>
           <span className="overview-metric-icon"><CheckCircleOutlined /></span></div>
         <div className="metric-value">{allRuns.reduce((sum, run) => sum + run.cases.length, 0)}</div>
         <Typography.Text type="secondary">{waiting} {t('benchRebuild.waitingHuman')}</Typography.Text>
       </Card>
-      <Card className="metric-card overview-metric-card" size="small" loading={loading}>
+      <Card className="metric-card overview-metric-card" hoverable size="small" loading={loading}>
         <div className="overview-metric-head"><Typography.Text type="secondary" className="card-label">{t('benchRebuild.lastHealth')}</Typography.Text>
           <span className="overview-metric-icon"><ClockCircleOutlined /></span></div>
         <div className="metric-value">{latestCheck ? new Date(latestCheck).toLocaleTimeString(dateLocale, { hour: '2-digit', minute: '2-digit' }) : '—'}</div>
         <Typography.Text type="secondary">{t('benchRebuild.healthScope')}</Typography.Text>
       </Card>
     </div>
-    <Card className="bm-table-card" title={t('benchRebuild.title')} extra={<Select allowClear placeholder={t('benchRebuild.allProjects')}
+    <Card className="bm-table-card bm-table-card--fill" title={t('benchRebuild.title')} extra={<Select allowClear placeholder={t('benchRebuild.allProjects')}
       style={{ width: 220 }} value={projectId} onChange={setProjectId} options={projects.map((project) => ({ value: project.id, label: project.name }))} />}>
       {loading ? <div className="bm-loading"><Spin /></div> : filtered.length ?
-        <Table rowKey="id" dataSource={filtered} columns={columns} pagination={{ pageSize: 10 }} scroll={{ x: 950 }}
+        <Table rowKey="id" dataSource={filtered} columns={columns} pagination={{ pageSize: 10 }} scroll={{ x: 950, y: '100%' }}
           onRow={(benchmark) => ({ onClick: () => navigate(`/benchmark/${benchmark.id}`), className: 'bm-click-row' })} /> :
         <Empty description={t('benchRebuild.noRuns')} />}
     </Card>

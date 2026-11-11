@@ -21,7 +21,7 @@ export function BenchmarkRunPage(): JSX.Element {
   const { t, i18n } = useTranslation();
   const dateLocale = i18n.resolvedLanguage?.startsWith('ru') ? 'ru-RU' : 'en-US';
   const [report, setReport] = useState<Report | null>(null);
-  const [tab, setTab] = useState('overall');
+  const [tab, setTab] = useState<string | null>(null);
   const [stage, setStage] = useState<(typeof stageKeys)[number]>('results');
   const [decisionOpen, setDecisionOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -67,7 +67,6 @@ export function BenchmarkRunPage(): JSX.Element {
   };
 
   const cases = report?.run.cases || [];
-  const evaluated = cases.filter((item) => item.status === 'EVALUATED').length;
   const latestEvaluations = useMemo(() => {
     const map = new Map<string, Report['evaluations'][number]>();
     for (const item of report?.evaluations || []) map.set(item.caseId, item);
@@ -99,6 +98,8 @@ export function BenchmarkRunPage(): JSX.Element {
 
   const run = report.run;
   const summary = report.summary;
+  const runLabel = `BM-${run.id.slice(0, 8).toUpperCase()}`;
+  const activeTab = tab ?? (summary ? 'overall' : 'cases');
   const guidance = getBenchmarkRecommendation(report);
   const canRecordDecision = Boolean(report.recommendation && guidance.flow
     && report.recommendation.flow === guidance.flow);
@@ -106,7 +107,7 @@ export function BenchmarkRunPage(): JSX.Element {
   const envKeys = run.envKeys || [];
   const gateBindings = Object.entries(run.externalGateBindings || {});
   const date = (instant: string | null): string => instant ? new Date(instant).toLocaleString(dateLocale) : '—';
-  return <div className="bm-page bm-run-page">
+  return <div className={`bm-page bm-run-page${stage === 'results' ? ' bm-viewport-page' : ''}`}>
     <HeaderActionsPortal>
       <Dropdown trigger={['click']} menu={{ items: [
         ...(canRecordDecision ? [{ key: 'decision', label: t('benchRebuild.userDecision') }] : []),
@@ -213,78 +214,61 @@ export function BenchmarkRunPage(): JSX.Element {
             { key: 'hash', label: t('benchRebuild.configHash'), children: <code>{run.configHash || '—'}</code> },
           ]} />
         </Card> : <>
-        <div className="bm-stats bm-run-stats">
-          <Card className="metric-card overview-metric-card" size="small">
-            <Typography.Text type="secondary" className="card-label">{t('benchRebuild.casesCompleted')}</Typography.Text>
-            <div className="metric-value">{evaluated} / {cases.length}</div>
-            <Typography.Text type="secondary"><BenchmarkLabel value={run.status} /></Typography.Text>
-          </Card>
-          <Card className="metric-card overview-metric-card" size="small">
-            <Typography.Text type="secondary" className="card-label">{t('benchRebuild.gateMode')}</Typography.Text>
-            <div className="metric-value"><BenchmarkLabel value={run.gateMode} /></div>
-            <Typography.Text type="secondary">{cases.some((item) => item.status === 'ASSISTANCE_REQUIRED')
-              ? t('benchRebuild.waitingHuman') : t('benchRebuild.runProgress')}</Typography.Text>
-          </Card>
-          <Card className="metric-card overview-metric-card" size="small">
-            <Typography.Text type="secondary" className="card-label">{t('benchRebuild.evaluation')}</Typography.Text>
-            <div className="metric-value">{t('benchRebuild.finalJudge')}</div>
-            <Typography.Text type="secondary">{report.judge?.model || '—'}</Typography.Text>
-          </Card>
-        </div>
         {cases.some((item) => item.status === 'ASSISTANCE_REQUIRED') && <Alert type="warning" showIcon
           message={t('benchRebuild.assistanceRequired')}
           description={t('benchRebuild.assistanceHint')} />}
         {summary && cases.some((item) => item.status === 'JUDGING') && <Alert type="info" showIcon
           message={t('benchRebuild.previousComparison')} />}
-        {run.status !== 'DRAFT' && <Card className="bm-table-card" title={t('benchRebuild.candidateRuns')}>
-          <Table rowKey="id" dataSource={cases} pagination={{ pageSize: 10 }} scroll={{ x: 1100 }}
-            columns={columns.filter((column) => column.key !== 'verdict')} />
-        </Card>}
-        <Card className="bm-table-card bm-results-card">
-          <Tabs activeKey={tab} onChange={setTab} items={[
+        <Card className="bm-table-card bm-results-card" title={t('benchRebuild.runResults', { run: runLabel })}>
+          <Tabs activeKey={activeTab} onChange={setTab} items={[
             { key: 'overall', label: t('benchRebuild.overall') },
-            { key: 'cases', label: t('benchRebuild.byCase') },
+            { key: 'cases', label: t('benchRebuild.byCase', { count: cases.length }) },
           ]} />
-          {tab === 'overall' ? summary ? <>
-            <div className={`bm-recommendation bm-recommendation--${guidance.tone}`}>
-              <small>{t('benchRebuild.systemRecommendation')}</small>
-              <h2>{t(`benchRebuild.recommendation.${guidance.kind}.title`)}</h2>
-              <p>{t(`benchRebuild.recommendation.${guidance.kind}.reason`, {
-                reference: run.referenceFlow, challenger: run.challengerFlow,
-                challengerFails: summary.challenger.fail,
-                comparable: summary.comparable_cases, total: summary.total_cases,
-              })}</p>
-              <span>{summary.comparable_cases} / {summary.total_cases} {t('benchRebuild.comparableCases')}</span>
-            </div>
-            <Card className="bm-inner-card" title={t('benchRebuild.overallByFlow')}>
-              <Table pagination={false} rowKey="role" scroll={{ x: 850 }} dataSource={[
-                { flow: run.referenceFlow, role: t('benchRebuild.reference'), isReference: true as const, ...summary.reference },
-                { flow: run.challengerFlow, role: t('benchRebuild.challenger'), isReference: false as const, ...summary.challenger },
-              ]} columns={[
-                { title: t('benchRebuild.flow'), dataIndex: 'flow', key: 'flow', render: (text: string, row) => <><strong>{text}</strong><small>{row.role}</small></> },
-                { title: t('benchRebuild.completeness'), dataIndex: 'completeness', key: 'completeness', render: value },
-                { title: t('benchRebuild.correctness'), dataIndex: 'correctness', key: 'correctness', render: value },
-                { title: t('benchRebuild.testCoverage'), dataIndex: 'test_coverage', key: 'test_coverage', render: value },
-                { title: t('benchRebuild.criticalVulnerabilities'), dataIndex: 'critical_vulnerabilities', key: 'critical_vulnerabilities', render: value },
-                { title: t('benchRebuild.criticalErrors'), dataIndex: 'critical_errors', key: 'critical_errors', render: value },
-                { title: t('benchRebuild.verdict'), key: 'verdict', render: (_, row) => row.isReference
-                  ? t('benchRebuild.acceptedBaseline')
-                  : t('benchRebuild.verdictCount', { pass: row.pass, fail: row.fail }) },
-              ]} />
-              <p className="bm-muted">{t('benchRebuild.metricExplanation')}</p>
-              <p className="bm-muted">{t('benchRebuild.coverage')}: {(summary.coverage * 100).toFixed(0)}%</p>
-            </Card>
-            {report.decisions.length > 0 && <Card className="bm-inner-card" title={t('benchRebuild.decisionHistory')}>
-              {report.decisions.map((item) => <p key={item.id}><BenchmarkBadge value={item.decision} /> {item.actor} · {new Date(item.at).toLocaleString(dateLocale)} {item.comment}</p>)}
-            </Card>}
-          </> : <Empty description={t('benchRebuild.noScoresYet')} /> : <Table rowKey="id" dataSource={cases}
-            columns={columns} pagination={{ pageSize: 10 }} scroll={{ x: 900 }} />}
+          <div className="bm-results-content">
+            {activeTab === 'overall' ? summary ? <>
+              <div className={`bm-recommendation bm-recommendation--${guidance.tone}`}>
+                <div className="bm-recommendation-header">
+                  <small>{t('benchRebuild.systemRecommendation')}</small>
+                  <span>{summary.comparable_cases} / {summary.total_cases} {t('benchRebuild.comparableCases')}</span>
+                </div>
+                <h2>{t(`benchRebuild.recommendation.${guidance.kind}.title`)}</h2>
+                <p>{t(`benchRebuild.recommendation.${guidance.kind}.reason`, {
+                  reference: run.referenceFlow, challenger: run.challengerFlow,
+                  challengerFails: summary.challenger.fail,
+                  comparable: summary.comparable_cases, total: summary.total_cases,
+                })}</p>
+              </div>
+              <Card className="bm-inner-card" title={t('benchRebuild.overallByFlow')}>
+                <Table size="small" pagination={false} rowKey="role" scroll={{ x: 850 }} dataSource={[
+                  { flow: run.referenceFlow, role: t('benchRebuild.reference'), isReference: true as const, ...summary.reference },
+                  { flow: run.challengerFlow, role: t('benchRebuild.challenger'), isReference: false as const, ...summary.challenger },
+                ]} columns={[
+                  { title: t('benchRebuild.flow'), dataIndex: 'flow', key: 'flow', render: (text: string, row) => <><strong>{text}</strong><small>{row.role}</small></> },
+                  { title: t('benchRebuild.completeness'), dataIndex: 'completeness', key: 'completeness', render: value },
+                  { title: t('benchRebuild.correctness'), dataIndex: 'correctness', key: 'correctness', render: value },
+                  { title: t('benchRebuild.testCoverage'), dataIndex: 'test_coverage', key: 'test_coverage', render: value },
+                  { title: t('benchRebuild.criticalVulnerabilities'), dataIndex: 'critical_vulnerabilities', key: 'critical_vulnerabilities', render: value },
+                  { title: t('benchRebuild.criticalErrors'), dataIndex: 'critical_errors', key: 'critical_errors', render: value },
+                  { title: t('benchRebuild.verdict'), key: 'verdict', render: (_, row) => row.isReference
+                    ? t('benchRebuild.acceptedBaseline')
+                    : t('benchRebuild.verdictCount', { pass: row.pass, fail: row.fail }) },
+                ]} />
+              </Card>
+              {report.decisions.length > 0 && <Card className="bm-inner-card" title={t('benchRebuild.decisionHistory')}>
+                {report.decisions.map((item) => <p key={item.id}><BenchmarkBadge value={item.decision} /> {item.actor} · {new Date(item.at).toLocaleString(dateLocale)} {item.comment}</p>)}
+              </Card>}
+            </> : <Empty description={t('benchRebuild.noScoresYet')} /> : <>
+              <p className="bm-muted bm-case-runs-hint">{t('benchRebuild.caseRunsHint')}</p>
+              <Table rowKey="id" dataSource={cases} columns={columns} pagination={{ pageSize: 10 }} scroll={{ x: 1100 }} />
+            </>}
+          </div>
         </Card>
         </>}
       </div>
     </div>
     <Modal title={t('benchRebuild.userDecision')} open={decisionOpen} onCancel={() => setDecisionOpen(false)}
       onOk={saveDecision} confirmLoading={busy} okText={t('benchRebuild.saveDecision')}>
+      <p>{t('benchRebuild.decisionScope', { run: runLabel })}</p>
       <Select value={decision} style={{ width: '100%', marginBottom: 16 }} onChange={setDecision}
         options={(['ACCEPT', 'REJECT', 'DEFER'] as const).map((value) => ({ value, label: t(`benchRebuild.decision.${value}`) }))} />
       <Input.TextArea rows={4} value={comment} onChange={(event) => setComment(event.target.value)}

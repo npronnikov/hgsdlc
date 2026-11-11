@@ -64,7 +64,7 @@ export function BenchmarkDefinitionPage(): JSX.Element {
   if (loading && !benchmark) return <div className="bm-loading"><Spin /></div>;
   if (!benchmark) return <Alert type="error" showIcon message={error} action={<Button onClick={() => void load()}>{t('common.retry')}</Button>} />;
 
-  return <div className="bm-page bm-run-page">
+  return <div className="bm-page bm-viewport-page bm-definition-page">
     <HeaderActionsPortal>
       <Dropdown trigger={['click']} menu={{ items: [
         { key: 'launch', label: benchmark.runs.length ? t('benchRebuild.launchAgain') : t('benchRebuild.launch') },
@@ -105,7 +105,7 @@ export function BenchmarkDefinitionPage(): JSX.Element {
         ]} />
       </Card>
     </div>
-    <Card className="bm-table-card" title={t('benchRebuild.recentRuns')}>
+    <Card className="bm-table-card bm-table-card--fill" title={t('benchRebuild.recentRuns')}>
       {benchmark.runs.length ? <Table<BenchmarkRun> rowKey="id" dataSource={benchmark.runs}
         columns={[
           { title: t('benchRebuild.run'), key: 'id', render: (_, run) =>
@@ -120,7 +120,7 @@ export function BenchmarkDefinitionPage(): JSX.Element {
             onClick={() => setDeleteTarget(run)}>
             {t('benchRebuild.deleteRun')}
           </Button> },
-        ]} pagination={{ pageSize: 10 }} /> : <Empty description={t('benchRebuild.noBenchmarkRuns')} />}
+        ]} pagination={{ pageSize: 10 }} scroll={{ x: 900, y: '100%' }} /> : <Empty description={t('benchRebuild.noBenchmarkRuns')} />}
     </Card>
     <Modal open={deleteTarget !== null} title={t(deleteTarget === 'benchmark' ? 'benchRebuild.deleteBenchmark' : 'benchRebuild.deleteRun')}
       okText={t(deleteTarget === 'benchmark' ? 'benchRebuild.deleteBenchmark' : 'benchRebuild.deleteRun')}

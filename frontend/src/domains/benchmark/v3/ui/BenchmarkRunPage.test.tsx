@@ -50,8 +50,7 @@ describe('BenchmarkRunPage', () => {
       <Route path="/benchmark/:benchmarkId" element={<div>Benchmark details</div>} />
     </Routes></MemoryRouter>);
 
-    expect(await screen.findByText('0 / 1')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Actions' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete run' }));
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete run' }));
 
@@ -68,7 +67,7 @@ describe('BenchmarkRunPage', () => {
       <Route path="/benchmark/runs/:runId" element={<BenchmarkRunPage />} />
     </Routes></MemoryRouter>);
 
-    expect(await screen.findByText('0 / 1')).toBeInTheDocument();
+    expect(await screen.findByText('implement')).toBeInTheDocument();
     const actionsButton = screen.getByRole('button', { name: i18n.t('common.actions') });
     expect(actionsButton.querySelector('.anticon-holder')).toBeInTheDocument();
     fireEvent.click(actionsButton);
@@ -77,13 +76,14 @@ describe('BenchmarkRunPage', () => {
     await waitFor(() => expect(vi.mocked(getBenchmarkReport)).toHaveBeenCalledTimes(callsBeforeRefresh + 1));
     expect(screen.queryByText(i18n.t('benchRebuild.frozenConfig'))).not.toBeInTheDocument();
     expect(screen.queryByText(`reference@1 → challenger@2 · ${comparison} · ${gate}`)).not.toBeInTheDocument();
-    expect(screen.getAllByText(gate).length).toBeGreaterThan(0);
-    expect(screen.getByText('0 / 1')).toBeInTheDocument();
     expect(screen.getByText('implement')).toBeInTheDocument();
-    expect(screen.getByText(gateLabel)).toBeInTheDocument();
     expect(screen.getAllByText(judgeLabel).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('tab', { name: i18n.t('benchRebuild.overall') }));
     expect(document.querySelector('.bm-results-card table')).toBeNull();
     expect(screen.queryByText('Stage Judges')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^3 / }));
+    expect(screen.getByText(gate)).toBeInTheDocument();
+    expect(screen.getByText(gateLabel)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^1 / }));
     expect(screen.getByText(comparison)).toBeInTheDocument();
     expect(vi.mocked(getBenchmarkReport)).toHaveBeenCalledWith(runId);
@@ -119,7 +119,7 @@ describe('BenchmarkRunPage', () => {
       <Route path="/benchmark/runs/:runId" element={<BenchmarkRunPage />} />
     </Routes></MemoryRouter>);
 
-    expect(await screen.findByText('0 / 1')).toBeInTheDocument();
+    expect(await screen.findByText('implement')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Flow 1 vs Flow 2/ }));
     expect(screen.getByText('env.ticket_number')).toBeInTheDocument();
     expect(screen.getByText('api')).toBeInTheDocument();
@@ -133,7 +133,7 @@ describe('BenchmarkRunPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Review/ }));
     expect(screen.getAllByText('basket-1').length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: /Results/ }));
-    expect(screen.getByText('0 / 1')).toBeInTheDocument();
+    expect(screen.getByText('implement')).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 
