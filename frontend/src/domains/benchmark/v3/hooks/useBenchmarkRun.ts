@@ -14,7 +14,7 @@ export function useBenchmarkRun(id?: string) {
   const [stage, setStage] = useState<RunStage>('results');
   const [decisionOpen, setDecisionOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [decision, setDecision] = useState<Decision['decision']>('ACCEPT');
+  const [decision, setDecision] = useState<Decision['decision']>('NOT_RECOMMEND');
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);

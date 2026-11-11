@@ -137,7 +137,7 @@ export interface Recommendation {
 export interface Decision {
   recommendedFlow?: string | null;
   id: string;
-  decision: 'ACCEPT' | 'REJECT' | 'DEFER';
+  decision: 'RECOMMEND' | 'NOT_RECOMMEND' | 'ACCEPT' | 'REJECT' | 'DEFER';
   comment: string | null;
   actor: string;
   at: string;

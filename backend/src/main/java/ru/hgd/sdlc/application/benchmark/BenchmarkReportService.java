@@ -116,7 +116,7 @@ public class BenchmarkReportService {
 
     @Transactional
     public Decision decide(UUID recommendationId, String choice, String comment, String actor) {
-        if (choice == null || !Set.of("ACCEPT", "REJECT").contains(choice)) {
+        if (choice == null || !Set.of("RECOMMEND", "NOT_RECOMMEND", "ACCEPT", "REJECT").contains(choice)) {
             throw new ValidationException("Invalid benchmark decision");
         }
         UUID runId = runIdForRecommendation(recommendationId);

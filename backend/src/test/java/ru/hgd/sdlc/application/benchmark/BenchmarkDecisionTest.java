@@ -3,6 +3,8 @@ package ru.hgd.sdlc.application.benchmark;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -90,5 +92,23 @@ class BenchmarkDecisionTest {
     void deferredChoiceCannotConsumeTheOnlyDecision() {
         assertThrows(ValidationException.class, () -> service.decide(recommendationId, "DEFER", null, "reviewer"));
         assertTrue(service.decisionsForRun(runId).isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"RECOMMEND", "NOT_RECOMMEND"})
+    void explicitCandidateDecisionDoesNotRequireSystemWinner(String choice) {
+        jdbc.update("UPDATE benchmark_recommendations SET recommended_flow=NULL WHERE id=?", recommendationId);
+
+        var saved = transaction.execute(status -> service.decide(recommendationId, choice, "Reviewed tie", "reviewer"));
+        UUID nextRecommendation = UUID.randomUUID();
+        jdbc.update("INSERT INTO benchmark_recommendations VALUES(?,?,?)", nextRecommendation, runId, "candidate@2");
+
+        var decisions = service.decisionsForRun(runId);
+        assertEquals(1, decisions.size());
+        assertEquals(saved.id(), decisions.getFirst().id());
+        assertEquals(choice, decisions.getFirst().decision());
+        assertNull(decisions.getFirst().recommendedFlow());
+        assertThrows(ConflictException.class, () -> transaction.execute(status ->
+                service.decide(nextRecommendation, "RECOMMEND", null, "reviewer")));
     }
 }

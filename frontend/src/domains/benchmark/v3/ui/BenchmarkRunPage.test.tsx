@@ -165,7 +165,7 @@ describe('BenchmarkRunPage', () => {
     expect(container.querySelector('.bm-recommendation--danger')).toHaveTextContent('не прошёл 1 из 1');
     expect(screen.queryByText(/Challenger leads on valid comparable/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Действия' }));
-    expect(screen.queryByRole('menuitem', { name: 'Решение пользователя' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('menuitem', { name: 'Решение пользователя' })).toBeInTheDocument();
   });
 
   it('shows a localized passing recommendation and allows recording the decision', async () => {
@@ -198,6 +198,28 @@ describe('BenchmarkRunPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Действия' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Решение пользователя' }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('does not request a user decision without comparable results', async () => {
+    await i18n.changeLanguage('ru');
+    const completed = structuredClone(report);
+    completed.run.status = 'COMPLETED';
+    completed.summary = { total_cases: 1, comparable_cases: 0, coverage: 0, schema_hash: 'schema',
+      evaluation_ids: [], excluded_cases: [],
+      reference: { completeness: null, correctness: null, test_coverage: null, critical_vulnerabilities: null,
+        critical_errors: null },
+      challenger: { completeness: null, correctness: null, test_coverage: null, critical_vulnerabilities: null,
+        critical_errors: null, pass: 0, fail: 0 } };
+    vi.mocked(getBenchmarkReport).mockResolvedValue(completed);
+    render(<MemoryRouter initialEntries={[`/benchmark/runs/${runId}`]}><Routes>
+      <Route path="/benchmark/runs/:runId" element={<BenchmarkRunPage />} />
+    </Routes></MemoryRouter>);
+
+    expect(await screen.findByText('Недостаточно данных')).toBeInTheDocument();
+    expect(screen.queryByText('Ожидается решение пользователя')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Решение пользователя' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Действия' }));
+    expect(screen.queryByRole('menuitem', { name: 'Решение пользователя' })).not.toBeInTheDocument();
   });
 
   it('opens a case page with the saved Judge attempt log and rerun action', async () => {

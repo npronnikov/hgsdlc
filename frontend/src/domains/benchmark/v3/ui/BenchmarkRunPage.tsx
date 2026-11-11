@@ -63,10 +63,14 @@ export function BenchmarkRunPage(): JSX.Element {
   const userDecision = report.decisions[0];
   const decidedFlow = userDecision?.recommendedFlow === undefined
     ? report.recommendation?.flow : userDecision.recommendedFlow;
-  const userRecommendsCandidate = userDecision?.decision === 'ACCEPT'
-    ? decidedFlow === run.challengerFlow : decidedFlow === run.referenceFlow;
-  const canRecordDecision = Boolean(!userDecision && report.recommendation && guidance.flow
-    && report.recommendation.flow === guidance.flow);
+  const explicitDecision = userDecision?.decision === 'RECOMMEND' || userDecision?.decision === 'NOT_RECOMMEND';
+  const userRecommendsCandidate = explicitDecision ? userDecision.decision === 'RECOMMEND'
+    : userDecision?.decision === 'ACCEPT' ? decidedFlow === run.challengerFlow : decidedFlow === run.referenceFlow;
+  const canRecordDecision = Boolean(!userDecision && report.recommendation && run.status === 'COMPLETED');
+  const openDecision = (): void => {
+    setDecision(guidance.flow === run.challengerFlow ? 'RECOMMEND' : 'NOT_RECOMMEND');
+    setDecisionOpen(true);
+  };
   const aliases = run.repositoryAliases || [];
   const envKeys = run.envKeys || [];
   const gateBindings = Object.entries(run.externalGateBindings || {});
@@ -78,7 +82,7 @@ export function BenchmarkRunPage(): JSX.Element {
         { key: 'refresh', label: t('benchRebuild.refresh') },
         { key: 'delete', label: t('benchRebuild.deleteRun'), danger: true, disabled: !canDeleteRun(run.status) },
       ], onClick: ({ key }) => {
-        if (key === 'decision') setDecisionOpen(true);
+        if (key === 'decision') openDecision();
         if (key === 'refresh') void load();
         if (key === 'delete') setDeleteOpen(true);
       } }}>
@@ -195,7 +199,7 @@ export function BenchmarkRunPage(): JSX.Element {
               <div className={`bm-recommendation bm-recommendation--${guidance.tone}`}>
                 <div className="bm-recommendation-header">
                   <small>{t('benchRebuild.systemRecommendation')}</small>
-                  {!userDecision && <span className="bm-decision-pending">{t('benchRebuild.decisionPending')}</span>}
+                  {canRecordDecision && <span className="bm-decision-pending">{t('benchRebuild.decisionPending')}</span>}
                 </div>
                 <h2>{t(`benchRebuild.recommendation.${guidance.kind}.title`)}</h2>
                 <p>{t(`benchRebuild.recommendation.${guidance.kind}.reason`, {
@@ -204,9 +208,10 @@ export function BenchmarkRunPage(): JSX.Element {
                   comparable: summary.comparable_cases, total: summary.total_cases,
                 })}</p>
                 <div className="bm-recommendation-coverage">{summary.comparable_cases} / {summary.total_cases} {t('benchRebuild.comparableCases')}</div>
+                {canRecordDecision && <Button onClick={openDecision}>{t('benchRebuild.userDecision')}</Button>}
                 {userDecision && <div className="bm-user-decision">
                   <small>{t('benchRebuild.userDecision')}</small>
-                  <strong>{t(`benchRebuild.userRecommendation.${userDecision.decision === 'DEFER' || !decidedFlow
+                  <strong>{t(`benchRebuild.userRecommendation.${userDecision.decision === 'DEFER' || (!explicitDecision && !decidedFlow)
                     ? 'deferred' : userRecommendsCandidate ? 'recommended' : 'notRecommended'}`)}</strong>
                   <span className="bm-muted">{userDecision.actor} · {date(userDecision.at)}</span>
                   {userDecision.comment && <p className="bm-decision-comment">{userDecision.comment}</p>}
@@ -243,8 +248,8 @@ export function BenchmarkRunPage(): JSX.Element {
       <p>{t('benchRebuild.decisionScope', { run: runLabel })}</p>
       <p>{t('benchRebuild.decisionFinal')}</p>
       <Select aria-label={t('benchRebuild.userDecision')} value={decision} style={{ width: '100%', marginBottom: 16 }} onChange={setDecision}
-        options={(['ACCEPT', 'REJECT'] as const).map((value) => ({ value,
-          label: t(`benchRebuild.userRecommendation.${(value === 'ACCEPT') === (guidance.flow === run.challengerFlow)
+        options={(['RECOMMEND', 'NOT_RECOMMEND'] as const).map((value) => ({ value,
+          label: t(`benchRebuild.userRecommendation.${value === 'RECOMMEND'
             ? 'recommended' : 'notRecommended'}`) }))} />
       <Input.TextArea rows={4} value={comment} onChange={(event) => setComment(event.target.value)}
         placeholder={t('benchRebuild.decisionComment')} />
