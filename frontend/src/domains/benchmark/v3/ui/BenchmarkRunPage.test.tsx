@@ -7,6 +7,12 @@ import { deleteBenchmarkRun, getBenchmarkCase, getBenchmarkReport, getJudgeLog, 
 import { BenchmarkRunPage } from './BenchmarkRunPage';
 import { BenchmarkCasePage } from './BenchmarkCasePage';
 
+vi.mock('@shared/theme/ThemeContext', () => ({ useThemeMode: () => ({ isDark: false }) }));
+vi.mock('@shared/ui/MonacoEditor', () => ({
+  MonacoEditor: ({ value, options }: { value: string; options: { readOnly?: boolean; ariaLabel?: string } }) =>
+    <textarea aria-label={options.ariaLabel} value={value} readOnly={options.readOnly} />,
+}));
+
 vi.mock('@app/shell', () => ({ HeaderActionsPortal: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock('../api/benchmarkApi', () => ({
   getBenchmarkReport: vi.fn(), getBenchmarkCase: vi.fn(), getJudgeLog: vi.fn(), recordDecision: vi.fn(),
@@ -234,41 +240,44 @@ describe('BenchmarkRunPage', () => {
     </Routes></MemoryRouter>);
 
     expect(screen.queryByRole('link', { name: 'Back to benchmark run' })).not.toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: 'Retry Judge' })).toBeInTheDocument();
-    expect(screen.getByText('Same result')).toBeInTheDocument();
-    expect(screen.getByText('Candidate verdict')).toBeInTheDocument();
-    expect(screen.getByText('Completeness').closest('tr')).toHaveTextContent(/70.*70/);
-    expect(screen.getByText('Tested scenarios').closest('tr')).toHaveTextContent(/30.*30/);
+    expect(await screen.findByRole('heading', { name: 'Case 1' })).toBeInTheDocument();
+    expect(screen.queryByText('Same result')).not.toBeInTheDocument();
+    const reference = screen.getByRole('region', { name: 'Reference' });
+    const candidate = screen.getByRole('region', { name: 'Challenger' });
+    for (const column of [reference, candidate]) {
+      expect(within(column).getByRole('group', { name: 'Completeness' })).toHaveTextContent('70');
+      expect(within(column).getByRole('group', { name: 'Check coverage' })).toHaveTextContent('30');
+    }
     const sourceLink = screen.getByRole('link', { name: '00000000-0000-4000-8000-000000000004' });
-    const caseDetails = sourceLink.closest('.ant-descriptions-view');
-    const fieldValue = (label: string) => screen.getByText(label).closest('th')?.nextElementSibling;
-    expect(caseDetails).toContainElement(screen.getByText('Rework events · source'));
-    expect(fieldValue('Rework events · source')).toHaveTextContent('0');
-    expect(fieldValue('Rework events · candidate')).toHaveTextContent('1');
-    expect(fieldValue('Human takeovers · source')).toHaveTextContent('0');
-    expect(fieldValue('Human takeovers · candidate')).toHaveTextContent('0');
-    expect(fieldValue('Total tokens · source')).toHaveTextContent('1,234');
-    expect(fieldValue('Total tokens · candidate')).toHaveTextContent(/5,678\s*partial/);
-    expect(fieldValue('Gate instances · source')).toHaveTextContent('1');
-    expect(fieldValue('Gate instances · candidate')).toHaveTextContent('2');
-    expect(caseDetails).not.toHaveTextContent('Node executions');
-    expect(caseDetails).not.toHaveTextContent('Current node');
-    expect(caseDetails).not.toHaveTextContent('Health snapshot');
-    expect(caseDetails).not.toHaveTextContent('last health check');
+    expect(sourceLink.closest('aside')).toHaveAccessibleName('Case context');
+    const fieldValue = (column: HTMLElement, label: string) => within(column).getByRole('rowheader', { name: label }).nextElementSibling;
+    expect(fieldValue(reference, 'Rework events')).toHaveTextContent('0');
+    expect(fieldValue(candidate, 'Rework events')).toHaveTextContent('1');
+    expect(fieldValue(reference, 'Human takeovers')).toHaveTextContent('0');
+    expect(fieldValue(candidate, 'Human takeovers')).toHaveTextContent('0');
+    expect(fieldValue(reference, 'Total tokens')).toHaveTextContent('1,234');
+    expect(fieldValue(candidate, 'Total tokens')).toHaveTextContent(/5,678\s*partial/);
+    expect(fieldValue(candidate, 'Total tokens')).not.toHaveTextContent('%');
+    expect(fieldValue(reference, 'Gate instances')).toHaveTextContent('1');
+    expect(fieldValue(candidate, 'Gate instances')).toHaveTextContent('2');
+    expect(reference).not.toHaveTextContent('Node executions');
+    expect(reference).not.toHaveTextContent('Current node');
     expect(screen.queryByRole('heading', { name: 'Process metrics' })).not.toBeInTheDocument();
     expect(screen.queryByText('Tokens · input')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: '00000000-0000-4000-8000-000000000007' })).toBeInTheDocument();
-    expect(Array.from(document.querySelectorAll('.bm-case-page > .ant-card .ant-card-head-title'))
-      .map((heading) => heading.textContent)).toEqual(['Case', 'Judge']);
+    fireEvent.click(screen.getByRole('tab', { name: 'Judge findings' }));
+    expect(screen.getByRole('heading', { name: 'Candidate verdict' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Judge findings' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByText('source-id')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText('Evidence'));
+    fireEvent.click(screen.getByRole('tab', { name: 'Evidence' }));
     expect(screen.getByText(/source-id/)).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'Judge log' }));
-    expect(await screen.findByText(/Checking rationale/)).toBeInTheDocument();
-    expect(await screen.findByText(/Checking files — running/)).toBeInTheDocument();
+    expect(await screen.findByDisplayValue(/Checking rationale/)).toHaveAttribute('readonly');
+    expect(screen.getByRole('textbox', { name: 'Output' })).toHaveValue('Checking rationale. \n[tool] Checking files — running');
     expect(vi.mocked(getJudgeLog)).toHaveBeenCalledWith(runId, evaluation.caseId, evaluation.id, 'stdout', 0);
-    fireEvent.click(screen.getByRole('button', { name: 'Retry Judge' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Retry Judge' }));
     fireEvent.click(await screen.findByRole('button', { name: 'OK' }));
     await waitFor(() => expect(vi.mocked(retryFinalJudge)).toHaveBeenCalledWith(runId, evaluation.caseId));
   });

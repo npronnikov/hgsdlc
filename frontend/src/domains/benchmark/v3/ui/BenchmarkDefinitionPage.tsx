@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, Card, Descriptions, Dropdown, Empty, Modal, Spin, Table } from 'antd';
 import { DownOutlined, HolderOutlined } from '@ant-design/icons';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
-import { deleteBenchmark, deleteBenchmarkRun, getBenchmark, launchBenchmark, type BenchmarkDefinition, type BenchmarkRun } from '../api/benchmarkApi';
+import { useBenchmarkDefinition } from '../hooks/useBenchmarkDefinition';
+import type { BenchmarkRun } from '../model/benchmarkTypes';
 import { BenchmarkBadge } from './BenchmarkShared';
 import './benchmark.css';
 
@@ -15,51 +15,8 @@ export function BenchmarkDefinitionPage(): JSX.Element {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
   const dateLocale = i18n.resolvedLanguage?.startsWith('ru') ? 'ru-RU' : 'en-US';
-  const [benchmark, setBenchmark] = useState<BenchmarkDefinition | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<BenchmarkRun | 'benchmark' | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    if (!benchmarkId) return;
-    try { setBenchmark(await getBenchmark(benchmarkId)); setError(null); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed')); }
-    finally { setLoading(false); }
-  }, [benchmarkId, t]);
-
-  useEffect(() => { void load(); }, [load]);
-  useEffect(() => {
-    if (!benchmark?.runs.some((run) => run.status === 'RUNNING')) return;
-    const timer = window.setInterval(() => void load(), 5000);
-    return () => window.clearInterval(timer);
-  }, [benchmark?.runs, load]);
-
-  const launch = async (): Promise<void> => {
-    if (!benchmark || busy) return;
-    setBusy(true); setError(null);
-    try {
-      const run = await launchBenchmark(benchmark.id, benchmark.resourceVersion, benchmark.basket.resourceVersion);
-      navigate(`/benchmark/runs/${run.id}`);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : t('benchRebuild.saveFailed')); }
-    finally { setBusy(false); }
-  };
-
-  const remove = async (): Promise<void> => {
-    if (!benchmark || !deleteTarget || busy) return;
-    setBusy(true); setError(null);
-    try {
-      if (deleteTarget === 'benchmark') {
-        await deleteBenchmark(benchmark.id);
-        navigate('/benchmark');
-      } else {
-        await deleteBenchmarkRun(deleteTarget.id);
-        setDeleteTarget(null);
-        setBenchmark(await getBenchmark(benchmark.id));
-      }
-    } catch (cause) { setError(cause instanceof Error ? cause.message : t('benchRebuild.deleteFailed')); }
-    finally { setBusy(false); }
-  };
+  const { benchmark, loading, busy, deleteTarget, setDeleteTarget, error, setError, load, launch, remove }
+    = useBenchmarkDefinition(benchmarkId);
 
   if (loading && !benchmark) return <div className="bm-loading"><Spin /></div>;
   if (!benchmark) return <Alert type="error" showIcon message={error} action={<Button onClick={() => void load()}>{t('common.retry')}</Button>} />;

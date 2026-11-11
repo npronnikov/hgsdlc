@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Alert, Button, Card, Empty, Select, Spin, Table, Typography } from 'antd';
 import { CheckCircleOutlined, ClockCircleOutlined, ExperimentOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
-import { listProjects, type Project } from '@domains/project/projects/api/projectsApi';
-import { listBenchmarks, type BenchmarkDefinition } from '../api/benchmarkApi';
+import { useBenchmarkRegistry } from '../hooks/useBenchmarkRegistry';
+import type { BenchmarkDefinition } from '../model/benchmarkTypes';
 import { BenchmarkBadge } from './BenchmarkShared';
 import './benchmark.css';
 
@@ -14,33 +14,7 @@ export function BenchmarkRegistryPage(): JSX.Element {
   const { t, i18n } = useTranslation();
   const dateLocale = i18n.resolvedLanguage?.startsWith('ru') ? 'ru-RU' : 'en-US';
   const navigate = useNavigate();
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [benchmarks, setBenchmarks] = useState<BenchmarkDefinition[]>([]);
-  const [projectId, setProjectId] = useState<string | undefined>();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    setError(null);
-    try {
-      const available = await listProjects();
-      setProjects(available);
-      const fetched = await Promise.all(available.map((project) => listBenchmarks(project.id)));
-      setBenchmarks(fetched.flat().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed'));
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  }, [t]);
-
-  useEffect(() => { void load(); }, [load]);
-  useEffect(() => {
-    if (!benchmarks.some((benchmark) => benchmark.runs.some((run) => run.status === 'RUNNING'))) return;
-    const timer = window.setInterval(() => void load(true), 5000);
-    return () => window.clearInterval(timer);
-  }, [benchmarks, load]);
+  const { projects, benchmarks, projectId, setProjectId, loading, error, load } = useBenchmarkRegistry();
 
   const filtered = useMemo(() => projectId ? benchmarks.filter((item) => item.projectId === projectId) : benchmarks, [benchmarks, projectId]);
   const allRuns = filtered.flatMap((benchmark) => benchmark.runs);

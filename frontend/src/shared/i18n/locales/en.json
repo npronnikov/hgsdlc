@@ -3370,6 +3370,35 @@
     "tokenMetric": {
       "total_tokens": "Total tokens"
     },
+    "caseView": {
+      "title": "Case {{caseNumber}}",
+      "context": "Case context",
+      "hideContext": "Hide context",
+      "showContext": "Show context",
+      "runs": "Runs",
+      "comparison": "Comparison",
+      "judgeFindings": "Judge findings",
+      "judgeScores": "Judge scores · 0–100",
+      "testCoverage": "Check coverage",
+      "judgeDetails": "Critical problems and additional fields",
+      "attemptSelector": "Judge attempt",
+      "viewingAttempt": "Viewing attempt {{attempt}}. The latest attempt is {{latest}}.",
+      "scoresFromAttempt": "Scores from attempt {{attempt}}.",
+      "identifiers": "Identifiers",
+      "summary": "Summary",
+      "findings": "Findings",
+      "noFindings": "No additional findings.",
+      "evidenceManifest": "Evidence manifest",
+      "noData": "No data",
+      "structuredValue": "View value",
+      "notApplicable": "Not applicable to the reference",
+      "criticalHelp": "Number of critical problems found. Zero means none was found in the reviewed material.",
+      "metricHelp": {
+        "completeness": "Share of case requirements satisfied according to the available evidence, from 0 to 100.",
+        "correctness": "Evidence-based assessment of the correctness of the implemented behavior, from 0 to 100.",
+        "test_coverage": "Share of important case scenarios covered by available tests or checks, from 0 to 100. This is not line coverage. No checks means 0."
+      }
+    },
     "attempt": "Attempt",
     "saveDecision": "Record decision",
     "decisionComment": "Comment",
