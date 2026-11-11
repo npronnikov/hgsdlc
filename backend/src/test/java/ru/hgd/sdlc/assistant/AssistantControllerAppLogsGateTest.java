@@ -64,7 +64,7 @@ class AssistantControllerAppLogsGateTest {
                 mock(ExecutionGateInstanceRepository.class),
                 mock(ExecutionRunScheduleRepository.class),
                 mock(TeamRepository.class));
-        controller = new AssistantController(port, chatService, streamHandler, authorizationService);
+        controller = new AssistantController(port, chatService, streamHandler, authorizationService, mock(ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantArtifacts.class));
 
         adminAuth = auth(user(GlobalRole.ADMIN));
         configuratorAuth = auth(user(GlobalRole.FLOW_CONFIGURATOR));

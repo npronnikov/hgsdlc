@@ -4,6 +4,8 @@ import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '@shared/i18n/index';
 import { getBenchmarkCase, getJudgeLog, type CaseDetail, type Evaluation } from '../api/benchmarkApi';
+import { buildBenchmarkChanges } from '@domains/assistant/model/benchmarkLiveState';
+import { derivePageContext } from '@domains/assistant/model/pageContext';
 import { BenchmarkCasePage } from './BenchmarkCasePage';
 
 vi.mock('@shared/theme/ThemeContext', () => ({ useThemeMode: () => ({ isDark: false }) }));
@@ -63,6 +65,18 @@ describe('BenchmarkCasePage workbench', () => {
       content: source === 'stdout' ? JSON.stringify({ type: 'agent_message_chunk', data: evaluationId + ' log' }) + '\n' : evaluationId + ' stderr',
       offset: 100, size: 100, running: false,
     }));
+  });
+
+  it('publishes the displayed judge attempt and tab to the assistant', async () => {
+    const detail = structuredClone(base);
+    detail.evaluations.push({ ...evaluation, id: 'evaluation-2', attempt: 2, status: 'INVALID', challenger: null, errors: ['bad schema'] });
+    await openCase(detail);
+    const page = derivePageContext('/benchmark/runs/run-id/cases/case-id', '');
+    expect(buildBenchmarkChanges(page)[0]?.benchmark?.evaluationId).toBe('evaluation-2');
+    await selectAttempt('Attempt 1 · Valid');
+    expect(buildBenchmarkChanges(page)[0]?.benchmark?.evaluationId).toBe('evaluation-1');
+    fireEvent.click(screen.getByRole('tab', { name: 'Judge log' }));
+    expect(buildBenchmarkChanges(page)[0]?.benchmark?.tab).toBe('log');
   });
 
   it('renders arbitrary additional fields below critical problems without treating false or zero as missing', async () => {

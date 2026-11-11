@@ -22,6 +22,7 @@ import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
+import ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantArtifacts;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService.Cursor;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
@@ -50,6 +51,7 @@ public class AssistantController {
     private final AssistantChatService chatService;
     private final AssistantStreamHandler streamHandler;
     private final AuthorizationService authorizationService;
+    private final BenchmarkAssistantArtifacts benchmarkArtifacts;
 
     // -------------------- conversation CRUD --------------------
 
@@ -172,6 +174,7 @@ public class AssistantController {
         try {
             Warmth warmth = resolveWarmth(id.toString(), user);
             refreshAdminArtifacts(user, id.toString());
+            assistantAcpPort.replaceBenchmarkArtifacts(id.toString(), benchmarkArtifacts.files(context, user));
             String composed = chatService.buildPromptWithHistory(id, user, context, warmth.includeHistory(), warmth.dedup());
             String reply = assistantAcpPort.ask(id.toString(), composed, context.model());
             String persisted = chatService.saveAgentReply(id, reply, idemKey);
@@ -253,6 +256,7 @@ public class AssistantController {
                 }
                 Warmth warmth = resolveWarmth(sessionKey, user);
                 refreshAdminArtifacts(user, sessionKey);
+                assistantAcpPort.replaceBenchmarkArtifacts(sessionKey, benchmarkArtifacts.files(context, user));
                 String composed = chatService.buildPromptWithHistory(id, user, context, warmth.includeHistory(), warmth.dedup());
                 // streamTurn owns its terminal line and never rethrows; only the pre-stream phases above
                 // need the catch below to preserve exactly-one-terminal over the committed 200/NDJSON.

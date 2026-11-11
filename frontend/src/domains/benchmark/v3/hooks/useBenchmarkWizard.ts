@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { setBenchmarkLiveState } from '@domains/assistant';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { listProjects, type Project } from '@domains/project/projects';
@@ -308,6 +309,23 @@ export function useBenchmarkWizard() {
       setError(cause instanceof Error ? cause.message : t('benchRebuild.saveFailed'));
     } finally { setBusy(false); }
   };
+
+  useEffect(() => {
+    setBenchmarkLiveState({ route: '/benchmark/new', context: {
+      projectId: draft.projectId, benchmarkId: benchmarkId || undefined,
+      step: ['flows', 'basket', 'gates', 'judge', 'review', 'results'][step],
+      language: draft.judgeLanguage || judgeDefaults?.language || 'ru',
+      draft: {
+        referenceFlow: draft.referenceFlow, challengerFlow: draft.challengerFlow, basketId: basket?.id,
+        aliases: draft.aliases, runModel: draft.runModel, gateMode: draft.gateMode,
+        envKeys: [...new Set([...draft.configuredEnvKeys, ...Object.keys(draft.env)])],
+        judge: { name: draft.judgeName, model: draft.judgeModel, skills: draft.skills, subagents: draft.subagents,
+          additionalInstruction: draft.additionalInstruction, additionalSchemaJson: draft.additionalSchemaJson },
+      },
+      validationErrors: [error, envError, gateError, modelsError, catalogError].filter((value): value is string => !!value),
+    } });
+    return () => setBenchmarkLiveState(null);
+  }, [draft, benchmarkId, step, basket?.id, judgeDefaults?.language, error, envError, gateError, modelsError, catalogError]);
 
   return {
     step, setStep, draft, update, judgeDefaults, projects, flowOptions, referenceFlowOptions, challengerIsDraft,

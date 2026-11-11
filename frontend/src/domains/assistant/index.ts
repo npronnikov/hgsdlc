@@ -11,3 +11,6 @@ export { useAssistantProposals } from './hooks';
 export { decideAssistantProposal } from './api';
 export { dismissAssistantProposal, flowEditPayloadOf, FLOW_EDIT_TYPE } from './model';
 export type { AssistantProposal, FlowEditPayload, FlowEditDelta } from './model';
+
+export { setBenchmarkLiveState } from './model/benchmarkLiveState';
+export type { BenchmarkLiveContext } from './model/pageContext';

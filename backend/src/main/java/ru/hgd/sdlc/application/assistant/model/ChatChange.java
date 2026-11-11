@@ -18,8 +18,14 @@ public record ChatChange(
         String selectedNodeExecutionId,
         String flowCanonicalName,
         Boolean draftDirty,
-        String tab
+        String tab,
+        BenchmarkAssistantContext benchmark
 ) {
+    public ChatChange(String currentYaml, String selectedNodeId, List<String> validationErrors,
+                      String selectedNodeExecutionId, String flowCanonicalName, Boolean draftDirty, String tab) {
+        this(currentYaml, selectedNodeId, validationErrors, selectedNodeExecutionId, flowCanonicalName, draftDirty, tab, null);
+    }
+
     public ChatChange(String currentYaml, String selectedNodeId, List<String> validationErrors) {
         this(currentYaml, selectedNodeId, validationErrors, null, null, null, null);
     }

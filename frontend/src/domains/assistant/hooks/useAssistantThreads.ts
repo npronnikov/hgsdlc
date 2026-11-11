@@ -15,6 +15,7 @@ import type { ConversationSummary } from '../api';
 import type { ChatModelOption } from '@domains/runtime/gate';
 import type { ChatMessage, DerivedPageContext } from '../model';
 import { AssistantScreen, buildFlowEditorChanges, buildFlowDebugChanges, prependOlderMessages } from '../model';
+import { buildBenchmarkChanges } from '../model/benchmarkLiveState';
 import type { AssistantMode } from './useAssistantMode';
 import { isAbort, nowIso } from './assistantThreadStore';
 
@@ -399,7 +400,8 @@ export function useAssistantThreads({
         // Editor/debug snapshots are scoped to the current page at send time.
         const changes = pageCtx.screen === AssistantScreen.FlowEditor
           ? buildFlowEditorChanges()
-          : pageCtx.screen === AssistantScreen.FlowDebug ? buildFlowDebugChanges(pageCtx) : [];
+          : pageCtx.screen === AssistantScreen.FlowDebug ? buildFlowDebugChanges(pageCtx)
+            : pageCtx.screen === AssistantScreen.Benchmark ? buildBenchmarkChanges(pageCtx) : [];
         const ctx = buildChatContext(trimmed, pageCtx, changes, model || undefined);
         const finished = await streamAssistantMessage(conversationId, ctx, controller.signal, (event) => {
           if (controller.signal.aborted) return;

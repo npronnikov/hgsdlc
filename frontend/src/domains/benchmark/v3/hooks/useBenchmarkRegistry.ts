@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { setBenchmarkLiveState } from '@domains/assistant';
 import { useTranslation } from 'react-i18next';
 import { listProjects, type Project } from '@domains/project/projects';
 import { listBenchmarks } from '../api/benchmarkApi';
@@ -33,6 +34,11 @@ export function useBenchmarkRegistry() {
     const timer = window.setInterval(() => void load(true), 5000);
     return () => window.clearInterval(timer);
   }, [benchmarks, load]);
+
+  useEffect(() => {
+    setBenchmarkLiveState({ route: '/benchmark', context: { projectId } });
+    return () => setBenchmarkLiveState(null);
+  }, [projectId]);
 
   return { projects, benchmarks, projectId, setProjectId, loading, error, load };
 }

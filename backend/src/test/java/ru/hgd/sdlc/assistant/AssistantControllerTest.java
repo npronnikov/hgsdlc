@@ -88,7 +88,7 @@ class AssistantControllerTest {
         AssistantConversationRepository conversationRepository = mock(AssistantConversationRepository.class);
         streamHandler = new AssistantStreamHandler(objectMapper, chatService, new AssistantProposalService(
                 proposalRepository, conversationRepository, new AssistantEventBus(), objectMapper));
-        controller = new AssistantController(adapter, chatService, streamHandler, mock(AuthorizationService.class));
+        controller = new AssistantController(adapter, chatService, streamHandler, mock(AuthorizationService.class), mock(ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantArtifacts.class));
 
         userId = UUID.randomUUID();
         user = User.builder().id(userId).build();

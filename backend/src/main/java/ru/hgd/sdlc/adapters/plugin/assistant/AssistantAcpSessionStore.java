@@ -147,6 +147,30 @@ public class AssistantAcpSessionStore {
         }
     }
 
+    public void replaceBenchmarkArtifacts(String sessionKey, Map<String, String> files) {
+        Session session = sessions.get(sessionKey);
+        if (session == null || !session.getConnection().isAlive()) return;
+        Path root = session.getWorkspace().resolve("benchmark-context");
+        try {
+            // Files.walk does not follow symbolic links. Never write through an agent-created link.
+            if (Files.exists(root, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                try (var paths = Files.walk(root)) {
+                    for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
+                }
+            }
+            if (files.isEmpty()) return;
+            Files.createDirectory(root);
+            for (var file : files.entrySet()) {
+                if (!file.getKey().matches("[a-zA-Z0-9._-]+")) throw new IllegalArgumentException("Invalid artifact name");
+                Files.writeString(root.resolve(file.getKey()), file.getValue(),
+                        java.nio.charset.StandardCharsets.UTF_8, java.nio.file.StandardOpenOption.CREATE_NEW);
+            }
+        } catch (IOException ex) {
+            // Fail the turn rather than expose a stale snapshot after a failed replacement.
+            throw new IllegalStateException("Cannot refresh benchmark assistant artifacts", ex);
+        }
+    }
+
     private Path skillsDir(Path workspace) {
         return workspace.resolve("." + agentName()).resolve("skills");
     }

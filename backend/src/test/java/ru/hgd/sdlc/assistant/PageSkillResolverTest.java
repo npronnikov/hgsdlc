@@ -43,7 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PageSkillResolverTest {
 
     /** NON-underscore {@code .md} skills minus the one admin-only stem (app-logs). */
-    private static final int EXPECTED_COMMON_SKILL_COUNT = 25;
+    private static final int EXPECTED_COMMON_SKILL_COUNT = 27;
 
     private static final Set<String> RUN_STEMS = Set.of(
             "run", "run-status-triage", "run-node-error-codes",
@@ -51,6 +51,28 @@ class PageSkillResolverTest {
 
     private final WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
     private final PageSkillResolver resolver = new PageSkillResolver(workspacePort);
+
+    @Test
+    void benchmarkHintsAllThreeSkills() {
+        assertEquals(List.of("benchmark", "benchmark-judge-schema", "benchmark-judge-analysis"),
+                resolver.stemsForScreen(AssistantScreen.BENCHMARK, false));
+    }
+
+    @Test
+    void benchmarkSchemaExamplesValidateWithCurrentServerContract() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var defaults = new ru.hgd.sdlc.application.benchmark.BenchmarkJudgeDefaults(mapper);
+        String skill = new String(getClass().getResourceAsStream("/assistant/skills/benchmark-judge-schema.md").readAllBytes(), StandardCharsets.UTF_8);
+        var examples = java.util.regex.Pattern.compile("```json\\s*(.*?)```", java.util.regex.Pattern.DOTALL).matcher(skill);
+        int count = 0;
+        while (examples.find()) {
+            var merged = mapper.readTree(defaults.schema(examples.group(1)));
+            assertTrue(merged.path("properties").has("challenger"));
+            assertTrue(merged.path("$defs").path("result").path("properties").size() > 8);
+            count++;
+        }
+        assertEquals(2, count);
+    }
 
     @Test
     void globalGuidanceReturnsGlobalBody() {

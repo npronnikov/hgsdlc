@@ -79,6 +79,7 @@ class AssistantPageContextServiceTest {
     private TeamService teamService;
     private UserManagementQueryUseCase userManagementQueryUseCase;
     private BenchmarkRunService benchmarkRunService;
+    private ru.hgd.sdlc.application.benchmark.BenchmarkDefinitionService benchmarkDefinitions;
     private AssistantPageContextService service;
 
     @BeforeEach
@@ -99,6 +100,7 @@ class AssistantPageContextServiceTest {
         teamService = mock(TeamService.class);
         userManagementQueryUseCase = mock(UserManagementQueryUseCase.class);
         benchmarkRunService = mock(BenchmarkRunService.class);
+        benchmarkDefinitions = mock(ru.hgd.sdlc.application.benchmark.BenchmarkDefinitionService.class);
         ObjectMapper objectMapper = new ObjectMapper();
 
         // Dispatcher with one resolver bean per screen family (mirrors the Spring wiring).
@@ -112,7 +114,12 @@ class AssistantPageContextServiceTest {
                         projectPublicationTemplateService, repositoryRulesBootstrapSection, objectMapper),
                 new AdminPageContextResolver(authorizationService, settingsQueryUseCase, executionQueryUseCase,
                         teamService, userManagementQueryUseCase, objectMapper),
-                new BenchPageContextResolver(benchmarkRunService, authorizationService, objectMapper)
+                new BenchPageContextResolver(authorizationService, objectMapper,
+                        benchmarkDefinitions, mock(ru.hgd.sdlc.application.benchmark.BenchmarkBasketService.class),
+                        mock(ru.hgd.sdlc.application.benchmark.BenchmarkJudgeDefaults.class),
+                        new ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantRunReader(benchmarkRunService,
+                                mock(ru.hgd.sdlc.application.benchmark.BenchmarkReportService.class), authorizationService,
+                                mock(ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantLogs.class)))
         ));
     }
 
@@ -417,23 +424,23 @@ class AssistantPageContextServiceTest {
     // -------------------- Run-based benchmark context --------------------
 
     @Test
-    void benchmarkRegistryEmitsOnlyAccessibleRuns() {
+    void benchmarkRegistryEmitsOnlyAccessibleDefinitions() {
         User user = User.builder().id(UUID.randomUUID()).globalRole(GlobalRole.ADMIN).build();
         UUID projectId = UUID.randomUUID();
         when(authorizationService.listAccessibleProjects(user)).thenReturn(List.of(Project.builder().id(projectId).build()));
-        when(benchmarkRunService.list(projectId)).thenReturn(List.of());
+        when(benchmarkDefinitions.list(projectId)).thenReturn(List.of());
 
         String json = body(service.resolve(AssistantScreen.BENCHMARK,
                 ctx(AssistantScreen.BENCHMARK, "/benchmark"), user));
-        assertTrue(json.contains("runs"), json);
-        verify(benchmarkRunService).list(projectId);
+        assertTrue(json.contains("benchmarks"), json);
+        verify(benchmarkDefinitions).list(projectId);
     }
 
     @Test
     void benchmarkEmptyWithoutBenchmarkRole() {
         User user = user();
-        assertTrue(service.resolve(AssistantScreen.BENCHMARK,
-                ctx(AssistantScreen.BENCHMARK, "/benchmark"), user).isEmpty());
+        assertTrue(body(service.resolve(AssistantScreen.BENCHMARK,
+                ctx(AssistantScreen.BENCHMARK, "/benchmark"), user)).contains("unavailable"));
         verify(benchmarkRunService, never()).list(any());
     }
 

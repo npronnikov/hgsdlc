@@ -115,9 +115,9 @@ public class AssistantPromptBuilder {
         Set<UUID> emittedProjectIds = new LinkedHashSet<>();
         AssistantScreen screen = (context != null && context.ui() != null && context.ui().screen() != null)
                 ? context.ui().screen() : AssistantScreen.UNKNOWN;
-        // Debug selection/compatibility must survive a large run history. Its YAML is
-        // separately capped, leaving room for run diagnostics in the shared budget.
-        if (screen == AssistantScreen.FLOW_DEBUG) {
+        // Live debug/benchmark selections must precede other data and be re-emitted
+        // even when returning A -> B -> A within a warm session.
+        if (screen == AssistantScreen.FLOW_DEBUG || screen == AssistantScreen.BENCHMARK) {
             for (var block : pageContextService.resolve(screen, context, user)) {
                 // Selection/live YAML can return A -> B -> A without a resource-version
                 // change. A previously-seen hash must not leave B as the latest state.
@@ -136,7 +136,7 @@ public class AssistantPromptBuilder {
                     runContextFetcher.projectJson(project), budget, dedup);
         }
         // Non-run-centric screen content resolved + fenced through the same path.
-        if (screen != AssistantScreen.UNKNOWN && screen != AssistantScreen.FLOW_DEBUG) {
+        if (screen != AssistantScreen.UNKNOWN && screen != AssistantScreen.FLOW_DEBUG && screen != AssistantScreen.BENCHMARK) {
             for (AssistantPageContextService.ContextBlock block : pageContextService.resolve(screen, context, user)) {
                 PageDataFence.appendBlock(blocks, block.source(), block.id(), block.body(), budget, dedup);
                 if (budget.exhausted()) {

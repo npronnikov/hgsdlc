@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { DownOutlined, ExportOutlined, HolderOutlined } from '@ant-design/icons';
 import { Alert, Button, Card, Dropdown, Empty, Modal, Select, Spin, Tabs, Tooltip } from 'antd';
 import { Link, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { setBenchmarkLiveState } from '@domains/assistant';
 import { HeaderActionsPortal } from '@app/shell';
 import { useBenchmarkCase } from '../hooks/useBenchmarkCase';
 import { BenchmarkCaseComparison } from './BenchmarkCaseComparison';
@@ -29,14 +30,22 @@ export function BenchmarkCasePage(): JSX.Element {
   const [contextVisible, setContextVisible] = useState(true);
   const [attemptId, setAttemptId] = useState<string | null>(null);
 
-  if (!detail && !error) return <div className="bm-loading"><Spin /></div>;
-  if (!detail) return <Alert type="error" showIcon message={error}
+  const evaluations = detail && detail.data.id === caseId
+    ? [...detail.evaluations].sort((a, b) => b.attempt - a.attempt) : [];
+  const latest = evaluations[0];
+  const selected = evaluations.find((evaluation) => evaluation.id === attemptId) ?? latest;
+  const selectedEvaluationId = selected?.id;
+  useEffect(() => {
+    setBenchmarkLiveState({ route: `/benchmark/runs/${runId}/cases/${caseId}`,
+      context: { evaluationId: selectedEvaluationId, tab } });
+    return () => setBenchmarkLiveState(null);
+  }, [runId, caseId, selectedEvaluationId, tab]);
+
+  if ((!detail || detail.data.id !== caseId) && !error) return <div className="bm-loading"><Spin /></div>;
+  if (!detail || detail.data.id !== caseId) return <Alert type="error" showIcon message={error}
     action={<Button onClick={() => void load()}>{t('common.retry')}</Button>} />;
 
   const item = detail.data;
-  const evaluations = [...detail.evaluations].sort((a, b) => b.attempt - a.attempt);
-  const latest = evaluations[0];
-  const selected = evaluations.find((evaluation) => evaluation.id === attemptId) ?? latest;
   const viewingHistory = !!selected && selected.id !== latest?.id;
   const comparingPrevious = !viewingHistory && item.status === 'JUDGING';
   const comparison = selected?.status === 'VALID' ? selected

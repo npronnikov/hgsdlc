@@ -3,6 +3,8 @@ import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '@shared/i18n/index';
+import { buildBenchmarkChanges } from '@domains/assistant/model/benchmarkLiveState';
+import { derivePageContext } from '@domains/assistant/model/pageContext';
 import { BenchmarkWizardPage } from './BenchmarkWizardPage';
 import { copyBasket, createBenchmark, getBenchmark, getJudgeDefaults, launchBenchmark, listSources,
   removeBasketCase, updateBenchmark,
@@ -191,6 +193,12 @@ describe('BenchmarkWizardPage localization', () => {
     expect(example.required).toEqual(['e2e_test_coverage']);
     fireEvent.change(instruction, { target: { value: instruction.getAttribute('placeholder') } });
     fireEvent.change(schema, { target: { value: schema.getAttribute('placeholder') } });
+    const live = buildBenchmarkChanges(derivePageContext('/benchmark/new', '?benchmarkId=benchmark'))[0]?.benchmark;
+    expect(live?.draft?.judge.additionalSchemaJson).toBe(schema.getAttribute('placeholder'));
+    expect(live?.draft?.judge.additionalInstruction).toBe(instruction.getAttribute('placeholder'));
+    expect(live?.draft?.envKeys).toContain('ticket_number');
+    expect(JSON.stringify(live)).not.toContain('TICKET-42');
+    expect(live?.step).toBe('judge');
     fireEvent.click(screen.getByRole('tab', { name: 'Базовые настройки' }));
     fireEvent.click(screen.getByRole('tab', { name: 'Дополнительные настройки' }));
     expect(instruction).toHaveValue(i18n.t('benchRebuild.additionalInstructionHint'));
