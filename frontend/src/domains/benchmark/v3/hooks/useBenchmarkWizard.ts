@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { listProjects, type Project } from '@domains/project/projects';
-import { fetchExternalGatePreflight, fetchFlows, preflightRunModels, parseFlowSnapshot,
-  type CodingAgentModel, type ExternalGatePreflightNode } from '@domains/runtime/run-launch';
-import { collectRequiredEnvVarsFromNodes } from '@shared/lib/envVariables';
+import { fetchFlows, preflightRunModels, parseFlowSnapshot, useExternalGatePreflight, externalGateLaunchReady,
+  type CodingAgentModel } from '@domains/runtime/run-launch';
+import { collectExternalGateEnvKeys, collectRequiredEnvVarsFromNodes } from '@shared/lib/envVariables';
 import { fetchFlowVersion, fetchVersions, querySkills, querySubagents } from '@domains/runtime/flow-editor';
 import type { CatalogItem } from '@domains/runtime/lib';
 import type { PipelineFlow } from '@domains/project/pipeline';
@@ -12,12 +12,14 @@ import {
   addBasketCase, copyBasket, createBasket, createBenchmark, getBenchmark, getJudgeDefaults, launchBenchmark, listSources,
   removeBasketCase, updateBenchmark,
 } from '../api/benchmarkApi';
+import { useBenchmarkCandidatePreflight } from './useBenchmarkCandidatePreflight';
 import type { Basket, DraftPayload, JudgeDefaults, SourceRun } from '../model/benchmarkTypes';
 
 interface DraftState {
   projectId?: string;
   referenceFlow?: string;
   challengerFlow?: string;
+  runModel: string;
   aliases: string[];
   env: Record<string, string>;
   configuredEnvKeys: string[];
@@ -37,7 +39,7 @@ interface DraftState {
 }
 
 function initial(defaultJudgeName: string): DraftState {
-  return { aliases: [], env: {}, configuredEnvKeys: [], externalGateBindings: {}, gateMode: 'AUTOMATIC',
+  return { runModel: '', aliases: [], env: {}, configuredEnvKeys: [], externalGateBindings: {}, gateMode: 'AUTOMATIC',
     judgeName: defaultJudgeName, judgeModel: '', additionalInstruction: '', skills: [], subagents: [],
     additionalSchemaJson: '' };
 }
@@ -58,13 +60,10 @@ export function useBenchmarkWizard() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [flows, setFlows] = useState<PipelineFlow[]>([]);
   const [requiredEnvVars, setRequiredEnvVars] = useState<string[]>([]);
+  const [candidateNodes, setCandidateNodes] = useState<Record<string, unknown>[]>([]);
   const [envFlow, setEnvFlow] = useState<string | null>(null);
   const [envLoading, setEnvLoading] = useState(false);
   const [envError, setEnvError] = useState<string | null>(null);
-  const [gateNodes, setGateNodes] = useState<ExternalGatePreflightNode[]>([]);
-  const [gatePreflightFor, setGatePreflightFor] = useState<string | null>(null);
-  const [gateLoading, setGateLoading] = useState(false);
-  const [gateError, setGateError] = useState<string | null>(null);
   const [basket, setBasket] = useState<Basket | null>(null);
   const [sources, setSources] = useState<SourceRun[]>([]);
   const [busy, setBusy] = useState(false);
@@ -109,7 +108,7 @@ export function useBenchmarkWizard() {
           if (!active) return;
           setBasket(definition.basket);
           setDraft({ projectId: definition.projectId, referenceFlow: definition.basket.referenceFlow,
-            challengerFlow: definition.config.challengerFlow, aliases: definition.basket.aliases,
+            challengerFlow: definition.config.challengerFlow, runModel: definition.config.runModel || '', aliases: definition.basket.aliases,
             env: {}, configuredEnvKeys: definition.envKeys || [],
             externalGateBindings: definition.config.externalGateBindings || {},
             basketId: definition.basket.id, gateMode: definition.config.gateMode,
@@ -131,13 +130,15 @@ export function useBenchmarkWizard() {
 
   useEffect(() => {
     const flow = flows.find((item) => item.canonical_name === draft.challengerFlow);
-    if (!flow) { setRequiredEnvVars([]); setEnvFlow(null); return; }
+    if (!flow) { setRequiredEnvVars([]); setCandidateNodes([]); setEnvFlow(null); return; }
     let active = true;
-    setEnvLoading(true); setEnvError(null); setEnvFlow(null);
+    setEnvLoading(true); setEnvError(null); setEnvFlow(null); setCandidateNodes([]);
     fetchFlowVersion(flow.flow_id, flow.version || '')
       .then((details) => {
         if (!active) return;
-        setRequiredEnvVars(collectRequiredEnvVarsFromNodes(parseFlowSnapshot(details.flow_yaml).rawNodes));
+        const nodes = parseFlowSnapshot(details.flow_yaml).rawNodes;
+        setCandidateNodes(nodes);
+        setRequiredEnvVars(collectRequiredEnvVarsFromNodes(nodes));
         setEnvFlow(draft.challengerFlow || null);
       })
       .catch((cause) => { if (active) setEnvError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed')); })
@@ -145,24 +146,38 @@ export function useBenchmarkWizard() {
     return () => { active = false; };
   }, [flows, draft.challengerFlow, t]);
 
+  const challenger = flows.find((flow) => flow.canonical_name === draft.challengerFlow);
+  const candidatePreflight = useBenchmarkCandidatePreflight(draft.projectId || null,
+    challenger ? draft.challengerFlow || null : null, challenger?.status?.toLowerCase() === 'draft');
   useEffect(() => {
-    if (!draft.projectId || !draft.challengerFlow) {
-      setGateNodes([]); setGatePreflightFor(null); return;
-    }
-    const controller = new AbortController();
-    setGateLoading(true); setGateError(null); setGateNodes([]); setGatePreflightFor(null);
-    fetchExternalGatePreflight(draft.projectId, draft.challengerFlow, controller.signal,
-      flows.find((flow) => flow.canonical_name === draft.challengerFlow)?.status?.toLowerCase() === 'draft')
-      .then((nodes) => {
-        if (!controller.signal.aborted) {
-          setGateNodes(nodes);
-          setGatePreflightFor(`${draft.projectId}\u0000${draft.challengerFlow}`);
-        }
-      })
-      .catch((cause) => { if (!controller.signal.aborted) setGateError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed')); })
-      .finally(() => { if (!controller.signal.aborted) setGateLoading(false); });
-    return () => controller.abort();
-  }, [draft.projectId, draft.challengerFlow, flows, t]);
+    const data = candidatePreflight.models.data;
+    if (!data) return;
+    setDraft((current) => data.available_models.some((model) => model.model_id === current.runModel)
+      ? current : { ...current, runModel: data.selected_model });
+  }, [candidatePreflight.models.data]);
+  const candidateModelReady = Boolean(candidatePreflight.models.data?.available_models.some(
+    (model) => model.model_id === draft.runModel));
+  const gatePreflight = useExternalGatePreflight(draft.projectId || null,
+    challenger ? draft.challengerFlow || null : null, challenger?.status?.toLowerCase() === 'draft');
+  const gateCurrent = gatePreflight.resolvedFor === `${draft.projectId}\u0000${draft.challengerFlow}`;
+  const gateNodes = gateCurrent ? gatePreflight.nodes : [];
+  const gateLoading = gatePreflight.loading;
+  const gateError = gatePreflight.error
+    ? gatePreflight.error instanceof Error ? gatePreflight.error.message : t('benchRebuild.loadFailed') : null;
+  const gateEnvVars = collectExternalGateEnvKeys(gateNodes, draft.externalGateBindings, requiredEnvVars);
+
+  useEffect(() => {
+    if (!gateCurrent || gateLoading || gateError) return;
+    setDraft((current) => {
+      const bindings = Object.fromEntries(gatePreflight.nodes.flatMap((node) => {
+        const selected = node.active_adapters.find((adapter) => adapter.id === current.externalGateBindings[node.node_id]);
+        const adapter = selected || (node.status === 'ok' ? node.active_adapters[0] : undefined);
+        return adapter ? [[node.node_id, adapter.id]] : [];
+      }));
+      return JSON.stringify(bindings) === JSON.stringify(current.externalGateBindings)
+        ? current : { ...current, externalGateBindings: bindings };
+    });
+  }, [gateCurrent, gateLoading, gateError, gatePreflight.nodes]);
 
   useEffect(() => {
     if (step !== 1 || !draft.projectId || !draft.referenceFlow || !draft.aliases.length) return;
@@ -225,23 +240,21 @@ export function useBenchmarkWizard() {
 
   const envReady = envFlow === draft.challengerFlow && !envLoading && !envError
     && requiredEnvVars.every((key) => Boolean(draft.env[key]?.trim()) || draft.configuredEnvKeys.includes(key));
-  const gateReady = gatePreflightFor === `${draft.projectId}\u0000${draft.challengerFlow}`
-    && !gateLoading && !gateError && gateNodes.every((node) => (node.status === 'ok'
-      && (!draft.externalGateBindings[node.node_id] || node.active_adapters.some(
-        (adapter) => adapter.id === draft.externalGateBindings[node.node_id])))
-      || (node.status === 'choice_required' && node.active_adapters.some(
-        (adapter) => adapter.id === draft.externalGateBindings[node.node_id])));
-  const canContinue = step === 0 ? Boolean(draft.projectId && draft.referenceFlow && draft.challengerFlow
-      && draft.aliases.length && envReady && gateReady)
+  const gateReady = gateCurrent && !gateLoading && !gateError
+    && externalGateLaunchReady(gateNodes, draft.externalGateBindings);
+  const scopeReady = Boolean(draft.projectId && draft.referenceFlow && draft.challengerFlow
+    && draft.aliases.length && envReady && gateReady && candidatePreflight.ready && candidateModelReady);
+  const canContinue = scopeReady && (step === 0 ? true
     : step === 1 ? Boolean(basket?.cases.length)
       : step === 3 ? Boolean(judgeDefaults && !modelsLoading && !modelsError && !catalogLoading && !catalogError
         && models.some((model) => model.model_id === draft.judgeModel)
         && draft.skills.every((ref) => skillOptions.some((option) => option.value === ref))
-        && draft.subagents.every((ref) => subagentOptions.some((option) => option.value === ref))) : true;
+        && draft.subagents.every((ref) => subagentOptions.some((option) => option.value === ref))) : true);
 
   const changeScope = (patch: Partial<DraftState>): void => {
     setBasket(null); setSources([]);
-    update({ ...patch, basketId: undefined, externalGateBindings: {} });
+    update({ ...patch, basketId: undefined, ...(patch.projectId !== undefined
+      ? { externalGateBindings: {}, env: {}, configuredEnvKeys: [], runModel: '' } : {}) });
   };
 
   const toggleSource = async (source: SourceRun, checked: boolean): Promise<void> => {
@@ -267,11 +280,11 @@ export function useBenchmarkWizard() {
   };
 
   const save = async (launch: boolean): Promise<void> => {
-    if (!basket?.cases.length || !draft.challengerFlow || !envReady || !gateReady) return;
+    if (!basket?.cases.length || !draft.challengerFlow || !envReady || !gateReady || !candidatePreflight.ready || !candidateModelReady) return;
     setBusy(true); setError(null);
     try {
       const payload: DraftPayload = {
-        basketId: basket.id, challengerFlow: draft.challengerFlow, gateMode: draft.gateMode,
+        basketId: basket.id, challengerFlow: draft.challengerFlow, runModel: draft.runModel, gateMode: draft.gateMode,
         judgeName: draft.judgeName, judgeModel: draft.judgeModel.trim(),
         language: draft.judgeLanguage || judgeDefaults?.language || (i18n.resolvedLanguage?.startsWith('en') ? 'en' : 'ru'),
         additionalInstruction: draft.additionalInstruction.trim(),
@@ -298,7 +311,7 @@ export function useBenchmarkWizard() {
 
   return {
     step, setStep, draft, update, judgeDefaults, projects, flowOptions, referenceFlowOptions, challengerIsDraft,
-    aliases, envLoading, envError, requiredEnvVars, envFlow, gateLoading, gateError, gateNodes, comparisonMode,
+    aliases, envLoading, envError, requiredEnvVars, envFlow, gateLoading, gateError, gateNodes, gateEnvVars, candidatePreflight, candidateNodes, comparisonMode,
     models, modelsLoading, modelsError, setModelsReload, catalogLoading, catalogError, setCatalogReload,
     skillOptions, subagentOptions, basket, sources, busy, loading, error, setError, selected, canContinue,
     changeScope, toggleSource, save,

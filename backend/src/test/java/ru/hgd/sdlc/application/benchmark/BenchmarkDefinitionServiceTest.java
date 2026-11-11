@@ -38,22 +38,36 @@ class BenchmarkDefinitionServiceTest {
         BenchmarkDefinitionService service = new BenchmarkDefinitionService(jdbc, new ObjectMapper(), baskets, runs);
         var config = new BenchmarkRunService.DraftRequest(basketId, "challenger@1", "AUTOMATIC",
                 "Judge", "model", "ru", "", List.of(), List.of(), null,
-                Map.of("TOKEN", "secret"), Map.of());
+                Map.of("TOKEN", "secret"), Map.of(), "candidate-a");
         var update = new BenchmarkRunService.DraftRequest(basketId, "challenger@1", "AUTOMATIC",
-                "Judge", "model", "ru", "", List.of(), List.of(), null, Map.of(), Map.of());
+                "Judge", "model", "ru", "", List.of(), List.of(), null, Map.of(), Map.of(), "candidate-b");
 
         var saved = service.create(config, "operator");
         assertEquals(0, saved.resourceVersion());
+        assertEquals("candidate-a", saved.config().runModel());
         assertEquals(Map.of(), saved.config().env());
         assertEquals(List.of("TOKEN"), saved.envKeys());
         verify(runs, org.mockito.Mockito.never()).launch(saved.id(), 0, config, "operator");
 
         var edited = service.update(saved.id(), update, saved.resourceVersion());
         assertEquals(1, edited.resourceVersion());
+        assertEquals("candidate-b", edited.config().runModel());
         assertThrows(ConflictException.class, () -> service.update(saved.id(), update, 0));
 
         service.launch(saved.id(), 1, 2, "operator");
         service.launch(saved.id(), 1, 2, "operator");
-        verify(runs, org.mockito.Mockito.times(2)).launch(saved.id(), 1, config, "operator");
+        var launched = new BenchmarkRunService.DraftRequest(basketId, "challenger@1", "AUTOMATIC",
+                "Judge", "model", "ru", "", List.of(), List.of(), null,
+                Map.of("TOKEN", "secret"), Map.of(), "candidate-b");
+        verify(runs, org.mockito.Mockito.times(2)).launch(saved.id(), 1, launched, "operator");
     }
+    @Test
+    void legacyDefinitionWithoutCandidateModelRemainsReadable() throws Exception {
+        var config = new ObjectMapper().readValue("""
+                {"challengerFlow":"challenger@1","judgeModel":"judge","env":{},"externalGateBindings":{}}
+                """, BenchmarkRunService.DraftRequest.class);
+        org.junit.jupiter.api.Assertions.assertNull(config.runModel());
+        assertEquals("judge", config.judgeModel());
+    }
+
 }

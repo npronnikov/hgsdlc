@@ -52,6 +52,7 @@ export interface BenchmarkRun {
   basketId: string | null;
   referenceFlow: string;
   challengerFlow: string;
+  runModel?: string | null;
   comparisonMode: 'SELF_FLOW' | 'OTHER_FLOW';
   gateMode: 'AUTOMATIC' | 'MANUAL';
   status: string;
@@ -184,6 +185,7 @@ export interface BenchmarkTokenUsage {
 export interface DraftPayload {
   basketId: string;
   challengerFlow: string;
+  runModel?: string | null;
   gateMode: 'AUTOMATIC' | 'MANUAL';
   judgeName: string;
   judgeModel: string;

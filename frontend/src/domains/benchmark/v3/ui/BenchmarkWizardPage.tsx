@@ -1,5 +1,10 @@
-import { Alert, Button, Card, Checkbox, Collapse, Empty, Input, Select, Space, Spin, Table, Tooltip, Typography } from 'antd';
+import { useMemo } from 'react';
+import { Alert, Button, Card, Checkbox, Empty, Input, Select, Space, Spin, Table, Tabs, Tooltip, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { MonacoEditor } from '@shared/ui/MonacoEditor';
+import { configureMonacoThemes, getMonacoThemeName } from '@shared/lib/monacoTheme';
+import { useThemeMode } from '@shared/theme/ThemeContext';
+import { BenchmarkCandidateLaunchSettings } from './BenchmarkCandidateLaunchSettings';
 import { HeaderActionsPortal } from '@app/shell';
 import { useBenchmarkWizard } from '../hooks/useBenchmarkWizard';
 import type { SourceRun } from '../model/benchmarkTypes';
@@ -10,14 +15,21 @@ const steps = ['flows', 'basket', 'gates', 'judge', 'review', 'results'] as cons
 
 export function BenchmarkWizardPage(): JSX.Element {
   const { t, i18n } = useTranslation();
+  const { isDark } = useThemeMode();
+  const vm = useBenchmarkWizard();
   const dateLocale = i18n.resolvedLanguage?.startsWith('ru') ? 'ru-RU' : 'en-US';
   const {
     step, setStep, draft, update, judgeDefaults, projects, flowOptions, referenceFlowOptions, challengerIsDraft,
-    aliases, envLoading, envError, requiredEnvVars, envFlow, gateLoading, gateError, gateNodes, comparisonMode,
+    aliases, requiredEnvVars, gateNodes, gateEnvVars, comparisonMode,
     models, modelsLoading, modelsError, setModelsReload, catalogLoading, catalogError, setCatalogReload,
     skillOptions, subagentOptions, basket, sources, busy, loading, error, setError, selected, canContinue,
     changeScope, toggleSource, save,
-  } = useBenchmarkWizard();
+  } = vm;
+
+  const baseSchemaJson = useMemo(() => {
+    const schema = judgeDefaults?.schemaJson || '';
+    try { return JSON.stringify(JSON.parse(schema), null, 2); } catch { return schema; }
+  }, [judgeDefaults?.schemaJson]);
 
   const sourceColumns = [
     { title: t('benchRebuild.case'), key: 'run', render: (_: unknown, source: SourceRun) =>
@@ -54,48 +66,22 @@ export function BenchmarkWizardPage(): JSX.Element {
       <Card className="bm-main" title={<><small>{t('benchRebuild.stepNumber', { current: step + 1, total: steps.length })}</small>
         <h2>{t(`benchRebuild.step.${steps[step]}`)}</h2></>} extra={comparisonMode && step > 0 ? <BenchmarkBadge value={comparisonMode} /> : null}>
         {loading ? <Spin /> : step === 0 ? <div className="bm-flow-grid">
-          <div className="bm-field bm-span-2"><label>{t('benchRebuild.project')}</label><Select showSearch optionFilterProp="label"
+          <div className="bm-field"><label>{t('benchRebuild.project')}</label><Select aria-label={t('benchRebuild.project')} showSearch optionFilterProp="label"
             disabled={Boolean(draft.benchmarkId)}
             value={draft.projectId} onChange={(value) => { const next = projects.find((item) => item.id === value);
               changeScope({ projectId: value, aliases: (next?.repositories || []).map((repo) => repo.alias).filter((alias): alias is string => Boolean(alias)) }); }}
             options={projects.map((item) => ({ value: item.id, label: item.name }))} /></div>
-          <div className="bm-field"><label>{t('benchRebuild.flow1Reference')}</label><Select showSearch optionFilterProp="label" value={draft.referenceFlow}
-            onChange={(value) => changeScope({ referenceFlow: value })} options={referenceFlowOptions} /></div>
-          <div className="bm-field"><label>{t('benchRebuild.flow2Challenger')}{challengerIsDraft && <Tooltip title={t('benchRebuild.draftFlowWarning')}>
-            <span role="img" aria-label={t('benchRebuild.draftFlowWarning')} style={{ marginLeft: 6, cursor: 'help' }}>ⓘ</span>
-          </Tooltip>}</label><Select showSearch optionFilterProp="label" value={draft.challengerFlow}
-            onChange={(value) => update({ challengerFlow: value, env: {}, configuredEnvKeys: [], externalGateBindings: {} })} options={flowOptions} /></div>
-          <div className="bm-field bm-span-2"><label>{t('benchRebuild.aliases')}</label><Select mode="multiple" value={draft.aliases}
+          <div className="bm-field"><label>{t('benchRebuild.aliases')}</label><Select aria-label={t('benchRebuild.aliases')} mode="multiple" value={draft.aliases}
             onChange={(value) => changeScope({ aliases: value })}
             options={aliases.map((alias) => ({ value: alias, label: alias }))} />
             <small>{t('benchRebuild.aliasHint')}</small></div>
-          {envLoading && <Spin />}
-          {envError && <Alert className="bm-span-2" type="error" showIcon message={envError} />}
-          {requiredEnvVars.length > 0 && envFlow === draft.challengerFlow && <div className="bm-field bm-span-2">
-            <label>{t('runLaunch.envVarsTitle')}</label>
-            <div className="bm-flow-grid">{requiredEnvVars.map((key) => <div className="bm-field" key={key}>
-              <label htmlFor={`benchmark-env-${key}`}>{`env.${key}`}</label>
-              <Input id={`benchmark-env-${key}`} value={draft.env[key] || ''}
-                placeholder={draft.configuredEnvKeys.includes(key) ? t('benchRebuild.envAlreadySet') : undefined}
-                onChange={(event) => update({ env: { ...draft.env, [key]: event.target.value },
-                  configuredEnvKeys: event.target.value.trim() ? draft.configuredEnvKeys
-                    : draft.configuredEnvKeys.filter((configured) => configured !== key) })} />
-            </div>)}</div>
-          </div>}
-          {gateLoading && <Spin />}
-          {gateError && <Alert className="bm-span-2" type="error" showIcon message={gateError} />}
-          {gateNodes.length > 0 && <div className="bm-field bm-span-2">
-            <label>{t('runLaunch.externalGatesTitle')}</label>
-            {gateNodes.map((node) => node.status === 'missing'
-              ? <Alert key={node.node_id} type="error" showIcon message={t('runLaunch.externalGateMissing', {
-                nodeId: node.node_id, adapterType: node.adapter_type })} />
-              : <div className="bm-field" key={node.node_id}><label>{node.node_id}</label>
-                <Select value={node.status === 'ok' ? node.active_adapters[0]?.id : draft.externalGateBindings[node.node_id]}
-                  disabled={node.status === 'ok'} placeholder={t('runLaunch.externalGatePlaceholder')}
-                  onChange={(value) => update({ externalGateBindings: { ...draft.externalGateBindings, [node.node_id]: value } })}
-                  options={node.active_adapters.map((adapter) => ({ value: adapter.id, label: adapter.display_name }))} />
-              </div>)}
-          </div>}
+          <div className="bm-field"><label>{t('benchRebuild.flow1Reference')}</label><Select aria-label={t('benchRebuild.flow1Reference')} showSearch optionFilterProp="label" value={draft.referenceFlow}
+            onChange={(value) => changeScope({ referenceFlow: value })} options={referenceFlowOptions} /></div>
+          <div className="bm-field"><label>{t('benchRebuild.flow2Challenger')}{challengerIsDraft && <Tooltip title={t('benchRebuild.draftFlowWarning')}>
+            <span role="img" aria-label={t('benchRebuild.draftFlowWarning')} style={{ marginLeft: 6, cursor: 'help' }}>ⓘ</span>
+          </Tooltip>}</label><Select aria-label={t('benchRebuild.flow2Challenger')} showSearch optionFilterProp="label" value={draft.challengerFlow}
+            onChange={(value) => update({ challengerFlow: value, runModel: '', env: {}, configuredEnvKeys: [], externalGateBindings: {} })} options={flowOptions} /></div>
+          <BenchmarkCandidateLaunchSettings {...vm} />
         </div> : step === 1 ? <>
           <p className="bm-muted">{draft.referenceFlow} · {draft.aliases.join(', ')} · {t('benchRebuild.workspaceRequired')}</p>
           {sources.length ? <Table rowKey="runId" columns={sourceColumns} dataSource={sources} pagination={{ pageSize: 10 }} scroll={{ x: 760 }} />
@@ -133,28 +119,51 @@ export function BenchmarkWizardPage(): JSX.Element {
               onChange={(value: string[]) => update({ subagents: value })} options={subagentOptions}
               placeholder={t('benchRebuild.selectJudgeSubagents')} /></div>
           </div>
-          <div className="bm-field"><label>{t('benchRebuild.additionalJudgeInstruction')}</label>
-            <Input.TextArea rows={5} value={draft.additionalInstruction}
-              onChange={(e) => update({ additionalInstruction: e.target.value })} /></div>
-          <div className="bm-field"><label>{t('benchRebuild.additionalJudgeSchema')}</label>
-            <Input.TextArea rows={6} value={draft.additionalSchemaJson}
-              onChange={(e) => update({ additionalSchemaJson: e.target.value })}
-              placeholder={t('benchRebuild.additionalSchemaHint')} /></div>
-          <Collapse items={[
-            { key: 'instruction', label: t('benchRebuild.baseJudgeInstruction'),
-              children: <pre className="bm-readonly-text">{judgeDefaults?.instruction || ''}</pre> },
-            { key: 'schema', label: t('benchRebuild.baseJudgeSchema'),
-              children: <pre className="bm-readonly-text">{judgeDefaults?.schemaJson || ''}</pre> },
+          <Tabs defaultActiveKey="base" items={[
+            { key: 'base', label: t('benchRebuild.baseJudgeTab'), children: <div className="bm-flow-grid bm-judge-columns">
+              <div className="bm-field"><label htmlFor="benchmark-base-instruction">{t('benchRebuild.baseJudgeInstruction')}</label>
+                <Input.TextArea id="benchmark-base-instruction" rows={18} readOnly value={judgeDefaults?.instruction || ''} /></div>
+              <div className="bm-field"><label htmlFor="benchmark-base-schema">{t('benchRebuild.baseJudgeSchema')}</label>
+                <Input.TextArea id="benchmark-base-schema" className="bm-schema-editor" rows={18} readOnly
+                  value={baseSchemaJson} /></div>
+            </div> },
+            { key: 'additional', label: t('benchRebuild.additionalJudgeTab'), children: <>
+              <p className="bm-muted">{t('benchRebuild.additionalJudgeHint')}</p>
+              <div className="bm-flow-grid bm-judge-columns">
+                <div className="bm-field"><label id="benchmark-additional-instruction-label">{t('benchRebuild.additionalJudgeInstruction')}</label>
+                  <div className="bm-judge-editor" role="group" aria-labelledby="benchmark-additional-instruction-label">
+                    <MonacoEditor height="400px" language="plaintext" value={draft.additionalInstruction}
+                      beforeMount={configureMonacoThemes} theme={getMonacoThemeName(isDark)}
+                      onChange={(value) => update({ additionalInstruction: value || '' })}
+                      options={{ automaticLayout: true, minimap: { enabled: false }, wordWrap: 'on',
+                        scrollBeyondLastLine: false, fontSize: 13, lineNumbers: 'off',
+                        ariaLabel: t('benchRebuild.additionalJudgeInstruction'),
+                        placeholder: t('benchRebuild.additionalInstructionHint') }} />
+                  </div></div>
+                <div className="bm-field"><label id="benchmark-additional-schema-label">{t('benchRebuild.additionalJudgeSchema')}</label>
+                  <div className="bm-judge-editor" role="group" aria-labelledby="benchmark-additional-schema-label">
+                    <MonacoEditor height="400px" language="json" value={draft.additionalSchemaJson}
+                      beforeMount={configureMonacoThemes} theme={getMonacoThemeName(isDark)}
+                      onChange={(value) => update({ additionalSchemaJson: value || '' })}
+                      options={{ automaticLayout: true, minimap: { enabled: false }, wordWrap: 'on',
+                        scrollBeyondLastLine: false, fontSize: 13, tabSize: 2, formatOnPaste: true,
+                        ariaLabel: t('benchRebuild.additionalJudgeSchema'),
+                        placeholder: t('benchRebuild.additionalSchemaHint') }} />
+                  </div></div>
+              </div>
+            </> },
           ]} />
           <Typography.Text type="secondary">{t('benchRebuild.judgeInputHint')}</Typography.Text>
         </div> : step === 4 ? <div className="bm-review-grid">
           <Card title={t('benchRebuild.comparison')}><dl>
             <dt>{t('benchRebuild.referenceFlow')}</dt><dd>{draft.referenceFlow}</dd><dt>{t('benchRebuild.challengerFlow')}</dt><dd>{draft.challengerFlow}</dd>
+            <dt>{t('benchRebuild.candidateRunModel')}</dt><dd>{draft.runModel}</dd>
             <dt>{t('benchRebuild.modeGates')}</dt><dd><BenchmarkBadge value={comparisonMode} /><BenchmarkBadge value={draft.gateMode} /></dd>
             <dt>{t('benchRebuild.aliases')}</dt><dd>{draft.aliases.join(', ')}</dd>
-            {requiredEnvVars.length > 0 && <><dt>{t('runLaunch.envVarsTitle')}</dt><dd>{requiredEnvVars.join(', ')}</dd></>}
+            {requiredEnvVars.length + gateEnvVars.length > 0 && <><dt>{t('runLaunch.envVarsTitle')}</dt>
+              <dd>{[...requiredEnvVars, ...gateEnvVars].join(', ')}</dd></>}
             {gateNodes.length > 0 && <><dt>{t('runLaunch.externalGatesTitle')}</dt>
-              <dd>{gateNodes.map((node) => `${node.node_id}: ${draft.externalGateBindings[node.node_id]
+              <dd>{gateNodes.map((node) => `${node.node_id}: ${node.active_adapters.find((adapter) => adapter.id === draft.externalGateBindings[node.node_id])?.display_name
                 || node.active_adapters[0]?.display_name || '—'}`).join(', ')}</dd></>}
           </dl></Card>
           <Card title={t('benchRebuild.setAndJudge')}><dl><dt>{t('benchRebuild.basket')}</dt><dd>{basket?.id}</dd>

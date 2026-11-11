@@ -73,14 +73,18 @@ public class BenchmarkRunService {
     public record DraftRequest(UUID basketId, String challengerFlow, String gateMode,
                                String judgeName, String judgeModel, String language, String additionalInstruction,
                                List<String> skills, List<String> subagents, String additionalSchemaJson,
-                               Map<String, String> env, Map<String, String> externalGateBindings) {}
+                               Map<String, String> env, Map<String, String> externalGateBindings, String runModel) {
+        public DraftRequest {
+            runModel = ru.hgd.sdlc.domain.shared.util.TextUtil.trimToNull(runModel);
+        }
+    }
     public record RunView(UUID id, UUID projectId, UUID basketId, String referenceFlow,
                           String challengerFlow, String comparisonMode, String gateMode,
                           String status, String configHash, Instant createdAt, Instant startedAt,
                           Instant finishedAt, long resourceVersion, Map<String, String> env,
                           List<String> envKeys, List<String> repositoryAliases,
                           Map<String, String> externalGateBindings, List<CaseView> cases,
-                          UUID benchmarkId, long benchmarkVersion) {}
+                          UUID benchmarkId, long benchmarkVersion, String runModel) {}
     public record CaseView(UUID id, int ordinal, UUID sourceRunUuid, UUID candidateRunUuid,
                            boolean sourceRunAvailable, boolean candidateRunAvailable,
                            String featureRequest, String status, String candidateStatus, String candidateNodeId,
@@ -103,6 +107,7 @@ public class BenchmarkRunService {
             throw new ValidationException("Final Judge model is required");
         }
         requireJudgeCatalog(challenger, request);
+        validatedRunModel(challenger, request.runModel());
         validatedEnv(challenger, request.env());
         validatedGateBindings(basket.projectId(), challenger, request.externalGateBindings());
         judgeDefaults.instruction(request.language(), request.additionalInstruction());
@@ -131,6 +136,7 @@ public class BenchmarkRunService {
             throw new ValidationException("Final Judge model is required");
         }
         requireJudgeCatalog(challenger, request);
+        validatedRunModel(challenger, request.runModel());
         Map<String, String> env = validatedEnv(challenger, request.env());
         Map<String, String> externalGateBindings = validatedGateBindings(basket.projectId(), challenger,
                 request.externalGateBindings());
@@ -140,7 +146,7 @@ public class BenchmarkRunService {
         UUID configId = UUID.randomUUID();
         Instant now = Instant.now();
         String comparisonMode = reference.getFlowId().equals(challenger.getFlowId()) ? "SELF_FLOW" : "OTHER_FLOW";
-        String config = config(basket, reference, challenger, env, externalGateBindings);
+        String config = config(basket, reference, challenger, env, externalGateBindings, request.runModel());
         jdbc.update("INSERT INTO benchmark_runs(id, benchmark_id, benchmark_version, project_id, basket_id, reference_flow, challenger_flow, comparison_mode, gate_mode, status, config_json, judge_config_id, created_by, created_at, resource_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,0)",
                 id, benchmarkId, benchmarkVersion, basket.projectId(), basket.id(), basket.referenceFlow(), request.challengerFlow(),
                 comparisonMode, gateMode, "DRAFT", config, null, actor, Timestamp.from(now));
@@ -159,6 +165,7 @@ public class BenchmarkRunService {
         }
         FlowVersion challenger = requireFlow(run.challengerFlow());
         validatedEnv(challenger, run.env());
+        validatedRunModel(challenger, run.runModel());
         validatedGateBindings(run.projectId(), challenger, run.externalGateBindings());
         if (run.basketId() == null) throw new ConflictException("Benchmark basket is unavailable");
         baskets.lockBasket(run.basketId());
@@ -195,6 +202,7 @@ public class BenchmarkRunService {
         Map<String, Object> frozenConfig = new LinkedHashMap<>();
         frozenConfig.put("reference_flow", run.referenceFlow());
         frozenConfig.put("challenger_flow", run.challengerFlow());
+        if (run.runModel() != null) frozenConfig.put("run_model", run.runModel());
         frozenConfig.put("comparison_mode", run.comparisonMode());
         frozenConfig.put("gate_mode", run.gateMode());
         frozenConfig.put("env", new java.util.TreeMap<>(run.env()));
@@ -226,7 +234,7 @@ public class BenchmarkRunService {
                             rs.getLong("resource_version"), "DRAFT".equals(rs.getString("status")) ? storedEnv : Map.of(),
                             List.copyOf(storedEnv.keySet()), readStringList(config, "repository_aliases"),
                             readStringMap(config, "external_gate_bindings"), List.of(),
-                            rs.getObject("benchmark_id", UUID.class), rs.getLong("benchmark_version"));
+                            rs.getObject("benchmark_id", UUID.class), rs.getLong("benchmark_version"), readRunModel(config));
                 }, id);
         if (rows.isEmpty()) throw new NotFoundException("Benchmark Run not found: " + id);
         RunView run = rows.getFirst();
@@ -234,7 +242,7 @@ public class BenchmarkRunService {
                 run.comparisonMode(), run.gateMode(), run.status(), run.configHash(), run.createdAt(),
                 run.startedAt(), run.finishedAt(), run.resourceVersion(), run.env(),
                 run.envKeys(), run.repositoryAliases(),
-                run.externalGateBindings(), cases(id), run.benchmarkId(), run.benchmarkVersion());
+                run.externalGateBindings(), cases(id), run.benchmarkId(), run.benchmarkVersion(), run.runModel());
     }
 
     public List<RunView> list(UUID projectId) {
@@ -292,6 +300,14 @@ public class BenchmarkRunService {
         judgeResources.validate(challenger.getCodingAgent(), safeList(request.skills()), safeList(request.subagents()));
     }
 
+    private void validatedRunModel(FlowVersion challenger, String requestedModel) {
+        // Missing on definitions saved before candidate model selection: retain runtime defaults.
+        if (requestedModel != null && modelResolution.loadModels(challenger.getCodingAgent()).stream()
+                .noneMatch(model -> model.modelId().equals(requestedModel))) {
+            throw new ValidationException("Candidate Run model is unavailable for " + challenger.getCodingAgent());
+        }
+    }
+
     Map<String, String> validatedEnv(FlowVersion challenger, Map<String, String> requested) {
         Map<String, String> env = new LinkedHashMap<>();
         if (requested != null) requested.forEach((key, value) -> {
@@ -318,10 +334,19 @@ public class BenchmarkRunService {
     }
 
     private String config(BenchmarkBasketService.Basket basket, FlowVersion reference,
-                          FlowVersion challenger, Map<String, String> env, Map<String, String> externalGateBindings) {
-        return encode(Map.of("basket_id", basket.id(), "repository_aliases", basket.aliases(),
-                "reference_flow_id", reference.getFlowId(), "challenger_flow_id", challenger.getFlowId(),
-                "env", env, "external_gate_bindings", externalGateBindings));
+                          FlowVersion challenger, Map<String, String> env, Map<String, String> externalGateBindings,
+                          String runModel) {
+        Map<String, Object> config = new LinkedHashMap<>(Map.of("basket_id", basket.id(),
+                "repository_aliases", basket.aliases(), "reference_flow_id", reference.getFlowId(),
+                "challenger_flow_id", challenger.getFlowId(), "env", env,
+                "external_gate_bindings", externalGateBindings));
+        if (runModel != null) config.put("run_model", runModel);
+        return encode(config);
+    }
+
+    private String readRunModel(String config) {
+        try { return json.readTree(config).path("run_model").asText(null); }
+        catch (JsonProcessingException ex) { throw new IllegalStateException("Invalid benchmark configuration", ex); }
     }
 
     private Map<String, String> readStringMap(String config, String field) {

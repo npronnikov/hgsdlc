@@ -97,6 +97,7 @@ export function BenchmarkRunPage(): JSX.Element {
             { key: 'challenger', label: t('benchRebuild.challengerFlow'), children: run.challengerFlow },
             { key: 'comparison', label: t('benchRebuild.comparison'), children: <BenchmarkBadge value={run.comparisonMode} /> },
             { key: 'aliases', label: t('benchRebuild.aliases'), children: aliases.length ? aliases.join(', ') : '—' },
+            { key: 'runModel', label: t('benchRebuild.candidateRunModel'), children: run.runModel || t('benchRebuild.defaultCandidateModel') },
             { key: 'env', label: t('runLaunch.envVarsTitle'), children: envKeys.length
               ? <>{envKeys.map((key) => <code key={key} className="bm-inline-code">{`env.${key}`}</code>)}
                 <Typography.Text type="secondary">{t('benchRebuild.envValuesHidden')}</Typography.Text></> : '—' },
@@ -161,6 +162,7 @@ export function BenchmarkRunPage(): JSX.Element {
             { key: 'basket', label: t('benchRebuild.basket'), children: run.basketId || '—' },
             { key: 'cases', label: t('benchRebuild.cases'), children: cases.length },
             { key: 'aliases', label: t('benchRebuild.aliases'), children: aliases.join(', ') || '—' },
+            { key: 'runModel', label: t('benchRebuild.candidateRunModel'), children: run.runModel || t('benchRebuild.defaultCandidateModel') },
             { key: 'env', label: t('runLaunch.envVarsTitle'), children: envKeys.join(', ') || '—' },
             { key: 'adapters', label: t('runLaunch.externalGatesTitle'), children: gateBindings.length
               ? gateBindings.map(([node, adapter]) => `${node}: ${adapter}`).join(', ')

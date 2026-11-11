@@ -47,6 +47,7 @@ export function BenchmarkDefinitionPage(): JSX.Element {
           { key: 'challenger', label: t('benchRebuild.challengerFlow'), children: benchmark.config.challengerFlow },
           { key: 'basket', label: t('benchRebuild.basket'), children: benchmark.basket.cases.length },
           { key: 'gate', label: t('benchRebuild.gateMode'), children: <BenchmarkBadge value={benchmark.config.gateMode} /> },
+          { key: 'runModel', label: t('benchRebuild.candidateRunModel'), children: benchmark.config.runModel || t('benchRebuild.defaultCandidateModel') },
           { key: 'judge', label: t('benchRebuild.finalJudge'), children: `${benchmark.config.judgeName} · ${benchmark.config.judgeModel}` },
           { key: 'skills', label: t('nav.skills'), children: benchmark.config.skills.join(', ') || '—' },
           { key: 'subagents', label: t('nav.subagents'), children: benchmark.config.subagents.join(', ') || '—' },

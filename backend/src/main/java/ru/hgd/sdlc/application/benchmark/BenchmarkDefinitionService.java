@@ -134,7 +134,7 @@ public class BenchmarkDefinitionService {
         return new BenchmarkRunService.DraftRequest(config.basketId(), config.challengerFlow(),
                 config.gateMode(), config.judgeName(), config.judgeModel(), config.language(),
                 config.additionalInstruction(), config.skills(), config.subagents(),
-                config.additionalSchemaJson(), Map.of(), config.externalGateBindings());
+                config.additionalSchemaJson(), Map.of(), config.externalGateBindings(), config.runModel());
     }
 
     private BenchmarkRunService.DraftRequest withEnv(BenchmarkRunService.DraftRequest stored,
@@ -151,6 +151,6 @@ public class BenchmarkDefinitionService {
         return new BenchmarkRunService.DraftRequest(update.basketId(), update.challengerFlow(),
                 update.gateMode(), update.judgeName(), update.judgeModel(), update.language(),
                 update.additionalInstruction(), update.skills(), update.subagents(),
-                update.additionalSchemaJson(), env, update.externalGateBindings());
+                update.additionalSchemaJson(), env, update.externalGateBindings(), update.runModel());
     }
 }

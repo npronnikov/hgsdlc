@@ -33,7 +33,7 @@ import static org.mockito.Mockito.when;
 
 class BenchmarkRunLaunchTest {
     @Test
-    void repeatedLaunchesKeepSeparateCasesAndTheSameConfigurationFingerprint() {
+    void repeatedLaunchesKeepSeparateCasesAndTheSameConfigurationFingerprint() throws Exception {
         JdbcTemplate jdbc = new JdbcTemplate(new DriverManagerDataSource(
                 "jdbc:h2:mem:benchmark-run-launch-" + UUID.randomUUID() + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1",
                 "sa", ""));
@@ -90,7 +90,8 @@ class BenchmarkRunLaunchTest {
         MultirepoFlowPathService paths = mock(MultirepoFlowPathService.class);
         when(paths.extractProjectPathAliases(flow)).thenReturn(Set.of());
         RunModelResolutionService models = mock(RunModelResolutionService.class);
-        when(models.loadModels("qwen")).thenReturn(List.of(new AcpModelInfo("model", "Model", "")));
+        when(models.loadModels("qwen")).thenReturn(List.of(new AcpModelInfo("model", "Model", ""),
+                new AcpModelInfo("candidate-a", "Candidate A", ""), new AcpModelInfo("candidate-b", "Candidate B", "")));
         AiInstructionEnvVarScanner envVars = mock(AiInstructionEnvVarScanner.class);
         when(envVars.collectRequiredEnvVars(flow)).thenReturn(Set.of());
         var json = new ObjectMapper();
@@ -98,7 +99,7 @@ class BenchmarkRunLaunchTest {
                 new BenchmarkJudgeDefaults(json), mock(BenchmarkJudgeResources.class), models, envVars,
                 mock(ExternalGateBindingService.class));
         var config = new BenchmarkRunService.DraftRequest(basketId, "challenger@1", "AUTOMATIC",
-                "Judge", "model", "en", "", List.of(), List.of(), null, Map.of(), Map.of());
+                "Judge", "model", "en", "", List.of(), List.of(), null, Map.of(), Map.of(), null);
 
         var first = service.launch(benchmarkId, 2, config, "actor");
         var second = service.launch(benchmarkId, 2, config, "actor");
@@ -112,6 +113,27 @@ class BenchmarkRunLaunchTest {
         assertEquals(1, second.cases().size());
         assertNotEquals(first.cases().getFirst().id(), second.cases().getFirst().id());
         assertEquals(first.configHash(), second.configHash());
+
+        var modelA = new BenchmarkRunService.DraftRequest(basketId, "challenger@1", "AUTOMATIC",
+                "Judge", "model", "en", "", List.of(), List.of(), null, Map.of(), Map.of(), " candidate-a ");
+        var modelB = new BenchmarkRunService.DraftRequest(basketId, "challenger@1", "AUTOMATIC",
+                "Judge", "model", "en", "", List.of(), List.of(), null, Map.of(), Map.of(), "candidate-b");
+        service.validateDraft(modelA);
+        var runA = service.launch(benchmarkId, 3, modelA, "actor");
+        var runB = service.launch(benchmarkId, 4, modelB, "actor");
+        assertEquals("candidate-a", service.get(runA.id()).runModel());
+        assertEquals("candidate-b", service.get(runB.id()).runModel());
+        assertNotEquals(runA.configHash(), runB.configHash());
+        assertNotEquals(first.configHash(), runA.configHash());
+        assertEquals("candidate-a", json.readTree(jdbc.queryForObject(
+                "SELECT config_json FROM benchmark_runs WHERE id=?", String.class, runA.id())).path("run_model").asText());
+        assertEquals("model", jdbc.queryForObject("SELECT model FROM benchmark_judge_configs WHERE benchmark_run_id=?",
+                String.class, runA.id()));
+        org.junit.jupiter.api.Assertions.assertNull(first.runModel());
+
+        when(models.loadModels("qwen")).thenReturn(List.of(new AcpModelInfo("model", "Model", "")));
+        assertThrows(ValidationException.class, () -> service.validateDraft(modelA));
+        assertThrows(ValidationException.class, () -> service.launch(benchmarkId, 3, modelA, "actor"));
 
         reference.setStatus(FlowStatus.DRAFT);
         assertThrows(ValidationException.class, () -> service.validateDraft(config));
