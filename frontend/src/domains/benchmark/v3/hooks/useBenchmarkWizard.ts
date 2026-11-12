@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { listProjects, type Project } from '@domains/project/projects';
 import { fetchFlows, preflightRunModels, parseFlowSnapshot, useExternalGatePreflight, externalGateLaunchReady,
   type CodingAgentModel } from '@domains/runtime/run-launch';
-import { collectDeclaredEnvKeys, type EnvField } from '@shared/lib/envVariables';
+import { collectRequiredEnvVarsFromNodes, type EnvField } from '@shared/lib/envVariables';
 import { fetchFlowVersion, fetchVersions, querySkills, querySubagents } from '@domains/runtime/flow-editor';
 import type { CatalogItem } from '@domains/runtime/lib';
 import type { PipelineFlow } from '@domains/project/pipeline';
@@ -141,7 +141,7 @@ export function useBenchmarkWizard() {
         const { rawNodes: nodes, snapshot } = parseFlowSnapshot(details.flow_yaml);
         setCandidateNodes(nodes);
         setEnvFields(snapshot?.env_fields);
-        setRequiredEnvVars(collectDeclaredEnvKeys(snapshot?.env_fields));
+        setRequiredEnvVars(collectRequiredEnvVarsFromNodes(nodes));
         setEnvFlow(draft.challengerFlow || null);
       })
       .catch((cause) => { if (active) setEnvError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed')); })
@@ -292,7 +292,7 @@ export function useBenchmarkWizard() {
         additionalInstruction: draft.additionalInstruction.trim(),
         skills: draft.skills, subagents: draft.subagents,
         additionalSchemaJson: draft.additionalSchemaJson.trim() || undefined,
-        env: Object.fromEntries(Object.entries(draft.env).filter(([key]) => requiredEnvVars.includes(key))
+        env: Object.fromEntries(Object.entries(draft.env).filter(([key]) => key.trim())
           .map(([key, value]) => [key.trim(), value.trim()])),
         externalGateBindings: draft.externalGateBindings,
       };

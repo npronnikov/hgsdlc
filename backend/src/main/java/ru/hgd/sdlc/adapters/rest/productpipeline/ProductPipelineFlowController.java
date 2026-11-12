@@ -9,7 +9,7 @@ import ru.hgd.sdlc.adapters.rest.catalog.workflow.WorkflowRestMapper;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowQueryUseCase;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
-import ru.hgd.sdlc.application.execution.service.FlowEnvironmentService;
+import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
@@ -25,20 +25,20 @@ public class ProductPipelineFlowController {
     private final FlowYamlParser flowYamlParser;
     private final WorkflowRestMapper mapper;
     private final SettingsService settingsService;
-    private final FlowEnvironmentService flowEnvironmentService;
+    private final AiInstructionEnvVarScanner envVarScanner;
 
     public ProductPipelineFlowController(
             FlowQueryUseCase flowQueryUseCase,
             FlowYamlParser flowYamlParser,
             WorkflowRestMapper mapper,
             SettingsService settingsService,
-            FlowEnvironmentService flowEnvironmentService
+            AiInstructionEnvVarScanner envVarScanner
     ) {
         this.flowQueryUseCase = flowQueryUseCase;
         this.flowYamlParser = flowYamlParser;
         this.mapper = mapper;
         this.settingsService = settingsService;
-        this.flowEnvironmentService = flowEnvironmentService;
+        this.envVarScanner = envVarScanner;
     }
 
     @GetMapping("/flows")
@@ -67,6 +67,6 @@ public class ProductPipelineFlowController {
         } catch (RuntimeException ex) {
             return false;
         }
-        return !model.isMultirepositoryEnabled() && flowEnvironmentService.collectRequiredEnvVars(model).isEmpty();
+        return !model.isMultirepositoryEnabled() && envVarScanner.collectRequiredEnvVars(model).isEmpty();
     }
 }

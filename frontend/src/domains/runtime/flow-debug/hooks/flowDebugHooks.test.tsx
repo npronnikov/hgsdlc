@@ -497,7 +497,7 @@ describe('useFlowDebugger — characterization', () => {
   it('loads fresh env_fields when opening the draft form and clears removed declarations', async () => {
     const { result } = renderHook(() => useFlowDebugger(makeArgs()));
     await waitFor(() => expect(result.current.loading).toBe(false));
-    const flowYaml = 'nodes: [{id: work, type: ai, instruction: "Use env.UNDECLARED"}]\n';
+    const flowYaml = 'nodes: [{id: work, type: ai, instruction: "Use env.check_name"}]\n';
     vi.mocked(flowApi.fetchFlowVersion).mockResolvedValue({
       flow_yaml: flowYaml + 'env_fields: [{key: check_name, title: Название проверки, hint: Пример}]\n',
     } as never);
@@ -508,7 +508,7 @@ describe('useFlowDebugger — characterization', () => {
     vi.mocked(flowApi.fetchFlowVersion).mockResolvedValue({ flow_yaml: flowYaml } as never);
     await act(async () => { await result.current.openRunDraftDialog(); });
     expect(result.current.runDraftEnvFields).toBeUndefined();
-    expect(result.current.runDraftRequiredEnvVars).toEqual([]);
+    expect(result.current.runDraftRequiredEnvVars).toEqual(['check_name']);
   });
 
   it('retryRunAction delegates to the run poller + api', async () => {

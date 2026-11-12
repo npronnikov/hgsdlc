@@ -58,8 +58,8 @@ public class ExternalGateRequestParameterService {
         if (context.get("env") instanceof Map<?, ?> supplied) {
             supplied.forEach((key, value) -> environment.put(String.valueOf(key), value));
         }
-        // Only declared flow inputs are persisted in the run. Adapter references
-        // never introduce new inputs; absent values are rendered as empty strings.
+        // Adapter templates read the run environment without introducing new
+        // launch inputs; absent values are rendered as empty strings.
         config.requestParameters().forEach(parameter -> values.referencedEnvironment(parameter.value())
                 .forEach(key -> environment.putIfAbsent(key, "")));
         return values.resolve(config.requestParameters(), Map.of(

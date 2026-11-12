@@ -9,7 +9,7 @@ import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.service.FlowEnvironmentService;
+import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
 import ru.hgd.sdlc.application.execution.support.MultirepoFlowPathService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
@@ -92,7 +92,7 @@ class BenchmarkRunLaunchTest {
         RunModelResolutionService models = mock(RunModelResolutionService.class);
         when(models.loadModels("qwen")).thenReturn(List.of(new AcpModelInfo("model", "Model", ""),
                 new AcpModelInfo("candidate-a", "Candidate A", ""), new AcpModelInfo("candidate-b", "Candidate B", "")));
-        FlowEnvironmentService envVars = mock(FlowEnvironmentService.class);
+        AiInstructionEnvVarScanner envVars = mock(AiInstructionEnvVarScanner.class);
         when(envVars.collectRequiredEnvVars(flow)).thenReturn(Set.of());
         var json = new ObjectMapper();
         var service = new BenchmarkRunService(jdbc, baskets, sourceRuns, flows, parser, paths, json,

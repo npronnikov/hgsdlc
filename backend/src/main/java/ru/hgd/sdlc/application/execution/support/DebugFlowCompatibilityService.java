@@ -11,7 +11,7 @@ import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
-import ru.hgd.sdlc.application.execution.service.FlowEnvironmentService;
+import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -31,17 +31,17 @@ public class DebugFlowCompatibilityService {
     private final CatalogContentResolver content;
     private final FlowYamlParser parser;
     private final FlowReferenceValidationService references;
-    private final FlowEnvironmentService flowEnvironmentService;
+    private final AiInstructionEnvVarScanner envScanner;
     private final ObjectMapper json;
 
     public DebugFlowCompatibilityService(WorkflowRepository flows, CatalogContentResolver content,
             FlowYamlParser parser, FlowReferenceValidationService references,
-            FlowEnvironmentService flowEnvironmentService, ObjectMapper json) {
+            AiInstructionEnvVarScanner envScanner, ObjectMapper json) {
         this.flows = flows;
         this.content = content;
         this.parser = parser;
         this.references = references;
-        this.flowEnvironmentService = flowEnvironmentService;
+        this.envScanner = envScanner;
         this.json = json;
     }
 
@@ -80,10 +80,16 @@ public class DebugFlowCompatibilityService {
         maskDisplayFields(maskedOriginal);
         maskDisplayFields(maskedProposed);
         collectDifferences(maskedOriginal, maskedProposed, "", changed);
+        List<NodeModel> originalNodes = originalModel.getNodes();
         List<NodeModel> proposedNodes = proposedModel.getNodes();
-        if (!flowEnvironmentService.collectRequiredEnvVars(originalModel)
-                .equals(flowEnvironmentService.collectRequiredEnvVars(proposedModel))) {
-            changed.add("env_fields");
+        for (int i = 0; i < Math.min(originalNodes.size(), proposedNodes.size()); i++) {
+            NodeModel before = originalNodes.get(i);
+            NodeModel after = proposedNodes.get(i);
+            if ("ai".equals(before.getType()) && "ai".equals(after.getType())
+                    && !envScanner.collectRequiredEnvVars(singleNodeFlow(before))
+                    .equals(envScanner.collectRequiredEnvVars(singleNodeFlow(after)))) {
+                changed.add("nodes[" + i + "].instruction.env");
+            }
         }
         if (!changed.isEmpty()) {
             throw new ValidationException("FLOW_CHANGED_NEW_RUN_REQUIRED", List.copyOf(changed));
@@ -97,6 +103,12 @@ public class DebugFlowCompatibilityService {
             }
         }
         return new CompatibilityResult(expectedResourceVersion, Map.copyOf(edits));
+    }
+
+    private FlowModel singleNodeFlow(NodeModel node) {
+        FlowModel flow = new FlowModel();
+        flow.setNodes(List.of(node));
+        return flow;
     }
 
     private JsonNode readBaseline(String baselineJson) {

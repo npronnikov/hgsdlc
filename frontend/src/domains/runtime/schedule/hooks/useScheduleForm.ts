@@ -29,7 +29,7 @@ import {
   extractFlowRepositoryAliases,
   type RepositoryMappingState,
 } from '@domains/runtime/lib';
-import { collectDeclaredEnvKeys, type EnvField } from '@shared/lib/envVariables';
+import { collectRequiredEnvVarsFromNodes, type EnvField } from '@shared/lib/envVariables';
 import { parse as parseYaml } from 'yaml';
 import { fetchFlowDetails } from '../api';
 import type {
@@ -240,7 +240,8 @@ export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResul
         const parsed = parseYaml(details?.flow_yaml || '') as
           | { nodes?: Record<string, unknown>[]; env_fields?: EnvField[] }
           | null;
-        const keys = collectDeclaredEnvKeys(parsed?.env_fields);
+        const rawNodes = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
+        const keys = collectRequiredEnvVarsFromNodes(rawNodes);
         setRequiredEnvVars(keys);
         setEnvFields(parsed?.env_fields);
         const project = projectById.get(form.getFieldValue('project_id') || '');

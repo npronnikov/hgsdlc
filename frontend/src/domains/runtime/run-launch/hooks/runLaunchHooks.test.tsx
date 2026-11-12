@@ -946,10 +946,10 @@ describe('useRunLaunchPrefill composed with useRunLaunchForm', () => {
 
   it.each([
     ['env_fields: [{key: TEAM, title: Team}]\n', ['TEAM']],
-    ['', []],
-  ])('takes launch inputs only from declarations: %s', async (declarations, expected) => {
+    ['', ['TEAM']],
+  ])('keeps flow inputs with and without display metadata: %s', async (declarations, expected) => {
     vi.mocked(fetchFlowDetails).mockResolvedValue({ ...FLOW_DETAILS,
-      flow_yaml: declarations + 'nodes: [{id: n1, type: ai, instruction: "Use env.UNDECLARED"}]' });
+      flow_yaml: declarations + 'nodes: [{id: n1, type: ai, instruction: "Use env.TEAM"}]' });
     const holder: VmHolder = { current: null };
     render(<MemoryRouter initialEntries={['/run-launch?retryRunId=run-1']}>
       <ComposedProbe holder={holder} />

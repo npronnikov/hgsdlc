@@ -30,7 +30,7 @@ import {
   extractFlowRepositoryAliases,
   type RepositoryMappingState,
 } from '@domains/runtime/lib';
-import { collectDeclaredEnvKeys } from '@shared/lib/envVariables';
+import { collectRequiredEnvVarsFromNodes } from '@shared/lib/envVariables';
 import {
   fetchProjects,
   fetchFlows,
@@ -201,7 +201,7 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
         const flowDetails = await fetchFlowDetails(selectedFlowId);
         if (!active) return;
         const { snapshot, rawNodes } = parseFlowSnapshot(flowDetails.flow_yaml);
-        const keys = collectDeclaredEnvKeys(snapshot?.env_fields);
+        const keys = collectRequiredEnvVarsFromNodes(rawNodes);
         const skills = Array.from(
           new Set(rawNodes.flatMap((node) => (node.skill_refs as string[]) || [])),
         );

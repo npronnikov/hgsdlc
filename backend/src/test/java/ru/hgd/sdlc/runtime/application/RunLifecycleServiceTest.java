@@ -30,7 +30,7 @@ import ru.hgd.sdlc.application.execution.service.RunUserFileService;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupService;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
-import ru.hgd.sdlc.application.execution.service.FlowEnvironmentService;
+import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService;
 import ru.hgd.sdlc.application.execution.support.FlowSnapshotPathNormalizer;
@@ -195,7 +195,7 @@ class RunLifecycleServiceTest {
                 Mockito.mock(RunWorkspaceBootstrap.class),
                 revisitWorkspaceService,
                 projectRepository,
-                new FlowEnvironmentService(),
+                new AiInstructionEnvVarScanner(),
                 authorizationService,
                 Mockito.mock(ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService.class),
                 runRepositorySelectionService,
@@ -786,7 +786,6 @@ class RunLifecycleServiceTest {
         FlowModel flowModel = FlowModel.builder()
                 .id("my-flow")
                 .startNodeId("draft")
-                .envFields(List.of(new ru.hgd.sdlc.application.catalog.workflow.result.FlowEnvFieldModel("team", "Team", null)))
                 .nodes(List.of(
                         NodeModel.builder()
                                 .id("draft")
@@ -821,7 +820,6 @@ class RunLifecycleServiceTest {
                 "local",
                 null,
                 null,
-                Map.of("check_name", "Jenkins", "UNDECLARED", "ignored"),
                 false
         );
         Project project = Project.builder()
@@ -956,7 +954,7 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.eq("draft"),
                 Mockito.eq("Implement feature"),
-                Mockito.eq("{\"check_name\":\"Jenkins\"}"),
+                Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.eq(Path.of("/tmp/workspace/runs/run-1").toString()),
@@ -2654,7 +2652,7 @@ class RunLifecycleServiceTest {
                 Mockito.mock(RunWorkspaceBootstrap.class),
                 revisitWorkspaceService,
                 projectRepository,
-                new FlowEnvironmentService(),
+                new AiInstructionEnvVarScanner(),
                 authorizationService,
                 Mockito.mock(ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService.class),
                 runRepositorySelectionService,

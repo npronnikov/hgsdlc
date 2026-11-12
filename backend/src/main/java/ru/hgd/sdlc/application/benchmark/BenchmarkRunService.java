@@ -7,11 +7,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
-import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.execution.support.MultirepoFlowPathService;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
-import ru.hgd.sdlc.application.execution.service.FlowEnvironmentService;
+import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
@@ -68,7 +67,7 @@ public class BenchmarkRunService {
     private final BenchmarkJudgeDefaults judgeDefaults;
     private final BenchmarkJudgeResources judgeResources;
     private final RunModelResolutionService modelResolution;
-    private final FlowEnvironmentService flowEnvironmentService;
+    private final AiInstructionEnvVarScanner envVarScanner;
     private final ExternalGateBindingService externalGateBindingService;
 
     public record DraftRequest(UUID basketId, String challengerFlow, String gateMode,
@@ -311,13 +310,12 @@ public class BenchmarkRunService {
 
     Map<String, String> validatedEnv(FlowVersion challenger, Map<String, String> requested) {
         Map<String, String> env = new LinkedHashMap<>();
-        FlowModel flow = flowParser.parse(challenger.getFlowYaml());
-        flowEnvironmentService.declaredValues(flow, requested).forEach((key, value) -> {
+        if (requested != null) requested.forEach((key, value) -> {
             if (key != null && !key.isBlank() && value != null && !value.isBlank()) {
                 env.put(key.trim(), value.trim());
             }
         });
-        Set<String> missing = new TreeSet<>(flowEnvironmentService.collectRequiredEnvVars(flow));
+        Set<String> missing = new TreeSet<>(envVarScanner.collectRequiredEnvVars(flowParser.parse(challenger.getFlowYaml())));
         missing.removeAll(env.keySet());
         if (!missing.isEmpty()) throw new ValidationException("Missing env variables: " + String.join(", ", missing));
         return env;

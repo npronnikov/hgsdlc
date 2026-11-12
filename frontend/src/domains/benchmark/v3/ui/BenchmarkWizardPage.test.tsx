@@ -35,7 +35,7 @@ vi.mock('@domains/runtime/run-launch/api/runLaunchApi', () => ({
 vi.mock('@domains/runtime/flow-editor/api', () => ({
   fetchVersions: vi.fn().mockResolvedValue([{ flow_id: 'challenger', version: '1',
     canonical_name: 'challenger', status: 'published' }]),
-  fetchFlowVersion: vi.fn().mockResolvedValue({ flow_yaml: 'env_fields: [{key: ticket_number, title: Номер тикета, hint: "Например, PROJ-123"}]\nnodes:\n  - type: ai\n    instruction: "Use ${env.UNDECLARED}"\n' }),
+  fetchFlowVersion: vi.fn().mockResolvedValue({ flow_yaml: 'env_fields: [{key: ticket_number, title: Номер тикета, hint: "Например, PROJ-123"}]\nnodes:\n  - type: ai\n    instruction: "Use ${env.ticket_number}"\n' }),
   querySkills: vi.fn().mockResolvedValue([{ canonical: 'review@1', name: 'Review', version: '1',
     codingAgent: 'qwen', status: 'published', lifecycleStatus: 'active' }]),
   querySubagents: vi.fn().mockResolvedValue([{ canonical: 'security@1', name: 'Security', version: '1',
@@ -77,7 +77,7 @@ describe('BenchmarkWizardPage localization', () => {
     vi.mocked(fetchExternalGatePreflight).mockReset().mockResolvedValue([]);
     vi.mocked(fetchVersions).mockReset().mockResolvedValue([{ flow_id: 'challenger', version: '1',
       canonical_name: 'challenger', status: 'published' }]);
-    vi.mocked(fetchFlowVersion).mockReset().mockResolvedValue({ flow_yaml: 'env_fields: [{key: ticket_number, title: Номер тикета, hint: "Например, PROJ-123"}]\nnodes:\n  - type: ai\n    instruction: "Use ${env.UNDECLARED}"\n' });
+    vi.mocked(fetchFlowVersion).mockReset().mockResolvedValue({ flow_yaml: 'env_fields: [{key: ticket_number, title: Номер тикета, hint: "Например, PROJ-123"}]\nnodes:\n  - type: ai\n    instruction: "Use ${env.ticket_number}"\n' });
   });
 
   it('copies saved cases before changing the basket in the editor', async () => {
@@ -163,7 +163,6 @@ describe('BenchmarkWizardPage localization', () => {
     expect(await screen.findByText('Сценарий 1 · эталон')).toBeInTheDocument();
     const envInput = await screen.findByLabelText('Номер тикета');
     expect(envInput).toHaveAttribute('placeholder', 'Например, PROJ-123');
-    expect(screen.queryByLabelText('env.UNDECLARED')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Продолжить' })).toBeDisabled();
     fireEvent.change(envInput, { target: { value: 'TICKET-42' } });
     expect(screen.getByRole('button', { name: 'Продолжить' })).toBeEnabled();
@@ -213,12 +212,13 @@ describe('BenchmarkWizardPage localization', () => {
 
   });
 
-  it('does not ask for template references when the flow has no declarations', async () => {
+  it('keeps flow inputs without env_fields and does not add adapter inputs', async () => {
     await i18n.changeLanguage('en');
-    vi.mocked(fetchFlowVersion).mockResolvedValue({ flow_yaml: 'nodes: [{type: ai, instruction: "Use env.KEY"}]' });
+    vi.mocked(fetchFlowVersion).mockResolvedValue({ flow_yaml: 'nodes: [{type: ai, instruction: "Use env.ticket_number"}]' });
     vi.mocked(fetchExternalGatePreflight).mockResolvedValue([{ node_id: 'approval', adapter_type: 'jenkins', status: 'ok',
       active_adapters: [{ id: 'jenkins', display_name: 'Jenkins CI', referenced_env_keys: ['KEY'] }] }]);
     render(<MemoryRouter initialEntries={['/benchmark/new?benchmarkId=benchmark']}><BenchmarkWizardPage /></MemoryRouter>);
+    fireEvent.change(await screen.findByLabelText('env.ticket_number'), { target: { value: 'TICKET-42' } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled());
     expect(screen.queryByLabelText('env.KEY')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Номер тикета')).not.toBeInTheDocument();
@@ -251,7 +251,7 @@ describe('BenchmarkWizardPage localization', () => {
     await i18n.changeLanguage('en');
     vi.mocked(fetchExternalGatePreflight).mockResolvedValue([{ node_id: 'approval', adapter_type: 'jenkins', status: 'ok',
       active_adapters: [{ id: 'jenkins', display_name: 'Jenkins CI', referenced_env_keys: ['branch'] }] }]);
-    vi.mocked(fetchFlowVersion).mockResolvedValue({ flow_yaml: 'env_fields: [{key: ticket_number, title: Номер тикета, hint: "Например, PROJ-123"}]\nnodes:\n  - id: implement\n    type: ai\n    mcp_refs: [docs]\n    instruction: "Use ${env.UNDECLARED}"\n' });
+    vi.mocked(fetchFlowVersion).mockResolvedValue({ flow_yaml: 'env_fields: [{key: ticket_number, title: Номер тикета, hint: "Например, PROJ-123"}]\nnodes:\n  - id: implement\n    type: ai\n    mcp_refs: [docs]\n    instruction: "Use ${env.ticket_number}"\n' });
     render(<MemoryRouter initialEntries={['/benchmark/new?benchmarkId=benchmark']}><BenchmarkWizardPage /></MemoryRouter>);
     const section = await screen.findByRole('region', { name: 'Launch parameters for Flow 2 · Challenger' });
     expect(within(section).queryByRole('button')).not.toBeInTheDocument();

@@ -45,7 +45,7 @@ import { fetchProjects, type RunModelPreflightResponse } from '@domains/runtime/
 import { repositoryAliases, type PipelineProject } from '@domains/project/pipeline';
 import {
   buildRepositoryMappingState,
-  collectDeclaredEnvKeys,
+  collectRequiredEnvVarsFromNodes,
   extractFlowRepositoryAliases,
   mergeRepositoryAliasMappingForSelection,
   type RepositoryAliasMapping,
@@ -819,7 +819,8 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
         const parsed = parseYaml(draftFlow?.flow_yaml || '') as
           | { nodes?: unknown; multirepository?: boolean; env_fields?: EnvField[] }
           | null;
-        envKeys = collectDeclaredEnvKeys(parsed?.env_fields);
+        const rawNodes = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
+        envKeys = collectRequiredEnvVarsFromNodes(rawNodes);
         envFields = parsed?.env_fields;
         nextIsMultirepository = Boolean(parsed?.multirepository);
         nextDraftFlowAliases = nextIsMultirepository ? extractFlowRepositoryAliases(parsed) : [];

@@ -80,7 +80,7 @@ public class RunLifecycleService {
     private final RunWorkspaceBootstrap runWorkspaceBootstrap;
     private final RevisitWorkspaceService revisitWorkspaceService;
     private final ProjectRepository projectRepository;
-    private final FlowEnvironmentService flowEnvironmentService;
+    private final AiInstructionEnvVarScanner aiInstructionEnvVarScanner;
     private final AuthorizationService authorizationService;
     private final ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService externalGateBindingService;
     private final RunRepositorySelectionService runRepositorySelectionService;
@@ -187,9 +187,8 @@ public class RunLifecycleService {
             metadata.put("confirmation", modelResolution.confirmation().name().toLowerCase(Locale.ROOT));
             modelResolutionJson = jsonPayloads.toJson(metadata);
         }
-        Set<String> requiredEnvVars = flowEnvironmentService.collectRequiredEnvVars(flowModel);
-        Map<String, Object> environment = flowEnvironmentService.declaredValues(flowModel, command.env());
-        Set<String> providedEnvVars = collectProvidedEnvVars(environment);
+        Set<String> requiredEnvVars = aiInstructionEnvVarScanner.collectRequiredEnvVars(flowModel);
+        Set<String> providedEnvVars = collectProvidedEnvVars(command.env());
         Set<String> missingEnvVars = new TreeSet<>(requiredEnvVars);
         missingEnvVars.removeAll(providedEnvVars);
         if (!missingEnvVars.isEmpty()) {
@@ -262,7 +261,7 @@ public class RunLifecycleService {
                 ? RunPublishStatus.PENDING
                 : RunPublishStatus.SKIPPED;
 
-        String environmentJson = jsonPayloads.toJson(environment);
+        String environmentJson = jsonPayloads.toJson(command.env() == null ? Map.of() : command.env());
         String createdBy = identityPort.resolveActorId(user);
         externalGateBindingService.validateParameters(RunEntity.builder()
                         .id(runId).projectId(project.getId()).flowCanonicalName(flowVersion.getCanonicalName())
@@ -288,7 +287,7 @@ public class RunLifecycleService {
                     publishMode.apiValue(),
                     gateMode.name().toLowerCase(Locale.ROOT),
                     debugMode,
-                    environment,
+                    command.env() == null ? Map.of() : command.env(),
                     command.outboundHooks().stream().map(RunOutboundHookEntry::hookId).toList(),
                     command.repositoryAliases(),
                     flowRepositoryAlias,
@@ -312,7 +311,7 @@ public class RunLifecycleService {
                             command.projectId(),
                             flowModel,
                             flowVersion.getCodingAgent(),
-                            stringifyEnv(environment)
+                            stringifyEnv(command.env())
                     );
             applyResolvedMcpRefs(flowModel, mcpSnapshot);
             // M1 (tx audit): сериализация снапшота и построение repo-биндингов — до TX;
