@@ -206,6 +206,7 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
             where r.projectId = :projectId
               and r.status = ru.hgd.sdlc.domain.execution.RunStatus.COMPLETED
               and r.debugMode = false
+              and r.launchSource <> ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK
               and r.flowCanonicalName not like 'benchmark:%'
               and r.finishedAt is not null
               and r.finishedAt >= :finishedFromInclusive
