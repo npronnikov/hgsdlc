@@ -9,9 +9,9 @@ vi.mock('../api', async () => ({ ...await vi.importActual<typeof import('../api'
   fetchScheduleGatePreflight: vi.fn() }));
 
 const single = [{ node_id: 'gate-a', adapter_type: 'jenkins', status: 'ok',
-  active_adapters: [{ id: 'jenkins@one', display_name: 'One' }] }];
+  active_adapters: [{ id: 'jenkins@one', display_name: 'One', referenced_env_keys: ['KEY'] }] }];
 const multiple = [{ node_id: 'gate-a', adapter_type: 'jenkins', status: 'choice_required',
-  active_adapters: [{ id: 'jenkins@one', display_name: 'One' },
+  active_adapters: [{ id: 'jenkins@one', display_name: 'One', referenced_env_keys: ['KEY'] },
     { id: 'jenkins@two', display_name: 'Two' }] }];
 
 function deferred<T>() {
@@ -94,6 +94,7 @@ describe('ScheduleExternalGateBindings', () => {
     await waitFor(() => expect(form.getFieldValue(['external_gate_bindings', 'gate-a']))
       .toBe('jenkins@one'));
     expect(screen.getByText(/only ACTIVE adapter/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText('env.KEY')).not.toBeInTheDocument();
     act(() => form.setFieldValue('flow_id', 'flow-b'));
     const selector = await screen.findByRole('combobox', { name: /gate-a/ });
     expect(form.getFieldValue(['external_gate_bindings', 'gate-a'])).toBeUndefined();

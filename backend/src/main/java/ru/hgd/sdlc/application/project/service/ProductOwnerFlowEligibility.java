@@ -5,7 +5,7 @@ import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
-import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
+import ru.hgd.sdlc.application.execution.service.FlowEnvironmentService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
@@ -18,15 +18,15 @@ public class ProductOwnerFlowEligibility {
     private final CatalogContentResolver contentResolver;
     private final FlowYamlParser parser;
     private final SettingsService settings;
-    private final AiInstructionEnvVarScanner envScanner;
+    private final FlowEnvironmentService flowEnvironmentService;
 
     public ProductOwnerFlowEligibility(WorkflowRepository workflows, CatalogContentResolver contentResolver,
-            FlowYamlParser parser, SettingsService settings, AiInstructionEnvVarScanner envScanner) {
+            FlowYamlParser parser, SettingsService settings, FlowEnvironmentService flowEnvironmentService) {
         this.workflows = workflows;
         this.contentResolver = contentResolver;
         this.parser = parser;
         this.settings = settings;
-        this.envScanner = envScanner;
+        this.flowEnvironmentService = flowEnvironmentService;
     }
 
     public FlowModel requireLaunchable(String canonicalName) {
@@ -46,7 +46,7 @@ public class ProductOwnerFlowEligibility {
         if (model.isMultirepositoryEnabled()) {
             throw new ValidationException("Multirepository flow cannot be launched by product owner: " + canonicalName);
         }
-        if (!envScanner.collectRequiredEnvVars(model).isEmpty()) {
+        if (!flowEnvironmentService.collectRequiredEnvVars(model).isEmpty()) {
             throw new ValidationException("Flow requires environment variables: " + canonicalName);
         }
         return model;

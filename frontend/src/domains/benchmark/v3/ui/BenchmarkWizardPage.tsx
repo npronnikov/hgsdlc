@@ -20,7 +20,7 @@ export function BenchmarkWizardPage(): JSX.Element {
   const dateLocale = i18n.resolvedLanguage?.startsWith('ru') ? 'ru-RU' : 'en-US';
   const {
     step, setStep, draft, update, judgeDefaults, projects, flowOptions, referenceFlowOptions, challengerIsDraft,
-    aliases, requiredEnvVars, gateNodes, gateEnvVars, comparisonMode,
+    aliases, requiredEnvVars, gateNodes, comparisonMode,
     models, modelsLoading, modelsError, setModelsReload, catalogLoading, catalogError, setCatalogReload,
     skillOptions, subagentOptions, basket, sources, busy, loading, error, setError, selected, canContinue,
     changeScope, toggleSource, save,
@@ -160,8 +160,8 @@ export function BenchmarkWizardPage(): JSX.Element {
             <dt>{t('benchRebuild.candidateRunModel')}</dt><dd>{draft.runModel}</dd>
             <dt>{t('benchRebuild.modeGates')}</dt><dd><BenchmarkBadge value={comparisonMode} /><BenchmarkBadge value={draft.gateMode} /></dd>
             <dt>{t('benchRebuild.aliases')}</dt><dd>{draft.aliases.join(', ')}</dd>
-            {requiredEnvVars.length + gateEnvVars.length > 0 && <><dt>{t('runLaunch.envVarsTitle')}</dt>
-              <dd>{[...requiredEnvVars, ...gateEnvVars].join(', ')}</dd></>}
+            {requiredEnvVars.length > 0 && <><dt>{t('runLaunch.envVarsTitle')}</dt>
+              <dd>{requiredEnvVars.join(', ')}</dd></>}
             {gateNodes.length > 0 && <><dt>{t('runLaunch.externalGatesTitle')}</dt>
               <dd>{gateNodes.map((node) => `${node.node_id}: ${node.active_adapters.find((adapter) => adapter.id === draft.externalGateBindings[node.node_id])?.display_name
                 || node.active_adapters[0]?.display_name || '—'}`).join(', ')}</dd></>}

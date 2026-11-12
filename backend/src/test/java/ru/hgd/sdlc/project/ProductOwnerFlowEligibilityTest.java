@@ -6,7 +6,7 @@ import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
-import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
+import ru.hgd.sdlc.application.execution.service.FlowEnvironmentService;
 import ru.hgd.sdlc.application.project.service.ProductOwnerFlowEligibility;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
@@ -27,7 +27,7 @@ class ProductOwnerFlowEligibilityTest {
     private final CatalogContentResolver content = mock(CatalogContentResolver.class);
     private final FlowYamlParser parser = mock(FlowYamlParser.class);
     private final SettingsService settings = mock(SettingsService.class);
-    private final AiInstructionEnvVarScanner scanner = mock(AiInstructionEnvVarScanner.class);
+    private final FlowEnvironmentService scanner = mock(FlowEnvironmentService.class);
     private final FlowModel model = mock(FlowModel.class);
     private final ProductOwnerFlowEligibility eligibility = new ProductOwnerFlowEligibility(
             workflows, content, parser, settings, scanner);

@@ -4,4 +4,4 @@
  * для обратной совместимости потребителей внутри домена runtime.
  */
 
-export { collectRequiredEnvVarsFromNodes, buildEnvObject } from '@shared/lib/envVariables';
+export { collectDeclaredEnvKeys, buildEnvObject } from '@shared/lib/envVariables';

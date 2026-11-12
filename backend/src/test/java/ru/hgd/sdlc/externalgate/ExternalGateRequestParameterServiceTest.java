@@ -20,6 +20,7 @@ import static org.mockito.Mockito.when;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -43,7 +44,7 @@ class ExternalGateRequestParameterServiceTest {
         var run = run();
         var resolved = parameters.resolve(provider.parseAndValidate(YAML), run);
         assertThat(resolved.getFirst().value()).isEqualTo(run.getId() + "-staging");
-        assertThat(resolved.get(1).value()).isEqualTo("default");
+        assertThat(resolved.get(1).value()).isEmpty();
         verifyNoInteractions(nodes);
     }
 
@@ -57,19 +58,26 @@ class ExternalGateRequestParameterServiceTest {
         adapter.setConfigYaml(YAML.replace("env.NAME", "env.OTHER"));
         var restarted = service();
         assertThat(restarted.resolve(provider.parseAndValidate(bindingYaml), storedRun)).isEqualTo(first);
-        assertThatThrownBy(() -> restarted.validate(adapter, "gate", storedRun))
-                .hasMessageContaining("TEMPLATE_VAR_UNRESOLVED");
+        assertThat(restarted.resolve(provider.parseAndValidate(adapter.getConfigYaml()), storedRun)
+                .getFirst().value()).isEqualTo(storedRun.getId() + "-");
     }
 
     @Test
-    void preflightExposesNamesWithoutValuesAndValidationNamesTheParameter() {
+    void adapterReferencesNeverRequireNewRunInputs() {
         assertThat(parameters.referencedEnvironment(adapter())).containsExactly("NAME", "OPTIONAL");
         var missing = run();
         missing.setEnvironmentJson("{}");
-        assertThatThrownBy(() -> parameters.validate(adapter(), "gate", missing))
-                .hasMessageContaining("adapter jenkins@test", "node gate", "CUSTOM", "TEMPLATE_VAR_UNRESOLVED")
-                .hasMessageNotContaining("${")
-                .hasMessageNotContaining("staging");
+        assertThatCode(() -> parameters.validate(adapter(), "gate", missing)).doesNotThrowAnyException();
+        assertThat(parameters.resolve(provider.parseAndValidate(YAML), missing).getFirst().value())
+                .isEqualTo(missing.getId() + "-");
+        assertThat(missing.getEnvironmentJson()).isEqualTo("{}");
+    }
+
+    @Test
+    void missingBracketReferenceIsEmptyEvenWithTemplateFallback() {
+        var config = provider.parseAndValidate(YAML.replace("${run.id}-${env.NAME}",
+                "${env[\"KEY\"]!\"some-text-value\"}"));
+        assertThat(parameters.resolve(config, run()).getFirst().value()).isEmpty();
     }
 
     @Test

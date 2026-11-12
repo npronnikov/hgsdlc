@@ -210,7 +210,7 @@ export {
 } from './humanInputArtifacts';
 
 export {
-  collectRequiredEnvVarsFromNodes,
+  collectDeclaredEnvKeys,
   buildEnvObject,
 } from './envVariables';
 

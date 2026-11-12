@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { listProjects, type Project } from '@domains/project/projects';
 import { fetchFlows, preflightRunModels, parseFlowSnapshot, useExternalGatePreflight, externalGateLaunchReady,
   type CodingAgentModel } from '@domains/runtime/run-launch';
-import { collectExternalGateEnvKeys, collectRequiredEnvVarsFromNodes } from '@shared/lib/envVariables';
+import { collectDeclaredEnvKeys, type EnvField } from '@shared/lib/envVariables';
 import { fetchFlowVersion, fetchVersions, querySkills, querySubagents } from '@domains/runtime/flow-editor';
 import type { CatalogItem } from '@domains/runtime/lib';
 import type { PipelineFlow } from '@domains/project/pipeline';
@@ -61,6 +61,7 @@ export function useBenchmarkWizard() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [flows, setFlows] = useState<PipelineFlow[]>([]);
   const [requiredEnvVars, setRequiredEnvVars] = useState<string[]>([]);
+  const [envFields, setEnvFields] = useState<EnvField[]>();
   const [candidateNodes, setCandidateNodes] = useState<Record<string, unknown>[]>([]);
   const [envFlow, setEnvFlow] = useState<string | null>(null);
   const [envLoading, setEnvLoading] = useState(false);
@@ -131,15 +132,16 @@ export function useBenchmarkWizard() {
 
   useEffect(() => {
     const flow = flows.find((item) => item.canonical_name === draft.challengerFlow);
-    if (!flow) { setRequiredEnvVars([]); setCandidateNodes([]); setEnvFlow(null); return; }
+    if (!flow) { setRequiredEnvVars([]); setEnvFields(undefined); setCandidateNodes([]); setEnvFlow(null); return; }
     let active = true;
     setEnvLoading(true); setEnvError(null); setEnvFlow(null); setCandidateNodes([]);
     fetchFlowVersion(flow.flow_id, flow.version || '')
       .then((details) => {
         if (!active) return;
-        const nodes = parseFlowSnapshot(details.flow_yaml).rawNodes;
+        const { rawNodes: nodes, snapshot } = parseFlowSnapshot(details.flow_yaml);
         setCandidateNodes(nodes);
-        setRequiredEnvVars(collectRequiredEnvVarsFromNodes(nodes));
+        setEnvFields(snapshot?.env_fields);
+        setRequiredEnvVars(collectDeclaredEnvKeys(snapshot?.env_fields));
         setEnvFlow(draft.challengerFlow || null);
       })
       .catch((cause) => { if (active) setEnvError(cause instanceof Error ? cause.message : t('benchRebuild.loadFailed')); })
@@ -165,7 +167,6 @@ export function useBenchmarkWizard() {
   const gateLoading = gatePreflight.loading;
   const gateError = gatePreflight.error
     ? gatePreflight.error instanceof Error ? gatePreflight.error.message : t('benchRebuild.loadFailed') : null;
-  const gateEnvVars = collectExternalGateEnvKeys(gateNodes, draft.externalGateBindings, requiredEnvVars);
 
   useEffect(() => {
     if (!gateCurrent || gateLoading || gateError) return;
@@ -291,7 +292,7 @@ export function useBenchmarkWizard() {
         additionalInstruction: draft.additionalInstruction.trim(),
         skills: draft.skills, subagents: draft.subagents,
         additionalSchemaJson: draft.additionalSchemaJson.trim() || undefined,
-        env: Object.fromEntries(Object.entries(draft.env).filter(([key]) => key.trim())
+        env: Object.fromEntries(Object.entries(draft.env).filter(([key]) => requiredEnvVars.includes(key))
           .map(([key, value]) => [key.trim(), value.trim()])),
         externalGateBindings: draft.externalGateBindings,
       };
@@ -329,7 +330,7 @@ export function useBenchmarkWizard() {
 
   return {
     step, setStep, draft, update, judgeDefaults, projects, flowOptions, referenceFlowOptions, challengerIsDraft,
-    aliases, envLoading, envError, requiredEnvVars, envFlow, gateLoading, gateError, gateNodes, gateEnvVars, candidatePreflight, candidateNodes, comparisonMode,
+    aliases, envLoading, envError, requiredEnvVars, envFields, envFlow, gateLoading, gateError, gateNodes, candidatePreflight, candidateNodes, comparisonMode,
     models, modelsLoading, modelsError, setModelsReload, catalogLoading, catalogError, setCatalogReload,
     skillOptions, subagentOptions, basket, sources, busy, loading, error, setError, selected, canContinue,
     changeScope, toggleSource, save,

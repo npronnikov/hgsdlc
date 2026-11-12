@@ -6,9 +6,7 @@
  * (05-decision.md §5.7).
  */
 
-type RawNode = Record<string, unknown> | null | undefined;
-
-/** Optional YAML display metadata. It never supplies values or adds required inputs. */
+/** YAML declarations are the sole source of launch inputs. */
 export interface EnvField {
   key: string;
   title: string;
@@ -25,64 +23,10 @@ export function envVariableHint(fields: EnvField[] | null | undefined, key: stri
   return typeof hint === 'string' ? hint.trim() || undefined : undefined;
 }
 
-export interface ExternalGateEnvironmentNode {
-  node_id: string;
-  active_adapters: { id: string; referenced_env_keys?: string[] }[];
-}
-
-/** Adapter references are hints, not required fields: only the backend can evaluate fallback. */
-export function collectExternalGateEnvKeys(nodes: ExternalGateEnvironmentNode[],
-  bindings: Record<string, string> = {}, existingKeys: string[] = []): string[] {
-  const keys = new Set<string>();
-  const existing = new Set(existingKeys);
-  for (const node of nodes) {
-    const selectedId = bindings[node.node_id];
-    const adapter = selectedId ? node.active_adapters.find(item => item.id === selectedId)
-      : node.active_adapters.length === 1 ? node.active_adapters[0] : undefined;
-    for (const key of adapter?.referenced_env_keys ?? []) {
-      if (!existing.has(key)) keys.add(key);
-    }
-  }
-  return [...keys].sort((a, b) => a.localeCompare(b));
-}
-
-// LHS <#assign env.X = ...> задаёт переменную, а не требует её (parity AiInstructionEnvVarScanner)
-function isAssignLeftSide(instruction: string, matchStart: number): boolean {
-  const assignStart = instruction.lastIndexOf('<#assign', matchStart);
-  if (assignStart < 0) return false;
-  const assignEnd = instruction.indexOf('>', assignStart);
-  if (assignEnd < 0 || matchStart > assignEnd) return false;
-  const eq = instruction.indexOf('=', assignStart);
-  if (eq < 0 || eq > assignEnd) return false;
-  return matchStart < eq;
-}
-
-export function collectRequiredEnvVarsFromNodes(nodes: RawNode[] = []): string[] {
-  const required = new Set<string>();
-  const dot = /\benv\.([A-Za-z_][A-Za-z0-9_]*)/g;
-  const bracket = /\benv\[(?:"([^"]+)"|'([^']+)')\]/g;
-
-  nodes.forEach((node) => {
-    const kind = String(node?.type ?? node?.node_kind ?? '').trim().toLowerCase();
-    if (kind !== 'ai') {
-      return;
-    }
-    const instruction = String(node?.instruction ?? '');
-    for (const match of instruction.matchAll(dot)) {
-      const g = match[1];
-      if (g !== undefined && !isAssignLeftSide(instruction, match.index ?? 0)) {
-        required.add(g);
-      }
-    }
-    for (const match of instruction.matchAll(bracket)) {
-      const g = match[1] ?? match[2];
-      if (g !== undefined && !isAssignLeftSide(instruction, match.index ?? 0)) {
-        required.add(g);
-      }
-    }
-  });
-
-  return [...required].sort((a, b) => a.localeCompare(b));
+export function collectDeclaredEnvKeys(fields?: EnvField[] | null): string[] {
+  if (!Array.isArray(fields)) return [];
+  return [...new Set(fields.filter((field) => typeof field?.key === 'string' && field.key.trim())
+    .map((field) => field.key))];
 }
 
 export function buildEnvObject(values: Record<string, unknown> = {}): Record<string, unknown> {

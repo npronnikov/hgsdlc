@@ -944,6 +944,20 @@ describe('useRunLaunchPrefill composed with useRunLaunchForm', () => {
     vi.clearAllMocks();
   });
 
+  it.each([
+    ['env_fields: [{key: TEAM, title: Team}]\n', ['TEAM']],
+    ['', []],
+  ])('takes launch inputs only from declarations: %s', async (declarations, expected) => {
+    vi.mocked(fetchFlowDetails).mockResolvedValue({ ...FLOW_DETAILS,
+      flow_yaml: declarations + 'nodes: [{id: n1, type: ai, instruction: "Use env.UNDECLARED"}]' });
+    const holder: VmHolder = { current: null };
+    render(<MemoryRouter initialEntries={['/run-launch?retryRunId=run-1']}>
+      <ComposedProbe holder={holder} />
+    </MemoryRouter>);
+    await waitFor(() => expect(message.info).toHaveBeenCalled());
+    expect(holder.current?.requiredEnvVars).toEqual(expected);
+  });
+
   it('prefill survives form resets and reaches validateFields', async () => {
     const holder: VmHolder = { current: null };
     render(

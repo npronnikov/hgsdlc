@@ -3,16 +3,12 @@ import type { FormInstance } from 'antd';
 import { useTranslation } from 'react-i18next';
 import type { FlowOption, ScheduleRecord } from '../model';
 import { useScheduleExternalGateBindings } from '../hooks/useScheduleExternalGateBindings';
-import { ExternalGateEnvironmentFields } from '@shared/ui/ExternalGateEnvironmentFields';
-import type { EnvField } from '@shared/lib/envVariables';
 
-export function ScheduleExternalGateBindings({ form, open, flows, editingSchedule, existingEnvKeys, envFields }: {
+export function ScheduleExternalGateBindings({ form, open, flows, editingSchedule }: {
   form: FormInstance;
   open: boolean;
   flows: FlowOption[];
   editingSchedule: ScheduleRecord | null;
-  existingEnvKeys?: string[];
-  envFields?: EnvField[];
 }): JSX.Element | null {
   const { t } = useTranslation();
   const { projectId, flowName, nodes, loading, error } = useScheduleExternalGateBindings({
@@ -44,6 +40,5 @@ export function ScheduleExternalGateBindings({ form, open, flows, editingSchedul
             placeholder={t('schedule.externalGatesChoose')} />
         </Form.Item>;
     })}
-    <ExternalGateEnvironmentFields nodes={nodes} existingKeys={existingEnvKeys} envFields={envFields} />
   </div>;
 }

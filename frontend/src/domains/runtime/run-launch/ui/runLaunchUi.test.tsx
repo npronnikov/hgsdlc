@@ -27,7 +27,7 @@ function FormHarness({ onForm }: { onForm: (form: ReturnType<typeof Form.useForm
             status: 'choice_required',
             active_adapters: [
               { id: 'jenkins@one', display_name: 'One' },
-              { id: 'jenkins@two', display_name: 'Two' },
+              { id: 'jenkins@two', display_name: 'Two', referenced_env_keys: ['KEY'] },
             ],
           },
         ]}
@@ -57,6 +57,8 @@ describe('ExternalGateSection', () => {
     });
     const validated = (await form!.validateFields()) as { external_gate_bindings?: Record<string, string> };
     expect(validated.external_gate_bindings).toEqual({ 'e2e-gate': 'jenkins@two' });
+    expect(screen.queryByLabelText('env.KEY')).not.toBeInTheDocument();
+    expect(validated).not.toHaveProperty('env');
   });
 
   it('shows a single adapter as the selected dropdown option and explains the mapping', async () => {
@@ -68,13 +70,14 @@ describe('ExternalGateSection', () => {
             { node_id: 'g1', adapter_type: 'jenkins', status: 'missing', active_adapters: [] },
             {
               node_id: 'g2', adapter_type: 'jenkins', status: 'ok',
-              active_adapters: [{ id: 'jenkins@only', display_name: 'Only' }],
+              active_adapters: [{ id: 'jenkins@only', display_name: 'Only', referenced_env_keys: ['KEY'] }],
             },
           ]}
         />
       </Form>,
     );
     expect(screen.getByTestId('run-launch-external-gates')).toBeInTheDocument();
+    expect(screen.queryByLabelText('env.KEY')).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'External gates' })).toHaveClass('run-launch-required-label');
     const table = screen.getByRole('table', { name: 'External gates' });
     expect(table).toHaveTextContent('Node');

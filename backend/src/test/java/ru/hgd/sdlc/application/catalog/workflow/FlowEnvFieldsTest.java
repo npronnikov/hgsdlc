@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.catalog.CatalogTextLength;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
-import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
+import ru.hgd.sdlc.application.execution.service.FlowEnvironmentService;
 import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -43,11 +43,15 @@ class FlowEnvFieldsTest {
             """;
 
     @Test
-    void preservesDeclarationsInSnapshotWithoutChangingRequiredInputs() throws Exception {
+    void preservesDeclaredInputsInSnapshotWithoutInferringTemplateReferences() throws Exception {
         FlowModel flow = parser.parse(yaml + declarations);
         assertTrue(new FlowValidator(CatalogTextLength.CODE_POINTS).validate(flow).isEmpty());
-        assertEquals(new AiInstructionEnvVarScanner().collectRequiredEnvVars(parser.parse(yaml)),
-                new AiInstructionEnvVarScanner().collectRequiredEnvVars(flow));
+        var environment = new FlowEnvironmentService();
+        assertTrue(environment.collectRequiredEnvVars(parser.parse(yaml)).isEmpty());
+        assertEquals(java.util.Set.of("ticket_number", "unused"), environment.collectRequiredEnvVars(flow));
+        assertEquals(java.util.Map.of("unused", "value"), environment.declaredValues(flow,
+                java.util.Map.of("unused", "value", "UNDECLARED", "ignored")));
+        assertTrue(environment.declaredValues(flow, java.util.Map.of("ticket_number", " ")).isEmpty());
         String snapshot = json.writeValueAsString(flow);
         flow.setEnvFields(null);
         FlowModel restored = json.readValue(snapshot, FlowModel.class);

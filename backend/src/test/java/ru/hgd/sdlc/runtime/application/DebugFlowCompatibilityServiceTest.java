@@ -10,7 +10,7 @@ import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
-import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
+import ru.hgd.sdlc.application.execution.service.FlowEnvironmentService;
 import ru.hgd.sdlc.application.execution.support.DebugFlowCompatibilityService;
 import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
@@ -38,7 +38,7 @@ class DebugFlowCompatibilityServiceTest {
     @BeforeEach
     void setUp() throws Exception {
         compatibility = new DebugFlowCompatibilityService(flows, content, parser, refs,
-                new AiInstructionEnvVarScanner(), json);
+                new FlowEnvironmentService(), json);
         var sourceModel = parser.parse(baseYaml());
         sourceModel.setCodingAgent("codex");
         run = RunEntity.builder()
@@ -72,15 +72,15 @@ class DebugFlowCompatibilityServiceTest {
 
     @Test
     void permitsEnvDisplayEditsButKeepsOriginalSnapshotAndRequiredKeys() throws Exception {
-        String snapshot = run.getFlowSnapshotJson();
         String named = baseYaml() + "\nenv_fields: [{key: TOKEN, title: Token, hint: Example}]\n";
-        when(content.resolveFlowYaml(draft)).thenReturn(named);
+        run.setDebugFlowBaselineJson(json.writeValueAsString(parser.parseNormalizedTree(named)));
+        String snapshot = run.getFlowSnapshotJson();
+        when(content.resolveFlowYaml(draft)).thenReturn(named.replace("title: Token, hint: Example", "title: Токен, hint: Подсказка"));
         assertDoesNotThrow(() -> compatibility.check(run, 7));
         assertEquals(snapshot, run.getFlowSnapshotJson());
-        run.setDebugFlowBaselineJson(json.writeValueAsString(parser.parseNormalizedTree(named)));
         when(content.resolveFlowYaml(draft)).thenReturn(baseYaml());
-        assertDoesNotThrow(() -> compatibility.check(run, 7));
-        when(content.resolveFlowYaml(draft)).thenReturn(named.replace("env.TOKEN", "env.OTHER"));
+        assertThrows(ValidationException.class, () -> compatibility.check(run, 7));
+        when(content.resolveFlowYaml(draft)).thenReturn(named.replace("key: TOKEN", "key: OTHER"));
         assertThrows(ValidationException.class, () -> compatibility.check(run, 7));
     }
 
@@ -165,11 +165,13 @@ class DebugFlowCompatibilityServiceTest {
     }
 
     @Test
-    void rejectsChangedRequiredInstructionEnvNames() {
+    void instructionReferencesDoNotChangeDeclaredInputs() {
         when(content.resolveFlowYaml(draft)).thenReturn(baseYaml().replace("env.TOKEN", "env.OTHER"));
+        assertDoesNotThrow(() -> compatibility.check(run, 7));
+        when(content.resolveFlowYaml(draft)).thenReturn(baseYaml() + "\nenv_fields: [{key: OTHER, title: Other}]\n");
         ValidationException error = assertThrows(ValidationException.class, () -> compatibility.check(run, 7));
         assertEquals("FLOW_CHANGED_NEW_RUN_REQUIRED", error.getMessage());
-        assertTrue(error.getErrors().contains("nodes[0].instruction.env"));
+        assertTrue(error.getErrors().contains("env_fields"));
     }
 
     @Test
@@ -212,7 +214,7 @@ class DebugFlowCompatibilityServiceTest {
         var realRefs = new FlowReferenceValidationService(
                 mock(SkillRepository.class), mock(SubagentRepository.class), mcp);
         var service = new DebugFlowCompatibilityService(flows, content, parser, realRefs,
-                new AiInstructionEnvVarScanner(), json);
+                new FlowEnvironmentService(), json);
 
         assertDoesNotThrow(() -> service.check(run, 7));
         verifyNoInteractions(mcp);
