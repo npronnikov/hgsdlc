@@ -548,6 +548,7 @@ export function toNodeData(node: RawNode, isStart: boolean): FlowNodeData {
   const rawMutations = (node.expected_mutations ?? node.expectedMutations ?? []) as ArtifactEntry[];
   return {
     id: String(node.id ?? ''),
+    groupId: typeof node.group_id === 'string' ? node.group_id : undefined,
     title: String(node.title ?? ''),
     description: String(node.description ?? ''),
     nodeKind: kind as FlowNodeData['nodeKind'],

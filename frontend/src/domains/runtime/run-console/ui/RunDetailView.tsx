@@ -646,6 +646,8 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                         <LiveGraph
                           key={runId}
                           flowSnapshot={run.flow_snapshot}
+                          runStatus={run.status}
+                          graphIdentity={runId}
                           nodeExecutions={nodes}
                           activeNodeId={run.current_node_id}
                           selectedNodeId={selectedNodeId}

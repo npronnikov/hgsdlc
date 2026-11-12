@@ -1,0 +1,26 @@
+.flow-group {
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--border-strong, #94a3b8);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+  color: var(--text, #172033);
+  box-sizing: border-box;
+}
+.flow-group.is-expanded { background: color-mix(in srgb, var(--primary, #64748b) 5%, transparent); pointer-events: none; }
+.flow-group-header { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 10px 12px; min-height: 42px; box-sizing: border-box; pointer-events: auto; }
+.flow-group-toggle { display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: transparent; color: inherit; cursor: pointer; font: inherit; font-weight: 600; min-width: 0; flex: 1; text-align: left; }
+.flow-group-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flow-group-toggle:focus-visible { outline: 2px solid var(--primary, #6366f1); outline-offset: 3px; }
+.flow-group-status { width: 100%; padding-left: 20px; font-size: 11px; }
+.flow-group .flow-node-stop { position: static; }
+.flow-group.is-running { border-color: #6366f1; animation: flow-group-pulse 1.6s ease-in-out infinite; }
+.flow-group.is-waiting_gate, .flow-group.is-waiting_external_gate { border-color: #d97706; }
+.flow-group.is-failed, .flow-group.is-crashed { border-color: var(--danger, #dc2626); color: var(--danger, #dc2626); }
+.flow-group.is-cancelled { border-color: #d97706; }
+.flow-node.suppress-run-pulse, .flow-node.suppress-run-pulse * { animation: none !important; }
+.flow-outline-group { margin-top: 8px; }
+.flow-outline-group > .flow-group-toggle { width: 100%; padding: 8px; }
+.flow-outline-group-nodes { padding-left: 12px; }
+@keyframes flow-group-pulse { 50% { box-shadow: 0 0 0 5px #6366f12b; } }
+@media (prefers-reduced-motion: reduce) { .flow-group.is-running { animation: none; box-shadow: 0 0 0 3px #6366f12b; } }

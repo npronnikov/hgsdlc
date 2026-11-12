@@ -43,6 +43,7 @@ import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { setFlowEditorLiveState } from '@domains/assistant';
 
+import { useFlowGroupExpansion, useGroupedFlowGraph } from '../../flow-graph/useFlowGroups';
 import { FlowDirectionToggle } from '../../flow-graph/FlowDirectionToggle';
 import { edgeTypes } from '../../flow-graph/FlowEdge';
 import { NODE_KIND_META, nodeTypes } from '../../flow-graph/FlowNode';
@@ -53,7 +54,7 @@ import { useFlowEditor } from '../hooks/useFlowEditor';
 import { useFlowEditProposal } from '../hooks/useFlowEditProposal';
 import { canOpenDebugRun } from '../model/canOpenDebugRun';
 import { getExistingRouteKeys, getRouteTarget } from '../model/connectionUx';
-import { findFlowYamlNodeIdAtOffset, type ValidationIssue } from '../../lib';
+import { findFlowYamlNodeIdAtOffset, type FlowGraphNode, type ValidationIssue } from '../../lib';
 
 const { Text } = Typography;
 const EXISTING_CONNECTION_FEEDBACK_MS = 1600;
@@ -269,6 +270,7 @@ export function FlowEditorPage(): JSX.Element {
   const teamPublishRequestRef = useRef(0);
   const pageMountedRef = useRef(true);
   const saveContextIdentity = editor.draftIdentity ?? `${isCreateMode ? 'create' : 'flow'}\u0000${flowId ?? ''}`;
+  const groupExpansion = useFlowGroupExpansion(`${saveContextIdentity}\u0000${editor.flowVersion}`);
   const saveRouteContextRef = useRef<{
     identity: string;
     token: SaveContextToken;
@@ -732,6 +734,7 @@ export function FlowEditorPage(): JSX.Element {
       ...node,
       selected: node.id === issue.nodeId,
     })));
+    groupExpansion.expand(nodes.find((node) => node.id === issue.nodeId)?.data.groupId);
     setSelectedNodeId(issue.nodeId);
     setContextMenu(null);
     if (showYaml) {
@@ -750,23 +753,6 @@ export function FlowEditorPage(): JSX.Element {
     setPendingProblemNodeId(issue.nodeId);
   };
 
-  useEffect(() => {
-    if (!pendingProblemNodeId || showYaml || !flowInstance || activeFlowCanvasKey !== flowCanvasKey || layoutPending) {
-      return;
-    }
-    const targetNode = nodes.find((node) => node.id === pendingProblemNodeId);
-    if (targetNode) {
-      const focused = flowInstance.fitView({
-        nodes: [targetNode],
-        duration: 400,
-        padding: 1.25,
-        maxZoom: 1.2,
-      });
-      if (!focused) return;
-    }
-    problemFocusPendingRef.current = false;
-    setPendingProblemNodeId(null);
-  }, [activeFlowCanvasKey, flowCanvasKey, flowInstance, layoutPending, nodes, pendingProblemNodeId, showYaml]);
   const viewsMenu = {
     items: PANEL_OPTIONS.map(({ key, labelKey }) => {
       const isVisible = isPanelVisible(key);
@@ -820,7 +806,10 @@ export function FlowEditorPage(): JSX.Element {
 
   const handleOutlineSelect = (nodeId: string): void => {
     clearProblemFocus();
+    groupExpansion.expand(nodes.find((node) => node.id === nodeId)?.data.groupId);
     setSelectedNodeId(nodeId);
+    problemFocusPendingRef.current = true;
+    setPendingProblemNodeId(nodeId);
     setContextMenu(null);
   };
 
@@ -918,7 +907,7 @@ export function FlowEditorPage(): JSX.Element {
     applyConnection(sourceId, targetId, routeKey);
   }, [applyConnection, nodes, showExistingConnectionFeedback]);
 
-  const nodesForCanvas = useMemo(() => {
+  const nodesForCanvas = useMemo<FlowGraphNode[]>(() => {
     if (layoutPending && !hasLayoutForCurrentNodes) {
       return [];
     }
@@ -1005,6 +994,35 @@ export function FlowEditorPage(): JSX.Element {
     });
   }, [connectionSourceNodeId, edges, getRouteOptions, nodes, recentExistingConnection, selectedNodeId, t]);
 
+  const groupedGraph = useGroupedFlowGraph({
+    nodes: nodesForCanvas, edges: edgesForCanvas, groups: flowMeta.groups,
+    expanded: groupExpansion.expanded, toggle: groupExpansion.toggle, direction: graphDirection,
+  });
+
+  useEffect(() => {
+    if (!groupedGraph.revision || groupedGraph.pending || !flowInstance || showYaml || problemFocusPendingRef.current) return;
+    const timer = setTimeout(() => { void flowInstance.fitView({ duration: 300, padding: 0.15 }); }, 50);
+    return () => clearTimeout(timer);
+  }, [groupedGraph.revision, groupedGraph.pending, flowInstance, showYaml]);
+
+  useEffect(() => {
+    if (!pendingProblemNodeId || showYaml || !flowInstance || activeFlowCanvasKey !== flowCanvasKey || layoutPending || groupedGraph.pending) {
+      return;
+    }
+    const targetNode = (groupedGraph.revision ? groupedGraph.nodes : nodes).find((node) => node.id === pendingProblemNodeId);
+    if (!targetNode) return;
+    if (targetNode) {
+      const focused = flowInstance.fitView({
+        nodes: [targetNode],
+        duration: 400,
+        padding: 1.25,
+        maxZoom: 1.2,
+      });
+      if (!focused) return;
+    }
+    problemFocusPendingRef.current = false;
+    setPendingProblemNodeId(null);
+  }, [activeFlowCanvasKey, flowCanvasKey, flowInstance, layoutPending, nodes, pendingProblemNodeId, showYaml, groupedGraph.pending, groupedGraph.revision]);
   const pendingSourceNode = pendingConnection
     ? nodes.find((node) => node.id === pendingConnection.source)
     : null;
@@ -1123,6 +1141,9 @@ export function FlowEditorPage(): JSX.Element {
                     children: (
                       <FlowOutline
                         nodes={nodes}
+                        groups={flowMeta.groups}
+                        expandedGroups={groupExpansion.expanded}
+                        onToggleGroup={groupExpansion.toggle}
                         selectedNodeId={selectedNodeId}
                         onSelectNode={handleOutlineSelect}
                       />
@@ -1226,11 +1247,11 @@ export function FlowEditorPage(): JSX.Element {
                 <>
                   <ReactFlow
                     key={flowCanvasKey}
-                    nodes={nodesForCanvas}
-                    edges={edgesForCanvas}
+                    nodes={groupedGraph.nodes}
+                    edges={groupedGraph.edges}
                     edgeTypes={edgeTypes}
                     connectionMode={ConnectionMode.Loose}
-                    onNodesChange={onNodesChange}
+                    onNodesChange={(changes) => onNodesChange(groupedGraph.toCanonicalChanges(changes))}
                     onNodeDragStop={onNodeDragStop}
                     onEdgesChange={(changes) => {
                       if (isReadOnly) {
@@ -1254,6 +1275,7 @@ export function FlowEditorPage(): JSX.Element {
                       if (isReadOnly) {
                         return;
                       }
+                      if (!nodes.some((node) => node.id === connection.source) || !nodes.some((node) => node.id === connection.target)) return;
                       if (!connection.source || !connection.target) {
                         return;
                       }
@@ -1287,7 +1309,7 @@ export function FlowEditorPage(): JSX.Element {
                     nodesDraggable={!isReadOnly}
                     nodesConnectable={!isReadOnly}
                     isValidConnection={(connection) => connection.source !== connection.target}
-                    minZoom={FLOW_EDITOR_MIN_ZOOM}
+                    minZoom={groupedGraph.revision ? 0.05 : FLOW_EDITOR_MIN_ZOOM}
                     fitView
                     onInit={handleFlowInit}
                     onMoveStart={(event) => {
@@ -1296,6 +1318,7 @@ export function FlowEditorPage(): JSX.Element {
                     onConnectStart={(_, params) => handleConnectStart(params?.nodeId)}
                     onConnectEnd={clearConnectionCandidates}
                     onNodeClick={(_, node) => {
+                      if (node.data?.groupView) return;
                       clearProblemFocus();
                       setSelectedNodeId(node.id);
                       setContextMenu(null);
@@ -1317,7 +1340,7 @@ export function FlowEditorPage(): JSX.Element {
                       });
                     }}
                     onNodeContextMenu={(event, node) => {
-                      if (isReadOnly) {
+                      if (isReadOnly || node.data?.groupView) {
                         return;
                       }
                       event.preventDefault();

@@ -107,6 +107,13 @@ export interface FlowNodeData {
   id?: string;
   title?: string;
   description?: string;
+  groupId?: string;
+  suppressRunPulse?: boolean;
+  groupView?: {
+    id: string;
+    collapsed: boolean;
+    onToggle?: () => void;
+  };
   nodeKind?: FlowNodeKind;
   type?: FlowNodeKind;
   typeLabel?: string;
@@ -186,7 +193,13 @@ export interface FlowEdgeData {
 export type FlowGraphEdge = Edge<FlowEdgeData>;
 
 /** Модель редактируемого flow-метаданных (flowMeta в useFlowEditor). */
+export interface FlowGroup {
+  id: string;
+  title: string;
+}
+
 export interface FlowMetadata {
+  groups?: FlowGroup[];
   flowId: string;
   title: string;
   description: string;
@@ -267,6 +280,7 @@ export interface ValidationIssue {
 
 /** Flow snapshot как приходит с бэкенда (для LiveGraph). */
 export interface FlowSnapshot {
+  groups?: FlowGroup[];
   nodes?: Array<Record<string, unknown>>;
   start_node_id?: string;
   startNodeId?: string;

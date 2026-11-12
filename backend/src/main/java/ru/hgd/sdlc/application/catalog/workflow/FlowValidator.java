@@ -91,6 +91,7 @@ public class FlowValidator {
             validateNode(node, nodesById, flow.getStartNodeId(), cyclicEdges, errors);
         }
         validateHumanInputPredecessorContracts(nodesById, errors);
+        errors.addAll(FlowGroupValidator.validate(flow));
         validateMultirepositoryProjectPaths(flow, nodesById.values(), errors);
 
         if (flow.getStartNodeId() != null && nodesById.containsKey(flow.getStartNodeId())) {

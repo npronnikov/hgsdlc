@@ -26,6 +26,10 @@ public class NodeModel {
     private String description;
     private String type;
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @JsonProperty("group_id")
+    private String groupId;
+
     @JsonProperty("node_kind")
     private String nodeKind;
 

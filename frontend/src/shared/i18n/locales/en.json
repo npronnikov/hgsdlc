@@ -733,6 +733,16 @@
     "withdrawPublicationFailed": "Failed to withdraw the publication request"
   },
   "flowEditor": {
+    "expandGroup": "Expand group",
+    "collapseGroup": "Collapse group",
+    "groupStatus": {
+      "running": "Running",
+      "waiting_gate": "Waiting for a decision",
+      "waiting_external_gate": "Waiting for an external event",
+      "failed": "Failed",
+      "crashed": "Crashed",
+      "cancelled": "Cancelled by user"
+    },
     "loadingRoles": "Loading roles…",
     "validationLoading": "Validating flow…",
     "libDescAi": "Run an AI instruction",

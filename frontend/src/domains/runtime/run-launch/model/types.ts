@@ -60,6 +60,7 @@ export interface PipelineFlowLite {
  *  используется только внутри этого файла (ParsedFlowYaml.snapshot, LaunchConfig.flowSnapshot);
  *  наружу не экспортируется. */
 interface FlowSnapshotLite {
+  groups?: import('../../lib/types').FlowGroup[];
   start_node_id: string;
   multirepository: boolean;
   nodes: unknown[];

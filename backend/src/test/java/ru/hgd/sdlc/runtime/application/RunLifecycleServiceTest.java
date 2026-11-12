@@ -47,6 +47,7 @@ import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowGroupModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -870,6 +871,9 @@ class RunLifecycleServiceTest {
                 .nodes(List.of(draftNode))
                 .build();
 
+        flowModel.setGroups(List.of(new FlowGroupModel("specification", "Specification")));
+        draftNode.setGroupId("specification");
+
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
         Mockito.when(flowVersionRepository.findFirstByCanonicalName("my-flow@1.0"))
                 .thenReturn(Optional.of(flowVersion));
@@ -968,6 +972,8 @@ class RunLifecycleServiceTest {
         FlowModel savedSnapshot = objectMapper.readValue(flowSnapshotCaptor.getValue(), FlowModel.class);
         NodeModel savedNode = savedSnapshot.getNodes().getFirst();
 
+        Assertions.assertEquals(List.of(new FlowGroupModel("specification", "Specification")), savedSnapshot.getGroups());
+        Assertions.assertEquals("specification", savedNode.getGroupId());
         Assertions.assertEquals("main/docs/input.md", savedNode.getExecutionContext().getFirst().getPath());
         Assertions.assertEquals("notes/input.md", savedNode.getExecutionContext().get(1).getPath());
         Assertions.assertEquals("main/openspec/changes/*/proposal.md", savedNode.getProducedArtifacts().getFirst().getPath());

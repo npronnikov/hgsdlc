@@ -684,3 +684,13 @@ export async function layoutFlowGraphWithElk(
 ): Promise<{ nodes: FlowGraphNode[]; edges: FlowGraphEdge[] }> {
   return finalizeFlowGraphLayout(await runFlowGraphElkLayout(nodes, direction));
 }
+
+/** Layout of visible group blocks; projection coordinates never enter the flow model. */
+export async function layoutFlowGroupBlocks(
+  nodes: FlowGraphNode[], edges: FlowGraphEdge[], direction: EdgeDirection,
+): Promise<FlowGraphNode[]> {
+  const engine = await getElkLayoutEngine();
+  const graph = await engine.layout(buildElkLayoutGraph(nodes, edges, direction));
+  const positions = new Map(graph.children?.map((node) => [node.id, { x: node.x ?? 0, y: node.y ?? 0 }]));
+  return nodes.map((node) => ({ ...node, position: positions.get(node.id) ?? node.position }));
+}

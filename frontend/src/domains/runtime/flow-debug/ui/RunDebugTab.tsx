@@ -47,6 +47,8 @@ export function RunDebugTab({
         {run?.flow_snapshot ? (
           <LiveGraph
             flowSnapshot={run.flow_snapshot}
+            runStatus={run.status}
+            graphIdentity={selectedRunId ?? undefined}
             nodeExecutions={nodeExecutions as never}
             activeNodeId={run.current_node_id}
             selectedNodeId={selectedNodeId}

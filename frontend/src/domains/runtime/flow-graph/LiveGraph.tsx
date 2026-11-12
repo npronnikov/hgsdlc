@@ -39,6 +39,8 @@ import {
 } from 'reactflow';
 import 'reactflow/dist/style.css';
 
+import { GroupedLiveGraph } from './GroupedLiveGraph';
+import { readFlowGroups } from '../lib/flowGroups';
 import { FlowDirectionToggle } from './FlowDirectionToggle';
 import { nodeTypes } from './FlowNode';
 import { edgeTypes } from './FlowEdge';
@@ -64,6 +66,8 @@ export interface LiveGraphProps {
     error_code?: string | null;
   }> | null;
   activeNodeId?: string | null;
+  runStatus?: string | null;
+  graphIdentity?: string;
   selectedNodeId?: string | null;
   focusRequest?: { nodeId: string; requestId: number } | null;
   isActive?: boolean;
@@ -466,6 +470,8 @@ function LiveGraphImpl({
   flowSnapshot,
   nodeExecutions,
   activeNodeId,
+  runStatus,
+  graphIdentity,
   selectedNodeId,
   focusRequest,
   isActive,
@@ -479,6 +485,8 @@ function LiveGraphImpl({
     setDirection(initialDirection ?? 'TB');
   }, [initialDirection]);
 
+  const Canvas = readFlowGroups(flowSnapshot?.groups).length ? GroupedLiveGraph : LiveGraphCanvas;
+
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%' }}>
       {allowDirectionToggle && (
@@ -487,7 +495,10 @@ function LiveGraphImpl({
         </div>
       )}
       <ReactFlowProvider>
-        <LiveGraphCanvas
+        <Canvas
+          key={graphIdentity}
+          graphIdentity={graphIdentity}
+          runStatus={runStatus}
           flowSnapshot={flowSnapshot}
           nodeExecutions={nodeExecutions}
           activeNodeId={activeNodeId}

@@ -735,6 +735,16 @@
     "withdrawPublicationFailed": "Не удалось отозвать заявку на публикацию"
   },
   "flowEditor": {
+    "expandGroup": "Раскрыть группу",
+    "collapseGroup": "Свернуть группу",
+    "groupStatus": {
+      "running": "Выполняется",
+      "waiting_gate": "Ожидает решения",
+      "waiting_external_gate": "Ожидает внешнего события",
+      "failed": "Ошибка",
+      "crashed": "Сбой",
+      "cancelled": "Отменено пользователем"
+    },
     "loadingRoles": "Загрузка ролей…",
     "validationLoading": "Проверка flow…",
     "libDescAi": "Выполнить инструкцию AI",

@@ -8,6 +8,8 @@
  * deleteCurrentDraft) с централизацией idempotency-заголовка через shared.
  */
 
+import { parse as parseYaml } from 'yaml';
+
 import { apiRequest, withIdempotencyKey } from '@shared/index';
 
 import type { CatalogItem, FlowMetadata } from '../../lib/types';
@@ -216,8 +218,14 @@ export function flowResponseToMetaPatch(
   const publicationStatus = has('publication_status')
     ? String(data.publication_status ?? '')
     : (has('status') && data.status === 'published' ? 'published' : prev.publicationStatus);
+  let groups = prev.groups;
+  if (has('flow_yaml')) {
+    try { groups = (parseYaml(data.flow_yaml ?? '') as { groups?: FlowMetadata['groups'] } | null)?.groups; }
+    catch { groups = undefined; }
+  }
   return {
     ...prev,
+    groups,
     flowId: text('flow_id', prev.flowId),
     title: text('title', prev.title),
     description: text('description', prev.description),

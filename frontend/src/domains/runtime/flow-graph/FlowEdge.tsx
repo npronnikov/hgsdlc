@@ -277,6 +277,7 @@ export function FlowEdge({
             className="nodrag nopan flow-edge-label"
             title={existingConnectionTooltip}
             style={{
+              pointerEvents: existingConnectionTooltip ? 'all' : undefined,
               position: 'absolute',
               transform: `translate(-50%, -50%) translate(${edgeGeometry.labelX}px, ${edgeGeometry.labelY}px)`,
             }}

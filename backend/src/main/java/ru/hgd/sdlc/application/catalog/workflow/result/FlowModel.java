@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.catalog.workflow.result;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.*;
@@ -49,6 +50,9 @@ public class FlowModel {
     private JsonNode responseSchema;
 
     private List<NodeModel> nodes;
+
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private List<FlowGroupModel> groups;
 
     @JsonIgnore
     public boolean isMultirepositoryEnabled() {

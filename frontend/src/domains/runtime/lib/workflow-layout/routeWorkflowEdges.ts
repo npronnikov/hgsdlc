@@ -22,6 +22,7 @@ import type {
   Point,
   RankedWorkflowGraph,
   RoutedEdgeGeometry,
+  SemanticEdge,
 } from './types';
 
 type EdgeMarker = { type: MarkerType.ArrowClosed; color: string };
@@ -1061,12 +1062,12 @@ function forwardEndpointFanouts(
 
 export function routeWorkflowGraph(
   nodes: FlowGraphNode[],
-  options: { config?: Partial<RoutingConfig> } = {},
+  options: { config?: Partial<RoutingConfig>; semanticEdges?: SemanticEdge[] } = {},
 ): RoutedWorkflowGraph {
   const config = normalizeRoutingConfig(options.config);
   const graph = classifyWorkflowGraph(
     nodes,
-    undefined,
+    options.semanticEdges,
     config.localFeedbackRankThreshold,
   );
   const direction = directionOf(nodes);
