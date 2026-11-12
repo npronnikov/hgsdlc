@@ -44,9 +44,11 @@ including `${...}` strings. `HGSDLC_*` names are reserved.
 
 ### Additional Jenkins parameters
 
-In the outbound tab, add rows with a freely entered name, a text value and
-`body`, `header` or `query`. Values accept text, placeholders or both. Expand
-the variable reference below each value, as with commit templates.
+In the outbound tab, add parameters directly to the YAML. Below the editor,
+a single “YAML example and available variables” section is collapsed by default.
+It contains a `request.parameters` example for `body`, `header` and `query`
+and the `run`/`env` reference. Values accept text,
+placeholders or both.
 
 ![Jenkins additional parameter settings](../../images/external-gates/jenkins-request-parameters.en.png)
 

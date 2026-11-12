@@ -113,11 +113,11 @@ test('rejects missing env before creating a Run or contacting Jenkins', async ({
 });
 
 for (const locale of ['en', 'ru']) {
-test(`adapter form edits arbitrary names and shows existing run/env below values (${locale})`, async ({ page, request }, testInfo) => {
+test(`adapter YAML edits parameters and shows examples with existing run/env (${locale})`, async ({ page, request }, testInfo) => {
   await page.addInitScript(language => window.localStorage.setItem('hg-i18n-lang', language), locale);
   const world = new World(request);
   await world.withProject();
-  await adapter(world, config('http://127.0.0.1:9999', [
+  const adapterId = await adapter(world, config('http://127.0.0.1:9999', [
     { name: 'ENVIRONMENT', value: '${env.ENVIRONMENT}', in: 'body' },
     { name: 'X-Run', value: '${run.id}', in: 'header' },
     { name: 'label', value: 'build-${run.id}', in: 'query' },
@@ -125,20 +125,50 @@ test(`adapter form edits arbitrary names and shows existing run/env below values
   await page.goto(`/#/projects/${world.projectId}/settings`);
   await page.locator('.settings-subnav').getByText(/^(External Gates|Внешние гейты)$/i).click();
   await page.getByTestId('external-gates-table').getByRole('button', { name: /Edit|Изменить|Редактировать/ }).click();
-  const editor = page.getByTestId('jenkins-request-parameters');
-  await expect(editor).toBeVisible();
-  await editor.getByRole('textbox', { name: /(?:Parameter name|Имя параметра) 2$/ }).fill('MY_OWN_NAME');
-  await editor.getByRole('textbox', { name: /(?:Value|Значение) 2$/ }).fill('release-${run.id}-${env.ENVIRONMENT!"dev"}');
-  await editor.locator('summary').nth(1).click();
-  await expect(editor.locator('details').nth(1)).toContainText('${run.created_by}');
-  await expect(editor.locator('details').nth(1)).toContainText('${env.NAME}');
-  await expect(editor).not.toContainText('run.repositories');
-  await editor.screenshot({ path: testInfo.outputPath(`jenkins-parameters-${locale}.png`) });
-  await page.getByRole('dialog').getByRole('button', { name: /^(Save|Сохранить)$/ }).click();
+  const help = page.getByTestId('jenkins-request-parameters-help');
+  await expect(help).toBeVisible();
+  await expect(page.getByTestId('jenkins-request-parameters')).toHaveCount(0);
+  await expect(help.locator('pre')).not.toBeVisible();
+  await help.locator('summary').click();
+  await expect(help.locator('pre')).toBeVisible();
+  await expect(help).toContainText('request:');
+  await expect(help).toContainText('in: body');
+  await expect(help).toContainText('in: header');
+  await expect(help).toContainText('in: query');
+  await expect(help.locator('details')).toContainText('${run.created_by}');
+  await expect(help.locator('details')).toContainText('${env.NAME}');
+  await expect(help).not.toContainText('run.repositories');
+  await page.getByRole('dialog').screenshot({ path: testInfo.outputPath(`jenkins-parameters-${locale}.png`) });
+  const yaml = config('http://127.0.0.1:9999', [
+    { name: 'MY_OWN_NAME', value: 'release-${run.id}-${env.ENVIRONMENT!"dev"}', in: 'body' },
+    { name: 'X-Run', value: '${run.id}', in: 'header' },
+    { name: 'label', value: 'build-${run.id}', in: 'query' },
+  ]);
+  const editor = page.getByTestId('external-adapter-yaml-editor').locator('.monaco-editor');
+  // Use Monaco's paste command: synthetic typing applies auto-closing quotes/brackets,
+  // and host select-all shortcuts can disagree with the configured browser platform.
+  const editedYaml = await editor.evaluate((element, text) => {
+    const instance = (window as any).monaco.editor.getEditors().find((candidate: any) => candidate.getDomNode() === element);
+    instance.focus();
+    instance.setSelection(instance.getModel().getFullModelRange());
+    instance.trigger('keyboard', 'paste', { text });
+    return instance.getModel().getValue();
+  }, yaml);
+  expect(editedYaml).toBe(yaml);
+  const [saveResponse] = await Promise.all([
+    page.waitForResponse(response => response.request().method() === 'PUT'
+      && response.url().endsWith(`/external-gates/adapters/${adapterId}`)),
+    page.getByRole('dialog').getByRole('button', { name: /^(Save|Сохранить)$/ }).click(),
+  ]);
+  expect(saveResponse.request().postDataJSON().configYaml).toBe(yaml);
+  expect(saveResponse.ok(), await saveResponse.text()).toBeTruthy();
   await expect(page.getByRole('dialog')).not.toBeVisible();
-  await page.getByTestId('external-gates-table').getByRole('button', { name: /Edit|Изменить|Редактировать/ }).click();
-  await expect(editor.getByRole('textbox', { name: /(?:Parameter name|Имя параметра) 2$/ })).toHaveValue('MY_OWN_NAME');
-  await expect(editor.getByRole('textbox', { name: /(?:Value|Значение) 1$/ })).toHaveValue('${env.LITERAL}');
-  await expect(editor.getByRole('textbox', { name: /(?:Value|Значение) 2$/ })).toHaveValue('release-${run.id}-${env.ENVIRONMENT!"dev"}');
+  const response = await request.get(`/api/projects/${world.projectId}/external-gates/adapters`, {
+    headers: world.authHeaders(),
+  });
+  expect(response.ok(), await response.text()).toBeTruthy();
+  const saved = (await response.json()).data as Array<{ config_yaml: string }>;
+  expect(saved).toHaveLength(1);
+  expect(saved[0].config_yaml).toBe(yaml);
 });
 }
