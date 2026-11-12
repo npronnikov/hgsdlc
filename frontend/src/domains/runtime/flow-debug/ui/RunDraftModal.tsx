@@ -6,7 +6,7 @@ import { BugOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useState } from 'react';
 import { TESTIDS } from '@shared/index';
-import { envVariableDescription, envVariableLabel, type EnvField } from '@shared/lib/envVariables';
+import { envVariableHint, envVariableLabel, type EnvField } from '@shared/lib/envVariables';
 import {
   ExternalGateSection,
   McpPreflightSection,
@@ -379,19 +379,13 @@ export function RunDraftModal({
                 <Form.Item
                   key={key}
                   label={envVariableLabel(runDraftEnvFields, key)}
-                  extra={envVariableDescription(runDraftEnvFields, key)}
                   name={['env', key]}
                   rules={[{ required: true, whitespace: true, message: t('flowDebug.ruleEnvValue', { key }) }]}
                 >
-                  <Input />
+                  <Input placeholder={envVariableHint(runDraftEnvFields, key)} />
                 </Form.Item>
               ))}
             </div>
-            {missingEnv.length > 0 && (
-              <Typography.Text type="warning">
-                {t('flowDebug.missingLaunchEnv', { names: missingEnv.join(', ') })}
-              </Typography.Text>
-            )}
           </div>
         )}
       </section>

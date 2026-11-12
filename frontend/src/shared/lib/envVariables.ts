@@ -12,7 +12,7 @@ type RawNode = Record<string, unknown> | null | undefined;
 export interface EnvField {
   key: string;
   title: string;
-  description?: string;
+  hint?: string;
 }
 
 export function envVariableLabel(fields: EnvField[] | null | undefined, key: string): string {
@@ -20,9 +20,9 @@ export function envVariableLabel(fields: EnvField[] | null | undefined, key: str
   return typeof title === 'string' && title.trim() ? title.trim() : `env.${key}`;
 }
 
-export function envVariableDescription(fields: EnvField[] | null | undefined, key: string): string | undefined {
-  const description = Array.isArray(fields) ? fields.find((field) => field?.key === key)?.description : undefined;
-  return typeof description === 'string' ? description.trim() || undefined : undefined;
+export function envVariableHint(fields: EnvField[] | null | undefined, key: string): string | undefined {
+  const hint = Array.isArray(fields) ? fields.find((field) => field?.key === key)?.hint : undefined;
+  return typeof hint === 'string' ? hint.trim() || undefined : undefined;
 }
 
 export interface ExternalGateEnvironmentNode {

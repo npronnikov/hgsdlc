@@ -37,7 +37,7 @@ class FlowEnvFieldsTest {
             env_fields:
               - key: ticket_number
                 title: Номер тикета
-                description: Например, PROJ-123
+                hint: Например, PROJ-123
               - key: unused
                 title: Неиспользуемое поле
             """;
@@ -52,7 +52,10 @@ class FlowEnvFieldsTest {
         flow.setEnvFields(null);
         FlowModel restored = json.readValue(snapshot, FlowModel.class);
         assertEquals("Номер тикета", restored.getEnvFields().getFirst().title());
-        assertEquals("Например, PROJ-123", restored.getEnvFields().getFirst().description());
+        assertEquals("Например, PROJ-123", restored.getEnvFields().getFirst().hint());
+        FlowModel previousSnapshot = json.readValue(snapshot.replace("\"hint\"", "\"description\""), FlowModel.class);
+        assertEquals(restored.getEnvFields(), previousSnapshot.getEnvFields());
+        assertFalse(json.readTree(json.writeValueAsString(previousSnapshot)).path("env_fields").get(0).has("description"));
         assertTrue(json.readTree(snapshot).has("env_fields"));
         assertFalse(json.readTree(json.writeValueAsString(parser.parse(yaml))).has("env_fields"));
     }
@@ -64,7 +67,7 @@ class FlowEnvFieldsTest {
                 "env_fields: [{key: ticket_number}]",
                 "env_fields: [{key: ' ', title: Title}]",
                 "env_fields: [{key: ticket_number, title: ' '}]",
-                "env_fields: [{key: ticket_number, title: Title, description: 123}]",
+                "env_fields: [{key: ticket_number, title: Title, hint: 123}]",
                 "env_fields: [{key: ticket_number, title: Title, value: ignored}]"
         }) {
             assertThrows(ValidationException.class, () -> parser.parse(yaml + invalid), invalid);

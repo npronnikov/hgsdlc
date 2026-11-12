@@ -14,12 +14,13 @@ describe('adapter environment hints', () => {
     const submit = vi.fn();
     render(<Form initialValues={{ external_gate_bindings: { gate: 'one' } }} onFinish={submit}>
       <ExternalGateEnvironmentFields nodes={nodes} existingKeys={['FLOW']} envFields={[
-        { key: 'OPTIONAL', title: 'Название проверки', description: 'Например, Проверка Jenkins' },
+        { key: 'OPTIONAL', title: 'Название проверки', hint: 'Например, Проверка Jenkins' },
       ]} />
       <button type="submit">Save values</button>
     </Form>);
     const input = screen.getByLabelText('Название проверки');
-    expect(screen.getByText('Например, Проверка Jenkins')).toBeInTheDocument();
+    expect(input).toHaveAttribute('placeholder', 'Например, Проверка Jenkins');
+    expect(screen.queryByText('Например, Проверка Jenkins')).not.toBeInTheDocument();
     fireEvent.change(input, { target: { value: 'Smoke test' } });
     fireEvent.click(screen.getByText('Save values'));
     await vi.waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({ env: { OPTIONAL: 'Smoke test' } })));

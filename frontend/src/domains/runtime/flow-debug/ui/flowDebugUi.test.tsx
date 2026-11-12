@@ -696,12 +696,14 @@ describe('RunDraftModal — выбор проекта и репо-секция',
     expect(screen.queryByText('Repositories to be used for this launch')).not.toBeInTheDocument();
   });
 
-  it('shows env_fields titles and descriptions while keeping the original input key', () => {
+  it('shows env_fields titles and placeholder hints without a redundant missing-values warning', () => {
     render(<ModalHost envVars={['check_name', 'OTHER']} envFields={[
-      { key: 'check_name', title: 'Название проверки', description: 'Например, Проверка Jenkins' },
+      { key: 'check_name', title: 'Название проверки', hint: 'Например, Проверка Jenkins' },
     ]} />);
     expect(screen.getByRole('textbox', { name: 'Название проверки' })).toHaveAttribute('id', 'env_check_name');
-    expect(screen.getByText('Например, Проверка Jenkins')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Название проверки' })).toHaveAttribute('placeholder', 'Например, Проверка Jenkins');
+    expect(screen.queryByText('Например, Проверка Jenkins')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Fill in required env values/)).not.toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'env.OTHER' })).toBeInTheDocument();
   });
 

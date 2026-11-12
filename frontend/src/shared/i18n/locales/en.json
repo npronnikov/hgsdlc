@@ -1179,7 +1179,6 @@
     "launchExecutionSection": "Execution",
     "launchEnvHint": "Values are provided only for this run.",
     "launchLocalHint": "Local commit without push or PR. The server creates the work branch.",
-    "missingLaunchEnv": "Fill in required env values: {{names}}",
     "ruleEnvValue": "Enter value for env.{{key}}",
     "toastFailedLoadDraft": "Failed to load draft",
     "toastDraftSaved": "Draft saved",

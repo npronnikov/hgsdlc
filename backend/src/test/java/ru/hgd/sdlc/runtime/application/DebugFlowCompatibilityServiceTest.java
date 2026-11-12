@@ -73,7 +73,7 @@ class DebugFlowCompatibilityServiceTest {
     @Test
     void permitsEnvDisplayEditsButKeepsOriginalSnapshotAndRequiredKeys() throws Exception {
         String snapshot = run.getFlowSnapshotJson();
-        String named = baseYaml() + "\nenv_fields: [{key: TOKEN, title: Token, description: Example}]\n";
+        String named = baseYaml() + "\nenv_fields: [{key: TOKEN, title: Token, hint: Example}]\n";
         when(content.resolveFlowYaml(draft)).thenReturn(named);
         assertDoesNotThrow(() -> compatibility.check(run, 7));
         assertEquals(snapshot, run.getFlowSnapshotJson());

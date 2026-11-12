@@ -499,11 +499,11 @@ describe('useFlowDebugger — characterization', () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     const flowYaml = 'nodes: [{id: work, type: ai, instruction: "Use env.check_name"}]\n';
     vi.mocked(flowApi.fetchFlowVersion).mockResolvedValue({
-      flow_yaml: flowYaml + 'env_fields: [{key: check_name, title: Название проверки, description: Пример}]\n',
+      flow_yaml: flowYaml + 'env_fields: [{key: check_name, title: Название проверки, hint: Пример}]\n',
     } as never);
     await act(async () => { await result.current.openRunDraftDialog(); });
     expect(result.current.runDraftRequiredEnvVars).toEqual(['check_name']);
-    expect(result.current.runDraftEnvFields).toEqual([{ key: 'check_name', title: 'Название проверки', description: 'Пример' }]);
+    expect(result.current.runDraftEnvFields).toEqual([{ key: 'check_name', title: 'Название проверки', hint: 'Пример' }]);
     act(() => { result.current.setRunDraftModalOpen(false); });
     vi.mocked(flowApi.fetchFlowVersion).mockResolvedValue({ flow_yaml: flowYaml } as never);
     await act(async () => { await result.current.openRunDraftDialog(); });

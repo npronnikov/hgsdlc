@@ -1181,7 +1181,6 @@
     "launchExecutionSection": "Исполнение",
     "launchEnvHint": "Значения передаются только этому запуску.",
     "launchLocalHint": "Локальный commit без push и PR. Рабочую ветку создаст сервер.",
-    "missingLaunchEnv": "Заполните обязательные env: {{names}}",
     "ruleEnvValue": "Введите значение для env.{{key}}",
     "toastFailedLoadDraft": "Не удалось загрузить черновик",
     "toastDraftSaved": "Черновик сохранён",

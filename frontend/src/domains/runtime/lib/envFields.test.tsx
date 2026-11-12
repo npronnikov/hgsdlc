@@ -28,7 +28,7 @@ nodes:
 const declaredYaml = yaml + `env_fields:
   - key: ticket_number
     title: Номер тикета
-    description: Например, PROJ-123
+    hint: Например, PROJ-123
 `;
 
 describe('env_fields persistence', () => {
