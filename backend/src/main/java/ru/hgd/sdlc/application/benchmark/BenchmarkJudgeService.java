@@ -11,6 +11,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
@@ -47,6 +49,7 @@ public class BenchmarkJudgeService {
     private final ExecutionRunRepository runs;
     private final BenchmarkBasketService baskets;
     private final BenchmarkJudgeResources resources;
+    private final PlatformTransactionManager transactionManager;
 
     private record Pending(UUID caseId, UUID sourceId, UUID candidateId, String featureRequest, String sourceManifest,
                            String runConfig, UUID configId, String root,
@@ -58,9 +61,13 @@ public class BenchmarkJudgeService {
     public void judgePending() {
         for (UUID stale : jdbc.query("SELECT id FROM benchmark_run_cases WHERE status='JUDGING' AND judge_status='RUNNING' AND dispatch_lease_until < ?",
                 (rs, row) -> rs.getObject(1, UUID.class), Timestamp.from(Instant.now()))) {
-            jdbc.update("UPDATE benchmark_evaluations SET status='INTERRUPTED', validation_errors_json='[\"Judge process interrupted\"]', finished_at=? WHERE run_case_id=? AND status='RUNNING'",
-                    Timestamp.from(Instant.now()), stale);
-            jdbc.update("UPDATE benchmark_run_cases SET judge_status='PENDING', dispatch_lease_until=NULL WHERE id=? AND judge_status='RUNNING'", stale);
+            new TransactionTemplate(transactionManager).executeWithoutResult(ignored -> {
+                if (jdbc.query("SELECT id FROM benchmark_run_cases WHERE id=? AND status='JUDGING' AND judge_status='RUNNING' AND dispatch_lease_until < ? FOR UPDATE",
+                        (rs, row) -> rs.getObject(1, UUID.class), stale, Timestamp.from(Instant.now())).isEmpty()) return;
+                jdbc.update("UPDATE benchmark_evaluations SET status='INTERRUPTED', validation_errors_json='[\"Judge process interrupted\"]', finished_at=? WHERE run_case_id=? AND status='RUNNING'",
+                        Timestamp.from(Instant.now()), stale);
+                jdbc.update("UPDATE benchmark_run_cases SET judge_status='PENDING', dispatch_token=NULL, dispatch_lease_until=NULL WHERE id=?", stale);
+            });
         }
         List<Pending> pending = jdbc.query("""
                 SELECT c.id, c.source_run_id, c.candidate_run_id, c.feature_request, c.source_manifest_json,
@@ -79,10 +86,11 @@ public class BenchmarkJudgeService {
                 rs.getString("skills_json"), rs.getString("subagents_json"),
                 rs.getString("schema_json"), rs.getString("schema_hash")));
         for (Pending item : pending) {
-            int claimed = jdbc.update("UPDATE benchmark_run_cases SET judge_status='RUNNING', dispatch_lease_until=? WHERE id=? AND status='JUDGING' AND judge_status='PENDING'",
-                    Timestamp.from(Instant.now().plus(2, ChronoUnit.HOURS)), item.caseId());
+            UUID token = UUID.randomUUID();
+            int claimed = jdbc.update("UPDATE benchmark_run_cases SET judge_status='RUNNING', dispatch_token=?, dispatch_lease_until=? WHERE id=? AND status='JUDGING' AND judge_status='PENDING'",
+                    token, Timestamp.from(Instant.now().plus(2, ChronoUnit.HOURS)), item.caseId());
             if (claimed != 1) continue;
-            evaluate(item);
+            evaluate(item, token);
         }
     }
 
@@ -103,7 +111,7 @@ public class BenchmarkJudgeService {
                 benchmarkIds.getFirst());
     }
 
-    private void evaluate(Pending item) {
+    private void evaluate(Pending item, UUID token) {
         try {
             if (item.sourceId() == null || item.candidateId() == null) {
                 throw new IllegalStateException("Source or candidate Run was explicitly purged");
@@ -115,19 +123,23 @@ public class BenchmarkJudgeService {
             if (changeReason != null) {
                 throw new IllegalStateException("Source Run health changed: " + changeReason);
             }
-            jdbc.update("UPDATE benchmark_run_cases SET availability_status='HEALTHY', health_reason=NULL, health_checked_at=? WHERE id=?",
-                    Timestamp.from(health.checkedAt()), item.caseId());
+            if (!withClaim(item.caseId(), token, () -> jdbc.update("UPDATE benchmark_run_cases SET availability_status='HEALTHY', health_reason=NULL, health_checked_at=? WHERE id=?",
+                    Timestamp.from(health.checkedAt()), item.caseId()))) return;
         } catch (Exception ex) {
-            jdbc.update("UPDATE benchmark_run_cases SET status='EVIDENCE_FAILED', judge_status='NOT_RUN', availability_status='UNAVAILABLE', health_reason=?, health_checked_at=?, dispatch_lease_until=NULL WHERE id=?",
-                    ex.getMessage(), Timestamp.from(Instant.now()), item.caseId());
+            withClaim(item.caseId(), token, () -> jdbc.update("UPDATE benchmark_run_cases SET status='EVIDENCE_FAILED', judge_status='NOT_RUN', availability_status='UNAVAILABLE', health_reason=?, health_checked_at=?, dispatch_lease_until=NULL WHERE id=?",
+                    ex.getMessage(), Timestamp.from(Instant.now()), item.caseId()));
             return;
         }
         UUID evaluationId = UUID.randomUUID();
-        int attempt = jdbc.queryForObject("SELECT COALESCE(MAX(attempt_no),0)+1 FROM benchmark_evaluations WHERE run_case_id=?",
-                Integer.class, item.caseId());
-        jdbc.update("INSERT INTO benchmark_evaluations(id, run_case_id, judge_config_id, attempt_no, status, schema_hash, model, instruction_hash, skills_json, subagents_json, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                evaluationId, item.caseId(), item.configId(), attempt, "RUNNING", item.schemaHash(), item.model(),
-                hash(item.instruction()), item.skillsJson(), item.subagentsJson(), Timestamp.from(Instant.now()));
+        int[] nextAttempt = new int[1];
+        if (!withClaim(item.caseId(), token, () -> {
+            nextAttempt[0] = jdbc.queryForObject("SELECT COALESCE(MAX(attempt_no),0)+1 FROM benchmark_evaluations WHERE run_case_id=?",
+                    Integer.class, item.caseId());
+            jdbc.update("INSERT INTO benchmark_evaluations(id, run_case_id, judge_config_id, attempt_no, status, schema_hash, model, instruction_hash, skills_json, subagents_json, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    evaluationId, item.caseId(), item.configId(), nextAttempt[0], "RUNNING", item.schemaHash(), item.model(),
+                    hash(item.instruction()), item.skillsJson(), item.subagentsJson(), Timestamp.from(Instant.now()));
+        })) return;
+        int attempt = nextAttempt[0];
         String raw = null;
         try {
             RunEntity candidate = runs.findById(item.candidateId())
@@ -178,19 +190,36 @@ public class BenchmarkJudgeService {
             if (!errors.isEmpty()) throw new InvalidResult(String.join("; ", errors));
             JsonNode referenceResult = shape == SchemaShape.CANDIDATE_ONLY ? null : result.path("reference");
             JsonNode candidateResult = shape == SchemaShape.CANDIDATE_ONLY ? result : result.path("challenger");
-            jdbc.update("UPDATE benchmark_evaluations SET status='VALID', raw_response=?, reference_result_json=?, challenger_result_json=?, validation_errors_json='[]', finished_at=? WHERE id=?",
-                    raw, referenceResult == null ? null : referenceResult.toString(), candidateResult.toString(),
-                    Timestamp.from(Instant.now()), evaluationId);
-            jdbc.update("UPDATE benchmark_run_cases SET status='EVALUATED', judge_status='VALID', dispatch_lease_until=NULL, error_code=NULL, error_message=NULL WHERE id=?",
-                    item.caseId());
+            String response = raw;
+            withClaim(item.caseId(), token, () -> {
+                jdbc.update("UPDATE benchmark_evaluations SET status='VALID', raw_response=?, reference_result_json=?, challenger_result_json=?, validation_errors_json='[]', finished_at=? WHERE id=?",
+                        response, referenceResult == null ? null : referenceResult.toString(), candidateResult.toString(),
+                        Timestamp.from(Instant.now()), evaluationId);
+                jdbc.update("UPDATE benchmark_run_cases SET status='EVALUATED', judge_status='VALID', dispatch_lease_until=NULL, error_code=NULL, error_message=NULL WHERE id=?",
+                        item.caseId());
+            });
         } catch (Exception ex) {
             log.error("benchmark_final_judge_failed case_id={} evaluation_id={}", item.caseId(), evaluationId, ex);
             String reason = ex.getMessage() == null ? "Final Judge failed" : ex.getMessage();
-            jdbc.update("UPDATE benchmark_evaluations SET status='INVALID', raw_response=?, validation_errors_json=?, finished_at=? WHERE id=?",
-                    raw, toErrorJson(reason), Timestamp.from(Instant.now()), evaluationId);
-            jdbc.update("UPDATE benchmark_run_cases SET status='EVALUATION_FAILED', judge_status='INVALID', dispatch_lease_until=NULL, error_code='JUDGE_INVALID', error_message=? WHERE id=?",
-                    reason, item.caseId());
+            String response = raw;
+            withClaim(item.caseId(), token, () -> {
+                jdbc.update("UPDATE benchmark_evaluations SET status='INVALID', raw_response=?, validation_errors_json=?, finished_at=? WHERE id=?",
+                        response, toErrorJson(reason), Timestamp.from(Instant.now()), evaluationId);
+                jdbc.update("UPDATE benchmark_run_cases SET status='EVALUATION_FAILED', judge_status='INVALID', dispatch_lease_until=NULL, error_code='JUDGE_INVALID', error_message=? WHERE id=?",
+                        reason, item.caseId());
+            });
         }
+    }
+
+    /** Fence a late worker and atomically publish its evaluation and case status. */
+    private boolean withClaim(UUID caseId, UUID token, Runnable update) {
+        return Boolean.TRUE.equals(new TransactionTemplate(transactionManager)
+                .execute(ignored -> {
+                    if (jdbc.query("SELECT id FROM benchmark_run_cases WHERE id=? AND dispatch_token=? AND status='JUDGING' AND judge_status='RUNNING' FOR UPDATE",
+                            (rs, row) -> rs.getObject(1, UUID.class), caseId, token).isEmpty()) return false;
+                    update.run();
+                    return true;
+                }));
     }
 
     List<String> validate(String customSchema, JsonNode result) {

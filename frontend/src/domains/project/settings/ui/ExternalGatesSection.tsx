@@ -3,7 +3,7 @@ import { Alert, App, Button, Form, Input, InputNumber, Modal, Select, Space, Tab
 import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 import { ApiRequestError, configureMonacoThemes, getMonacoThemeName, message, useExternalGateProviders, useThemeMode } from '@shared/index';
 import { useTranslation } from 'react-i18next';
-import { ApiOutlined, PlusOutlined } from '@ant-design/icons';
+import { ApiOutlined, PlusOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 import { ADAPTER_YAML_MODEL_PATH, configureAdapterYamlSchemas } from '../lib/adapterYamlSchemas';
 import { useExternalGates } from '../hooks/useExternalGates';
 import { CallbackTokenRevealModal } from './CallbackTokenRevealModal';
@@ -250,6 +250,29 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
         <Tabs activeKey={activeTab} onChange={setActiveTab} destroyInactiveTabPane={false} items={[
           { key: 'outbound', label: t('projectSettings.externalGatesOutbound'), forceRender: true, children: <>
             <Form.Item name="configYaml" label={t('projectSettings.externalGatesYaml')} rules={[{ required: true }]}
+              tooltip={{
+                icon: <button type="button" aria-label={t('projectSettings.externalGatesAutomaticParameters')}
+                  style={{ padding: 0, border: 0, background: 'none' }}><QuestionCircleOutlined /></button>,
+                trigger: ['hover', 'focus'],
+                color: '#262626',
+                styles: { root: { maxWidth: 'min(440px, calc(100vw - 32px))' } },
+                title: <>
+                  <strong>{t('projectSettings.externalGatesAutomaticParameters')}</strong>
+                  <ul style={{ margin: '8px 0', paddingLeft: 20 }}>
+                    {[
+                      ['HGSDLC_RUN_ID', 'externalGatesAutoRunId'],
+                      ['HGSDLC_RUN_BRANCH', 'externalGatesAutoRunBranch'],
+                      ['HGSDLC_REPO_<ALIAS>_BRANCH', 'externalGatesAutoRepoBranch'],
+                      ['HGSDLC_GATE_ID', 'externalGatesAutoGateId'],
+                      ['HGSDLC_CALLBACK_URL', 'externalGatesAutoCallbackUrl'],
+                    ].map(([name, key]) => <li key={name}><code>{name}</code> — {t(`projectSettings.${key}`)}</li>)}
+                  </ul>
+                  <div>{t(providerType === 'gitlab'
+                    ? 'projectSettings.externalGatesAutoGitLab' : 'projectSettings.externalGatesAutoJenkins')}</div>
+                  <div style={{ marginTop: 8 }}>{t('projectSettings.externalGatesAutoAlias')}</div>
+                  <div style={{ marginTop: 8 }}>{t('projectSettings.externalGatesAutoCallbackToken')}</div>
+                </>,
+              }}
               extra={providerType === 'jenkins' ? <JenkinsRequestParametersHelp /> : undefined}>
               <AdapterYamlEditor providerType={providerType} theme={monacoTheme} />
             </Form.Item>

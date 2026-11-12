@@ -69,7 +69,6 @@ public class BenchmarkDispatcher {
             try { prepareAndLaunch(candidate); }
             catch (RuntimeException ex) {
                 log.error("benchmark_case_prepare_failed case_id={}", candidate.id(), ex);
-                fail(candidate.id(), "PREPARATION_FAILED", ex.getMessage());
             }
         }
         for (QueuedCase candidate : active()) {
@@ -185,6 +184,10 @@ public class BenchmarkDispatcher {
             }
             jdbc.update("UPDATE benchmark_run_cases SET candidate_run_id=?, candidate_run_uuid=? WHERE id=? AND dispatch_token=?",
                     candidateId, candidateId, item.id(), token);
+            if ("CANCELLED".equals(caseStatus(item.id()))) {
+                cancellation.cancelRun(candidateId, null);
+                return;
+            }
             RunEntity candidate = runs.findById(candidateId)
                     .orElseThrow(() -> new IOException("Candidate Run is unavailable"));
             if (!candidate.isBenchmarkProtected() || candidate.getStatus() != RunStatus.CREATED) {
@@ -203,18 +206,19 @@ public class BenchmarkDispatcher {
                 repositories.recordBaseHeadSha(candidateId, alias, base);
                 if (ordinal == 1) runState.recordBaseHeadSha(candidateId, base);
             }
-            int released = jdbc.update("UPDATE benchmark_run_cases SET status='RUNNING', candidate_status='CREATED', started_at=?, dispatch_lease_until=NULL, resource_version=resource_version+1 WHERE id=? AND dispatch_token=?",
+            int released = jdbc.update("UPDATE benchmark_run_cases SET status='RUNNING', candidate_status='CREATED', started_at=?, dispatch_lease_until=NULL, resource_version=resource_version+1 WHERE id=? AND dispatch_token=? AND status='PREPARING'",
                     Timestamp.from(Instant.now()), item.id(), token);
             if (released == 1) execution.dispatchStartRun(candidateId);
             else if ("CANCELLED".equals(caseStatus(item.id()))) cancellation.cancelRun(candidateId, null);
         } catch (Exception ex) {
-            if (candidateId != null) {
+            int failed = jdbc.update("UPDATE benchmark_run_cases SET status='FAILED', error_code='PREPARATION_FAILED', error_message=?, dispatch_lease_until=NULL, finished_at=?, resource_version=resource_version+1 WHERE id=? AND dispatch_token=? AND status='PREPARING'",
+                    ex.getMessage(), Timestamp.from(Instant.now()), item.id(), token);
+            if (failed == 1 && candidateId != null) {
                 RunEntity candidate = runs.findById(candidateId).orElse(null);
                 if (candidate != null && candidate.getStatus() == RunStatus.CREATED) {
                     runState.failRun(candidateId, "BENCHMARK_PREPARATION_FAILED", ex.getMessage() == null ? "Candidate preparation failed" : ex.getMessage());
                 }
             }
-            fail(item.id(), "PREPARATION_FAILED", ex.getMessage());
             throw new IllegalStateException(ex);
         }
     }

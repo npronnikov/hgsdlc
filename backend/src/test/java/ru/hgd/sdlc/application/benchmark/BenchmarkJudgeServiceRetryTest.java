@@ -28,7 +28,7 @@ class BenchmarkJudgeServiceRetryTest {
         jdbc.update("INSERT INTO benchmark_run_cases(id, benchmark_run_id, status, judge_status, resource_version, source_run_id, candidate_run_id) VALUES(?,?,?,?,?,?,?)",
                 caseId, runId, "EVALUATED", "VALID", 0, UUID.randomUUID(), UUID.randomUUID());
         jdbc.update("INSERT INTO benchmark_case_evidence VALUES(?)", caseId);
-        BenchmarkJudgeService service = new BenchmarkJudgeService(jdbc, new ObjectMapper(), null, null, null, null, null);
+        BenchmarkJudgeService service = new BenchmarkJudgeService(jdbc, new ObjectMapper(), null, null, null, null, null, null);
 
         service.retry(caseId);
 

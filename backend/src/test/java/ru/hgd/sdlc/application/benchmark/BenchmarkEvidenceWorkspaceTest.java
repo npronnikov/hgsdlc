@@ -113,7 +113,7 @@ class BenchmarkEvidenceWorkspaceTest {
                     """);
         });
         BenchmarkJudgeService service = new BenchmarkJudgeService(jdbc, json, acp,
-                mock(AcpProcessLifecyclePort.class), runs, baskets, mock(BenchmarkJudgeResources.class));
+                mock(AcpProcessLifecyclePort.class), runs, baskets, mock(BenchmarkJudgeResources.class), new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource()));
         service.judgePending();
         assertEquals("EVALUATED", jdbc.queryForObject("SELECT status FROM benchmark_run_cases", String.class));
         service.retry(caseId);

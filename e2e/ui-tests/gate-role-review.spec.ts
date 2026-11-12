@@ -796,15 +796,19 @@ test('commented-file filter isolates repositories and preserves Diff, Source, in
 test('real Monaco selection recovers 409 only after both explicit refresh reads succeed', async ({ page }) => {
   const { model, errors } = await prepare(page, activeReviewFixture());
   const dialog = await openCodeComment(page);
+  // Ant Design's animated loading icon temporarily prefixes the accessible button name.
+  const save = dialog.getByRole('button', { name: /Save comment$/ });
   await expect(dialog).not.toContainText(baseSha); await expect(dialog).not.toContainText(headSha);
   await dialog.getByRole('textbox', { name: 'Review comment', exact: true }).fill('Retain selected code and draft after conflict');
-  model.failPost = true; await dialog.getByRole('button', { name: 'Save comment', exact: true }).click();
+  model.failPost = true; await save.click();
   await expect(dialog.getByText('CONFLICT: Discussion state changed')).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Save comment', exact: true })).toBeDisabled();
+  await expect(save).toBeDisabled();
   const original = model.requests[0];
   expect(original).toMatchObject({ repository_alias: 'main', file_path: 'src/review.ts', diff_side: 'HEAD',
     base_sha: baseSha, head_sha: headSha, selected_text: 'const total = 2;', client_request_id: expect.any(String) });
   const refresh = dialog.getByRole('button', { name: /Refresh review$/ });
+  // Let automatic conflict recovery finish before injecting failures into explicit refreshes.
+  await expect(refresh).toBeEnabled();
   for (const failingRead of ['review', 'comments'] as const) {
     model.failRead = failingRead;
     await Promise.all([
@@ -814,7 +818,7 @@ test('real Monaco selection recovers 409 only after both explicit refresh reads 
     await expect(dialog.getByText('Unable to load or update review', { exact: true })).toBeVisible();
     await expect(refresh).not.toHaveClass(/ant-btn-loading/, { timeout: 15000 });
     await expect(dialog.getByRole('textbox', { name: 'Review comment', exact: true })).toHaveValue('Retain selected code and draft after conflict');
-    await expect(dialog.getByRole('button', { name: 'Save comment', exact: true })).toBeDisabled();
+    await expect(save).toBeDisabled();
     expect(model.requests).toHaveLength(1);
   }
   model.failRead = ''; model.failPost = false;
@@ -822,9 +826,9 @@ test('real Monaco selection recovers 409 only after both explicit refresh reads 
     page.waitForResponse(response => response.status() === 200 && response.url().endsWith('/review-comments')),
     refresh.click(),
   ]);
-  await expect(dialog.getByRole('button', { name: 'Save comment', exact: true })).toBeEnabled();
+  await expect(save).toBeEnabled();
   expect(model.requests).toHaveLength(1);
-  await dialog.getByRole('button', { name: 'Save comment', exact: true }).click(); await expect(dialog).toHaveCount(0);
+  await save.click(); await expect(dialog).toHaveCount(0);
   await expect(page.locator(`[data-comment-id="${commentId}"]`)).toContainText('Retain selected code and draft after conflict');
   expect(model.requests).toHaveLength(2); expect(model.requests[1].client_request_id).not.toBe(original.client_request_id);
   expect(model.requests[1].expected_slot_version).toBeUndefined(); expect(model.state.slots[0].reviewer_user_id).toBeNull();

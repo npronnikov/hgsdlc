@@ -157,7 +157,7 @@ test(`adapter YAML edits parameters and shows examples with existing run/env (${
   expect(editedYaml).toBe(yaml);
   const [saveResponse] = await Promise.all([
     page.waitForResponse(response => response.request().method() === 'PUT'
-      && response.url().endsWith(`/external-gates/adapters/${adapterId}`)),
+      && response.url().endsWith(`/external-gates/adapters/${encodeURIComponent(adapterId)}`)),
     page.getByRole('dialog').getByRole('button', { name: /^(Save|Сохранить)$/ }).click(),
   ]);
   expect(saveResponse.request().postDataJSON().configYaml).toBe(yaml);
