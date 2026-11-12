@@ -78,7 +78,7 @@ dependencies {
 
 dependencyManagement {
     imports {
-        mavenBom("org.testcontainers:testcontainers-bom:1.19.8")
+        mavenBom("org.testcontainers:testcontainers-bom:1.21.4")
     }
 }
 
