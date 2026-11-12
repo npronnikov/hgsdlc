@@ -27,7 +27,6 @@ export function BenchmarkCasePage(): JSX.Element {
   const { t } = useTranslation();
   const { detail, busy, error, load, clearError, retry, cancel } = useBenchmarkCase(runId, caseId);
   const [tab, setTab] = useState('comparison');
-  const [contextVisible, setContextVisible] = useState(true);
   const [attemptId, setAttemptId] = useState<string | null>(null);
 
   const evaluations = detail && detail.data.id === caseId
@@ -48,25 +47,30 @@ export function BenchmarkCasePage(): JSX.Element {
   const item = detail.data;
   const viewingHistory = !!selected && selected.id !== latest?.id;
   const comparingPrevious = !viewingHistory && item.status === 'JUDGING';
-  const comparison = selected?.status === 'VALID' ? selected
+  const caseError = !viewingHistory ? item.errorMessage || item.healthReason : null;
+  const attemptError = selected?.status !== 'VALID' && selected?.errors.length ? selected.errors.join('; ') : null;
+  const resultError = caseError || attemptError;
+  const comparison = caseError ? undefined : selected?.status === 'VALID' ? selected
     : comparingPrevious ? evaluations.find((evaluation) => evaluation.status === 'VALID') : undefined;
-  const selectedResult = selected?.status === 'VALID' ? selected.challenger : null;
+  const selectedResult = !caseError && selected?.status === 'VALID' ? selected.challenger : null;
   const headingStatus = item.status === 'EVALUATED' && selectedResult ? selectedResult.verdict : item.status;
   const canCancel = ['PENDING', 'PREPARING', 'RUNNING', 'ASSISTANCE_REQUIRED'].includes(item.status);
-  const canRetry = ['EVALUATION_FAILED', 'EVALUATED'].includes(item.status);
+  const canRetry = ['EVIDENCE_FAILED', 'EVALUATION_FAILED', 'EVALUATED'].includes(item.status);
 
-  const emptyResult = <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('benchRebuild.noScoresYet')} />;
+  const emptyResult = resultError ? <Alert type="error" showIcon
+    message={caseError ? item.errorCode || t('benchRebuild.badge.' + item.status)
+      : t('benchRebuild.badge.' + selected?.status)}
+    description={resultError} />
+    : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('benchRebuild.noScoresYet')} />;
 
   return <div className="bm-page bm-case-page">
     <HeaderActionsPortal>
       <Dropdown trigger={['click']} menu={{ items: [
         { key: 'refresh', label: t('benchRebuild.refresh') },
-        { key: 'context', label: t(contextVisible ? 'benchRebuild.caseView.hideContext' : 'benchRebuild.caseView.showContext') },
         ...(canRetry && runId ? [{ key: 'retry', label: t('benchRebuild.retryJudge'), disabled: busy }] : []),
         ...(canCancel && runId ? [{ key: 'cancel', label: t('benchRebuild.cancelCase'), danger: true, disabled: busy }] : []),
       ], onClick: ({ key }) => {
         if (key === 'refresh') void load();
-        if (key === 'context') setContextVisible(!contextVisible);
         if (key === 'retry') Modal.confirm({ title: t('benchRebuild.rerunJudgeConfirm'), onOk: retry });
         if (key === 'cancel') Modal.confirm({ title: t('benchRebuild.cancelCaseConfirm'), onOk: cancel });
       } }}>
@@ -79,15 +83,12 @@ export function BenchmarkCasePage(): JSX.Element {
     {item.status === 'ASSISTANCE_REQUIRED' && item.candidateRunUuid && item.candidateRunAvailable && <Alert type="warning"
       showIcon message={t('benchRebuild.assistanceRequired')}
       action={<Link to={'/run-console?runId=' + item.candidateRunUuid}>{t('benchRebuild.openGate')}</Link>} />}
-    {(item.errorMessage || item.healthReason) && <Alert type="warning" showIcon
-      message={item.errorCode || t('benchRebuild.health')}
-      description={item.errorMessage || item.healthReason} />}
     <header className="bm-case-header">
       <div className="bm-case-title"><h2>{t('benchRebuild.caseView.title', { caseNumber: item.ordinal })}</h2>
         <BenchmarkBadge value={headingStatus} /></div>
     </header>
-    <div className={'bm-case-workbench' + (contextVisible ? '' : ' bm-case-workbench--expanded')}>
-      <aside id="bm-case-context" className="bm-case-context" hidden={!contextVisible} aria-label={t('benchRebuild.caseView.context')}>
+    <div className="bm-case-workbench">
+      <aside className="bm-case-context" aria-label={t('benchRebuild.caseView.context')}>
         <Card className="bm-sidebar bm-case-context-card" title={<div className="bm-case-context-heading">
           <h3>{t('runLaunch.fieldFeatureRequest')}</h3><BenchmarkBadge value={item.status} />
         </div>}>
@@ -126,14 +127,11 @@ export function BenchmarkCasePage(): JSX.Element {
         {viewingHistory && <Alert type="info" showIcon message={t('benchRebuild.caseView.viewingAttempt', {
           attempt: selected?.attempt, latest: latest?.attempt,
         })} />}
-        {selected?.status !== 'VALID' && !!selected?.errors.length && <Alert type="error" showIcon
-          message={t('benchRebuild.badge.' + selected.status)} description={selected.errors.join('; ')} />}
         <Tabs className="bm-case-tabs" activeKey={tab} onChange={setTab} destroyOnHidden items={[
           { key: 'comparison', label: t('benchRebuild.caseView.comparison'), children: <div className="bm-case-tab-content">
             {comparingPrevious && comparison && <Alert type="info" showIcon message={t('benchRebuild.previousComparison')}
               description={t('benchRebuild.caseView.scoresFromAttempt', { attempt: comparison.attempt })} />}
-            {!comparison && emptyResult}
-            <BenchmarkCaseComparison detail={detail} evaluation={comparison} />
+            {comparison ? <BenchmarkCaseComparison detail={detail} evaluation={comparison} /> : emptyResult}
           </div> },
           { key: 'judge', label: t('benchRebuild.caseView.judgeFindings'), children: selectedResult
             ? <section className="bm-case-report">

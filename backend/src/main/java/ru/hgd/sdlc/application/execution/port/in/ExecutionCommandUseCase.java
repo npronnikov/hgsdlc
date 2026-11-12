@@ -23,11 +23,6 @@ public interface ExecutionCommandUseCase extends
         ExecutionApproveUseCase,
         ExecutionReworkUseCase,
         RunModelPreflightUseCase {
-    /** Dispatch work from an already-decided result without adopting a later continuation epoch. */
-    default void dispatchProcessRunStep(UUID runId, long capturedEpoch) {
-        dispatchProcessRunStep(runId);
-    }
-
     void recoverActiveRuns();
 
     GateActionResult startTakeover(UUID gateId, StartTakeoverCommand command, User user);

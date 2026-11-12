@@ -5,6 +5,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionApproveUseCase;
@@ -32,6 +34,7 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
 import ru.hgd.sdlc.application.execution.port.in.RunModelPreflightUseCase;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 
@@ -66,6 +69,8 @@ public class RuntimeCommandService implements
     private ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository gates;
     private DebugWorkerEpochService workerEpochs;
     private RunWorkflowLockService workflowLocks;
+    private ExecutionRunRepository runs;
+    private RunStateTxService runStateTxService;
 
     public RuntimeCommandService(
             RunLifecycleService runLifecycleService,
@@ -113,6 +118,12 @@ public class RuntimeCommandService implements
     void setEpochCoordination(DebugWorkerEpochService workerEpochs, RunWorkflowLockService workflowLocks) {
         this.workerEpochs = workerEpochs;
         this.workflowLocks = workflowLocks;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setQueuedRunCoordination(ExecutionRunRepository runs, RunStateTxService runStateTxService) {
+        this.runs = runs;
+        this.runStateTxService = runStateTxService;
     }
 
     @org.springframework.context.event.EventListener
@@ -298,7 +309,15 @@ public class RuntimeCommandService implements
             dispatchProcessRunStepLegacy(runId);
             return;
         }
-        workflowLocks.withLock(runId, () -> dispatchProcessRunStepLocked(runId, capturedEpoch));
+        workflowLocks.withLock(runId, () -> {
+            if (runs == null) {
+                dispatchProcessRunStepLocked(runId, capturedEpoch);
+                return;
+            }
+            RunEntity run = runs.findById(runId).orElse(null);
+            // A scheduler may already have started this continuation before its gate callback arrives.
+            if (run != null) dispatchQueuedRunStepLocked(run, capturedEpoch);
+        });
     }
 
     /** Reports executor acceptance for a committed continuation without scheduling a second live worker. */
@@ -311,6 +330,11 @@ public class RuntimeCommandService implements
 
     private boolean dispatchProcessRunStepLocked(UUID runId, long capturedEpoch) {
         if (!workerEpochs.isCurrent(runId, capturedEpoch)) return false;
+        if (runs != null) {
+            RunEntity run = runs.findById(runId).orElse(null);
+            if (run == null) return false;
+            if (run.getStatus() == RunStatus.QUEUED) return dispatchQueuedRunStepLocked(run, capturedEpoch);
+        }
         workerEpochs.register(runId);
         try {
             taskExecutor.execute(() -> {
@@ -326,6 +350,47 @@ public class RuntimeCommandService implements
         } catch (RejectedExecutionException ex) {
             workerEpochs.complete(runId);
             log.warn("async_run_dispatch_rejected operation=process_run_step run_id={} "
+                    + "error_code=task_submission_rejected error_category={}", runId, ex.getClass().getSimpleName());
+            return false;
+        } catch (RuntimeException ex) {
+            workerEpochs.complete(runId);
+            throw ex;
+        }
+    }
+
+    /** Enqueue without changing durable state; only the worker may claim QUEUED -> RUNNING. */
+    public boolean tryDispatchQueuedRunStep(UUID runId) {
+        return workflowLocks.withLock(runId, () -> {
+            RunEntity run = runs.findById(runId).orElse(null);
+            return run != null && dispatchQueuedRunStepLocked(run, run.getDebugContinuationEpoch());
+        });
+    }
+
+    private boolean dispatchQueuedRunStepLocked(RunEntity run, long capturedEpoch) {
+        UUID runId = run.getId();
+        if (run.getStatus() != RunStatus.QUEUED || run.getClearedAt() != null
+                || run.getDebugContinuationEpoch() != capturedEpoch || !workerEpochs.isQuiescent(runId)) return false;
+        long version = run.getResourceVersion();
+        String nodeId = run.getCurrentNodeId();
+        // Count executor-queued tasks too, so timer/event wakeups cannot submit the same run twice.
+        workerEpochs.register(runId);
+        try {
+            taskExecutor.execute(() -> {
+                try {
+                    boolean claimed = workflowLocks.withLock(runId,
+                            () -> runStateTxService.markRunResumed(runId, capturedEpoch, version, nodeId));
+                    // The REQUIRES_NEW transaction has committed before the first step can run.
+                    if (claimed) processRunStep(runId);
+                } catch (Exception ex) {
+                    log.error("async_run_failed operation=resume_queued_run run_id={}", runId, ex);
+                } finally {
+                    workerEpochs.complete(runId);
+                }
+            });
+            return true;
+        } catch (RejectedExecutionException ex) {
+            workerEpochs.complete(runId);
+            log.warn("async_run_dispatch_rejected operation=resume_queued_run run_id={} "
                     + "error_code=task_submission_rejected error_category={}", runId, ex.getClass().getSimpleName());
             return false;
         } catch (RuntimeException ex) {

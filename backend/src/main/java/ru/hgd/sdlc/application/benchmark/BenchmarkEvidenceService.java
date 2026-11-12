@@ -8,6 +8,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -44,9 +46,12 @@ public class BenchmarkEvidenceService {
     private final RunWorkspacePaths paths;
     private final SettingsService settings;
     private final ObjectMapper json;
+    private final PlatformTransactionManager transactionManager;
 
     private record Case(UUID id, UUID benchmarkRunId, int ordinal, UUID sourceId, UUID candidateId,
                         String manifestJson, String aliasesJson) {}
+
+    private record SavedEvidence(String root, String manifestHash) {}
 
     @Scheduled(fixedDelayString = "${benchmark.evidence-interval-ms:10000}",
             initialDelayString = "${benchmark.evidence-initial-delay-ms:18000}")
@@ -72,8 +77,13 @@ public class BenchmarkEvidenceService {
             try { collect(item, token); }
             catch (Exception ex) {
                 log.error("benchmark_evidence_failed case_id={}", item.id(), ex);
-                jdbc.update("UPDATE benchmark_run_cases SET status='EVIDENCE_FAILED', error_code='EVIDENCE_FAILED', error_message=?, dispatch_lease_until=NULL WHERE id=? AND dispatch_token=?",
-                        ex.getMessage() == null ? "Evidence collection failed" : ex.getMessage(), item.id(), token);
+                String reason = ex.getMessage() == null || ex.getMessage().isBlank() ? "Evidence collection failed" : ex.getMessage();
+                jdbc.update("""
+                        UPDATE benchmark_run_cases SET status='EVIDENCE_FAILED', judge_status='NOT_RUN',
+                            error_code='EVIDENCE_FAILED', error_message=?, availability_status='UNAVAILABLE',
+                            health_reason=?, health_checked_at=?, dispatch_token=NULL, dispatch_lease_until=NULL
+                        WHERE id=? AND dispatch_token=? AND status='EVIDENCE_COLLECTING'
+                        """, reason, reason, Timestamp.from(Instant.now()), item.id(), token);
             }
         }
     }
@@ -95,8 +105,12 @@ public class BenchmarkEvidenceService {
         Path sourceRoot = paths.resolveRunWorkspaceRoot(source).toAbsolutePath().normalize();
         Path candidateRoot = paths.resolveRunWorkspaceRoot(candidate).toAbsolutePath().normalize();
         if (!Files.isDirectory(candidateRoot.resolve(".hgsdlc"))) throw new IOException("Candidate .hgsdlc is missing");
-        Path finalRoot = Path.of(settings.getWorkspaceRoot()).toAbsolutePath().normalize()
-                .resolve("benchmark-evidence").resolve(item.benchmarkRunId().toString()).resolve("case-" + item.ordinal());
+        SavedEvidence saved = jdbc.query("SELECT root_path, manifest_sha256 FROM benchmark_case_evidence WHERE run_case_id=?",
+                (rs, row) -> new SavedEvidence(rs.getString(1), rs.getString(2)), item.id()).stream().findFirst().orElse(null);
+        Path finalRoot = saved == null ? Path.of(settings.getWorkspaceRoot()).toAbsolutePath().normalize()
+                .resolve("benchmark-evidence").resolve(item.benchmarkRunId().toString()).resolve("case-" + item.ordinal())
+                : Path.of(saved.root()).toAbsolutePath().normalize();
+        if (saved != null && !Files.isDirectory(finalRoot)) throw new IOException("Frozen evidence directory is unavailable");
         if (!Files.exists(finalRoot)) {
             Files.createDirectories(finalRoot.getParent());
             Path temp = finalRoot.getParent().resolve(".case-" + item.ordinal() + "-" + UUID.randomUUID());
@@ -146,20 +160,66 @@ public class BenchmarkEvidenceService {
             }
         }
         Path manifestFile = finalRoot.resolve("judge/evidence-manifest.json");
-        if (!Files.isRegularFile(manifestFile)) throw new IOException("Frozen evidence manifest is missing");
+        validateEvidence(finalRoot, item, aliases, saved);
+        BenchmarkJudgeWorkspace.prepare(finalRoot, json);
         String manifestJson = Files.readString(manifestFile);
+        String manifestHash = hash(manifestFile);
+        String metricsJson = Files.readString(finalRoot.resolve("judge/process-metrics.json"));
+        // Publish DB records and the next stage together, only while this worker owns the case.
+        new TransactionTemplate(transactionManager).executeWithoutResult(ignored -> {
+            if (jdbc.query("SELECT id FROM benchmark_run_cases WHERE id=? AND dispatch_token=? AND status='EVIDENCE_COLLECTING' FOR UPDATE",
+                    (rs, row) -> rs.getObject(1, UUID.class), item.id(), token).isEmpty()) return;
+            completeCollection(item, finalRoot, manifestJson, manifestHash, metricsJson);
+        });
+    }
+
+    private void completeCollection(Case item, Path finalRoot, String manifestJson, String manifestHash, String metricsJson) {
         Integer evidenceCount = jdbc.queryForObject("SELECT COUNT(*) FROM benchmark_case_evidence WHERE run_case_id=?", Integer.class, item.id());
         if (evidenceCount == null || evidenceCount == 0) {
             jdbc.update("INSERT INTO benchmark_case_evidence(id, run_case_id, root_path, manifest_json, manifest_sha256, created_at) VALUES(?,?,?,?,?,?)",
-                    UUID.randomUUID(), item.id(), finalRoot.toString(), manifestJson, hash(manifestFile), Timestamp.from(Instant.now()));
+                    UUID.randomUUID(), item.id(), finalRoot.toString(), manifestJson, manifestHash, Timestamp.from(Instant.now()));
         }
         Integer metricsCount = jdbc.queryForObject("SELECT COUNT(*) FROM benchmark_process_metrics WHERE run_case_id=?", Integer.class, item.id());
         if (metricsCount == null || metricsCount == 0) {
             jdbc.update("INSERT INTO benchmark_process_metrics(id, run_case_id, metrics_json, computed_at) VALUES(?,?,?,?)",
-                    UUID.randomUUID(), item.id(), Files.readString(finalRoot.resolve("judge/process-metrics.json")), Timestamp.from(Instant.now()));
+                    UUID.randomUUID(), item.id(), metricsJson, Timestamp.from(Instant.now()));
         }
-        jdbc.update("UPDATE benchmark_run_cases SET status='JUDGING', judge_status='PENDING', dispatch_lease_until=NULL WHERE id=? AND dispatch_token=?",
-                item.id(), token);
+        jdbc.update("""
+                UPDATE benchmark_run_cases SET status='JUDGING', judge_status='PENDING',
+                    availability_status='HEALTHY', health_reason=NULL, health_checked_at=?,
+                    error_code=NULL, error_message=NULL, dispatch_token=NULL, dispatch_lease_until=NULL
+                WHERE id=?
+                """, Timestamp.from(Instant.now()), item.id());
+    }
+
+    private void validateEvidence(Path root, Case item, List<String> aliases, SavedEvidence saved) throws IOException {
+        Path judge = root.resolve("judge");
+        Path manifestFile = judge.resolve("evidence-manifest.json");
+        if (!Files.isRegularFile(manifestFile)) throw new IOException("Frozen evidence manifest is missing");
+        if (saved != null && !hash(manifestFile).equals(saved.manifestHash())) {
+            throw new IOException("Frozen evidence manifest checksum differs from the saved evidence");
+        }
+        JsonNode manifest = json.readTree(Files.readString(manifestFile));
+        if (manifest == null || !item.sourceId().toString().equals(manifest.path("source_run_uuid").asText())
+                || !item.candidateId().toString().equals(manifest.path("candidate_run_uuid").asText())) {
+            throw new IOException("Frozen evidence belongs to different source or candidate Runs");
+        }
+        requireChecksum(judge.resolve("process-metrics.json"), manifest.path("process_metrics_sha256").asText());
+        JsonNode sourceManifest = json.readTree(item.manifestJson());
+        for (String alias : aliases) {
+            JsonNode repository = manifest.path("aliases").path(alias);
+            if (!repository.path("base_sha").asText().equals(sourceManifest.path("repositories").path(alias).path("base_sha").asText())) {
+                throw new IOException("Frozen evidence base differs from the case for repository " + alias);
+            }
+            requireChecksum(judge.resolve("patches/" + alias + "-base.patch"), repository.path("base_patch_sha256").asText());
+            requireChecksum(judge.resolve("patches/" + alias + "-challenger.patch"), repository.path("challenger_patch_sha256").asText());
+        }
+    }
+
+    private static void requireChecksum(Path file, String expected) throws IOException {
+        if (!Files.isRegularFile(file) || !hash(file).equals(expected)) {
+            throw new IOException("Frozen evidence file is missing or changed: " + file.getFileName());
+        }
     }
 
     private Map<String, Object> metrics(UUID source, UUID candidate) {

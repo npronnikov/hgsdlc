@@ -147,8 +147,8 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
     }
 
     @Override
-    public List<UUID> findOldestQueuedRunIds(int limit) {
-        return repository.findOldestQueuedRunIds(PageRequest.of(0, limit));
+    public List<UUID> findOldestQueuedRunIds(String reason, int limit) {
+        return repository.findOldestQueuedRunIds(reason, PageRequest.of(0, limit));
     }
 
     @Override

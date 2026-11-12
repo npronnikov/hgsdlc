@@ -218,9 +218,12 @@ public class RunStateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public boolean markRunResumed(UUID runId) {
-        RunEntity run = getRun(runId);
-        if (run.getStatus() != RunStatus.QUEUED) {
+    public boolean markRunResumed(UUID runId, long expectedEpoch, long expectedVersion, String expectedNodeId) {
+        RunEntity run = runRepository.findByIdForUpdate(runId).orElse(null);
+        if (run == null || run.getStatus() != RunStatus.QUEUED || run.getClearedAt() != null
+                || run.getDebugContinuationEpoch() != expectedEpoch
+                || run.getResourceVersion() != expectedVersion
+                || !Objects.equals(run.getCurrentNodeId(), expectedNodeId)) {
             return false;
         }
         String queuedReason = run.getQueuedReason();
@@ -243,6 +246,14 @@ public class RunStateTxService {
                 )
         );
         return true;
+    }
+
+    private void queueForExecutor(RunEntity run, Instant now) {
+        run.setStatus(RunStatus.QUEUED);
+        run.setQueuedReason("executor_capacity");
+        run.setQueuedAt(now);
+        appendAuditInternal(run.getId(), null, null, AuditEvent.RUN_QUEUED,
+                ActorType.SYSTEM, "runtime", jsonPayloads.mapOf("reason", run.getQueuedReason()));
     }
 
     /**
@@ -368,7 +379,7 @@ public class RunStateTxService {
                     "node_execution_succeeded", ActorType.SYSTEM, "runtime",
                     Map.of("node_id", execution.getNodeId(), "node_kind", execution.getNodeKind()));
 
-            run.setStatus(RunStatus.RUNNING);
+            queueForExecutor(run, now);
             run.setCurrentNodeId(command.transitionTargetNodeId());
             run.setErrorCode(null);
             run.setErrorMessage(null);
@@ -417,7 +428,7 @@ public class RunStateTxService {
             execution.setFinishedAt(now);
             execution.setStepSummaryJson(command.stepSummaryJson());
             nodeExecutionRepository.save(execution);
-            run.setStatus(RunStatus.RUNNING);
+            queueForExecutor(run, now);
             run.setCurrentNodeId(command.transitionTargetNodeId());
             runRepository.save(run);
             syncScheduleLastRunStatus(run);
@@ -763,7 +774,7 @@ public class RunStateTxService {
             }
 
             run.setCurrentNodeId(command.targetNodeId());
-            run.setStatus(RunStatus.RUNNING);
+            queueForExecutor(run, now);
             runRepository.save(run);
             syncScheduleLastRunStatus(run);
 
@@ -1225,7 +1236,7 @@ public class RunStateTxService {
                 jsonPayloads.mapOf("node_id", execution.getNodeId(), "node_kind", execution.getNodeKind())
         );
 
-        run.setStatus(RunStatus.RUNNING);
+        queueForExecutor(run, now);
         run.setCurrentNodeId(command.transitionTargetNodeId());
         run.setErrorCode(null);
         run.setErrorMessage(null);

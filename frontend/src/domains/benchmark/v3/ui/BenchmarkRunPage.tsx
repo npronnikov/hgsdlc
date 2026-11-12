@@ -44,8 +44,10 @@ export function BenchmarkRunPage(): JSX.Element {
     { title: t('benchRebuild.currentNode'), key: 'candidateNodeId', render: (_, item) => item.candidateNodeId || '—' },
     { title: t('benchRebuild.finalJudge'), key: 'judgeStatus', render: (_, item) => <BenchmarkBadge value={item.judgeStatus} /> },
     { title: t('benchRebuild.status'), key: 'status', render: (_, item) => <BenchmarkBadge value={item.status} /> },
-    { title: t('benchRebuild.error'), key: 'error', render: (_, item) => item.errorMessage
-      ? <Typography.Text type="danger">{item.errorMessage}</Typography.Text> : '—' },
+    { title: t('benchRebuild.error'), key: 'error', render: (_, item) => {
+      const message = item.errorMessage || (item.status === 'EVIDENCE_FAILED' ? item.healthReason : null);
+      return message ? <Typography.Text type="danger">{message}</Typography.Text> : '—';
+    } },
     { title: t('benchRebuild.verdict'), key: 'verdict', render: (_, item) => {
       const evaluation = latestEvaluations.get(item.id);
       return evaluation?.status === 'VALID' ? <BenchmarkLabel value={evaluation.challenger?.verdict} /> : '—';
