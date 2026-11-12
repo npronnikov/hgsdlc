@@ -146,6 +146,8 @@ export interface UseFlowEditorResult {
   validationIssues: ValidationIssue[];
   validationErrors: string[];
   validationLoading: boolean;
+  validationChecking: boolean;
+  validationHasResult: boolean;
   validationError: string | null;
   retryValidation: () => void;
   setValidationDraft: (yaml: string) => void;
@@ -584,6 +586,8 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
     validationIssues,
     validationErrors,
     validationLoading: serverValidation.loading,
+    validationChecking: serverValidation.checking,
+    validationHasResult: serverValidation.hasResult,
     validationError: serverValidation.error,
     retryValidation: serverValidation.retry,
     setValidationDraft,

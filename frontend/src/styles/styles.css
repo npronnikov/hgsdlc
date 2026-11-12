@@ -2769,11 +2769,72 @@ body {
   font-size: var(--fs-12);
 }
 
-.flow-editor-center-tabs {
+.flow-editor-center-toolbar {
   flex: 0 0 auto;
   display: flex;
+  align-items: center;
+  justify-content: space-between;
   padding: 0 4px;
   border-bottom: 1px solid var(--border);
+}
+
+.flow-editor-center-tabs {
+  display: flex;
+}
+
+.flow-validation-status {
+  flex: 0 0 180px;
+  max-width: calc(100% - 120px);
+  height: 28px;
+  color: var(--text-muted);
+}
+
+.flow-validation-status.has-errors {
+  color: var(--danger);
+}
+
+.flow-validation-status.is-checked {
+  color: var(--success);
+}
+
+.flow-validation-status-button {
+  width: 100%;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.flow-validation-status-button:disabled {
+  cursor: default;
+}
+
+.flow-validation-status-button:not(:disabled):hover {
+  background: var(--surface-2);
+}
+
+.flow-validation-status-button:focus-visible {
+  outline: 2px solid var(--focus-ring-primary);
+}
+
+.flow-validation-status-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-validation-status-error {
+  max-width: 320px;
+  overflow-wrap: anywhere;
 }
 
 .flow-editor-center-tab {
@@ -2977,18 +3038,13 @@ body {
   overflow: hidden;
 }
 
-.flow-validation-alert.ant-alert {
-  border-left: 0;
-  border-radius: 0;
-  border-right: 0;
-}
-
 .flow-problems.has-errors {
   border-color: color-mix(in srgb, var(--status-err) 52%, var(--border));
   background: color-mix(in srgb, var(--status-err) 5%, var(--surface));
 }
 
 .flow-problems-body {
+  height: min(180px, 25vh);
   max-height: 180px;
   overflow: auto;
   border-top: 1px solid var(--border);

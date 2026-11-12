@@ -424,6 +424,37 @@ describe('FlowEditorPage graph canvas', () => {
     expect(importFlowYaml).not.toHaveBeenCalled();
   });
 
+  it('keeps the typed YAML after auto-apply and validation rerenders, while still syncing graph edits', () => {
+    vi.useFakeTimers();
+    const importFlowYaml = vi.fn().mockReturnValue(true);
+    const initial = 'id: demo-flow\ntitle: Initial\nnodes: []\n';
+    const typed = '# Keep this comment\nid: demo-flow\ntitle: Edited\nnodes: []\n';
+    const serialized = 'id: demo-flow\ntitle: Edited\nnodes: []\n';
+    const snapshot = (raw: string, graph: string, overrides: Record<string, unknown> = {}) => buildEditor('TB', {
+      showYaml: true, importFlowYaml, rawFlowYaml: raw, buildFlowYaml: () => graph, ...overrides,
+    });
+    testState.editor = snapshot(initial, initial);
+    const { rerender } = render(<FlowEditorPage />);
+    act(() => (testState.monacoProps.at(-1)?.onChange as (value: string) => void)(typed));
+    act(() => vi.advanceTimersByTime(900));
+    expect(importFlowYaml).toHaveBeenCalledWith(typed, expect.objectContaining({ silent: true }));
+
+    // Auto-apply updates the graph, whose serialization differs from the user's text.
+    testState.editor = snapshot(typed, serialized, { validationLoading: true });
+    rerender(<FlowEditorPage />);
+    expect(testState.monacoProps.at(-1)?.value).toBe(typed);
+    for (const state of [{ validationChecking: true }, { validationHasResult: true }, { selectedNodeId: 'another-node' }]) {
+      testState.editor = snapshot(typed, serialized, state);
+      rerender(<FlowEditorPage />);
+      expect(testState.monacoProps.at(-1)?.value).toBe(typed);
+    }
+
+    const graphEdit = serialized.replace('Edited', 'Changed in inspector');
+    testState.editor = snapshot(typed, graphEdit);
+    rerender(<FlowEditorPage />);
+    expect(testState.monacoProps.at(-1)?.value).toBe(graphEdit);
+  });
+
   it('discards private Monaco text and its pending import when the same flow changes actor ownership', () => {
     vi.useFakeTimers();
     const importFlowYaml = vi.fn();
@@ -1318,6 +1349,22 @@ describe('FlowEditorPage graph canvas', () => {
     expect(screen.getByRole('button', { name: 'Missing instruction node-b' })).toBeInTheDocument();
   });
 
+  it('keeps validation status in the toolbar without inserting banners above the canvas', () => {
+    testState.editor = buildEditor('TB', { validationHasResult: true });
+    const { rerender, container } = render(<FlowEditorPage />);
+    const canvas = container.querySelector('.flow-canvas');
+    const status = screen.getByRole('status');
+    expect(status.closest('.flow-editor-center-toolbar')).toContainElement(screen.getByRole('tab', { name: 'YAML' }));
+    expect(status).toHaveTextContent('Checked');
+
+    testState.editor = buildEditor('TB', { validationLoading: true, validationChecking: true, validationHasResult: true });
+    rerender(<FlowEditorPage />);
+    expect(container.querySelector('.flow-canvas')).toBe(canvas);
+    expect(screen.getByRole('status')).toBe(status);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(container.querySelector('.flow-validation-alert')).toBeNull();
+  });
+
   it('keeps Problems hidden until Show errors opens it expanded', async () => {
     testState.editor = buildEditor('TB', {
       validationIssues: [
@@ -1328,8 +1375,8 @@ describe('FlowEditorPage graph canvas', () => {
     });
     render(<FlowEditorPage />);
 
-    const alert = screen.getByRole('alert');
-    expect(alert).toHaveTextContent('Flow contains 2 errors');
+    expect(screen.getByRole('status')).toHaveTextContent('Errors: 2');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     const showErrorsButton = screen.getByRole('button', { name: 'Show errors' });
     expect(showErrorsButton).toHaveAttribute('aria-controls', 'flow-validation-problems');
     expect(showErrorsButton).toHaveAttribute('aria-expanded', 'false');
@@ -1361,7 +1408,7 @@ describe('FlowEditorPage graph canvas', () => {
     expect(showErrorsButton).toHaveAttribute('aria-expanded', 'false');
   });
 
-  it('closes the Problems list when the last error is fixed', () => {
+  it('keeps the Problems panel open while checking and after the last error is fixed', () => {
     testState.editor = buildEditor('TB', {
       validationIssues: [{ message: 'Missing instruction', nodeId: 'broken' }],
       validationErrors: ['Missing instruction'],
@@ -1371,17 +1418,22 @@ describe('FlowEditorPage graph canvas', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show errors' }));
     expect(screen.getByRole('region', { name: 'Problems' })).toBeInTheDocument();
 
-    testState.editor = buildEditor('TB');
+    const panel = screen.getByRole('region', { name: 'Problems' });
+    testState.editor = buildEditor('TB', { validationLoading: true, validationChecking: true });
     rerender(<FlowEditorPage />);
-    expect(screen.queryByRole('region', { name: 'Problems' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Problems' })).toBe(panel);
+    testState.editor = buildEditor('TB', { validationHasResult: true });
+    rerender(<FlowEditorPage />);
+    expect(screen.getByRole('region', { name: 'Problems' })).toBe(panel);
+    expect(within(panel).getByText('No errors')).toBeInTheDocument();
 
     testState.editor = buildEditor('TB', {
       validationIssues: [{ message: 'Missing coding agent' }],
       validationErrors: ['Missing coding agent'],
     });
     rerender(<FlowEditorPage />);
-    expect(screen.queryByRole('region', { name: 'Problems' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Show errors' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('region', { name: 'Problems' })).toBe(panel);
+    expect(screen.getByRole('button', { name: 'Show errors' })).toHaveAttribute('aria-expanded', 'true');
   });
 
   it('does not expose Problems through the generic Views menu', async () => {

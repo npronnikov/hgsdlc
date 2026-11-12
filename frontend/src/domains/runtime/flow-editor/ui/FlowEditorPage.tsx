@@ -13,7 +13,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { flushSync } from 'react-dom';
 import { Background, ConnectionMode, Controls, ReactFlow, type ReactFlowInstance } from 'reactflow';
 import 'reactflow/dist/style.css';
-import { Alert, Button, Card, Collapse, Dropdown, List, Modal, Select, Space, Typography } from 'antd';
+import { Button, Card, Collapse, Dropdown, List, Modal, Select, Space, Typography } from 'antd';
 import {
   AppstoreOutlined,
   BugOutlined,
@@ -50,6 +50,7 @@ import { NODE_KIND_META, nodeTypes } from '../../flow-graph/FlowNode';
 import { FlowMetaPanel, FlowVersionPanel } from './FlowMetaPanel';
 import { NodeEditPanel } from './NodeEditPanel';
 import { FlowOutline } from './FlowOutline';
+import { FlowValidationStatus } from './FlowValidationStatus';
 import { useFlowEditor } from '../hooks/useFlowEditor';
 import { useFlowEditProposal } from '../hooks/useFlowEditProposal';
 import { canOpenDebugRun } from '../model/canOpenDebugRun';
@@ -262,6 +263,7 @@ export function FlowEditorPage(): JSX.Element {
   const yamlAutoApplyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const yamlDirtyRef = useRef<boolean>(false);
   const yamlAppliedFromEditorRef = useRef<boolean>(false);
+  const yamlGraphValueRef = useRef<string | null>(null);
   const yamlEditorRef = useRef<MonacoYamlEditor | null>(null);
   const yamlEditorValueRef = useRef<string>('');
   const saveCoordinatorRef = useRef<DraftSaveCoordinator | null>(null);
@@ -318,6 +320,7 @@ export function FlowEditorPage(): JSX.Element {
         }
         yamlDirtyRef.current = false;
         yamlAppliedFromEditorRef.current = false;
+        yamlGraphValueRef.current = null;
       }
       saveCoordinatorRef.current = null;
       saveContextRef.current = {
@@ -647,15 +650,10 @@ export function FlowEditorPage(): JSX.Element {
   const debugFlowTarget = flowMeta.canonicalName || flowMeta.flowId;
   const problemCount = validationErrors.length;
   useEffect(() => {
-    if (problemCount === 0) {
+    if (problemCount === 0 && !editor.validationLoading) {
       problemFocusNodeIdRef.current = null;
-      setVisiblePanels((current) => (
-        current.includes('validation')
-          ? current.filter((item) => item !== 'validation')
-          : current
-      ));
     }
-  }, [problemCount]);
+  }, [problemCount, editor.validationLoading]);
   useEffect(() => {
     const nodeId = problemFocusNodeIdRef.current;
     if (nodeId && !validationIssues.some((issue) => issue.nodeId === nodeId)) {
@@ -838,17 +836,24 @@ export function FlowEditorPage(): JSX.Element {
 
   useEffect(() => {
     if (!showYaml) {
+      yamlGraphValueRef.current = null;
       return;
     }
     // Сохранённый снимок в режиме просмотра всегда авторитетен.
     if (!isEditing) {
       yamlDirtyRef.current = false;
       yamlAppliedFromEditorRef.current = false;
+      yamlGraphValueRef.current = null;
       const viewYaml = rawFlowYaml || buildFlowYaml();
       yamlEditorValueRef.current = viewYaml;
       setYamlEditorValue(viewYaml);
       return;
     }
+    // Validation and selection recreate buildFlowYaml too. Compare the graph's
+    // content so those renders never replace Monaco's text, cursor or undo stack.
+    const viewYaml = buildFlowYaml();
+    const graphChanged = yamlGraphValueRef.current !== viewYaml;
+    yamlGraphValueRef.current = viewYaml;
     // Не затираем текст, который правит пользователь (dirty), и пропускаем один sync
     // сразу после apply из редактора (иначе buildFlowYaml() затрёт только что введённое).
     if (yamlDirtyRef.current) {
@@ -858,7 +863,9 @@ export function FlowEditorPage(): JSX.Element {
       yamlAppliedFromEditorRef.current = false;
       return;
     }
-    const viewYaml = buildFlowYaml();
+    if (!graphChanged) {
+      return;
+    }
     yamlEditorValueRef.current = viewYaml;
     setYamlEditorValue(viewYaml);
   }, [showYaml, isEditing, rawFlowYaml, buildFlowYaml]);
@@ -1186,50 +1193,38 @@ export function FlowEditorPage(): JSX.Element {
                 />
               </Space>
             </div>
-            <div className="flow-editor-center-tabs" role="tablist" aria-label={t('flowEditor.ariaFlowViews')}>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={!showYaml}
-                className={`flow-editor-center-tab${!showYaml ? ' is-active' : ''}`}
-                onClick={() => setShowYaml(false)}
-              >
-                {t('flowEditor.tabGraph')}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={showYaml}
-                className={`flow-editor-center-tab${showYaml ? ' is-active' : ''}`}
-                onClick={() => setShowYaml(true)}
-              >
-                YAML
-              </button>
-            </div>
-            {(editor.validationLoading || editor.validationError) && (
-              <Alert className="flow-validation-alert" showIcon type={editor.validationError ? 'error' : 'info'}
-                message={editor.validationError ?? t('flowEditor.validationLoading', { defaultValue: 'Validating flow…' })}
-                action={editor.validationError ? <Button size="small" onClick={editor.retryValidation}>{t('common.retry', { defaultValue: 'Retry' })}</Button> : undefined} />
-            )}
-            {problemCount > 0 && (
-              <Alert
-                className="flow-validation-alert"
-                type="error"
-                showIcon
-                message={t('flowEditor.validationAlertTitle', { count: problemCount })}
-                action={(
-                  <Button
-                    danger
-                    size="small"
-                    aria-controls="flow-validation-problems"
-                    aria-expanded={isPanelVisible('validation')}
-                    onClick={toggleProblems}
-                  >
-                    {t('flowEditor.validationShowErrors')}
-                  </Button>
-                )}
+            <div className="flow-editor-center-toolbar">
+              <div className="flow-editor-center-tabs" role="tablist" aria-label={t('flowEditor.ariaFlowViews')}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!showYaml}
+                  className={`flow-editor-center-tab${!showYaml ? ' is-active' : ''}`}
+                  onClick={() => setShowYaml(false)}
+                >
+                  {t('flowEditor.tabGraph')}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={showYaml}
+                  className={`flow-editor-center-tab${showYaml ? ' is-active' : ''}`}
+                  onClick={() => setShowYaml(true)}
+                >
+                  YAML
+                </button>
+              </div>
+              <FlowValidationStatus
+                loading={editor.validationLoading}
+                checking={editor.validationChecking}
+                hasResult={editor.validationHasResult}
+                error={editor.validationError}
+                problemCount={problemCount}
+                problemsVisible={isPanelVisible('validation')}
+                onToggleProblems={toggleProblems}
+                onRetry={editor.retryValidation}
               />
-            )}
+            </div>
             <div className="flow-canvas" ref={flowWrapperRef}>
               {showYaml ? (
                 <Editor
@@ -1431,16 +1426,17 @@ export function FlowEditorPage(): JSX.Element {
               )}
             </div>
           </Card>
-          {problemCount > 0 && isPanelVisible('validation') && (
+          {isPanelVisible('validation') && (
             <section
               id="flow-validation-problems"
-              className="flow-problems has-errors"
+              className={`flow-problems${problemCount ? ' has-errors' : ''}`}
               aria-label={t('flowEditor.panelProblems')}
             >
               <div className="flow-problems-body">
                 <List
                   className="flow-validation-list"
                   dataSource={validationIssues}
+                  locale={{ emptyText: editor.validationLoading ? t('flowEditor.validationUpdating') : t('flowEditor.validationNoErrors') }}
                   renderItem={(issue) => {
                     const text = issue.fromServer ? toRussianError(issue.message, issue.message) : issue.message;
                     return (
