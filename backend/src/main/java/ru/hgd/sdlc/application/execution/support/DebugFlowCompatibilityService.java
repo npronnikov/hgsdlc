@@ -77,8 +77,8 @@ public class DebugFlowCompatibilityService {
         JsonNode maskedProposed = proposed.deepCopy();
         maskAiFields(maskedOriginal);
         maskAiFields(maskedProposed);
-        maskGroupFields(maskedOriginal);
-        maskGroupFields(maskedProposed);
+        maskDisplayFields(maskedOriginal);
+        maskDisplayFields(maskedProposed);
         collectDifferences(maskedOriginal, maskedProposed, "", changed);
         List<NodeModel> originalNodes = originalModel.getNodes();
         List<NodeModel> proposedNodes = proposedModel.getNodes();
@@ -127,8 +127,8 @@ public class DebugFlowCompatibilityService {
         }
     }
 
-    private void maskGroupFields(JsonNode tree) {
-        if (tree instanceof ObjectNode root) root.remove("groups");
+    private void maskDisplayFields(JsonNode tree) {
+        if (tree instanceof ObjectNode root) root.remove(List.of("groups", "env_fields"));
         for (JsonNode node : tree.path("nodes")) {
             if (node instanceof ObjectNode object) object.remove("group_id");
         }

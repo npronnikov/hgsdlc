@@ -630,6 +630,7 @@ function ModalHost({
   reposReady = true,
   projects = PROJECTS,
   envVars = [],
+  envFields,
 }: {
   repoSelection?: RunDraftRepoSelection | null;
   selectedProjectId?: string | null;
@@ -637,6 +638,7 @@ function ModalHost({
   reposReady?: boolean;
   projects?: RunDraftModalProps['projects'];
   envVars?: string[];
+  envFields?: RunDraftModalProps['runDraftEnvFields'];
 }): JSX.Element {
   const [form] = Form.useForm<{ feature_request: string; env: Record<string, string> }>();
   return (
@@ -645,6 +647,7 @@ function ModalHost({
       starting={false}
       runDraftForm={form}
       runDraftRequiredEnvVars={envVars}
+      runDraftEnvFields={envFields}
       projects={projects}
       selectedProjectId={selectedProjectId}
       onSelectedProjectIdChange={vi.fn()}
@@ -691,6 +694,15 @@ describe('RunDraftModal — выбор проекта и репо-секция',
     expect(screen.getByTestId(TESTIDS.flowDebug.runDraftConfirm)).toBeDisabled();
     expect(screen.getByTestId(TESTIDS.flowDebug.projectSelect)).toBeInTheDocument();
     expect(screen.queryByText('Repositories to be used for this launch')).not.toBeInTheDocument();
+  });
+
+  it('shows env_fields titles and descriptions while keeping the original input key', () => {
+    render(<ModalHost envVars={['check_name', 'OTHER']} envFields={[
+      { key: 'check_name', title: 'Название проверки', description: 'Например, Проверка Jenkins' },
+    ]} />);
+    expect(screen.getByRole('textbox', { name: 'Название проверки' })).toHaveAttribute('id', 'env_check_name');
+    expect(screen.getByText('Например, Проверка Jenkins')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'env.OTHER' })).toBeInTheDocument();
   });
 
   it('shows launch environment variables as plain text inputs', () => {

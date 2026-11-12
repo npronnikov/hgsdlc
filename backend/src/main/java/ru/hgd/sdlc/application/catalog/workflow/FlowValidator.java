@@ -47,6 +47,17 @@ public class FlowValidator {
         if (flow.getDescription() != null && textLength.count(flow.getDescription()) > MAX_DESCRIPTION_LENGTH) {
             errors.add("flow_yaml.description must be at most " + MAX_DESCRIPTION_LENGTH + " characters");
         }
+        if (flow.getEnvFields() != null) {
+            Set<String> envKeys = new HashSet<>();
+            for (var field : flow.getEnvFields()) {
+                if (field == null || field.key() == null || field.key().isBlank()
+                        || field.title() == null || field.title().isBlank()) {
+                    errors.add("env_fields entries require a nonblank key and title");
+                } else if (!envKeys.add(field.key())) {
+                    errors.add("Duplicate env_fields key: " + field.key());
+                }
+            }
+        }
         if (flow.getNodes() == null || flow.getNodes().isEmpty()) {
             errors.add("Flow has no nodes");
             return errors;

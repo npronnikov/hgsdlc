@@ -8,6 +8,23 @@
 
 type RawNode = Record<string, unknown> | null | undefined;
 
+/** Optional YAML display metadata. It never supplies values or adds required inputs. */
+export interface EnvField {
+  key: string;
+  title: string;
+  description?: string;
+}
+
+export function envVariableLabel(fields: EnvField[] | null | undefined, key: string): string {
+  const title = Array.isArray(fields) ? fields.find((field) => field?.key === key)?.title : undefined;
+  return typeof title === 'string' && title.trim() ? title.trim() : `env.${key}`;
+}
+
+export function envVariableDescription(fields: EnvField[] | null | undefined, key: string): string | undefined {
+  const description = Array.isArray(fields) ? fields.find((field) => field?.key === key)?.description : undefined;
+  return typeof description === 'string' ? description.trim() || undefined : undefined;
+}
+
 export interface ExternalGateEnvironmentNode {
   node_id: string;
   active_adapters: { id: string; referenced_env_keys?: string[] }[];

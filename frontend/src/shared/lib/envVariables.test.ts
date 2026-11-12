@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildEnvObject, collectRequiredEnvVarsFromNodes } from './envVariables';
+import { buildEnvObject, collectRequiredEnvVarsFromNodes, envVariableDescription, envVariableLabel } from './envVariables';
+
+describe('env_fields display metadata', () => {
+  const fields = [{ key: 'ticket_number', title: 'Номер тикета', description: 'Например, PROJ-123' }];
+  it('shows the declared title and hint with legacy fallback for other keys', () => {
+    expect(envVariableLabel(fields, 'ticket_number')).toBe('Номер тикета');
+    expect(envVariableDescription(fields, 'ticket_number')).toBe('Например, PROJ-123');
+    expect(envVariableLabel(fields, 'OTHER')).toBe('env.OTHER');
+    expect(envVariableDescription(fields, 'OTHER')).toBeUndefined();
+    expect(envVariableLabel(undefined, 'ticket_number')).toBe('env.ticket_number');
+    expect(envVariableLabel([{ key: 'X', title: ' ' }], 'X')).toBe('env.X');
+  });
+});
 
 describe('collectRequiredEnvVarsFromNodes (env-переменные)', () => {
   it('collects dot and bracket env refs from ai nodes, sorted and deduped', () => {

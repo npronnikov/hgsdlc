@@ -71,6 +71,20 @@ class DebugFlowCompatibilityServiceTest {
     }
 
     @Test
+    void permitsEnvDisplayEditsButKeepsOriginalSnapshotAndRequiredKeys() throws Exception {
+        String snapshot = run.getFlowSnapshotJson();
+        String named = baseYaml() + "\nenv_fields: [{key: TOKEN, title: Token, description: Example}]\n";
+        when(content.resolveFlowYaml(draft)).thenReturn(named);
+        assertDoesNotThrow(() -> compatibility.check(run, 7));
+        assertEquals(snapshot, run.getFlowSnapshotJson());
+        run.setDebugFlowBaselineJson(json.writeValueAsString(parser.parseNormalizedTree(named)));
+        when(content.resolveFlowYaml(draft)).thenReturn(baseYaml());
+        assertDoesNotThrow(() -> compatibility.check(run, 7));
+        when(content.resolveFlowYaml(draft)).thenReturn(named.replace("env.TOKEN", "env.OTHER"));
+        assertThrows(ValidationException.class, () -> compatibility.check(run, 7));
+    }
+
+    @Test
     void permitsAiInstructionAndReferenceEdits() {
         String edited = baseYaml().replace("instruction: 'Use <#if env.TOKEN??>${env.TOKEN}</#if>'",
                 "instruction: 'Review with <#if env.TOKEN??>${env.TOKEN}</#if>'")

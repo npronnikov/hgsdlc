@@ -199,6 +199,7 @@ export interface FlowGroup {
 }
 
 export interface FlowMetadata {
+  envFields?: import('@shared/lib/envVariables').EnvField[];
   groups?: FlowGroup[];
   flowId: string;
   title: string;
@@ -280,6 +281,7 @@ export interface ValidationIssue {
 
 /** Flow snapshot как приходит с бэкенда (для LiveGraph). */
 export interface FlowSnapshot {
+  env_fields?: import('@shared/lib/envVariables').EnvField[];
   groups?: FlowGroup[];
   nodes?: Array<Record<string, unknown>>;
   start_node_id?: string;

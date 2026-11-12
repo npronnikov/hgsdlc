@@ -29,7 +29,7 @@ import {
   extractFlowRepositoryAliases,
   type RepositoryMappingState,
 } from '@domains/runtime/lib';
-import { collectRequiredEnvVarsFromNodes } from '@shared/lib/envVariables';
+import { collectRequiredEnvVarsFromNodes, type EnvField } from '@shared/lib/envVariables';
 import { parse as parseYaml } from 'yaml';
 import { fetchFlowDetails } from '../api';
 import type {
@@ -63,6 +63,7 @@ export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResul
   const [repositoryMappingOpen, setRepositoryMappingOpen] = useState(false);
   const [repositoryAliasMapping, setRepositoryAliasMapping] = useState<RepositoryAliasMapping>({});
   const [requiredEnvVars, setRequiredEnvVars] = useState<string[]>([]);
+  const [envFields, setEnvFields] = useState<EnvField[]>();
   const [flowDetailsLoading, setFlowDetailsLoading] = useState(false);
 
   const publishModeOptions = usePublishModes('schedule', selectedProjectId);
@@ -217,6 +218,7 @@ export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResul
       setRepositoryMappingOpen(false);
       setRepositoryAliasMapping({});
       setRequiredEnvVars([]);
+      setEnvFields(undefined);
       form.setFieldValue('env', {});
       form.setFieldValue('repository_aliases', []);
       form.setFieldValue('flow_repository_alias', undefined);
@@ -225,6 +227,7 @@ export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResul
     if (selectedFlowId === EDITING_FLOW_SENTINEL) {
       setFlowDetails(null);
       setRequiredEnvVars([]);
+      setEnvFields(undefined);
       return;
     }
     let active = true;
@@ -235,11 +238,12 @@ export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResul
         if (!active) return;
         setFlowDetails(details);
         const parsed = parseYaml(details?.flow_yaml || '') as
-          | { nodes?: Record<string, unknown>[] }
+          | { nodes?: Record<string, unknown>[]; env_fields?: EnvField[] }
           | null;
         const rawNodes = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
         const keys = collectRequiredEnvVarsFromNodes(rawNodes);
         setRequiredEnvVars(keys);
+        setEnvFields(parsed?.env_fields);
         const project = projectById.get(form.getFieldValue('project_id') || '');
         const defaultAliases = defaultRepositoryAliasesForFlow(project);
         form.setFieldValue('repository_aliases', defaultAliases);
@@ -264,6 +268,7 @@ export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResul
       } catch (err) {
         if (!active) return;
         setRequiredEnvVars([]);
+        setEnvFields(undefined);
         form.setFieldValue('env', {});
         message.errorFrom(err, t('schedule.errorLoadFlowDetails'));
       } finally {
@@ -401,6 +406,7 @@ export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResul
     flowDetails,
     flowDetailsLoading,
     requiredEnvVars,
+    envFields,
     branchOverridesOpen,
     setBranchOverridesOpen,
     repositoryMappingOpen,

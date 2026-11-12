@@ -24,6 +24,19 @@
     "fail_on_missing_expected_mutation": { "type": "boolean" },
     "multirepository": { "type": "boolean" },
     "response_schema": { "type": "object" },
+    "env_fields": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key", "title"],
+        "properties": {
+          "key": { "type": "string", "minLength": 1, "pattern": "\\S" },
+          "title": { "type": "string", "minLength": 1, "pattern": "\\S" },
+          "description": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
     "groups": {
       "type": "array",
       "items": {

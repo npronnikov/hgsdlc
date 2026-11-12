@@ -219,12 +219,22 @@ export function flowResponseToMetaPatch(
     ? String(data.publication_status ?? '')
     : (has('status') && data.status === 'published' ? 'published' : prev.publicationStatus);
   let groups = prev.groups;
+  let envFields = prev.envFields;
   if (has('flow_yaml')) {
-    try { groups = (parseYaml(data.flow_yaml ?? '') as { groups?: FlowMetadata['groups'] } | null)?.groups; }
-    catch { groups = undefined; }
+    try {
+      const parsed = parseYaml(data.flow_yaml ?? '') as {
+        groups?: FlowMetadata['groups']; env_fields?: FlowMetadata['envFields'];
+      } | null;
+      groups = parsed?.groups;
+      envFields = parsed?.env_fields;
+    } catch {
+      groups = undefined;
+      envFields = undefined;
+    }
   }
   return {
     ...prev,
+    envFields,
     groups,
     flowId: text('flow_id', prev.flowId),
     title: text('title', prev.title),

@@ -364,6 +364,7 @@ export function RunLaunchPage(): JSX.Element {
                       nodes={externalGatePreflight.nodes}
                       loading={externalGatePreflight.loading}
                       existingEnvKeys={vm.requiredEnvVars}
+                      envFields={vm.launchConfig?.flowSnapshot?.env_fields}
                     />
                   </div>
                   <RunModelSection vm={vm} />

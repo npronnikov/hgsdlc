@@ -20,6 +20,7 @@ import { Form, type FormInstance, type UploadFile } from 'antd';
 import { parse as parseYaml } from 'yaml';
 import { useTranslation } from 'react-i18next';
 import { isRunActive, message, isFormValidationError } from '@shared/index';
+import type { EnvField } from '@shared/lib/envVariables';
 
 import {
   fetchFlowVersion,
@@ -184,6 +185,7 @@ export interface UseFlowDebuggerResult {
   runDraftModalOpen: boolean;
   setRunDraftModalOpen: (open: boolean) => void;
   runDraftRequiredEnvVars: string[];
+  runDraftEnvFields?: EnvField[];
   runDraftForm: FormInstance<DebugLaunchFormValues>;
   // Selected node info.
   selectedNodeId: string | null;
@@ -248,6 +250,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
   const [applyingVersion, setApplyingVersion] = useState<string | null>(null);
   const [runDraftModalOpen, setRunDraftModalOpen] = useState(false);
   const [runDraftRequiredEnvVars, setRunDraftRequiredEnvVars] = useState<string[]>([]);
+  const [runDraftEnvFields, setRunDraftEnvFields] = useState<EnvField[]>();
   const [draftIsMultirepository, setDraftIsMultirepository] = useState(false);
   // Репо-выбор для мультирепо-проектов: алиасы драфта, выбранные репо и override'ы
   // маппинга (effective считает buildRepositoryMappingState). flow_repository_alias
@@ -800,6 +803,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     // Проект выбирается В МОДАЛКЕ (паритет со страницей запуска) — жёстые блоки
     // не гейтят открытие, а показываются алертом внутри и гейтят OK.
     let envKeys: string[] = [];
+    let envFields: EnvField[] | undefined;
     let nextIsMultirepository = draftIsMultirepository;
     let nextDraftFlowAliases = draftFlowAliases;
     if (baseFlowId && draftVersion?.version) {
@@ -813,10 +817,11 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
           return;
         }
         const parsed = parseYaml(draftFlow?.flow_yaml || '') as
-          | { nodes?: unknown; multirepository?: boolean }
+          | { nodes?: unknown; multirepository?: boolean; env_fields?: EnvField[] }
           | null;
         const rawNodes = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
         envKeys = collectRequiredEnvVarsFromNodes(rawNodes);
+        envFields = parsed?.env_fields;
         nextIsMultirepository = Boolean(parsed?.multirepository);
         nextDraftFlowAliases = nextIsMultirepository ? extractFlowRepositoryAliases(parsed) : [];
       } catch (err) {
@@ -838,6 +843,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       handleRepositoryAliasesChange(projectRepositoryAliasList);
     }
     setRunDraftRequiredEnvVars(envKeys);
+    setRunDraftEnvFields(envFields);
     if (runDraftForm.getFieldValue('feature_request') === undefined) {
       runDraftForm.setFieldsValue({ feature_request: '', env: {}, gate_mode: 'require_all_gates' });
     }
@@ -1066,6 +1072,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     runDraftModalOpen,
     setRunDraftModalOpen,
     runDraftRequiredEnvVars,
+    runDraftEnvFields,
     runDraftForm,
     selectedNodeId,
     setSelectedNodeId,

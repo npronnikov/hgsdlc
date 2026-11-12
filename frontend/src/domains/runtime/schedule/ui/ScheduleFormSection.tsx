@@ -14,6 +14,7 @@
 import { useEffect } from 'react';
 import { Button, Card, Form, Input, Modal, Select } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { envVariableDescription, envVariableLabel } from '@shared/lib/envVariables';
 import type { UseScheduleResult } from '../hooks';
 import { ScheduleExternalGateBindings } from './ScheduleExternalGateBindings';
 import {
@@ -251,7 +252,7 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
           )}
 
           <ScheduleExternalGateBindings form={form} open={createOpen}
-            flows={flowOptions} editingSchedule={editingSchedule} existingEnvKeys={requiredEnvVars} />
+            flows={flowOptions} editingSchedule={editingSchedule} existingEnvKeys={requiredEnvVars} envFields={vm.envFields} />
 
           <Form.Item
             name="publish_mode"
@@ -337,7 +338,8 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
             {requiredEnvVars.map((key) => (
               <Form.Item
                 key={key}
-                label={`env.${key}`}
+                label={envVariableLabel(vm.envFields, key)}
+                extra={envVariableDescription(vm.envFields, key)}
                 name={['env', key]}
                 rules={[
                   { required: true, whitespace: true, message: t('schedule.envValueRequired', { key }) },

@@ -266,7 +266,7 @@ const EXPECTED_KEYS = [
   'runFailed', 'runFailedNonRetryable', 'hasPublicationRequest', 'launchBlocked',
   'launchBlockReason', 'runDraftReposReady', 'runDraftRepoSelection',
   'publishLabel', 'releaseLabel', 'runDraftModalOpen',
-  'setRunDraftModalOpen', 'runDraftRequiredEnvVars', 'runDraftForm',
+  'setRunDraftModalOpen', 'runDraftRequiredEnvVars', 'runDraftEnvFields', 'runDraftForm',
   'selectedNodeId', 'setSelectedNodeId', 'selectedNodeExecutionId', 'setSelectedNodeExecutionId',
   'infoScope', 'setInfoScope', 'selectedNode', 'selectedNodeExec', 'latestNodeExecByNodeId',
   'setSelectedProjectId', 'projectNameById', 'breadcrumbProjectText', 'openRunDraftDialog',
@@ -492,6 +492,22 @@ describe('useFlowDebugger — characterization', () => {
     expect(result.current.debugRuns).toEqual([{ run_id: 'run-1', status: 'completed' }]);
     expect(result.current.selectedRunId).toBe('run-1');
     expect(result.current.loadError).toBeNull();
+  });
+
+  it('loads fresh env_fields when opening the draft form and clears removed declarations', async () => {
+    const { result } = renderHook(() => useFlowDebugger(makeArgs()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    const flowYaml = 'nodes: [{id: work, type: ai, instruction: "Use env.check_name"}]\n';
+    vi.mocked(flowApi.fetchFlowVersion).mockResolvedValue({
+      flow_yaml: flowYaml + 'env_fields: [{key: check_name, title: Название проверки, description: Пример}]\n',
+    } as never);
+    await act(async () => { await result.current.openRunDraftDialog(); });
+    expect(result.current.runDraftRequiredEnvVars).toEqual(['check_name']);
+    expect(result.current.runDraftEnvFields).toEqual([{ key: 'check_name', title: 'Название проверки', description: 'Пример' }]);
+    act(() => { result.current.setRunDraftModalOpen(false); });
+    vi.mocked(flowApi.fetchFlowVersion).mockResolvedValue({ flow_yaml: flowYaml } as never);
+    await act(async () => { await result.current.openRunDraftDialog(); });
+    expect(result.current.runDraftEnvFields).toBeUndefined();
   });
 
   it('retryRunAction delegates to the run poller + api', async () => {

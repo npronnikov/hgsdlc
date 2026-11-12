@@ -872,6 +872,8 @@ class RunLifecycleServiceTest {
                 .build();
 
         flowModel.setGroups(List.of(new FlowGroupModel("specification", "Specification")));
+        flowModel.setEnvFields(List.of(new ru.hgd.sdlc.application.catalog.workflow.result.FlowEnvFieldModel(
+                "check_name", "Название проверки", "Например, Проверка Jenkins")));
         draftNode.setGroupId("specification");
 
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
@@ -974,6 +976,7 @@ class RunLifecycleServiceTest {
 
         Assertions.assertEquals(List.of(new FlowGroupModel("specification", "Specification")), savedSnapshot.getGroups());
         Assertions.assertEquals("specification", savedNode.getGroupId());
+        Assertions.assertEquals(flowModel.getEnvFields(), savedSnapshot.getEnvFields());
         Assertions.assertEquals("main/docs/input.md", savedNode.getExecutionContext().getFirst().getPath());
         Assertions.assertEquals("notes/input.md", savedNode.getExecutionContext().get(1).getPath());
         Assertions.assertEquals("main/openspec/changes/*/proposal.md", savedNode.getProducedArtifacts().getFirst().getPath());

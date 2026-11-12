@@ -126,7 +126,7 @@ export function FlowDebuggerPage(): JSX.Element {
     runIsActive, runCompleted, runFailed, hasPublicationRequest, launchBlocked,
     launchBlockReason, runDraftReposReady, runDraftRepoSelection,
     publishLabel, releaseLabel,
-    runDraftModalOpen, setRunDraftModalOpen, runDraftRequiredEnvVars,
+    runDraftModalOpen, setRunDraftModalOpen, runDraftRequiredEnvVars, runDraftEnvFields,
     runDraftForm,
     infoScope, setInfoScope, selectedNodeId,
     selectedNode, selectedNodeExec,
@@ -310,6 +310,7 @@ export function FlowDebuggerPage(): JSX.Element {
       starting={starting}
       runDraftForm={runDraftForm}
       runDraftRequiredEnvVars={runDraftRequiredEnvVars}
+      runDraftEnvFields={runDraftEnvFields}
       projects={projects}
       selectedProjectId={selectedProjectId}
       onSelectedProjectIdChange={(id) => {

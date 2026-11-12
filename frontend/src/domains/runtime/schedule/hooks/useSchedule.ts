@@ -80,6 +80,7 @@ export interface UseScheduleResult {
   flowDetails: PipelineFlow | null;
   flowDetailsLoading: boolean;
   requiredEnvVars: string[];
+  envFields?: import('@shared/lib/envVariables').EnvField[];
   branchOverridesOpen: boolean;
   repositoryMappingOpen: boolean;
   repositoryAliasMapping: RepositoryAliasMapping;
@@ -214,6 +215,7 @@ export function useSchedule(): UseScheduleResult {
     flowDetails: form.flowDetails,
     flowDetailsLoading: form.flowDetailsLoading,
     requiredEnvVars: form.requiredEnvVars,
+    envFields: form.envFields,
     branchOverridesOpen: form.branchOverridesOpen,
     repositoryMappingOpen: form.repositoryMappingOpen,
     repositoryAliasMapping: form.repositoryAliasMapping,

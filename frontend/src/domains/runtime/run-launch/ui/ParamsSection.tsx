@@ -30,6 +30,7 @@ import {
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { displayUserName } from '@domains/runtime/lib';
+import { envVariableDescription, envVariableLabel } from '@shared/lib/envVariables';
 import type { UseRunLaunchResult } from '../hooks';
 import { FieldHelp } from './FieldHelp';
 
@@ -350,7 +351,8 @@ export function ParamsSection({ vm }: ParamsSectionProps): JSX.Element {
           {requiredEnvVars.map((key) => (
             <Form.Item
               key={key}
-              label={`env.${key}`}
+              label={envVariableLabel(vm.launchConfig?.flowSnapshot?.env_fields, key)}
+              extra={envVariableDescription(vm.launchConfig?.flowSnapshot?.env_fields, key)}
               name={['env', key]}
               rules={[{ required: true, whitespace: true, message: t('runLaunch.validationEnterEnvValue', { key }) }]}
             >

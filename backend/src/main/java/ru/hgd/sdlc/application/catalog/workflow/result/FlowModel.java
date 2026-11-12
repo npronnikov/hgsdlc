@@ -54,6 +54,10 @@ public class FlowModel {
     @JsonInclude(JsonInclude.Include.NON_EMPTY)
     private List<FlowGroupModel> groups;
 
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    @JsonProperty("env_fields")
+    private List<FlowEnvFieldModel> envFields;
+
     @JsonIgnore
     public boolean isMultirepositoryEnabled() {
         return Boolean.TRUE.equals(multirepository);
