@@ -1392,6 +1392,40 @@ describe('FlowEditorPage graph canvas', () => {
     expect(container.querySelector('.flow-validation-alert')).toBeNull();
   });
 
+  it.each([false, true])('focuses a syntax error only on click and ignores stale text: %s', stale => {
+    const source = 'id: demo\nnodes: [';
+    const issue = { message: 'Line 2, column 9: missing ]', yamlPosition: { line: 2, column: 9 }, yamlSource: source };
+    testState.editor = buildEditor('TB', { showYaml: true, validationIssues: [issue], validationErrors: [issue.message] });
+    render(<FlowEditorPage />);
+    const instance = {
+      getValue: () => stale ? 'newer draft' : source, getModel: () => null,
+      addCommand: vi.fn(), onDidChangeCursorPosition: vi.fn(), setSelection: vi.fn(),
+      revealPositionInCenter: vi.fn(), focus: vi.fn(),
+    };
+    act(() => (testState.monacoProps.at(-1)?.onMount as (instance: unknown, ns: unknown) => void)(instance, { KeyMod: { CtrlCmd: 1 }, KeyCode: { KeyS: 2 } }));
+    expect(instance.setSelection).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Show errors' }));
+    fireEvent.click(screen.getByRole('button', { name: issue.message }));
+    if (stale) expect(instance.setSelection).not.toHaveBeenCalled();
+    else {
+      expect(instance.setSelection).toHaveBeenCalledWith({ startLineNumber: 2, startColumn: 9, endLineNumber: 2, endColumn: 10 });
+      expect(instance.focus).toHaveBeenCalledOnce();
+    }
+  });
+
+  it('shows node title, ID and original details for a translated rule error', () => {
+    const reason = "Node work: $: required property 'instruction' not found";
+    testState.editor = buildEditor('TB', {
+      nodes: [{ id: 'work', position: { x: 0, y: 0 }, data: { title: 'Build project' } }],
+      validationIssues: [{ message: reason, nodeId: 'work', fromServer: true }], validationErrors: [reason],
+    });
+    render(<FlowEditorPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Show errors' }));
+    expect(screen.getByRole('button', { name: /Build project.*Required field instruction.*work/ })).toBeInTheDocument();
+    expect(screen.getByText('Original message')).toBeInTheDocument();
+    expect(screen.getByText(reason)).toBeInTheDocument();
+  });
+
   it('keeps Problems hidden until Show errors opens it expanded', async () => {
     testState.editor = buildEditor('TB', {
       validationIssues: [

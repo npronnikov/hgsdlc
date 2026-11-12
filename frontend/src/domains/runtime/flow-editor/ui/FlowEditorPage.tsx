@@ -37,7 +37,6 @@ import {
   useFullscreen,
   configureMonacoThemes,
   message,
-  toRussianError,
 } from '@shared/index';
 import { HeaderActionsPortal } from '@app/shell';
 import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
@@ -57,6 +56,7 @@ import { useFlowEditProposal } from '../hooks/useFlowEditProposal';
 import { canOpenDebugRun } from '../model/canOpenDebugRun';
 import { getExistingRouteKeys, getRouteTarget } from '../model/connectionUx';
 import { findFlowYamlNodeIdAtOffset, type FlowGraphNode, type ValidationIssue } from '../../lib';
+import { formatValidationMessage } from '../model/formatValidationMessage';
 
 const { Text } = Typography;
 const EXISTING_CONNECTION_FEEDBACK_MS = 1600;
@@ -124,6 +124,9 @@ type MonacoYamlEditor = {
   saveViewState?: () => MonacoEditorApi.ICodeEditorViewState | null;
   restoreViewState?: (state: MonacoEditorApi.ICodeEditorViewState | null) => void;
   onDidDispose?: (cb: () => void) => unknown;
+  setSelection?: MonacoEditorApi.IStandaloneCodeEditor['setSelection'];
+  revealPositionInCenter?: MonacoEditorApi.IStandaloneCodeEditor['revealPositionInCenter'];
+  focus?: () => void;
   onDidChangeCursorPosition: (cb: (event: { position?: { lineNumber: number; column: number } }) => void) => void;
   addCommand: (keybinding: number, handler: () => void | Promise<void>) => void;
 };
@@ -277,6 +280,7 @@ export function FlowEditorPage(): JSX.Element {
   const yamlEditorRef = useRef<MonacoYamlEditor | null>(null);
   const yamlEditorValueRef = useRef<string>('');
   const yamlSyncingRef = useRef(false);
+  const pendingYamlIssueRef = useRef<ValidationIssue | null>(null);
   const syncYamlEditorValue = useCallback((value: string): void => {
     yamlEditorValueRef.current = value;
     setYamlEditorValue(value);
@@ -339,6 +343,7 @@ export function FlowEditorPage(): JSX.Element {
         token: {},
       };
       yamlEditorRef.current = null;
+      pendingYamlIssueRef.current = null;
     }
     const context = saveContextRef.current;
     if (context.identity !== saveContextIdentity || context.isEditing !== isEditing) {
@@ -755,6 +760,12 @@ export function FlowEditorPage(): JSX.Element {
     setPendingProblemNodeId(null);
   };
   const handleProblemClick = (issue: ValidationIssue): void => {
+    if (issue.yamlPosition) {
+      pendingYamlIssueRef.current = issue;
+      setShowYaml(true);
+      focusYamlProblem();
+      return;
+    }
     if (!issue.nodeId || !nodes.some((node) => node.id === issue.nodeId)) {
       return;
     }
@@ -867,7 +878,21 @@ export function FlowEditorPage(): JSX.Element {
       setContextMenu(null);
     });
     syncYamlEditorValue(yamlEditorValueRef.current);
+    focusYamlProblem();
   };
+
+  function focusYamlProblem(): void {
+    const issue = pendingYamlIssueRef.current;
+    const instance = yamlEditorRef.current;
+    if (!issue?.yamlPosition || !instance) return;
+    pendingYamlIssueRef.current = null;
+    // A click on an old result must not move the cursor in a newer buffer.
+    if (instance.getValue() !== issue.yamlSource) return;
+    const { line, column } = issue.yamlPosition;
+    instance.setSelection?.({ startLineNumber: line, startColumn: column, endLineNumber: line, endColumn: column + 1 });
+    instance.revealPositionInCenter?.({ lineNumber: line, column });
+    instance.focus?.();
+  }
 
   useEffect(() => {
     if (!showYaml) {
@@ -1471,19 +1496,27 @@ export function FlowEditorPage(): JSX.Element {
                   dataSource={validationIssues}
                   locale={{ emptyText: editor.validationLoading ? t('flowEditor.validationUpdating') : t('flowEditor.validationNoErrors') }}
                   renderItem={(issue) => {
-                    const text = issue.fromServer ? toRussianError(issue.message, issue.message) : issue.message;
+                    const text = issue.fromServer ? formatValidationMessage(issue.message, t) : issue.message;
+                    const nodeTitle = nodes.find(node => node.id === issue.nodeId)?.data.title;
                     return (
                       <List.Item className="card-muted">
-                        {issue.nodeId ? (
-                          <button
-                            type="button"
-                            className="flow-validation-link"
-                            onClick={() => handleProblemClick(issue)}
-                          >
-                            <span>{text}</span>
-                            <span className="flow-validation-node-id">{issue.nodeId}</span>
-                          </button>
-                        ) : text}
+                        <div className="flow-validation-diagnostic">
+                          {issue.nodeId || issue.yamlPosition ? (
+                            <button
+                              type="button"
+                              className="flow-validation-link"
+                              onClick={() => handleProblemClick(issue)}
+                            >
+                              {nodeTitle && <strong>{nodeTitle}</strong>}
+                              <span>{text}</span>
+                              {issue.nodeId && <span className="flow-validation-node-id">{issue.nodeId}</span>}
+                            </button>
+                          ) : text}
+                          {issue.fromServer && text !== issue.message && <details>
+                            <summary>{t('flowDiagnostics.details')}</summary>
+                            <pre>{issue.message}</pre>
+                          </details>}
+                        </div>
                       </List.Item>
                     );
                   }}

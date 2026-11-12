@@ -732,6 +732,23 @@
     "publicationWithdrawn": "Publication request withdrawn",
     "withdrawPublicationFailed": "Failed to withdraw the publication request"
   },
+  "flowDiagnostics": {
+    "missingClosing": "Missing closing {{symbol}}. Close the bracket or quote.",
+    "details": "Original message",
+    "syntaxAt": "Line {{line}}, column {{column}}: {{reason}}",
+    "required": "Required field {{field}} is missing. Add it to the YAML.",
+    "type": "Field {{field}}: expected type {{type}}. Check its value.",
+    "assignment": "Invalid value {{value}} for {{field}}. Check the format and allowed roles.",
+    "gateRequired": "External gate requires {{field}}. Add this field to the node.",
+    "syntax": {
+      "DUPLICATE_KEY": "Duplicate key. Keep only one value for each key.",
+      "TAB_AS_INDENT": "Tabs are used for indentation. Replace them with spaces.",
+      "BAD_INDENT": "Invalid YAML indentation. Align fields at the same level.",
+      "MULTILINE_IMPLICIT_KEY": "A key spans multiple lines. Check the colon after the field name and indentation.",
+      "MISSING_CHAR": "A required character is missing.",
+      "UNEXPECTED_TOKEN": "Unexpected character or item. Check indentation and separators."
+    }
+  },
   "flowEditor": {
     "expandGroup": "Expand group",
     "collapseGroup": "Collapse group",

@@ -99,7 +99,30 @@ class FlowYamlParserTest {
                 ValidationException.class,
                 () -> parser.parse(yaml)
         );
-        Assertions.assertEquals("Unsupported node type or kind", ex.getMessage());
+        Assertions.assertTrue(ex.getMessage().startsWith("Node "));
+        Assertions.assertTrue(ex.getMessage().contains("Unsupported node type or kind"));
+    }
+
+    @Test
+    void nodeSchemaErrorIdentifiesTheOwningNode() {
+        String yaml = """
+                id: test
+                version: '1.0'
+                canonical_name: test@1.0
+                title: Test
+                start_node_id: work
+                failure_node_id: work
+                nodes:
+                  - id: work
+                    type: ai
+                    title: Work
+                    execution_context: []
+                    routing_type: static
+                    instruction: 123
+                """;
+        ValidationException error = Assertions.assertThrows(ValidationException.class, () -> parser.parse(yaml));
+        Assertions.assertTrue(error.getMessage().startsWith("Node work: "));
+        Assertions.assertTrue(error.getMessage().contains("instruction"));
     }
 
     @Test

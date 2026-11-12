@@ -277,6 +277,8 @@ export interface ValidationIssue {
   message: string;
   nodeId?: string;
   fromServer?: boolean;
+  yamlPosition?: { line: number; column: number };
+  yamlSource?: string;
 }
 
 /** Flow snapshot как приходит с бэкенда (для LiveGraph). */

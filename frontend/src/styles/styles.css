@@ -2837,6 +2837,44 @@ body {
   overflow-wrap: anywhere;
 }
 
+.flow-validation-diagnostic {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.flow-validation-diagnostic .flow-validation-link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+}
+
+.flow-validation-diagnostic .flow-validation-link > strong {
+  grid-area: 1 / 1;
+}
+
+.flow-validation-diagnostic .flow-validation-node-id {
+  grid-area: 1 / 2;
+}
+
+.flow-validation-diagnostic .flow-validation-link > span:not(.flow-validation-node-id) {
+  grid-column: 1 / -1;
+}
+
+.flow-validation-diagnostic details {
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: var(--fs-12);
+}
+
+.flow-validation-diagnostic summary {
+  cursor: pointer;
+}
+
+.flow-validation-diagnostic pre {
+  white-space: pre-wrap;
+  margin: 4px 0;
+}
+
 .flow-editor-center-tab {
   appearance: none;
   border: 0;

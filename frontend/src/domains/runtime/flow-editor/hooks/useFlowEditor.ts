@@ -21,6 +21,7 @@ import { fetchRuntimeSettings } from '@shared/api/lookups';
 import { loadFlow as loadFlowApi, withdrawFlowPublication } from '../api';
 import { flowResponseToMetaPatch } from '../api/flowApi';
 import { emptyFlow } from '../model';
+import { readYamlDiagnostics, serverValidationIssue } from '../model/validationDiagnostics';
 import { parseFlowYaml, validateFlowIssues } from '../../lib';
 import type {
   EdgeDirection,
@@ -345,12 +346,11 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
       t,
     ],
   );
-  const validationIssues = useMemo(() => [
-    ...localValidationIssues,
-    ...serverValidation.errors.map(message => ({
-      message, nodeId: /Node ([^: ]+)/i.exec(message)?.[1], fromServer: true,
-    })),
-  ], [localValidationIssues, serverValidation.errors]);
+  const yamlDiagnostics = useMemo(() => readYamlDiagnostics(validationYaml, t), [validationYaml, t]);
+  const validationIssues = useMemo(() => !validationReady ? [] : yamlDiagnostics.issues.length
+    ? yamlDiagnostics.issues
+    : [...localValidationIssues, ...serverValidation.errors.map(message => serverValidationIssue(message, yamlDiagnostics.nodeIds))],
+  [validationReady, localValidationIssues, serverValidation.errors, yamlDiagnostics]);
   const validationErrors = useMemo(
     () => validationIssues.map((issue) => issue.message),
     [validationIssues],
