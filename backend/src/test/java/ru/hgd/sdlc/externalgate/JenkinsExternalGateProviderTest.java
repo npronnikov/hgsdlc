@@ -78,11 +78,10 @@ class JenkinsExternalGateProviderTest {
     }
 
     @Test
-    void rejectsReservedParameters() {
+    void permitsExplicitPreviouslyReservedParameters() {
         String reserved = VALID_YAML.replace("ENVIRONMENT: preview", "HGSDLC_GATE_ID: hack");
-        assertThatThrownBy(() -> provider.parseAndValidate(reserved))
-                .isInstanceOf(ValidationException.class)
-                .hasMessageContaining("HGSDLC_");
+        assertThat(((ru.hgd.sdlc.adapters.externalgate.jenkins.JenkinsGateConfig) provider.parseAndValidate(reserved)).userParameters())
+                .containsEntry("HGSDLC_GATE_ID", "hack");
     }
 
     @Test
@@ -102,10 +101,7 @@ class JenkinsExternalGateProviderTest {
         assertThat(request.url())
                 .isEqualTo("https://jenkins.preview.internal/job/payments/job/preview-e2e/buildWithParameters");
         assertThat(request.body())
-                .contains("ENVIRONMENT=preview")
-                .contains("HGSDLC_RUN_BRANCH=run%2Fabc")
-                .contains("HGSDLC_REPO_PAYMENTS_BRANCH=run%2Fpay-1")
-                .contains("HGSDLC_RUN_ID=00000000-0000-0000-0000-000000000002");
+                .isEqualTo("ENVIRONMENT=preview");
         // polling-режим: callback-параметров быть не должно
         assertThat(request.body()).doesNotContain("HGSDLC_CALLBACK");
         // секрет уходит в Basic auth, а не в body
@@ -114,7 +110,7 @@ class JenkinsExternalGateProviderTest {
     }
 
     @Test
-    void callbackModeAddsCallbackUrlWithoutOneTimeToken() {
+    void callbackModeDoesNotInjectParameters() {
         var config = provider.parseAndValidate(VALID_YAML);
         var request = provider.buildTriggerRequest(
                 config, "s", new ExternalGateProviderPort.TriggerContext(
@@ -123,8 +119,7 @@ class JenkinsExternalGateProviderTest {
                         "https://hgsdlc.internal/api/external-gates/callback/jenkins",
                         new ExternalGateProviderPort.RunContextParams(null, "main", Map.of())));
         assertThat(request.body())
-                .contains("HGSDLC_GATE_ID=00000000-0000-0000-0000-000000000003")
-                .contains("HGSDLC_CALLBACK_URL=");
+                .doesNotContain("HGSDLC_");
         assertThat(request.headers()).doesNotContainKeys("X-HGSDLC-Gate-Id", "X-HGSDLC-Callback-Url");
         // одноразовый токен упразднён: авторизация колбека — API-ключ адаптера
         assertThat(request.body()).doesNotContain("HGSDLC_CALLBACK_TOKEN");

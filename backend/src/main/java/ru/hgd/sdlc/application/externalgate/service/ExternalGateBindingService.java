@@ -115,12 +115,12 @@ public class ExternalGateBindingService {
 
     /** Evaluate against the actual planned launch values before any workspace I/O. */
     public void validateParameters(ru.hgd.sdlc.domain.execution.RunEntity run, FlowModel flowModel,
-                                   Map<String, String> explicitChoices) {
+                                   Map<String, String> explicitChoices, List<Map<String, String>> plannedRepositories) {
         if (flowModel == null || flowModel.getNodes() == null) return;
         for (NodeModel node : flowModel.getNodes()) {
             if (node == null || !isExternalGateNode(node)) continue;
             var selection = resolveAdapter(node, run.getProjectId(), explicitChoices);
-            requestParameters.validate(selection.adapter(), node.getId(), run);
+            requestParameters.validate(selection.adapter(), node.getId(), run, plannedRepositories);
         }
     }
 

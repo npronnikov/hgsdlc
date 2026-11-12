@@ -6,7 +6,6 @@ import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
 import ru.hgd.sdlc.application.externalgate.model.RequestParameterException;
@@ -16,7 +15,6 @@ import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionReposi
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionEntity;
@@ -26,12 +24,10 @@ import ru.hgd.sdlc.domain.externalgate.RunExternalGateBindingEntity;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 /**
  * Dispatch worker: lease-free claim (single-JVM платформа, CAS через @Version),
@@ -54,7 +50,6 @@ public class ExternalGateDispatchWorker {
     private final ExternalGateTxService txService;
     private final ExternalGateResolutionService resolutionService;
     private final ExecutionRunRepository runRepository;
-    private final RunRepositoryRepository runRepoRepository;
     private final ExternalGateProperties properties;
     private final ExternalGateRequestParameterService requestParameters;
 
@@ -68,7 +63,6 @@ public class ExternalGateDispatchWorker {
             ExternalGateTxService txService,
             ExternalGateResolutionService resolutionService,
             ExecutionRunRepository runRepository,
-            RunRepositoryRepository runRepoRepository,
             ExternalGateProperties properties,
             ExternalGateRequestParameterService requestParameters
     ) {
@@ -81,7 +75,6 @@ public class ExternalGateDispatchWorker {
         this.txService = txService;
         this.resolutionService = resolutionService;
         this.runRepository = runRepository;
-        this.runRepoRepository = runRepoRepository;
         this.properties = properties;
         this.requestParameters = requestParameters;
     }
@@ -165,13 +158,14 @@ public class ExternalGateDispatchWorker {
         ExternalGateCompletionMode completionMode = adapter.getCompletionMode();
         // Двойной контракт: generic /callback/{runId}/{gateId} (шарится в UI
         // адаптера) и провайдеро-специфичный /callback/{providerType}.
-        // Callback-токен хранится во внешней job; outbound trigger передаёт только URL и gate ID.
+        // Callback URL and attempt ID are available to explicit YAML parameters only.
         String callbackUrl = completionMode == ExternalGateCompletionMode.CALLBACK
                 ? buildGenericCallbackUrl(execution)
                 : null;
 
         ExternalGateProviderPort.ExternalGateHttpRequest request;
         try {
+            ExternalGateRequestParameters.validateCompletion(config, completionMode);
             request = provider.buildTriggerRequest(
                 config,
                 secret,
@@ -179,7 +173,8 @@ public class ExternalGateDispatchWorker {
                         execution.getId(),
                         completionMode,
                         callbackUrl,
-                        runContextParams(run), requestParameters.resolve(config, run)));
+                        new ExternalGateProviderPort.RunContextParams(run.getId(), run.getWorkBranch(), Map.of()),
+                        requestParameters.resolve(config, run, execution.getId(), callbackUrl)));
         } catch (RequestParameterException ex) {
             resolutionService.technicalFailure(execution.getId(), ex.code(), ex.getMessage());
             return;
@@ -263,24 +258,6 @@ public class ExternalGateDispatchWorker {
                     ? ex.getClass().getSimpleName() : ex.getMessage());
             throw ex;
         }
-    }
-
-    /** Контекст рана в параметрах триггера: внешняя система проверяет изменения этого рана. */
-    private ExternalGateProviderPort.RunContextParams runContextParams(RunEntity run) {
-        Map<String, String> repoBranches = new LinkedHashMap<>();
-        try {
-            List<RunRepositoryEntity> repos = runRepoRepository.findByRunIdOrderBySelectionOrderAscAliasAsc(run.getId());
-            repoBranches = repos.stream()
-                    .collect(Collectors.toMap(
-                            RunRepositoryEntity::getAlias,
-                            repo -> repo.getWorkBranch() == null ? "" : repo.getWorkBranch(),
-                            (left, right) -> right,
-                            LinkedHashMap::new));
-        } catch (RuntimeException ex) {
-            log.warn("external_gate_repo_branches_unavailable runId={}", run.getId());
-        }
-        String workBranch = run.getWorkBranch() == null ? "main" : run.getWorkBranch();
-        return new ExternalGateProviderPort.RunContextParams(run.getId(), workBranch, repoBranches);
     }
 
     private String buildCallbackUrl(String providerType) {

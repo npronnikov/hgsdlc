@@ -115,7 +115,7 @@ public class ExternalGatePreflightService {
             List<AdapterOption> options = active.stream()
                     .map(adapter -> new AdapterOption(adapter.getId(), adapter.getDisplayName(),
                             requestParameters.referencedEnvironment(adapter),
-                            "jenkins".equals(adapter.getProviderType()) ? List.of("body", "header", "query") : List.of()))
+                            List.of("body", "header", "query")))
                     .toList();
             result.add(new NodePreflight(node.getId(), providerType, status, options));
         }

@@ -51,14 +51,8 @@ public record JenkinsGateConfig(
         return trimmed;
     }
 
-    /** Отфильтрованные параметры джобы: системные HGSDLC_* зарезервированы ядром. */
     public Map<String, String> userParameters() {
-        Map<String, String> result = new LinkedHashMap<>();
-        jobParameters().forEach((key, value) -> {
-            if (!key.startsWith("HGSDLC_")) {
-                result.put(key, value);
-            }
-        });
-        return result;
+        return new LinkedHashMap<>(jobParameters());
     }
+
 }

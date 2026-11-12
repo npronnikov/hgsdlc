@@ -268,7 +268,9 @@ public class RunLifecycleService {
                         .targetBranch(normalizedBranch).workBranch(workBranch)
                         .featureRequest(command.featureRequest().trim()).createdBy(createdBy)
                         .environmentJson(environmentJson).build(),
-                flowModel, command.externalGateBindings());
+                flowModel, command.externalGateBindings(), selectedRepositories.stream()
+                        .map(repository -> Map.of("repo_url", repository.getRepoUrl(), "work_branch", workBranch))
+                        .toList());
 
         var runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), runId);
         List<RunUserFileService.StoredUserFile> storedUserFiles = List.of();

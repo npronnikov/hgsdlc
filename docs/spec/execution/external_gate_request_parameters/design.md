@@ -4,11 +4,12 @@ status: implemented
 last_updated: 2026-11-12
 ---
 
-# Дизайн: параметры вызова Jenkins с переменными run и env
+# Дизайн: явные параметры Jenkins и GitLab
 
 Реализация [спецификации](spec.md): существующий контекст `run`/`env`,
 разрешение значения параметра и формирование body/header/query только
-при запуске Jenkins job. Новые поля контекста не добавляются.
+при запуске Jenkins job или GitLab pipeline. Объект run не меняется;
+добавлены отдельные repositories и gate.
 
 Порядок работ, тестовые сценарии и команды — в
 [плане реализации и проверок](../../../superpowers/plans/2026-11-11-jenkins-request-parameters.md).
@@ -38,7 +39,7 @@ last_updated: 2026-11-12
 
 Использовать существующую модель `StepContextResolver`, не расширяя её.
 Для адаптера вызвать `resolve(run, null)` и передать в renderer только
-`run` и `env` из результата. При `flowModel = null` resolver не загружает
+`run` и `env` из результата, дополнив отдельными `repositories` и `gate`. При `flowModel = null` resolver не загружает
 историю шагов; `step` в контекст параметров адаптера не передаётся.
 JPA-сущности и сервисы не становятся доступными внутри шаблона.
 
@@ -46,12 +47,17 @@ JPA-сущности и сервисы не становятся доступн�
 run
   id, flow, target_branch, feature_request, created_by
 env: Map<String, JSON value>
+repositories: List<{repo_url: string, work_branch: string}>
+gate: {id: string, callback_url: string}
 ```
 
 `env` читается из `RunEntity.environmentJson` по существующим правилам.
 Для проверки перед созданием Run использовать те же планируемые поля Run
-и env; для отправки — сохранённый Run. Новая загрузка repository-привязок
-и преобразование данных репозиториев в модель параметров не требуются.
+и env, а также выбранные URL репозиториев и вычисленные рабочие ветки;
+для отправки — сохранённый Run и `run_repositories` в порядке выбора.
+До создания попытки проверка использует UUID нулевого значения для gate.id
+и URL той же структуры; при dispatch — фактический execution ID и callback URL.
+Это не тестовый Run: run/env/repositories содержат фактические входные данные.
 
 Общий builder для всех потребителей не вводится. Контексты AI/command,
 публикации, подтверждения гейта, takeover и failure snapshot сохраняют
@@ -74,7 +80,8 @@ record RequestParameter(String name, String value, Location in) {
 
 Jenkins provider разрешает корневую секцию `request`, строго валидирует
 `request.parameters` и сохраняет legacy `job.parameters` отдельно. GitLab
-этот root key пока не принимает. Frontend JSON Schema обновляется тем же
+принимает тот же контракт, body-параметры становятся переменными pipeline,
+legacy `project.variables` остаются буквальными. Frontend JSON Schema обновляется тем же
 контрактом. Существующий REST CRUD продолжает передавать `configYaml`.
 
 Параметры редактируются только в YAML. Отдельная форма, промежуточная
@@ -143,7 +150,7 @@ env уже содержит список или объект. Новые пер�
 
 Расширить существующий preflight адаптеров metadata-полями для каждой
 `AdapterOption`: `referenced_env_keys: string[]` и
-`parameter_locations: ["body", "header", "query"]` для Jenkins. Для
+`parameter_locations: ["body", "header", "query"]` для Jenkins и GitLab. Для
 провайдера без новой возможности `parameter_locations` — пустой список.
 Передавать только имена зависимостей, без значений и полного configYaml.
 После выбора конкретного адаптера frontend объединяет его env-подсказки
@@ -162,8 +169,9 @@ env уже содержит список или объект. Новые пер�
 Переиспользовать оформление раскрываемого блока `<details>`, группы и код
 плейсхолдеров. Содержимое справки ограничить существующим контекстом адаптера:
 `run.id`, `run.flow`, `run.target_branch`, `run.feature_request`,
-`run.created_by`, `${env.NAME}` / `${env["KEY"]}`. Не переносить из шаблонов
-коммитов переменные `step`, `gate` и другие поля, недоступные в адаптере.
+`run.created_by`, `${env.NAME}` / `${env["KEY"]}`, `${repositories}`,
+`${gate.id}` и `${gate.callback_url}`. `step` недоступен; gate здесь содержит
+только ID и callback URL попытки внешнего гейта, не модель human gate.
 
 Пользователь вводит имя параметра и значение вручную. Справка не является
 picker или каталогом для выбора; дополнительный endpoint каталога переменных
@@ -190,7 +198,7 @@ binding.configYaml + Run context
   → разбор legacy и request.parameters
   → typed resolution новых value
   → проверка имён, типов, размеров и коллизий
-  → legacy body + resolved body/query/headers + системные HGSDLC_*
+  → legacy body + resolved body/query/headers (без неявных HGSDLC_*)
   → актуальная авторизация и crumb
   → повторная проверка конфликта с фактическим crumb header
   → beginDispatch / POST / существующая обработка ответа
@@ -306,3 +314,22 @@ Runtime Variables, снимки UI и статусы связанных спец
 5. Таблица параметров, справка переменных под значением и roundtrip YAML.
 6. Полные проверки и документация. Включение новой возможности только после
    готовности всех путей запуска; частичный rollout с одним лишь UI не допускается.
+
+## Callback и переход на явные параметры
+
+В CALLBACK сохранение адаптера, проверка запуска и dispatch требуют параметр
+с единственным выражением `${gate.callback_url}` (допускается bracket-синтаксис).
+Проверка опирается на разобранное FreeMarker-выражение: буквальная строка,
+содержащая имя переменной, не считается callback-параметром.
+Frontend добавляет явную строку при выборе режима и сохраняет уже настроенное
+имя/место. Невалидный YAML не затирается. В POLLING callback_url пустой.
+
+Авторизация, Content-Type и crumb остаются в провайдере. Новый код не добавляет
+run ID, ветки, gate ID или callback URL вне YAML. Старые адаптеры требуют явного
+обновления параметров; bindings активных Run не переписываются. Завершить такие
+Run следует до обновления. Старый callback-binding без URL завершится технической
+ошибкой до отправки, а не будет ждать недостижимый callback.
+
+В журнале GitLab новые body-параметры маскируются внутри массива variables,
+заголовки/query — тем же механизмом, что у Jenkins. Эмуляторы в tools печатают
+body/headers/query, форматируют JSON репозиториев и маскируют секретные поля.

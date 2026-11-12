@@ -47,7 +47,26 @@ public final class ExternalGateRedactor {
         String url = request.url();
         int question = url.indexOf('?');
         if (question >= 0) url = url.substring(0, question + 1) + redactForm(url.substring(question + 1), query);
-        return new ExternalGateHttpRequest(request.method(), url, headers, redactForm(request.body(), body));
+        boolean json = request.headers().entrySet().stream().anyMatch(entry ->
+                entry.getKey().equalsIgnoreCase("Content-Type") && entry.getValue().startsWith("application/json"));
+        return new ExternalGateHttpRequest(request.method(), url, headers,
+                json ? redactVariables(request.body(), body) : redactForm(request.body(), body));
+    }
+
+    private static String redactVariables(String payload, Set<String> names) {
+        if (payload == null || names.isEmpty()) return payload;
+        try {
+            var root = new com.fasterxml.jackson.databind.ObjectMapper().readTree(payload);
+            for (var variable : root.path("variables")) {
+                if (names.contains(variable.path("key").asText())
+                        && variable instanceof com.fasterxml.jackson.databind.node.ObjectNode object) {
+                    object.put("value", REDACTED);
+                }
+            }
+            return root.toString();
+        } catch (Exception ex) {
+            return REDACTED;
+        }
     }
 
     private static String redactForm(String encoded, Set<String> names) {

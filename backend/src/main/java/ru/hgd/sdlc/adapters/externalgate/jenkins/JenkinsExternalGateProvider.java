@@ -9,7 +9,6 @@ import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
 import ru.hgd.sdlc.application.externalgate.model.RequestParameter;
 import ru.hgd.sdlc.application.externalgate.model.RequestParameterException;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateRequestParameters;
-import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.net.URI;
@@ -77,9 +76,6 @@ public class JenkinsExternalGateProvider extends ru.hgd.sdlc.adapters.externalga
             params.forEach((key, value) -> {
                 if (key == null || !(key instanceof String paramName)) {
                     throw new ValidationException("job.parameters keys must be strings");
-                }
-                if (paramName.startsWith("HGSDLC_")) {
-                    throw new ValidationException("job.parameters must not use reserved HGSDLC_* names: " + paramName);
                 }
                 parameters.put(paramName, String.valueOf(value));
             });
@@ -153,19 +149,9 @@ public class JenkinsExternalGateProvider extends ru.hgd.sdlc.adapters.externalga
     public ExternalGateHttpRequest buildTriggerRequest(ProviderConfig config, String secretValue, TriggerContext context) {
         JenkinsGateConfig cfg = (JenkinsGateConfig) config;
         Map<String, String> params = new LinkedHashMap<>(cfg.userParameters());
-        params.put("HGSDLC_RUN_ID", context.runParams().runId() == null
-                ? "" : context.runParams().runId().toString());
-        params.put("HGSDLC_RUN_BRANCH", nullToEmpty(context.runParams().workBranch()));
-        context.runParams().repoBranchesByAlias().forEach((alias, branch) ->
-                params.put("HGSDLC_REPO_" + alias.toUpperCase().replaceAll("[^A-Z0-9_]", "_") + "_BRANCH",
-                        nullToEmpty(branch)));
         Map<String, String> headers = authHeaders(cfg, secretValue);
         headers.put("Content-Type", "application/x-www-form-urlencoded");
 
-        if (context.completionMode() == ExternalGateCompletionMode.CALLBACK) {
-            params.put("HGSDLC_GATE_ID", context.gateId().toString());
-            params.put("HGSDLC_CALLBACK_URL", nullToEmpty(context.callbackUrl()));
-        }
         StringBuilder query = new StringBuilder();
         for (RequestParameter parameter : context.requestParameters()) {
             ExternalGateRequestParameters.validateValue(parameter.name(), parameter.in(), parameter.value());

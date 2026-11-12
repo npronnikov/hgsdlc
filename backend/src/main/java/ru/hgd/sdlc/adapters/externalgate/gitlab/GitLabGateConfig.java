@@ -3,6 +3,8 @@ package ru.hgd.sdlc.adapters.externalgate.gitlab;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.List;
+import ru.hgd.sdlc.application.externalgate.model.RequestParameter;
 
 /**
  * Разобранный YAML конфигурации gitlab-адаптера. Каноническая структура:
@@ -19,7 +21,8 @@ public record GitLabGateConfig(
         String baseUrl,
         String projectId,
         String ref,
-        Map<String, String> variables
+        Map<String, String> variables,
+        List<RequestParameter> requestParameters
 ) implements ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ProviderConfig {
 
     /** Ключ проекта допускается числом или путём namespace/project — путь
@@ -36,15 +39,8 @@ public record GitLabGateConfig(
         return apiUrl() + "/pipelines/" + pipelineId;
     }
 
-    /** Отфильтрованные переменные: системные HGSDLC_* зарезервированы ядром. */
     public Map<String, String> userVariables() {
-        Map<String, String> result = new LinkedHashMap<>();
-        variables.forEach((key, value) -> {
-            if (!key.startsWith("HGSDLC_")) {
-                result.put(key, value);
-            }
-        });
-        return result;
+        return new LinkedHashMap<>(variables);
     }
 
     private static String trimTrailingSlash(String value) {

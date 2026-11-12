@@ -32,6 +32,11 @@ public final class ExternalGateParameterValueResolver {
             .configure(JsonWriteFeature.ESCAPE_NON_ASCII.mappedFeature(), true);
     private static final int MAX_VALUE_CHARS = 256 * 1024;
 
+    public boolean isCallbackUrl(String text) {
+        String expression = ParameterTemplateInspector.singleExpression(compile(text));
+        return "gate.callback_url".equals(expression) || "gate[\"callback_url\"]".equals(expression);
+    }
+
     public Set<String> referencedEnvironment(String text) {
         return ParameterTemplateInspector.inspect(compile(text));
     }

@@ -7,7 +7,8 @@ import { ApiOutlined, PlusOutlined, QuestionCircleOutlined } from '@ant-design/i
 import { ADAPTER_YAML_MODEL_PATH, configureAdapterYamlSchemas } from '../lib/adapterYamlSchemas';
 import { useExternalGates } from '../hooks/useExternalGates';
 import { CallbackTokenRevealModal } from './CallbackTokenRevealModal';
-import { JenkinsRequestParametersHelp } from './JenkinsRequestParametersHelp';
+import { ExternalGateParametersHelp } from './ExternalGateParametersHelp';
+import { withCallbackParameter } from '../lib/externalGateCallbackYaml';
 
 type ExternalAdapterConfig = ReturnType<typeof useExternalGates>['adapters'][number];
 type AdapterPayload = Parameters<ReturnType<typeof useExternalGates>['create']>[0];
@@ -231,7 +232,10 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
               loading={providerCatalog.loading}
               options={providerCatalog.providers.map(provider => ({ value: provider.type, label: provider.display_name }))}
               onChange={(value: string) => {
-                if (!editing) form.setFieldValue('configYaml', YAML_TEMPLATES[value] ?? '');
+                if (!editing) {
+                  const yaml = YAML_TEMPLATES[value] ?? '';
+                  form.setFieldValue('configYaml', mode === 'CALLBACK' ? withCallbackParameter(yaml) : yaml);
+                }
               }} />
           </Form.Item>
           <Form.Item name="displayName" label={t('projectSettings.externalGatesDisplayName')} rules={[{ required: true }]}>
@@ -241,7 +245,13 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
             <Select style={{ minWidth: 140 }} options={[
               { value: 'POLLING', label: t('projectSettings.externalGatesResultPolling') },
               { value: 'CALLBACK', label: t('projectSettings.externalGatesInboundRequest') },
-            ]} onChange={value => { if (value === 'CALLBACK') setActiveTab('completion'); }} />
+            ]} onChange={value => {
+              if (value === 'CALLBACK') {
+                try { form.setFieldValue('configYaml', withCallbackParameter(form.getFieldValue('configYaml') ?? '')); }
+                catch { message.error(t('projectSettings.externalGatesCallbackYamlInvalid')); }
+                setActiveTab('completion');
+              }
+            }} />
           </Form.Item>
         </Space>
         {editing && mode && mode !== editing.completion_mode.toUpperCase() &&
@@ -251,29 +261,21 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
           { key: 'outbound', label: t('projectSettings.externalGatesOutbound'), forceRender: true, children: <>
             <Form.Item name="configYaml" label={t('projectSettings.externalGatesYaml')} rules={[{ required: true }]}
               tooltip={{
-                icon: <button type="button" aria-label={t('projectSettings.externalGatesAutomaticParameters')}
+                icon: <button type="button" aria-label={t('projectSettings.externalGatesParameterHelpTitle')}
                   style={{ padding: 0, border: 0, background: 'none' }}><QuestionCircleOutlined /></button>,
                 trigger: ['hover', 'focus'],
                 color: '#262626',
                 styles: { root: { maxWidth: 'min(440px, calc(100vw - 32px))' } },
                 title: <>
-                  <strong>{t('projectSettings.externalGatesAutomaticParameters')}</strong>
-                  <ul style={{ margin: '8px 0', paddingLeft: 20 }}>
-                    {[
-                      ['HGSDLC_RUN_ID', 'externalGatesAutoRunId'],
-                      ['HGSDLC_RUN_BRANCH', 'externalGatesAutoRunBranch'],
-                      ['HGSDLC_REPO_<ALIAS>_BRANCH', 'externalGatesAutoRepoBranch'],
-                      ['HGSDLC_GATE_ID', 'externalGatesAutoGateId'],
-                      ['HGSDLC_CALLBACK_URL', 'externalGatesAutoCallbackUrl'],
-                    ].map(([name, key]) => <li key={name}><code>{name}</code> — {t(`projectSettings.${key}`)}</li>)}
-                  </ul>
-                  <div>{t(providerType === 'gitlab'
-                    ? 'projectSettings.externalGatesAutoGitLab' : 'projectSettings.externalGatesAutoJenkins')}</div>
-                  <div style={{ marginTop: 8 }}>{t('projectSettings.externalGatesAutoAlias')}</div>
+                  <strong>{t('projectSettings.externalGatesParameterHelpTitle')}</strong>
+                  <div style={{ marginTop: 8 }}>{t('projectSettings.externalGatesExplicitParameters')}</div>
+                  <div style={{ marginTop: 8 }}>{t(providerType === 'gitlab'
+                    ? 'projectSettings.externalGatesParametersGitLab' : 'projectSettings.externalGatesParametersJenkins')}</div>
+                  <div style={{ marginTop: 8 }}>{t('projectSettings.externalGatesCallbackParameterHelp')}</div>
                   <div style={{ marginTop: 8 }}>{t('projectSettings.externalGatesAutoCallbackToken')}</div>
                 </>,
               }}
-              extra={providerType === 'jenkins' ? <JenkinsRequestParametersHelp /> : undefined}>
+              extra={<ExternalGateParametersHelp providerType={providerType} />}>
               <AdapterYamlEditor providerType={providerType} theme={monacoTheme} />
             </Form.Item>
             <Form.Item name="secretInput" label={t('projectSettings.externalGatesSecret')}

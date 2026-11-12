@@ -28,6 +28,8 @@ test('sends resolved body/header/query, keeps binding configuration and redacts 
     const yaml = config(jenkins.url, [
       { name: 'arbitrary-name', value: '${env.TEXT}', in: 'body' },
       { name: 'LIST', value: '${env.LIST}', in: 'body' },
+      { name: 'REPOSITORIES', value: '${repositories}', in: 'body' },
+      { name: 'BRANCH', value: '${repositories[0].work_branch}', in: 'body' },
       { name: 'run_label', value: 'build-${run.id}', in: 'query' },
       { name: 'query_text', value: '${env.TEXT}', in: 'query' },
       { name: 'X-Environment', value: '${env.HEADER}', in: 'header' },
@@ -64,6 +66,13 @@ test('sends resolved body/header/query, keeps binding configuration and redacts 
     const query = new URL(trigger!.url, jenkins.url).searchParams;
     expect(body.get('arbitrary-name')).toBe(text);
     expect(JSON.parse(body.get('LIST')!)).toEqual(list);
+    const repositories = JSON.parse(body.get('REPOSITORIES')!) as Array<{ repo_url: string; work_branch: string }>;
+    expect(repositories).toHaveLength(1);
+    expect(Object.keys(repositories[0]!).sort()).toEqual(['repo_url', 'work_branch']);
+    expect(repositories[0]!.repo_url).toBeTruthy();
+    expect(repositories[0]!.work_branch).toBe(`debug/${world.runId}`);
+    expect(body.get('BRANCH')).toBe(repositories[0]!.work_branch);
+    expect([...body.keys()].filter(name => name.startsWith('HGSDLC_'))).toEqual([]);
     expect(body.get('LEGACY')).toBe('${env.LITERAL}');
     expect(body.get('fallback')).toBe('default');
     expect(body.has('NEW_CONFIG')).toBe(false);
@@ -125,12 +134,23 @@ test(`adapter YAML edits parameters and shows examples with existing run/env (${
   await page.goto(`/#/projects/${world.projectId}/settings`);
   await page.locator('.settings-subnav').getByText(/^(External Gates|Внешние гейты)$/i).click();
   await page.getByTestId('external-gates-table').getByRole('button', { name: /Edit|Изменить|Редактировать/ }).click();
-  const help = page.getByTestId('jenkins-request-parameters-help');
+  await expect(page.getByTestId('external-adapter-yaml-editor').locator('.monaco-editor')).toBeVisible();
+  await expect(page.getByRole('dialog')).not.toHaveClass(/zoom/);
+  const parameterHelp = page.getByRole('button', { name: /Outbound request parameters|Параметры исходящего запроса/ });
+  await parameterHelp.hover();
+  const tooltip = page.getByRole('tooltip');
+  await expect(tooltip).toContainText(/No parameters are sent automatically|Автоматической передачи параметров нет/);
+  await expect(tooltip).toContainText('repositories');
+  await expect(page.locator('.ant-tooltip')).not.toHaveClass(/zoom/);
+  await page.screenshot({ path: testInfo.outputPath(`request-parameters-tooltip-${locale}.png`), animations: 'disabled' });
+  await page.mouse.move(5, 5);
+  await expect(tooltip).not.toBeVisible();
+  const help = page.getByTestId('external-gate-parameters-help');
   await expect(help).toBeVisible();
   await expect(page.getByTestId('jenkins-request-parameters')).toHaveCount(0);
-  await expect(help.locator('pre')).not.toBeVisible();
+  await expect(help.locator('pre').first()).not.toBeVisible();
   await help.locator('summary').click();
-  await expect(help.locator('pre')).toBeVisible();
+  await expect(help.locator('pre').first()).toBeVisible();
   await expect(help).toContainText('request:');
   await expect(help).toContainText('in: body');
   await expect(help).toContainText('in: header');

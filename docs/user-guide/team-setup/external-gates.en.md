@@ -21,7 +21,7 @@ After rework, the Flow must return to this gate: the remote branch is updated, a
 
 ## Before you begin
 
-1. Ensure the backend can reach Jenkins/GitLab and the selected job or pipeline can check the Run branch. HG SDLC pushes the working branch to the remote when entering the gate and passes its name to the external system.
+1. Ensure the backend can reach Jenkins/GitLab and the selected job or pipeline can check the Run branch. HG SDLC pushes the working branch to the remote when entering the gate. Configure the repository URL and branch parameters in the adapter YAML as shown below.
 2. Set the required `HGSDLC_SECRET_STORE_ENCRYPTION_KEY` so adapter secrets survive backend restarts encrypted in the database. Without it, the backend will not start. For `CALLBACK`, also set `HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL` to a URL the external system can reach. See [local installation](../getting-started/local-installation.md#настроить-external-gates) or [Docker Compose](../getting-started/docker-installation.md).
 3. Prepare a Jenkins username and API token or a GitLab access token with access to the target project and pipeline. Enter the secret separately from YAML; it cannot be read back.
 
@@ -40,9 +40,9 @@ job:
 ```
 
 `job.path` is a job path, not a full URL. Legacy `job.parameters` remain literal,
-including `${...}` strings. `HGSDLC_*` names are reserved.
+including `${...}` strings. Parameter names, including `HGSDLC_*`, are configured explicitly.
 
-### Additional Jenkins parameters
+### Explicit Jenkins and GitLab parameters
 
 In the outbound tab, add parameters directly to the YAML. Below the editor,
 a single “YAML example and available variables” section is collapsed by default.
@@ -66,17 +66,18 @@ request:
       in: query
 ```
 
-Place `request` alongside `connection` and `job`. Available variables are
+Place `request` alongside `connection` and `job` (Jenkins) or `project` (GitLab). Available variables are
 `run.id`, `run.flow`, `run.target_branch`, `run.feature_request`, `run.created_by`
-and `${env.NAME}` / `${env["KEY"]}`. Repository data and step history are not
-part of this context. Launch, Debug and schedule forms show env fields for
+and `${env.NAME}` / `${env["KEY"]}`. The separate `${repositories}` list contains
+`{repo_url, work_branch}` for each selected Run repository without internal aliases.
+`${gate.id}` and `${gate.callback_url}` identify the current attempt. Step history is unavailable. Launch, Debug and schedule forms show env fields for
 the selected adapter. Missing values reject launch unless a fallback such
 as `!"staging"` is provided.
 
 If an existing env value is a list or object, `${env.OPTIONS}` sends compact
 JSON as one parameter. The request body stays form-urlencoded. JSON text
 remains a string; collections cannot be embedded in composite text.
-Headers require printable ASCII. System names, managed headers, duplicates
+Headers require printable ASCII. Managed headers (including PRIVATE-TOKEN), duplicates
 and crumb collisions are rejected. New parameters apply only to trigger
 requests and their values are masked in the request journal.
 
@@ -120,10 +121,41 @@ project:
 
 Replace `implement`, `done`, and `failed` with your Flow node IDs. All three transitions are required; `on_rework` targets an AI/command node. Do not put adapter IDs, secrets, or completion mode in Flow YAML. On launch, one active adapter of the required type in the project is selected automatically; with several, select one in the launch form. With none, no Run is created. A schedule pins its adapter choices when saved and rechecks them before every launch.
 
-HG SDLC passes `HGSDLC_RUN_ID`, `HGSDLC_RUN_BRANCH`, and `HGSDLC_REPO_<ALIAS>_BRANCH`. Configure the job/pipeline to check out the supplied branch, or it may test `main` instead of the Run changes.
-Declare the corresponding string job parameters in Jenkins; in `CALLBACK`, also declare `HGSDLC_GATE_ID` and `HGSDLC_CALLBACK_URL`. GitLab receives these as pipeline variables.
+No parameters are sent automatically. This example explicitly provides the
+values used by the shell snippets below. Names can be changed to match the job;
+only a parameter whose value is `${gate.callback_url}` is required in CALLBACK.
 
-Repository aliases in variable names are uppercased, with characters other than `A–Z`, `0–9`, and `_` replaced by `_`: `backend-api` becomes `HGSDLC_REPO_BACKEND_API_BRANCH`.
+```yaml
+request:
+  parameters:
+    - name: HGSDLC_RUN_ID
+      value: '${run.id}'
+      in: body
+    - name: REPOSITORIES
+      value: '${repositories}'
+      in: body
+    - name: HGSDLC_RUN_BRANCH
+      value: '${repositories[0].work_branch}'
+      in: body
+    - name: HGSDLC_GATE_ID
+      value: '${gate.id}'
+      in: body
+    - name: HGSDLC_CALLBACK_URL
+      value: '${gate.callback_url}'
+      in: body
+```
+
+`REPOSITORIES` is a JSON string, for example
+`[{"repo_url":"ssh://git@example.com/backend.git","work_branch":"run/123"}]`.
+The job must parse it and check out each URL/branch; Jenkins does not do this
+implicitly. The example's `HGSDLC_RUN_BRANCH` takes the first repository branch
+for the single-repository shell snippet below.
+Declare string job parameters in Jenkins. GitLab receives `in: body` as pipeline
+variables; header/query entries remain HTTP request parameters.
+
+When upgrading, explicitly configure the required values in existing adapters.
+Finish active Runs before upgrading: their YAML snapshots are not rewritten.
+An old callback snapshot without an explicit URL is rejected before sending.
 
 ## Receive the result
 
@@ -132,7 +164,7 @@ Repository aliases in variable names are uppercased, with characters other than 
 | `POLLING` | No callback is needed. HG SDLC polls the Jenkins queue/build or GitLab pipeline until a result or timeout. |
 | `CALLBACK` | Store the adapter callback token shown once in Jenkins/GitLab secrets. In a final job/pipeline step, send the result to the supplied `HGSDLC_CALLBACK_URL` with `Authorization: Bearer hgdcb_…` and a unique `X-HGSDLC-Event-Id`. |
 
-In `CALLBACK`, HG SDLC passes `HGSDLC_GATE_ID` and `HGSDLC_CALLBACK_URL` as Jenkins job parameters or GitLab pipeline variables. The token is not supplied at launch; the external system reads its stored secret. For the generic callback, send `{"status":"success","details":{}}` or `{"status":"failure","details":{}}`; see the [HTTP contract and response codes](../reference/api-and-webhooks.md#external-gate-callback). If the token is lost, rotate it in project settings and update the job/pipeline secret. Switching the completion mode of an active adapter can cause gates already waiting for a result to time out.
+Selecting `CALLBACK` adds `HGSDLC_CALLBACK_URL` with value `${gate.callback_url}` to the YAML. Its name and placement can be changed; removing the expression prevents saving. The generic callback does not need a separate gate ID because the URL already includes it. The token is not supplied at launch; the external system reads its stored secret. For the generic callback, send `{"status":"success","details":{}}` or `{"status":"failure","details":{}}`; see the [HTTP contract and response codes](../reference/api-and-webhooks.md#external-gate-callback). If the token is lost, rotate it in project settings and update the job/pipeline secret. Switching the completion mode of an active adapter can cause gates already waiting for a result to time out.
 
 ### Expected CI API responses in POLLING
 
@@ -174,7 +206,7 @@ The supplied `HGSDLC_CALLBACK_URL` is the **generic** route `/api/external-gates
 
 **Limitation:** `details` are stored in the callback log, not copied into `step_summary.reason` or turned into an AI instruction. Adding `details.code`, `details.message`, or build IDs inside `details` does not change this. The generic callback does not supply a build/pipeline number to the provider for evidence collection. To tell the rework node **what failed**, rather than just select rework, use polling or the provider-specific callback below with a published artifact.
 
-Example shell step for a Jenkins job or GitLab pipeline: inject `HGSDLC_CALLBACK_TOKEN` from Jenkins Credentials or a protected GitLab variable. `origin` must point to the Run repository; for multiple repositories, use the relevant `HGSDLC_REPO_<ALIAS>_BRANCH` variables and check out each repository. In `POLLING`, the callback block is skipped.
+Example shell step for a Jenkins job or GitLab pipeline: inject `HGSDLC_CALLBACK_TOKEN` from Jenkins Credentials or a protected GitLab variable. `origin` must point to the Run repository; for multiple repositories, parse the explicitly supplied `REPOSITORIES` list and check out each URL/branch. In `POLLING`, the callback block is skipped.
 
 ```bash
 git fetch origin "$HGSDLC_RUN_BRANCH"

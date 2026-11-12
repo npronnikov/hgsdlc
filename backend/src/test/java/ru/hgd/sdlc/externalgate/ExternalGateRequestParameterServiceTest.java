@@ -11,6 +11,12 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
 
 import java.util.List;
+import java.util.Map;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
+import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
+import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
+import static org.mockito.Mockito.when;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -21,6 +27,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 class ExternalGateRequestParameterServiceTest {
     private final JenkinsExternalGateProvider provider = new JenkinsExternalGateProvider();
     private final ExecutionNodeExecutionRepository nodes = mock(ExecutionNodeExecutionRepository.class);
+    private final RunRepositoryRepository repositories = mock(RunRepositoryRepository.class);
     private final ExternalGateRequestParameterService parameters = service();
     private static final String YAML = """
             connection: {baseUrl: 'https://jenkins.example', username: svc}
@@ -74,9 +81,49 @@ class ExternalGateRequestParameterServiceTest {
         }
     }
 
+    @Test
+    void repositoriesUsePersistedUrlsAndBranchesWithoutAliases() throws Exception {
+        var run = run();
+        when(repositories.findByRunIdOrderBySelectionOrderAscAliasAsc(run.getId())).thenReturn(List.of(
+                RunRepositoryEntity.builder().alias("internal-backend").repoUrl("ssh://git/actual-backend.git")
+                        .workBranch("custom/backend").build(),
+                RunRepositoryEntity.builder().alias("web").repoUrl("https://git/frontend.git")
+                        .workBranch("debug/123").build()));
+        var config = provider.parseAndValidate(YAML.replace("${run.id}-${env.NAME}", "${repositories}"));
+        var resolved = parameters.resolve(config, run);
+        var json = new ObjectMapper().readTree(resolved.getFirst().value());
+        assertThat(json.size()).isEqualTo(2);
+        assertThat(json.get(0).path("repo_url").asText()).isEqualTo("ssh://git/actual-backend.git");
+        assertThat(json.get(0).path("work_branch").asText()).isEqualTo("custom/backend");
+        assertThat(json.get(1).path("work_branch").asText()).isEqualTo("debug/123");
+        assertThat(json.get(0).has("alias")).isFalse();
+    }
+
+    @Test
+    void launchValidationUsesPlannedRepositoriesBeforePersistence() {
+        var adapter = adapter();
+        adapter.setConfigYaml(YAML.replace("${run.id}-${env.NAME}", "${repositories[0].work_branch}"));
+        parameters.validate(adapter, "gate", run(), List.of(Map.of(
+                "repo_url", "ssh://git/backend.git", "work_branch", "custom/branch")));
+        verifyNoInteractions(repositories);
+    }
+
+    @Test
+    void callbackUsesActualAttemptUrlAndRequiresExplicitParameter() {
+        var adapter = adapter();
+        adapter.setCompletionMode(ExternalGateCompletionMode.CALLBACK);
+        assertThatThrownBy(() -> parameters.validate(adapter, "gate", run()))
+                .hasMessageContaining("CALLBACK_PARAMETER_REQUIRED");
+        String yaml = YAML.replace("${run.id}-${env.NAME}", "${gate.callback_url}");
+        var attempt = UUID.randomUUID();
+        String url = "https://hg.example/api/external-gates/callback/run/" + attempt;
+        var resolved = parameters.resolve(provider.parseAndValidate(yaml), run(), attempt, url);
+        assertThat(resolved.getFirst().value()).isEqualTo(url);
+    }
+
     private ExternalGateRequestParameterService service() {
         return new ExternalGateRequestParameterService(new StepContextResolver(nodes, new ObjectMapper()),
-                new ExternalGateProviderRegistry(List.of(provider)));
+                new ExternalGateProviderRegistry(List.of(provider)), repositories, new ExternalGateProperties());
     }
 
     private static RunEntity run() {

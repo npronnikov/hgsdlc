@@ -40,7 +40,7 @@ describe('adapterYamlSchemas', () => {
     };
     expect(schema.additionalProperties).toBe(false);
     expect(schema.required).toEqual(['connection', 'project']);
-    expect(Object.keys(schema.properties).sort()).toEqual(['connection', 'project']);
+    expect(Object.keys(schema.properties).sort()).toEqual(['connection', 'project', 'request']);
     expect(schema.properties.connection!.required).toEqual(['baseUrl']);
     expect(schema.properties.project!.required).toEqual(['id', 'ref']);
   });

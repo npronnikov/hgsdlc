@@ -128,9 +128,10 @@ class ExternalGateRequestParametersTest {
                 .hasMessageContaining("CONFLICT");
         assertThatThrownBy(() -> parse(row("X-A", "x", "header"), row("x-a", "y", "header")))
                 .hasMessageContaining("CONFLICT");
-        for (String name : List.of("hgsdlc_run_id", "Authorization", "Host", "Jenkins-Crumb")) {
+        for (String name : List.of("Private-Token", "Authorization", "Host", "Jenkins-Crumb")) {
             assertThatThrownBy(() -> parse(row(name, "x", "header"))).hasMessageContaining("RESERVED");
         }
+        assertThat(parse(row("HGSDLC_RUN_ID", "${run.id}", "body"))).hasSize(1);
         assertThat(parse(row("X-A", "x", "header"), row("X-A", "y", "body"))).hasSize(2);
         assertThat(parse(row("Authorization", "job-input", "body"), row("Host", "job-input", "query"))).hasSize(2);
         assertThatThrownBy(() -> parse(row("X-A", "a\r\nX-B: evil", "header"))).hasMessageContaining("INVALID");

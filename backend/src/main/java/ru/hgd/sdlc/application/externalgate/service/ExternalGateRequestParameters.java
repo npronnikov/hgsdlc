@@ -13,7 +13,7 @@ import java.util.Set;
 
 /** Schema, collision and HTTP value checks shared by saving, launching and dispatch. */
 public final class ExternalGateRequestParameters {
-    private static final Set<String> MANAGED_HEADERS = Set.of("authorization", "proxy-authorization", "host",
+    private static final Set<String> MANAGED_HEADERS = Set.of("authorization", "proxy-authorization", "private-token", "host",
             "content-type", "content-length", "transfer-encoding", "connection", "cookie", "expect",
             "upgrade", "trailer", "te", "jenkins-crumb", "x-hgsdlc-callback-token");
     private static final ExternalGateParameterValueResolver VALUES = new ExternalGateParameterValueResolver();
@@ -43,8 +43,7 @@ public final class ExternalGateRequestParameters {
             if (name.isBlank() || name.length() > 128 || name.codePoints().anyMatch(c -> Character.isWhitespace(c)
                     || Character.isISOControl(c)) || name.contains("${")) throw invalid("request.parameters[" + index + "].name");
             String lower = name.toLowerCase(Locale.ROOT);
-            if (lower.startsWith("hgsdlc_")
-                    || (location == RequestParameter.Location.HEADER && MANAGED_HEADERS.contains(lower))) {
+            if (location == RequestParameter.Location.HEADER && MANAGED_HEADERS.contains(lower)) {
                 throw new RequestParameterException("REQUEST_PARAMETER_RESERVED", placement + " parameter " + name);
             }
             if (location == RequestParameter.Location.HEADER && !name.matches("[!#$%&'*+.^_`|~0-9A-Za-z-]+")) {
@@ -60,6 +59,16 @@ public final class ExternalGateRequestParameters {
             result.add(new RequestParameter(name, value, location));
         }
         return List.copyOf(result);
+    }
+
+    public static void validateCompletion(
+            ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ProviderConfig config,
+            ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode mode) {
+        if (mode == ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode.CALLBACK
+                && config.requestParameters().stream().noneMatch(parameter -> VALUES.isCallbackUrl(parameter.value()))) {
+            throw new RequestParameterException("CALLBACK_PARAMETER_REQUIRED",
+                    "request.parameters must include a parameter with value '${gate.callback_url}'");
+        }
     }
 
     public static void validateValue(String name, RequestParameter.Location location, String value) {
