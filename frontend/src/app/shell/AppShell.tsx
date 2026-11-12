@@ -244,7 +244,7 @@ export function AppShell(): JSX.Element {
     const loadRunContext = async (): Promise<void> => {
       try {
         const run = await apiRequest<{ benchmarkId?: string; cases?: Array<{ id: string; ordinal: number }> }>(
-          `/benchmark/v3/runs/${encodeURIComponent(benchmarkRunId)}`,
+          `/benchmark/runs/${encodeURIComponent(benchmarkRunId)}`,
         );
         if (!active) return;
         setBenchmarkRunContext({ runId: benchmarkRunId, benchmarkId: run?.benchmarkId || null,

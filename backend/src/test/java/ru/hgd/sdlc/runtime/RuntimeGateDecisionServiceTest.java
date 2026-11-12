@@ -418,7 +418,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
                 "Answered"), flowConfigurator);
 
         verify(hookDispatchService, times(1)).dispatch(runId, WebhookEvent.GATE_DECIDED);
-        Assertions.assertEquals(List.of("RUNNING", "SUBMITTED", "complete"), observed);
+        Assertions.assertEquals(List.of("QUEUED", "SUBMITTED", "complete"), observed);
     }
 
     @Test
@@ -679,7 +679,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         RunEntity continuedRun = runRepository.findById(runId)
                 .orElseThrow(() -> new IllegalStateException("Run not found after takeover completion"));
-        Assertions.assertEquals(RunStatus.RUNNING, continuedRun.getStatus());
+        Assertions.assertEquals(RunStatus.QUEUED, continuedRun.getStatus());
         Assertions.assertEquals("apply-plan", continuedRun.getCurrentNodeId());
         Assertions.assertTrue(Files.exists(runArtifactPath), "Plan artifact should survive takeover completion");
     }
@@ -877,7 +877,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         gateDecisionService.requestRework(gate.getId(), command, flowConfigurator);
 
         verify(hookDispatchService, times(1)).dispatch(runId, WebhookEvent.GATE_DECIDED);
-        Assertions.assertEquals(List.of("RUNNING", "REWORK_REQUESTED", "implement-change"), observed);
+        Assertions.assertEquals(List.of("QUEUED", "REWORK_REQUESTED", "implement-change"), observed);
 
         String afterRework = Files.readString(readmePath, StandardCharsets.UTF_8);
         Assertions.assertTrue(afterRework.contains(marker), "Keep rework must preserve workspace changes");
@@ -901,7 +901,7 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         gateDecisionService.approveGate(gate.getId(), command, flowConfigurator);
 
         verify(hookDispatchService, times(1)).dispatch(runId, WebhookEvent.GATE_DECIDED);
-        Assertions.assertEquals(List.of("RUNNING", "APPROVED", "complete"), observed);
+        Assertions.assertEquals(List.of("QUEUED", "APPROVED", "complete"), observed);
 
         String headSubject = runGit(Path.of(run.getWorkspaceRoot()).resolve("main"), "log", "-1", "--pretty=%s");
         Assertions.assertEquals(

@@ -3,7 +3,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from '@shared/i18n/index';
-import { getBenchmarkCase, getJudgeLog, type CaseDetail, type Evaluation } from '../api/benchmarkApi';
+import { getBenchmarkCase, getJudgeLog, retryFinalJudge, type CaseDetail, type Evaluation } from '../api/benchmarkApi';
 import { buildBenchmarkChanges } from '@domains/assistant/model/benchmarkLiveState';
 import { derivePageContext } from '@domains/assistant/model/pageContext';
 import { BenchmarkCasePage } from './BenchmarkCasePage';
@@ -47,11 +47,6 @@ function cell(region: HTMLElement, name: string) {
   return within(region).getByRole('rowheader', { name }).nextElementSibling;
 }
 
-async function action(name: string) {
-  fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
-  fireEvent.click(await screen.findByRole('menuitem', { name }));
-}
-
 async function selectAttempt(label: string) {
   fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Judge attempt' }));
   fireEvent.click(await screen.findByText(label, { selector: '.ant-select-item-option-content' }));
@@ -65,6 +60,68 @@ describe('BenchmarkCasePage workbench', () => {
       content: source === 'stdout' ? JSON.stringify({ type: 'agent_message_chunk', data: evaluationId + ' log' }) + '\n' : evaluationId + ' stderr',
       offset: 100, size: 100, running: false,
     }));
+  });
+
+  it.each([false, true])('shows an evidence failure and retries preparation using the shared action (legacy=%s)', async (legacy) => {
+    await i18n.changeLanguage('ru');
+    const detail = structuredClone(base);
+    detail.data.status = 'EVIDENCE_FAILED';
+    detail.data.judgeStatus = 'NOT_RUN';
+    detail.data.availabilityStatus = 'UNAVAILABLE';
+    detail.data.errorCode = legacy ? null : 'EVIDENCE_FAILED';
+    detail.data.errorMessage = legacy ? null : 'Временная ошибка подготовки';
+    detail.data.healthReason = 'Временная ошибка подготовки';
+    detail.evaluations = [];
+    await openCase(detail);
+    const comparison = screen.getByRole('tabpanel', { name: 'Сравнение' });
+    const alert = within(comparison).getByRole('alert');
+    expect(alert).toHaveTextContent(legacy ? 'Ошибка сбора материалов' : 'EVIDENCE_FAILED');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.queryByRole('region', { name: 'Эталон' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Кандидат' })).not.toBeInTheDocument();
+    expect(within(comparison).queryByText('Оценка ещё не получена')).not.toBeInTheDocument();
+    expect(alert).toHaveTextContent('Временная ошибка подготовки');
+    fireEvent.click(screen.getByRole('button', { name: 'Действия' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Повторить оценку' }));
+    expect(vi.mocked(retryFinalJudge)).not.toHaveBeenCalled();
+    const pending = structuredClone(detail);
+    pending.data.status = 'EVIDENCE_PENDING';
+    pending.data.errorMessage = null;
+    pending.data.healthReason = null;
+    vi.mocked(getBenchmarkCase).mockResolvedValue(pending);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'OK' }));
+    await waitFor(() => expect(retryFinalJudge).toHaveBeenCalledWith('run-id', 'case-id'));
+    expect(retryFinalJudge).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByText('Временная ошибка подготовки')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Действия' }));
+    expect(screen.queryByRole('menuitem', { name: 'Повторить оценку' })).not.toBeInTheDocument();
+  });
+
+  it.each(['EVIDENCE_PENDING', 'EVIDENCE_COLLECTING', 'JUDGING'])('hides score columns until the first evaluation is ready (%s)', async (status) => {
+    const detail = structuredClone(base);
+    detail.data.status = status;
+    detail.data.judgeStatus = status === 'JUDGING' ? 'RUNNING' : 'NOT_RUN';
+    detail.evaluations = [];
+    await openCase(detail);
+
+    expect(within(screen.getByRole('tabpanel', { name: 'Comparison' })).getByText(i18n.t('benchRebuild.noScoresYet'))).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Reference' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Challenger' })).not.toBeInTheDocument();
+  });
+
+  it('shows a current preparation failure instead of an older successful comparison', async () => {
+    const detail = structuredClone(base);
+    detail.data.status = 'EVIDENCE_FAILED';
+    detail.data.errorMessage = 'Evidence is unavailable';
+    await openCase(detail);
+
+    expect(within(screen.getByRole('tabpanel', { name: 'Comparison' })).getByRole('alert')).toHaveTextContent('Evidence is unavailable');
+    expect(screen.queryByRole('region', { name: 'Reference' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Challenger' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Judge findings' }));
+    expect(within(screen.getByRole('tabpanel', { name: 'Judge findings' })).getByRole('alert')).toHaveTextContent('Evidence is unavailable');
+    expect(screen.queryByText('The outputs match.')).not.toBeInTheDocument();
   });
 
   it('publishes the displayed judge attempt and tab to the assistant', async () => {
@@ -109,7 +166,7 @@ describe('BenchmarkCasePage workbench', () => {
     expect(within(candidate).queryByRole('rowheader', { name: 'verdict' })).not.toBeInTheDocument();
   });
 
-  it('keeps context available across tabs and supports expanding the comparison', async () => {
+  it('keeps context visible across tabs', async () => {
     await openCase();
     expect(screen.getByRole('tab', { name: 'Comparison' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByText('The outputs match.')).not.toBeInTheDocument();
@@ -119,11 +176,10 @@ describe('BenchmarkCasePage workbench', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Judge findings' }));
     expect(screen.getByRole('tab', { name: 'Judge findings' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText('The error path is not tested.')).toBeInTheDocument();
-    await action('Hide context');
-    expect(screen.queryByRole('complementary', { name: 'Case context' })).not.toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: 'Case context' })).toBeVisible();
     fireEvent.click(screen.getByRole('tab', { name: 'Comparison' }));
     expect(screen.getByRole('region', { name: 'Challenger' })).toBeInTheDocument();
-    await action('Show context');
+    expect(screen.getByRole('complementary', { name: 'Case context' })).toBeVisible();
     expect(screen.getByRole('link', { name: 'source-run' })).toHaveAttribute('href', '/run-console?runId=source-run');
     expect(screen.getByRole('link', { name: 'candidate-run' })).toBeInTheDocument();
   });
@@ -134,10 +190,9 @@ describe('BenchmarkCasePage workbench', () => {
     detail.evaluations = [{ ...structuredClone(evaluation), id: 'evaluation-2', attempt: 2, status: 'INVALID',
       errors: ['Invalid Judge JSON'] }, structuredClone(evaluation)];
     await openCase(detail);
-    expect(screen.getByText('Invalid Judge JSON')).toBeInTheDocument();
-    const candidate = screen.getByRole('region', { name: 'Challenger' });
-    expect(within(candidate).getByRole('group', { name: 'Completeness' })).toHaveTextContent('—');
-    expect(within(candidate).queryByText('Pass')).not.toBeInTheDocument();
+    expect(within(screen.getByRole('tabpanel', { name: 'Comparison' })).getByRole('alert')).toHaveTextContent('Invalid Judge JSON');
+    expect(screen.queryByRole('region', { name: 'Reference' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Challenger' })).not.toBeInTheDocument();
     expect(screen.queryByText('The outputs match.')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'Judge log' }));
     expect(await screen.findByDisplayValue('evaluation-2 log')).toHaveAttribute('readonly');
@@ -175,7 +230,7 @@ describe('BenchmarkCasePage workbench', () => {
     expect(screen.getByText('The error path is not tested.')).toBeInTheDocument();
   });
 
-  it('shows pending scores and assistance without inventing metrics or linking an unavailable source', async () => {
+  it('shows assistance without empty score columns or linking an unavailable source', async () => {
     const detail = structuredClone(base);
     detail.data.status = 'ASSISTANCE_REQUIRED';
     detail.data.candidateStatus = 'WAITING_GATE';
@@ -186,12 +241,9 @@ describe('BenchmarkCasePage workbench', () => {
     expect(screen.getByRole('link', { name: i18n.t('benchRebuild.openGate') })).toHaveAttribute('href', '/run-console?runId=candidate-run');
     fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
     expect(await screen.findByRole('menuitem', { name: i18n.t('benchRebuild.cancelCase') })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: 'Retry Judge' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: i18n.t('benchRebuild.retryJudge') })).not.toBeInTheDocument();
     for (const side of ['Reference', 'Challenger']) {
-      const column = screen.getByRole('region', { name: side });
-      expect(within(column).getByRole('group', { name: 'Check coverage' })).toHaveTextContent('—');
-      expect(cell(column, 'Critical errors')).toHaveTextContent('—');
-      expect(cell(column, 'Total tokens')).toHaveTextContent('—');
+      expect(screen.queryByRole('region', { name: side })).not.toBeInTheDocument();
     }
   });
 

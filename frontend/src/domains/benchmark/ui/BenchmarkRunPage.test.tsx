@@ -95,6 +95,20 @@ describe('BenchmarkRunPage', () => {
     expect(vi.mocked(getBenchmarkReport)).toHaveBeenCalledWith(runId);
   });
 
+  it.each([false, true])('shows evidence errors in the same case table column (legacy=%s)', async (legacy) => {
+    await i18n.changeLanguage('ru');
+    const failed = structuredClone(report);
+    failed.run.cases[0]!.status = 'EVIDENCE_FAILED';
+    failed.run.cases[0]!.errorMessage = legacy ? null : 'Временная ошибка подготовки';
+    failed.run.cases[0]!.healthReason = legacy ? 'Временная ошибка подготовки' : null;
+    vi.mocked(getBenchmarkReport).mockResolvedValue(failed);
+    render(<MemoryRouter initialEntries={[`/benchmark/runs/${runId}`]}><Routes>
+      <Route path="/benchmark/runs/:runId" element={<BenchmarkRunPage />} />
+    </Routes></MemoryRouter>);
+
+    expect(await screen.findByRole('cell', { name: 'Временная ошибка подготовки' })).toBeInTheDocument();
+  });
+
   it('shows a candidate failure on the benchmark page', async () => {
     await i18n.changeLanguage('en');
     const failed = structuredClone(report);
@@ -299,7 +313,7 @@ describe('BenchmarkRunPage', () => {
     expect(screen.getByRole('textbox', { name: 'Output' })).toHaveValue('Checking rationale. \n[tool] Checking files — running');
     expect(vi.mocked(getJudgeLog)).toHaveBeenCalledWith(runId, evaluation.caseId, evaluation.id, 'stdout', 0);
     fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Retry Judge' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: i18n.t('benchRebuild.retryJudge') }));
     fireEvent.click(await screen.findByRole('button', { name: 'OK' }));
     await waitFor(() => expect(vi.mocked(retryFinalJudge)).toHaveBeenCalledWith(runId, evaluation.caseId));
   });

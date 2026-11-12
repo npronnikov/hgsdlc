@@ -1,9 +1,6 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
 import org.junit.jupiter.api.Test;
-import org.mockito.Mockito;
-import org.springframework.dao.OptimisticLockingFailureException;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -11,96 +8,92 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import java.util.List;
 import java.util.UUID;
 
+import static org.mockito.Mockito.*;
+
 class AcpCapacitySchedulerTest {
+    private final SettingsService settings = mock(SettingsService.class);
+    private final AcpProcessManager processes = mock(AcpProcessManager.class);
+    private final ExecutionRunRepository runs = mock(ExecutionRunRepository.class);
+    private final RuntimeCommandService runtime = mock(RuntimeCommandService.class);
+    private final AcpCapacityScheduler scheduler = new AcpCapacityScheduler(settings, processes, runs, runtime);
 
     @Test
-    void promoteResumesOldestQueuedRunsUpToFreeCapacity() {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
-        AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
-        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
-        RuntimeCommandService runtimeCommandService = Mockito.mock(RuntimeCommandService.class);
-        AcpCapacityScheduler scheduler = new AcpCapacityScheduler(
-                settingsService,
-                processManager,
-                runRepository,
-                runStateTxService,
-                runtimeCommandService
-        );
-        UUID oldest = UUID.randomUUID();
-        UUID next = UUID.randomUUID();
-        UUID third = UUID.randomUUID();
-        Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(3);
-        Mockito.when(processManager.liveCount()).thenReturn(1);
-        Mockito.when(runRepository.findOldestQueuedRunIds(3)).thenReturn(List.of(oldest, next, third));
-        Mockito.when(runStateTxService.markRunResumed(oldest)).thenReturn(true);
-        Mockito.when(runStateTxService.markRunResumed(next)).thenReturn(true);
+    void dispatchesOldestAcpRunsUpToFreeCapacity() {
+        UUID oldest = UUID.randomUUID(), next = UUID.randomUUID(), third = UUID.randomUUID();
+        when(settings.getAcpMaxLiveProcesses()).thenReturn(3);
+        when(processes.liveCount()).thenReturn(1);
+        when(runs.findOldestQueuedRunIds("acp_capacity", 3)).thenReturn(List.of(oldest, next, third));
+        when(runtime.tryDispatchQueuedRunStep(any())).thenReturn(true);
 
         scheduler.promote();
 
-        Mockito.verify(runRepository).findOldestQueuedRunIds(3);
-        Mockito.verify(runStateTxService).markRunResumed(oldest);
-        Mockito.verify(runStateTxService).markRunResumed(next);
-        Mockito.verify(runStateTxService, Mockito.never()).markRunResumed(third);
-        Mockito.verify(runtimeCommandService).dispatchProcessRunStep(oldest);
-        Mockito.verify(runtimeCommandService).dispatchProcessRunStep(next);
-        Mockito.verify(runtimeCommandService, Mockito.never()).dispatchProcessRunStep(third);
+        verify(runtime).tryDispatchQueuedRunStep(oldest);
+        verify(runtime).tryDispatchQueuedRunStep(next);
+        verify(runtime, never()).tryDispatchQueuedRunStep(third);
     }
 
     @Test
-    void promoteUsesLruCapacityCheckWhenLiveCountIsFull() {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
-        AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
-        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
-        RuntimeCommandService runtimeCommandService = Mockito.mock(RuntimeCommandService.class);
-        AcpCapacityScheduler scheduler = new AcpCapacityScheduler(
-                settingsService,
-                processManager,
-                runRepository,
-                runStateTxService,
-                runtimeCommandService
-        );
+    void usesLruCapacityCheckWhenLiveCountIsFull() {
         UUID queued = UUID.randomUUID();
-        Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(1);
-        Mockito.when(processManager.liveCount()).thenReturn(1, 0);
-        Mockito.when(processManager.hasCapacity(queued)).thenReturn(true);
-        Mockito.when(runRepository.findOldestQueuedRunIds(1)).thenReturn(List.of(queued));
-        Mockito.when(runStateTxService.markRunResumed(queued)).thenReturn(true);
+        when(settings.getAcpMaxLiveProcesses()).thenReturn(1);
+        when(processes.liveCount()).thenReturn(1, 0);
+        when(processes.hasCapacity(queued)).thenReturn(true);
+        when(runs.findOldestQueuedRunIds("acp_capacity", 1)).thenReturn(List.of(queued));
 
         scheduler.promote();
 
-        Mockito.verify(processManager).hasCapacity(queued);
-        Mockito.verify(runStateTxService).markRunResumed(queued);
-        Mockito.verify(runtimeCommandService).dispatchProcessRunStep(queued);
+        verify(processes).hasCapacity(queued);
+        verify(runtime).tryDispatchQueuedRunStep(queued);
     }
 
     @Test
-    void promoteSkipsOptimisticResumeRaceAndContinuesWithNextQueuedRun() {
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
-        AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
-        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
-        RuntimeCommandService runtimeCommandService = Mockito.mock(RuntimeCommandService.class);
-        AcpCapacityScheduler scheduler = new AcpCapacityScheduler(
-                settingsService,
-                processManager,
-                runRepository,
-                runStateTxService,
-                runtimeCommandService
-        );
-        UUID raced = UUID.randomUUID();
-        UUID next = UUID.randomUUID();
-        Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(2);
-        Mockito.when(processManager.liveCount()).thenReturn(0);
-        Mockito.when(runRepository.findOldestQueuedRunIds(2)).thenReturn(List.of(raced, next));
-        Mockito.when(runStateTxService.markRunResumed(raced))
-                .thenThrow(new OptimisticLockingFailureException("resume race"));
-        Mockito.when(runStateTxService.markRunResumed(next)).thenReturn(true);
+    void rejectedSubmissionCanRetryOnNextTick() {
+        UUID queued = UUID.randomUUID();
+        when(runs.findOldestQueuedRunIds("executor_capacity", 100)).thenReturn(List.of(queued));
+        when(runtime.tryDispatchQueuedRunStep(queued)).thenReturn(false, true);
+
+        scheduler.promoteOnReady(null);
+        scheduler.promoteOnTick();
+
+        verify(runtime, times(2)).tryDispatchQueuedRunStep(queued);
+    }
+
+    @Test
+    void gateContinuationIsNotBlockedByExhaustedAcpCapacity() {
+        UUID gateRun = UUID.randomUUID(), acpRun = UUID.randomUUID();
+        when(settings.getAcpMaxLiveProcesses()).thenReturn(1);
+        when(processes.liveCount()).thenReturn(1);
+        when(runs.findOldestQueuedRunIds("executor_capacity", 100)).thenReturn(List.of(gateRun));
+        when(runs.findOldestQueuedRunIds("acp_capacity", 1)).thenReturn(List.of(acpRun));
 
         scheduler.promote();
 
-        Mockito.verify(runtimeCommandService, Mockito.never()).dispatchProcessRunStep(raced);
-        Mockito.verify(runtimeCommandService).dispatchProcessRunStep(next);
+        verify(runtime).tryDispatchQueuedRunStep(gateRun);
+        verify(runtime, never()).tryDispatchQueuedRunStep(acpRun);
+    }
+
+    @Test
+    void dispatchStartsOnlyAfterStartupRecovery() {
+        UUID queued = UUID.randomUUID();
+        when(runs.findOldestQueuedRunIds("executor_capacity", 100)).thenReturn(List.of(queued));
+
+        scheduler.promoteOnTick();
+        scheduler.promoteOnSlotFreed(null);
+        verifyNoInteractions(runtime);
+        scheduler.promoteOnReady(null);
+        verify(runtime).tryDispatchQueuedRunStep(queued);
+    }
+
+    @Test
+    void alreadySubmittedRunDoesNotConsumeAnotherCapacitySlot() {
+        UUID submitted = UUID.randomUUID(), next = UUID.randomUUID();
+        when(settings.getAcpMaxLiveProcesses()).thenReturn(2);
+        when(processes.liveCount()).thenReturn(1);
+        when(runs.findOldestQueuedRunIds("acp_capacity", 2)).thenReturn(List.of(submitted, next));
+        when(runtime.tryDispatchQueuedRunStep(submitted)).thenReturn(false);
+
+        scheduler.promote();
+
+        verify(runtime).tryDispatchQueuedRunStep(next);
     }
 }

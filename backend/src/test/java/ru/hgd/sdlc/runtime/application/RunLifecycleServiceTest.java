@@ -2427,6 +2427,21 @@ class RunLifecycleServiceTest {
     }
 
     @Test
+    void recoveryPreservesQueuedRunsForSchedulerRetry() {
+        RunEntity queued = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.QUEUED)
+                .queuedReason("executor_capacity").queuedAt(Instant.now()).currentNodeId("next").build();
+        Mockito.when(runRepository.findByStatusInOrderByCreatedAtAsc(RunStatus.restartRecoveryStatuses()))
+                .thenReturn(List.of(queued));
+
+        service.recoverActiveRuns();
+
+        Assertions.assertEquals(RunStatus.QUEUED, queued.getStatus());
+        Assertions.assertEquals("executor_capacity", queued.getQueuedReason());
+        Mockito.verify(runStateTxService, Mockito.never()).markRunCrashed(Mockito.any(), Mockito.any());
+        Mockito.verifyNoInteractions(runStepService);
+    }
+
+    @Test
     void recoverActiveRunsCrashesRunningRunsWithoutAutoResumingWork() {
         UUID runId = UUID.randomUUID();
         RunEntity runningRun = RunEntity.builder()

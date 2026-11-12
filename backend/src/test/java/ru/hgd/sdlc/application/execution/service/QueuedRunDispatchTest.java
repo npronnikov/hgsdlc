@@ -1,0 +1,180 @@
+package ru.hgd.sdlc.application.execution.service;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.core.task.TaskExecutor;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.port.out.*;
+import ru.hgd.sdlc.application.execution.support.*;
+import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
+import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.RejectedExecutionException;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class QueuedRunDispatchTest {
+    private final RunEntity run = RunEntity.builder().id(java.util.UUID.randomUUID())
+            .status(RunStatus.QUEUED).currentNodeId("next").resourceVersion(3).debugContinuationEpoch(2)
+            .queuedReason("executor_capacity").queuedAt(Instant.now()).build();
+    private final ExecutionRunRepository runs = mock(ExecutionRunRepository.class);
+    private final RunStepService steps = mock(RunStepService.class);
+    private final DebugWorkerEpochService workers = new DebugWorkerEpochService(runs);
+    private final RunWorkflowLockService locks = new RunWorkflowLockService();
+    private final List<Runnable> tasks = new ArrayList<>();
+    private final RunStateTxService state;
+    private boolean rejecting;
+    private final RuntimeCommandService runtime;
+
+    QueuedRunDispatchTest() {
+        when(runs.findById(run.getId())).thenAnswer(ignored -> Optional.of(run));
+        when(runs.findByIdForUpdate(run.getId())).thenAnswer(ignored -> Optional.of(run));
+        JsonPayloads json = new JsonPayloads(new ObjectMapper());
+        ExecutionAuditEventRepository audits = mock(ExecutionAuditEventRepository.class);
+        when(audits.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        state = spy(new RunStateTxService(runs, mock(ExecutionRunScheduleRepository.class),
+                mock(ExecutionNodeExecutionRepository.class), mock(ExecutionGateInstanceRepository.class),
+                audits, mock(RunRepositoryRepository.class), json,
+                mock(ClockPort.class), mock(AfterCommitHookDispatcher.class), mock(GateReviewOutcomeTxService.class),
+                mock(GateReviewRequestReceiptService.class), new HumanApprovalContract(json),
+                mock(ExternalGateBindingService.class), mock(RunExternalGateBindingRepository.class)));
+        runtime = runtimeWith(task -> {
+            if (rejecting) throw new RejectedExecutionException("full");
+            tasks.add(task);
+        });
+    }
+
+    @Test
+    void acceptedJobStaysQueuedUntilWorkerClaimsItAndDuplicateWakeupsDoNotEnqueue() {
+        assertTrue(runtime.tryDispatchQueuedRunStep(run.getId()));
+        runtime.dispatchProcessRunStep(run.getId(), 2);
+        assertFalse(runtime.tryDispatchQueuedRunStep(run.getId()));
+        assertEquals(1, tasks.size());
+        assertEquals(RunStatus.QUEUED, run.getStatus());
+        verifyNoInteractions(steps);
+        verify(runs, never()).save(any());
+        doAnswer(ignored -> {
+            assertEquals(RunStatus.RUNNING, run.getStatus());
+            assertNull(run.getQueuedReason());
+            verify(runs).save(run);
+            return null;
+        }).when(steps).processRunStep(run.getId());
+
+        tasks.removeFirst().run();
+
+        verify(steps).processRunStep(run.getId());
+        assertTrue(workers.isQuiescent(run.getId()));
+        assertFalse(runtime.tryDispatchQueuedRunStep(run.getId()));
+    }
+
+    @Test
+    void rejectedSubmissionRemainsQueuedAndCanRetry() {
+        rejecting = true;
+        assertFalse(runtime.tryDispatchQueuedRunStep(run.getId()));
+        assertEquals(RunStatus.QUEUED, run.getStatus());
+        assertEquals("executor_capacity", run.getQueuedReason());
+        assertTrue(workers.isQuiescent(run.getId()));
+        verify(runs, never()).save(any());
+        rejecting = false;
+        assertTrue(runtime.tryDispatchQueuedRunStep(run.getId()));
+        tasks.removeFirst().run();
+        verify(steps).processRunStep(run.getId());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"cancel", "epoch", "version", "node", "purge", "delete"})
+    void staleAcceptedJobDoesNotChangeStateOrExecute(String change) {
+        assertTrue(runtime.tryDispatchQueuedRunStep(run.getId()));
+        switch (change) {
+            case "cancel" -> run.setStatus(RunStatus.CANCELLED);
+            case "epoch" -> run.setDebugContinuationEpoch(3);
+            case "version" -> run.setResourceVersion(4);
+            case "node" -> run.setCurrentNodeId("other");
+            case "purge" -> run.setClearedAt(Instant.now());
+            case "delete" -> when(runs.findByIdForUpdate(run.getId())).thenReturn(Optional.empty());
+        }
+        RunStatus status = run.getStatus();
+
+        tasks.removeFirst().run();
+
+        assertEquals(status, run.getStatus());
+        verifyNoInteractions(steps);
+        verify(runs, never()).save(any());
+        assertTrue(workers.isQuiescent(run.getId()));
+    }
+
+    @Test
+    void failedClaimDoesNotExecuteAndReleasesWorkerForRetry() {
+        doThrow(new IllegalStateException("transaction failed"))
+                .doCallRealMethod().when(state).markRunResumed(run.getId(), 2, 3, "next");
+        assertTrue(runtime.tryDispatchQueuedRunStep(run.getId()));
+        tasks.removeFirst().run();
+        assertEquals(RunStatus.QUEUED, run.getStatus());
+        assertTrue(workers.isQuiescent(run.getId()));
+        verifyNoInteractions(steps);
+
+        assertTrue(runtime.tryDispatchQueuedRunStep(run.getId()));
+        tasks.removeFirst().run();
+        verify(steps).processRunStep(run.getId());
+    }
+
+    @Test
+    void staleEpochFromGateEventIsNotRecaptured() {
+        runtime.onGateFinalized(new GateReviewFinalizationService.Finalized(run.getId(), 1));
+        assertTrue(tasks.isEmpty());
+        assertEquals(RunStatus.QUEUED, run.getStatus());
+    }
+
+    @Test
+    void lateGateCallbackCannotDispatchAgainAfterSchedulerAlreadyStartedWorker() {
+        assertTrue(runtime.tryDispatchQueuedRunStep(run.getId()));
+        doAnswer(ignored -> {
+            assertEquals(RunStatus.RUNNING, run.getStatus());
+            runtime.onGateFinalized(new GateReviewFinalizationService.Finalized(run.getId(), 2));
+            assertTrue(tasks.isEmpty());
+            run.setStatus(RunStatus.COMPLETED);
+            return null;
+        }).when(steps).processRunStep(run.getId());
+
+        tasks.removeFirst().run();
+        runtime.dispatchProcessRunStep(run.getId(), 2);
+
+        assertTrue(tasks.isEmpty());
+        verify(steps, times(1)).processRunStep(run.getId());
+    }
+
+    @Test
+    void executorMayStartInlineBeforeSubmissionReturns() {
+        RuntimeCommandService inline = runtimeWith(Runnable::run);
+        doAnswer(ignored -> {
+            assertEquals(RunStatus.RUNNING, run.getStatus());
+            return null;
+        }).when(steps).processRunStep(run.getId());
+
+        assertTrue(inline.tryDispatchQueuedRunStep(run.getId()));
+
+        verify(steps).processRunStep(run.getId());
+        assertTrue(workers.isQuiescent(run.getId()));
+    }
+
+    private RuntimeCommandService runtimeWith(TaskExecutor executor) {
+        RuntimeCommandService service = new RuntimeCommandService(mock(RunLifecycleService.class), steps,
+                mock(GateDecisionService.class), mock(RunPublishService.class), mock(GateAskService.class),
+                mock(RunCleanupService.class), executor, mock(AuthorizationService.class), mock(RunCodeEditService.class));
+        service.setEpochCoordination(workers, locks);
+        service.setQueuedRunCoordination(runs, state);
+        return service;
+    }
+}

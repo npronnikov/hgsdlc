@@ -94,7 +94,8 @@ class BenchmarkEvidenceRecoveryTest {
         when(baskets.health(source.getId(), List.of("app")))
                 .thenReturn(new BenchmarkBasketService.Health(Instant.now(), "HEALTHY", null, Map.of()));
 
-        evidence = new BenchmarkEvidenceService(jdbc, runs, baskets, paths, settings, json);
+        evidence = new BenchmarkEvidenceService(jdbc, runs, baskets, paths, settings, json,
+                new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource()));
         judges = judgeService();
         when(acp.executeNodeTurn(any())).thenReturn(result());
     }
@@ -109,12 +110,136 @@ class BenchmarkEvidenceRecoveryTest {
         Path manifest = workspace.resolve("benchmark-evidence/" + benchmark + "/case-1/judge/evidence-manifest.json");
         String frozen = Files.readString(manifest);
         expire();
-        new BenchmarkEvidenceService(jdbc, runs, baskets, paths, settings, json).collectPending();
+        new BenchmarkEvidenceService(jdbc, runs, baskets, paths, settings, json,
+                new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource())).collectPending();
         evidence.collectPending();
         assertEquals("JUDGING", status());
         assertEquals(frozen, Files.readString(manifest));
         assertEquals(1, count("benchmark_case_evidence"));
         assertEquals(1, count("benchmark_process_metrics"));
+    }
+
+    @Test
+    void retriesTransientCollectionFailureFromPreparationThroughEvaluation() {
+        when(baskets.health(source.getId(), List.of("app"))).thenThrow(new IllegalStateException("temporary fsck failure"))
+                .thenReturn(new BenchmarkBasketService.Health(Instant.now(), "HEALTHY", null, Map.of()));
+        evidence.collectPending();
+        assertEquals("EVIDENCE_FAILED", status());
+        assertEquals("EVIDENCE_FAILED", jdbc.queryForObject("SELECT error_code FROM benchmark_run_cases", String.class));
+        assertEquals("temporary fsck failure", jdbc.queryForObject("SELECT error_message FROM benchmark_run_cases", String.class));
+        assertEquals("NOT_RUN", jdbc.queryForObject("SELECT judge_status FROM benchmark_run_cases", String.class));
+        jdbc.update("UPDATE benchmark_runs SET status='COMPLETED', finished_at=CURRENT_TIMESTAMP");
+
+        retry();
+        assertEquals("EVIDENCE_PENDING", status());
+        verifyNoInteractions(acp);
+        assertEquals(0, count("benchmark_case_evidence"));
+        evidence.collectPending();
+        judges.judgePending();
+
+        assertEquals("EVALUATED", status());
+        assertEquals("HEALTHY", jdbc.queryForObject("SELECT availability_status FROM benchmark_run_cases", String.class));
+        assertNull(jdbc.queryForObject("SELECT error_message FROM benchmark_run_cases", String.class));
+        assertNull(jdbc.queryForObject("SELECT health_reason FROM benchmark_run_cases", String.class));
+        assertEquals(RunStatus.COMPLETED, candidate.getStatus());
+        verify(runs, never()).save(any());
+        verify(acp).executeNodeTurn(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"benchmark_case_evidence", "benchmark_process_metrics"})
+    void retryAfterPublishedFilesAndDatabaseFailureReusesFrozenEvidence(String failedTable) throws Exception {
+        doThrow(new IllegalStateException("temporary evidence persistence failure")).doCallRealMethod().when(jdbc)
+                .update(startsWith("INSERT INTO " + failedTable), any(Object[].class));
+        evidence.collectPending();
+        assertEquals("EVIDENCE_FAILED", status());
+        Path manifest = evidenceRoot().resolve("judge/evidence-manifest.json");
+        String frozen = Files.readString(manifest);
+
+        retry();
+        evidence.collectPending();
+        evidence.collectPending();
+        judges.judgePending();
+
+        assertEquals("EVALUATED", status());
+        assertEquals(frozen, Files.readString(manifest));
+        assertEquals(1, count("benchmark_case_evidence"));
+        assertEquals(1, count("benchmark_process_metrics"));
+        assertEquals(1, count("benchmark_evaluations"));
+    }
+
+    @Test
+    void failedJudgeAvailabilityCheckPublishesCommonErrorAndRetryKeepsAttemptHistory() throws Exception {
+        evidence.collectPending();
+        judges.judgePending();
+        Path judge = evidenceRoot().resolve("judge");
+        String frozen = Files.readString(judge.resolve("evidence-manifest.json"));
+        Files.writeString(judge.resolve("attempt-1.stdout.log"), "previous attempt log");
+        retry();
+        when(baskets.health(source.getId(), List.of("app"))).thenThrow(new IllegalStateException("temporary availability failure"))
+                .thenReturn(new BenchmarkBasketService.Health(Instant.now(), "HEALTHY", null, Map.of()));
+        judges.judgePending();
+        assertEquals("EVIDENCE_FAILED", status());
+        assertEquals("EVIDENCE_FAILED", jdbc.queryForObject("SELECT error_code FROM benchmark_run_cases", String.class));
+        assertEquals("temporary availability failure", jdbc.queryForObject("SELECT error_message FROM benchmark_run_cases", String.class));
+        assertEquals("temporary availability failure", jdbc.queryForObject("SELECT health_reason FROM benchmark_run_cases", String.class));
+        assertEquals(List.of("VALID"), evaluationStatuses());
+
+        retry();
+        evidence.collectPending();
+        judges.judgePending();
+
+        assertEquals("EVALUATED", status());
+        assertEquals(List.of("VALID", "VALID"), evaluationStatuses());
+        assertEquals("previous attempt log", Files.readString(judge.resolve("attempt-1.stdout.log")));
+        assertEquals(frozen, Files.readString(judge.resolve("evidence-manifest.json")));
+        assertEquals(1, count("benchmark_case_evidence"));
+        assertEquals(1, count("benchmark_process_metrics"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"patches/app-base.patch", "process-metrics.json", "evidence-manifest.json"})
+    void retryReportsCorruptPublishedEvidenceWithoutOverwritingItOrLaunchingJudge(String file) throws Exception {
+        evidence.collectPending();
+        jdbc.update("UPDATE benchmark_run_cases SET status='EVIDENCE_FAILED'");
+        Path corrupted = evidenceRoot().resolve("judge").resolve(file);
+        Files.writeString(corrupted, "corrupted evidence");
+
+        retry();
+        evidence.collectPending();
+        judges.judgePending();
+
+        assertEquals("EVIDENCE_FAILED", status());
+        assertTrue(jdbc.queryForObject("SELECT error_message FROM benchmark_run_cases", String.class).contains("Frozen evidence"));
+        assertEquals("corrupted evidence", Files.readString(corrupted));
+        verifyNoInteractions(acp);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void staleCollectionWorkerCannotPublishRecordsOrOverwriteNewerState(boolean failOldWorker) {
+        when(baskets.health(source.getId(), List.of("app"))).thenAnswer(ignored -> {
+            jdbc.update("UPDATE benchmark_run_cases SET dispatch_token=?, status='EVIDENCE_PENDING', error_message=NULL", UUID.randomUUID());
+            if (failOldWorker) throw new IllegalStateException("stale error");
+            return new BenchmarkBasketService.Health(Instant.now(), "HEALTHY", null, Map.of());
+        });
+
+        evidence.collectPending();
+
+        assertEquals("EVIDENCE_PENDING", status());
+        assertNull(jdbc.queryForObject("SELECT error_message FROM benchmark_run_cases", String.class));
+        assertEquals(0, count("benchmark_case_evidence"));
+        assertEquals(0, count("benchmark_process_metrics"));
+    }
+
+    private Path evidenceRoot() {
+        return workspace.resolve("benchmark-evidence/" + benchmark + "/case-1");
+    }
+
+    private void retry() {
+        new org.springframework.transaction.support.TransactionTemplate(
+                new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource()))
+                .executeWithoutResult(ignored -> judges.retry(caseId));
     }
 
     @Test

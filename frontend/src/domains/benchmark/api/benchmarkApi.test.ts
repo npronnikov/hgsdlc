@@ -29,7 +29,7 @@ describe('getBenchmarkCase token usage', () => {
     expect(result.tokenUsage.reference?.total_tokens).toBe(1234);
     expect(result.tokenUsage.challenger?.total_tokens).toBe(5678);
     expect(vi.mocked(apiRequest).mock.calls.map(([path]) => path)).toEqual([
-      '/benchmark/v3/runs/benchmark-run/cases/case-id', '/runs/source-run', '/runs/candidate-run',
+      '/benchmark/runs/benchmark-run/cases/case-id', '/runs/source-run', '/runs/candidate-run',
     ]);
   });
 

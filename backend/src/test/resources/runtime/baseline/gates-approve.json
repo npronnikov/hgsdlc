@@ -2,7 +2,7 @@
   "data" : {
     "completion_mode" : null,
     "gate_id" : "<uuid>",
-    "next_run_status" : "running",
+    "next_run_status" : "queued",
     "resource_version" : 2,
     "status" : "approved",
     "transition" : "on_approve"

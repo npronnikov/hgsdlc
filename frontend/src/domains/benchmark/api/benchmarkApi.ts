@@ -10,7 +10,7 @@ export type {
   BenchmarkTokenUsage, DraftPayload, BenchmarkDefinition,
 } from '../model/benchmarkTypes';
 
-const root = '/benchmark/v3';
+const root = '/benchmark';
 
 export function getJudgeDefaults(language: string): Promise<JudgeDefaults> {
   return apiRequest<JudgeDefaults>(`${root}/judge-defaults?language=${encodeURIComponent(language)}`);

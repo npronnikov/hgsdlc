@@ -80,7 +80,8 @@ class BenchmarkEvidenceWorkspaceTest {
         when(baskets.health(source.getId(), List.of("app")))
                 .thenReturn(new BenchmarkBasketService.Health(Instant.now(), "HEALTHY", null, Map.of()));
 
-        new BenchmarkEvidenceService(jdbc, runs, baskets, paths, settings, json).collectPending();
+        new BenchmarkEvidenceService(jdbc, runs, baskets, paths, settings, json,
+                new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource())).collectPending();
 
         assertEquals("JUDGING", jdbc.queryForObject("SELECT status FROM benchmark_run_cases", String.class));
         Path evidence = workspace.resolve("benchmark-evidence").resolve(benchmark.toString()).resolve("case-1");

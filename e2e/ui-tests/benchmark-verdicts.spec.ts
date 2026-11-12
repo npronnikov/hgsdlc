@@ -29,7 +29,7 @@ test('shows system recommendations and final user decisions in recent benchmark 
     if (endpoint === '/auth/me') data = { username: 'reviewer', roles: ['ADMIN'],
       permissions: Object.fromEntries(PERMISSION_KEYS.map(key => [key, true])) };
     else if (endpoint === '/projects') data = [project];
-    else if (endpoint === `/benchmark/v3/benchmarks/${benchmarkId}`) data = benchmark;
+    else if (endpoint === `/benchmark/benchmarks/${benchmarkId}`) data = benchmark;
     await route.fulfill({ json: { status: 'ok', data } });
   });
   await page.goto(`/#/benchmark/${benchmarkId}`);

@@ -333,12 +333,39 @@
     "actor_type" : "system",
     "event_id" : "<uuid>",
     "event_time" : "<instant>",
+    "event_type" : "run_queued",
+    "gate_id" : null,
+    "node_execution_id" : null,
+    "payload" : {
+      "reason" : "executor_capacity"
+    },
+    "run_id" : "<uuid>",
+    "sequence_no" : "<seq>"
+  }, {
+    "actor_id" : "runtime",
+    "actor_type" : "system",
+    "event_id" : "<uuid>",
+    "event_time" : "<instant>",
     "event_type" : "transition_applied",
     "gate_id" : "<uuid>",
     "node_execution_id" : null,
     "payload" : {
       "target_node_id" : "complete",
       "transition" : "on_approve"
+    },
+    "run_id" : "<uuid>",
+    "sequence_no" : "<seq>"
+  }, {
+    "actor_id" : "runtime",
+    "actor_type" : "system",
+    "event_id" : "<uuid>",
+    "event_time" : "<instant>",
+    "event_type" : "run_resumed",
+    "gate_id" : null,
+    "node_execution_id" : null,
+    "payload" : {
+      "queued_at" : "<instant>",
+      "queued_reason" : "executor_capacity"
     },
     "run_id" : "<uuid>",
     "sequence_no" : "<seq>"

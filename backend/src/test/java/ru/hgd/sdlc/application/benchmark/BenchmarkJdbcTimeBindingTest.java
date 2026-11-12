@@ -24,7 +24,7 @@ class BenchmarkJdbcTimeBindingTest {
                 .create(UUID.randomUUID(), "reference@1", List.of("api"), "operator");
         new BenchmarkDispatcher(jdbc, null, null, null, null, null, null, null, null, null, json)
                 .tick();
-        new BenchmarkEvidenceService(jdbc, null, null, null, null, json)
+        new BenchmarkEvidenceService(jdbc, null, null, null, null, json, null)
                 .collectPending();
         new BenchmarkJudgeService(jdbc, json, null, null, null, null, null, null)
                 .judgePending();
