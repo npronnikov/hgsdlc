@@ -18,6 +18,8 @@ import { Button, Card, Collapse, Dropdown, List, Modal, Select, Space, Typograph
 import {
   AppstoreOutlined,
   BugOutlined,
+  CloseCircleOutlined,
+  CloseOutlined,
   CompressOutlined,
   DownOutlined,
   EditOutlined,
@@ -1490,6 +1492,19 @@ export function FlowEditorPage(): JSX.Element {
               className={`flow-problems${problemCount ? ' has-errors' : ''}`}
               aria-label={t('flowEditor.panelProblems')}
             >
+              <div className="flow-problems-header">
+                <h3>{t('flowEditor.panelProblems')}</h3>
+                <span className="flow-problems-count">{problemCount}</span>
+                <button
+                  type="button"
+                  className="flow-problems-close"
+                  aria-label={`${t('common.close')}: ${t('flowEditor.panelProblems')}`}
+                  title={t('common.close')}
+                  onClick={toggleProblems}
+                >
+                  <CloseOutlined aria-hidden="true" />
+                </button>
+              </div>
               <div className="flow-problems-body">
                 <List
                   className="flow-validation-list"
@@ -1499,7 +1514,8 @@ export function FlowEditorPage(): JSX.Element {
                     const text = issue.fromServer ? formatValidationMessage(issue.message, t) : issue.message;
                     const nodeTitle = nodes.find(node => node.id === issue.nodeId)?.data.title;
                     return (
-                      <List.Item className="card-muted">
+                      <List.Item className="flow-validation-item">
+                        <CloseCircleOutlined className="flow-validation-icon" aria-hidden="true" />
                         <div className="flow-validation-diagnostic">
                           {issue.nodeId || issue.yamlPosition ? (
                             <button

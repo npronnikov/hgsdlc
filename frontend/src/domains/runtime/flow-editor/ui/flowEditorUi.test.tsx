@@ -1446,7 +1446,7 @@ describe('FlowEditorPage graph canvas', () => {
 
     expect(showErrorsButton).toHaveAttribute('aria-expanded', 'true');
     const problemsPanel = screen.getByRole('region', { name: 'Problems' });
-    expect(within(problemsPanel).queryByText('Problems')).not.toBeInTheDocument();
+    expect(within(problemsPanel).getByRole('heading', { name: 'Problems' })).toBeInTheDocument();
     expect(within(problemsPanel).queryByRole('button', { name: 'Collapse Problems' })).not.toBeInTheDocument();
     expect(within(problemsPanel).getByRole('list')).toBeInTheDocument();
     expect(screen.getByText('Missing instruction')).toBeInTheDocument();
