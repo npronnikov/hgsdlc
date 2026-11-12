@@ -18,12 +18,14 @@ class AcpCapacitySchedulerTest {
     private final AcpCapacityScheduler scheduler = new AcpCapacityScheduler(settings, processes, runs, runtime);
 
     @Test
-    void dispatchesOldestAcpRunsUpToFreeCapacity() {
+    void checksAdmissionForEachRunInsteadOfAssumingGlobalCapacityIsEnough() {
         UUID oldest = UUID.randomUUID(), next = UUID.randomUUID(), third = UUID.randomUUID();
         when(settings.getAcpMaxLiveProcesses()).thenReturn(3);
         when(processes.liveCount()).thenReturn(1);
         when(runs.findOldestQueuedRunIds("acp_capacity", 3)).thenReturn(List.of(oldest, next, third));
         when(runtime.tryDispatchQueuedRunStep(any())).thenReturn(true);
+        when(processes.hasCapacity(oldest)).thenReturn(true);
+        when(processes.hasCapacity(next)).thenReturn(true);
 
         scheduler.promote();
 
@@ -90,10 +92,24 @@ class AcpCapacitySchedulerTest {
         when(settings.getAcpMaxLiveProcesses()).thenReturn(2);
         when(processes.liveCount()).thenReturn(1);
         when(runs.findOldestQueuedRunIds("acp_capacity", 2)).thenReturn(List.of(submitted, next));
+        when(processes.hasCapacity(submitted)).thenReturn(true);
+        when(processes.hasCapacity(next)).thenReturn(true);
         when(runtime.tryDispatchQueuedRunStep(submitted)).thenReturn(false);
 
         scheduler.promote();
 
         verify(runtime).tryDispatchQueuedRunStep(next);
     }
+    @Test
+    void saturatedBenchmarkDoesNotBlockAnOrdinaryRunLaterInTheBatch() {
+        UUID benchmark = UUID.randomUUID(), ordinary = UUID.randomUUID();
+        when(settings.getAcpMaxLiveProcesses()).thenReturn(4);
+        when(runs.findOldestQueuedRunIds("acp_capacity", 4)).thenReturn(List.of(benchmark, ordinary));
+        when(processes.hasCapacity(benchmark)).thenReturn(false);
+        when(processes.hasCapacity(ordinary)).thenReturn(true);
+        scheduler.promote();
+        verify(runtime, never()).tryDispatchQueuedRunStep(benchmark);
+        verify(runtime).tryDispatchQueuedRunStep(ordinary);
+    }
+
 }

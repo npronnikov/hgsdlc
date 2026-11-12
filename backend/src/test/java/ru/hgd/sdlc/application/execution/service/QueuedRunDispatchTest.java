@@ -57,6 +57,49 @@ class QueuedRunDispatchTest {
     }
 
     @Test
+    void benchmarkAdmissionRejectionKeepsQueuedRunRetryableAndDoesNotOccupyAWorker() {
+        run.setLaunchSource(ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK);
+        var settings = mock(ru.hgd.sdlc.application.settings.SettingsService.class);
+        when(settings.getBenchmarkMaxSessions()).thenReturn(0);
+        runtime.setBenchmarkWork(new ru.hgd.sdlc.application.benchmark.BenchmarkWorkDispatcher(tasks::add, settings));
+        assertFalse(runtime.tryDispatchQueuedRunStep(run.getId()));
+        assertEquals(RunStatus.QUEUED, run.getStatus());
+        assertTrue(workers.isQuiescent(run.getId()));
+        assertTrue(tasks.isEmpty());
+        when(settings.getBenchmarkMaxSessions()).thenReturn(1);
+        assertTrue(runtime.tryDispatchQueuedRunStep(run.getId()));
+        tasks.removeFirst().run();
+        verify(steps).processRunStep(run.getId());
+    }
+
+    @Test
+    void rejectedBenchmarkStartRemainsCreatedAndDuplicateSubmissionsAreSuppressed() {
+        run.setLaunchSource(ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK);
+        run.setStatus(RunStatus.CREATED);
+        var settings = mock(ru.hgd.sdlc.application.settings.SettingsService.class);
+        runtime.setBenchmarkWork(new ru.hgd.sdlc.application.benchmark.BenchmarkWorkDispatcher(tasks::add, settings));
+        assertThrows(RejectedExecutionException.class, () -> runtime.dispatchStartRun(run.getId()));
+        assertEquals(RunStatus.CREATED, run.getStatus());
+        assertTrue(workers.isQuiescent(run.getId()));
+        when(settings.getBenchmarkMaxSessions()).thenReturn(1);
+        runtime.dispatchStartRun(run.getId());
+        runtime.dispatchStartRun(run.getId());
+        assertEquals(1, tasks.size());
+    }
+
+    @Test
+    void rejectedRunningBenchmarkContinuationReturnsToDurableQueue() {
+        run.setLaunchSource(ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK);
+        run.setStatus(RunStatus.RUNNING);
+        var settings = mock(ru.hgd.sdlc.application.settings.SettingsService.class);
+        runtime.setBenchmarkWork(new ru.hgd.sdlc.application.benchmark.BenchmarkWorkDispatcher(tasks::add, settings));
+        runtime.dispatchProcessRunStep(run.getId());
+        assertEquals(RunStatus.QUEUED, run.getStatus());
+        assertEquals("executor_capacity", run.getQueuedReason());
+        assertTrue(workers.isQuiescent(run.getId()));
+    }
+
+    @Test
     void acceptedJobStaysQueuedUntilWorkerClaimsItAndDuplicateWakeupsDoNotEnqueue() {
         assertTrue(runtime.tryDispatchQueuedRunStep(run.getId()));
         runtime.dispatchProcessRunStep(run.getId(), 2);

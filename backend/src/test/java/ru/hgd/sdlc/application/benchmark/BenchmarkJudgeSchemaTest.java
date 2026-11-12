@@ -52,7 +52,7 @@ class BenchmarkJudgeSchemaTest {
             String ref = "http://127.0.0.1:" + server.getAddress().getPort() + "/schema";
             String addition = "{\"properties\":{\"extra\":{\"$ref\":\"" + ref + "\"}}}";
             assertThrows(ValidationException.class, () -> defaults.schema(addition));
-            var judge = new BenchmarkJudgeService(null, new ObjectMapper(), null, null, null, null, null, null);
+            var judge = new BenchmarkJudgeService(null, new ObjectMapper(), null, null, null, null, null, null, null);
             assertThrows(ValidationException.class, () -> judge.validate(addition, new ObjectMapper().readTree("{\"extra\":1}")));
             assertEquals(0, requests.get());
         } finally { server.stop(0); }

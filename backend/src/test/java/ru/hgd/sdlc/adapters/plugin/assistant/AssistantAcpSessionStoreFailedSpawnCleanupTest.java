@@ -112,8 +112,8 @@ class AssistantAcpSessionStoreFailedSpawnCleanupTest {
         }
         assertFalse(Files.exists(skillsDir.getValue().getParent().getParent()), "workspace must be deleted");
         assertFalse(store.hasSessionForTest("failure"));
-        verify(manager, never()).incrementAssistantLiveCount();
-        verify(manager, never()).decrementAssistantLiveCount();
+        verify(manager).acquireAssistantSlot(org.mockito.ArgumentMatchers.any());
+        verify(manager).releaseAssistantSlot(org.mockito.ArgumentMatchers.any());
     }
 
     private static SettingsService settings() {

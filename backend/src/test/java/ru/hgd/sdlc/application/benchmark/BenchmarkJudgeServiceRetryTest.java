@@ -24,7 +24,7 @@ class BenchmarkJudgeServiceRetryTest {
     private final UUID runId = UUID.randomUUID(), caseId = UUID.randomUUID();
     private final TransactionTemplate tx = new TransactionTemplate(new DataSourceTransactionManager(jdbc.getDataSource()));
     private final BenchmarkJudgeService service = new BenchmarkJudgeService(jdbc, new ObjectMapper(), null, null,
-            null, null, null, tx.getTransactionManager());
+            null, null, null, tx.getTransactionManager(), null);
 
     BenchmarkJudgeServiceRetryTest() {
         jdbc.execute("CREATE TABLE benchmark_runs(id UUID PRIMARY KEY, status VARCHAR(32), finished_at TIMESTAMP, resource_version BIGINT)");

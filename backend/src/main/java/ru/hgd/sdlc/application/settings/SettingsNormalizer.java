@@ -240,9 +240,14 @@ public class SettingsNormalizer {
         return maxLiveProcesses;
     }
 
+    public int normalizeBenchmarkMaxSessions(int value) {
+        if (value < 0 || value > 64) throw new ValidationException("benchmark_max_sessions must be between 0 and 64");
+        return value;
+    }
+
     public int normalizeAssistantMaxSessions(int maxSessions) {
-        if (maxSessions < 1) {
-            throw new ValidationException("assistant_max_sessions must be at least 1");
+        if (maxSessions < 0) {
+            throw new ValidationException("assistant_max_sessions must be at least 0");
         }
         if (maxSessions > 64) {
             throw new ValidationException("assistant_max_sessions must not exceed 64");

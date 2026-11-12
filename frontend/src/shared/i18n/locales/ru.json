@@ -261,6 +261,8 @@
     "collapseSidebar": "Свернуть боковую панель"
   },
   "settings": {
+    "benchmarkMaxSessionsLabel": "Лимит сессий бенчмарков",
+    "benchmarkMaxSessionsHint": "Общий лимит ACP-процессов кандидатов и судей во всех бенчмарках. 0 — новые процессы отключены. Сумма лимитов ассистента и бенчмарков должна быть меньше общего лимита ACP.",
     "assistantMaxSessionsLabel": "Лимит сессий ассистента",
     "assistantMaxSessionsHint": "Максимум одновременных ACP-сессий ассистента",
     "assistantCharsPerTokenLabel": "Символов на токен",

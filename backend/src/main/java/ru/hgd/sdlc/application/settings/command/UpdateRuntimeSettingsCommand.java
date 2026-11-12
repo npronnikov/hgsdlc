@@ -9,6 +9,7 @@ public record UpdateRuntimeSettingsCommand(
         Integer acpGateIdleTimeoutSeconds,
         Integer acpMaxLiveProcesses,
         Integer assistantMaxSessions,
+        Integer benchmarkMaxSessions,
         Integer assistantCharsPerToken,
         Integer assistantStalenessMarginTokens,
         Integer assistantTurnTimeoutSeconds,

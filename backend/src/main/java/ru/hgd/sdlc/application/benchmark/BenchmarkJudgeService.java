@@ -48,6 +48,7 @@ public class BenchmarkJudgeService {
     private final BenchmarkBasketService baskets;
     private final BenchmarkJudgeResources resources;
     private final PlatformTransactionManager transactionManager;
+    private final BenchmarkWorkDispatcher work;
 
     private record Pending(UUID caseId, UUID sourceId, UUID candidateId, String featureRequest, String sourceManifest,
                            String runConfig, UUID configId, String root,
@@ -83,12 +84,20 @@ public class BenchmarkJudgeService {
                 rs.getString("root_path"), rs.getString("model"), rs.getString("instruction"),
                 rs.getString("skills_json"), rs.getString("subagents_json"),
                 rs.getString("schema_json"), rs.getString("schema_hash")));
+        processes.setBenchmarkJudgePending(!pending.isEmpty());
         for (Pending item : pending) {
-            UUID token = UUID.randomUUID();
-            int claimed = jdbc.update("UPDATE benchmark_run_cases SET judge_status='RUNNING', dispatch_token=?, dispatch_lease_until=? WHERE id=? AND status='JUDGING' AND judge_status='PENDING'",
-                    token, Timestamp.from(Instant.now().plus(2, ChronoUnit.HOURS)), item.caseId());
-            if (claimed != 1) continue;
-            evaluate(item, token);
+            work.submit(item.caseId(), true, () -> {
+                UUID evaluationId = UUID.randomUUID();
+                if (!processes.reserveBenchmarkSlot(evaluationId)) return;
+                try {
+                    UUID token = UUID.randomUUID();
+                    int claimed = jdbc.update("UPDATE benchmark_run_cases SET judge_status='RUNNING', dispatch_token=?, dispatch_lease_until=? WHERE id=? AND status='JUDGING' AND judge_status='PENDING'",
+                            token, Timestamp.from(Instant.now().plus(2, ChronoUnit.HOURS)), item.caseId());
+                    if (claimed == 1) evaluate(item, token, evaluationId);
+                } finally {
+                    processes.releaseBenchmarkSlot(evaluationId);
+                }
+            });
         }
     }
 
@@ -112,7 +121,7 @@ public class BenchmarkJudgeService {
                 benchmarkIds.getFirst());
     }
 
-    private void evaluate(Pending item, UUID token) {
+    private void evaluate(Pending item, UUID token, UUID evaluationId) {
         try {
             if (item.sourceId() == null || item.candidateId() == null) {
                 throw new IllegalStateException("Source or candidate Run was explicitly purged");
@@ -136,7 +145,6 @@ public class BenchmarkJudgeService {
                     """, reason, reason, Timestamp.from(Instant.now()), item.caseId()));
             return;
         }
-        UUID evaluationId = UUID.randomUUID();
         int[] nextAttempt = new int[1];
         if (!withClaim(item.caseId(), token, () -> {
             nextAttempt[0] = jdbc.queryForObject("SELECT COALESCE(MAX(attempt_no),0)+1 FROM benchmark_evaluations WHERE run_case_id=?",
@@ -175,22 +183,18 @@ public class BenchmarkJudgeService {
                     + "\nSubagents: " + item.subagentsJson();
             Files.writeString(promptFile, prompt, StandardCharsets.UTF_8);
             RunEntity judgeRun = RunEntity.builder().id(evaluationId).workspaceRoot(judgeRoot.toString())
-                    .flowSnapshotJson("{}").modelResolutionJson("{}").build();
+                    .flowSnapshotJson("{}").modelResolutionJson("{}")
+                    .launchSource(ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK).build();
             NodeModel judgeNode = NodeModel.builder().id("final-judge").nodeKind("ai")
                     .type("ai").model(item.model()).skillRefs(skillRefs).subagentRefs(subagentRefs)
                     .instruction(prompt).build();
             NodeExecutionEntity execution = NodeExecutionEntity.builder().id(UUID.randomUUID())
                     .runId(evaluationId).nodeId("final-judge").nodeKind("ai").attemptNo(attempt)
                     .startedAt(Instant.now()).build();
-            AcpTurnResult turn;
-            try {
-                turn = acp.executeNodeTurn(new AcpRuntimePort.NodeTurnRequest(judgeRun, judgeNode, execution,
-                        codingAgent, judgeRoot, promptFile, stdoutFile, stderrFile, item.model(),
-                        AiSessionMode.ISOLATED_ATTEMPT_SESSIONS, AcpSessionOperation.NEW_SESSION,
-                        null, null, null, List.of(), java.util.Map.of(), "", inputs.readOnlyRoots()));
-            } finally {
-                processes.stop(evaluationId, "Final Judge attempt finished");
-            }
+            AcpTurnResult turn = acp.executeNodeTurn(new AcpRuntimePort.NodeTurnRequest(judgeRun, judgeNode, execution,
+                    codingAgent, judgeRoot, promptFile, stdoutFile, stderrFile, item.model(),
+                    AiSessionMode.ISOLATED_ATTEMPT_SESSIONS, AcpSessionOperation.NEW_SESSION,
+                    null, null, null, List.of(), java.util.Map.of(), "", inputs.readOnlyRoots()));
             raw = Files.isRegularFile(resultFile) ? Files.readString(resultFile) : turn.text();
             JsonNode result = json.readTree(raw);
             List<String> errors = validate(item.schema(), result);

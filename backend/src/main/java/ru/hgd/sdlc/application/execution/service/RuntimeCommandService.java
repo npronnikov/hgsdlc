@@ -60,6 +60,21 @@ public class RuntimeCommandService implements
     private final GateAskService gateAskService;
     private final RunCleanupService runCleanupService;
     private final TaskExecutor taskExecutor;
+    private ru.hgd.sdlc.application.benchmark.BenchmarkWorkDispatcher benchmarkWork;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setBenchmarkWork(ru.hgd.sdlc.application.benchmark.BenchmarkWorkDispatcher benchmarkWork) {
+        this.benchmarkWork = benchmarkWork;
+    }
+
+    private void executeRunTask(UUID runId, Runnable task) {
+        boolean benchmark = runs != null && runs.findById(runId)
+                .map(run -> run.getLaunchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK).orElse(false);
+        if (benchmark && benchmarkWork != null) {
+            if (!benchmarkWork.submit(runId, false, task)) throw new java.util.concurrent.RejectedExecutionException("Benchmark work capacity reached");
+        } else taskExecutor.execute(task);
+    }
+
     private final AuthorizationService authorizationService;
     private final RunCodeEditService runCodeEditService;
     private RunModelPreflightUseCase runModelPreflightUseCase;
@@ -265,10 +280,12 @@ public class RuntimeCommandService implements
     public void dispatchStartRun(UUID runId) {
         if (workflowLocks != null && workerEpochs != null) {
             workflowLocks.withLock(runId, () -> {
+                if (!workerEpochs.isQuiescent(runId)) return;
+                if (runs != null && runs.findById(runId).map(run -> run.getStatus() != RunStatus.CREATED).orElse(true)) return;
                 long epoch = workerEpochs.currentEpoch(runId);
                 workerEpochs.register(runId);
                 try {
-                    taskExecutor.execute(() -> {
+                    executeRunTask(runId, () -> {
                         try {
                             if (workerEpochs.isCurrent(runId, epoch)) startRun(runId);
                         } catch (Exception ex) {
@@ -287,7 +304,7 @@ public class RuntimeCommandService implements
             });
             return;
         }
-        taskExecutor.execute(() -> {
+        executeRunTask(runId, () -> {
             try {
                 startRun(runId);
             } catch (Exception ex) {
@@ -337,7 +354,7 @@ public class RuntimeCommandService implements
         }
         workerEpochs.register(runId);
         try {
-            taskExecutor.execute(() -> {
+            executeRunTask(runId, () -> {
                 try {
                     if (workerEpochs.isCurrent(runId, capturedEpoch)) processRunStep(runId);
                 } catch (Exception ex) {
@@ -349,6 +366,10 @@ public class RuntimeCommandService implements
             return true;
         } catch (RejectedExecutionException ex) {
             workerEpochs.complete(runId);
+            if (runs != null && runStateTxService != null && runs.findById(runId)
+                    .map(run -> run.getLaunchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK).orElse(false)) {
+                runStateTxService.markRunQueued(runId, "executor_capacity");
+            }
             log.warn("async_run_dispatch_rejected operation=process_run_step run_id={} "
                     + "error_code=task_submission_rejected error_category={}", runId, ex.getClass().getSimpleName());
             return false;
@@ -375,7 +396,7 @@ public class RuntimeCommandService implements
         // Count executor-queued tasks too, so timer/event wakeups cannot submit the same run twice.
         workerEpochs.register(runId);
         try {
-            taskExecutor.execute(() -> {
+            executeRunTask(runId, () -> {
                 try {
                     boolean claimed = workflowLocks.withLock(runId,
                             () -> runStateTxService.markRunResumed(runId, capturedEpoch, version, nodeId));
@@ -401,7 +422,7 @@ public class RuntimeCommandService implements
 
     private void dispatchProcessRunStepLegacy(UUID runId) {
         try {
-            taskExecutor.execute(() -> {
+            executeRunTask(runId, () -> {
                 try {
                     processRunStep(runId);
                 } catch (Exception ex) {

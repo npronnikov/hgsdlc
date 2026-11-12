@@ -47,7 +47,7 @@ public class AcpCapacityScheduler {
 
     @EventListener
     void promoteOnSlotFreed(AcpSlotFreedEvent ignored) {
-        if (ready) promote();
+        // The periodic retry dispatches outside the releasing process monitor.
     }
 
     void promote() {
@@ -60,23 +60,10 @@ public class AcpCapacityScheduler {
             return;
         }
         List<UUID> queuedRunIds = runRepository.findOldestQueuedRunIds("acp_capacity", maxLive);
-        int free = freeCapacity(maxLive);
         for (UUID runId : queuedRunIds) {
-            if (free <= 0) {
-                if (!processManager.hasCapacity(runId)) {
-                    break;
-                }
-                free = freeCapacity(maxLive);
-                if (free <= 0) {
-                    break;
-                }
-            }
-            if (runtimeCommandService.tryDispatchQueuedRunStep(runId)) free--;
+            // A benchmark at its sublimit must not block ordinary Runs later in the batch.
+            if (processManager.hasCapacity(runId)) runtimeCommandService.tryDispatchQueuedRunStep(runId);
         }
-    }
-
-    private int freeCapacity(int maxLive) {
-        return maxLive - processManager.liveCount();
     }
 
 }

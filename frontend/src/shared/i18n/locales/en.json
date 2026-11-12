@@ -259,6 +259,8 @@
     "collapseSidebar": "Collapse sidebar"
   },
   "settings": {
+    "benchmarkMaxSessionsLabel": "Benchmark session limit",
+    "benchmarkMaxSessionsHint": "Shared ACP process limit for candidates and judges across all benchmarks. 0 disables new processes. Assistant and benchmark limits together must be below the total ACP limit.",
     "assistantMaxSessionsLabel": "Assistant max sessions",
     "assistantMaxSessionsHint": "Maximum simultaneous assistant ACP sessions",
     "assistantCharsPerTokenLabel": "Assistant chars per token",

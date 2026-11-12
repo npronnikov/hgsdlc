@@ -151,7 +151,7 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
             where r.status = ru.hgd.sdlc.domain.execution.RunStatus.QUEUED
               and r.clearedAt is null
               and coalesce(r.queuedReason, 'acp_capacity') = :reason
-            order by r.createdAt asc, r.id asc
+            order by case when r.launchSource = ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK then 1 else 0 end, r.createdAt asc, r.id asc
             """)
     List<UUID> findOldestQueuedRunIds(@Param("reason") String reason, Pageable pageable);
 

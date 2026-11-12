@@ -122,7 +122,12 @@ export function RuntimeSettingsSection({
         </SettingRow>
         <SettingRow label={t('settings.assistantMaxSessionsLabel')} hint={t('settings.assistantMaxSessionsHint')}>
           <Form.Item name="assistant_max_sessions" noStyle>
-            <InputNumber min={1} max={64} style={{ width: 100 }} placeholder="2" />
+            <InputNumber min={0} max={64} style={{ width: 100 }} placeholder="2" />
+          </Form.Item>
+        </SettingRow>
+        <SettingRow label={t('settings.benchmarkMaxSessionsLabel')} hint={t('settings.benchmarkMaxSessionsHint')}>
+          <Form.Item name="benchmark_max_sessions" noStyle>
+            <InputNumber min={0} max={64} style={{ width: 100 }} placeholder="1" />
           </Form.Item>
         </SettingRow>
         <SettingRow label={t('settings.assistantCharsPerTokenLabel')} hint={t('settings.assistantCharsPerTokenHint')}>

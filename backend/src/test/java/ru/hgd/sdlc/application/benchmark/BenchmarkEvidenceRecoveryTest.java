@@ -50,6 +50,7 @@ class BenchmarkEvidenceRecoveryTest {
     @BeforeEach
     void setUp() throws Exception {
         jdbc = spy(database());
+        when(processes.reserveBenchmarkSlot(any())).thenReturn(true);
 
         source = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.COMPLETED)
                 .benchmarkProtected(true).flowSnapshotJson("{}").build();
@@ -232,6 +233,12 @@ class BenchmarkEvidenceRecoveryTest {
         assertEquals(0, count("benchmark_process_metrics"));
     }
 
+    static BenchmarkWorkDispatcher inlineWork() {
+        SettingsService limits = mock(SettingsService.class);
+        when(limits.getBenchmarkMaxSessions()).thenReturn(1);
+        return new BenchmarkWorkDispatcher(Runnable::run, limits);
+    }
+
     private Path evidenceRoot() {
         return workspace.resolve("benchmark-evidence/" + benchmark + "/case-1");
     }
@@ -285,7 +292,7 @@ class BenchmarkEvidenceRecoveryTest {
         assertEquals("VALID", jdbc.queryForObject("SELECT judge_status FROM benchmark_run_cases", String.class));
         assertNull(jdbc.queryForObject("SELECT raw_response FROM benchmark_evaluations WHERE attempt_no=1", String.class));
         verify(acp, times(2)).executeNodeTurn(any());
-        verify(processes, times(2)).stop(any(), any());
+        verify(processes, times(2)).releaseBenchmarkSlot(any());
     }
 
     @Test
@@ -300,10 +307,63 @@ class BenchmarkEvidenceRecoveryTest {
         verify(acp).executeNodeTurn(any());
     }
 
+    @Test
+    void queuedJudgeDoesNotStartAttemptUntilWorkerHasCapacityAndDuplicateTicksDoNotEnqueueAgain() {
+        evidence.collectPending();
+        List<Runnable> queue = new ArrayList<>();
+        BenchmarkJudgeService async = judgeService(queue::add);
+        async.judgePending();
+        async.judgePending();
+        assertEquals(1, queue.size());
+        assertEquals("PENDING", jdbc.queryForObject("SELECT judge_status FROM benchmark_run_cases", String.class));
+        assertEquals(0, count("benchmark_evaluations"));
+        verify(processes, never()).reserveBenchmarkSlot(any());
+        when(processes.reserveBenchmarkSlot(any())).thenReturn(false);
+        queue.removeFirst().run();
+        assertEquals("PENDING", jdbc.queryForObject("SELECT judge_status FROM benchmark_run_cases", String.class));
+        assertEquals(0, count("benchmark_evaluations"));
+        verifyNoInteractions(acp);
+        when(processes.reserveBenchmarkSlot(any())).thenReturn(true);
+        async.judgePending();
+        queue.removeFirst().run();
+        assertEquals("EVALUATED", status());
+        assertEquals(1, count("benchmark_evaluations"));
+        verify(acp).executeNodeTurn(argThat(request -> request.run().getLaunchSource()
+                == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK));
+    }
+
+    @Test
+    void executorRejectionAndStaleQueuedJudgeDoNotProduceFailedAttempts() {
+        evidence.collectPending();
+        BenchmarkJudgeService rejected = judgeService(task -> { throw new java.util.concurrent.RejectedExecutionException(); });
+        rejected.judgePending();
+        assertEquals("PENDING", jdbc.queryForObject("SELECT judge_status FROM benchmark_run_cases", String.class));
+        assertEquals(0, count("benchmark_evaluations"));
+        verifyNoInteractions(acp);
+        List<Runnable> queue = new ArrayList<>();
+        BenchmarkJudgeService async = judgeService(queue::add);
+        async.judgePending();
+        jdbc.update("UPDATE benchmark_run_cases SET status='CANCELLED'");
+        queue.removeFirst().run();
+        assertEquals("CANCELLED", status());
+        assertEquals(0, count("benchmark_evaluations"));
+        verify(processes).releaseBenchmarkSlot(any());
+        verifyNoInteractions(acp);
+    }
+
+    private BenchmarkJudgeService judgeService(org.springframework.core.task.TaskExecutor executor) {
+        SettingsService limits = mock(SettingsService.class);
+        when(limits.getBenchmarkMaxSessions()).thenReturn(1);
+        return new BenchmarkJudgeService(jdbc, json, acp, processes, runs, baskets,
+                mock(BenchmarkJudgeResources.class),
+                new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource()),
+                new BenchmarkWorkDispatcher(executor, limits));
+    }
+
     private BenchmarkJudgeService judgeService() {
         return new BenchmarkJudgeService(jdbc, json, acp, processes, runs, baskets,
                 mock(BenchmarkJudgeResources.class),
-                new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource()));
+                new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource()), inlineWork());
     }
 
     private void expire() {

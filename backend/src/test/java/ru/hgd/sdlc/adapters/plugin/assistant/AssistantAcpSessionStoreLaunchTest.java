@@ -68,7 +68,7 @@ class AssistantAcpSessionStoreLaunchTest {
             // при создании сессии материализуются только обычные скиллы: админские
             // приезжают per-turn через refreshAdminArtifacts под гейтом canViewAppLogs
             verify(skills).materializeInto(workspace.resolve(".claude/skills"));
-            verify(manager).incrementAssistantLiveCount();
+            verify(manager).acquireAssistantSlot(org.mockito.ArgumentMatchers.any());
         } finally {
             store.shutdown();
             AcpShellFixture.cleanup(tempDir);
