@@ -367,13 +367,13 @@ describe('FlowEditorPage graph canvas', () => {
     });
     testState.editor = snapshot('1.0', yamlOpen);
     const { rerender } = render(<FlowEditorPage />);
-    if (yamlOpen) expect(testState.monacoProps.at(-1)?.value).toContain('# original 1.0');
+    if (yamlOpen) expect(testState.monacoProps.at(-1)?.defaultValue).toContain('# original 1.0');
     for (const version of ['2.0', '1.0']) {
       testState.editor = snapshot(version, yamlOpen);
       rerender(<FlowEditorPage />);
       testState.editor = snapshot(version, true);
       rerender(<FlowEditorPage />);
-      expect(testState.monacoProps.at(-1)?.value).toBe(`# original ${version}\nversion: "${version}"\n`);
+      expect(testState.monacoProps.at(-1)?.defaultValue).toBe(`# original ${version}\nversion: "${version}"\n`);
       testState.editor = snapshot(version, false);
       rerender(<FlowEditorPage />);
       expect(latestReactFlowProps().nodes).toEqual(expect.arrayContaining([
@@ -394,16 +394,16 @@ describe('FlowEditorPage graph canvas', () => {
     // A normal rerender must preserve an unfinished edit.
     testState.editor = { ...testState.editor, buildFlowYaml: vi.fn(() => 'unrelated render') };
     rerender(<FlowEditorPage />);
-    expect(testState.monacoProps.at(-1)?.value).toBe('nodes: [invalid');
+    expect(testState.monacoProps.at(-1)?.defaultValue).toBe('nodes: [invalid');
 
     testState.editor = { ...testState.editor, isEditing: false, isReadOnly: true, showYaml: visibleOnExit };
     rerender(<FlowEditorPage />);
     testState.editor = { ...testState.editor, showYaml: true };
     rerender(<FlowEditorPage />);
-    expect(testState.monacoProps.at(-1)?.value).toBe(saved);
+    expect(testState.monacoProps.at(-1)?.defaultValue).toBe(saved);
     testState.editor = { ...testState.editor, rawFlowYaml: '# saved B\n', flowVersionLabel: '2.0' };
     rerender(<FlowEditorPage />);
-    expect(testState.monacoProps.at(-1)?.value).toBe('# saved B\n');
+    expect(testState.monacoProps.at(-1)?.defaultValue).toBe('# saved B\n');
     testState.editor = { ...testState.editor, isEditing: true, isReadOnly: false };
     rerender(<FlowEditorPage />);
     act(() => vi.advanceTimersByTime(1000));
@@ -419,7 +419,7 @@ describe('FlowEditorPage graph canvas', () => {
     testState.flowId = 'flow-b';
     testState.editor = buildEditor('TB', { showYaml: true, importFlowYaml, buildFlowYaml: () => 'flow B draft' });
     rerender(<FlowEditorPage />);
-    expect(testState.monacoProps.at(-1)?.value).toBe('flow B draft');
+    expect(testState.monacoProps.at(-1)?.defaultValue).toBe('flow B draft');
     act(() => vi.advanceTimersByTime(1000));
     expect(importFlowYaml).not.toHaveBeenCalled();
   });
@@ -435,24 +435,51 @@ describe('FlowEditorPage graph canvas', () => {
     });
     testState.editor = snapshot(initial, initial);
     const { rerender } = render(<FlowEditorPage />);
-    act(() => (testState.monacoProps.at(-1)?.onChange as (value: string) => void)(typed));
+    let buffer = initial;
+    const viewState = { cursorState: [{ position: { lineNumber: 2, column: 5 } }], viewState: { scrollTop: 120 } };
+    const restoreViewState = vi.fn();
+    const executeEdits = vi.fn((_source: string, edits: Array<{ text: string }>) => {
+      buffer = edits[0]!.text;
+      (testState.monacoProps.at(-1)?.onChange as (value: string) => void)(buffer);
+      return true;
+    });
+    const monaco = {
+      getValue: () => buffer,
+      getModel: () => ({ getOffsetAt: () => 0, getFullModelRange: () => ({ startLineNumber: 1, startColumn: 1, endLineNumber: 4, endColumn: 1 }) }),
+      executeEdits, saveViewState: () => viewState, restoreViewState, pushUndoStop: vi.fn(),
+      addCommand: vi.fn(), onDidChangeCursorPosition: vi.fn(),
+    };
+    act(() => (testState.monacoProps.at(-1)?.onMount as (instance: typeof monaco, ns: unknown) => void)(monaco, { KeyMod: { CtrlCmd: 1 }, KeyCode: { KeyS: 2 } }));
+    act(() => {
+      buffer = typed;
+      (testState.monacoProps.at(-1)?.onChange as (value: string) => void)(typed);
+    });
+    // A stale React render must never write its value back over Monaco's live buffer.
+    expect(testState.monacoProps.at(-1)).not.toHaveProperty('value');
     act(() => vi.advanceTimersByTime(900));
     expect(importFlowYaml).toHaveBeenCalledWith(typed, expect.objectContaining({ silent: true }));
 
     // Auto-apply updates the graph, whose serialization differs from the user's text.
     testState.editor = snapshot(typed, serialized, { validationLoading: true });
     rerender(<FlowEditorPage />);
-    expect(testState.monacoProps.at(-1)?.value).toBe(typed);
+    expect(testState.monacoProps.at(-1)?.defaultValue).toBe(typed);
     for (const state of [{ validationChecking: true }, { validationHasResult: true }, { selectedNodeId: 'another-node' }]) {
       testState.editor = snapshot(typed, serialized, state);
       rerender(<FlowEditorPage />);
-      expect(testState.monacoProps.at(-1)?.value).toBe(typed);
+      expect(testState.monacoProps.at(-1)?.defaultValue).toBe(typed);
+      expect(buffer).toBe(typed);
     }
+    expect(executeEdits).not.toHaveBeenCalled();
 
     const graphEdit = serialized.replace('Edited', 'Changed in inspector');
     testState.editor = snapshot(typed, graphEdit);
     rerender(<FlowEditorPage />);
-    expect(testState.monacoProps.at(-1)?.value).toBe(graphEdit);
+    expect(testState.monacoProps.at(-1)?.defaultValue).toBe(graphEdit);
+    expect(buffer).toBe(graphEdit);
+    expect(executeEdits).toHaveBeenCalledOnce();
+    expect(restoreViewState).toHaveBeenCalledWith(viewState);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(importFlowYaml).toHaveBeenCalledTimes(1);
   });
 
   it('discards private Monaco text and its pending import when the same flow changes actor ownership', () => {
@@ -464,7 +491,7 @@ describe('FlowEditorPage graph canvas', () => {
     testState.editor = buildEditor('TB', { draftIdentity: 'actor-b:session-b:demo-flow', showYaml: true,
       importFlowYaml, buildFlowYaml: () => 'actor B snapshot' });
     rerender(<FlowEditorPage />);
-    expect(testState.monacoProps.at(-1)?.value).toBe('actor B snapshot');
+    expect(testState.monacoProps.at(-1)?.defaultValue).toBe('actor B snapshot');
     act(() => vi.advanceTimersByTime(1000));
     expect(importFlowYaml).not.toHaveBeenCalled();
   });

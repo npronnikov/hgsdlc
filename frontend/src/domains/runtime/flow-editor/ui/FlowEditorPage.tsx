@@ -11,6 +11,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
+import type { editor as MonacoEditorApi, IRange } from 'monaco-editor';
 import { Background, ConnectionMode, Controls, ReactFlow, type ReactFlowInstance } from 'reactflow';
 import 'reactflow/dist/style.css';
 import { Button, Card, Collapse, Dropdown, List, Modal, Select, Space, Typography } from 'antd';
@@ -112,8 +113,17 @@ const YAML_AUTO_APPLY_DELAY_MS = 900;
 const FLOW_EDITOR_MIN_ZOOM = 0.25;
 
 type MonacoYamlEditor = {
-  getModel?: () => { getOffsetAt: (pos: { lineNumber: number; column: number }) => number } | null;
+  getModel?: () => {
+    getOffsetAt: (pos: { lineNumber: number; column: number }) => number;
+    getFullModelRange?: () => IRange;
+  } | null;
   getValue: () => string;
+  setValue?: (value: string) => void;
+  executeEdits?: MonacoEditorApi.IStandaloneCodeEditor['executeEdits'];
+  pushUndoStop?: () => boolean;
+  saveViewState?: () => MonacoEditorApi.ICodeEditorViewState | null;
+  restoreViewState?: (state: MonacoEditorApi.ICodeEditorViewState | null) => void;
+  onDidDispose?: (cb: () => void) => unknown;
   onDidChangeCursorPosition: (cb: (event: { position?: { lineNumber: number; column: number } }) => void) => void;
   addCommand: (keybinding: number, handler: () => void | Promise<void>) => void;
 };
@@ -266,6 +276,25 @@ export function FlowEditorPage(): JSX.Element {
   const yamlGraphValueRef = useRef<string | null>(null);
   const yamlEditorRef = useRef<MonacoYamlEditor | null>(null);
   const yamlEditorValueRef = useRef<string>('');
+  const yamlSyncingRef = useRef(false);
+  const syncYamlEditorValue = useCallback((value: string): void => {
+    yamlEditorValueRef.current = value;
+    setYamlEditorValue(value);
+    const instance = yamlEditorRef.current;
+    if (!instance || instance.getValue() === value) return;
+    const viewState = instance.saveViewState?.();
+    const range = instance.getModel?.()?.getFullModelRange?.();
+    yamlSyncingRef.current = true;
+    try {
+      instance.pushUndoStop?.();
+      const edited = range && instance.executeEdits?.('flow-source-sync', [{ range, text: value }]);
+      if (!edited) instance.setValue?.(value);
+      instance.pushUndoStop?.();
+      if (viewState) instance.restoreViewState?.(viewState);
+    } finally {
+      yamlSyncingRef.current = false;
+    }
+  }, []);
   const saveCoordinatorRef = useRef<DraftSaveCoordinator | null>(null);
   const cancelConfirmationRef = useRef<{ destroy?: () => void } | null>(null);
   const cancelConfirmationRequestRef = useRef(0);
@@ -635,6 +664,7 @@ export function FlowEditorPage(): JSX.Element {
   };
 
   const handleYamlEditorChange = (value: string | undefined): void => {
+    if (yamlSyncingRef.current) return;
     const nextValue = value ?? '';
     yamlEditorValueRef.current = nextValue;
     yamlDirtyRef.current = true;
@@ -815,10 +845,14 @@ export function FlowEditorPage(): JSX.Element {
   // Порт 1:1 из frontend/src/pages/FlowEditor.jsx:234-256.
   const handleYamlEditorMount = (monacoEditor: MonacoYamlEditor, monaco: MonacoNs): void => {
     yamlEditorRef.current = monacoEditor;
+    monacoEditor.onDidDispose?.(() => {
+      if (yamlEditorRef.current === monacoEditor) yamlEditorRef.current = null;
+    });
     monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, async () => {
       await saveCurrentDraftAndFinishEditing();
     });
     monacoEditor.onDidChangeCursorPosition((event) => {
+      if (yamlSyncingRef.current) return;
       const model = monacoEditor.getModel?.();
       if (!model || !event?.position) {
         return;
@@ -832,6 +866,7 @@ export function FlowEditorPage(): JSX.Element {
       setSelectedNodeId(nodeId);
       setContextMenu(null);
     });
+    syncYamlEditorValue(yamlEditorValueRef.current);
   };
 
   useEffect(() => {
@@ -845,8 +880,7 @@ export function FlowEditorPage(): JSX.Element {
       yamlAppliedFromEditorRef.current = false;
       yamlGraphValueRef.current = null;
       const viewYaml = rawFlowYaml || buildFlowYaml();
-      yamlEditorValueRef.current = viewYaml;
-      setYamlEditorValue(viewYaml);
+      syncYamlEditorValue(viewYaml);
       return;
     }
     // Validation and selection recreate buildFlowYaml too. Compare the graph's
@@ -866,9 +900,8 @@ export function FlowEditorPage(): JSX.Element {
     if (!graphChanged) {
       return;
     }
-    yamlEditorValueRef.current = viewYaml;
-    setYamlEditorValue(viewYaml);
-  }, [showYaml, isEditing, rawFlowYaml, buildFlowYaml]);
+    syncYamlEditorValue(viewYaml);
+  }, [showYaml, isEditing, rawFlowYaml, buildFlowYaml, syncYamlEditorValue]);
 
   // Publish the LIVE (unsaved) editor snapshot into the assistant store so the AI
   // assistant sees the current edits, not the persisted flow (P1-4). Recompute the
@@ -1234,7 +1267,7 @@ export function FlowEditorPage(): JSX.Element {
                   beforeMount={configureMonacoThemes}
                   onMount={handleYamlEditorMount}
                   theme={monacoTheme}
-                  value={yamlEditorValue}
+                  defaultValue={yamlEditorValue}
                   onChange={handleYamlEditorChange}
                   options={{ ...YAML_VIEW_OPTIONS, readOnly: isReadOnly } as unknown as Record<string, unknown>}
                 />
