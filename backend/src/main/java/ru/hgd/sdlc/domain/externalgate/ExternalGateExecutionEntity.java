@@ -66,6 +66,9 @@ public class ExternalGateExecutionEntity {
     @Column(nullable = false, length = 32)
     private ExternalGateExecutionStatus status;
 
+    @Column(name = "poll_interval_seconds", updatable = false)
+    private Integer pollIntervalSeconds;
+
     @Column(name = "deadline_at", nullable = false)
     private Instant deadlineAt;
 

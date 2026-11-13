@@ -168,12 +168,14 @@ public class ExternalAdapterConfigService {
         }
     }
 
+    @Transactional
     public ExternalAdapterConfigEntity update(String id, UpdateCommand command) {
         return updateWithToken(id, command).adapter();
     }
 
+    @Transactional
     public MutationResult updateWithToken(String id, UpdateCommand command) {
-        ExternalAdapterConfigEntity entity = get(id);
+        ExternalAdapterConfigEntity entity = lockAvailable(id);
         if (command.status() != null && command.status() != ExternalAdapterStatus.ACTIVE) {
             throw new ValidationException("Use DELETE to remove an adapter");
         }
@@ -181,6 +183,10 @@ public class ExternalAdapterConfigService {
                 .parseAndValidate(command.configYaml() == null ? entity.getConfigYaml() : command.configYaml());
         ExternalGateCompletionMode effectiveMode = command.completionMode() != null
                 ? command.completionMode() : entity.getCompletionMode();
+        if (effectiveMode != entity.getCompletionMode()
+                && bindingRepository.existsByAdapterIdAndRunStatusIn(id, RunStatus.activeStatuses())) {
+            throw new ConflictException("Completion mode cannot change while adapter is bound to an active Run: " + id);
+        }
         ExternalGateRequestParameters.validateCompletion(config, effectiveMode);
         if (command.configYaml() != null) {
             entity.setConfigYaml(command.configYaml());
@@ -233,13 +239,25 @@ public class ExternalAdapterConfigService {
             throw ex;
         }
         if (replacedSecretRef != null) {
-            deleteSecretQuietly(replacedSecretRef);
+            String oldReference = replacedSecretRef;
+            String newReference = entity.getSecretRef();
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override public void afterCompletion(int status) {
+                        if (status == STATUS_COMMITTED) deleteSecretQuietly(oldReference);
+                        else if (status == STATUS_ROLLED_BACK) deleteSecretQuietly(newReference);
+                    }
+                });
+            } else {
+                deleteSecretQuietly(oldReference);
+            }
         }
         return new MutationResult(saved, token == null ? null : token.plaintext());
     }
 
+    @Transactional
     public MutationResult rotateCallbackToken(String id) {
-        ExternalAdapterConfigEntity entity = get(id);
+        ExternalAdapterConfigEntity entity = lockAvailable(id);
         if (entity.getCompletionMode() != ExternalGateCompletionMode.CALLBACK) {
             throw new ValidationException("Callback token requires CALLBACK completion mode");
         }
@@ -248,6 +266,11 @@ public class ExternalAdapterConfigService {
         entity.setCallbackTokenIssuedAt(Instant.now());
         entity.setUpdatedAt(Instant.now());
         return new MutationResult(configRepository.save(entity), token.plaintext());
+    }
+
+    private ExternalAdapterConfigEntity lockAvailable(String id) {
+        return configRepository.lockById(id).filter(adapter -> adapter.getDeletedAt() == null)
+                .orElseThrow(() -> new NotFoundException("Adapter not found: " + id));
     }
 
     @Transactional

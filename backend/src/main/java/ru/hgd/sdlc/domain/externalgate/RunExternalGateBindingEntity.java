@@ -44,6 +44,16 @@ public class RunExternalGateBindingEntity {
     @Column(name = "config_sha256", nullable = false, updatable = false, length = 64)
     private String configSha256;
 
+    @jakarta.persistence.Enumerated(jakarta.persistence.EnumType.STRING)
+    @Column(name = "completion_mode", updatable = false, length = 16)
+    private ExternalGateCompletionMode completionMode;
+
+    @Column(name = "completion_timeout_seconds", updatable = false)
+    private Integer completionTimeoutSeconds;
+
+    @Column(name = "poll_interval_seconds", updatable = false)
+    private Integer pollIntervalSeconds;
+
     @Column(name = "binding_source", nullable = false, updatable = false, length = 24)
     private String bindingSource;
 

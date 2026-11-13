@@ -15,6 +15,8 @@ import java.util.UUID;
 public class ExternalAdapterConfigRepositoryImpl implements ExternalAdapterConfigRepository {
     private final ExternalAdapterConfigJpaRepository repository;
     private final RunExternalGateBindingJpaRepository bindings;
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
 
     public ExternalAdapterConfigRepositoryImpl(ExternalAdapterConfigJpaRepository repository,
             RunExternalGateBindingJpaRepository bindings) {
@@ -41,7 +43,10 @@ public class ExternalAdapterConfigRepositoryImpl implements ExternalAdapterConfi
 
     @Override
     public Optional<ExternalAdapterConfigEntity> lockById(String id) {
-        return repository.lockById(id);
+        var locked = repository.lockById(id);
+        // A selection query may have loaded the adapter before another writer committed.
+        locked.ifPresent(adapter -> entityManager.refresh(adapter, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE));
+        return locked;
     }
 
     @Override

@@ -61,6 +61,7 @@ class ExternalGateDispatchWorkerTest {
         bindingRepository = mock(RunExternalGateBindingRepository.class);
         adapterConfigRepository = mock(ExternalAdapterConfigRepository.class);
         secretStore = mock(SecretStorePort.class);
+        when(adapterConfigRepository.lockById(anyString())).thenAnswer(call -> adapterConfigRepository.findById(call.getArgument(0)));
         transport = mock(ExternalHttpTransportPort.class);
         txService = mock(ExternalGateTxService.class);
         resolutionService = mock(ExternalGateResolutionService.class);
@@ -97,8 +98,7 @@ class ExternalGateDispatchWorkerTest {
         worker = new ExternalGateDispatchWorker(
                 executionRepository,
                 bindingRepository,
-                adapterConfigRepository,
-                secretStore,
+                new ru.hgd.sdlc.application.externalgate.service.ExternalAdapterRuntimeAccess(adapterConfigRepository, secretStore),
                 new ExternalGateProviderRegistry(List.of(provider)),
                 transport,
                 txService,

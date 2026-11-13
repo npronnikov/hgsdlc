@@ -116,6 +116,9 @@ class ExternalGateBindingServiceTest {
         assertThat(binding.getConfigYaml()).isEqualTo("connection: {}");
         assertThat(binding.getConfigSha256()).isEqualTo("sha-jenkins@team");
         assertThat(binding.getBindingSource()).isEqualTo("AUTO_SINGLE");
+        assertThat(binding.getCompletionMode()).isEqualTo(adapter.getCompletionMode());
+        assertThat(binding.getCompletionTimeoutSeconds()).isEqualTo(adapter.getCompletionTimeoutSeconds());
+        assertThat(binding.getPollIntervalSeconds()).isEqualTo(adapter.getPollIntervalSeconds());
     }
 
     @Test

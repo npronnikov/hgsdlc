@@ -78,10 +78,11 @@ public class ExternalGateTxService {
             ExternalAdapterConfigEntity adapter
     ) {
         Instant now = Instant.now();
-        java.time.Duration timeout = java.time.Duration.ofSeconds(adapter.getCompletionTimeoutSeconds());
+        var settings = ExternalGateSettingsSnapshot.from(binding, adapter);
+        java.time.Duration timeout = java.time.Duration.ofSeconds(settings.timeoutSeconds());
         UUID executionId = UUID.randomUUID();
         String callbackUrl = null;
-        if (adapter.getCompletionMode() == ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode.CALLBACK) {
+        if (settings.mode() == ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode.CALLBACK) {
             // Внешней job передаётся URL; отдельный Callback-токен пользователь хранит в её секретах.
             callbackUrl = genericCallbackUrl(properties.getPublicBaseUrl(), run.getId(), executionId);
         }
@@ -94,7 +95,8 @@ public class ExternalGateTxService {
                 .bindingId(binding.getId())
                 .adapterId(binding.getAdapterId())
                 .providerType(extractProviderType(binding.getAdapterId()))
-                .completionMode(adapter.getCompletionMode())
+                .completionMode(settings.mode())
+                .pollIntervalSeconds(settings.pollSeconds())
                 .status(ExternalGateExecutionStatus.DISPATCH_PENDING)
                 .deadlineAt(now.plus(timeout))
                 .externalPhase("QUEUE")
@@ -114,7 +116,7 @@ public class ExternalGateTxService {
                         "external_gate_id", execution.getId().toString(),
                         "adapter_id", binding.getAdapterId(),
                         "provider_type", execution.getProviderType(),
-                        "completion_mode", adapter.getCompletionMode().name(),
+                        "completion_mode", settings.mode().name(),
                         "deadline_at", execution.getDeadlineAt().toString()));
         hookDispatcher.dispatch(run.getId(),
                 ru.hgd.sdlc.domain.webhook.WebhookEvent.EXTERNAL_GATE_WAITING);
