@@ -44,7 +44,8 @@ class ExternalGateScheduleBindingServiceTest {
         when(parser.parse("flow-yaml")).thenReturn(twoGates);
         var binding = new ExternalGateBindingService(adapters,
                 mock(RunExternalGateBindingRepository.class),
-                mock(ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository.class));
+                mock(ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository.class),
+                mock(ru.hgd.sdlc.application.externalgate.service.ExternalGateRequestParameterService.class));
         service = new ExternalGateScheduleBindingService(flows, contents, parser, binding);
     }
 

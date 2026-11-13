@@ -365,7 +365,8 @@ export function RunDraftModal({
         {externalGateLoading && externalGateNodes.length === 0 && (
           <Typography.Text type="secondary">{t('runLaunch.externalGateLoading')}</Typography.Text>
         )}
-        <ExternalGateSection nodes={externalGateNodes} loading={externalGateLoading} />
+        <ExternalGateSection nodes={externalGateNodes} loading={externalGateLoading}
+          existingEnvKeys={runDraftRequiredEnvVars} />
         {runDraftRequiredEnvVars.length > 0 && (
           <div className="debug-launch-subsection">
             <h4>{t('flowDebug.cardTitleEnvVars')}</h4>

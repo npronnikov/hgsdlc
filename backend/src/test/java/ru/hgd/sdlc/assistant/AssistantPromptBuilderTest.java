@@ -5,6 +5,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
+import ru.hgd.sdlc.application.assistant.model.ChatChange;
 import ru.hgd.sdlc.application.assistant.service.AssistantPageContextService;
 import ru.hgd.sdlc.application.assistant.service.AssistantPromptBuilder;
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
@@ -601,6 +602,76 @@ class AssistantPromptBuilderTest {
         verify(nodeExecutionRepository, never())
                 .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(any(), any());
         assertWellFormedFences(composed);
+    }
+
+    @Test
+    void supersededFailureDoesNotOverrideCurrentNodeLog() {
+        UUID runId = UUID.randomUUID();
+        User user = user();
+        var run = RunEntity.builder().id(runId).status(RunStatus.RUNNING).currentNodeId("ai").build();
+        var old = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId).nodeId("cmd")
+                .nodeKind("command").currentLine(false).status(NodeExecutionStatus.FAILED).build();
+        var current = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId).nodeId("ai")
+                .nodeKind("ai").currentLine(true).status(NodeExecutionStatus.RUNNING).build();
+        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(nodeExecutionRepository.findRecentByRunIdOrderByStartedAtAsc(eq(runId), anyInt())).thenReturn(List.of(old, current));
+        when(nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "ai")).thenReturn(Optional.of(current));
+        when(runtimeQueryService.findNodeLog(runId, current.getId(), 0L)).thenReturn(new NodeLogResult("current progress", 0L, false));
+        String composed = builder.build(List.of(), runContext(runId), user);
+        assertTrue(composed.contains("current progress"));
+        assertTrue(composed.contains("\"currentLine\":false"));
+        verify(runtimeQueryService, never()).findNodeLog(runId, old.getId(), 0L);
+    }
+
+    private ChatContext debugSelection(UUID runId, UUID executionId) {
+        return new ChatContext("explain this attempt", new ChatContext.UiContext(AssistantScreen.FLOW_DEBUG, "/flow-debug", "view", null),
+                List.of(new ChatContext.EntityId("RUN", runId.toString())),
+                List.of(new ChatChange(null, "ai", List.of(), executionId.toString(), "flow@1.2", false, "graph")));
+    }
+
+    @Test
+    void changingSelectedAttemptRefreshesWarmSessionAndLabelsHistoricalLog() {
+        UUID runId = UUID.randomUUID();
+        User user = user();
+        var run = RunEntity.builder().id(runId).debugMode(true).status(RunStatus.FAILED).currentNodeId("ai").build();
+        var first = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId).nodeId("ai")
+                .nodeKind("ai").currentLine(false).attemptNo(1).status(NodeExecutionStatus.FAILED).build();
+        var second = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId).nodeId("ai")
+                .nodeKind("ai").currentLine(true).attemptNo(2).status(NodeExecutionStatus.FAILED).build();
+        when(authorizationService.requireRunView(runId, user)).thenReturn(run);
+        when(nodeExecutionRepository.findByIdAndRunId(first.getId(), runId)).thenReturn(Optional.of(first));
+        when(nodeExecutionRepository.findByIdAndRunId(second.getId(), runId)).thenReturn(Optional.of(second));
+        when(runtimeQueryService.findNodeLog(runId, first.getId(), 0L)).thenReturn(new NodeLogResult("old selected log", 0L, false));
+        when(runtimeQueryService.findNodeLog(runId, second.getId(), 0L)).thenReturn(new NodeLogResult("new selected log", 0L, false));
+        ContextDedup dedup = new ContextDedup() {
+            private final Set<String> seen = new HashSet<>();
+            public boolean seen(String hash) { return seen.contains(hash); }
+            public void record(String hash, int chars) { seen.add(hash); }
+            public boolean shouldSkipRun(String hash) { return seen.contains(hash); }
+            public void recordRun(String hash) { seen.add(hash); }
+        };
+        String old = builder.build(List.of(), debugSelection(runId, first.getId()), user, dedup);
+        String current = builder.build(List.of(), debugSelection(runId, second.getId()), user, dedup);
+        assertTrue(old.contains("old selected log"));
+        assertTrue(old.contains("\"currentLine\":false"));
+        assertTrue(current.contains("new selected log"));
+        assertTrue(current.contains("\"selection\":\"selected\""));
+        String revisited = builder.build(List.of(), debugSelection(runId, first.getId()), user, dedup);
+        assertTrue(revisited.contains("old selected log"), "returning to an earlier selection must replace the latest context");
+    }
+
+    @Test
+    void foreignSelectedAttemptNeverFetchesItsLogOrFallsBackSilently() {
+        UUID runId = UUID.randomUUID();
+        UUID foreign = UUID.randomUUID();
+        User user = user();
+        when(authorizationService.requireRunView(runId, user)).thenReturn(
+                RunEntity.builder().id(runId).debugMode(true).status(RunStatus.FAILED).currentNodeId("ai").build());
+        when(nodeExecutionRepository.findByIdAndRunId(foreign, runId)).thenReturn(Optional.empty());
+        String composed = builder.build(List.of(), debugSelection(runId, foreign), user);
+        assertTrue(composed.contains("SELECTED_ATTEMPT_UNAVAILABLE"));
+        verify(runtimeQueryService, never()).findNodeLog(any(), any(), anyLong());
+        verify(nodeExecutionRepository, never()).findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(any(), any());
     }
 
     // -------------------- redact must run BEFORE every cap/tail window --------------------

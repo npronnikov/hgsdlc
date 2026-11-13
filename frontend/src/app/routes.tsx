@@ -79,7 +79,9 @@ const AnalyticsPage = lazyWithRetry(() => import('@domains/analytics').then((m) 
 const SettingsPage = lazyWithRetry(() => import('@domains/platform').then((m) => ({ default: m.SettingsPage })));
 const BenchmarkRegistryPage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.RegistryPage })));
 const BenchmarkWizardPage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.WizardPage })));
-const BenchmarkSuitePage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.SuitePage })));
+const BenchmarkDefinitionPage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.BenchmarkDefinitionPage })));
+const BenchmarkRunPage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.BenchmarkRunPage })));
+const BenchmarkCasePage = lazyWithRetry(() => import('@domains/benchmark').then((m) => ({ default: m.BenchmarkCasePage })));
 
 /**
  * Декларативные редиректы из App.jsx. Контракт сохранён дословно.
@@ -290,10 +292,26 @@ export function AppRoutes(): JSX.Element {
           }
         />
         <Route
-          path="benchmark/:suiteId"
+          path="benchmark/:benchmarkId"
           element={
             <RequireBenchmark>
-              <BenchmarkSuitePage />
+              <BenchmarkDefinitionPage />
+            </RequireBenchmark>
+          }
+        />
+        <Route
+          path="benchmark/runs/:runId"
+          element={
+            <RequireBenchmark>
+              <BenchmarkRunPage />
+            </RequireBenchmark>
+          }
+        />
+        <Route
+          path="benchmark/runs/:runId/cases/:caseId"
+          element={
+            <RequireBenchmark>
+              <BenchmarkCasePage />
             </RequireBenchmark>
           }
         />

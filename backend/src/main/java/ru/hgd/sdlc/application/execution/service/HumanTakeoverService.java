@@ -13,7 +13,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService;
+import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
@@ -331,7 +331,7 @@ public class HumanTakeoverService {
                 "takeover_completed_repositories", repositoryCompletionPayloads(repositoryCompletions),
                 "completion_mode", completionMode,
                 "gate_status_after", approveGate ? "approved" : approvalContract.takeoverOrigin(ctx.gate().getPayloadJson()).name().toLowerCase(java.util.Locale.ROOT),
-                "run_status_after", approveGate ? "running" : "waiting_gate",
+                "run_status_after", approveGate ? "queued" : "waiting_gate",
                 "allow_unchanged_takeover", command.allowUnchangedTakeover(),
                 "comment", TextUtil.trimToNull(command.comment())
         );

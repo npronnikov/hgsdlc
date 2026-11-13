@@ -228,6 +228,9 @@ public class RunPublishService {
 
     private RunEntity beginPublishLocked(UUID runId) {
         RunEntity run = getRun(runId);
+        if (run.isBenchmarkProtected() && run.getLaunchSource() != ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK) {
+            return null;
+        }
         if (run.getStatus() == RunStatus.COMPLETED || run.getStatus() == RunStatus.CANCELLED || run.getStatus() == RunStatus.FAILED) {
             return null;
         }

@@ -462,6 +462,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
         ));
         AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
         AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
+        Mockito.lenient().when(processManager.acquireTransientSlot()).thenAnswer(call -> java.util.UUID.randomUUID());
         AcpProcessLauncher.StartedAcpProcess started = new AcpProcessLauncher.StartedAcpProcess(
                 "codex-acp",
                 Mockito.mock(Process.class),
@@ -486,7 +487,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
         Assertions.assertEquals(List.of("model-a", "model-b"), result.stream().map(AcpModelInfo::modelId).toList());
         Mockito.verify(processManager).acquireTransientSlot();
         Mockito.verify(launcher).stop(started);
-        Mockito.verify(processManager).releaseTransientSlot();
+        Mockito.verify(processManager).releaseTransientSlot(Mockito.any());
         try (Stream<Path> remaining = Files.list(tempDir)) {
             Assertions.assertEquals(0, remaining.count());
         }
@@ -502,6 +503,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
                 ));
         AcpProcessLauncher launcher = launcherReturning(connection);
         AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
+        Mockito.lenient().when(processManager.acquireTransientSlot()).thenAnswer(call -> java.util.UUID.randomUUID());
         RunWorkspaceBootstrap workspaceBootstrap = Mockito.mock(RunWorkspaceBootstrap.class);
         AcpCodingAgentModelCatalogAdapter adapter = new AcpCodingAgentModelCatalogAdapter(
                 launcher,
@@ -538,6 +540,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
                 ));
         AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
         AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
+        Mockito.lenient().when(processManager.acquireTransientSlot()).thenAnswer(call -> java.util.UUID.randomUUID());
         AcpProcessLauncher.StartedAcpProcess started = new AcpProcessLauncher.StartedAcpProcess(
                 "codex-acp",
                 Mockito.mock(Process.class),
@@ -576,13 +579,14 @@ class AcpCodingAgentModelCatalogAdapterTest {
                 Mockito.any(Duration.class)
         );
         Mockito.verify(processManager, Mockito.times(1)).acquireTransientSlot();
-        Mockito.verify(processManager, Mockito.times(1)).releaseTransientSlot();
+        Mockito.verify(processManager, Mockito.times(1)).releaseTransientSlot(Mockito.any());
     }
 
     @Test
     void completesWaitingRequestsWhenSharedProbeFailsWithError() throws Exception {
         AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
         AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
+        Mockito.lenient().when(processManager.acquireTransientSlot()).thenAnswer(call -> java.util.UUID.randomUUID());
         CountDownLatch probeEntered = new CountDownLatch(1);
         CountDownLatch failProbe = new CountDownLatch(1);
         Mockito.when(launcher.start(
@@ -628,6 +632,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
         );
         AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
         AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
+        Mockito.lenient().when(processManager.acquireTransientSlot()).thenAnswer(call -> java.util.UUID.randomUUID());
         AcpProcessLauncher.StartedAcpProcess started = new AcpProcessLauncher.StartedAcpProcess(
                 "secret-command",
                 Mockito.mock(Process.class),
@@ -656,7 +661,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
         Assertions.assertFalse(exception.getMessage().contains("secret-command"));
         Assertions.assertFalse(exception.getMessage().contains("/tmp/workspace"));
         Mockito.verify(launcher).stop(started);
-        Mockito.verify(processManager).releaseTransientSlot();
+        Mockito.verify(processManager).releaseTransientSlot(Mockito.any());
         try (Stream<Path> remaining = Files.list(tempDir)) {
             Assertions.assertEquals(0, remaining.count());
         }
@@ -666,6 +671,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
     void rethrowsProcessLimitReachedInsteadOfMaskingItAsCatalogUnavailable() throws Exception {
         AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
         AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
+        Mockito.lenient().when(processManager.acquireTransientSlot()).thenAnswer(call -> java.util.UUID.randomUUID());
         Mockito.doThrow(new AcpProcessLimitReachedException(
                 "ACP process limit reached",
                 Map.of("max_live_processes", 5, "live_processes", 5, "process_kind", "model_probe")
@@ -690,7 +696,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
                 Mockito.any(),
                 Mockito.any(Duration.class)
         );
-        Mockito.verify(processManager, Mockito.never()).releaseTransientSlot();
+        Mockito.verify(processManager, Mockito.never()).releaseTransientSlot(Mockito.any());
         try (Stream<Path> remaining = Files.list(tempDir)) {
             Assertions.assertEquals(0, remaining.count());
         }
@@ -703,6 +709,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
                 .thenReturn(new AcpClientSideConnection.SessionResult("session-1", null));
         AcpProcessLauncher launcher = launcherReturning(connection);
         AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
+        Mockito.lenient().when(processManager.acquireTransientSlot()).thenAnswer(call -> java.util.UUID.randomUUID());
         AcpCodingAgentModelCatalogAdapter adapter = new AcpCodingAgentModelCatalogAdapter(
                 launcher,
                 processManager,
@@ -723,6 +730,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
                 ));
         AcpProcessLauncher launcher = launcherReturning(connection);
         AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
+        Mockito.lenient().when(processManager.acquireTransientSlot()).thenAnswer(call -> java.util.UUID.randomUUID());
         AcpCodingAgentModelCatalogAdapter adapter = new AcpCodingAgentModelCatalogAdapter(
                 launcher,
                 processManager,
@@ -770,6 +778,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
                 ));
         AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
         AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
+        Mockito.lenient().when(processManager.acquireTransientSlot()).thenAnswer(call -> java.util.UUID.randomUUID());
         AcpProcessLauncher.StartedAcpProcess started = new AcpProcessLauncher.StartedAcpProcess(
                 "codex-acp",
                 Mockito.mock(Process.class),
@@ -819,6 +828,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
                 ));
         AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
         AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
+        Mockito.lenient().when(processManager.acquireTransientSlot()).thenAnswer(call -> java.util.UUID.randomUUID());
         AcpProcessLauncher.StartedAcpProcess started = new AcpProcessLauncher.StartedAcpProcess(
                 "codex-acp",
                 Mockito.mock(Process.class),
@@ -855,7 +865,7 @@ class AcpCodingAgentModelCatalogAdapterTest {
         List<String> warnings = appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
         Assertions.assertTrue(warnings.stream().anyMatch(message -> message.contains("process cleanup failed")));
         Assertions.assertTrue(warnings.stream().anyMatch(message -> message.contains("workspace cleanup failed")));
-        Mockito.verify(processManager).releaseTransientSlot();
+        Mockito.verify(processManager).releaseTransientSlot(Mockito.any());
     }
 
     private AcpProcessLauncher launcherReturning(AcpClientSideConnection connection) {

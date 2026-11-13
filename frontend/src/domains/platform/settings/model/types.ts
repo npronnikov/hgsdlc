@@ -44,6 +44,7 @@ export interface RuntimeSettingsData {
   acp_idle_timeout_seconds?: number;
   acp_max_live_processes?: number;
   assistant_max_sessions?: number;
+  benchmark_max_sessions?: number;
   assistant_chars_per_token?: number;
   assistant_staleness_margin_tokens?: number;
   allow_parallel_runs?: boolean;
@@ -81,6 +82,7 @@ export interface SettingsFormValues {
   acp_idle_timeout_seconds: number;
   acp_max_live_processes: number;
   assistant_max_sessions: number;
+  benchmark_max_sessions: number;
   assistant_chars_per_token: number;
   assistant_staleness_margin_tokens: number;
   allow_parallel_runs: boolean;
@@ -245,6 +247,7 @@ export interface WorkspaceCleanupStatus {
 export interface RunPurgeResult {
   candidate_run_count: number;
   workspace_directory_count: number;
+  protected_run_count: number;
 }
 
 /** Текущие значения «Настроек сервера» (PUT /settings/runtime отправляет только их). */

@@ -21,7 +21,7 @@
 
 ## Перед началом
 
-1. Убедитесь, что backend может обращаться к Jenkins/GitLab, а выбранная job или pipeline может проверить ветку Run. При входе в гейт HG SDLC публикует рабочую ветку в remote и передаёт её имя внешней системе.
+1. Убедитесь, что backend может обращаться к Jenkins/GitLab, а выбранная job или pipeline может проверить ветку Run. При входе в гейт HG SDLC публикует рабочую ветку в remote. Настройте передачу URL репозитория и имени ветки в YAML адаптера, как показано ниже.
 2. Настройте обязательный `HGSDLC_SECRET_STORE_ENCRYPTION_KEY`, чтобы секреты адаптеров сохранялись зашифрованными в БД после перезапуска backend. Без ключа backend не запустится. Для режима `CALLBACK` задайте также `HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL`, доступный внешней системе. См. [локальную установку](../getting-started/local-installation.md#настроить-external-gates) или [Docker Compose](../getting-started/docker-installation.md).
 3. Подготовьте Jenkins username и API token либо GitLab access token с доступом к нужному проекту и запуску pipeline. Секрет вводится отдельно от YAML и повторно не показывается.
 
@@ -39,7 +39,57 @@ job:
   path: folder/job-name
 ```
 
-`job.path` — путь к job, а не полный URL. Дополнительные параметры job можно задать в `job.parameters`; имена `HGSDLC_*` зарезервированы платформой.
+`job.path` — путь к job, а не полный URL. Старые `job.parameters` передаются
+буквально, в том числе строки с `${...}`. Имена параметров, включая `HGSDLC_*`, задаются явно.
+
+### Явные параметры Jenkins и GitLab
+
+На вкладке «Исходящий вызов» добавьте параметры прямо в YAML. Под редактором
+находится одна закрытая по умолчанию секция «Пример YAML и доступные переменные»:
+пример `request.parameters` для `body`, `header` и `query` и справка `run`/`env`. Значение — обычный текст,
+плейсхолдер или их сочетание.
+
+![Настройка дополнительных параметров Jenkins](../../images/external-gates/jenkins-request-parameters.ru.png)
+
+```yaml
+request:
+  parameters:
+    - name: ENVIRONMENT
+      value: '${env.ENVIRONMENT!"staging"}'
+      in: body
+    - name: X-Run-Id
+      value: '${run.id}'
+      in: header
+    - name: label
+      value: 'build-${run.id}'
+      in: query
+```
+
+Секция `request` находится рядом с `connection` и `job` (Jenkins) или `project` (GitLab). Доступны
+`run.id`, `run.flow`, `run.target_branch`, `run.feature_request`, `run.created_by`
+и `env`: `${env.NAME}` или `${env["KEY"]}`. Отдельный `${repositories}` содержит
+список `{repo_url, work_branch}` выбранных репозиториев Run без alias.
+`${gate.id}` и `${gate.callback_url}` относятся к текущей попытке гейта.
+История шагов недоступна. Формы запуска, Debug и расписаний показывают
+поля env выбранного адаптера. Отсутствующее значение без fallback отклоняет
+запуск; `!"staging"` задаёт значение по умолчанию.
+
+Если существующий env содержит список или объект, `${env.OPTIONS}` передаёт его
+одной компактной JSON-строкой. Список не разворачивается в несколько параметров;
+`body` остаётся `application/x-www-form-urlencoded`. JSON-текст из env передаётся
+без повторного JSON-кодирования. Коллекцию нельзя вставлять в составной текст.
+
+Заголовки допускают печатный ASCII; Authorization, PRIVATE-TOKEN,
+Content-Type и crumb защищены. Дубли body/query и заголовков отклоняются.
+Новые параметры добавляются только к trigger-запросу и маскируются в его журнале.
+Секреты подключения по-прежнему задаются в отдельном поле адаптера.
+
+Настройки фиксируются при создании Run. Повторная отправка вычисляет те же
+значения из сохранённых run/env и настроек; редактирование адаптера действует
+на новые Run. Текущее время, исполняемые директивы и повторный рендер env
+не поддерживаются. Новые колонки и миграции не требуются.
+
+### GitLab CI
 
 Пример GitLab CI YAML (секрет — access token):
 
@@ -51,7 +101,7 @@ project:
   ref: main
 ```
 
-`project.id` принимает числовой ID или `namespace/project`. `project.ref` выбирает ref конфигурации pipeline; проверяемую ветку Run берите из переданных переменных, а не из этого значения. Дополнительные переменные можно задать в `project.variables`, кроме зарезервированных `HGSDLC_*`.
+`project.id` принимает числовой ID или `namespace/project`. `project.ref` выбирает ref конфигурации pipeline; проверяемую ветку Run берите из переданных переменных, а не из этого значения. Дополнительные переменные можно задать в `project.variables`, как буквальные значения. Для выражений используйте `request.parameters`.
 
 ## Добавить узел в Flow
 
@@ -74,10 +124,41 @@ project:
 
 Замените `implement`, `done` и `failed` на ID узлов своего Flow. Все три перехода обязательны; `on_rework` ведёт к AI/command-узлу. ID адаптера, секрет и режим завершения в YAML Flow не помещаются. Запустите Flow: при одном активном адаптере нужного типа в проекте он выбирается автоматически, при нескольких выберите нужный в форме запуска. Без активного адаптера Run не создаётся. Расписание закрепляет выбор адаптеров при сохранении и повторно проверяет его перед каждым запуском.
 
-HG SDLC передаёт `HGSDLC_RUN_ID`, `HGSDLC_RUN_BRANCH` и `HGSDLC_REPO_<ALIAS>_BRANCH`. Настройте job/pipeline на checkout переданной ветки, иначе проверка может пройти по `main` вместо изменений Run.
-В Jenkins объявите соответствующие строковые параметры job; в `CALLBACK` добавьте также `HGSDLC_GATE_ID` и `HGSDLC_CALLBACK_URL`. GitLab получает эти значения как переменные pipeline.
+Параметры больше не передаются автоматически. Следующий пример явно задаёт
+значения для приведённых ниже shell-сценариев. Все имена можно изменить под job;
+обязателен только параметр со значением `${gate.callback_url}` в режиме CALLBACK.
 
-Alias репозитория в имени переменной переводится в верхний регистр, символы кроме `A–Z`, `0–9` и `_` заменяются на `_`: `backend-api` → `HGSDLC_REPO_BACKEND_API_BRANCH`.
+```yaml
+request:
+  parameters:
+    - name: HGSDLC_RUN_ID
+      value: '${run.id}'
+      in: body
+    - name: REPOSITORIES
+      value: '${repositories}'
+      in: body
+    - name: HGSDLC_RUN_BRANCH
+      value: '${repositories[0].work_branch}'
+      in: body
+    - name: HGSDLC_GATE_ID
+      value: '${gate.id}'
+      in: body
+    - name: HGSDLC_CALLBACK_URL
+      value: '${gate.callback_url}'
+      in: body
+```
+
+`REPOSITORIES` — JSON-строка, например
+`[{"repo_url":"ssh://git@example.com/backend.git","work_branch":"run/123"}]`.
+Job должна разобрать JSON и выполнить checkout каждого URL/ветки; Jenkins не
+делает это автоматически. `HGSDLC_RUN_BRANCH` в примере берёт первую ветку,
+поэтому подходит для однорепозиторного shell-примера ниже.
+В Jenkins объявите строковые параметры job. В GitLab `in: body` передаёт
+переменные pipeline, а header/query остаются на уровне HTTP-запроса.
+
+При переходе со старой версии добавьте нужные значения в YAML существующих
+адаптеров. Завершите активные Run до обновления: их снимки YAML не переписываются.
+Старый callback-снимок без явного URL будет отклонён до отправки запроса.
 
 ## Как получить результат
 
@@ -86,7 +167,7 @@ Alias репозитория в имени переменной переводи
 | `POLLING` | Дополнительный callback не нужен. HG SDLC сам опрашивает очередь/build Jenkins или pipeline GitLab до результата либо таймаута. |
 | `CALLBACK` | Сохраните однократно показанный callback token адаптера в секретах Jenkins/GitLab. На завершающем шаге job/pipeline отправьте результат на полученный `HGSDLC_CALLBACK_URL` с `Authorization: Bearer hgdcb_…` и уникальным `X-HGSDLC-Event-Id`. |
 
-В `CALLBACK` HG SDLC передаёт `HGSDLC_GATE_ID` и `HGSDLC_CALLBACK_URL` как параметры Jenkins job или переменные GitLab pipeline. Токен не передаётся при запуске: внешняя система берёт его из своих секретов. Для общего callback отправьте JSON `{"status":"success","details":{}}` или `{"status":"failure","details":{}}`; [контракт HTTP и коды ответов](../reference/api-and-webhooks.md#external-gate-callback). Если токен потерян, ротируйте его в настройках проекта и обновите секрет job/pipeline. Смена режима завершения действующего адаптера может привести уже ожидающие гейты к таймауту.
+При выборе `CALLBACK` интерфейс добавляет в YAML параметр `HGSDLC_CALLBACK_URL` со значением `${gate.callback_url}`. Имя и место передачи можно изменить; удаление выражения отклоняется при сохранении. Для общего callback отдельный gate ID не нужен — он уже включён в URL. Токен не передаётся при запуске: внешняя система берёт его из своих секретов. Для общего callback отправьте JSON `{"status":"success","details":{}}` или `{"status":"failure","details":{}}`; [контракт HTTP и коды ответов](../reference/api-and-webhooks.md#external-gate-callback). Если токен потерян, ротируйте его в настройках проекта и обновите секрет job/pipeline. Смена режима завершения действующего адаптера может привести уже ожидающие гейты к таймауту.
 
 ### Что провайдер ожидает от API CI в POLLING
 
@@ -128,7 +209,7 @@ Alias репозитория в имени переменной переводи
 
 **Ограничение:** `details` сохраняются в журнале callback, но не переносятся в `step_summary.reason` и не становятся инструкцией AI. Даже `details.code`, `details.message` или ID сборки внутри `details` не меняют этого. Общий callback не передаёт провайдеру номер build/pipeline для загрузки evidence. Если нужно не только выбрать rework, но и передать узлу доработки, **что именно упало**, используйте polling либо provider-specific callback ниже вместе с опубликованным артефактом.
 
-Пример шага shell для Jenkins job или GitLab pipeline: передайте `HGSDLC_CALLBACK_TOKEN` из Jenkins Credentials или защищённой переменной GitLab. `origin` должен указывать на репозиторий Run; для нескольких репозиториев используйте соответствующие `HGSDLC_REPO_<ALIAS>_BRANCH` и checkout каждого из них. В `POLLING` блок отправки callback пропускается.
+Пример шага shell для Jenkins job или GitLab pipeline: передайте `HGSDLC_CALLBACK_TOKEN` из Jenkins Credentials или защищённой переменной GitLab. `origin` должен указывать на репозиторий Run; для нескольких репозиториев разберите явно переданный `REPOSITORIES` и выполните checkout каждого URL/ветки. В `POLLING` блок отправки callback пропускается.
 
 ```bash
 git fetch origin "$HGSDLC_RUN_BRANCH"

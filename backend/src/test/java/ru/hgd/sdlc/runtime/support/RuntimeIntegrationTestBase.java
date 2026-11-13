@@ -126,11 +126,20 @@ public abstract class RuntimeIntegrationTestBase {
 
     protected void resetRuntimeData() {
         List<String> statements = List.of(
-                // bench-таблицы раньше projects: FK benchmark_tasks.project_id
-                "DELETE FROM benchmark_suite_cells",
-                "DELETE FROM benchmark_suites",
-                "DELETE FROM benchmark_judge_cache",
-                "DELETE FROM benchmark_tasks",
+                "DELETE FROM benchmark_user_decisions",
+                "DELETE FROM benchmark_recommendations",
+                "DELETE FROM benchmark_comparison_snapshots",
+                "DELETE FROM benchmark_evaluations",
+                "DELETE FROM benchmark_process_metrics",
+                "DELETE FROM benchmark_case_evidence",
+                "DELETE FROM benchmark_run_cases",
+                "UPDATE benchmark_runs SET judge_config_id=NULL",
+                "DELETE FROM benchmark_judge_configs",
+                "DELETE FROM benchmark_runs",
+                "DELETE FROM benchmarks",
+                "DELETE FROM benchmark_basket_cases",
+                "DELETE FROM benchmark_baskets",
+                "DELETE FROM run_purge_audit",
                 "DELETE FROM gate_conversation_link",
                 "DELETE FROM run_workspace_cleanup_log",
                 "DELETE FROM server_metric_samples",

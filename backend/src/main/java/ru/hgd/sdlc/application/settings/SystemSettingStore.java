@@ -195,6 +195,16 @@ public class SystemSettingStore {
         );
     }
 
+    public AcpCapacityLimits getAcpCapacityLimits() {
+        Map<String, SystemSetting> all = loadAll();
+        return AcpCapacityLimits.from(all);
+    }
+
+    public SystemSetting updateBenchmarkMaxSessions(int value, String actorId) {
+        return upsert(SettingsService.BENCHMARK_MAX_SESSIONS_KEY,
+                String.valueOf(normalizer.normalizeBenchmarkMaxSessions(value)), actorId);
+    }
+
     public int getAssistantMaxSessions() {
         return repository.findById(SettingsService.ASSISTANT_MAX_SESSIONS_KEY)
                 .map(SystemSetting::getSettingValue)

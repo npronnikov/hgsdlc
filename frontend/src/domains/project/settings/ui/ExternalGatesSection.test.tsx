@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { App } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from 'i18next';
+import { parse } from 'yaml';
 import { ExternalGatesSection } from './ExternalGatesSection';
 import { ApiRequestError } from '@shared/index';
 import { NotificationBootstrap } from '@shared/ui/notifications';
@@ -169,6 +170,9 @@ describe('ExternalGatesSection', () => {
     expect(screen.getByRole('tab', { name: 'Inbound request' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText(/When you click Create, HGSDLC generates a callback token/)).toBeInTheDocument();
     expect(screen.getByText(/Authorization: Bearer hgdcb_AbC123/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Outbound request' }));
+    const yaml = (screen.getByRole('textbox', { name: 'Provider YAML' }) as HTMLTextAreaElement).value;
+    expect(parse(yaml).request.parameters).toEqual([{ name: 'HGSDLC_CALLBACK_URL', value: '${gate.callback_url}', in: 'body' }]);
   });
 
   it.each([

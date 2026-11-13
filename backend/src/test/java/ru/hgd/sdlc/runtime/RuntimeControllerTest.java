@@ -1759,19 +1759,31 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void persistedLaunchInputsRemainStableWhileRunStateChanges() {
+        RunEntity run = persistRun(project, "immutable-inputs@1.0", Instant.now(), RunStatus.RUNNING, false);
+        run.setFlowCanonicalName("changed@2.0");
+        run.setTargetBranch("changed");
+        run.setFeatureRequest("changed");
+        run.setEnvironmentJson("{\"VALUE\":\"changed\"}");
+        run.setCreatedBy("changed");
+        run.setStatus(RunStatus.FAILED);
+        runRepository.save(run);
+
+        RunEntity persisted = runRepository.findById(run.getId()).orElseThrow();
+        assertEquals("immutable-inputs@1.0", persisted.getFlowCanonicalName());
+        assertEquals("main", persisted.getTargetBranch());
+        assertEquals("Bulk delete test", persisted.getFeatureRequest());
+        Assertions.assertNull(persisted.getEnvironmentJson());
+        assertEquals("tester", persisted.getCreatedBy());
+        assertEquals(RunStatus.FAILED, persisted.getStatus());
+    }
+
+    @Test
     void runListSupportsServerSidePaginationFiltersCountAndCreators() throws Exception {
-        RunEntity aliceOldest = persistRun(project, "paging-flow@1.0", Instant.now().minusSeconds(500), RunStatus.FAILED, false);
-        aliceOldest.setCreatedBy("alice-paging");
-        runRepository.save(aliceOldest);
-        RunEntity aliceMiddle = persistRun(project, "paging-flow@1.0", Instant.now().minusSeconds(400), RunStatus.COMPLETED, false);
-        aliceMiddle.setCreatedBy("alice-paging");
-        runRepository.save(aliceMiddle);
-        RunEntity aliceNewest = persistRun(project, "paging-flow@1.0", Instant.now().minusSeconds(300), RunStatus.COMPLETED, false);
-        aliceNewest.setCreatedBy("alice-paging");
-        runRepository.save(aliceNewest);
-        RunEntity bobRun = persistRun(project, "other-flow@1.0", Instant.now().minusSeconds(200), RunStatus.WAITING_GATE, false);
-        bobRun.setCreatedBy("bob-paging");
-        runRepository.save(bobRun);
+        RunEntity aliceOldest = persistRun(project, "paging-flow@1.0", Instant.now().minusSeconds(500), RunStatus.FAILED, false, "alice-paging");
+        RunEntity aliceMiddle = persistRun(project, "paging-flow@1.0", Instant.now().minusSeconds(400), RunStatus.COMPLETED, false, "alice-paging");
+        RunEntity aliceNewest = persistRun(project, "paging-flow@1.0", Instant.now().minusSeconds(300), RunStatus.COMPLETED, false, "alice-paging");
+        RunEntity bobRun = persistRun(project, "other-flow@1.0", Instant.now().minusSeconds(200), RunStatus.WAITING_GATE, false, "bob-paging");
 
         mockMvc.perform(get("/api/runs")
                         .param("page", "0").param("size", "2")
@@ -1826,13 +1838,9 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     @Test
     void runListDebugModeFilterKeepsPaginationCountsAndCreatorsConsistent() throws Exception {
         RunEntity regularRun = persistRun(project, "regular-filter-flow@1.0",
-                Instant.now().minusSeconds(300), RunStatus.COMPLETED, false);
-        regularRun.setCreatedBy("regular-filter-user");
-        runRepository.save(regularRun);
+                Instant.now().minusSeconds(300), RunStatus.COMPLETED, false, "regular-filter-user");
         RunEntity debugRun = persistRun(project, "debug-filter-flow@1.0",
-                Instant.now().minusSeconds(200), RunStatus.FAILED, true);
-        debugRun.setCreatedBy("debug-filter-user");
-        runRepository.save(debugRun);
+                Instant.now().minusSeconds(200), RunStatus.FAILED, true, "debug-filter-user");
 
         mockMvc.perform(get("/api/runs")
                         .param("page", "0").param("size", "1")
@@ -1881,12 +1889,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
         String teamToken = teamUserToken(team.getId(), TeamRole.TEAM_MEMBER);
         Project ownProject = createProject(projectRepoUrl(project), team.getId());
 
-        RunEntity ownRun = persistRun(ownProject, "scope-own-flow@1.0", Instant.now().minusSeconds(300), RunStatus.COMPLETED, false);
-        ownRun.setCreatedBy("scope-own-creator");
-        runRepository.save(ownRun);
-        RunEntity foreignRun = persistRun(project, "scope-foreign-flow@1.0", Instant.now().minusSeconds(200), RunStatus.RUNNING, false);
-        foreignRun.setCreatedBy("scope-foreign-creator");
-        runRepository.save(foreignRun);
+        RunEntity ownRun = persistRun(ownProject, "scope-own-flow@1.0", Instant.now().minusSeconds(300), RunStatus.COMPLETED, false, "scope-own-creator");
+        RunEntity foreignRun = persistRun(project, "scope-foreign-flow@1.0", Instant.now().minusSeconds(200), RunStatus.RUNNING, false, "scope-foreign-creator");
 
         MvcResult listResult = mockMvc.perform(get("/api/runs")
                         .header("Authorization", "Bearer " + teamToken))
@@ -2084,7 +2088,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void continueTakeoverEndpointReturnsRunningAfterRemoteCommit() throws Exception {
+    void continueTakeoverEndpointReturnsQueuedAfterRemoteCommit() throws Exception {
         var flow = createPublishedFlow("ctrl-continue-takeover-flow", approvalFlowYaml("ctrl-continue-takeover-flow"), "implement-change");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Continue takeover");
@@ -2119,7 +2123,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .content(continueBody))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("approved"))
-                .andExpect(jsonPath("$.data.next_run_status").value("running"))
+                .andExpect(jsonPath("$.data.next_run_status").value("queued"))
                 .andExpect(jsonPath("$.data.transition").value("on_approve"))
                 .andExpect(jsonPath("$.data.completion_mode").value("approve_and_continue"));
 
@@ -2133,7 +2137,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .getPayloadJson());
         Assertions.assertEquals("approve_and_continue", completionAuditPayload.path("completion_mode").asText());
         Assertions.assertEquals("approved", completionAuditPayload.path("gate_status_after").asText());
-        Assertions.assertEquals("running", completionAuditPayload.path("run_status_after").asText());
+        Assertions.assertEquals("queued", completionAuditPayload.path("run_status_after").asText());
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
     }
@@ -2177,12 +2181,18 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .content(continueBody))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("approved"))
-                .andExpect(jsonPath("$.data.next_run_status").value("running"))
+                .andExpect(jsonPath("$.data.next_run_status").value("queued"))
                 .andExpect(jsonPath("$.data.transition").value("on_approve"))
                 .andExpect(jsonPath("$.data.completion_mode").value("approve_and_continue"));
 
-        Assertions.assertEquals(RunStatus.RUNNING, runRepository.findById(runId).orElseThrow().getStatus());
+        Assertions.assertEquals(RunStatus.QUEUED, runRepository.findById(runId).orElseThrow().getStatus());
         Assertions.assertEquals(GateStatus.APPROVED, gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus());
+        Assertions.assertEquals(List.of(runId), runRepository.findOldestQueuedRunIds("executor_capacity", 100));
+        Assertions.assertTrue(runRepository.findOldestQueuedRunIds("acp_capacity", 100).isEmpty());
+        // Simulate a later scheduler pass: the decision is already committed, only dispatch is retried.
+        controllableTaskExecutor.acceptSubmissions();
+        executionCommandUseCase.dispatchProcessRunStep(runId);
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
         mockMvc.perform(get("/api/runtime/gates/{gateId}/review", gate.getId())
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
@@ -2538,7 +2548,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         ))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("approved"))
-                .andExpect(jsonPath("$.data.next_run_status").value("running"))
+                .andExpect(jsonPath("$.data.next_run_status").value("queued"))
                 .andExpect(jsonPath("$.data.transition").value("on_approve"));
 
         org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.times(1))
@@ -2691,7 +2701,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .content(continueBody))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("approved"))
-                .andExpect(jsonPath("$.data.next_run_status").value("running"));
+                .andExpect(jsonPath("$.data.next_run_status").value("queued"));
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
     }
@@ -2766,7 +2776,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .content(continueBody))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("approved"))
-                .andExpect(jsonPath("$.data.next_run_status").value("running"));
+                .andExpect(jsonPath("$.data.next_run_status").value("queued"));
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
     }
@@ -3365,6 +3375,17 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
             RunStatus status,
             boolean debugMode
     ) {
+        return persistRun(targetProject, flowCanonicalName, createdAt, status, debugMode, "tester");
+    }
+
+    private RunEntity persistRun(
+            Project targetProject,
+            String flowCanonicalName,
+            Instant createdAt,
+            RunStatus status,
+            boolean debugMode,
+            String createdBy
+    ) {
         UUID runId = UUID.randomUUID();
         Instant finishedAt = switch (status) {
             case COMPLETED, FAILED, CANCELLED, PUBLISH_FAILED -> createdAt.plusSeconds(60);
@@ -3386,7 +3407,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .featureRequest("Bulk delete test")
                 .debugMode(debugMode)
                 .workspaceRoot(tempDir.resolve("workspace").resolve(runId.toString()).toString())
-                .createdBy("tester")
+                .createdBy(createdBy)
                 .createdAt(createdAt)
                 .startedAt(createdAt)
                 .finishedAt(finishedAt)

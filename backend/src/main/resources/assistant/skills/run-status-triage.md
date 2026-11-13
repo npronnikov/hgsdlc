@@ -5,6 +5,8 @@ description: "Режим поиска: ПО СТАТУСУ РАНА (первы�
 
 # run-status-triage — скилл разбора проблем
 
+Сначала проверь `RUN.debugMode`/экран. Для debug-run рекомендации Retry/Recover и необратимости CANCELLED ниже не применяются: читай `flow-debug` и серверный DEBUG_CONTINUATION. Обычный Retry/Recover вернёт DEBUG_CONTINUATION_REQUIRED.
+
 Режим поиска: ПО СТАТУСУ РАНА (первый взгляд ассистента). Применяй, когда статус рана — сам сигнал, а на ноде часто нет читаемого errorCode. Это глубокая справка поверх `run.md` (там — краткая карта статусов и единственный полный список значений): здесь разбор каждого статуса, ловушки stuck-RUNNING и unrecoverable-CREATED, и каноническая симптом-карта частых жалоб (на неё ссылается `run-actions-and-symptoms`).
 
 Ассистент НЕ зовёт API и НЕ видит экран — только советует. Веди разбор наблюдаемым сигналом (`run.status`, `run.errorCode`, `run.errorMessage`, `run.acpProcessStatus`, `gate.status`/`gate.assigneeRole`, AUDIT eventType+payload, NODE_LOG), затем «почему» (путь в коде), затем «что делать» (действие пользователя). Не выдумывай коды — используй дословно значения из каталога ниже.

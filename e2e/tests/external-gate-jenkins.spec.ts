@@ -87,20 +87,19 @@ test.describe('external gate (jenkins provider, polling mode)', () => {
       })();
       const trigger = exchanges.find((e) => e.exchange_type === 'TRIGGER');
       expect(trigger, 'trigger exchange journalized').toBeTruthy();
-      // Секрет и токен не попадают в журнал; контекст рана передаётся в параметрах
+      // Секрет и токен не попадают в журнал; неявные параметры отсутствуют
       expect(trigger!.request_headers_json).toContain('<redacted>');
       expect(trigger!.request_body).not.toContain('fake-jenkins-token');
-      expect(trigger!.request_body).toContain('HGSDLC_RUN_BRANCH=');
-      expect(trigger!.request_body).toContain('HGSDLC_RUN_ID=');
+      expect(trigger!.request_body).not.toContain('HGSDLC_');
       // Polling-цепочка зафиксирована: queue → build → terminal
       expect(exchanges.some((e) => e.exchange_type === 'QUEUE_POLL')).toBeTruthy();
       expect(exchanges.some((e) => e.exchange_type === 'BUILD_POLL')).toBeTruthy();
 
-      // Fake Jenkins видел trigger с Basic-авторизацией и контекстом рана
+      // Fake Jenkins видел trigger с Basic-авторизацией и явным параметром
       const seen = jenkins.recordedRequests();
       const triggerSeen = seen.find((r) => r.url.endsWith('/buildWithParameters'));
       expect(triggerSeen?.auth).toContain('Basic ');
-      expect(triggerSeen?.body).toContain('HGSDLC_RUN_BRANCH=');
+      expect(triggerSeen?.body).toBe('ENVIRONMENT=e2e');
       expect(seen.some((r) => r.url.includes('/api/json'))).toBeTruthy();
     });
 

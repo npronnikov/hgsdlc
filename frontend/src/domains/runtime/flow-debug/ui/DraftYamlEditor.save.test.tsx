@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { DraftYamlEditor } from './DraftYamlEditor';
 import { useDraftYaml } from '../hooks/useDraftYaml';
+import { buildFlowDebugChanges, derivePageContext, setFlowDebugLiveState } from '@domains/assistant/model';
 
 vi.mock('../hooks/useDraftYaml', () => ({ useDraftYaml: vi.fn() }));
 vi.mock('@shared/ui/MonacoEditor', () => ({ MonacoEditor: () => <div>yaml editor</div> }));
@@ -9,10 +10,24 @@ vi.mock('@shared/ui/MonacoEditor', () => ({ MonacoEditor: () => <div>yaml editor
 const save = vi.fn();
 const editorProps = { baseFlowId: 'flow-1', draftVersion: { version: '1.1' }, monacoTheme: 'vs', onSaved: vi.fn() };
 
+it('publishes the visible draft to the assistant and clears it on unmount', () => {
+  setFlowDebugLiveState({ flowId: 'flow-1', flowCanonicalName: 'flow-1@1.1', runId: null,
+    selectedNodeId: null, selectedNodeExecutionId: null, draftDirty: true, tab: 'edit' });
+  const page = derivePageContext('/flow-debug', '?flowId=flow-1');
+  try {
+    const view = render(<DraftYamlEditor {...editorProps} />);
+    expect(buildFlowDebugChanges(page)[0]?.currentYaml).toBe('a: edited');
+    view.unmount();
+    expect(buildFlowDebugChanges(page)[0]?.currentYaml).toBeUndefined();
+  } finally {
+    setFlowDebugLiveState(null);
+  }
+});
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(useDraftYaml).mockReturnValue({
-    flowData: { flow_yaml: 'a: b' }, yaml: 'a: edited', savedYaml: 'a: b', loading: false,
+    flowData: { canonical_name: 'flow-1@1.1', flow_yaml: 'a: b' }, yaml: 'a: edited', savedYaml: 'a: b', loading: false,
     saving: false, setYaml: vi.fn(), save,
   });
 });
@@ -25,7 +40,7 @@ it('shows unsaved changes and enables Save only when YAML differs from the saved
   expect(saveButton).toHaveClass('ant-btn-primary');
 
   vi.mocked(useDraftYaml).mockReturnValue({
-    flowData: { flow_yaml: 'a: edited' }, yaml: 'a: edited', savedYaml: 'a: edited', loading: false,
+    flowData: { canonical_name: 'flow-1@1.1', flow_yaml: 'a: edited' }, yaml: 'a: edited', savedYaml: 'a: edited', loading: false,
     saving: false, setYaml: vi.fn(), save,
   });
   view.rerender(<DraftYamlEditor {...editorProps} />);

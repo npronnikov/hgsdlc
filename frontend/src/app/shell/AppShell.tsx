@@ -7,6 +7,7 @@ import {
   BulbOutlined,
   CalendarOutlined,
   DeploymentUnitOutlined,
+  ExperimentOutlined,
   GithubOutlined,
   GlobalOutlined,
   InfoCircleOutlined,
@@ -27,6 +28,7 @@ import {
   apiRequest,
   consumeJustLoggedIn,
   canManageUsers,
+  canUseBenchmark,
   canUseProductLaunch,
   canUseRunList,
   canUseRunConsole,
@@ -76,6 +78,9 @@ export function buildNavItems(user: PermissionHaver, t: NavT): NavGroup[] {
   if (canUseRunConsole(user)) {
     execution.push({ key: '/schedule', icon: <CalendarOutlined />, label: t('nav.scheduleRun') });
   }
+  if (canUseBenchmark(user)) {
+    execution.push({ key: '/benchmark', icon: <ExperimentOutlined />, label: t('nav.benchmark') });
+  }
   const management: NavItem[] = [
     { key: '/projects', icon: <AppstoreOutlined />, label: t('nav.projects') },
     { key: '/analytics', icon: <BarChartOutlined />, label: t('nav.analytics') },
@@ -122,7 +127,9 @@ export function AppShell(): JSX.Element {
   const { t } = useTranslation();
   const [collapsed, setCollapsed] = useState(true);
   const [settingsProjectLabel, setSettingsProjectLabel] = useState<string | null>(null);
-  const [benchmarkSuiteLabel, setBenchmarkSuiteLabel] = useState<string | null>(null);
+  const [benchmarkRunContext, setBenchmarkRunContext] = useState<{
+    runId: string; benchmarkId: string | null; caseOrdinal: number | null;
+  } | null>(null);
   const [logoAnimation, setLogoAnimation] = useState<'fill' | null>(null);
   const [entering, setEntering] = useState<boolean>(() => consumeJustLoggedIn());
   const [versionModalOpen, setVersionModalOpen] = useState(false);
@@ -139,8 +146,12 @@ export function AppShell(): JSX.Element {
   const projectIdFromSettingsPath = isProjectSettingsRoute ? location.pathname.split('/')[2] : null;
   const isBenchmarkRoute = location.pathname === '/benchmark' || location.pathname.startsWith('/benchmark/');
   const isBenchmarkWizardRoute = location.pathname === '/benchmark/new';
-  const isBenchmarkSuiteRoute = /^\/benchmark\/[^/]+$/.test(location.pathname) && !isBenchmarkWizardRoute;
-  const benchmarkSuiteId = isBenchmarkSuiteRoute ? location.pathname.split('/')[2] : null;
+  const isBenchmarkDefinitionRoute = /^\/benchmark\/[^/]+$/.test(location.pathname) && !isBenchmarkWizardRoute;
+  const isBenchmarkRunRoute = /^\/benchmark\/runs\/[^/]+$/.test(location.pathname);
+  const benchmarkCaseMatch = /^\/benchmark\/runs\/([^/]+)\/cases\/([^/]+)$/.exec(location.pathname);
+  const benchmarkDefinitionId = isBenchmarkDefinitionRoute ? location.pathname.split('/').at(-1) : null;
+  const benchmarkRunId = isBenchmarkRunRoute ? location.pathname.split('/').at(-1) : benchmarkCaseMatch?.[1];
+  const benchmarkCaseId = benchmarkCaseMatch?.[2];
   const searchParams = new URLSearchParams(location.search || '');
   const isFlowDebugRoute = location.pathname === '/flow-debug';
   const flowDebugId = isFlowDebugRoute ? (searchParams.get('flowId') || '').split('@')[0] : null;
@@ -224,26 +235,28 @@ export function AppShell(): JSX.Element {
     return () => { active = false; };
   }, [isProjectSettingsRoute, projectIdFromSettingsPath]);
 
-  // Крошка страницы эксперимента — имя сюита (fallback: id), как в макете «Бенчмарк / Эксперименты / {имя}».
   useEffect(() => {
-    if (!isBenchmarkSuiteRoute || !benchmarkSuiteId) {
-      setBenchmarkSuiteLabel(null);
+    if (!benchmarkRunId) {
+      setBenchmarkRunContext(null);
       return;
     }
     let active = true;
-    const loadSuiteLabel = async (): Promise<void> => {
+    const loadRunContext = async (): Promise<void> => {
       try {
-        const suite = await apiRequest<{ name?: string } | null>(`/benchmark/suites/${encodeURIComponent(benchmarkSuiteId)}`);
+        const run = await apiRequest<{ benchmarkId?: string; cases?: Array<{ id: string; ordinal: number }> }>(
+          `/benchmark/runs/${encodeURIComponent(benchmarkRunId)}`,
+        );
         if (!active) return;
-        setBenchmarkSuiteLabel(suite?.name || benchmarkSuiteId);
+        setBenchmarkRunContext({ runId: benchmarkRunId, benchmarkId: run?.benchmarkId || null,
+          caseOrdinal: run?.cases?.find((item) => item.id === benchmarkCaseId)?.ordinal ?? null });
       } catch {
         if (!active) return;
-        setBenchmarkSuiteLabel(benchmarkSuiteId);
+        setBenchmarkRunContext({ runId: benchmarkRunId, benchmarkId: null, caseOrdinal: null });
       }
     };
-    void loadSuiteLabel();
+    void loadRunContext();
     return () => { active = false; };
-  }, [isBenchmarkSuiteRoute, benchmarkSuiteId]);
+  }, [benchmarkRunId, benchmarkCaseId]);
 
   useEffect(() => {
     if (!user || typeof window === 'undefined') {
@@ -467,12 +480,38 @@ export function AppShell(): JSX.Element {
                         </button>
                       </>
                     )}
-                    {isBenchmarkSuiteRoute && benchmarkSuiteId && (
+                    {benchmarkDefinitionId && (
                       <>
                         <span>/</span>
                         <button type="button" onClick={() => navigate(location.pathname)}>
-                          {benchmarkSuiteLabel || benchmarkSuiteId}
+                          BM-{benchmarkDefinitionId.slice(0, 8).toUpperCase()}
                         </button>
+                      </>
+                    )}
+                    {benchmarkRunId && (
+                      <>
+                        {benchmarkRunContext?.runId === benchmarkRunId && benchmarkRunContext.benchmarkId && (
+                          <>
+                            <span>/</span>
+                            <button type="button" onClick={() => navigate(`/benchmark/${benchmarkRunContext.benchmarkId}`)}>
+                              BM-{benchmarkRunContext.benchmarkId.slice(0, 8).toUpperCase()}
+                            </button>
+                          </>
+                        )}
+                        <span>/</span>
+                        <button type="button" onClick={() => navigate(`/benchmark/runs/${benchmarkRunId}`)}>
+                          {t('benchRebuild.run')} BM-{benchmarkRunId.slice(0, 8).toUpperCase()}
+                        </button>
+                        {benchmarkCaseId && (
+                          <>
+                            <span>/</span>
+                            <button type="button" onClick={() => navigate(location.pathname)}>
+                              {t('benchRebuild.case')} {benchmarkRunContext?.runId === benchmarkRunId
+                                ? benchmarkRunContext.caseOrdinal ?? benchmarkCaseId.slice(0, 8)
+                                : benchmarkCaseId.slice(0, 8)}
+                            </button>
+                          </>
+                        )}
                       </>
                     )}
                   </>

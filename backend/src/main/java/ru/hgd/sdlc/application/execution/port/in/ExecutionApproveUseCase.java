@@ -13,4 +13,9 @@ public interface ExecutionApproveUseCase {
     GateActionResult approveGate(UUID gateId, ApproveGateCommand command, UUID key, User user);
 
     void dispatchProcessRunStep(UUID runId);
+
+    /** Dispatch a queued gate result without adopting a later continuation epoch. */
+    default void dispatchProcessRunStep(UUID runId, long capturedEpoch) {
+        dispatchProcessRunStep(runId);
+    }
 }

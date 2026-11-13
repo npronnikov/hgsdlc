@@ -1,7 +1,7 @@
 ---
 version: "1.0"
 status: implemented
-last_updated: 2026-10-30
+last_updated: 2026-11-11
 ---
 
 # Спецификация: External Gate (Внешний гейт)
@@ -14,6 +14,10 @@ polling или входящий callback и продолжает Flow по од�
 `on_success` / `on_rework` / `on_timeout`.
 
 См. [design.md](design.md) для модели данных, классов и Jenkins-side runbook.
+
+Расширение: [параметры вызова Jenkins](../external_gate_request_parameters/spec.md)
+— дополнительные body/header/query-параметры с текстом и плейсхолдерами
+run/env и отдельных repositories/gate. Неявная передача системных параметров отключена.
 
 ---
 
@@ -120,7 +124,7 @@ polling или входящий callback и продолжает Flow по од�
 
 ### REQ-06: Контекст рана в параметрах
 
-Триггер передаёт `HGSDLC_RUN_ID`, `HGSDLC_RUN_BRANCH`, `HGSDLC_REPO_<ALIAS>_BRANCH` —
+Триггер передаёт только явно настроенные параметры YAML. `${repositories}` содержит URL и рабочие ветки —
 внешняя система проверяет изменения этого рана, а не дефолтную ветку. Платформа пушит
 рабочую ветку в remote при входе в узел `external_gate`, до запуска внешней job —
 до terminal-узла (publish) ветки в remote не существует, а внешняя job получает только
@@ -142,7 +146,7 @@ polling или входящий callback и продолжает Flow по од�
 
 Pipelines API v4, аутентификация `PRIVATE-TOKEN` (секрет адаптера — access
 token). Триггер `POST /projects/:id/pipeline` c переменными (ref +
-`HGSDLC_RUN_*` + callback-контекст); поллинг `GET /pipelines/:pid`; отмена —
+явно заданные `request.parameters` / `project.variables`); поллинг `GET /pipelines/:pid`; отмена —
 `POST /pipelines/:pid/cancel`. Evidence двухпроходный: сначала jobs-список
 пайплайна, затем у упавшего job — артефакт `hgsdlc-gate-result.json` и trace.
 Статусы: `success` — успех; `failed` — бизнес-отказ; `canceled/skipped` и
@@ -150,8 +154,8 @@ token). Триггер `POST /projects/:id/pipeline` c переменными (r
 (`{gate_id, building, result}`); для evidence GitLab принимает `pipeline_id` и
 `pipeline_url`. Переданный `HGSDLC_CALLBACK_URL` указывает на отдельный generic
 контракт `{status, details}`; `details` сохраняются в журнале, но не входят в
-step-summary. Контекст передаётся переменными пайплайна
-(`HGSDLC_GATE_ID/HGSDLC_CALLBACK_URL`) — GitLab не
+step-summary. Контекст передаётся явно настроенными body-параметрами
+(`${gate.callback_url}` обязателен в CALLBACK) — GitLab не
 пробрасывает заголовки триггера в job.
 
 Конфигурация:

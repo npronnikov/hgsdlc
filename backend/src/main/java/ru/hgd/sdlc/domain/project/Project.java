@@ -51,8 +51,6 @@ public class Project {
     @Column(name = "outbound_webhooks_enabled", nullable = false)
     private boolean outboundWebhooksEnabled = false;
 
-    @Column(name = "bench_tasks_dir", length = 2048)
-    private String benchTasksDir;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;

@@ -5,7 +5,6 @@ import org.slf4j.LoggerFactory;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import ru.hgd.sdlc.application.benchmark.port.out.BenchSuiteRepository;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -25,7 +24,6 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -43,7 +41,6 @@ public class RunCleanupService {
 
     private final ExecutionRunRepository runRepository;
     private final ExecutionGateInstanceRepository gateInstanceRepository;
-    private final BenchSuiteRepository benchSuiteRepository;
     private final RunCleanupTxService runCleanupTxService;
     private final RunWorkspacePaths runWorkspacePaths;
     private final WorkspacePort workspacePort;
@@ -55,23 +52,16 @@ public class RunCleanupService {
             throw new ValidationException("delete_before is required");
         }
 
-        List<RunEntity> candidateRuns = runRepository.findByCreatedAtBeforeOrderByCreatedAtAsc(command.deleteBefore())
+        List<RunEntity> purgeableRuns = runRepository.findByCreatedAtBeforeOrderByCreatedAtAsc(command.deleteBefore())
                 .stream()
                 .filter(this::isPurgeable)
                 .toList();
+        int protectedCount = (int) purgeableRuns.stream().filter(RunEntity::isBenchmarkProtected).count();
+        List<RunEntity> candidateRuns = purgeableRuns.stream()
+                .filter(run -> command.includeBenchmarkRuns() || !run.isBenchmarkProtected())
+                .toList();
         if (candidateRuns.isEmpty()) {
-            return new PurgeRunsBeforeResult(0, 0);
-        }
-        // раны, на которые ссылаются клетки бенчмарка (run_id/judge_run_id без FK), не трогаем:
-        // иначе активные клетки ловят run_missing, а завершённые сюиты — висящие ссылки-404
-        Set<UUID> benchReferenced = benchSuiteRepository.findReferencedRunIds();
-        if (!benchReferenced.isEmpty()) {
-            candidateRuns = candidateRuns.stream()
-                    .filter(run -> !benchReferenced.contains(run.getId()))
-                    .toList();
-            if (candidateRuns.isEmpty()) {
-                return new PurgeRunsBeforeResult(0, 0);
-            }
+            return new PurgeRunsBeforeResult(0, 0, protectedCount);
         }
         List<UUID> runIds = candidateRuns.stream().map(RunEntity::getId).toList();
         List<UUID> gateIds = gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(runIds).stream()
@@ -81,13 +71,14 @@ public class RunCleanupService {
 
         PurgeRunsBeforeResult result = new PurgeRunsBeforeResult(
                 candidateRuns.size(),
-                workspaceDirectories.size()
+                workspaceDirectories.size(),
+                protectedCount
         );
         if (command.dryRun()) {
             return result;
         }
 
-        runCleanupTxService.purgeRunData(runIds, gateIds, clockPort.now());
+        runCleanupTxService.purgeRunData(runIds, gateIds, clockPort.now(), command.includeBenchmarkRuns(), command.requestedBy());
         deleteDirectoriesBestEffort(workspaceDirectories);
         return result;
     }

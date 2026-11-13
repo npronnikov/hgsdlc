@@ -13,6 +13,8 @@
 import { Button, Spin, Tooltip, Typography } from 'antd';
 import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 import { useTranslation } from 'react-i18next';
+import { useEffect } from 'react';
+import { setFlowDebugDraftState } from '@domains/assistant';
 
 import { useDraftYaml } from '../hooks/useDraftYaml';
 
@@ -40,6 +42,13 @@ export function DraftYamlEditor({
   const draft = useDraftYaml({ baseFlowId, draftVersion, onDirtyChange });
   const { flowData, yaml, savedYaml, loading, saving, setYaml, save } = draft;
   const isDirty = yaml !== savedYaml;
+  const canonicalName = draftVersion?.canonical_name
+    || (baseFlowId && draftVersion ? `${baseFlowId}@${draftVersion.version}` : null);
+  useEffect(() => {
+    setFlowDebugDraftState(!loading && canonicalName && flowData?.canonical_name === canonicalName
+      ? { canonicalName, yaml } : null);
+    return () => setFlowDebugDraftState(null);
+  }, [canonicalName, flowData, loading, yaml]);
   const lockedByPublication = LOCKED_PUBLICATION_STATUSES.has(
     String(draftVersion?.publication_status || '').toLowerCase(),
   );

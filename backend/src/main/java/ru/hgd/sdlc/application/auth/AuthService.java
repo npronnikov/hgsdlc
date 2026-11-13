@@ -13,7 +13,7 @@ import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.auth.result.LoginResult;
-import ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService;
+import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
 import ru.hgd.sdlc.domain.auth.AuthSession;
 import ru.hgd.sdlc.domain.auth.User;
 

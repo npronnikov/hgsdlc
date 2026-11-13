@@ -3,7 +3,6 @@ package ru.hgd.sdlc.externalgate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
-import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
 import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
@@ -30,7 +29,6 @@ import java.util.UUID;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -52,6 +50,7 @@ class ExternalGateDispatchWorkerTest {
     private ExternalGateResolutionService resolutionService;
     private ExternalGateDispatchWorker worker;
     private ExternalGateProviderPort provider;
+    private ru.hgd.sdlc.application.externalgate.service.ExternalGateRequestParameterService requestParameters;
 
     private final UUID executionId = UUID.randomUUID();
     private final UUID bindingId = UUID.randomUUID();
@@ -66,9 +65,9 @@ class ExternalGateDispatchWorkerTest {
         txService = mock(ExternalGateTxService.class);
         resolutionService = mock(ExternalGateResolutionService.class);
         provider = mock(ExternalGateProviderPort.class);
+        requestParameters = mock(ru.hgd.sdlc.application.externalgate.service.ExternalGateRequestParameterService.class);
         when(provider.type()).thenReturn("jenkins");
         var runRepository = mock(ExecutionRunRepository.class);
-        var runRepoRepository = mock(RunRepositoryRepository.class);
 
         ExternalGateExecutionEntity execution = ExternalGateExecutionEntity.builder()
                 .id(executionId).runId(UUID.randomUUID())
@@ -84,8 +83,6 @@ class ExternalGateDispatchWorkerTest {
         run.setId(execution.getRunId());
         run.setStatus(ru.hgd.sdlc.domain.execution.RunStatus.WAITING_EXTERNAL_GATE);
         when(runRepository.findById(execution.getRunId())).thenReturn(Optional.of(run));
-        lenient().when(runRepoRepository.findByRunIdOrderBySelectionOrderAscAliasAsc(any()))
-                .thenReturn(List.of());
         when(bindingRepository.findById(bindingId)).thenReturn(Optional.of(
                 RunExternalGateBindingEntity.builder()
                         .id(bindingId).runId(execution.getRunId()).nodeId("g").adapterId("jenkins@t")
@@ -107,8 +104,21 @@ class ExternalGateDispatchWorkerTest {
                 txService,
                 resolutionService,
                 runRepository,
-                runRepoRepository,
-                new ExternalGateProperties());
+                new ExternalGateProperties(),
+                requestParameters);
+    }
+
+    @Test
+    void unresolvedParameterFailsBeforeDispatchAndDoesNotRetry() {
+        when(secretStore.resolve("encdb://1")).thenReturn("token".getBytes(StandardCharsets.UTF_8));
+        when(provider.parseAndValidate(anyString())).thenReturn(mock(ExternalGateProviderPort.ProviderConfig.class));
+        when(requestParameters.resolve(any(), any(), any(), any())).thenThrow(
+                new ru.hgd.sdlc.application.externalgate.model.RequestParameterException("TEMPLATE_VAR_UNRESOLVED", "body parameter CUSTOM"));
+        worker.dispatchPending();
+        verify(resolutionService).technicalFailure(eq(executionId), eq("TEMPLATE_VAR_UNRESOLVED"), anyString());
+        verify(transport, never()).execute(any(), any());
+        verify(txService, never()).beginDispatch(any());
+        verify(txService, never()).scheduleDispatchRetry(any(), any());
     }
 
     @Test

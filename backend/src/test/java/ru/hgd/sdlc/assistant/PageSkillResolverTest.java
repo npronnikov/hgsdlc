@@ -36,21 +36,43 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *   <li>{@code materializeInto} writes one frontmatter {@code <stem>/SKILL.md}
  *       per non-underscore skill except the {@link PageSkillResolver#ADMIN_ONLY_STEMS}
  *       (and never for {@code _global}/{@code _default});</li>
- *   <li>{@code materializeRunSkills} writes exactly the five
+ *   <li>{@code materializeRunSkills} writes exactly the six
  *       {@link PageSkillResolver#RUN_SKILL_STEMS} subdirs and nothing else.</li>
  * </ul>
  */
 class PageSkillResolverTest {
 
     /** NON-underscore {@code .md} skills minus the one admin-only stem (app-logs). */
-    private static final int EXPECTED_COMMON_SKILL_COUNT = 24;
+    private static final int EXPECTED_COMMON_SKILL_COUNT = 27;
 
     private static final Set<String> RUN_STEMS = Set.of(
             "run", "run-status-triage", "run-node-error-codes",
-            "run-publish-codes", "run-actions-and-symptoms");
+            "run-publish-codes", "run-actions-and-symptoms", "flow-debug");
 
     private final WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
     private final PageSkillResolver resolver = new PageSkillResolver(workspacePort);
+
+    @Test
+    void benchmarkHintsAllThreeSkills() {
+        assertEquals(List.of("benchmark", "benchmark-judge-schema", "benchmark-judge-analysis"),
+                resolver.stemsForScreen(AssistantScreen.BENCHMARK, false));
+    }
+
+    @Test
+    void benchmarkSchemaExamplesValidateWithCurrentServerContract() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var defaults = new ru.hgd.sdlc.application.benchmark.BenchmarkJudgeDefaults(mapper);
+        String skill = new String(getClass().getResourceAsStream("/assistant/skills/benchmark-judge-schema.md").readAllBytes(), StandardCharsets.UTF_8);
+        var examples = java.util.regex.Pattern.compile("```json\\s*(.*?)```", java.util.regex.Pattern.DOTALL).matcher(skill);
+        int count = 0;
+        while (examples.find()) {
+            var merged = mapper.readTree(defaults.schema(examples.group(1)));
+            assertTrue(merged.path("properties").has("challenger"));
+            assertTrue(merged.path("$defs").path("result").path("properties").size() > 8);
+            count++;
+        }
+        assertEquals(2, count);
+    }
 
     @Test
     void globalGuidanceReturnsGlobalBody() {
@@ -63,7 +85,7 @@ class PageSkillResolverTest {
     void stemsForRunConsoleAreTheRunSkillSubset() {
         List<String> stems = resolver.stemsForScreen(AssistantScreen.RUN_CONSOLE, false);
         assertEquals(RUN_STEMS, Set.copyOf(stems),
-                "RUN_CONSOLE must hint exactly the five run stems, got " + stems);
+                "RUN_CONSOLE must hint exactly the six run stems, got " + stems);
     }
 
     @Test
@@ -132,7 +154,7 @@ class PageSkillResolverTest {
     @Test
     void materializeRunSkillsCreatesExactlyTheRunSubset() throws IOException {
         assertEquals(RUN_STEMS, PageSkillResolver.RUN_SKILL_STEMS,
-                "RUN_SKILL_STEMS must be exactly the five run stems");
+                "RUN_SKILL_STEMS must be exactly the six run stems");
 
         Path tmp = Files.createTempDirectory("page-skill-resolver-test");
         try {
@@ -145,9 +167,9 @@ class PageSkillResolverTest {
                         .collect(Collectors.toSet());
             }
             assertEquals(RUN_STEMS, materialized,
-                    "materializeRunSkills must materialize exactly the 5 run stems, got " + materialized);
-            assertEquals(5, materialized.size(),
-                    "run subset size must be exactly 5, got " + materialized.size());
+                    "materializeRunSkills must materialize exactly the 6 run stems, got " + materialized);
+            assertEquals(6, materialized.size(),
+                    "run subset size must be exactly 6, got " + materialized.size());
 
             for (String stem : RUN_STEMS) {
                 assertSkillFileHasFrontmatter(tmp.resolve(stem), stem);

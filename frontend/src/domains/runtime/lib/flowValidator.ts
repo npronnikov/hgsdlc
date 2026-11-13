@@ -627,6 +627,10 @@ export function validateFlowIssues(
         }
       });
     }
+    // Unrecoverable errors reach the configured terminal through an implicit runtime transition.
+    if (normalizeNodeKind(nodesById.get(meta.failureNodeId)?.data ?? {}) === 'terminal') {
+      visited.add(meta.failureNodeId);
+    }
     nodeIds.forEach((id) => {
       if (!visited.has(id)) {
         activeNodeId = id;

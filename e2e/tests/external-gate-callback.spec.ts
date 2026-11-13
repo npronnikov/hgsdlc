@@ -13,7 +13,10 @@ test('project adapter callback token authorizes both callback routes and rotates
     const created = await request.post(`/api/projects/${world.projectId}/external-gates/adapters`, {
       headers: world.authHeaders(),
       data: { providerType: 'jenkins', displayName: `Callback CI ${randomUUID()}`,
-        configYaml: `connection:\n  baseUrl: ${jenkins.url}\n  username: svc-e2e\njob:\n  path: e2e/gate-job\n`,
+        configYaml: JSON.stringify({ connection: { baseUrl: jenkins.url, username: 'svc-e2e' },
+          job: { path: 'e2e/gate-job' }, request: { parameters: [
+            { name: 'RETURN_URL', value: '${gate.callback_url}', in: 'body' },
+          ] } }),
         secretInput: 'fake-token', activate: true, completion_mode: 'callback',
         completion_timeout_seconds: 300, poll_interval_seconds: 5 },
     });

@@ -127,6 +127,7 @@ public class ExternalAdapterConfigService {
         if (completionMode == null) {
             throw new ValidationException("completion_mode is required");
         }
+        ExternalGateRequestParameters.validateCompletion(config, completionMode);
         int timeout = normalizeTimeout(command.completionTimeoutSeconds());
         int pollInterval = normalizePollInterval(command.pollIntervalSeconds());
         validateCompletionModeAvailability(completionMode, timeout, pollInterval);
@@ -178,6 +179,9 @@ public class ExternalAdapterConfigService {
         }
         ExternalGateProviderPort.ProviderConfig config = providerRegistry.require(entity.getProviderType())
                 .parseAndValidate(command.configYaml() == null ? entity.getConfigYaml() : command.configYaml());
+        ExternalGateCompletionMode effectiveMode = command.completionMode() != null
+                ? command.completionMode() : entity.getCompletionMode();
+        ExternalGateRequestParameters.validateCompletion(config, effectiveMode);
         if (command.configYaml() != null) {
             entity.setConfigYaml(command.configYaml());
             entity.setConfigSha256(sha256(command.configYaml()));
@@ -186,8 +190,6 @@ public class ExternalAdapterConfigService {
             entity.setDisplayName(command.displayName().trim());
             entity.setActiveDisplayName(command.displayName().trim());
         }
-        ExternalGateCompletionMode effectiveMode = command.completionMode() != null
-                ? command.completionMode() : entity.getCompletionMode();
         int effectiveTimeout = normalizeTimeout(command.completionTimeoutSeconds() != null
                 ? command.completionTimeoutSeconds() : entity.getCompletionTimeoutSeconds());
         int effectivePollInterval = normalizePollInterval(command.pollIntervalSeconds() != null

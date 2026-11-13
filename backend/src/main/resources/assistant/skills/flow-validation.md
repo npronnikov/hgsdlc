@@ -14,7 +14,7 @@ description: "Что отбраковывает флоу и почему. Схе
 
 ## Структурные правила
 - `node id` уникальны; `start_node_id` существует; `failure_node_id` — ОБЯЗАТЕЛЬНО `terminal`.
-- Все узлы достижимы из `start_node_id` (BFS), иначе `Unreachable node: <id>`.
+- Все узлы, кроме терминала `failure_node_id`, достижимы из `start_node_id` по явным переходам (BFS), иначе `Unreachable node: <id>`. Терминал отказа достижим через неявный runtime-переход.
 - Вид ноды (`type`) фиксирован при создании.
 - Target каждого handler (включая кастомные `on_*`) обязан существовать — проверяется при сохранении: `Transition target not found for <route> on node: <nodeId> -> <target>`.
 

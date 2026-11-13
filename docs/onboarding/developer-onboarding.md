@@ -90,7 +90,7 @@
 
 **SCM Provider** — управляемая конфигурация интеграции с GitHub, Bitbucket/Bitbucket Cloud, Gitea-совместимым GitVerse или Source Control: API base URL, пользователь и credentials. Проекты и каталог ссылаются на provider, а runtime использует его для push и pull request.
 
-**MCP Server** — глобальная конфигурация Model Context Protocol server. AI-нода подключает сервер через `mcp_refs`; runtime делает snapshot конфигурации и materialize provider-specific настройки в workspace.
+**MCP Server** — глобальная или проектная конфигурация Model Context Protocol server. Проектная запись имеет приоритет над одноимённой глобальной, даже если выключена. AI-нода подключает сервер через `mcp_refs`; runtime делает snapshot конфигурации и materialize provider-specific настройки в workspace.
 
 **ACP Process / ACP Session** — ACP server process выбранного coding agent и логическая сессия внутри него. Process может обслуживать run между нодами и gate chat, а session создаётся через `newSession` или восстанавливается через `loadSession`.
 
@@ -209,7 +209,7 @@ Launch-команда в `Settings -> Runtime` запускает **ACP server**
 
 #### MCP servers для AI-ноды
 
-`mcp_refs` содержит canonical names включённых MCP servers из `Settings -> MCP Servers`.
+`mcp_refs` содержит canonical names MCP servers из настроек проекта или глобальных `Settings -> MCP Servers`. Сервер проекта перекрывает одноимённый глобальный; если проектной записи нет, используется глобальная. Выключенная проектная запись блокирует fallback.
 
 ```yaml
 - id: ai-use-team-tools
@@ -223,7 +223,7 @@ Launch-команда в `Settings -> Runtime` запускает **ACP server**
     transition: review
 ```
 
-При создании run runtime делает snapshot только реально используемых MCP definitions. Перед AI turn `McpWorkspaceMaterializer` разрешает secrets/environment bindings, формирует provider-specific config и дополнительные CLI arguments/environment. Неполная конфигурация попадает в run response как MCP warnings; secret values через REST обратно не выдаются.
+До запуска `POST /api/runs/mcp-preflight` проверяет ссылки в контексте проекта и Flow; проблемы блокируют запуск в UI. При создании run runtime делает snapshot только реально используемых MCP definitions. Перед AI turn `McpWorkspaceMaterializer` разрешает secrets/environment bindings, формирует provider-specific config и дополнительные CLI arguments/environment. Неполная конфигурация попадает в run response как MCP warnings; secret values через REST обратно не выдаются.
 
 **`human_approval`** — точка ревью. Останавливает run, оператор видит git-diff, артефакты, лог. Решает: принять или отправить на доработку.
 
@@ -551,7 +551,7 @@ nodes:
     subagent_refs:               # Только для ai
       - reviewer@1.0
 
-    mcp_refs:                    # Только для ai; canonical names из Settings
+    mcp_refs:                    # Только для ai; canonical names проектных/глобальных MCP
       - team-tools
 
     produced_artifacts:          # Что нода создаёт
@@ -1571,10 +1571,16 @@ classDiagram
 - **Runtime Audit / Agent Audit / Review Audit** читают `/api/runs/{runId}/audit`; UI показывает весь журнал, agent events или только `gate_approved`/`gate_rework_requested`;
 - **Artifacts** показывает версии артефактов run и загружает содержимое выбранной версии;
 - **Delta Summary** совместно показывает run, node executions и artifacts;
-- **Flow Debugger** редактирует draft YAML, запускает `debug_mode=true`, показывает graph/timeline/logs и позволяет retry/cancel/recover;
+- **Flow Debugger** редактирует draft YAML, запускает `debug_mode=true` с локальной финальной публикацией, показывает graph/timeline/logs и позволяет retry/cancel/recover. Для новых Run поддерживает продолжение с checkpoint конкретной попытки после ошибки или остановки до публикации, совместимые изменения инструкций/Skills/Subagents и новую AI-сессию; [сценарий и ограничения](../user-guide/flow-authoring/validation-and-debug.md);
 - **Run tree, changes, diff, node log и file endpoints** питают Run Console, Gate Workbench и debugger.
 
 `/prompt-package` сейчас является статической демонстрационной страницей с примером `system_header`; фактический rendered prompt сохраняется в `.hgsdlc/nodes/<nodeId>/attempt-<n>/prompt.md` и в payload события `prompt_package_built`. Не следует воспринимать этот экран как live preview конкретного run.
+
+### Бенчмарки
+
+В 2.4 конфигурация бенчмарка (`benchmarks`) отделена от его прогонов (`benchmark_runs`). API `/api/benchmark` обслуживает корзины исходных Run, конфигурации, запуск кандидатов и отчёты Final Judge. Кейсы используют завершённые рабочие Run с доступным workspace; конфигурация и состав корзины фиксируются для каждого прогона. Процессные метрики и оценки судьи хранятся отдельно; решение пользователя связано с версией рекомендации.
+
+Начните с [руководства](../benchmark-runs.md) и [описания миграции](../benchmark-migration.md). Ключевые сервисы: `BenchmarkDefinitionService`, `BenchmarkRunService`, `BenchmarkBasketService`, `BenchmarkJudgeService`, `BenchmarkReportService`. Старые suites/tasks и `projects.bench_tasks_dir` удалены.
 
 ### Platform Settings
 
@@ -1587,7 +1593,7 @@ classDiagram
 - **API Keys** — machine access; исходящие webhooks настраиваются отдельно для каждого проекта;
 - **Настройки сервера** — параметры сбора метрик и очистки воркспейсов runs; **Мониторинг** — график CPU/RAM, свободное место и журналы.
 
-Просмотр настроек доступен platform operators, а изменение защищено отдельными authorization checks. MCP-конфигурацию изменяет только `ADMIN`; preview показывает, как она будет материализована для выбранного coding agent.
+Просмотр настроек доступен platform operators, а изменение защищено отдельными authorization checks. Глобальную MCP-конфигурацию изменяет только `ADMIN`; проектную — пользователь с правом редактировать проект, кроме `PRODUCT_OWNER` без платформенной роли (`requireProjectMcpManage`). Preview показывает, как конфигурация будет материализована для выбранного coding agent.
 
 ### SCM Providers и публикационные шаблоны проекта
 
@@ -1614,7 +1620,7 @@ SCM provider хранит API base URL, username и token, используем�
 
 ### MCP Servers
 
-MCP server создаётся в `/api/settings/mcp-servers` под устойчивым `canonical_name`. Flow перечисляет нужные серверы в `node.mcp_refs`; при создании run `McpRunSnapshotService` фиксирует их конфигурацию, поэтому последующее редактирование Settings не меняет уже запущенный run. Перед AI turn `McpWorkspaceMaterializer` формирует agent-specific config в workspace. Disabled или неизвестная ссылка даёт validation/warning до обращения к агенту; секреты не следует помещать в Flow YAML.
+Глобальный MCP server создаётся в `/api/settings/mcp-servers`, проектный — в `/api/projects/{projectId}/mcp-servers`, под устойчивым `canonical_name`. Проектный список содержит и глобальные записи с признаком перекрытия. Flow перечисляет нужные серверы в `node.mcp_refs`; при создании run `McpRunSnapshotService` фиксирует их конфигурацию, поэтому последующее редактирование Settings не меняет уже запущенный run. Перед AI turn `McpWorkspaceMaterializer` формирует agent-specific config в workspace. Disabled или неизвестная эффективная ссылка возвращает `MCP_REF_DISABLED` / `MCP_REF_NOT_FOUND` на preflight; секреты не следует помещать в Flow YAML.
 
 ### Webhooks
 

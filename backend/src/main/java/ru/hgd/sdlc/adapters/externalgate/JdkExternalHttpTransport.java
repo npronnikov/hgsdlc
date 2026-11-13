@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.externalgate;
 
 import jakarta.annotation.PreDestroy;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateRedactor;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ExternalGateHttpRequest;
@@ -70,20 +71,20 @@ public class JdkExternalHttpTransport implements ExternalHttpTransportPort {
 
     @Override
     public ExternalGateHttpResponse execute(ExternalGateHttpRequest request, Duration timeout) {
-        HttpRequest.Builder builder = HttpRequest.newBuilder()
-                .uri(URI.create(request.url()))
-                .timeout(timeout)
-                .version(HttpClient.Version.HTTP_1_1);
-        if (request.headers() != null) {
-            request.headers().forEach(builder::header);
-        }
-        String method = request.method() == null ? "GET" : request.method().toUpperCase();
-        if ("GET".equals(method)) {
-            builder.GET();
-        } else {
-            builder.method(method, HttpRequest.BodyPublishers.ofString(request.body() == null ? "" : request.body()));
-        }
         try {
+            HttpRequest.Builder builder = HttpRequest.newBuilder()
+                    .uri(URI.create(request.url()))
+                    .timeout(timeout)
+                    .version(HttpClient.Version.HTTP_1_1);
+            if (request.headers() != null) {
+                request.headers().forEach(builder::header);
+            }
+            String method = request.method() == null ? "GET" : request.method().toUpperCase();
+            if ("GET".equals(method)) {
+                builder.GET();
+            } else {
+                builder.method(method, HttpRequest.BodyPublishers.ofString(request.body() == null ? "" : request.body()));
+            }
             HttpResponse<InputStream> response =
                     httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
             // JDK отдаёт имена заголовков в нижнем регистре — делаем lookup
@@ -97,22 +98,22 @@ public class JdkExternalHttpTransport implements ExternalHttpTransportPort {
             return new ExternalGateHttpResponse(response.statusCode(), headers,
                     readCapped(response.body(), properties.getMaxResponseBytes()));
         } catch (HttpTimeoutException ex) {
-            throw new ExternalGateTransportException("response timeout: " + request.url(), true, ex);
+            throw new ExternalGateTransportException("response timeout: " + ExternalGateRedactor.safeUrl(request.url()), true, null);
         } catch (SocketTimeoutException ex) {
-            throw new ExternalGateTransportException("socket timeout: " + request.url(), true, ex);
+            throw new ExternalGateTransportException("socket timeout: " + ExternalGateRedactor.safeUrl(request.url()), true, null);
         } catch (ConnectException | UnknownHostException ex) {
-            throw new ExternalGateTransportException("connection failed: " + request.url(), false, ex);
+            throw new ExternalGateTransportException("connection failed: " + ExternalGateRedactor.safeUrl(request.url()), false, null);
         } catch (BodyReadTimeoutException ex) {
             // тело зависло и наш watchdog закрыл стрим; запрос был отправлен —
             // повтор триггера небезопасен, классифицируем как «возможно ушёл»
-            throw new ExternalGateTransportException("body read timeout: " + request.url(), true, ex);
+            throw new ExternalGateTransportException("body read timeout: " + ExternalGateRedactor.safeUrl(request.url()), true, null);
         } catch (IOException ex) {
-            throw new ExternalGateTransportException("transport failure: " + request.url(), true, ex);
+            throw new ExternalGateTransportException("transport failure: " + ExternalGateRedactor.safeUrl(request.url()), true, null);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new ExternalGateTransportException("interrupted: " + request.url(), false, ex);
+            throw new ExternalGateTransportException("interrupted: " + ExternalGateRedactor.safeUrl(request.url()), false, null);
         } catch (IllegalArgumentException ex) {
-            throw new ExternalGateTransportException("invalid url: " + request.url(), false, ex);
+            throw new ExternalGateTransportException("invalid url: " + ExternalGateRedactor.safeUrl(request.url()), false, null);
         }
     }
 

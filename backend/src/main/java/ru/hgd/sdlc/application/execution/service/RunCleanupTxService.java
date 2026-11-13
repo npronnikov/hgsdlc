@@ -35,6 +35,12 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class RunCleanupTxService {
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private javax.sql.DataSource dataSource;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
     private final GateChatStore gateChatStore;
     private final ExecutionAuditEventRepository auditEventRepository;
     private final ExecutionArtifactVersionRepository artifactVersionRepository;
@@ -56,6 +62,16 @@ public class RunCleanupTxService {
      */
     @Transactional
     public void purgeRunData(List<UUID> runIds, List<UUID> gateIds, Instant now) {
+        purgeRunData(runIds, gateIds, now, false);
+    }
+
+    @Transactional
+    public void purgeRunData(List<UUID> runIds, List<UUID> gateIds, Instant now, boolean includeBenchmarkRuns) {
+        purgeRunData(runIds, gateIds, now, includeBenchmarkRuns, "system");
+    }
+
+    @Transactional
+    public void purgeRunData(List<UUID> runIds, List<UUID> gateIds, Instant now, boolean includeBenchmarkRuns, String actor) {
         // Candidate discovery is outside this transaction. Lock and recheck before
         // deleting anything so a concurrent Retry reservation cannot be bypassed.
         for (UUID runId : runIds.stream().sorted().toList()) {
@@ -68,6 +84,31 @@ public class RunCleanupTxService {
                         && externalGateBindingRepository.existsByRunIdAndDeletedAdapter(runId));
             if (!purgeable || run.getExternalGateRetryReservedAt() != null) {
                 throw new ConflictException("Run changed before purge: " + runId);
+            }
+            if (run.isBenchmarkProtected() && !includeBenchmarkRuns) {
+                throw new ConflictException("Protected benchmark Run requires explicit operator purge: " + runId);
+            }
+        }
+        if (includeBenchmarkRuns) allowProtectedDeleteInCurrentPostgresTransaction();
+        if (jdbcTemplate != null) {
+            String idsJson = "[" + runIds.stream().map(id -> "\"" + id + "\"")
+                    .collect(java.util.stream.Collectors.joining(",")) + "]";
+            jdbcTemplate.update("INSERT INTO run_purge_audit(id,actor,included_benchmark_runs,run_uuids_json,purged_at) VALUES(?,?,?,?,?)",
+                    UUID.randomUUID(), actor == null || actor.isBlank() ? "system" : actor,
+                    includeBenchmarkRuns, idsJson, now);
+            if (includeBenchmarkRuns) {
+                for (UUID runId : runIds) {
+                    jdbcTemplate.update("""
+                            UPDATE benchmark_basket_cases SET health_status='UNAVAILABLE',
+                                health_reason='Source Run explicitly purged', checked_at=?
+                            WHERE source_run_id=?
+                            """, now, runId);
+                    jdbcTemplate.update("""
+                            UPDATE benchmark_run_cases SET availability_status='UNAVAILABLE',
+                                health_reason='Source or candidate Run explicitly purged', health_checked_at=?
+                            WHERE source_run_id=? OR candidate_run_id=?
+                            """, now, runId, runId);
+                }
             }
         }
         clearRunReferences(runIds, now);
@@ -86,6 +127,19 @@ public class RunCleanupTxService {
         runRepositoryRepository.deleteByRunIdIn(runIds);
         runRepository.deleteByIdIn(runIds);
         externalGatePurgeRepository.finalizeDeletedAdapters();
+    }
+
+    private void allowProtectedDeleteInCurrentPostgresTransaction() {
+        if (dataSource == null) return; // unit tests construct the service directly
+        var connection = org.springframework.jdbc.datasource.DataSourceUtils.getConnection(dataSource);
+        try {
+            if (!"PostgreSQL".equals(connection.getMetaData().getDatabaseProductName())) return;
+            try (var statement = connection.createStatement()) {
+                statement.execute("SET LOCAL hgsdlc.allow_benchmark_purge = 'true'");
+            }
+        } catch (java.sql.SQLException ex) {
+            throw new IllegalStateException("Could not authorize protected Run purge", ex);
+        }
     }
 
     private void clearRunReferences(List<UUID> runIds, Instant now) {

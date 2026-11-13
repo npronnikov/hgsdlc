@@ -13,6 +13,7 @@ import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
@@ -124,6 +125,16 @@ class ProjectAutonomyControllerTest extends RuntimeIntegrationTestBase {
         saveGate(previousGone, "clarify", GateKind.HUMAN_INPUT, GateStatus.APPROVED, previousRunTime.plusSeconds(3 * 60 * 60L), previousRunTime.plusSeconds(3 * 60 * 60L + 10 * 60L));
 
         saveRun("benchmark:ignored@1.0", currentRunTime, completedSnapshot("{\"nodes\":[]}", false, RunGateMode.REQUIRE_ALL_GATES, RunStatus.COMPLETED));
+        // Benchmark candidates use production flow names; their gates must not affect either period.
+        for (Instant finishedAt : java.util.List.of(currentRunTime, previousRunTime)) {
+            RunEntity benchmark = completedSnapshot(
+                    "{\"nodes\":[{\"id\":\"clarify\",\"type\":\"human_input\"},{\"id\":\"done\",\"type\":\"terminal\"}]}",
+                    false, RunGateMode.REQUIRE_ALL_GATES, RunStatus.COMPLETED);
+            benchmark.setLaunchSource(RunLaunchSource.BENCHMARK);
+            benchmark = saveRun("flow-a@1.0", finishedAt, benchmark);
+            saveGate(benchmark, "clarify", GateKind.HUMAN_INPUT, GateStatus.REWORK_REQUESTED,
+                    finishedAt.minusSeconds(60 * 60L), finishedAt);
+        }
         saveRun("flow-debug@1.0", currentRunTime, debugSnapshot("{\"nodes\":[]}", RunStatus.COMPLETED));
         saveRun("flow-failed@1.0", currentRunTime, completedSnapshot("{\"nodes\":[]}", false, RunGateMode.REQUIRE_ALL_GATES, RunStatus.FAILED));
         saveRunWithoutFinishedAt("flow-open@1.0", currentRunTime);

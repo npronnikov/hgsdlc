@@ -4,44 +4,52 @@ title: Comparative testing
 group: Quality evaluation
 order: 30
 status: experimental
-last_updated: 2026-09-25
+last_updated: 2026-11-11
 id: BEN-001
 domain: benchmarks
 ---
 
 # Comparative testing
 
-Want to understand which model or Flow version handles your tasks better? Run them on the same set of examples and compare the results. Each variant is evaluated separately; you can export the data or use it for another evaluation.
+A benchmark is a saved comparison configuration: a reference Flow, a challenger Flow, a basket of source Runs, a gate mode, and Final Judge settings. You can launch the same benchmark more than once. Each run has its own cases, candidate Runs, evaluations, and report.
 
-## Who can use it
+## Access
 
-**Experimental capability** for `ADMIN` and `FLOW_CONFIGURATOR`. The section is hidden from the main menu. Open `/benchmark` in the installed application.
+The `/benchmark` section is available to users with the `ADMIN` or `FLOW_CONFIGURATOR` role and access to the project.
 
-## Before you begin
+## Create and launch
 
-Prepare a project, a task directory on the server, compatible Flows, agents, and models. For automatic evaluation, select a judge Flow. A task's reference answer is passed to evaluation but is not used as ordinary input to the variant being tested.
+1. Open `/benchmark/new`, then select a project, a published Reference Flow, and a published Challenger Flow or its draft.
+2. Add completed production Runs of the reference Flow to the basket. Their workspaces must be available.
+3. Configure gates and the Final Judge. **Save** creates the benchmark without launching a run.
+4. On the benchmark page, select **Launch**. Select **Run again** for another full run.
+5. Open a run from the benchmark's history to inspect case progress, evaluations, and the summary.
 
-## How to run a comparison
+Editing benchmark settings affects only future runs. Launch freezes the configuration and basket contents and checks the source Runs again. If their workspaces changed or were cleaned up, the launch is rejected without creating a run.
 
-1. Open `/benchmark/new` and select a project.
-2. Add the tasks and variants you want to compare, then configure evaluation.
-3. Create a test suite. Each variant × task pair gets a cell with its own result.
-4. Monitor execution and compare scores. If an error occurs, you can rerun the cell or just its evaluation.
-5. If the automatic evaluation needs correcting, add an explicit override with a comment.
-6. Export the results. You can cancel an unfinished test suite.
+A saved benchmark can exist without any runs. A run moves from `RUNNING` to `COMPLETED` after all cases reach a terminal state. `COMPLETED` does not mean that every case succeeded; inspect individual cases for errors. If a Final Judge evaluation fails, you can retry that case's evaluation without rerunning all cases.
 
-## How to read the result
+## Evaluation and management
 
-The summary shows execution results and scores by variant. Agent errors and judge errors belong to a specific cell — open its details first. A manual override changes the score but does not rerun the task.
+The Final Judge compares both results against the same task; only the challenger receives a verdict. You can select a model, Skills, and Subagents, and extend the instruction and result schema. Case details show evaluations, process metrics, token usage, and judge logs. Re-evaluation retains history and requires the source Runs and evidence to remain available.
 
-The comparison applies to the selected tasks and conditions. Running a model again may produce a different answer, so one successful result does not guarantee the same outcome on the next task.
+The summary shows the share of valid comparisons. It does not select a winner while any case lacks a valid comparison; a challenger `FAIL` in any case keeps the reference recommendation. The user's decision is recorded separately.
 
-## Where to find it
+You can cancel an active case or delete a finished run. A benchmark with active runs cannot be deleted. Source and candidate Runs remain protected from automatic cleanup; operators must explicitly include protected Runs in a manual purge to delete them.
 
-In the application: `/benchmark`, `/benchmark/new`, `/benchmark/{suiteId}`.
+If the Challenger is a draft, do not edit or delete it until the run finishes: each candidate Run reads the current draft when created. Use a published version for repeatable comparisons.
+
+## Routes
+
+- Benchmark registry: `/benchmark`
+- Create: `/benchmark/new`
+- Settings and run history: `/benchmark/{benchmarkId}`
+- Individual run report: `/benchmark/runs/{runId}`
 
 ## Further reading
 
+- [Detailed benchmark guide](../../../../benchmark-runs.md) (Russian)
+- [Upgrade to 2.4.0](../../../../releases/upgrade-2.3.1-to-2.4.0.md) (Russian)
+
 - [Launching a Flow](../execution/run-launch.md)
 - [Run Console and audit](../observability/run-observability.md)
-- [Capability map](../../capability-map.md)

@@ -331,7 +331,7 @@ describe('FlowEditorPage graph canvas', () => {
     document.body.innerHTML = '';
   });
 
-  it('shows the only flow action as a primary button', () => {
+  it('shows create-version for published flows only when there is no draft, without offering debug', () => {
     const startDraftFromPublished = vi.fn();
     testState.editor = buildEditor('TB', {
       canManageCatalog: true,
@@ -341,13 +341,20 @@ describe('FlowEditorPage graph canvas', () => {
       draftForMajor: null,
       startDraftFromPublished,
     });
-    render(<FlowEditorPage />);
+    const { rerender } = render(<FlowEditorPage />);
 
     expect(screen.queryByRole('button', { name: /Actions/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Debug run/ })).not.toBeInTheDocument();
     const action = screen.getByRole('button', { name: /Create new version 1\.1/ });
     expect(action).toHaveClass('ant-btn-primary');
     fireEvent.click(action);
     expect(startDraftFromPublished).toHaveBeenCalledOnce();
+
+    testState.editor = { ...testState.editor, draftForMajor: { version: '1.1', status: 'draft' } };
+    rerender(<FlowEditorPage />);
+
+    expect(screen.queryByRole('button', { name: /Debug run/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Actions|Create new version/ })).not.toBeInTheDocument();
   });
 
   it.each([true, false])('shows the selected snapshot when YAML was initially open: %s', (yamlOpen) => {

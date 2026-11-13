@@ -56,6 +56,11 @@ public class AssistantAcpAdapter implements AssistantAcpPort {
     }
 
     @Override
+    public void replaceBenchmarkArtifacts(String sessionKey, java.util.Map<String, String> files) {
+        sessionStore.replaceBenchmarkArtifacts(sessionKey, files);
+    }
+
+    @Override
     public void refreshAdminArtifacts(String sessionKey) {
         sessionStore.refreshAdminArtifacts(sessionKey);
     }

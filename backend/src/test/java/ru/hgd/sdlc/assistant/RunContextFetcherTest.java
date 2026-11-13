@@ -81,7 +81,7 @@ class RunContextFetcherTest {
         StringBuilder blocks = new StringBuilder();
         fetcher.fetchRunBlocks(blocks, authorized, user, screen,
                 new PageDataFence.Budget(PageDataFence.TOTAL_PAGE_DATA_BUDGET),
-                new LinkedHashMap<>(), new LinkedHashSet<>(), dedup);
+                new LinkedHashMap<>(), new LinkedHashSet<>(), dedup, null);
         return blocks.toString();
     }
 

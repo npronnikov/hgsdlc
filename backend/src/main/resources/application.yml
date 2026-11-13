@@ -24,21 +24,8 @@ spring:
     scheduling:
       pool:
         size: 4
-    # applicationTaskExecutor: по умолчанию 8 core + НЕОГРАНИЧЕННАЯ очередь.
-    # На нём работают dispatch запусков/шагов run (RuntimeCommandService,
-    # BenchRunLauncher, RunPublishService) и async MVC (стримы ассистента).
-    # При зависании ACP-агентов очередь копится бесконечно, удерживая
-    # request/response scope каждой задачи — утечка памяти и тихая потеря
-    # ёмкости. Ограничиваем очередь (500 — с запасом над нормальной
-    # нагрузкой) и даём пулу расти до 16 потоков до отбоя;
-    # RejectedExecutionException ловится в RuntimeCommandService (warn
-    # task_submission_rejected). См. wf_68069663 #6.
-    execution:
-      pool:
-        core-size: 8
-        max-size: 16
-        queue-capacity: 500
-        keep-alive: 60s
+    # The shared applicationTaskExecutor is configured in RuntimeExecutorConfig;
+    # core=max=max(8, ACP total + 4), updated when runtime settings change.
   datasource:
     url: ${DB_URL:jdbc:h2:mem:hgsdlc;DB_CLOSE_DELAY=-1;MODE=PostgreSQL}
     username: ${DB_USERNAME:sa}
@@ -57,7 +44,7 @@ spring:
       path: /h2-console
 
 app:
-  version: 2.3.2
+  version: 2.4.0
   nightly: false
 
 auth:

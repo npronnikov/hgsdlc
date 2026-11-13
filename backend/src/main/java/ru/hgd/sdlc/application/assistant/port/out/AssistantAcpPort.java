@@ -28,4 +28,7 @@ public interface AssistantAcpPort {
 
     // Свежий срез лога приложения в воркспейс сессии; тихий no-op без живой сессии.
     void refreshAdminArtifacts(String sessionKey);
+
+    /** Replaces the previous turn's sanitized benchmark snapshot; empty files clear it. */
+    void replaceBenchmarkArtifacts(String sessionKey, java.util.Map<String, String> files);
 }

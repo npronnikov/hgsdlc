@@ -677,7 +677,6 @@ export function FlowEditorPage(): JSX.Element {
     isCreateMode,
     startedInCreateMode,
     status: currentStatus,
-    draftForMajor: Boolean(draftForMajor),
   });
   const [isCanvasFullscreen, toggleCanvasFullscreen] = useFullscreen(canvasCardRef);
   const flowCanvasKey = nodes[0]?.data?.edgeDirection || 'none';

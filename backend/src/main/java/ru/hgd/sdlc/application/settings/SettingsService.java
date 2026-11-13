@@ -33,6 +33,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String ACP_IDLE_TIMEOUT_SECONDS_KEY = "runtime.acp_idle_timeout_seconds";
     public static final String ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY = "runtime.acp_gate_idle_timeout_seconds";
     public static final String ACP_MAX_LIVE_PROCESSES_KEY = "runtime.acp_max_live_processes";
+    public static final String BENCHMARK_MAX_SESSIONS_KEY = "runtime.benchmark_max_sessions";
     public static final String ASSISTANT_MAX_SESSIONS_KEY = "runtime.assistant_max_sessions";
     public static final String ASSISTANT_TURN_TIMEOUT_SECONDS_KEY = "runtime.assistant_turn_timeout_seconds";
     public static final String ASSISTANT_CHARS_PER_TOKEN_KEY = "runtime.assistant_chars_per_token";
@@ -99,6 +100,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
                 command.acpGateIdleTimeoutSeconds(),
                 command.acpMaxLiveProcesses(),
                 command.assistantMaxSessions(),
+                command.benchmarkMaxSessions(),
                 command.assistantCharsPerToken(),
                 command.assistantStalenessMarginTokens(),
                 command.assistantTurnTimeoutSeconds(),
@@ -227,6 +229,15 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
 
     public Optional<SystemSetting> getAcpMaxLiveProcessesSetting() {
         return systemSettingStore.getAcpMaxLiveProcessesSetting();
+    }
+
+    @org.springframework.transaction.annotation.Transactional(readOnly = true)
+    public AcpCapacityLimits getAcpCapacityLimits() {
+        return systemSettingStore.getAcpCapacityLimits();
+    }
+
+    public int getBenchmarkMaxSessions() {
+        return getAcpCapacityLimits().benchmark();
     }
 
     public int getAssistantMaxSessions() {
@@ -501,6 +512,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
             int acpGateIdleTimeoutSeconds,
             int acpMaxLiveProcesses,
             int assistantMaxSessions,
+            int benchmarkMaxSessions,
             int assistantCharsPerToken,
             int assistantStalenessMarginTokens,
             int assistantTurnTimeoutSeconds,

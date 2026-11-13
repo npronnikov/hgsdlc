@@ -53,6 +53,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 @RequiredArgsConstructor
@@ -93,6 +94,8 @@ public class RunLifecycleService {
     private final RunUserFileService runUserFileService;
     private final WorkspacePort workspacePort;
     private final RunWorkflowLockService runWorkflowLockService;
+    private final DebugWorkerEpochService workerEpochs;
+    private final Set<UUID> activeStarts = ConcurrentHashMap.newKeySet();
     private ExecutionAuditEventRepository continuationAudits;
     private RunRepositoryRepository continuationRepositories;
     private DebugContinuationTxService continuationTx;
@@ -133,8 +136,9 @@ public class RunLifecycleService {
             throw new ru.hgd.sdlc.domain.shared.ConflictException("Draft changed before debug launch; refresh launch parameters");
         }
         if (flowVersion.getStatus() != FlowStatus.PUBLISHED) {
-            boolean draftDebugOk = debugMode && flowVersion.getStatus() == FlowStatus.DRAFT;
-            if (!draftDebugOk) {
+            boolean draftLaunchOk = flowVersion.getStatus() == FlowStatus.DRAFT
+                    && (debugMode || launchSource == RunLaunchSource.BENCHMARK);
+            if (!draftLaunchOk) {
                 throw new ValidationException("Flow is not published: " + command.flowCanonicalName());
             }
         }
@@ -257,17 +261,26 @@ public class RunLifecycleService {
                 ? RunPublishStatus.PENDING
                 : RunPublishStatus.SKIPPED;
 
+        String environmentJson = jsonPayloads.toJson(command.env() == null ? Map.of() : command.env());
+        String createdBy = identityPort.resolveActorId(user);
+        externalGateBindingService.validateParameters(RunEntity.builder()
+                        .id(runId).projectId(project.getId()).flowCanonicalName(flowVersion.getCanonicalName())
+                        .targetBranch(normalizedBranch).workBranch(workBranch)
+                        .featureRequest(command.featureRequest().trim()).createdBy(createdBy)
+                        .environmentJson(environmentJson).build(),
+                flowModel, command.externalGateBindings(), selectedRepositories.stream()
+                        .map(repository -> Map.of("repo_url", repository.getRepoUrl(), "work_branch", workBranch))
+                        .toList());
+
         var runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), runId);
         List<RunUserFileService.StoredUserFile> storedUserFiles = List.of();
         McpRunSnapshot mcpSnapshot;
         Instant createdAt;
-        String createdBy;
         RunEntity run;
         try {
             storedUserFiles = runUserFileService.storeUserFiles(runWorkspaceRoot, command.userFiles());
             workspaceFs.createDirectories(runWorkspaceRoot);
 
-            String environmentJson = jsonPayloads.toJson(command.env() == null ? Map.of() : command.env());
             String launchParamsJson = jsonPayloads.toJson(new RunLaunchSnapshot(
                     command.featureRequest().trim(),
                     aiSessionMode.apiValue(),
@@ -312,7 +325,6 @@ public class RunLifecycleService {
             createdAt = clockPort.now();
             String flowSnapshotJson = jsonPayloads.toJson(flowModel);
             String manifestJson = jsonPayloads.toJson(manifestEntries);
-            createdBy = identityPort.resolveActorId(user);
             java.util.concurrent.atomic.AtomicInteger selectionOrder = new java.util.concurrent.atomic.AtomicInteger();
             List<RunRepositoryEntity> runRepositories = selectedRepositories.stream()
                     .<RunRepositoryEntity>map(projectRepo -> RunRepositoryEntity.builder()
@@ -493,21 +505,29 @@ public class RunLifecycleService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void startRun(UUID runId) {
-        // per-run лок: повторный dispatch ещё CREATED-рана не даёт двум потокам
-        // одновременно пройти ветку RUNNING и застукать один и тот же граф
-        runWorkflowLockService.withLock(runId, () -> startRunLocked(runId));
+        if (runWorkflowLockService.withLock(runId, () -> prepareStartLocked(getRunEntity(runId)))) {
+            executePreparedRun(runId);
+        }
     }
 
-    private void startRunLocked(UUID runId) {
-        RunEntity run = getRunEntity(runId);
+    private boolean prepareStartLocked(RunEntity run) {
+        UUID runId = run.getId();
+        if (activeStarts.contains(runId)) {
+            return false;
+        }
         if (run.getStatus() == RunStatus.CREATED) {
             run = runStateTxService.markRunStarted(runId, clockPort.now());
         }
-        if (run.getStatus() == RunStatus.RUNNING) {
-            cleanupWorkspacesIfLowDisk();
-            runWorkspaceBootstrap.ensureWorkspacePrepared(run);
-            runTickSafely(runId);
+        if (run.getStatus() != RunStatus.RUNNING) {
+            return false;
         }
+        cleanupWorkspacesIfLowDisk();
+        runWorkspaceBootstrap.ensureWorkspacePrepared(run);
+        // Reserve the worker before releasing the lock so cancellation and debug
+        // continuation cannot observe a quiescent run before the tick starts.
+        workerEpochs.register(runId);
+        activeStarts.add(runId);
+        return true;
     }
 
     // best-effort: уборка не должна валить старт рана
@@ -540,20 +560,27 @@ public class RunLifecycleService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RunEntity resumeRun(UUID runId) {
         // per-run лок сериализует resume с зачисткой воркспейса и гейт-решениями
-        return runWorkflowLockService.withLock(runId, () -> resumeRunLocked(runId));
+        if (runWorkflowLockService.withLock(runId, () -> prepareResumeLocked(runId))) {
+            executePreparedRun(runId);
+        }
+        return getRunEntity(runId);
     }
 
-    private RunEntity resumeRunLocked(UUID runId) {
+    private boolean prepareResumeLocked(UUID runId) {
         RunEntity run = getRunEntity(runId);
+        if (run.isBenchmarkProtected() && run.getLaunchSource() != RunLaunchSource.BENCHMARK) {
+            throw new ConflictException("Protected benchmark source Run cannot be resumed");
+        }
         if (run.getClearedAt() != null) {
             throw new ConflictException("Run workspace was cleaned: run continuation is unavailable, restart the whole flow instead");
         }
         if (run.getStatus() == RunStatus.CREATED || run.getStatus() == RunStatus.RUNNING) {
-            startRun(runId);
-        } else if (run.getStatus() == RunStatus.WAITING_PUBLISH) {
+            return prepareStartLocked(run);
+        }
+        if (run.getStatus() == RunStatus.WAITING_PUBLISH) {
             runPublishService.dispatchPublish(runId);
         }
-        return getRunEntity(runId);
+        return false;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -592,6 +619,9 @@ public class RunLifecycleService {
 
     private RunEntity retryRunLocked(UUID runId, User user) {
         RunEntity run = getRunEntity(runId);
+        if (run.isBenchmarkProtected()) {
+            throw new ConflictException("Protected benchmark Run cannot be retried");
+        }
         if (run.isDebugMode()) {
             throw new ConflictException("DEBUG_CONTINUATION_REQUIRED");
         }
@@ -725,12 +755,15 @@ public class RunLifecycleService {
                 + ". Retry publish or cancel the blocking run, then start a new run.";
     }
 
-    private void runTickSafely(UUID runId) {
+    private void executePreparedRun(UUID runId) {
         try {
             runStepService.processRunStep(runId);
         } catch (RuntimeException ex) {
             log.error("runtime tick failed after commit for run_id={}", runId, ex);
             throw ex;
+        } finally {
+            activeStarts.remove(runId);
+            workerEpochs.complete(runId);
         }
     }
 

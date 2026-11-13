@@ -35,7 +35,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 @Component
 public class AcpProcessManager implements AcpProcessLifecyclePort {
@@ -51,8 +50,13 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     private final ApplicationEventPublisher eventPublisher;
     private final AcpProcessLauncher processLauncher;
     private final ConcurrentHashMap<UUID, AcpRunProcess> processes = new ConcurrentHashMap<>();
-    private final AtomicInteger assistantLiveProcessCount = new AtomicInteger();
-    private final AtomicInteger transientLiveProcessCount = new AtomicInteger();
+    private enum Consumer { RUN, BENCHMARK, ASSISTANT, MODEL_PROBE }
+    // Reservations include starting processes. Assistant/probe owners retain their reservation
+    // until their external process is stopped; Runs transfer it into the process registry.
+    private final Map<UUID, Consumer> reservations = new java.util.HashMap<>();
+    private final java.util.Set<UUID> benchmarkProcesses = new java.util.HashSet<>();
+    private final java.util.Set<UUID> judgeOwners = new java.util.HashSet<>();
+    private boolean benchmarkJudgePending;
     private volatile boolean shuttingDown;
 
     @Autowired
@@ -130,6 +134,11 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             String mcpConfigFingerprint,
             Path stderrDumpPath
     ) {
+        // This check shares the process monitor with stop(), including when
+        // a worker retries an ACP call after cancellation closed the connection.
+        if (runRepository.findById(run.getId()).map(RunEntity::getStatus).orElse(null) == RunStatus.CANCELLED) {
+            throw new AcpRuntimeException("RUN_CANCELLED", "Run cancelled by user");
+        }
         String normalizedFingerprint = TextUtil.trimToNull(mcpConfigFingerprint) == null ? "" : mcpConfigFingerprint;
         AcpRunProcess existing = processes.get(run.getId());
         if (existing != null && existing.process().isAlive()) {
@@ -145,24 +154,21 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             }
         }
         processes.remove(run.getId());
-        int maxLive = settingsService.getAcpMaxLiveProcesses();
-        tryEvictLeastRecentlySeenIdleGateProcess(maxLive);
-        int live = liveCount();
-        if (live >= maxLive) {
-            throw new AcpProcessLimitReachedException(
-                    "ACP process limit reached",
-                    Map.of(
-                            "max_live_processes", maxLive,
-                            "live_processes", live,
-                            "run_id", run.getId().toString(),
-                            "coding_agent", codingAgent
-                    )
-            );
+        if (judgeOwners.contains(run.getId())) reservations.put(run.getId(), Consumer.BENCHMARK);
+        Consumer consumer = run.getLaunchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK
+                ? Consumer.BENCHMARK : Consumer.RUN;
+        try {
+            reserveSlot(run.getId(), consumer);
+        } catch (AcpProcessLimitReachedException ex) {
+            Map<String, Object> details = new java.util.HashMap<>(ex.getDetails());
+            details.put("run_id", run.getId().toString());
+            details.put("coding_agent", codingAgent);
+            throw new AcpProcessLimitReachedException(ex.getMessage(), details);
         }
 
-        Path workspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
         AcpProcessLauncher.StartedAcpProcess started = null;
         try {
+            Path workspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
             started = processLauncher.start(
                     codingAgent,
                     workspaceRoot,
@@ -184,13 +190,24 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
                     new AcpRunProcess.State(AcpProcessStatus.IDLE, now)
             );
             processes.put(run.getId(), runProcess);
+            reservations.remove(run.getId());
+            if (consumer == Consumer.BENCHMARK) benchmarkProcesses.add(run.getId());
+            else benchmarkProcesses.remove(run.getId());
             writeProcessMarker(runProcess);
             persistProcessState(run.getId(), runProcess, AcpProcessStatus.IDLE, started.process().pid());
             return runProcess;
         } catch (IOException ex) {
+            processes.remove(run.getId());
+            benchmarkProcesses.remove(run.getId());
+            if (judgeOwners.contains(run.getId())) reservations.put(run.getId(), Consumer.BENCHMARK);
+            else reservations.remove(run.getId());
             cleanupFailedSpawn(started, stderrDumpPath);
             throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to persist ACP process state: " + ex.getMessage());
         } catch (RuntimeException ex) {
+            processes.remove(run.getId());
+            benchmarkProcesses.remove(run.getId());
+            if (judgeOwners.contains(run.getId())) reservations.put(run.getId(), Consumer.BENCHMARK);
+            else reservations.remove(run.getId());
             cleanupFailedSpawn(started, stderrDumpPath);
             throw ex instanceof AcpRuntimeException
                     ? ex
@@ -220,12 +237,34 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         if (existing != null) {
             processes.remove(runId);
         }
-        int maxLive = settingsService.getAcpMaxLiveProcesses();
-        if (liveCount() < maxLive) {
-            return true;
+        Consumer consumer = runRepository.findById(runId)
+                .map(run -> run.getLaunchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK
+                        ? Consumer.BENCHMARK : Consumer.RUN).orElse(Consumer.RUN);
+        return !(consumer == Consumer.BENCHMARK && benchmarkJudgePending && !reservations.containsKey(runId))
+                && hasCapacity(runId, consumer);
+    }
+
+    @Override
+    public synchronized void setBenchmarkJudgePending(boolean pending) {
+        benchmarkJudgePending = pending;
+    }
+
+    @Override
+    public synchronized boolean reserveBenchmarkSlot(UUID owner) {
+        if (judgeOwners.contains(owner)) return true;
+        if (!hasCapacity(owner, Consumer.BENCHMARK)) return false;
+        reserveSlot(owner, Consumer.BENCHMARK, true);
+        judgeOwners.add(owner);
+        return true;
+    }
+
+    @Override
+    public void releaseBenchmarkSlot(UUID owner) {
+        synchronized (this) {
+            judgeOwners.remove(owner);
+            removeAndDestroy(owner, AcpProcessStatus.STOPPED, "Final Judge worker finished");
         }
-        tryEvictLeastRecentlySeenIdleGateProcess(maxLive);
-        return liveCount() < maxLive;
+        publishSlotFreed();
     }
 
     @Override
@@ -267,11 +306,15 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
 
     private synchronized AcpRunProcess removeAndDestroy(UUID runId, AcpProcessStatus status, String reason) {
         AcpRunProcess process = processes.remove(runId);
+        reservations.remove(runId);
+        benchmarkProcesses.remove(runId);
         if (process != null) {
             destroy(process);
             persistStopped(runId, status);
             markProcessMarkerStopped(process, status, reason);
         }
+        // ACP may restart a judge process during a retry. Its worker still owns the slot.
+        if (judgeOwners.contains(runId)) reservations.put(runId, Consumer.BENCHMARK);
         return process;
     }
 
@@ -336,7 +379,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         return new AcpRuntimeStatusSnapshot(
                 settingsService.getAcpMaxLiveProcesses(),
                 processSnapshots.size(),
-                assistantLiveProcessCount.get(),
+                assistantLiveCount(),
                 byAgent,
                 processSnapshots
         );
@@ -366,49 +409,99 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
 
     public synchronized int liveCount() {
         return (int) processes.values().stream()
-                .filter(process -> process.process().isAlive())
-                .count() + assistantLiveProcessCount.get() + transientLiveProcessCount.get();
+                .filter(p -> p.process().isAlive() && !judgeOwners.contains(p.runId())).count()
+                + (int) reservations.keySet().stream().filter(id -> !judgeOwners.contains(id)).count()
+                + judgeOwners.size();
     }
 
-    public synchronized void acquireTransientSlot() {
-        int maxLive = settingsService.getAcpMaxLiveProcesses();
-        tryEvictLeastRecentlySeenIdleGateProcess(maxLive);
-        int live = liveCount();
-        if (live >= maxLive) {
-            throw new AcpProcessLimitReachedException(
-                    "ACP process limit reached",
-                    Map.of(
-                            "max_live_processes", maxLive,
-                            "live_processes", live,
-                            "process_kind", "model_probe"
-                    )
-            );
+    public synchronized int benchmarkLiveCount() {
+        return count(Consumer.BENCHMARK);
+    }
+
+    public synchronized int assistantLiveCount() {
+        return count(Consumer.ASSISTANT);
+    }
+
+    public synchronized UUID acquireTransientSlot() {
+        UUID owner = UUID.randomUUID();
+        reserveSlot(owner, Consumer.MODEL_PROBE);
+        return owner;
+    }
+
+    public void releaseTransientSlot(UUID owner) {
+        releaseSlot(owner);
+    }
+
+    public synchronized void acquireAssistantSlot(UUID owner) {
+        reserveSlot(owner, Consumer.ASSISTANT);
+    }
+
+    public void releaseAssistantSlot(UUID owner) {
+        releaseSlot(owner);
+    }
+
+    private void releaseSlot(UUID owner) {
+        boolean released;
+        synchronized (this) { released = reservations.remove(owner) != null; }
+        if (released) publishSlotFreed();
+    }
+
+    private int count(Consumer consumer) {
+        int reserved = (int) reservations.entrySet().stream()
+                .filter(entry -> entry.getValue() == consumer && !judgeOwners.contains(entry.getKey())).count();
+        if (consumer == Consumer.BENCHMARK) {
+            reserved += judgeOwners.size() + (int) processes.values().stream()
+                    .filter(p -> benchmarkProcesses.contains(p.runId()) && !judgeOwners.contains(p.runId())
+                            && p.process().isAlive()).count();
         }
-        transientLiveProcessCount.incrementAndGet();
+        return reserved;
     }
 
-    public synchronized void releaseTransientSlot() {
-        if (transientLiveProcessCount.get() > 0) {
-            transientLiveProcessCount.decrementAndGet();
-            publishSlotFreed();
+    private ru.hgd.sdlc.application.settings.AcpCapacityLimits limits() {
+        return settingsService.getAcpCapacityLimits();
+    }
+
+    private boolean available(Consumer consumer, ru.hgd.sdlc.application.settings.AcpCapacityLimits limits) {
+        return liveCount() < limits.total()
+                && (consumer != Consumer.BENCHMARK || count(consumer) < limits.benchmark())
+                && (consumer != Consumer.ASSISTANT || count(consumer) < limits.assistant());
+    }
+
+    private boolean hasCapacity(UUID owner, Consumer consumer) {
+        if (reservations.containsKey(owner)) return true;
+        var limits = limits();
+        if (available(consumer, limits)) return true;
+        boolean benchmarkFull = consumer == Consumer.BENCHMARK && count(consumer) >= limits.benchmark();
+        // A disabled consumer must not evict somebody else's idle process.
+        if ((consumer == Consumer.BENCHMARK && limits.benchmark() == 0)
+                || (consumer == Consumer.ASSISTANT && count(consumer) >= limits.assistant())) return false;
+        processes.values().stream()
+                .filter(p -> p.process().isAlive() && p.status() == AcpProcessStatus.IDLE)
+                .filter(p -> !benchmarkFull || benchmarkProcesses.contains(p.runId()))
+                .filter(this::isGateWaitProcess)
+                .min(Comparator.comparing(AcpRunProcess::lastSeenAt))
+                .ifPresent(p -> {
+                    removeAndDestroy(p.runId(), AcpProcessStatus.SUSPENDED, "capacity needed");
+                    publishSlotFreed();
+                });
+        return available(consumer, limits);
+    }
+
+    private void reserveSlot(UUID owner, Consumer consumer) {
+        reserveSlot(owner, consumer, false);
+    }
+
+    private void reserveSlot(UUID owner, Consumer consumer, boolean judge) {
+        if (reservations.containsKey(owner)) {
+            if (reservations.get(owner) != consumer) throw new IllegalStateException("ACP reservation owner changed");
+            return;
         }
-    }
-
-    /**
-     * Live assistant (in-UI) agent processes. Counted toward {@link #liveCount()}
-     * and the {@code acp_max_live_processes} knob so the run-path and the
-     * assistant share one operator capacity control.
-     */
-    public int assistantLiveCount() {
-        return assistantLiveProcessCount.get();
-    }
-
-    public void incrementAssistantLiveCount() {
-        assistantLiveProcessCount.incrementAndGet();
-    }
-
-    public void decrementAssistantLiveCount() {
-        assistantLiveProcessCount.updateAndGet(current -> Math.max(0, current - 1));
+        if ((consumer == Consumer.BENCHMARK && benchmarkJudgePending && !judge) || !hasCapacity(owner, consumer)) {
+            throw new AcpProcessLimitReachedException("ACP process capacity reached",
+                    Map.of("process_kind", consumer.name(), "max_live_processes", limits().total(),
+                            "live_processes", liveCount()));
+        }
+        reservations.put(owner, consumer);
     }
 
     /**
@@ -421,19 +514,6 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
      */
     public void destroyProcessTree(Process process) {
         processLauncher.stopProcessTree(process);
-    }
-
-    private void tryEvictLeastRecentlySeenIdleGateProcess(int maxLive) {
-        if (liveCount() < maxLive) {
-            return;
-        }
-        processes.values().stream()
-                .filter(process -> process.process().isAlive())
-                .filter(process -> process.status() == AcpProcessStatus.IDLE)
-                .sorted(Comparator.comparing(AcpRunProcess::lastSeenAt))
-                .filter(this::isGateWaitProcess)
-                .findFirst()
-                .ifPresent(process -> suspendIdle(process.runId()));
     }
 
     private boolean isGateWaitProcess(AcpRunProcess process) {

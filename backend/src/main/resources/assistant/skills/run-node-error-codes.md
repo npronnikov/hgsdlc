@@ -5,6 +5,9 @@ description: "разбор **FAILED** рана/ноды по `errorCode` (search
 
 # run-node-error-codes — скилл разбора проблем
 
+Для `RUN.debugMode=true`/FLOW_DEBUG сначала читай `flow-debug`: обычные Retry/Recover запрещены (DEBUG_CONTINUATION_REQUIRED), используй checkpoint-продолжение по серверным options. Разбор причин ошибок ниже общий, советы восстановления — для обычных run.
+
+
 Назначение: разбор **FAILED** рана/ноды по `errorCode` (search mode = BY ERROR CODE, execution layer). Каталог «код → root cause → что делать → ретраябельность», чтобы отвечать «что значит код X и можно ли ретраить». Расширяет `run.md` (голое `failed → retry`) матрицей по кодам и разделением: авто-retryable vs требует переиздания FlowVersion.
 
 ## Что наблюдаете в page_data

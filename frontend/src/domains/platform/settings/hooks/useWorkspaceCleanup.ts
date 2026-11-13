@@ -31,7 +31,7 @@ export interface UseWorkspaceCleanupResult {
   running: boolean;
   byteUnits: string[];
   saveSettings: (values: ServerStateSettings) => Promise<void>;
-  triggerPurge: (deleteBefore: string) => Promise<boolean>;
+  triggerPurge: (deleteBefore: string, includeBenchmarkRuns?: boolean) => Promise<boolean>;
 }
 
 export function useWorkspaceCleanup(skipStatus = false): UseWorkspaceCleanupResult {
@@ -125,10 +125,10 @@ export function useWorkspaceCleanup(skipStatus = false): UseWorkspaceCleanupResu
     }
   }, [t]);
 
-  const triggerPurge = useCallback(async (deleteBefore: string): Promise<boolean> => {
+  const triggerPurge = useCallback(async (deleteBefore: string, includeBenchmarkRuns = false): Promise<boolean> => {
     setRunning(true);
     try {
-      const result = await purgeRunsBefore(deleteBefore);
+      const result = await purgeRunsBefore(deleteBefore, includeBenchmarkRuns);
       message.success(t('settingsPage.purgeRunsDone', { count: result.candidate_run_count }));
       return true;
     } catch (err) {

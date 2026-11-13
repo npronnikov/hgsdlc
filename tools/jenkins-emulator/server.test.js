@@ -98,3 +98,46 @@ test('callback mode posts success with its configured token', async () => {
     await new Promise((resolve) => receiver.close(resolve));
   }
 });
+
+test('prints body, headers, query and repository JSON in console and build log', async (t) => {
+  const logged = [];
+  t.mock.method(console, 'log', text => logged.push(text));
+  const baseUrl = await start();
+  const repositories = [{ repo_url: 'ssh://git.example/backend.git', work_branch: 'custom/backend' }];
+  const response = await fetch(`${baseUrl}/job/e2e/job/gate-job/buildWithParameters?label=query-value`, {
+    method: 'POST', headers: { 'X-Custom': 'header-value', Authorization: 'Bearer secret' },
+    body: new URLSearchParams({ REPOSITORIES: JSON.stringify(repositories), CUSTOM: 'body-value', PASSWORD: 'hidden' }),
+  });
+  assert.equal(response.status, 201);
+  const log = await (await fetch(`${baseUrl}/job/e2e/job/gate-job/1/logText/progressiveText`)).text();
+  for (const output of [logged.join('\n'), log]) {
+    assert.match(output, /"repo_url": "ssh:\/\/git.example\/backend.git"/);
+    assert.match(output, /"work_branch": "custom\/backend"/);
+    assert.match(output, /body-value/);
+    assert.match(output, /header-value/);
+    assert.match(output, /query-value/);
+    assert.doesNotMatch(output, /Bearer secret|hidden/);
+    assert.match(output, /REDACTED/);
+  }
+});
+
+for (const location of ['body', 'header', 'query']) {
+  test(`callback only needs its configured URL in ${location}, without a gate ID parameter`, async () => {
+    let received = false;
+    const receiver = http.createServer((req, res) => { received = true; res.writeHead(202); res.end(); });
+    await new Promise(resolve => receiver.listen(0, '127.0.0.1', resolve));
+    try {
+      const baseUrl = await start({ emulatorMode: 'callback', callbackToken: 'test-token',
+        callbackUrlIn: location, callbackUrlParameter: 'RETURN_URL' });
+      const url = `http://127.0.0.1:${receiver.address().port}/callback`;
+      const response = await fetch(`${baseUrl}/job/e2e/job/gate-job/buildWithParameters`
+        + (location === 'query' ? `?RETURN_URL=${encodeURIComponent(url)}` : ''), {
+        method: 'POST', headers: location === 'header' ? { RETURN_URL: url } : {},
+        body: new URLSearchParams(location === 'body' ? { RETURN_URL: url } : {}),
+      });
+      assert.equal(response.status, 201);
+      for (let attempt = 0; attempt < 100 && !received; attempt++) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(received, true);
+    } finally { await new Promise(resolve => receiver.close(resolve)); }
+  });
+}

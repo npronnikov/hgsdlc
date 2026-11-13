@@ -136,8 +136,8 @@ export interface UseFlowDebuggerArgs {
   /** draft-dirty state — владеет page-компонент, т.к. его выставляет DraftYamlEditor. */
   isDraftDirty: boolean;
   setIsDraftDirty: (dirty: boolean) => void;
-  /** URL-синхронизация явного выбора рана (?runId=, replace) — владеет page-компонент. */
-  syncRunIdToUrl?: (runId: string) => void;
+  /** URL-синхронизация выбранного рана, включая авто-выбор (?runId=, replace). */
+  syncRunIdToUrl?: (runId: string | null) => void;
 }
 
 export interface UseFlowDebuggerResult {
@@ -279,11 +279,16 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
   routeRef.current = { flowParam, flowIdIsCanonical };
   const preferredRunIdRef = useRef(preferredRunId);
   preferredRunIdRef.current = preferredRunId;
+  const selectedRunIdRef = useRef(selectedRunId);
+  selectedRunIdRef.current = selectedRunId;
+  const syncRunIdToUrlRef = useRef(syncRunIdToUrl);
+  syncRunIdToUrlRef.current = syncRunIdToUrl;
 
-  // Явный выбор рана (панель/запуск) пишется в ?runId=; авто-выбор в loadFlowData URL не трогает.
+  // URL always identifies the displayed run, including automatic selection.
   const selectRun = useCallback((id: string | null) => {
     setSelectedRunId(id);
-    if (id) syncRunIdToUrl?.(id);
+    selectedRunIdRef.current = id;
+    syncRunIdToUrl?.(id);
   }, [syncRunIdToUrl]);
 
   const loadFlowData = useCallback(async () => {
@@ -351,20 +356,13 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
         if (!prev) return null;
         return activeProjects.some((project) => project.id === prev) ? prev : null;
       });
-      setSelectedRunId((prev) => {
-        const runsArray = runsData as DebugRunEntry[] | undefined;
-        if (!runsArray || runsArray.length === 0) {
-          return null;
-        }
-        const preferred = preferredRunIdRef.current;
-        if (preferred && runsArray.some((item) => item.run_id === preferred)) {
-          return preferred;
-        }
-        if (prev && runsArray.some((item) => item.run_id === prev)) {
-          return prev;
-        }
-        return runsArray[0]!.run_id;
-      });
+      const runsArray = runsData || [];
+      const nextRunId = [preferredRunIdRef.current, selectedRunIdRef.current]
+        .find((id) => id && runsArray.some((item) => item.run_id === id))
+        || runsArray[0]?.run_id || null;
+      selectedRunIdRef.current = nextRunId;
+      setSelectedRunId(nextRunId);
+      syncRunIdToUrlRef.current?.(nextRunId);
     } catch (err) {
       if (epoch === loadEpochRef.current) setLoadError((err as Error).message);
     } finally {

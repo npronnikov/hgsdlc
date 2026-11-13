@@ -3,10 +3,12 @@ import { Alert, App, Button, Form, Input, InputNumber, Modal, Select, Space, Tab
 import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 import { ApiRequestError, configureMonacoThemes, getMonacoThemeName, message, useExternalGateProviders, useThemeMode } from '@shared/index';
 import { useTranslation } from 'react-i18next';
-import { ApiOutlined, PlusOutlined } from '@ant-design/icons';
+import { ApiOutlined, PlusOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 import { ADAPTER_YAML_MODEL_PATH, configureAdapterYamlSchemas } from '../lib/adapterYamlSchemas';
 import { useExternalGates } from '../hooks/useExternalGates';
 import { CallbackTokenRevealModal } from './CallbackTokenRevealModal';
+import { ExternalGateParametersHelp } from './ExternalGateParametersHelp';
+import { withCallbackParameter } from '../lib/externalGateCallbackYaml';
 
 type ExternalAdapterConfig = ReturnType<typeof useExternalGates>['adapters'][number];
 type AdapterPayload = Parameters<ReturnType<typeof useExternalGates>['create']>[0];
@@ -216,7 +218,13 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
     <Modal title={editing ? t('projectSettings.externalGatesEditTitle', { name: editing.display_name }) : t('projectSettings.externalGatesAdd')} open={open}
       onCancel={() => setOpen(false)} onOk={() => void submit()} okText={t(editing ? 'common.save' : 'common.create')} confirmLoading={saving}
       okButtonProps={{ disabled: !editing && !canCreate }}
-      destroyOnHidden width={720}>
+      destroyOnHidden width={720} centered
+      styles={{
+        content: { maxHeight: 'calc(100dvh - 32px)', display: 'flex', flexDirection: 'column' },
+        header: { flexShrink: 0 },
+        body: { minHeight: 0, overflowY: 'auto' },
+        footer: { flexShrink: 0 },
+      }}>
       <Form form={form} layout="vertical" preserve>
         <Space wrap>
           <Form.Item name="providerType" label={t('projectSettings.externalGatesProvider')} rules={[{ required: true }]}>
@@ -224,7 +232,10 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
               loading={providerCatalog.loading}
               options={providerCatalog.providers.map(provider => ({ value: provider.type, label: provider.display_name }))}
               onChange={(value: string) => {
-                if (!editing) form.setFieldValue('configYaml', YAML_TEMPLATES[value] ?? '');
+                if (!editing) {
+                  const yaml = YAML_TEMPLATES[value] ?? '';
+                  form.setFieldValue('configYaml', mode === 'CALLBACK' ? withCallbackParameter(yaml) : yaml);
+                }
               }} />
           </Form.Item>
           <Form.Item name="displayName" label={t('projectSettings.externalGatesDisplayName')} rules={[{ required: true }]}>
@@ -234,7 +245,13 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
             <Select style={{ minWidth: 140 }} options={[
               { value: 'POLLING', label: t('projectSettings.externalGatesResultPolling') },
               { value: 'CALLBACK', label: t('projectSettings.externalGatesInboundRequest') },
-            ]} onChange={value => { if (value === 'CALLBACK') setActiveTab('completion'); }} />
+            ]} onChange={value => {
+              if (value === 'CALLBACK') {
+                try { form.setFieldValue('configYaml', withCallbackParameter(form.getFieldValue('configYaml') ?? '')); }
+                catch { message.error(t('projectSettings.externalGatesCallbackYamlInvalid')); }
+                setActiveTab('completion');
+              }
+            }} />
           </Form.Item>
         </Space>
         {editing && mode && mode !== editing.completion_mode.toUpperCase() &&
@@ -242,7 +259,23 @@ export function ExternalGatesSection({ projectId }: { projectId: string }): JSX.
             message={t('projectSettings.externalGatesModeChangeWarning')} />}
         <Tabs activeKey={activeTab} onChange={setActiveTab} destroyInactiveTabPane={false} items={[
           { key: 'outbound', label: t('projectSettings.externalGatesOutbound'), forceRender: true, children: <>
-            <Form.Item name="configYaml" label={t('projectSettings.externalGatesYaml')} rules={[{ required: true }]}>
+            <Form.Item name="configYaml" label={t('projectSettings.externalGatesYaml')} rules={[{ required: true }]}
+              tooltip={{
+                icon: <button type="button" aria-label={t('projectSettings.externalGatesParameterHelpTitle')}
+                  style={{ padding: 0, border: 0, background: 'none' }}><QuestionCircleOutlined /></button>,
+                trigger: ['hover', 'focus'],
+                color: '#262626',
+                styles: { root: { maxWidth: 'min(440px, calc(100vw - 32px))' } },
+                title: <>
+                  <strong>{t('projectSettings.externalGatesParameterHelpTitle')}</strong>
+                  <div style={{ marginTop: 8 }}>{t('projectSettings.externalGatesExplicitParameters')}</div>
+                  <div style={{ marginTop: 8 }}>{t(providerType === 'gitlab'
+                    ? 'projectSettings.externalGatesParametersGitLab' : 'projectSettings.externalGatesParametersJenkins')}</div>
+                  <div style={{ marginTop: 8 }}>{t('projectSettings.externalGatesCallbackParameterHelp')}</div>
+                  <div style={{ marginTop: 8 }}>{t('projectSettings.externalGatesAutoCallbackToken')}</div>
+                </>,
+              }}
+              extra={<ExternalGateParametersHelp providerType={providerType} />}>
               <AdapterYamlEditor providerType={providerType} theme={monacoTheme} />
             </Form.Item>
             <Form.Item name="secretInput" label={t('projectSettings.externalGatesSecret')}

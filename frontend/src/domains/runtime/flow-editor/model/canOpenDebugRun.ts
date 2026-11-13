@@ -8,20 +8,18 @@ export interface CanOpenDebugRunInput {
   isCreateMode: boolean;
   startedInCreateMode: boolean;
   status: string | null | undefined;
-  draftForMajor: boolean;
 }
 
-// Published-версия тоже даёт вход в отладку, если у её major есть свой драфт.
+// Отладка доступна только для выбранного черновика.
 export function canOpenDebugRun({
   canManageCatalog,
   debugFlowTarget,
   isCreateMode,
   startedInCreateMode,
   status,
-  draftForMajor,
 }: CanOpenDebugRunInput): boolean {
   if (!canManageCatalog || !debugFlowTarget || isCreateMode || startedInCreateMode) {
     return false;
   }
-  return String(status ?? '').toLowerCase() === 'draft' || draftForMajor === true;
+  return String(status ?? '').toLowerCase() === 'draft';
 }

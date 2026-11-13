@@ -243,6 +243,7 @@ describe('ServerStateSection', () => {
     expect(JSON.parse(String(postCall?.[1]?.body))).toEqual({
       delete_before: dayjs().startOf('day').toISOString(),
       dry_run: false,
+      include_benchmark_runs: false,
     });
     expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path === '/runtime/workspace-cleanup/run')).toBe(false);
     const getCalls = vi.mocked(apiRequest).mock.calls.filter(

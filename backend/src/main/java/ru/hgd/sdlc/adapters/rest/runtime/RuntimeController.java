@@ -669,7 +669,7 @@ public class RuntimeController {
                 command,
                 user
         );
-        if (result.run().getStatus() == RunStatus.RUNNING) {
+        if (result.run().getStatus() == RunStatus.RUNNING || result.run().getStatus() == RunStatus.QUEUED) {
             executionCommandUseCase.dispatchProcessRunStep(result.run().getId(), result.run().getDebugContinuationEpoch());
         }
         return mapper.toGateActionResponse(
@@ -1207,7 +1207,8 @@ public class RuntimeController {
 
     public record RunPurgeRequest(
             @JsonProperty("delete_before") Instant deleteBefore,
-            @JsonProperty("dry_run") Boolean dryRun
+            @JsonProperty("dry_run") Boolean dryRun,
+            @JsonProperty("include_benchmark_runs") Boolean includeBenchmarkRuns
     ) {}
 
     public record RunCreateResponse(
@@ -1249,7 +1250,8 @@ public class RuntimeController {
 
     public record RunPurgeResponse(
             @JsonProperty("candidate_run_count") int candidateRunCount,
-            @JsonProperty("workspace_directory_count") int workspaceDirectoryCount
+            @JsonProperty("workspace_directory_count") int workspaceDirectoryCount,
+            @JsonProperty("protected_run_count") int protectedRunCount
     ) {}
 
     public record AcpRuntimeStatusResponse(

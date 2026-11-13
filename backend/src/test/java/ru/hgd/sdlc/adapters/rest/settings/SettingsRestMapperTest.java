@@ -66,6 +66,7 @@ class SettingsRestMapperTest {
                 180,
                 4,
                 2,
+                1,
                 3,
                 130000,
                 180,

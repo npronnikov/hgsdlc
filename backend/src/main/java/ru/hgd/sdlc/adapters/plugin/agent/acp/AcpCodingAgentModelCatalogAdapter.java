@@ -344,15 +344,14 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
     private List<AcpModelInfo> probeModels(String codingAgent) {
         Path workspace = null;
         AcpProcessLauncher.StartedAcpProcess started = null;
-        boolean slotAcquired = false;
+        UUID slot = null;
         long deadline = System.nanoTime() + probeTimeout.toNanos();
         try {
             workspace = Files.createTempDirectory(temporaryRoot, "hgsdlc-model-probe-");
             if (workspaceBootstrap != null) {
                 workspaceBootstrap.materializeAgentSettingsJson(codingAgent, workspace);
             }
-            processManager.acquireTransientSlot();
-            slotAcquired = true;
+            slot = processManager.acquireTransientSlot();
             started = launcher.start(
                     codingAgent,
                     workspace,
@@ -392,8 +391,8 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
                         ex
                 );
             } finally {
-                if (slotAcquired) {
-                    processManager.releaseTransientSlot();
+                if (slot != null) {
+                    processManager.releaseTransientSlot(slot);
                 }
                 if (workspace != null) {
                     try {

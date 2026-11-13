@@ -184,11 +184,67 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
 
         assertEquals(RunStatus.WAITING_GATE, runRepository.findById(runId).orElseThrow().getStatus());
         assertEquals("review", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
+        assertTrue(runRepository.findOldestQueuedRunIds("executor_capacity", 100).isEmpty());
         assertEquals(GateStatus.AWAITING_INPUT, gateInstanceRepository.findById(gateId).orElseThrow().getStatus());
         assertEquals(NodeExecutionStatus.WAITING_GATE, nodeExecutionRepository.findById(nodeExecutionId).orElseThrow().getStatus());
         assertEquals("waiting_gate", runScheduleRepository.findById(scheduleId).orElseThrow().getLastRunStatus());
         assertEquals(0L, auditEventRepository.countByRunId(runId));
         org.mockito.Mockito.verify(hookDispatchService, org.mockito.Mockito.never()).dispatch(runId, WebhookEvent.GATE_DECIDED);
+    }
+
+    @Test
+    void queuedRunCanBeClaimedOnlyOnceByConcurrentWorkers() {
+        runStateTxService.submitGateInputDecision(prepareInputSubmission());
+        RunEntity queued = runRepository.findById(runId).orElseThrow();
+        CountDownLatch start = new CountDownLatch(1);
+        java.util.function.Supplier<Boolean> claim = () -> {
+            try {
+                if (!start.await(5, TimeUnit.SECONDS)) throw new AssertionError("Worker did not start");
+            } catch (InterruptedException ex) {
+                throw new RuntimeException(ex);
+            }
+            return runStateTxService.markRunResumed(runId, queued.getDebugContinuationEpoch(),
+                    queued.getResourceVersion(), queued.getCurrentNodeId());
+        };
+        var first = CompletableFuture.supplyAsync(claim);
+        var second = CompletableFuture.supplyAsync(claim);
+        start.countDown();
+
+        assertEquals(1, (first.orTimeout(10, TimeUnit.SECONDS).join() ? 1 : 0)
+                + (second.orTimeout(10, TimeUnit.SECONDS).join() ? 1 : 0));
+        RunEntity resumed = runRepository.findById(runId).orElseThrow();
+        assertEquals(RunStatus.RUNNING, resumed.getStatus());
+        assertEquals(queued.getResourceVersion() + 1, resumed.getResourceVersion());
+        assertNull(resumed.getQueuedAt());
+        assertNull(resumed.getQueuedReason());
+        assertEquals("running", runScheduleRepository.findById(scheduleId).orElseThrow().getLastRunStatus());
+        assertEquals(1, auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
+                .filter(event -> AuditEvent.RUN_RESUMED.equals(event.getEventType())).count());
+    }
+
+    @Test
+    void failedQueuedClaimRollsBackStateAndCanRetry() {
+        runStateTxService.submitGateInputDecision(prepareInputSubmission());
+        RunEntity queued = runRepository.findById(runId).orElseThrow();
+        org.mockito.Mockito.doAnswer(invocation -> {
+            invocation.callRealMethod();
+            throw new IllegalStateException("failed claim persistence");
+        }).when(spiedRunRepository).save(org.mockito.ArgumentMatchers.any());
+
+        assertThrows(IllegalStateException.class, () -> runStateTxService.markRunResumed(runId,
+                queued.getDebugContinuationEpoch(), queued.getResourceVersion(), queued.getCurrentNodeId()));
+
+        RunEntity retained = runRepository.findById(runId).orElseThrow();
+        assertEquals(RunStatus.QUEUED, retained.getStatus());
+        assertEquals(queued.getResourceVersion(), retained.getResourceVersion());
+        assertEquals(queued.getQueuedAt(), retained.getQueuedAt());
+        assertEquals("executor_capacity", retained.getQueuedReason());
+        assertEquals("queued", runScheduleRepository.findById(scheduleId).orElseThrow().getLastRunStatus());
+        assertTrue(auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
+                .noneMatch(event -> AuditEvent.RUN_RESUMED.equals(event.getEventType())));
+        org.mockito.Mockito.doCallRealMethod().when(spiedRunRepository).save(org.mockito.ArgumentMatchers.any());
+        assertTrue(runStateTxService.markRunResumed(runId, queued.getDebugContinuationEpoch(),
+                queued.getResourceVersion(), queued.getCurrentNodeId()));
     }
 
     @Test
@@ -203,7 +259,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         runStateTxService.submitGateInputDecision(command);
         assertThrows(ConflictException.class, () -> runStateTxService.submitGateInputDecision(command));
 
-        assertEquals("RUNNING", observed.get());
+        assertEquals("QUEUED", observed.get());
         assertEquals(GateStatus.SUBMITTED, gateInstanceRepository.findById(gateId).orElseThrow().getStatus());
         assertEquals("next", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
         org.mockito.Mockito.verify(hookDispatchService, org.mockito.Mockito.times(1)).dispatch(runId, WebhookEvent.GATE_DECIDED);
@@ -629,7 +685,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         var events = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId);
 
         assertEquals(GateStatus.APPROVED, result.gate().getStatus());
-        assertEquals(RunStatus.RUNNING, result.run().getStatus());
+        assertEquals(RunStatus.QUEUED, result.run().getStatus());
         assertEquals(GateStatus.APPROVED, persistedGate.getStatus());
         assertNotNull(persistedGate.getClosedAt());
         assertEquals(1L, persistedGate.getResourceVersion());
@@ -637,18 +693,21 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         assertNotNull(persistedNode.getFinishedAt());
         assertEquals("{\"result\":\"approved\"}", persistedNode.getStepSummaryJson());
         assertEquals(1L, persistedNode.getResourceVersion());
-        assertEquals(RunStatus.RUNNING, persistedRun.getStatus());
+        assertEquals(RunStatus.QUEUED, persistedRun.getStatus());
         assertEquals("next-step", persistedRun.getCurrentNodeId());
+        assertEquals("executor_capacity", persistedRun.getQueuedReason());
+        assertNotNull(persistedRun.getQueuedAt());
         assertNull(persistedRun.getErrorCode());
         assertNull(persistedRun.getErrorMessage());
         assertEquals(1L, persistedRun.getResourceVersion());
-        assertEquals("running", persistedSchedule.getLastRunStatus());
+        assertEquals("queued", persistedSchedule.getLastRunStatus());
         assertEquals(1L, persistedSchedule.getResourceVersion());
         assertEquals(
                 java.util.List.of(
                         "gate_approve_commit_created",
                         AuditEvent.GATE_APPROVED,
                         "node_execution_succeeded",
+                        AuditEvent.RUN_QUEUED,
                         "transition_applied",
                         AuditEvent.HUMAN_TAKEOVER_COMPLETED
                 ),
@@ -662,13 +721,13 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         );
         assertEquals(
                 "next-step",
-                objectMapper.readTree(events.get(3).getPayloadJson()).path("target_node_id").asText()
+                objectMapper.readTree(events.get(4).getPayloadJson()).path("target_node_id").asText()
         );
         assertEquals(nodeExecutionId, events.get(2).getNodeExecutionId());
         assertNull(events.get(2).getGateId());
-        assertNull(events.get(3).getNodeExecutionId());
-        assertEquals(gateId, events.get(3).getGateId());
-        assertEquals("RUNNING", statusObservedByWebhook.get());
+        assertNull(events.get(4).getNodeExecutionId());
+        assertEquals(gateId, events.get(4).getGateId());
+        assertEquals("QUEUED", statusObservedByWebhook.get());
         assertEquals("APPROVED", gateStatusObservedByWebhook.get());
         org.mockito.Mockito.verify(hookDispatchService, org.mockito.Mockito.times(1))
                 .dispatch(runId, WebhookEvent.GATE_DECIDED);
@@ -756,13 +815,13 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
                 approvalCommand("reviewer", Map.of("takeover_completion_mode", "approve_and_continue"))
         );
 
-        assertEquals(RunStatus.RUNNING, result.run().getStatus());
+        assertEquals(RunStatus.QUEUED, result.run().getStatus());
         assertEquals(GateStatus.APPROVED, result.gate().getStatus());
-        assertEquals(RunStatus.RUNNING, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals(RunStatus.QUEUED, runRepository.findById(runId).orElseThrow().getStatus());
         assertEquals(GateStatus.APPROVED, gateInstanceRepository.findById(gateId).orElseThrow().getStatus());
         assertEquals(NodeExecutionStatus.SUCCEEDED,
                 nodeExecutionRepository.findById(nodeExecutionId).orElseThrow().getStatus());
-        assertEquals(5L, auditEventRepository.countByRunId(runId));
+        assertEquals(6L, auditEventRepository.countByRunId(runId));
     }
 
     @Test

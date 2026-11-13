@@ -76,14 +76,14 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
         return repository.findStatusById(id);
     }
     @Override
-    public void markCleared(UUID id, Instant clearedAt) {
+    public boolean markCleared(UUID id, Instant clearedAt) {
         // Cleanup already owns the workflow lock. Gate mutations do not, so coordinate the persisted
         // cleared marker with their lifecycle guard before changing the run or deleting any files.
         entityManager.createQuery("select g from GateInstanceEntity g where g.runId = :runId and g.closedAt is null order by g.openedAt desc",
                         ru.hgd.sdlc.domain.execution.GateInstanceEntity.class)
                 .setParameter("runId", id).setMaxResults(1)
                 .setLockMode(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE).getResultList();
-        repository.markCleared(id, clearedAt);
+        return repository.markCleared(id, clearedAt) == 1;
     }
     @Override
     public List<RunEntity> findAllByOrderByCreatedAtDesc(Pageable pageable) {
@@ -147,8 +147,8 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
     }
 
     @Override
-    public List<UUID> findOldestQueuedRunIds(int limit) {
-        return repository.findOldestQueuedRunIds(PageRequest.of(0, limit));
+    public List<UUID> findOldestQueuedRunIds(String reason, int limit) {
+        return repository.findOldestQueuedRunIds(reason, PageRequest.of(0, limit));
     }
 
     @Override

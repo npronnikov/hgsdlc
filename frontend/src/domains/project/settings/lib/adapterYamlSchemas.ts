@@ -12,7 +12,6 @@ export const ADAPTER_YAML_MODEL_PATH: Record<string, string> = {
   gitlab: 'external-adapter-gitlab.yaml',
 };
 
-const reservedHint = 'Имена HGSDLC_* зарезервированы платформой.';
 
 const jenkinsSchema = {
   type: 'object',
@@ -40,6 +39,22 @@ const jenkinsSchema = {
         },
       },
     },
+    request: {
+      type: 'object', additionalProperties: false, required: ['parameters'],
+      properties: {
+        parameters: {
+          type: 'array', maxItems: 100,
+          items: {
+            type: 'object', additionalProperties: false, required: ['name', 'value', 'in'],
+            properties: {
+              name: { type: 'string', minLength: 1, maxLength: 128 },
+              value: { type: 'string', description: 'Текст или выражение run/env/repositories/gate. Для CALLBACK обязателен ${gate.callback_url}.' },
+              in: { type: 'string', enum: ['body', 'header', 'query'], default: 'body' },
+            },
+          },
+        },
+      },
+    },
     job: {
       type: 'object',
       additionalProperties: false,
@@ -54,7 +69,7 @@ const jenkinsSchema = {
         parameters: {
           type: 'object',
           additionalProperties: { type: 'string' },
-          description: `Параметры buildWithParameters. ${reservedHint}`,
+          description: 'Буквальные параметры buildWithParameters. Выражения задаются в request.parameters.',
         },
       },
     },
@@ -66,6 +81,7 @@ const gitlabSchema = {
   additionalProperties: false,
   required: ['connection', 'project'],
   properties: {
+    request: jenkinsSchema.properties.request,
     connection: {
       type: 'object',
       additionalProperties: false,
@@ -99,7 +115,7 @@ const gitlabSchema = {
         variables: {
           type: 'object',
           additionalProperties: { type: 'string' },
-          description: `Переменные пайплайна. ${reservedHint}`,
+          description: 'Буквальные переменные пайплайна. Выражения задаются в request.parameters.',
         },
       },
     },

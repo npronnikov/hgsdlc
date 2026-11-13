@@ -57,9 +57,9 @@ class RunStateTxServiceQueueTest {
                 .queuedReason("acp_capacity")
                 .queuedAt(Instant.parse("2026-07-16T09:55:00Z"))
                 .build();
-        Mockito.when(fixture.runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(fixture.runRepository.findByIdForUpdate(runId)).thenReturn(Optional.of(run));
 
-        boolean resumed = fixture.service.markRunResumed(runId);
+        boolean resumed = fixture.service.markRunResumed(runId, 0, 0, null);
 
         Assertions.assertTrue(resumed);
         Assertions.assertEquals(RunStatus.RUNNING, run.getStatus());
@@ -79,9 +79,9 @@ class RunStateTxServiceQueueTest {
                 .id(runId)
                 .status(RunStatus.RUNNING)
                 .build();
-        Mockito.when(fixture.runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(fixture.runRepository.findByIdForUpdate(runId)).thenReturn(Optional.of(run));
 
-        boolean resumed = fixture.service.markRunResumed(runId);
+        boolean resumed = fixture.service.markRunResumed(runId, 0, 0, null);
 
         Assertions.assertFalse(resumed);
         Mockito.verify(fixture.runRepository, Mockito.never()).save(Mockito.any());

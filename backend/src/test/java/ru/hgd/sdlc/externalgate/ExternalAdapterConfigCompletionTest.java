@@ -20,6 +20,7 @@ class ExternalAdapterConfigCompletionTest {
     private ExternalGateProperties properties;
     private ExternalAdapterConfigService service;
     private FakeRepo repo;
+    private ExternalGateProviderPort.ProviderConfig providerConfig;
 
     @BeforeEach
     void setUp() {
@@ -27,7 +28,11 @@ class ExternalAdapterConfigCompletionTest {
         repo = new FakeRepo();
         ExternalGateProviderPort provider = mock(ExternalGateProviderPort.class);
         when(provider.type()).thenReturn("jenkins");
-        when(provider.parseAndValidate(anyString())).thenReturn(mock(ExternalGateProviderPort.ProviderConfig.class));
+        providerConfig = mock(ExternalGateProviderPort.ProviderConfig.class);
+        when(providerConfig.requestParameters()).thenReturn(List.of(
+                new ru.hgd.sdlc.application.externalgate.model.RequestParameter("RETURN_URL", "${gate.callback_url}",
+                        ru.hgd.sdlc.application.externalgate.model.RequestParameter.Location.BODY)));
+        when(provider.parseAndValidate(anyString())).thenReturn(providerConfig);
         service = new ExternalAdapterConfigService(repo, mock(RunExternalGateBindingRepository.class),
                 new ExternalGateProviderRegistry(List.of(provider)), mock(ExternalHttpTransportPort.class),
                 new SecretStorePort() {
@@ -103,6 +108,21 @@ class ExternalAdapterConfigCompletionTest {
                 UUID.randomUUID(), "jenkins", "Bad", "connection: {}", "secret", true,
                 ExternalGateCompletionMode.POLLING, 10, 1)))
                 .isInstanceOf(ValidationException.class).hasMessageContaining("completion_timeout_seconds");
+    }
+
+    @Test
+    void callbackCannotBeSavedWithoutExplicitUrlParameter() {
+        properties.setPublicBaseUrl("https://example.test");
+        when(providerConfig.requestParameters()).thenReturn(List.of());
+        assertThatThrownBy(() -> service.create(command(ExternalGateCompletionMode.CALLBACK)))
+                .hasMessageContaining("CALLBACK_PARAMETER_REQUIRED");
+        assertThat(repo.rows).isEmpty();
+        var polling = service.create(command(ExternalGateCompletionMode.POLLING));
+        assertThatThrownBy(() -> service.update(polling.getId(), new ExternalAdapterConfigService.UpdateCommand(
+                null, "changed: {}", null, null, ExternalGateCompletionMode.CALLBACK, null, null)))
+                .hasMessageContaining("CALLBACK_PARAMETER_REQUIRED");
+        assertThat(polling.getConfigYaml()).isEqualTo("connection: {}");
+        assertThat(polling.getCompletionMode()).isEqualTo(ExternalGateCompletionMode.POLLING);
     }
 
     private static final class FakeRepo implements ExternalAdapterConfigRepository {

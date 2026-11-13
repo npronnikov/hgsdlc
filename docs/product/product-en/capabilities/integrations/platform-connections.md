@@ -4,7 +4,7 @@ title: SCM, MCP, and AI agent connections
 group: Integrations
 order: 26
 status: implemented
-last_updated: 2026-11-09
+last_updated: 2026-11-11
 id: INT-002
 domain: integrations
 ---
@@ -54,6 +54,7 @@ A platform operator configures the agent launch command, ACP process limits, tim
 
 ## Further reading
 
+- [Changes in 2.4.0](../../../../releases/release-notes-2.4.0.md) (Russian)
 - [Project management](../projects/project-management.md)
 - [Launching a Flow](../execution/run-launch.md)
 - [Publishing results](../publication/run-result-publication.md)

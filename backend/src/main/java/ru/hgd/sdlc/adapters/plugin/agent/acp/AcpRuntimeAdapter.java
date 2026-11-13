@@ -134,13 +134,14 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                     objectMapper
             )) {
                 processManager.markStatus(request.run().getId(), AcpProcessStatus.ACTIVE);
-                AcpClientSideConnection.PromptTurnResult promptResult = connection.prompt(
+                AcpClientSideConnection.PromptTurnResult promptResult = request.readOnlyRoots().isEmpty() ? connection.prompt(
                         session.sessionId(),
                         prompt,
                         AcpTurnPolicy.AI_NODE,
                         listener,
                         Duration.ofSeconds(settingsService.getAiTimeoutSeconds())
-                );
+                ) : connection.prompt(session.sessionId(), prompt, AcpTurnPolicy.AI_NODE, listener,
+                        Duration.ofSeconds(settingsService.getAiTimeoutSeconds()), request.readOnlyRoots());
                 listener.done(promptResult.stopReason());
                 return new AcpTurnResult(
                         session.sessionId(),

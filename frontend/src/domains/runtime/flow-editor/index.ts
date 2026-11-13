@@ -20,6 +20,8 @@ export {
   loadFlow,
   fetchFlowVersion,
   fetchVersions,
+  querySkills,
+  querySubagents,
   saveFlow,
   buildDraftSaveBody,
   type FlowApiResponse,

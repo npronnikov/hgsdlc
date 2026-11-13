@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
@@ -30,6 +32,7 @@ import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
+import ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService;
 import ru.hgd.sdlc.application.execution.support.FlowSnapshotPathNormalizer;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
@@ -86,6 +89,9 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -130,6 +136,7 @@ class RunLifecycleServiceTest {
     private RunUserFileService runUserFileService;
     private WorkspacePort workspacePort;
     private RunLifecycleService service;
+    private DebugWorkerEpochService workerEpochs;
 
     @BeforeEach
     void setUp() {
@@ -165,6 +172,7 @@ class RunLifecycleServiceTest {
                 .thenAnswer(invocation -> invocation.getArgument(0));
         Mockito.lenient().when(createRunValidator.normalizeBranch(Mockito.isNull())).thenReturn("main");
 
+        workerEpochs = new DebugWorkerEpochService(runRepository);
         service = new RunLifecycleService(
                 runRepository,
                 nodeExecutionRepository,
@@ -199,7 +207,8 @@ class RunLifecycleServiceTest {
                 runWorkspaceCleanupService,
                 runUserFileService,
                 workspacePort,
-                new RunWorkflowLockService()
+                new RunWorkflowLockService(),
+                workerEpochs
         );
         Mockito.when(runRepositorySelectionService.resolveSelectedRepositories(Mockito.any(), Mockito.anyList()))
                 .thenAnswer((invocation) -> List.of(ProjectRepositoryEntity.builder()
@@ -1856,6 +1865,30 @@ class RunLifecycleServiceTest {
         Mockito.verify(flowYamlParser).parseNormalizedTree("id: my-flow\n");
     }
 
+    @Test
+    void benchmarkCanLaunchDraftWithoutEnablingDebugMode() {
+        UUID projectId = UUID.randomUUID();
+        arrangeSuccessfulCreateRun(projectId, List.of(
+                projectRepository(projectId, "main", "https://git.example.com/main.git", "main")));
+        FlowVersion flow = flowVersionRepository.findFirstByCanonicalName("my-flow@1.0").orElseThrow();
+        flow.setStatus(FlowStatus.DRAFT);
+        Mockito.when(createRunValidator.resolveLaunchSource("benchmark"))
+                .thenReturn(RunLaunchSource.BENCHMARK);
+
+        CreateRunCommand benchmark = new CreateRunCommand(
+                projectId, "main", "my-flow@1.0", "Implement feature",
+                "benchmark", "isolated_attempt_sessions", "local", null, null, false);
+        RunEntity candidate = service.createRun(benchmark, null);
+
+        Assertions.assertEquals(RunStatus.CREATED, candidate.getStatus());
+        Mockito.verify(flowYamlParser).parse("id: my-flow\n");
+
+        CreateRunCommand ordinary = new CreateRunCommand(
+                projectId, "main", "my-flow@1.0", "Implement feature",
+                "run_console", "isolated_attempt_sessions", "local", null, null, false);
+        Assertions.assertThrows(ValidationException.class, () -> service.createRun(ordinary, null));
+    }
+
     private void arrangeSuccessfulCreateRun(UUID projectId, List<ProjectRepositoryEntity> selectedRepositories) {
         Project project = Project.builder()
                 .id(projectId)
@@ -1986,6 +2019,51 @@ class RunLifecycleServiceTest {
 
         Assertions.assertEquals(RunStatus.CANCELLED, result.getStatus());
         Mockito.verify(runStateTxService).cancelRun(runId, "dev");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void cancelRunStopsAnActiveStartOrResume(boolean resume) throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity running = RunEntity.builder().id(runId).status(RunStatus.RUNNING).build();
+        RunEntity cancelled = RunEntity.builder().id(runId).status(RunStatus.CANCELLED).build();
+        CountDownLatch stepStarted = new CountDownLatch(1);
+        CountDownLatch stepStopped = new CountDownLatch(1);
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(running));
+        Mockito.when(identityPort.resolveActorId(null)).thenReturn("test");
+        Mockito.when(runStateTxService.cancelRun(runId, "test")).thenReturn(cancelled);
+        Mockito.doAnswer(invocation -> {
+            stepStarted.countDown();
+            Assertions.assertTrue(stepStopped.await(10, TimeUnit.SECONDS));
+            return null;
+        }).when(runStepService).processRunStep(runId);
+        Mockito.doAnswer(invocation -> {
+            stepStopped.countDown();
+            return null;
+        }).when(acpProcessLifecyclePort).stop(runId, "run cancelled");
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var start = executor.submit(() -> {
+                if (resume) {
+                    service.resumeRun(runId);
+                } else {
+                    service.startRun(runId);
+                }
+            });
+            try {
+                Assertions.assertTrue(stepStarted.await(5, TimeUnit.SECONDS));
+                Assertions.assertFalse(workerEpochs.isQuiescent(runId));
+                executor.submit(() -> service.startRun(runId)).get(2, TimeUnit.SECONDS);
+                Mockito.verify(runStepService, Mockito.times(1)).processRunStep(runId);
+
+                var cancel = executor.submit(() -> service.cancelRun(runId, null));
+                Assertions.assertEquals(RunStatus.CANCELLED, cancel.get(2, TimeUnit.SECONDS).getStatus());
+                start.get(5, TimeUnit.SECONDS);
+                Assertions.assertTrue(workerEpochs.isQuiescent(runId));
+            } finally {
+                stepStopped.countDown();
+            }
+        }
     }
 
     @Test
@@ -2349,6 +2427,21 @@ class RunLifecycleServiceTest {
     }
 
     @Test
+    void recoveryPreservesQueuedRunsForSchedulerRetry() {
+        RunEntity queued = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.QUEUED)
+                .queuedReason("executor_capacity").queuedAt(Instant.now()).currentNodeId("next").build();
+        Mockito.when(runRepository.findByStatusInOrderByCreatedAtAsc(RunStatus.restartRecoveryStatuses()))
+                .thenReturn(List.of(queued));
+
+        service.recoverActiveRuns();
+
+        Assertions.assertEquals(RunStatus.QUEUED, queued.getStatus());
+        Assertions.assertEquals("executor_capacity", queued.getQueuedReason());
+        Mockito.verify(runStateTxService, Mockito.never()).markRunCrashed(Mockito.any(), Mockito.any());
+        Mockito.verifyNoInteractions(runStepService);
+    }
+
+    @Test
     void recoverActiveRunsCrashesRunningRunsWithoutAutoResumingWork() {
         UUID runId = UUID.randomUUID();
         RunEntity runningRun = RunEntity.builder()
@@ -2578,7 +2671,8 @@ class RunLifecycleServiceTest {
                 runWorkspaceCleanupService,
                 runUserFileService,
                 workspacePort,
-                new RunWorkflowLockService()
+                new RunWorkflowLockService(),
+                workerEpochs
         );
     }
 

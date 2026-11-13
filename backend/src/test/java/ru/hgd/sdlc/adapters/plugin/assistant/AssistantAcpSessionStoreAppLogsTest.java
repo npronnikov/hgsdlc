@@ -74,6 +74,34 @@ class AssistantAcpSessionStoreAppLogsTest {
                 "the snapshot is auxiliary; it must never fail the user turn");
     }
 
+    @Test
+    void benchmarkSnapshotsReplacePriorAttemptAndClearOnNavigation() throws Exception {
+        AcpClientSideConnection connection = mock(AcpClientSideConnection.class);
+        when(connection.isAlive()).thenReturn(true);
+        var store = newStore(connection, mock(AppLogTailService.class), mock(SkillMaterializerPort.class));
+        store.acquire("benchmark");
+        store.replaceBenchmarkArtifacts("benchmark", java.util.Map.of("old.txt", "old attempt"));
+        store.replaceBenchmarkArtifacts("benchmark", java.util.Map.of("new.txt", "new attempt"));
+        org.junit.jupiter.api.Assertions.assertFalse(java.nio.file.Files.exists(workspace.resolve("benchmark-context/old.txt")));
+        org.junit.jupiter.api.Assertions.assertEquals("new attempt", java.nio.file.Files.readString(workspace.resolve("benchmark-context/new.txt")));
+        store.replaceBenchmarkArtifacts("benchmark", java.util.Map.of());
+        org.junit.jupiter.api.Assertions.assertFalse(java.nio.file.Files.exists(workspace.resolve("benchmark-context")));
+    }
+
+    @Test
+    void benchmarkSnapshotDoesNotWriteThroughAgentCreatedSymlink() throws Exception {
+        AcpClientSideConnection connection = mock(AcpClientSideConnection.class);
+        when(connection.isAlive()).thenReturn(true);
+        var store = newStore(connection, mock(AppLogTailService.class), mock(SkillMaterializerPort.class));
+        store.acquire("benchmark");
+        Path target = java.nio.file.Files.createDirectory(workspace.resolve("untouched"));
+        java.nio.file.Files.writeString(target.resolve("keep.txt"), "keep");
+        java.nio.file.Files.createSymbolicLink(workspace.resolve("benchmark-context"), target);
+        store.replaceBenchmarkArtifacts("benchmark", java.util.Map.of("index.json", "{}"));
+        org.junit.jupiter.api.Assertions.assertEquals("keep", java.nio.file.Files.readString(target.resolve("keep.txt")));
+        org.junit.jupiter.api.Assertions.assertFalse(java.nio.file.Files.exists(target.resolve("index.json")));
+    }
+
     /** Стор с spawn-seam: createSession отдаёт RawSession с живым mock-соединением в temp-воркспейсе. */
     private AssistantAcpSessionStore newStore(
             AcpClientSideConnection connection, AppLogTailService appLogs, SkillMaterializerPort skills) {

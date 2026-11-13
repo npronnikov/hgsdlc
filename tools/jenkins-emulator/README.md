@@ -24,6 +24,25 @@ job:
 
 В форме выберите **Polling**, таймаут 300 секунд и интервал опроса 5 секунд. Эти поля не входят в YAML провайдера. Укажите любой исходящий API token: по умолчанию эмулятор принимает любые Basic credentials. После сохранения нажмите **Проверить подключение**. Для полного запуска можно использовать [тестовый flow с external_gate](../../e2e/fixtures/flows/external-gate.yaml). Состояние запросов и build доступно по адресу `http://127.0.0.1:8089/__admin/state`.
 
+## Проверка параметров запроса
+
+При каждом запуске `buildWithParameters` эмулятор печатает в свой терминал номер build и полученные имена и значения отдельно для `body` (form-urlencoded), `headers` и `query`. Можно передавать любые дополнительные параметры из run и env: они необязательны, пустой body или query выводится как `(empty)`. Значения URL-декодируются; повторяющиеся body/query-параметры выводятся отдельными строками. Имена headers отображаются в нижнем регистре.
+
+Например, после настройки параметров адаптера в терминале будет видно:
+
+```text
+[Jenkins emulator] Build #1: received request parameters
+body:
+  "RUN_VALUE" = "значение из run"
+headers:
+  "x-env-value" = "значение из env"
+  ...
+query:
+  "example" = "проверочное значение"
+```
+
+Значения полей, в имени которых есть `authorization`, `cookie`, `token`, `password`, `secret` или `jenkins-crumb` (без учёта регистра), заменяются на `[REDACTED]`. Для проверки подстановки используйте обычные несекретные значения. Перезапустите эмулятор, чтобы включить новый вывод.
+
 ## Сценарии
 
 По умолчанию первый build возвращает Jenkins `FAILURE` и ведёт flow по `on_rework`; следующий возвращает `SUCCESS` и ведёт по `on_success`. Счётчик build сбрасывается при перезапуске эмулятора. Для следующих build результат можно переопределить без перезапуска:
@@ -63,7 +82,32 @@ cd tools/jenkins-emulator
 HGSDLC_CALLBACK_TOKEN='<токен из окна>' ./callback.sh
 ```
 
-В callback-режиме каждый build по умолчанию завершается `SUCCESS`. При запуске job HGSDLC передаёт `HGSDLC_GATE_ID` и `HGSDLC_CALLBACK_URL` в теле формы `buildWithParameters`; callback-токен в исходящий запрос не включается. После завершения build эмулятор отправляет на полученный URL `Authorization: Bearer <токен>` и JSON `{ "status": "success", "details": { ... } }`. Настройка размещения callback-контекста в YAML не требуется. В `/__admin/state` поле `callbackAttempts` показывает HTTP-код доставки или ошибку отсутствующего токена. Токен и Basic credentials там не отображаются.
+В callback-режиме каждый build по умолчанию завершается `SUCCESS`. Параметры
+задаются явно в YAML адаптера; неявных `HGSDLC_*` больше нет:
+
+```yaml
+request:
+  parameters:
+    - name: REPOSITORIES
+      value: '${repositories}'
+      in: body
+    - name: HGSDLC_CALLBACK_URL
+      value: '${gate.callback_url}'
+      in: body
+```
+
+Эмулятор получает callback URL из `HGSDLC_CALLBACK_URL` в body. Отдельный
+`HGSDLC_GATE_ID` не нужен. Для другого имени/места задайте `CALLBACK_URL_PARAMETER`
+и `CALLBACK_URL_IN=body|header|query`. После завершения build эмулятор отправляет
+на полученный URL `Authorization: Bearer <токен>` и JSON статуса. Сам токен
+настраивается через окружение эмулятора и не передаётся в запросе запуска.
+В `/__admin/state` поле `callbackAttempts` показывает результат доставки.
+
+В консоли и Jenkins console log (`logText/progressiveText`) выводятся все
+полученные body/headers/query. JSON-значения, включая `REPOSITORIES`, форматируются
+по строкам: видны URL и рабочая ветка каждого репозитория. Секретные поля
+маскируются, в том числе внутри JSON. `requestLog` в `/__admin/state` содержит
+тот же безопасный вывод. Обновите YAML старых адаптеров и перезапустите эмулятор.
 
 ## Параметры окружения
 
@@ -77,6 +121,8 @@ HGSDLC_CALLBACK_TOKEN='<токен из окна>' ./callback.sh
 | `MODE` | `sequence` для polling, `success` для callback | Результат build: `sequence` (первый `FAILURE`, остальные `SUCCESS`), `success` или `failure` |
 | `AUTO_COMPLETE_MS` | `1000` | Задержка завершения build; `0` — вручную |
 | `JENKINS_USER`, `JENKINS_TOKEN` | пусто | Если заданы, проверять Basic credentials |
+| `CALLBACK_URL_PARAMETER` | `HGSDLC_CALLBACK_URL` | Имя параметра callback URL |
+| `CALLBACK_URL_IN` | `body` | Место callback URL: body, header или query |
 | `HGSDLC_CALLBACK_TOKEN` | пусто | Токен, показанный после сохранения адаптера в режиме Callback; используется для входящего callback в HGSDLC |
 | `REQUIRE_CRUMB` | `false` | Требовать `Jenkins-Crumb` для запуска |
 | `ADMIN_TOKEN` | пусто | Если задан, admin API требует `X-Admin-Token` |

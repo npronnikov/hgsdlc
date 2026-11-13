@@ -1,8 +1,9 @@
 import http from 'node:http';
+import { formatRequestParameters } from '../lib/request-parameters.mjs';
 
 const VALID_MODES = new Set(['sequence', 'success', 'failure']);
 const VALID_DELIVERY_MODES = new Set(['polling', 'callback']);
-const MAX_BODY_BYTES = 64 * 1024;
+const MAX_BODY_BYTES = 256 * 1024;
 
 function parseMode(value) {
   if (typeof value !== 'string' || !VALID_MODES.has(value.toLowerCase())) {
@@ -62,13 +63,6 @@ async function readBody(req) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-function callbackContext(params) {
-  return {
-    gateId: params.get('HGSDLC_GATE_ID'),
-    url: params.get('HGSDLC_CALLBACK_URL'),
-  };
-}
-
 export function createEmulator(options = {}) {
   const host = options.host ?? process.env.HOST ?? '127.0.0.1';
   const port = nonnegativeInteger(options.port ?? process.env.PORT ?? 8089, 'PORT');
@@ -77,6 +71,9 @@ export function createEmulator(options = {}) {
   const username = options.username ?? process.env.JENKINS_USER ?? '';
   const token = options.token ?? process.env.JENKINS_TOKEN ?? '';
   const callbackToken = options.callbackToken ?? process.env.HGSDLC_CALLBACK_TOKEN ?? '';
+  const callbackUrlParameter = options.callbackUrlParameter ?? process.env.CALLBACK_URL_PARAMETER ?? 'HGSDLC_CALLBACK_URL';
+  const callbackUrlIn = options.callbackUrlIn ?? process.env.CALLBACK_URL_IN ?? 'body';
+  if (!['body', 'header', 'query'].includes(callbackUrlIn)) throw new Error('CALLBACK_URL_IN must be body, header or query');
   const deliveryMode = parseDeliveryMode(options.emulatorMode ?? process.env.EMULATOR_MODE ?? 'polling');
   const adminToken = options.adminToken ?? process.env.ADMIN_TOKEN ?? '';
   const publicUrlOption = options.publicUrl ?? process.env.PUBLIC_URL ?? '';
@@ -110,8 +107,8 @@ export function createEmulator(options = {}) {
       mode: state.mode,
       autoCompleteMs: state.autoCompleteMs,
       queue: [...state.queue.values()].map(({ id, buildNumber }) => ({ id, buildNumber })),
-      builds: [...state.builds.values()].map(({ number, building, result, plannedResult, params }) => ({
-        number, building, result, plannedResult,
+      builds: [...state.builds.values()].map(({ number, building, result, plannedResult, params, requestLog }) => ({
+        number, building, result, plannedResult, requestLog,
         params: Object.fromEntries([...params].filter(([key]) => !key.includes('TOKEN'))),
       })),
       requests: state.requests,
@@ -122,7 +119,11 @@ export function createEmulator(options = {}) {
   async function postCallback(build) {
     if (state.deliveryMode !== 'callback') return;
     const { gateId, url } = build.callback;
-    if (!gateId || !url) return;
+    if (!url) {
+      state.callbackAttempts.push({ buildNumber: build.number, status: null,
+        error: `Missing callback URL parameter ${callbackUrlParameter} in ${callbackUrlIn}` });
+      return;
+    }
     const record = { buildNumber: build.number, status: null, error: null };
     state.callbackAttempts.push(record);
     if (!callbackToken) {
@@ -223,12 +224,23 @@ export function createEmulator(options = {}) {
         }
         const params = new URLSearchParams(await readBody(req));
         const number = state.nextNumber++;
+        const requestLog = formatRequestParameters(params, Object.entries(req.headers), url.searchParams);
+        console.log(`[Jenkins emulator] Build #${number}: received request parameters\n${requestLog}`);
+        const callbackUrl = callbackUrlIn === 'header' ? req.headers[callbackUrlParameter.toLowerCase()]
+          : (callbackUrlIn === 'query' ? url.searchParams : params).get(callbackUrlParameter);
+        let gateId = params.get('HGSDLC_GATE_ID');
+        if (!gateId && callbackUrl) {
+          try {
+            const match = /\/api\/external-gates\/callback\/[^/]+\/([^/]+)$/.exec(new URL(callbackUrl).pathname);
+            gateId = match?.[1] ?? null;
+          } catch { /* Invalid callback URLs are reported by postCallback. */ }
+        }
         const plannedResult = state.mode === 'sequence'
           ? (number === 1 ? 'FAILURE' : 'SUCCESS')
           : state.mode.toUpperCase();
         const build = {
-          number, building: true, result: null, plannedResult, params,
-          callback: callbackContext(params),
+          number, building: true, result: null, plannedResult, params, requestLog,
+          callback: { gateId, url: callbackUrl },
         };
         state.queue.set(number, { id: number, buildNumber: number });
         state.builds.set(number, build);
@@ -272,9 +284,9 @@ export function createEmulator(options = {}) {
                 : [],
           });
         }
-        return send(res, 200, build.result === 'SUCCESS'
+        return send(res, 200, `${build.requestLog}\n` + (build.result === 'SUCCESS'
           ? '[INFO] Simulated build succeeded\n'
-          : `[ERROR] Simulated build result: ${build.result ?? 'IN_PROGRESS'}\n`);
+          : `[ERROR] Simulated build result: ${build.result ?? 'IN_PROGRESS'}\n`));
       }
       return send(res, 404, { error: 'not found' });
     } catch (error) {

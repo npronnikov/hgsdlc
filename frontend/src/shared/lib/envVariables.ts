@@ -8,6 +8,27 @@
 
 type RawNode = Record<string, unknown> | null | undefined;
 
+export interface ExternalGateEnvironmentNode {
+  node_id: string;
+  active_adapters: { id: string; referenced_env_keys?: string[] }[];
+}
+
+/** Adapter references are hints, not required fields: only the backend can evaluate fallback. */
+export function collectExternalGateEnvKeys(nodes: ExternalGateEnvironmentNode[],
+  bindings: Record<string, string> = {}, existingKeys: string[] = []): string[] {
+  const keys = new Set<string>();
+  const existing = new Set(existingKeys);
+  for (const node of nodes) {
+    const selectedId = bindings[node.node_id];
+    const adapter = selectedId ? node.active_adapters.find(item => item.id === selectedId)
+      : node.active_adapters.length === 1 ? node.active_adapters[0] : undefined;
+    for (const key of adapter?.referenced_env_keys ?? []) {
+      if (!existing.has(key)) keys.add(key);
+    }
+  }
+  return [...keys].sort((a, b) => a.localeCompare(b));
+}
+
 // LHS <#assign env.X = ...> задаёт переменную, а не требует её (parity AiInstructionEnvVarScanner)
 function isAssignLeftSide(instruction: string, matchStart: number): boolean {
   const assignStart = instruction.lastIndexOf('<#assign', matchStart);

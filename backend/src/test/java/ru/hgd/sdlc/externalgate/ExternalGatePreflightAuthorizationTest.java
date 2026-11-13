@@ -51,7 +51,8 @@ class ExternalGatePreflightAuthorizationTest {
                 mock(CatalogContentResolver.class),
                 mock(FlowYamlParser.class),
                 mock(ExternalAdapterConfigRepository.class),
-                authorizationService
+                authorizationService,
+                mock(ru.hgd.sdlc.application.externalgate.service.ExternalGateRequestParameterService.class)
         );
     }
 

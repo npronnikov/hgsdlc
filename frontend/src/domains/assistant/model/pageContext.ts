@@ -45,8 +45,30 @@ export interface EntityId {
  */
 export interface ChatChange {
   /** Serialized graph the user is currently editing (may be unsaved / invalid). */
+  benchmark?: BenchmarkLiveContext;
   currentYaml?: string | null;
   selectedNodeId?: string | null;
+  validationErrors?: string[];
+  selectedNodeExecutionId?: string | null;
+  flowCanonicalName?: string | null;
+  draftDirty?: boolean;
+  tab?: string;
+}
+
+export interface BenchmarkLiveContext {
+  projectId?: string;
+  benchmarkId?: string;
+  evaluationId?: string;
+  tab?: string;
+  step?: string;
+  language?: string;
+  draft?: {
+    referenceFlow?: string; challengerFlow?: string; basketId?: string;
+    runModel?: string; gateMode?: string;
+    aliases: string[]; envKeys: string[];
+    judge: { name?: string; model?: string; skills: string[]; subagents: string[];
+      additionalInstruction: string; additionalSchemaJson: string };
+  };
   validationErrors?: string[];
 }
 
@@ -140,7 +162,15 @@ export function derivePageContext(pathname: string, search: string): DerivedPage
   const seg2 = segs[1];
   const seg3 = segs[2];
 
-  if (root === 'skills') {
+  if (root === 'benchmark') {
+    if (seg2 === 'new') {
+      mode = params.has('benchmarkId') ? 'edit' : 'create';
+      if (params.get('benchmarkId')) entity_ids.push({ type: 'BENCHMARK', id: params.get('benchmarkId')! });
+    } else if (seg2 === 'runs' && seg3) {
+      entity_ids.push({ type: 'BENCHMARK_RUN', id: seg3 });
+      if (segs[3] === 'cases' && segs[4]) entity_ids.push({ type: 'BENCHMARK_CASE', id: segs[4] });
+    } else if (seg2) entity_ids.push({ type: 'BENCHMARK', id: seg2 });
+  } else if (root === 'skills') {
     if (seg2 === 'create') mode = 'create';
     else if (seg2) {
       mode = 'edit';
@@ -192,6 +222,16 @@ export function derivePageContext(pathname: string, search: string): DerivedPage
 export function deriveContextKey(page: DerivedPageContext): string | null {
   const idOf = (type: string): string | undefined =>
     page.entity_ids.find((e) => e.type === type)?.id;
+
+  if (page.screen === AssistantScreen.Benchmark) {
+    const caseId = idOf('BENCHMARK_CASE');
+    const runId = idOf('BENCHMARK_RUN');
+    if (caseId && runId) return `benchmark-case:${runId}:${caseId}`;
+    if (runId) return `benchmark-run:${runId}`;
+    const benchmarkId = idOf('BENCHMARK');
+    if (benchmarkId) return `benchmark:${benchmarkId}`;
+    return page.mode === 'create' ? 'benchmark:new' : 'screen:BENCHMARK';
+  }
 
   const gateId = idOf('GATE');
   if (gateId) return `gate:${gateId}`;

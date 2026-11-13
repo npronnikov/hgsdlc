@@ -3,7 +3,7 @@ package ru.hgd.sdlc.application.execution.service;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService;
+import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.GateTxService;
@@ -553,7 +553,11 @@ public class GateDecisionService {
         GateInstanceEntity gate = getGateEntity(gateId);
         RunEntity run = getRunEntity(gate.getRunId());
         // гейты BENCHMARK-рана: авто-аппрув диспетчера (суррогатный benchmark-system) либо человек при gates=MANUAL
-        benchGatePolicyService.enforceHumanDecisionAllowed(run, user);
+        if (gate.getGateKind() == GateKind.HUMAN_INPUT) {
+            benchGatePolicyService.enforceHumanInputAllowed(run, user);
+        } else {
+            benchGatePolicyService.enforceHumanDecisionAllowed(run, user);
+        }
         stateValidator.accept(gate);
         FlowModel flowModel = gateDecisionPolicyService.parseFlowSnapshot(run);
         NodeModel node = gateDecisionPolicyService.requireNode(flowModel, gate.getNodeId());

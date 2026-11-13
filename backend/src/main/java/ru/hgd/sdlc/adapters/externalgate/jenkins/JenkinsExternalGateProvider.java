@@ -6,7 +6,9 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
-import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
+import ru.hgd.sdlc.application.externalgate.model.RequestParameter;
+import ru.hgd.sdlc.application.externalgate.model.RequestParameterException;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateRequestParameters;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.net.URI;
@@ -46,7 +48,7 @@ public class JenkinsExternalGateProvider extends ru.hgd.sdlc.adapters.externalga
 
     @Override
     protected List<String> rootKeys() {
-        return List.of("job");
+        return List.of("job", "request");
     }
 
     @Override
@@ -75,14 +77,15 @@ public class JenkinsExternalGateProvider extends ru.hgd.sdlc.adapters.externalga
                 if (key == null || !(key instanceof String paramName)) {
                     throw new ValidationException("job.parameters keys must be strings");
                 }
-                if (paramName.startsWith("HGSDLC_")) {
-                    throw new ValidationException("job.parameters must not use reserved HGSDLC_* names: " + paramName);
-                }
                 parameters.put(paramName, String.valueOf(value));
             });
         }
 
-        return new JenkinsGateConfig(baseUrl, username, crumb, jobPath, parameters);
+        if (raw.root().containsKey("request") && raw.root().get("request") == null) {
+            throw new RequestParameterException("REQUEST_PARAMETER_INVALID", "request");
+        }
+        return new JenkinsGateConfig(baseUrl, username, crumb, jobPath, parameters,
+                ExternalGateRequestParameters.parse(raw.root().get("request"), parameters));
     }
 
     @Override
@@ -124,9 +127,19 @@ public class JenkinsExternalGateProvider extends ru.hgd.sdlc.adapters.externalga
             if (crumb == null || crumb.isBlank()) {
                 return request;
             }
+            if (request.privateParameters().stream().anyMatch(p -> p.in() == RequestParameter.Location.HEADER
+                    && p.name().equalsIgnoreCase(field))) {
+                throw new RequestParameterException("REQUEST_PARAMETER_RESERVED", "header parameter " + field);
+            }
+            ExternalGateRequestParameters.validateValue("Jenkins-Crumb", RequestParameter.Location.HEADER, crumb);
             Map<String, String> headers = new LinkedHashMap<>(request.headers());
             headers.put(field, crumb);
-            return new ExternalGateHttpRequest(request.method(), request.url(), headers, request.body());
+            // Include a dynamically named crumb in redaction metadata as well.
+            List<RequestParameter> privateParameters = new ArrayList<>(request.privateParameters());
+            privateParameters.add(new RequestParameter(field, crumb, RequestParameter.Location.HEADER));
+            return new ExternalGateHttpRequest(request.method(), request.url(), headers, request.body(), privateParameters);
+        } catch (RequestParameterException ex) {
+            throw ex;
         } catch (Exception ex) {
             return request;
         }
@@ -136,18 +149,20 @@ public class JenkinsExternalGateProvider extends ru.hgd.sdlc.adapters.externalga
     public ExternalGateHttpRequest buildTriggerRequest(ProviderConfig config, String secretValue, TriggerContext context) {
         JenkinsGateConfig cfg = (JenkinsGateConfig) config;
         Map<String, String> params = new LinkedHashMap<>(cfg.userParameters());
-        params.put("HGSDLC_RUN_ID", context.runParams().runId() == null
-                ? "" : context.runParams().runId().toString());
-        params.put("HGSDLC_RUN_BRANCH", nullToEmpty(context.runParams().workBranch()));
-        context.runParams().repoBranchesByAlias().forEach((alias, branch) ->
-                params.put("HGSDLC_REPO_" + alias.toUpperCase().replaceAll("[^A-Z0-9_]", "_") + "_BRANCH",
-                        nullToEmpty(branch)));
         Map<String, String> headers = authHeaders(cfg, secretValue);
         headers.put("Content-Type", "application/x-www-form-urlencoded");
 
-        if (context.completionMode() == ExternalGateCompletionMode.CALLBACK) {
-            params.put("HGSDLC_GATE_ID", context.gateId().toString());
-            params.put("HGSDLC_CALLBACK_URL", nullToEmpty(context.callbackUrl()));
+        StringBuilder query = new StringBuilder();
+        for (RequestParameter parameter : context.requestParameters()) {
+            ExternalGateRequestParameters.validateValue(parameter.name(), parameter.in(), parameter.value());
+            switch (parameter.in()) {
+                case BODY -> params.put(parameter.name(), parameter.value());
+                case HEADER -> headers.put(parameter.name(), parameter.value());
+                case QUERY -> {
+                    if (!query.isEmpty()) query.append('&');
+                    query.append(urlEncode(parameter.name())).append('=').append(urlEncode(parameter.value()));
+                }
+            }
         }
         StringBuilder body = new StringBuilder();
         params.forEach((key, value) -> {
@@ -156,11 +171,15 @@ public class JenkinsExternalGateProvider extends ru.hgd.sdlc.adapters.externalga
             }
             body.append(urlEncode(key)).append('=').append(urlEncode(value));
         });
+        String url = cfg.jobUrl() + "/buildWithParameters" + (query.isEmpty() ? "" : "?" + query);
+        if (!context.requestParameters().isEmpty()) {
+            ExternalGateRequestParameters.validateRequestSize(url, body.toString(), context.requestParameters());
+        }
         return new ExternalGateHttpRequest(
                 "POST",
-                cfg.jobUrl() + "/buildWithParameters",
+                url,
                 headers,
-                body.toString());
+                body.toString(), context.requestParameters());
     }
 
     @Override

@@ -38,6 +38,76 @@ class SettingsControllerTest {
     @Autowired
     private ObjectMapper objectMapper;
 
+    @Autowired
+    private org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor applicationTaskExecutor;
+
+    @Autowired
+    private ru.hgd.sdlc.application.settings.SettingsService settingsService;
+
+    @Test
+    @org.junit.jupiter.api.Timeout(20)
+    void concurrentPartialCapacityUpdatesCannotCommitAnInvalidCombination() throws Exception {
+        String token = loginAsAdmin();
+        try {
+            mockMvc.perform(put("/api/settings/runtime").header("Authorization", "Bearer " + token)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"acp_max_live_processes\":10,\"assistant_max_sessions\":2,\"benchmark_max_sessions\":2}"))
+                    .andExpect(status().isOk());
+            var start = new java.util.concurrent.CountDownLatch(1);
+            try (var executor = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+                var assistant = executor.submit(() -> updateCapacityAfter(start, 6, null));
+                var benchmark = executor.submit(() -> updateCapacityAfter(start, null, 6));
+                start.countDown();
+                int accepted = (assistant.get() ? 1 : 0) + (benchmark.get() ? 1 : 0);
+                org.junit.jupiter.api.Assertions.assertEquals(1, accepted);
+            }
+            var saved = settingsService.getRuntimeSettings();
+            org.junit.jupiter.api.Assertions.assertTrue(saved.assistantMaxSessions() + saved.benchmarkMaxSessions() < saved.acpMaxLiveProcesses());
+        } finally {
+            mockMvc.perform(put("/api/settings/runtime").header("Authorization", "Bearer " + token)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"acp_max_live_processes\":4,\"assistant_max_sessions\":2,\"benchmark_max_sessions\":1}"))
+                    .andExpect(status().isOk());
+        }
+    }
+
+    private boolean updateCapacityAfter(java.util.concurrent.CountDownLatch start, Integer assistant, Integer benchmark) throws InterruptedException {
+        start.await();
+        try {
+            settingsService.updateRuntimeSettings(new ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand(
+                    null, null, null, null, null, null, null, assistant, benchmark,
+                    null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, "test"));
+            return true;
+        } catch (ru.hgd.sdlc.domain.shared.ValidationException | org.springframework.dao.DataAccessException expected) {
+            return false;
+        }
+    }
+
+    @Test
+    void capacityLimitsRoundTripAndResizeTheSharedExecutorOnlyAfterAValidUpdate() throws Exception {
+        String token = loginAsAdmin();
+        try {
+            mockMvc.perform(put("/api/settings/runtime").header("Authorization", "Bearer " + token)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"acp_max_live_processes\":20,\"assistant_max_sessions\":2,\"benchmark_max_sessions\":6}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.benchmark_max_sessions").value(6));
+            org.junit.jupiter.api.Assertions.assertEquals(24, applicationTaskExecutor.getCorePoolSize());
+            org.junit.jupiter.api.Assertions.assertEquals(24, applicationTaskExecutor.getMaxPoolSize());
+            mockMvc.perform(put("/api/settings/runtime").header("Authorization", "Bearer " + token)
+                    .contentType(MediaType.APPLICATION_JSON).content("{\"acp_max_live_processes\":8}"))
+                    .andExpect(status().isBadRequest());
+            mockMvc.perform(get("/api/settings/runtime").header("Authorization", "Bearer " + token))
+                    .andExpect(jsonPath("$.data.acp_max_live_processes").value(20))
+                    .andExpect(jsonPath("$.data.benchmark_max_sessions").value(6));
+            org.junit.jupiter.api.Assertions.assertEquals(24, applicationTaskExecutor.getCorePoolSize());
+        } finally {
+            mockMvc.perform(put("/api/settings/runtime").header("Authorization", "Bearer " + token)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"acp_max_live_processes\":4,\"assistant_max_sessions\":2,\"benchmark_max_sessions\":1}"))
+                    .andExpect(status().isOk());
+        }
+    }
+
     @Test
     void runtimeAndAgentCommandUseEnvelopeContract() throws Exception {
         String token = loginAsAdmin();

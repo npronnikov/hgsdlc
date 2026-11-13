@@ -89,7 +89,8 @@ public class RuntimeRestMapper {
         return new PurgeRunsBeforeCommand(
                 request == null ? null : request.deleteBefore(),
                 request != null && Boolean.TRUE.equals(request.dryRun()),
-                requestedBy
+                requestedBy,
+                request != null && Boolean.TRUE.equals(request.includeBenchmarkRuns())
         );
     }
 
@@ -457,7 +458,8 @@ public class RuntimeRestMapper {
     public RuntimeController.RunPurgeResponse toRunPurgeResponse(PurgeRunsBeforeResult result) {
         return new RuntimeController.RunPurgeResponse(
                 result.candidateRunCount(),
-                result.workspaceDirectoryCount()
+                result.workspaceDirectoryCount(),
+                result.protectedRunCount()
         );
     }
 

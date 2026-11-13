@@ -22,6 +22,7 @@ export interface PipelineProject {
 export interface PipelineFlow {
   flow_id: string;
   canonical_name?: string;
+  version?: string;
   title?: string;
   coding_agent?: string | null;
   status?: string;

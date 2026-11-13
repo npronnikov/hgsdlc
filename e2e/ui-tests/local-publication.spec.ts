@@ -71,8 +71,8 @@ async function prepare(page: Page, language: string) {
 }
 
 for (const locale of [
-  { language: 'ru', mode: 'Без публикации', headline: 'Завершено без публикации', publish: 'Публикация', launch: 'Запустить', fullscreen: 'Развернуть панель Информация' },
-  { language: 'en', mode: 'No publication', headline: 'Completed without publication', publish: 'Publish', launch: 'Launch', fullscreen: 'Fullscreen Information panel' },
+  { language: 'ru', mode: 'Без публикации', headline: 'Завершено без публикации', publish: 'Публикация', launch: 'Запустить', fullscreen: 'Развернуть панель Информация', technicalDetails: 'Технические подробности' },
+  { language: 'en', mode: 'No publication', headline: 'Completed without publication', publish: 'Publish', launch: 'Launch', fullscreen: 'Fullscreen Information panel', technicalDetails: 'Technical details' },
 ]) {
   test(`selects and displays local publication in ${locale.language}`, async ({ page }) => {
     const snapshotRequests: string[] = [];
@@ -102,8 +102,9 @@ for (const locale of [
     await expect(page.locator('.publish-hero-card')).toContainText(/PR\/MR/);
     await expect(page.locator('.publish-cube-value').first()).toContainText('abc123');
     await expect(page.locator('.publish-cube[href]')).toHaveCount(0);
-    await page.locator('.publish-tab-layout .ant-collapse-header').click();
-    await expect(page.locator('.publish-tab-layout .ant-descriptions')).toContainText([locale.mode, repository.publish_commit_sha]);
+    const publication = page.locator('.publish-tab-layout');
+    await publication.getByRole('button', { name: locale.technicalDetails }).click();
+    await expect(publication.locator('.ant-descriptions')).toContainText([completedRun.publish_mode, repository.publish_commit_sha]);
     await page.screenshot({ path: test.info().outputPath(`completed-${locale.language}.png`), fullPage: true });
     expect(snapshotRequests).toEqual([]);
     await test.info().attach('launch-payload', { body: JSON.stringify(submitted(), null, 2), contentType: 'application/json' });

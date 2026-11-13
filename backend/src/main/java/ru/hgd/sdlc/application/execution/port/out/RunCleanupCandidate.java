@@ -12,5 +12,11 @@ public record RunCleanupCandidate(
         Instant queuedAt,
         Instant startedAt,
         Instant finishedAt,
-        String workspaceRoot
-) {}
+        String workspaceRoot,
+        boolean benchmarkProtected
+) {
+    public RunCleanupCandidate(UUID id, RunStatus status, Instant createdAt, Instant queuedAt,
+                               Instant startedAt, Instant finishedAt, String workspaceRoot) {
+        this(id, status, createdAt, queuedAt, startedAt, finishedAt, workspaceRoot, false);
+    }
+}

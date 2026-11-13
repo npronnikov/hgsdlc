@@ -50,9 +50,8 @@ class GitLabExternalGateProviderTest {
                 .hasMessageContaining("job");
 
         String reserved = VALID_YAML.replace("ENVIRONMENT: preview", "HGSDLC_RUN_ID: hack");
-        assertThatThrownBy(() -> provider.parseAndValidate(reserved))
-                .isInstanceOf(ValidationException.class)
-                .hasMessageContaining("reserved HGSDLC_");
+        assertThat(((ru.hgd.sdlc.adapters.externalgate.gitlab.GitLabGateConfig) provider.parseAndValidate(reserved)).userVariables())
+                .containsEntry("HGSDLC_RUN_ID", "hack");
     }
 
     @Test
@@ -81,13 +80,44 @@ class GitLabExternalGateProviderTest {
                 .readTree(request.body());
         assertThat(body.path("ref").asText()).isEqualTo("main");
         assertThat(triggerVariable(body, "ENVIRONMENT")).isEqualTo("preview");
-        assertThat(triggerVariable(body, "HGSDLC_RUN_BRANCH")).isEqualTo("run/abc");
-        assertThat(triggerVariable(body, "HGSDLC_REPO_PAYMENTS_BRANCH")).isEqualTo("run/abc");
-        // callback-режим: контекст только переменными (GitLab не пробрасывает заголовки)
-        assertThat(triggerVariable(body, "HGSDLC_GATE_ID")).isEqualTo(gateId.toString());
-        assertThat(triggerVariable(body, "HGSDLC_CALLBACK_URL")).contains("/api/external-gates/callback/");
+        assertThat(body.path("variables").size()).isEqualTo(1);
+        assertThat(request.body()).doesNotContain("HGSDLC_");
         org.assertj.core.api.Assertions.assertThat(body.path("variables").toString()).doesNotContain("HGSDLC_CALLBACK_TOKEN");
         assertThat(request.headers()).doesNotContainKey("X-HGSDLC-Callback-Token");
+    }
+
+    @Test
+    void explicitParametersCarryRepositoriesCallbackAndAllLocationsWithoutLeakingToJournal() throws Exception {
+        String yaml = VALID_YAML + """
+                request:
+                  parameters:
+                    - {name: REPOSITORIES, value: '${repositories}', in: body}
+                    - {name: RETURN_URL, value: '${gate.callback_url}', in: body}
+                    - {name: HGSDLC_RUN_ID, value: '${run.id}', in: body}
+                    - {name: X-Input, value: '${env.HEADER}', in: header}
+                    - {name: label, value: '${env.LABEL}', in: query}
+                """;
+        var config = provider.parseAndValidate(yaml);
+        var resolver = new ru.hgd.sdlc.application.externalgate.service.ExternalGateParameterValueResolver();
+        var resolved = resolver.resolve(config.requestParameters(), Map.of(
+                "run", Map.of("id", "run-id"), "gate", Map.of("callback_url", "https://hg/callback/run/attempt"),
+                "env", Map.of("HEADER", "private-header", "LABEL", "private & label"),
+                "repositories", List.of(Map.of("repo_url", "ssh://git/backend.git", "work_branch", "custom/branch"))));
+        var request = provider.buildTriggerRequest(config, "secret", new ExternalGateProviderPort.TriggerContext(
+                null, ExternalGateCompletionMode.CALLBACK, null,
+                new ExternalGateProviderPort.RunContextParams(null, null, Map.of()), resolved));
+        var body = new com.fasterxml.jackson.databind.ObjectMapper().readTree(request.body());
+        var repos = new com.fasterxml.jackson.databind.ObjectMapper().readTree(triggerVariable(body, "REPOSITORIES"));
+        assertThat(repos.get(0).path("work_branch").asText()).isEqualTo("custom/branch");
+        assertThat(triggerVariable(body, "RETURN_URL")).isEqualTo("https://hg/callback/run/attempt");
+        assertThat(triggerVariable(body, "HGSDLC_RUN_ID")).isEqualTo("run-id");
+        assertThat(request.body()).doesNotContain("HGSDLC_GATE_ID", "HGSDLC_RUN_BRANCH");
+        assertThat(request.headers()).containsEntry("X-Input", "private-header");
+        assertThat(request.url()).endsWith("?label=private+%26+label");
+        var redacted = ru.hgd.sdlc.application.externalgate.service.ExternalGateRedactor.redactRequest(request);
+        assertThat(redacted.body()).contains("<redacted>").doesNotContain("custom/branch", "https://hg/callback");
+        assertThat(redacted.headers().get("X-Input")).isEqualTo("<redacted>");
+        assertThat(redacted.url()).doesNotContain("private");
     }
 
     @Test

@@ -185,7 +185,7 @@ class HumanTakeoverServiceTest {
                 identityPort,
                 clockPort,
                 new RunWorkflowLockService(),
-                new ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService(null),
+                new ru.hgd.sdlc.application.benchmark.BenchGatePolicyService(null),
                 Mockito.mock(ru.hgd.sdlc.application.execution.support.GateReviewPolicyService.class)
         , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())),
                 templateService, new InstructionTemplateRenderer(),
@@ -1495,7 +1495,7 @@ class HumanTakeoverServiceTest {
         );
         Assertions.assertEquals("approve_and_continue", commandCaptor.getValue().completionAuditPayload().get("completion_mode"));
         Assertions.assertEquals("approved", commandCaptor.getValue().completionAuditPayload().get("gate_status_after"));
-        Assertions.assertEquals("running", commandCaptor.getValue().completionAuditPayload().get("run_status_after"));
+        Assertions.assertEquals("queued", commandCaptor.getValue().completionAuditPayload().get("run_status_after"));
         Mockito.verify(runBranchSyncService).resetWorkBranchToCommit(
                 Mockito.eq(run),
                 Mockito.any(RunRepositoryWorkspace.class),

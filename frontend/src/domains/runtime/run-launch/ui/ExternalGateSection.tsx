@@ -14,10 +14,12 @@ import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/testids/testids';
 import type { ExternalGatePreflightNode } from '../hooks';
 import { FieldHelp } from './FieldHelp';
+import { ExternalGateEnvironmentFields } from '@shared/ui/ExternalGateEnvironmentFields';
 
 interface ExternalGateSectionProps {
   nodes: ExternalGatePreflightNode[];
   loading: boolean;
+  existingEnvKeys?: string[];
 }
 
 /**
@@ -48,7 +50,7 @@ export function availableExternalGateBindings(
       && node.active_adapters.some((adapter) => adapter.id === adapterId))));
 }
 
-export function ExternalGateSection({ nodes, loading }: ExternalGateSectionProps): JSX.Element | null {
+export function ExternalGateSection({ nodes, loading, existingEnvKeys }: ExternalGateSectionProps): JSX.Element | null {
   const { t } = useTranslation();
   if (nodes.length === 0) {
     return null;
@@ -114,6 +116,7 @@ export function ExternalGateSection({ nodes, loading }: ExternalGateSectionProps
           </tbody>
         </table>
       )}
+      {!loading && <ExternalGateEnvironmentFields nodes={nodes} existingKeys={existingEnvKeys} />}
     </div>
   );
 }

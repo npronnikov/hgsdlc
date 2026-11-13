@@ -33,6 +33,7 @@ bench:
     enabled: false
 
 runtime:
+  queued-run-initial-delay-ms: 86400000
   external-gate:
     # Только для тестовой H2; не использовать для реальных секретов.
     secret-store-encryption-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=

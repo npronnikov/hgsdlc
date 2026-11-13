@@ -941,12 +941,12 @@ describe('useFlowDebugger — characterization', () => {
     expect(message.warning).toHaveBeenCalledWith('Debug run failed');
   });
 
-  it('setSelectedRunId syncs explicit selection to URL, auto-select does not', async () => {
+  it('syncs both automatic and explicit run selections to URL', async () => {
     const syncRunIdToUrl = vi.fn();
     const { result } = renderHook(() => useFlowDebugger({ ...makeArgs(), syncRunIdToUrl }));
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.selectedRunId).toBe('run-1');
-    expect(syncRunIdToUrl).not.toHaveBeenCalled();
+    expect(syncRunIdToUrl).toHaveBeenCalledWith('run-1');
     act(() => { result.current.setSelectedRunId('run-2'); });
     expect(result.current.selectedRunId).toBe('run-2');
     expect(syncRunIdToUrl).toHaveBeenCalledWith('run-2');

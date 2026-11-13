@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.externalgate.port;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import ru.hgd.sdlc.application.externalgate.model.RequestParameter;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
 
 import java.time.Duration;
@@ -74,6 +75,7 @@ public interface ExternalGateProviderPort {
      *  Completion-параметры (mode/timeout/pollInterval) живут в сущности адаптера
      *  (БД), ядро передаёт их через TriggerContext и сервисы. */
     interface ProviderConfig {
+        default List<RequestParameter> requestParameters() { return List.of(); }
     }
 
     enum GateOutcome {
@@ -81,7 +83,11 @@ public interface ExternalGateProviderPort {
         REWORK
     }
 
-    record ExternalGateHttpRequest(String method, String url, Map<String, String> headers, String body) {
+    record ExternalGateHttpRequest(String method, String url, Map<String, String> headers, String body,
+                                   List<RequestParameter> privateParameters) {
+        public ExternalGateHttpRequest(String method, String url, Map<String, String> headers, String body) {
+            this(method, url, headers, body, List.of());
+        }
     }
 
     record ExternalGateHttpResponse(int statusCode, Map<String, String> headers, String body) {
@@ -91,8 +97,12 @@ public interface ExternalGateProviderPort {
             UUID gateId,
             ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode completionMode,
             String callbackUrl,
-            RunContextParams runParams
+            RunContextParams runParams,
+            List<RequestParameter> requestParameters
     ) {
+        public TriggerContext(UUID gateId, ExternalGateCompletionMode mode, String callbackUrl, RunContextParams runParams) {
+            this(gateId, mode, callbackUrl, runParams, List.of());
+        }
     }
 
     /**

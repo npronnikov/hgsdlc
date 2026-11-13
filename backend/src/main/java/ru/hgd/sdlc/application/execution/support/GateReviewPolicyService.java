@@ -34,7 +34,7 @@ public class GateReviewPolicyService {
     private final TeamRepository teams;
     private final ExecutionRunRepository runs;
     private final ExecutionNodeExecutionRepository executions;
-    private final ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService benchmarkPolicy;
+    private final ru.hgd.sdlc.application.benchmark.BenchGatePolicyService benchmarkPolicy;
 
     public GateReviewPolicyService(
             AuthorizeUseCase authorization,
@@ -42,7 +42,7 @@ public class GateReviewPolicyService {
             TeamRepository teams,
             ExecutionRunRepository runs,
             ExecutionNodeExecutionRepository executions,
-            ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService benchmarkPolicy,
+            ru.hgd.sdlc.application.benchmark.BenchGatePolicyService benchmarkPolicy,
             GateDecisionPolicyService decisions,
             HumanApprovalContract approvalContract
     ) {
@@ -92,7 +92,7 @@ public class GateReviewPolicyService {
         authorization.requireGateRespond(gate.getId(), actor);
         decisions.requireCurrentInput(run, gate, node);
         decisions.enforceGateRole(node, actor);
-        requireHumanWriteAccess(run, actor);
+        benchmarkPolicy.enforceHumanInputAllowed(run, actor);
     }
 
     private boolean allowed(Runnable guard) {

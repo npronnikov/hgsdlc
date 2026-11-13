@@ -25,7 +25,7 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
 
     @Query("""
             select new ru.hgd.sdlc.application.execution.port.out.RunCleanupCandidate(
-                r.id, r.status, r.createdAt, r.queuedAt, r.startedAt, r.finishedAt, r.workspaceRoot)
+                r.id, r.status, r.createdAt, r.queuedAt, r.startedAt, r.finishedAt, r.workspaceRoot, r.benchmarkProtected)
             from RunEntity r
             order by r.createdAt desc
             """)
@@ -38,7 +38,7 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
     @Query("""
             update RunEntity r
             set r.clearedAt = :clearedAt, r.resourceVersion = r.resourceVersion + 1
-            where r.id = :id and r.clearedAt is null
+            where r.id = :id and r.clearedAt is null and r.benchmarkProtected = false
             """)
     int markCleared(@Param("id") UUID id, @Param("clearedAt") Instant clearedAt);
 
@@ -150,9 +150,10 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
             from RunEntity r
             where r.status = ru.hgd.sdlc.domain.execution.RunStatus.QUEUED
               and r.clearedAt is null
-            order by r.createdAt asc, r.id asc
+              and coalesce(r.queuedReason, 'acp_capacity') = :reason
+            order by case when r.launchSource = ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK then 1 else 0 end, r.createdAt asc, r.id asc
             """)
-    List<UUID> findOldestQueuedRunIds(Pageable pageable);
+    List<UUID> findOldestQueuedRunIds(@Param("reason") String reason, Pageable pageable);
 
     List<RunEntity> findByStatusInOrderByCreatedAtAsc(Collection<RunStatus> statuses);
 
@@ -205,6 +206,7 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
             where r.projectId = :projectId
               and r.status = ru.hgd.sdlc.domain.execution.RunStatus.COMPLETED
               and r.debugMode = false
+              and r.launchSource <> ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK
               and r.flowCanonicalName not like 'benchmark:%'
               and r.finishedAt is not null
               and r.finishedAt >= :finishedFromInclusive

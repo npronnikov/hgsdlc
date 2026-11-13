@@ -18,7 +18,7 @@ export class FakeJenkins {
   private queueCounter = 0;
   private attemptCounter = 0;
   private readonly script: FakeJenkinsScript;
-  private readonly requests: { method: string; url: string; auth?: string; body?: string }[] = [];
+  private readonly requests: { method: string; url: string; auth?: string; body?: string; headers: http.IncomingHttpHeaders }[] = [];
 
   private constructor(script: FakeJenkinsScript) {
     this.script = script;
@@ -44,17 +44,18 @@ export class FakeJenkins {
     await new Promise<void>((resolve) => this.server.close(() => resolve()));
   }
 
-  recordedRequests(): { method: string; url: string; auth?: string; body?: string }[] {
+  recordedRequests(): { method: string; url: string; auth?: string; body?: string; headers: http.IncomingHttpHeaders }[] {
     return this.requests;
   }
 
   private handle(req: http.IncomingMessage, res: http.ServerResponse): void {
     const url = req.url ?? '';
+    const pathname = new URL(url, 'http://localhost').pathname;
     const auth = req.headers.authorization;
     let body = '';
     req.on('data', (chunk) => { body += String(chunk); });
     req.on('end', () => {
-      this.requests.push({ method: req.method ?? 'GET', url, auth, body });
+      this.requests.push({ method: req.method ?? 'GET', url, auth, body, headers: { ...req.headers } });
       const send = (status: number, payload: unknown, headers: Record<string, string> = {}): void => {
         const text = typeof payload === 'string' ? payload : JSON.stringify(payload);
         res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
@@ -62,14 +63,14 @@ export class FakeJenkins {
       };
 
       // 1. Trigger
-      if (req.method === 'POST' && url.endsWith('/buildWithParameters')) {
+      if (req.method === 'POST' && pathname.endsWith('/buildWithParameters')) {
         this.queueCounter += 1;
         this.attemptCounter += 1;
         send(201, '', { Location: `${this.url}/queue/item/${this.queueCounter}/` });
         return;
       }
       // 2. Queue poll → сразу executable (без реального ожидания очереди)
-      const queueMatch = /^\/queue\/item\/(\d+)\/api\/json$/.exec(url);
+      const queueMatch = /^\/queue\/item\/(\d+)\/api\/json$/.exec(pathname);
       if (req.method === 'GET' && queueMatch) {
         const build = 1000 + this.queueCounter;
         send(200, {
@@ -81,7 +82,7 @@ export class FakeJenkins {
         return;
       }
       // 3. Build poll → терминальный результат по сценарию
-      const buildMatch = /\/job\/e2e\/job\/gate-job\/(\d+)\/api\/json/.exec(url);
+      const buildMatch = /\/job\/e2e\/job\/gate-job\/(\d+)\/api\/json/.exec(pathname);
       if (req.method === 'GET' && buildMatch) {
         const result = this.script.resultForAttempt(this.attemptCounter);
         send(200, {

@@ -243,3 +243,15 @@ databaseChangeLog:
       file: db/changelog/125-debug-continuation-dispatch.sql
   - include:
       file: db/changelog/126-project-mcp-settings.sql
+  - include:
+      file: db/changelog/127-benchmark-run-protection.sql
+  - include:
+      file: db/changelog/128-benchmark-rebuild.sql
+  - include:
+      file: db/changelog/129-benchmark-dispatch-lease.sql
+  - include:
+      file: db/changelog/130-benchmark-retire-legacy.sql
+  - include:
+      file: db/changelog/131-run-purge-audit.sql
+  - include:
+      file: db/changelog/132-benchmark-definitions.sql

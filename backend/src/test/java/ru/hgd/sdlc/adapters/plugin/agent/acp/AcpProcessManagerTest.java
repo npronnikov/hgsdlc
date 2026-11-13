@@ -50,6 +50,7 @@ class AcpProcessManagerTest {
         );
         RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
         Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(64);
+        Mockito.lenient().when(settingsService.getAcpCapacityLimits()).thenAnswer(call -> new ru.hgd.sdlc.application.settings.AcpCapacityLimits(settingsService.getAcpMaxLiveProcesses(), 2, 1));
         Mockito.when(settingsService.getRuntimeAgentLaunchCommand("claude"))
                 .thenReturn("echo agent-crashed 1>&2; sleep 1");
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(tempDir);
@@ -62,6 +63,26 @@ class AcpProcessManagerTest {
 
         Assertions.assertEquals("ACP_PROCESS_TERMINATED", ex.getErrorCode());
         Assertions.assertTrue(java.nio.file.Files.readString(stderrDump).contains("agent-crashed"));
+    }
+
+    @Test
+    void ensureRunProcessRejectsStaleSnapshotOfCancelledRun() {
+        var settings = Mockito.mock(SettingsService.class);
+        var runRepository = Mockito.mock(ExecutionRunRepository.class);
+        var launcher = Mockito.mock(AcpProcessLauncher.class);
+        var manager = new AcpProcessManager(
+                settings, Mockito.mock(RunWorkspacePaths.class), runRepository, new ObjectMapper(),
+                Mockito.mock(ApplicationEventPublisher.class), launcher, java.time.Duration.ofMillis(300));
+        UUID runId = UUID.randomUUID();
+        RunEntity running = RunEntity.builder().id(runId).status(RunStatus.RUNNING).build();
+        RunEntity cancelled = RunEntity.builder().id(runId).status(RunStatus.CANCELLED).build();
+        Mockito.when(runRepository.findById(runId)).thenReturn(java.util.Optional.of(cancelled));
+
+        AcpRuntimeException error = Assertions.assertThrows(
+                AcpRuntimeException.class, () -> manager.ensureRunProcess(running, "claude"));
+
+        Assertions.assertEquals("RUN_CANCELLED", error.getErrorCode());
+        Mockito.verifyNoInteractions(launcher);
     }
 
     @Test
@@ -80,13 +101,14 @@ class AcpProcessManagerTest {
                 java.time.Duration.ofMillis(300)
         );
         Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(1);
+        Mockito.lenient().when(settingsService.getAcpCapacityLimits()).thenAnswer(call -> new ru.hgd.sdlc.application.settings.AcpCapacityLimits(settingsService.getAcpMaxLiveProcesses(), 2, 1));
 
-        manager.acquireTransientSlot();
+        UUID slot = manager.acquireTransientSlot();
 
         Assertions.assertEquals(1, manager.liveCount());
         Assertions.assertThrows(AcpProcessLimitReachedException.class, manager::acquireTransientSlot);
 
-        manager.releaseTransientSlot();
+        manager.releaseTransientSlot(slot);
 
         Assertions.assertEquals(0, manager.liveCount());
         Mockito.verify(eventPublisher).publishEvent(Mockito.any(AcpSlotFreedEvent.class));
@@ -129,6 +151,7 @@ class AcpProcessManagerTest {
                 .acpProcessStatus(AcpProcessStatus.IDLE)
                 .build();
         Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(1);
+        Mockito.lenient().when(settingsService.getAcpCapacityLimits()).thenAnswer(call -> new ru.hgd.sdlc.application.settings.AcpCapacityLimits(settingsService.getAcpMaxLiveProcesses(), 2, 1));
         Mockito.when(runRepository.findById(idleGateRunId)).thenReturn(java.util.Optional.of(idleGateRun));
 
         boolean hasCapacity = manager.hasCapacity(UUID.randomUUID());
@@ -170,6 +193,7 @@ class AcpProcessManagerTest {
                 new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.parse("2026-07-15T00:00:01Z"))
         ));
         Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(1);
+        Mockito.lenient().when(settingsService.getAcpCapacityLimits()).thenAnswer(call -> new ru.hgd.sdlc.application.settings.AcpCapacityLimits(settingsService.getAcpMaxLiveProcesses(), 2, 1));
         RunEntity secondRun = RunEntity.builder().id(UUID.randomUUID()).build();
 
         AcpProcessLimitReachedException ex = Assertions.assertThrows(

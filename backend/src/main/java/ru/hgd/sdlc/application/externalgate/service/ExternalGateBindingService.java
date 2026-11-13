@@ -30,15 +30,18 @@ public class ExternalGateBindingService {
     private final ExternalAdapterConfigRepository configRepository;
     private final RunExternalGateBindingRepository bindingRepository;
     private final ExecutionRunRepository runRepository;
+    private final ExternalGateRequestParameterService requestParameters;
 
     public ExternalGateBindingService(
             ExternalAdapterConfigRepository configRepository,
             RunExternalGateBindingRepository bindingRepository,
-            ExecutionRunRepository runRepository
+            ExecutionRunRepository runRepository,
+            ExternalGateRequestParameterService requestParameters
     ) {
         this.configRepository = configRepository;
         this.bindingRepository = bindingRepository;
         this.runRepository = runRepository;
+        this.requestParameters = requestParameters;
     }
 
     public void bindForRun(UUID runId, FlowModel flowModel) {
@@ -49,10 +52,10 @@ public class ExternalGateBindingService {
         if (flowModel == null || flowModel.getNodes() == null) {
             return;
         }
-        UUID projectId = runRepository.findById(runId)
-                .map(ru.hgd.sdlc.domain.execution.RunEntity::getProjectId)
+        var run = runRepository.findById(runId)
                 .orElseThrow(() -> new ValidationException(
                         "Cannot resolve project for run " + runId + " — external gate binding impossible"));
+        UUID projectId = run.getProjectId();
         for (NodeModel node : flowModel.getNodes()) {
             if (node == null || !isExternalGateNode(node)) {
                 continue;
@@ -67,6 +70,7 @@ public class ExternalGateBindingService {
             if (locked.getDeletedAt() != null || locked.getStatus() != ExternalAdapterStatus.ACTIVE) {
                 throw new ConflictException("External Gate adapter is unavailable: " + locked.getId());
             }
+            requestParameters.validate(locked, node.getId(), run);
             bindingRepository.save(RunExternalGateBindingEntity.builder()
                     .id(UUID.randomUUID())
                     .runId(runId)
@@ -106,6 +110,17 @@ public class ExternalGateBindingService {
                     || adapter.getStatus() != ExternalAdapterStatus.ACTIVE) {
                 throw new ConflictException("External Gate adapter is unavailable: " + binding.getAdapterId());
             }
+        }
+    }
+
+    /** Evaluate against the actual planned launch values before any workspace I/O. */
+    public void validateParameters(ru.hgd.sdlc.domain.execution.RunEntity run, FlowModel flowModel,
+                                   Map<String, String> explicitChoices, List<Map<String, String>> plannedRepositories) {
+        if (flowModel == null || flowModel.getNodes() == null) return;
+        for (NodeModel node : flowModel.getNodes()) {
+            if (node == null || !isExternalGateNode(node)) continue;
+            var selection = resolveAdapter(node, run.getProjectId(), explicitChoices);
+            requestParameters.validate(selection.adapter(), node.getId(), run, plannedRepositories);
         }
     }
 

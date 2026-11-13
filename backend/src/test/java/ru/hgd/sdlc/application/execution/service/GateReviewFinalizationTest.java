@@ -133,7 +133,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
         run = runRepository.save(run);
 
         decisions.approveGate(gate.getId(), new ApproveGateCommand(gate.getResourceVersion(), null, null),
-                ru.hgd.sdlc.application.benchmark.suite.BenchGatePolicyService.benchmarkSystemUser());
+                ru.hgd.sdlc.application.benchmark.BenchGatePolicyService.benchmarkSystemUser());
 
         var identity = org.mockito.ArgumentCaptor.forClass(GateCommitIdentityResolver.ApprovalIdentity.class);
         verify(commits).commitApproveRepositories(any(), any(), any(), eq("benchmark-system"), identity.capture());
@@ -442,7 +442,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
             invocation.callRealMethod();
             // These reads share the real transaction after aggregate and receipt flush, before rollback.
             assertEquals("REWORK_REQUESTED", jdbcTemplate.queryForObject("select status from gate_instances where id = ?", String.class, gate.getId()));
-            assertEquals("RUNNING", jdbcTemplate.queryForObject("select status from runs where id = ?", String.class, run.getId()));
+            assertEquals("QUEUED", jdbcTemplate.queryForObject("select status from runs where id = ?", String.class, run.getId()));
             assertEquals("SUCCEEDED", jdbcTemplate.queryForObject("select status from node_executions where id = ?", String.class, execution.getId()));
             assertEquals(1, jdbcTemplate.queryForObject("select count(*) from audit_events where event_type = 'revisit_workspace_restored'", Integer.class));
             assertEquals(1, transitionCount());
@@ -491,7 +491,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
             var completedGate = savedGate();
             assertEquals(GateStatus.REWORK_REQUESTED, completedGate.getStatus());
             assertEquals(GateReviewCycleStatus.RETURNED_TO_ASSIGNEE, savedCycle().getStatus());
-            assertEquals(RunStatus.RUNNING, runRepository.findById(run.getId()).orElseThrow().getStatus());
+            assertEquals(RunStatus.QUEUED, runRepository.findById(run.getId()).orElseThrow().getStatus());
             assertEquals("work", runRepository.findById(run.getId()).orElseThrow().getCurrentNodeId());
             assertEquals(NodeExecutionStatus.SUCCEEDED, executions.findById(execution.getId()).orElseThrow().getStatus());
             assertEquals(frozenJson, objectMapper.readTree(completedGate.getPayloadJson()).path(GateFinalizationIntent.PAYLOAD_KEY));
@@ -861,6 +861,10 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
     @Test
     void cancellationSharesWorkflowLockAndGateGuardWithPendingFinalization() throws Exception {
         prepareGit();
+        // Test the finalization/cancellation lock, not continuation scheduling after unlock.
+        // The fixture's "done" command has no on_success transition: if it runs first,
+        // it legitimately fails the run before cancellation can acquire the lock.
+        taskExecutor.rejectSubmissions("keep continuation out of the cancellation lock test");
         var reserved = new java.util.concurrent.CountDownLatch(1);
         var release = new java.util.concurrent.CountDownLatch(1);
         var cancelEntered = new java.util.concurrent.CountDownLatch(1);
@@ -873,14 +877,24 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
             var finish = pool.submit(() -> decisions.approveGate(gate.getId(), new ApproveGateCommand(gate.getResourceVersion(), null, null), UUID.randomUUID(), assignee));
             assertTrue(reserved.await(10, java.util.concurrent.TimeUnit.SECONDS));
             var cancel = pool.submit(() -> { cancelEntered.countDown(); return lifecycle.cancelRun(run.getId(), assignee); });
-            assertTrue(cancelEntered.await(10, java.util.concurrent.TimeUnit.SECONDS));
-            // Finalization owns the workflow lock throughout external I/O. A cancellation must not reach its DB transaction.
-            verify(state, never()).cancelRun(any(), any());
-            release.countDown();
+            try {
+                assertTrue(cancelEntered.await(10, java.util.concurrent.TimeUnit.SECONDS));
+                // Finalization owns the workflow lock throughout external I/O.
+                assertThrows(java.util.concurrent.TimeoutException.class,
+                        () -> cancel.get(100, java.util.concurrent.TimeUnit.MILLISECONDS));
+                verify(state, never()).cancelRun(any(), any());
+            } finally {
+                release.countDown();
+            }
             assertEquals(GateStatus.APPROVED, finish.get(20, java.util.concurrent.TimeUnit.SECONDS).gate().getStatus());
             assertEquals(RunStatus.CANCELLED, cancel.get(20, java.util.concurrent.TimeUnit.SECONDS).getStatus());
+            assertEquals(RunStatus.CANCELLED, runRepository.findById(run.getId()).orElseThrow().getStatus());
+            verify(state).cancelRun(eq(run.getId()), any());
             assertEquals(1, transitionCount());
-        } finally { release.countDown(); }
+        } finally {
+            release.countDown();
+            taskExecutor.acceptSubmissions();
+        }
     }
 
     @Test

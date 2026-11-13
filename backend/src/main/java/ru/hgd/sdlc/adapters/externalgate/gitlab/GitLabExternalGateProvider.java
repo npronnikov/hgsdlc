@@ -6,10 +6,12 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
-import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
 import ru.hgd.sdlc.domain.shared.ValidationException;
-
+import ru.hgd.sdlc.application.externalgate.model.RequestParameter;
+import ru.hgd.sdlc.application.externalgate.model.RequestParameterException;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateRequestParameters;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -51,7 +53,7 @@ public class GitLabExternalGateProvider extends ru.hgd.sdlc.adapters.externalgat
 
     @Override
     protected List<String> rootKeys() {
-        return List.of("project");
+        return List.of("project", "request");
     }
 
     @Override
@@ -78,14 +80,15 @@ public class GitLabExternalGateProvider extends ru.hgd.sdlc.adapters.externalgat
                 if (key == null || !(key instanceof String varName)) {
                     throw new ValidationException("project.variables keys must be strings");
                 }
-                if (varName.startsWith("HGSDLC_")) {
-                    throw new ValidationException("project.variables must not use reserved HGSDLC_* names: " + varName);
-                }
                 variables.put(varName, String.valueOf(value));
             });
         }
 
-        return new GitLabGateConfig(baseUrl, projectId, ref, variables);
+        if (raw.root().containsKey("request") && raw.root().get("request") == null) {
+            throw new RequestParameterException("REQUEST_PARAMETER_INVALID", "request");
+        }
+        return new GitLabGateConfig(baseUrl, projectId, ref, variables,
+                ExternalGateRequestParameters.parse(raw.root().get("request"), variables));
     }
 
     @Override
@@ -117,22 +120,26 @@ public class GitLabExternalGateProvider extends ru.hgd.sdlc.adapters.externalgat
         // API создания пайплайна принимает variables МАССИВОМ {key, value}:
         // объектом GitLab молча игнорирует переменные
         ArrayNode variables = body.putArray("variables");
-        addVariable(variables, "HGSDLC_RUN_ID", context.runParams().runId() == null
-                ? "" : context.runParams().runId().toString());
-        addVariable(variables, "HGSDLC_RUN_BRANCH", nullToEmpty(context.runParams().workBranch()));
-        context.runParams().repoBranchesByAlias().forEach((alias, branch) ->
-                addVariable(variables,
-                        "HGSDLC_REPO_" + alias.toUpperCase().replaceAll("[^A-Z0-9_]", "_") + "_BRANCH",
-                        nullToEmpty(branch)));
-        if (context.completionMode() == ExternalGateCompletionMode.CALLBACK) {
-            // Заголовки триггера GitLab не пробрасывает в job — только переменные
-            addVariable(variables, "HGSDLC_GATE_ID", context.gateId().toString());
-            addVariable(variables, "HGSDLC_CALLBACK_URL", nullToEmpty(context.callbackUrl()));
-        }
         cfg.userVariables().forEach((key, value) -> addVariable(variables, key, value));
         Map<String, String> headers = authHeaders(secretValue);
         headers.put("Content-Type", "application/json");
-        return new ExternalGateHttpRequest("POST", cfg.apiUrl() + "/pipeline", headers, body.toString());
+        StringBuilder query = new StringBuilder();
+        for (RequestParameter parameter : context.requestParameters()) {
+            ExternalGateRequestParameters.validateValue(parameter.name(), parameter.in(), parameter.value());
+            switch (parameter.in()) {
+                case BODY -> addVariable(variables, parameter.name(), parameter.value());
+                case HEADER -> headers.put(parameter.name(), parameter.value());
+                case QUERY -> {
+                    if (!query.isEmpty()) query.append('&');
+                    query.append(URLEncoder.encode(parameter.name(), StandardCharsets.UTF_8)).append('=')
+                            .append(URLEncoder.encode(parameter.value(), StandardCharsets.UTF_8));
+                }
+            }
+        }
+        String url = cfg.apiUrl() + "/pipeline" + (query.isEmpty() ? "" : "?" + query);
+        String payload = body.toString();
+        ExternalGateRequestParameters.validateRequestSize(url, payload, context.requestParameters());
+        return new ExternalGateHttpRequest("POST", url, headers, payload, context.requestParameters());
     }
 
     @Override
