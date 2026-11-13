@@ -9,7 +9,7 @@ const project = { id: 'benchmark-project', name: 'Benchmark project', status: 'a
 const otherProject = { ...project, id: 'other-project', name: 'Other project' };
 const flow = { flow_id: 'external-gate', canonical_name: 'external-gate@1', version: '1',
   title: 'External gate', status: 'published', coding_agent: 'qwen',
-  flow_yaml: 'nodes:\n  - id: implement\n    type: ai\n    mcp_refs: [docs]\n  - id: ci\n    type: external_gate\n    adapter_type: jenkins\n' };
+  flow_yaml: 'nodes:\n  - id: implement\n    type: ai\n    instruction: Use ${env.branch}\n    mcp_refs: [docs]\n  - id: ci\n    type: external_gate\n    adapter_type: jenkins\n' };
 const basket = { id: 'basket', projectId: project.id, referenceFlow: flow.canonical_name,
   aliases: ['code'], resourceVersion: 0, cases: [{ id: 'case', sourceRunId: 'source',
     featureRequest: 'Add checkout E2E tests', healthStatus: 'HEALTHY', healthReason: null,
@@ -39,8 +39,8 @@ test('creates a benchmark with project-scoped adapters and editable judge additi
       preflights.push(url.searchParams.get('project_id')!);
       data = [{ node_id: 'ci', adapter_type: 'jenkins', status: 'choice_required', active_adapters:
         url.searchParams.get('project_id') === project.id ? [
-          { id: 'jenkins-a', display_name: 'Jenkins · Development', referenced_env_keys: ['branch'] },
-          { id: 'jenkins-b', display_name: 'Jenkins · E2E', referenced_env_keys: ['branch'] },
+          { id: 'jenkins-a', display_name: 'Jenkins · Development', referenced_env_keys: ['branch', 'ADAPTER_ONLY'] },
+          { id: 'jenkins-b', display_name: 'Jenkins · E2E', referenced_env_keys: ['branch', 'ADAPTER_ONLY'] },
         ] : [{ id: 'other-a', display_name: 'Other Jenkins A' }, { id: 'other-b', display_name: 'Other Jenkins B' }] }];
     } else if (endpoint === '/runs/mcp-preflight') {
       mcpPreflights.push(route.request().postDataJSON().project_id);
@@ -85,6 +85,9 @@ test('creates a benchmark with project-scoped adapters and editable judge additi
   const next = page.getByRole('button', { name: 'Продолжить', exact: true });
   await expect(next).toBeDisabled();
   await chooseAntSelectOption(page, page.locator('.bm-gate-table .ant-select'), 'Jenkins · E2E');
+  // Flow instructions define launch inputs; adapter references must not add their own.
+  await expect(page.getByLabel('env.ADAPTER_ONLY', { exact: true })).toHaveCount(0);
+  await expect(next).toBeDisabled();
   await page.getByLabel('env.branch', { exact: true }).fill('main');
   await expect(next).toBeEnabled();
 
