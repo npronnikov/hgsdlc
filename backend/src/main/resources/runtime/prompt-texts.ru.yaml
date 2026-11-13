@@ -46,7 +46,12 @@ sections:
   # Inserted last when node skill_refs are present.
   skills_list_header: "Используй подключенные skill:"
   # Inserted last when node subagent_refs are present.
-  subagents_list_header: "Используй подключенные subagents:"
+  subagents_list_header: |-
+    Используй перечисленных ниже субагентов для выполнения задачи.
+    Дождись завершения каждого запущенного субагента и учти его результат в итогах шага. Только после этого сохраняй `step-summary.json` и отправляй финальный ответ.
+    Для фоновых задач используй инструменты ожидания и проверки статуса. Если время ожидания истекло, а задача ещё выполняется, продолжай ждать.
+
+    Подключённые субагенты:
 
 inputs:
   # Added for artifact_ref when artifact key cannot be resolved. Placeholder: {path}

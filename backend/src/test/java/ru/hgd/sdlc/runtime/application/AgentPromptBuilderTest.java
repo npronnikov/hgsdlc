@@ -351,7 +351,7 @@ class AgentPromptBuilderTest {
                 List.of()
         );
 
-        Assertions.assertTrue(promptPackage.prompt().contains("Используй подключенные subagents:"));
+        Assertions.assertTrue(promptPackage.prompt().contains("Подключённые субагенты:"));
         Assertions.assertTrue(promptPackage.prompt().contains("- aidlc-codex-code-reviewer"));
         Assertions.assertFalse(promptPackage.prompt().contains("Используй подключенные skill:"));
     }
