@@ -70,6 +70,7 @@ public class RunStateTxService {
             GateStatus.FAILED_VALIDATION
     );
 
+    private final ru.hgd.sdlc.application.execution.service.RunCreationGuard creationGuard;
     private final ExecutionRunRepository runRepository;
     private final ExecutionRunScheduleRepository runScheduleRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
@@ -85,7 +86,8 @@ public class RunStateTxService {
     private final ExternalGateBindingService externalGateBindingService;
     private final RunExternalGateBindingRepository externalGateBindingRepository;
 
-    @Transactional(propagation = Propagation.REQUIRED)
+    @Transactional(propagation = Propagation.REQUIRED,
+            noRollbackFor = ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException.class)
     public RunEntity createRun(
             UUID runId,
             UUID projectId,
@@ -120,6 +122,7 @@ public class RunStateTxService {
             Map<String, String> externalGateChoices,
             String debugFlowBaselineJson
     ) {
+        creationGuard.check(projectId, targetBranch, debugMode);
         RunEntity entity = RunEntity.builder()
                 .id(runId)
                 .projectId(projectId)

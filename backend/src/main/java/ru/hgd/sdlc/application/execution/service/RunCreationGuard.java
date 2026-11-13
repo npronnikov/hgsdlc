@@ -1,0 +1,39 @@
+package ru.hgd.sdlc.application.execution.service;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.project.ProjectStatus;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+import java.util.Locale;
+import java.util.UUID;
+
+@Service
+@RequiredArgsConstructor
+public class RunCreationGuard {
+    private final ProjectRepository projects;
+    private final ExecutionRunRepository runs;
+    private final SettingsService settings;
+
+    /** Called inside creation's transaction. Global lock order: project, schedule, adapters by ID. */
+    public void check(UUID projectId, String effectiveBranch, boolean debugMode) {
+        var project = projects.lockById(projectId)
+                .orElseThrow(() -> new NotFoundException("Project not found: " + projectId));
+        if (project.getStatus() != ProjectStatus.ACTIVE) {
+            throw new ValidationException("Project is archived and cannot be launched: " + projectId);
+        }
+        if (debugMode || settings.isAllowParallelRuns()) return;
+        runs.findLatestActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
+                projectId, effectiveBranch, RunStatus.parallelBlockingStatuses()).ifPresent(blocker -> {
+            throw new RunParallelismConflictException("Cannot start run for target branch '" + blocker.targetBranch()
+                    + "': blocking run " + blocker.id() + " is in status "
+                    + blocker.status().name().toLowerCase(Locale.ROOT)
+                    + ". Retry publish or cancel the blocking run, then start a new run.");
+        });
+    }
+}

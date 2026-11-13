@@ -271,6 +271,8 @@ public class RunScheduleService {
         final RuntimeException failure = preparationFailure;
         try {
             return finalization.execute(status -> {
+                // Match the common creation lock order before acquiring the schedule row.
+                projectRepository.lockById(snapshot.getProjectId());
                 RunScheduleEntity schedule = scheduleRepository.findByIdForUpdate(scheduleId).orElse(null);
                 if (schedule == null) { return null; }
                 if (schedule.getResourceVersion() != snapshot.getResourceVersion()

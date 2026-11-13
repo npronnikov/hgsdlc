@@ -38,6 +38,11 @@ public class ProjectRepositoryImpl implements ProjectRepository {
     }
 
     @Override
+    public Optional<Project> lockById(UUID projectId) {
+        return repository.lockById(projectId);
+    }
+
+    @Override
     public Optional<Project> findByIdAndTeamId(UUID projectId, UUID teamId) {
         return repository.findByIdAndTeamId(projectId, teamId);
     }
