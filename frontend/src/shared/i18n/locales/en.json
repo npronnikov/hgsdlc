@@ -65,6 +65,8 @@
     "invalidScope": "The selected team or project is unavailable. Change the filters."
   },
   "common": {
+    "optionalEnvHint": "Enable a field to send its value. An enabled empty field sends an empty string; an unset field can use the adapter’s default.",
+    "sendEnvValue": "Send env.{{key}}",
     "externalGateProvidersLoadError": "Could not load external gate providers. Try refreshing the page.",
     "actions": "Actions",
     "cancel": "Cancel",

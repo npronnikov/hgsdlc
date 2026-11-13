@@ -55,10 +55,10 @@ describe('ExternalGateSection', () => {
       // Главное: выбор виден форме под путём, который читает payload запуска
       expect(form!.getFieldValue(['external_gate_bindings', 'e2e-gate'])).toBe('jenkins@two');
     });
-    const validated = (await form!.validateFields()) as { external_gate_bindings?: Record<string, string> };
+    const validated = (await form!.validateFields()) as { external_gate_bindings?: Record<string, string>; env?: Record<string, unknown> };
     expect(validated.external_gate_bindings).toEqual({ 'e2e-gate': 'jenkins@two' });
-    expect(screen.queryByLabelText('env.KEY')).not.toBeInTheDocument();
-    expect(validated).not.toHaveProperty('env');
+    expect(screen.getByLabelText('env.KEY')).toBeDisabled();
+    expect(validated.env).toEqual({ KEY: undefined });
   });
 
   it('shows a single adapter as the selected dropdown option and explains the mapping', async () => {
@@ -77,7 +77,7 @@ describe('ExternalGateSection', () => {
       </Form>,
     );
     expect(screen.getByTestId('run-launch-external-gates')).toBeInTheDocument();
-    expect(screen.queryByLabelText('env.KEY')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('env.KEY')).toBeDisabled();
     expect(screen.getByRole('heading', { name: 'External gates' })).toHaveClass('run-launch-required-label');
     const table = screen.getByRole('table', { name: 'External gates' });
     expect(table).toHaveTextContent('Node');

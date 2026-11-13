@@ -71,17 +71,8 @@ export function buildEnvObject(values: Record<string, unknown> = {}): Record<str
     if (!normalizedKey) {
       return;
     }
-    if (typeof value === 'string') {
-      const normalizedValue = value.trim();
-      if (!normalizedValue) {
-        return;
-      }
-      result[normalizedKey] = normalizedValue;
-      return;
-    }
-    if (value !== undefined && value !== null) {
-      result[normalizedKey] = value;
-    }
+    // Undefined is an untouched/omitted field. Null and every explicit value retain their semantics.
+    if (value !== undefined) result[normalizedKey] = value;
   });
   return result;
 }

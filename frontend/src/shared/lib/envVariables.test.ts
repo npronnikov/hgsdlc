@@ -59,8 +59,8 @@ describe('collectRequiredEnvVarsFromNodes (env-переменные)', () => {
 });
 
 describe('buildEnvObject (env-переменные)', () => {
-  it('trims keys/values and drops blanks', () => {
-    expect(buildEnvObject({ ' K ': ' v ', empty: '', zero: 0, nul: null }))
-      .toEqual({ K: 'v', zero: 0 });
+  it('preserves explicit values and omits only undefined fields', () => {
+    expect(buildEnvObject({ ' K ': ' v ', empty: '', zero: 0, nul: null, flag: false, unset: undefined, list: [1], object: { a: 2 } }))
+      .toEqual({ K: ' v ', empty: '', zero: 0, nul: null, flag: false, list: [1], object: { a: 2 } });
   });
 });

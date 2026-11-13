@@ -11,6 +11,7 @@
 import { Alert, Form, Select, Spin } from 'antd';
 import { useTranslation } from 'react-i18next';
 
+import { OptionalEnvironmentFields } from '@shared/ui/OptionalEnvironmentFields';
 import { TESTIDS } from '@shared/testids/testids';
 import type { ExternalGatePreflightNode } from '../hooks';
 import { FieldHelp } from './FieldHelp';
@@ -18,6 +19,7 @@ import { FieldHelp } from './FieldHelp';
 interface ExternalGateSectionProps {
   nodes: ExternalGatePreflightNode[];
   loading: boolean;
+  requiredEnvKeys?: string[];
 }
 
 /**
@@ -48,7 +50,7 @@ export function availableExternalGateBindings(
       && node.active_adapters.some((adapter) => adapter.id === adapterId))));
 }
 
-export function ExternalGateSection({ nodes, loading }: ExternalGateSectionProps): JSX.Element | null {
+export function ExternalGateSection({ nodes, loading, requiredEnvKeys }: ExternalGateSectionProps): JSX.Element | null {
   const { t } = useTranslation();
   if (nodes.length === 0) {
     return null;
@@ -114,6 +116,8 @@ export function ExternalGateSection({ nodes, loading }: ExternalGateSectionProps
           </tbody>
         </table>
       )}
+      <OptionalEnvironmentFields keys={nodes.flatMap(node => node.active_adapters.flatMap(
+        adapter => adapter.referenced_env_keys || []))} requiredKeys={requiredEnvKeys} />
     </div>
   );
 }

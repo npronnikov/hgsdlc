@@ -14,6 +14,7 @@
 import { useEffect } from 'react';
 import { Alert, Button, Card, Form, Input, Modal, Select } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { OptionalEnvironmentFields } from '@shared/ui/OptionalEnvironmentFields';
 import { envVariableHint, envVariableLabel } from '@shared/lib/envVariables';
 import type { UseScheduleResult } from '../hooks';
 import { ScheduleExternalGateBindings } from './ScheduleExternalGateBindings';
@@ -347,6 +348,8 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
           <Input.TextArea rows={5} />
         </Form.Item>
 
+        <OptionalEnvironmentFields requiredKeys={requiredEnvVars} keys={vm.gatePreflight.nodes.flatMap(
+          node => node.active_adapters.flatMap(adapter => adapter.referenced_env_keys || []))} />
         {requiredEnvVars.length > 0 && (
           <Card size="small" title={t('schedule.fieldEnvironment')} loading={flowDetailsLoading} style={{ marginTop: 8 }}>
             {requiredEnvVars.map((key) => (

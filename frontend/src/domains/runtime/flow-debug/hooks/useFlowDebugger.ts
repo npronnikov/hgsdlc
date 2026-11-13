@@ -855,6 +855,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
   const confirmRunDraft = useCallback(async (modelPreflight?: RunModelPreflightResponse | null) => {
     try {
       const values = await runDraftForm.validateFields();
+      values.env = runDraftForm.getFieldValue('env') || {};
       const selectedModel = values.run_model || modelPreflight?.selected_model;
       const replacements = (modelPreflight?.unavailable_model_nodes || []).map((item) => ({
         node_id: item.node_id,

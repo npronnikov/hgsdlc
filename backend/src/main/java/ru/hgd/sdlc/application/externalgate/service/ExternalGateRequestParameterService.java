@@ -58,10 +58,6 @@ public class ExternalGateRequestParameterService {
         if (context.get("env") instanceof Map<?, ?> supplied) {
             supplied.forEach((key, value) -> environment.put(String.valueOf(key), value));
         }
-        // Adapter templates read the run environment without introducing new
-        // launch inputs; absent values are rendered as empty strings.
-        config.requestParameters().forEach(parameter -> values.referencedEnvironment(parameter.value())
-                .forEach(key -> environment.putIfAbsent(key, "")));
         return values.resolve(config.requestParameters(), Map.of(
                 "run", context.get("run"), "env", environment, "repositories", repositoryContext,
                 "gate", Map.of("id", gateId == null ? "" : gateId.toString(),

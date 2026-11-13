@@ -108,7 +108,7 @@ describe('buildScheduleBody (via createSchedule)', () => {
     expect(body).not.toHaveProperty('pr_commit_strategy');
     expect(body.work_branch).toBe('feat/x');
     expect(body.debug_mode).toBe(true);
-    expect(body.env).toEqual({ A: '1' });
+    expect(body.env).toEqual({ A: ' 1 ', B: '' });
     expect(body.repository_aliases).toEqual(['backend']);
     expect(body.flow_repository_alias).toBeUndefined();
     expect(body.repository_branch_overrides).toEqual({ backend: 'feat/b' });

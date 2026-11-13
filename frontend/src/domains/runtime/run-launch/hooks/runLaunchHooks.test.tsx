@@ -259,6 +259,7 @@ function renderActions(
   extraValues: Record<string, unknown> = {},
 ) {
   const form = {
+    getFieldValue: (key: string) => extraValues[key],
     validateFields: vi.fn().mockResolvedValue({
       project_id: 'project-1',
       feature_request: 'Do work',
