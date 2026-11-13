@@ -145,7 +145,7 @@ describe('updateSchedule', () => {
 
 describe('useScheduleList.permissions.test', () => {
 it('shows the launch failure reason instead of a successful trigger notification', async () => {
-  vi.mocked(apiRequest).mockResolvedValue({ last_run_status: 'failed_to_create',
+  vi.mocked(apiRequest).mockResolvedValue({ last_run_status: 'completed',
     last_launch_error_code: 'SCHEDULE_RUN_PARALLELISM_BLOCKED',
     last_launch_error_message: 'Blocking run run-123 is waiting for publication' });
   const success = vi.spyOn(message, 'success').mockImplementation(() => undefined as never);

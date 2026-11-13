@@ -102,7 +102,7 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
             Assertions.assertNull(updated.getLastLaunchErrorCode());
         }
         if (strategy == RunScheduleOverlapStrategy.QUEUE_ONE) {
-            Assertions.assertEquals(schedule.getNextFireAt(), updated.getNextFireAt());
+            Assertions.assertTrue(updated.getNextFireAt().isAfter(schedule.getNextFireAt()));
         } else {
             Assertions.assertTrue(updated.getNextFireAt().isAfter(schedule.getNextFireAt()));
         }

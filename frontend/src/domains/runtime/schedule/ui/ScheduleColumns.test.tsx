@@ -9,13 +9,14 @@ describe('ScheduleColumns', () => {
     const row: ScheduleRecord = {
       id: 'schedule-1', project_id: 'project-1', flow_canonical_name: 'flow@1',
       cron_expr: '0 0 * * * *', last_run_id: 'previous-run', status: 'active',
-      queue_one_pending: true, last_run_status: 'failed_to_create',
+      queue_one_pending: true, last_run_status: 'completed',
       last_launch_error_code: 'SCHEDULE_RUN_PARALLELISM_BLOCKED',
       last_launch_error_message: "Cannot start run: blocking run run-123 is in status publish_failed",
     };
     render(<ConfigProvider><Table rowKey="id" pagination={false} dataSource={[row]}
       columns={ScheduleColumns({ projectById: new Map(), navigate: vi.fn(), runAction: vi.fn(),
         t: ((key: string) => key) as never })} /></ConfigProvider>);
+    expect(screen.getByRole('button', { name: 'completed' })).toBeInTheDocument();
     expect(screen.getByText('schedule.parallelismBlocked')).toBeInTheDocument();
     expect(screen.getByText(row.last_launch_error_message!)).toBeInTheDocument();
     expect(screen.getByText('schedule.waitingForOverlap')).toBeInTheDocument();

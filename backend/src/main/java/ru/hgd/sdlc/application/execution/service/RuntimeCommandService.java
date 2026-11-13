@@ -281,6 +281,16 @@ public class RuntimeCommandService implements
         return failureSnapshotService.retryPush(runId, operationId, user == null ? "system" : user.getUsername());
     }
 
+    @Override
+    public boolean canAcceptStart() {
+        if (taskExecutor instanceof org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor pool) {
+            var executor = pool.getThreadPoolExecutor();
+            return !executor.isShutdown() && (executor.getQueue().remainingCapacity() > 0
+                    || executor.getPoolSize() < executor.getMaximumPoolSize());
+        }
+        return true;
+    }
+
     public void dispatchStartRun(UUID runId) {
         if (workflowLocks != null && workerEpochs != null) {
             workflowLocks.withLock(runId, () -> {

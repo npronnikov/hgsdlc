@@ -43,12 +43,14 @@ class RunScheduleServiceTest {
     private ExecutionStartUseCase executionStartUseCase;
     private ru.hgd.sdlc.application.externalgate.service.ExternalGateScheduleBindingService bindingService;
     private RunScheduleService service;
+    private ExecutionRunRepository runRepository;
 
     @BeforeEach
     void setUp() {
         scheduleRepository = Mockito.mock(ExecutionRunScheduleRepository.class);
-        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        runRepository = Mockito.mock(ExecutionRunRepository.class);
         executionStartUseCase = Mockito.mock(ExecutionStartUseCase.class);
+        Mockito.when(executionStartUseCase.canAcceptStart()).thenReturn(true);
         Mockito.when(executionStartUseCase.prepareRun(Mockito.any(), Mockito.isNull())).thenAnswer(invocation -> {
             // Simulate preparation failures before the transaction, as the real lifecycle does.
             RunEntity run = executionStartUseCase.createRun(invocation.getArgument(0), null);
@@ -114,7 +116,8 @@ class RunScheduleServiceTest {
         service.dispatchDueSchedule(schedule.getId(), now.plusSeconds(15));
 
         Assertions.assertTrue(schedule.isQueueOnePending());
-        Assertions.assertEquals(window, schedule.getNextFireAt());
+        Assertions.assertEquals(Instant.parse("2026-05-29T10:30:00Z"), schedule.getNextFireAt());
+        Mockito.verify(scheduleRepository, Mockito.times(1)).save(schedule);
         Assertions.assertEquals("completed", schedule.getLastRunStatus());
         Assertions.assertNull(schedule.getLastLaunchErrorCode());
         Mockito.verify(executionStartUseCase, Mockito.never()).dispatchStartRun(Mockito.any());
@@ -141,7 +144,7 @@ class RunScheduleServiceTest {
 
         Assertions.assertEquals("SCHEDULE_RUN_PARALLELISM_BLOCKED", schedule.getLastLaunchErrorCode());
         Assertions.assertEquals("branch occupied", schedule.getLastLaunchErrorMessage());
-        Assertions.assertEquals("failed_to_create", schedule.getLastRunStatus());
+        Assertions.assertEquals("completed", schedule.getLastRunStatus());
         Assertions.assertFalse(schedule.isQueueOnePending());
         Assertions.assertEquals(Instant.parse("2026-05-29T10:30:00Z"), schedule.getNextFireAt());
     }
@@ -332,7 +335,7 @@ class RunScheduleServiceTest {
         service.triggerNow(scheduleId);
 
         Mockito.verify(executionStartUseCase, Mockito.never()).createRun(Mockito.any(), Mockito.any());
-        Assertions.assertEquals("failed_to_create", schedule.getLastRunStatus());
+        Assertions.assertNull(schedule.getLastRunStatus());
         Assertions.assertEquals("EXTERNAL_ADAPTER_CHOICE_INVALID", schedule.getLastLaunchErrorCode());
         Assertions.assertNotNull(schedule.getLastRunId());
     }
@@ -411,6 +414,66 @@ class RunScheduleServiceTest {
         Assertions.assertEquals("😀".repeat(255), result.getTargetBranch());
         Assertions.assertThrows(ValidationException.class, () -> service.create(
                 withField(command, "targetBranch", "😀".repeat(256)), null));
+    }
+
+    @Test
+    void noOpSavePreservesPendingCronAndVersionButConfigurationChangeCancelsPending() {
+        UUID projectId = UUID.randomUUID();
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(java.util.Optional.of(new Project()));
+        Mockito.when(scheduleRepository.save(Mockito.any())).thenAnswer(call -> call.getArgument(0));
+        var command = withField(updateCommand(projectId, Map.of()), "env", Map.of("A", 1, "B", 2));
+        var schedule = service.create(command, null);
+        Mockito.when(scheduleRepository.findById(schedule.getId())).thenReturn(java.util.Optional.of(schedule));
+        schedule.setQueueOnePending(true);
+        schedule.setEnvJson("{\"B\":2,\"A\":1}");
+        schedule.setLastRunStatus("completed");
+        var next = schedule.getNextFireAt();
+        Mockito.clearInvocations(scheduleRepository);
+        var result = service.update(schedule.getId(), command);
+        Assertions.assertSame(schedule, result);
+        Assertions.assertTrue(result.isQueueOnePending());
+        Assertions.assertEquals(next, result.getNextFireAt());
+        Mockito.verify(scheduleRepository, Mockito.never()).save(Mockito.any());
+        result = service.update(schedule.getId(), withField(command, "featureRequest", "Changed"));
+        Assertions.assertFalse(result.isQueueOnePending());
+        Assertions.assertEquals("completed", result.getLastRunStatus());
+        Mockito.verify(scheduleRepository).save(Mockito.any());
+    }
+
+    @Test
+    void capacityWaitCreatesNoRunAndDoesNotRewriteUnchangedPending() {
+        var schedule = dueSchedule(RunScheduleOverlapStrategy.QUEUE_ONE);
+        Mockito.when(executionStartUseCase.canAcceptStart()).thenReturn(false);
+        var now = Instant.parse("2026-05-29T10:15:30Z");
+        service.dispatchDueSchedule(schedule.getId(), now);
+        service.dispatchDueSchedule(schedule.getId(), now.plusSeconds(15));
+        Assertions.assertTrue(schedule.isQueueOnePending());
+        Assertions.assertTrue(schedule.getNextFireAt().isAfter(now));
+        Mockito.verify(executionStartUseCase, Mockito.never()).prepareRun(Mockito.any(), Mockito.any());
+        Mockito.verify(scheduleRepository).save(schedule);
+        Mockito.when(executionStartUseCase.canAcceptStart()).thenReturn(true);
+        Mockito.when(executionStartUseCase.createRun(Mockito.any(), Mockito.any()))
+                .thenReturn(RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.CREATED).build());
+        service.dispatchDueSchedule(schedule.getId(), now.plusSeconds(30));
+        Assertions.assertFalse(schedule.isQueueOnePending());
+        Mockito.verify(executionStartUseCase).dispatchStartRun(schedule.getLastRunId());
+    }
+
+    @Test
+    void knownFailureConsumesPendingAndDoesNotRetryBeforeNextCronOrChangePreviousRun() {
+        var schedule = dueSchedule(RunScheduleOverlapStrategy.QUEUE_ONE);
+        var previousRun = schedule.getLastRunId();
+        schedule.setQueueOnePending(true);
+        Mockito.when(executionStartUseCase.createRun(Mockito.any(), Mockito.any()))
+                .thenThrow(new ValidationException("invalid configuration"));
+        var now = Instant.parse("2026-05-29T10:15:30Z");
+        service.dispatchDueSchedule(schedule.getId(), now);
+        service.dispatchDueSchedule(schedule.getId(), now.plusSeconds(15));
+        Assertions.assertFalse(schedule.isQueueOnePending());
+        Assertions.assertEquals(previousRun, schedule.getLastRunId());
+        Assertions.assertEquals("completed", schedule.getLastRunStatus());
+        Assertions.assertEquals("SCHEDULE_RUN_CREATE_FAILED", schedule.getLastLaunchErrorCode());
+        Mockito.verify(executionStartUseCase).prepareRun(Mockito.any(), Mockito.any());
     }
 
     private CreateRunScheduleCommand withField(CreateRunScheduleCommand source, String name, Object value) {

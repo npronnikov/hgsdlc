@@ -149,11 +149,76 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
             if (value.getLastRunId() != null) { throw new IllegalStateException("injected finalization failure"); }
             return call.callRealMethod();
         }).when(schedulePort).save(any());
-        assertThrows(IllegalStateException.class, () -> schedules.triggerNow(schedule.getId()));
+        var outcome = schedules.triggerNow(schedule.getId());
+        assertEquals("SCHEDULE_RUN_CREATE_FAILED", outcome.getLastLaunchErrorCode());
         assertEquals(runsBefore, jdbcTemplate.queryForObject("select count(*) from runs", Integer.class));
         assertEquals(auditsBefore, jdbcTemplate.queryForObject("select count(*) from audit_events", Integer.class));
         assertNull(schedulePort.findById(schedule.getId()).orElseThrow().getLastRunId());
         verify(commands, never()).dispatchStartRun(any());
+    }
+
+    @Test
+    void unchangedSaveRefreshesPendingWrittenAfterInitialRead() throws Exception {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.QUEUE_ONE);
+        var read = new java.util.concurrent.CountDownLatch(1);
+        var continueSave = new java.util.concurrent.CountDownLatch(1);
+        doAnswer(call -> {
+            Object result = call.callRealMethod();
+            if (Thread.currentThread().getName().equals("schedule-save-race")) {
+                read.countDown();
+                assertTrue(continueSave.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            }
+            return result;
+        }).when(schedulePort).findById(schedule.getId());
+        var command = new ru.hgd.sdlc.application.execution.command.CreateRunScheduleCommand(
+                schedule.getProjectId(), "main", schedule.getFlowCanonicalName(), schedule.getFeatureRequest(),
+                "isolated_attempt_sessions", "local", "require_all_gates", null, java.util.Map.of(),
+                java.util.List.of(), false, schedule.getCronExpr(), "UTC", "queue_one",
+                java.util.List.of(), java.util.Map.of(), null, java.util.Map.of(), java.util.Map.of());
+        try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "schedule-save-race"))) {
+            var saved = pool.submit(() -> schedules.update(schedule.getId(), command));
+            assertTrue(read.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            var pending = new TransactionTemplate(transactionManager).execute(status -> {
+                var current = schedulePort.findByIdForUpdate(schedule.getId()).orElseThrow();
+                current.setQueueOnePending(true);
+                current.setNextFireAt(schedule.getNextFireAt().plusSeconds(1800));
+                current.setLastRunStatus("completed");
+                return schedulePort.save(current);
+            });
+            continueSave.countDown();
+            var result = saved.get(15, java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue(result.isQueueOnePending());
+            assertEquals(pending.getNextFireAt(), result.getNextFireAt());
+            assertEquals(pending.getResourceVersion(), result.getResourceVersion());
+            assertEquals("completed", result.getLastRunStatus());
+        } finally { continueSave.countDown(); }
+    }
+
+    @Test
+    void simultaneousDispatchersConsumeOnePendingOnlyOnce() throws Exception {
+        settingsService.updateAllowParallelRuns(true, "test");
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.QUEUE_ONE);
+        var now = java.time.Instant.now();
+        schedule.setQueueOnePending(true);
+        schedule.setNextFireAt(now.plusSeconds(1800));
+        schedulePort.save(schedule);
+        var prepared = new java.util.concurrent.CyclicBarrier(2);
+        doAnswer(call -> {
+            Object result = call.callRealMethod();
+            prepared.await(15, java.util.concurrent.TimeUnit.SECONDS);
+            return result;
+        }).when(commands).prepareRun(any(), isNull());
+        doNothing().when(commands).dispatchStartRun(any());
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(() -> schedules.dispatchDueSchedule(schedule.getId(), now));
+            var second = pool.submit(() -> schedules.dispatchDueSchedule(schedule.getId(), now));
+            first.get(20, java.util.concurrent.TimeUnit.SECONDS);
+            second.get(20, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        assertEquals(1, jdbcTemplate.queryForObject("select count(*) from runs where schedule_id = ?",
+                Integer.class, schedule.getId()));
+        assertFalse(schedulePort.findById(schedule.getId()).orElseThrow().isQueueOnePending());
+        verify(commands).dispatchStartRun(any());
     }
 
     @Test

@@ -215,7 +215,7 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
       total: rows.length,
       active: byStatus.active || 0,
       paused: byStatus.paused || 0,
-      failedLastRun: rows.filter((row) => String(row.last_run_status || '').includes('fail'))
+      failedLastRun: rows.filter((row) => row.last_launch_error_code || String(row.last_run_status || '').includes('fail'))
         .length,
       queuePending: rows.filter((row) => Boolean(row.queue_one_pending)).length,
     };
@@ -336,7 +336,7 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
         message.success(t('schedule.scheduleResumed'));
       } else if (action === 'trigger') {
         const result = await triggerSchedule(row.id);
-        if (result.last_run_status === 'failed_to_create') {
+        if (result.last_launch_error_code || result.last_run_status === 'failed_to_create') {
           message.error(result.last_launch_error_message || result.last_launch_error_code || t('schedule.errorScheduleAction'));
         } else {
           message.success(t('schedule.runTriggered'));

@@ -354,7 +354,7 @@ public class RunLifecycleService {
             FlowModel preparedFlow = flowModel;
             String preparedModelResolution = modelResolutionJson;
             List<RunUserFileService.StoredUserFile> preparedUserFiles = storedUserFiles;
-            return new PreparedRunCreation(() -> {
+            return new PreparedRunCreation(runId, () -> {
                 RunEntity run = runStateTxService.createRun(
                         runId,
                         project.getId(),

@@ -197,7 +197,7 @@ class RunScheduleControllerTest extends RuntimeIntegrationTestBase {
         mockMvc.perform(post("/api/run-schedules/{scheduleId}/trigger", scheduleId)
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.last_run_status").value("failed_to_create"))
+                .andExpect(jsonPath("$.data.last_run_status").isEmpty())
                 .andExpect(jsonPath("$.data.last_launch_error_code").value("SCHEDULE_RUN_CREATE_FAILED"))
                 .andExpect(jsonPath("$.data.last_launch_error_message").value(reason));
 

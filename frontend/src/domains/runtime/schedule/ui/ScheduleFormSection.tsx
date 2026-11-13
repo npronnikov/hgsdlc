@@ -322,6 +322,7 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
             name="overlap_strategy"
             label={t('schedule.fieldOverlapStrategy')}
             tooltip={t('schedule.overlapPolicyHint')}
+            extra={t('schedule.configChangeCancelsPending')}
             initialValue="skip"
             rules={[{ required: true, message: t('schedule.validationSelectOverlapStrategy') }]}
           >

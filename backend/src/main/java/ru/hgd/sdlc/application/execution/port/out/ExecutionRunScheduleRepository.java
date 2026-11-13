@@ -31,6 +31,8 @@ public interface ExecutionRunScheduleRepository {
 
     List<RunScheduleEntity> findDueActive(Instant now, Pageable pageable);
 
+    List<RunScheduleEntity> findDispatchCandidates(Instant now, UUID afterId, Pageable pageable);
+
     void delete(RunScheduleEntity schedule);
 
     void deleteById(UUID id);

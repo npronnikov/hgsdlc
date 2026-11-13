@@ -19,6 +19,8 @@ public interface ExecutionStartUseCase {
 
     ru.hgd.sdlc.application.execution.service.PreparedRunCreation prepareRun(CreateRunCommand command, User user);
 
+    boolean canAcceptStart();
+
     void dispatchStartRun(UUID runId);
 
     RunEntity resumeRun(UUID runId);

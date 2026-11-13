@@ -33,7 +33,7 @@ class RunScheduleDispatchJobLoggingTest {
         Instant now = Instant.now();
         RunScheduleEntity schedule = RunScheduleEntity.builder().id(UUID.randomUUID()).build();
         when(clock.now()).thenReturn(now);
-        when(repository.findDueActive(eq(now), any(PageRequest.class))).thenReturn(List.of(schedule));
+        when(repository.findDispatchCandidates(eq(now), org.mockito.ArgumentMatchers.isNull(), any(PageRequest.class))).thenReturn(List.of(schedule));
         doThrow(new OptimisticLockingFailureException("conflict")).when(service).dispatchDueSchedule(schedule.getId(), now);
         RunScheduleDispatchJob job = new RunScheduleDispatchJob(repository, service, clock);
         ListAppender<ILoggingEvent> appender = attachAppender(RunScheduleDispatchJob.class);
@@ -54,7 +54,7 @@ class RunScheduleDispatchJobLoggingTest {
         Instant now = Instant.now();
         RunScheduleEntity schedule = RunScheduleEntity.builder().id(UUID.randomUUID()).build();
         when(clock.now()).thenReturn(now);
-        when(repository.findDueActive(eq(now), any(PageRequest.class))).thenReturn(List.of(schedule));
+        when(repository.findDispatchCandidates(eq(now), org.mockito.ArgumentMatchers.isNull(), any(PageRequest.class))).thenReturn(List.of(schedule));
         doThrow(new RuntimeException("boom")).when(service).dispatchDueSchedule(schedule.getId(), now);
         RunScheduleDispatchJob job = new RunScheduleDispatchJob(repository, service, clock);
         ListAppender<ILoggingEvent> appender = attachAppender(RunScheduleDispatchJob.class);

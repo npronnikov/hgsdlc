@@ -87,7 +87,7 @@ class RunScheduleDispatchJobTest {
                 .createdAt(NOW.minusSeconds(60))
                 .updatedAt(NOW.minusSeconds(60))
                 .build();
-        Mockito.when(scheduleRepository.findDueActive(Mockito.eq(NOW), Mockito.any()))
+        Mockito.when(scheduleRepository.findDispatchCandidates(Mockito.eq(NOW), Mockito.isNull(), Mockito.any()))
                 .thenReturn(List.of(schedule));
         Mockito.when(scheduleRepository.findById(scheduleId)).thenReturn(java.util.Optional.of(schedule));
         Mockito.when(scheduleRepository.findByIdForUpdate(scheduleId)).thenReturn(java.util.Optional.of(schedule));
@@ -98,6 +98,35 @@ class RunScheduleDispatchJobTest {
 
         Mockito.verify(executionStartUseCase, Mockito.never()).createRun(Mockito.any(), Mockito.any());
         Mockito.verify(scheduleRepository).save(Mockito.argThat(hasNextFireAt()));
+    }
+
+    @Test
+    void blockedFirstPageDoesNotStarveLaterCandidatesAndCursorSurvivesTickLimit() {
+        var service = Mockito.mock(RunScheduleService.class);
+        var clock = Mockito.mock(ClockPort.class);
+        Mockito.when(clock.now()).thenReturn(NOW);
+        var job = new RunScheduleDispatchJob(scheduleRepository, service, clock);
+        var candidates = java.util.stream.IntStream.rangeClosed(1, 260)
+                .mapToObj(i -> RunScheduleEntity.builder().id(new UUID(0, i)).build()).toList();
+        Mockito.when(scheduleRepository.findDispatchCandidates(Mockito.eq(NOW), Mockito.any(), Mockito.any()))
+                .thenAnswer(call -> {
+                    UUID cursor = call.getArgument(1);
+                    return candidates.stream().filter(s -> cursor == null || s.getId().compareTo(cursor) > 0)
+                            .limit(50).toList();
+                });
+        // A failed candidate must advance the cursor just like a blocked one.
+        Mockito.when(service.dispatchDueSchedule(candidates.get(0).getId(), NOW))
+                .thenThrow(new IllegalStateException("one bad schedule"));
+        job.dispatchDueSchedules();
+        Mockito.verify(service, Mockito.times(200)).dispatchDueSchedule(Mockito.any(), Mockito.eq(NOW));
+        job.dispatchDueSchedules();
+        for (var candidate : candidates) Mockito.verify(service).dispatchDueSchedule(candidate.getId(), NOW);
+        Mockito.verify(service, Mockito.times(260)).dispatchDueSchedule(Mockito.any(), Mockito.eq(NOW));
+        // Simulate candidates disappearing after processing. A completed pass starts from the beginning.
+        Mockito.when(scheduleRepository.findDispatchCandidates(Mockito.eq(NOW), Mockito.isNull(), Mockito.any()))
+                .thenReturn(List.of(candidates.get(5)));
+        job.dispatchDueSchedules();
+        Mockito.verify(service, Mockito.times(2)).dispatchDueSchedule(candidates.get(5).getId(), NOW);
     }
 
     private ArgumentMatcher<RunScheduleEntity> hasNextFireAt() {

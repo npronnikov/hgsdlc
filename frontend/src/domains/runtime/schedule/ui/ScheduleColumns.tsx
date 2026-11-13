@@ -105,10 +105,15 @@ export function ScheduleColumns({
       title: t('schedule.colLastRun'),
       key: 'last_run',
       render: (_: unknown, row: ScheduleRecord) => {
-        if (row.last_run_status === 'failed_to_create') {
+        if (row.last_launch_error_code || row.last_run_status === 'failed_to_create') {
           const blocked = row.last_launch_error_code === 'SCHEDULE_RUN_PARALLELISM_BLOCKED';
           return (
             <Space direction="vertical" size={4}>
+              {row.last_run_id && row.last_run_status !== 'failed_to_create' && (
+                <Button type="link" size="small" onClick={() => navigate(`/run-console?runId=${row.last_run_id}`)}>
+                  {row.last_run_status || t('common.unknown')}
+                </Button>
+              )}
               <Tag color={blocked ? 'warning' : 'error'}>
                 {blocked ? t('schedule.parallelismBlocked') : row.last_launch_error_code || 'SCHEDULE_RUN_CREATE_FAILED'}
               </Tag>
