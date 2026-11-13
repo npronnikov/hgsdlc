@@ -74,8 +74,7 @@ test('sends resolved body/header/query, keeps binding configuration and redacts 
     expect(body.get('BRANCH')).toBe(repositories[0]!.work_branch);
     expect([...body.keys()].filter(name => name.startsWith('HGSDLC_'))).toEqual([]);
     expect(body.get('LEGACY')).toBe('${env.LITERAL}');
-    // Adapter-only env references resolve to an empty string, including with fallback syntax.
-    expect(body.get('fallback')).toBe('');
+    expect(body.get('fallback')).toBe('default');
     expect(body.has('NEW_CONFIG')).toBe(false);
     expect(query.get('query_text')).toBe(text);
     expect(query.get('run_label')).toBe(`build-${world.runId}`);
@@ -95,7 +94,44 @@ test('sends resolved body/header/query, keeps binding configuration and redacts 
   } finally { await jenkins.stop(); }
 });
 
-test('dispatches missing adapter env as empty strings without requiring launch inputs', async ({ request }) => {
+for (const input of [
+  { name: 'missing', env: {} },
+  { name: 'null', env: { MISSING: null } },
+]) {
+  test(`rejects ${input.name} required adapter env before creating a Run or contacting Jenkins`, async ({ request }) => {
+    const jenkins = await FakeJenkins.start({ resultForAttempt: () => 'SUCCESS' });
+    const world = new World(request);
+    try {
+      await world.withProject();
+      await world.importFlow('external-gate');
+      const id = await adapter(world, config(jenkins.url, [
+        { name: 'CUSTOM', value: 'private-${env.MISSING}', in: 'body' },
+      ]));
+      const response = await request.post(`/api/projects/${world.projectId}/runs`, {
+        headers: world.authHeaders(world.adminToken, world.idempotent()),
+        data: {
+          flow_canonical_name: world.flowCanonicalName, feature_request: 'missing parameter',
+          debug_mode: true, publish_mode: 'local', ai_session_mode: 'isolated_attempt_sessions',
+          external_gate_bindings: { 'e2e-gate': id }, env: input.env,
+        },
+      });
+      const error = await response.text();
+      expect(response.status(), error).toBe(400);
+      expect(await response.json()).toMatchObject({ status: 'error', error: { code: 'validation_error' } });
+      expect(error).toContain('TEMPLATE_VAR_UNRESOLVED');
+      expect(error).toContain('CUSTOM');
+      expect(error).not.toContain('private-');
+      const runs = await request.get(`/api/runs?project_id=${world.projectId}&debug_mode=true`, {
+        headers: world.authHeaders(),
+      });
+      expect(runs.ok(), await runs.text()).toBeTruthy();
+      expect(((await runs.json()) as { data: unknown[] }).data).toEqual([]);
+      expect(jenkins.recordedRequests()).toHaveLength(0);
+    } finally { await jenkins.stop(); }
+  });
+}
+
+test('preserves explicitly empty adapter env and resolves optional fallbacks', async ({ request }) => {
   test.setTimeout(120_000);
   const jenkins = await FakeJenkins.start({ resultForAttempt: () => 'SUCCESS' });
   const world = new World(request);
@@ -103,18 +139,20 @@ test('dispatches missing adapter env as empty strings without requiring launch i
     await world.withProject();
     await world.importFlow('external-gate');
     const id = await adapter(world, config(jenkins.url, [
-      { name: 'CUSTOM', value: 'private-${env.MISSING}', in: 'body' },
-      { name: 'EMPTY', value: '${env.MISSING}', in: 'body' },
-      { name: 'FALLBACK', value: '${env["MISSING"]!"default"}', in: 'body' },
+      { name: 'CUSTOM', value: 'private-${env.VALUE}', in: 'body' },
+      { name: 'EMPTY', value: '${env.VALUE}', in: 'body' },
+      { name: 'EMPTY_FALLBACK', value: '${env["VALUE"]!"default"}', in: 'body' },
+      { name: 'FALLBACK', value: '${env["OPTIONAL"]!"default"}', in: 'body' },
     ]));
-    await world.launchRun({ externalGateBindings: { 'e2e-gate': id } });
+    await world.launchRun({ externalGateBindings: { 'e2e-gate': id }, env: { VALUE: '' } });
     await world.waitForStatus('completed', 90_000);
     const triggers = jenkins.recordedRequests().filter(r => r.method === 'POST');
     expect(triggers).toHaveLength(1);
     const body = new URLSearchParams(triggers[0]!.body);
     expect(body.get('CUSTOM')).toBe('private-');
     expect(body.get('EMPTY')).toBe('');
-    expect(body.get('FALLBACK')).toBe('');
+    expect(body.get('EMPTY_FALLBACK')).toBe('');
+    expect(body.get('FALLBACK')).toBe('default');
   } finally { await jenkins.stop(); }
 });
 
