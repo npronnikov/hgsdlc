@@ -260,7 +260,7 @@
   },
   "settings": {
     "benchmarkMaxSessionsLabel": "Benchmark session limit",
-    "benchmarkMaxSessionsHint": "Shared ACP process limit for candidates and judges across all benchmarks. 0 disables new processes. Assistant and benchmark limits together must be below the total ACP limit.",
+    "benchmarkMaxSessionsHint": "Maximum simultaneous benchmark agents, including candidates and judges. 0 pauses the start of new tasks. Waiting tasks remain queued; tasks already started continue running. Assistant and benchmark limits together must be below the total ACP limit.",
     "assistantMaxSessionsLabel": "Assistant max sessions",
     "assistantMaxSessionsHint": "Maximum simultaneous assistant ACP sessions",
     "assistantCharsPerTokenLabel": "Assistant chars per token",
@@ -2661,6 +2661,9 @@
     "langRussian": "Russian",
     "executionTitle": "Execution",
     "executionDesc": "Timeout and parallelism controls.",
+    "assistantTitle": "Assistant",
+    "benchmarkLiveCount": "benchmarks: {{count}}",
+    "benchmarkLiveSessionsTitle": "Occupied benchmark ACP slots: candidates and judges, including launch reservations",
     "aiTimeout": "AI timeout",
     "aiTimeoutHint": "Maximum wait time for AI node and command execution (seconds)",
     "acpIdleTimeout": "ACP idle timeout",

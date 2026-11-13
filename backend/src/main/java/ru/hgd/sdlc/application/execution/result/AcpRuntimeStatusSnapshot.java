@@ -8,6 +8,7 @@ public record AcpRuntimeStatusSnapshot(
         int maxLiveProcesses,
         int liveProcesses,
         int assistantLiveProcesses,
+        int benchmarkLiveSessions,
         Map<String, Integer> byAgent,
         List<ProcessSnapshot> processes
 ) {

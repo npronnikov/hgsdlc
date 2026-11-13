@@ -358,7 +358,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         return CleanupResult.CLEANED;
     }
 
-    public AcpRuntimeStatusSnapshot snapshot() {
+    public synchronized AcpRuntimeStatusSnapshot snapshot() {
         List<AcpRuntimeStatusSnapshot.ProcessSnapshot> processSnapshots = processes.values().stream()
                 .filter(process -> process.process().isAlive())
                 .map(process -> new AcpRuntimeStatusSnapshot.ProcessSnapshot(
@@ -380,6 +380,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
                 settingsService.getAcpMaxLiveProcesses(),
                 processSnapshots.size(),
                 assistantLiveCount(),
+                benchmarkLiveCount(),
                 byAgent,
                 processSnapshots
         );

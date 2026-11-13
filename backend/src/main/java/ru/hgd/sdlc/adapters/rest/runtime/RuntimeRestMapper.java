@@ -476,7 +476,8 @@ public class RuntimeRestMapper {
                                 process.status()
                         ))
                         .toList(),
-                snapshot.assistantLiveProcesses()
+                snapshot.assistantLiveProcesses(),
+                snapshot.benchmarkLiveSessions()
         );
     }
 
