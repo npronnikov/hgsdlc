@@ -18,16 +18,9 @@
 - Пустая ветка отправляется как `main`, введённая `develop` отправляется как `develop`; текст placeholder не попадает в payload.
 - Ошибок JavaScript на странице не обнаружено.
 
-Перехваченные данные сохранения: [verification.json](../../../../frontend/artifacts/project-placeholders/verification.json).
-
 ## Внешний вид
 
 Проверены viewport 1280×900 и 390×844. Подсказки alias и ветки читаются в обеих локалях. Русская формулировка сокращена до `Алиас (main)` после обнаружения обрезанного `Псевдоним (main)`; текущий текст занимает 81 px при доступных 100 px в поле.
-
-- [Русский, обычное окно](../../../../frontend/artifacts/project-placeholders/ru-desktop.png).
-- [Русский, узкое окно](../../../../frontend/artifacts/project-placeholders/ru-narrow.png).
-- [English, обычное окно](../../../../frontend/artifacts/project-placeholders/en-desktop.png).
-- [English, узкое окно](../../../../frontend/artifacts/project-placeholders/en-narrow.png).
 
 ## Команды
 
