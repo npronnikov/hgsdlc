@@ -259,6 +259,7 @@ public class AssistantAcpSessionStore {
             closeQuiet(existing);
         }
         int max = limits().maxSessions();
+        if (max == 0) throw new AcpRuntimeException("ACP_ASSISTANT_BUSY", "Assistant sessions are disabled");
         if (countLiveSessionsExcluding(key) >= max) {
             if (!evictOldestIdle(key)) {
                 // Every session is mid-turn: refuse rather than kill an in-flight stream.
@@ -272,31 +273,27 @@ public class AssistantAcpSessionStore {
                 );
             }
         }
-        // Spawn honors the combined run+assistant acp_max_live_processes, not just assistant_max_sessions.
-        int maxLive = settingsService.getAcpMaxLiveProcesses();
-        while (processManager.liveCount() >= maxLive) {
-            if (!evictOldestIdle(key)) {
-                throw new AcpRuntimeException(
-                        "ACP_ASSISTANT_BUSY",
-                        "ACP live process capacity reached",
-                        java.util.Map.of(
-                                "max_live_processes", maxLive,
-                                "live_processes", processManager.liveCount(),
-                                "retry_after_seconds", Math.max(1, limits().turnTimeout().toSeconds())
-                        )
-                );
+        UUID slot = UUID.randomUUID();
+        try {
+            processManager.acquireAssistantSlot(slot);
+        } catch (ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException ex) {
+            if (!evictOldestIdle(key)) throw new AcpRuntimeException("ACP_ASSISTANT_BUSY", "ACP live process capacity reached");
+            try {
+                processManager.acquireAssistantSlot(slot);
+            } catch (ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException retry) {
+                throw new AcpRuntimeException("ACP_ASSISTANT_BUSY", "ACP live process capacity reached");
             }
         }
         Session created;
         try {
             created = wrap(createSession(key), key);
+            created.setCapacityOwner(slot);
         } catch (Exception ex) {
+            processManager.releaseAssistantSlot(slot);
             throw ex instanceof AcpRuntimeException acp
                     ? acp
                     : new AcpRuntimeException("ACP_ASSISTANT_FAILED", "Assistant session failed: " + ex.getMessage());
         }
-        // Increment before publishing: shutdown() iterates sessions unsynchronized and would otherwise close+decrement an unaccounted session (+1 leak).
-        processManager.incrementAssistantLiveCount();
         sessions.put(key, created);
         log.info("assistant_session_spawned conversation={} workspace={}", key, created.getWorkspace());
         return new Entry(created, true);
@@ -508,7 +505,7 @@ public class AssistantAcpSessionStore {
             s.getConnection().close();
         } catch (Exception ignored) {
         }
-        processManager.decrementAssistantLiveCount();
+        processManager.releaseAssistantSlot(s.getCapacityOwner());
         deleteQuiet(s.getWorkspace());
     }
 
@@ -531,6 +528,9 @@ public class AssistantAcpSessionStore {
     @Getter
     @AllArgsConstructor
     static class Session {
+        private final java.util.concurrent.atomic.AtomicReference<UUID> capacitySlot = new java.util.concurrent.atomic.AtomicReference<>();
+        UUID getCapacityOwner() { return capacitySlot.getAndSet(null); }
+        void setCapacityOwner(UUID owner) { capacitySlot.set(owner); }
         private final AcpClientSideConnection connection;
         private final String sessionId;
         private final Path workspace;

@@ -12,7 +12,7 @@ vi.mock('@shared/index', () => ({
 }));
 
 import { apiRequest } from '@shared/index';
-import { getServerStateMetrics, updateCatalogSettings } from './settingsApi';
+import { getServerStateMetrics, updateCatalogSettings, updateRuntimeSettings } from './settingsApi';
 
 const requestMock = vi.mocked(apiRequest);
 
@@ -53,4 +53,22 @@ describe('updateCatalogSettings', () => {
     expect(body).toMatchObject({ local_git_username: 'git-bot', local_git_email: 'git@example.com' });
     expect(body).not.toHaveProperty('catalog_verify_checksum');
   });
+});
+
+describe('updateRuntimeSettings capacity', () => {
+  beforeEach(() => requestMock.mockReset());
+  it('sends all three capacity settings together and preserves zero sublimits', async () => {
+    await updateRuntimeSettings({ acp_max_live_processes: 1, assistant_max_sessions: 0, benchmark_max_sessions: 0 });
+    const [path, options] = vi.mocked(apiRequest).mock.calls[0]!;
+    expect(path).toBe('/settings/runtime');
+    expect(JSON.parse(String(options?.body))).toMatchObject({
+      acp_max_live_processes: 1, assistant_max_sessions: 0, benchmark_max_sessions: 0,
+    });
+  });
+
+  it('omits the benchmark limit from unrelated partial updates', async () => {
+    await updateRuntimeSettings({ ai_timeout_seconds: 120 });
+    expect(JSON.parse(String(vi.mocked(apiRequest).mock.calls[0]![1]?.body))).not.toHaveProperty('benchmark_max_sessions');
+  });
+
 });

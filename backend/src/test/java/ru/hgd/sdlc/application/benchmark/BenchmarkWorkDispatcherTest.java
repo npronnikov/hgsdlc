@@ -1,0 +1,47 @@
+package ru.hgd.sdlc.application.benchmark;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.core.task.TaskExecutor;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import java.util.*;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class BenchmarkWorkDispatcherTest {
+    @Test
+    void boundsQueuedCandidateWorkAndKeepsRoomForAJudgeWithoutDuplicateSubmission() {
+        SettingsService settings = mock(SettingsService.class);
+        when(settings.getBenchmarkMaxSessions()).thenReturn(1);
+        List<Runnable> queue = new ArrayList<>();
+        BenchmarkWorkDispatcher work = new BenchmarkWorkDispatcher(queue::add, settings);
+        UUID candidate = UUID.randomUUID();
+        assertTrue(work.submit(candidate, false, () -> {}));
+        assertFalse(work.submit(candidate, false, () -> fail("duplicate")));
+        assertFalse(work.submit(UUID.randomUUID(), false, () -> {}));
+        assertTrue(work.submit(UUID.randomUUID(), true, () -> {}));
+        assertFalse(work.submit(UUID.randomUUID(), true, () -> {}));
+        assertEquals(2, queue.size());
+        queue.removeFirst().run();
+        assertTrue(work.submit(candidate, false, () -> {}));
+    }
+
+    @Test
+    void rejectionAndWorkerFailureReleaseAdmissionAndAllowRetry() {
+        SettingsService settings = mock(SettingsService.class);
+        when(settings.getBenchmarkMaxSessions()).thenReturn(1);
+        AtomicBoolean reject = new AtomicBoolean(true);
+        List<Runnable> queue = new ArrayList<>();
+        TaskExecutor executor = task -> { if (reject.get()) throw new RejectedExecutionException(); queue.add(task); };
+        BenchmarkWorkDispatcher work = new BenchmarkWorkDispatcher(executor, settings);
+        UUID key = UUID.randomUUID();
+        assertFalse(work.submit(key, true, () -> {}));
+        reject.set(false);
+        assertTrue(work.submit(key, true, () -> { throw new IllegalStateException(); }));
+        assertThrows(IllegalStateException.class, () -> queue.removeFirst().run());
+        assertTrue(work.submit(key, true, () -> {}));
+        when(settings.getBenchmarkMaxSessions()).thenReturn(0);
+        assertFalse(work.submit(UUID.randomUUID(), true, () -> {}));
+    }
+}

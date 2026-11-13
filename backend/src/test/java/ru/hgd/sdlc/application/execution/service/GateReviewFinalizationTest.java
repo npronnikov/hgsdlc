@@ -442,7 +442,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
             invocation.callRealMethod();
             // These reads share the real transaction after aggregate and receipt flush, before rollback.
             assertEquals("REWORK_REQUESTED", jdbcTemplate.queryForObject("select status from gate_instances where id = ?", String.class, gate.getId()));
-            assertEquals("RUNNING", jdbcTemplate.queryForObject("select status from runs where id = ?", String.class, run.getId()));
+            assertEquals("QUEUED", jdbcTemplate.queryForObject("select status from runs where id = ?", String.class, run.getId()));
             assertEquals("SUCCEEDED", jdbcTemplate.queryForObject("select status from node_executions where id = ?", String.class, execution.getId()));
             assertEquals(1, jdbcTemplate.queryForObject("select count(*) from audit_events where event_type = 'revisit_workspace_restored'", Integer.class));
             assertEquals(1, transitionCount());
@@ -491,7 +491,7 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
             var completedGate = savedGate();
             assertEquals(GateStatus.REWORK_REQUESTED, completedGate.getStatus());
             assertEquals(GateReviewCycleStatus.RETURNED_TO_ASSIGNEE, savedCycle().getStatus());
-            assertEquals(RunStatus.RUNNING, runRepository.findById(run.getId()).orElseThrow().getStatus());
+            assertEquals(RunStatus.QUEUED, runRepository.findById(run.getId()).orElseThrow().getStatus());
             assertEquals("work", runRepository.findById(run.getId()).orElseThrow().getCurrentNodeId());
             assertEquals(NodeExecutionStatus.SUCCEEDED, executions.findById(execution.getId()).orElseThrow().getStatus());
             assertEquals(frozenJson, objectMapper.readTree(completedGate.getPayloadJson()).path(GateFinalizationIntent.PAYLOAD_KEY));

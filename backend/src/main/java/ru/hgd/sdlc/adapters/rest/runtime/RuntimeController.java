@@ -669,7 +669,7 @@ public class RuntimeController {
                 command,
                 user
         );
-        if (result.run().getStatus() == RunStatus.RUNNING) {
+        if (result.run().getStatus() == RunStatus.RUNNING || result.run().getStatus() == RunStatus.QUEUED) {
             executionCommandUseCase.dispatchProcessRunStep(result.run().getId(), result.run().getDebugContinuationEpoch());
         }
         return mapper.toGateActionResponse(

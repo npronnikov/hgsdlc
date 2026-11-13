@@ -240,10 +240,10 @@ class AssistantAcpSessionStoreLifecycleTest {
         AssistantAcpSessionStore store = newStore(2, pm, key -> raw(connection(true, false), process));
 
         store.acquire("a");
-        verify(pm).incrementAssistantLiveCount();
+        verify(pm).acquireAssistantSlot(org.mockito.ArgumentMatchers.any());
 
         store.evict("a");
-        verify(pm).decrementAssistantLiveCount();
+        verify(pm).releaseAssistantSlot(org.mockito.ArgumentMatchers.any());
         verify(pm).destroyProcessTree(process);
     }
 
@@ -265,7 +265,7 @@ class AssistantAcpSessionStoreLifecycleTest {
         InOrder order = inOrder(pm, conn);
         order.verify(pm).destroyProcessTree(process);
         order.verify(conn).close();
-        verify(pm).decrementAssistantLiveCount();
+        verify(pm).releaseAssistantSlot(org.mockito.ArgumentMatchers.any());
     }
 
     @Test
@@ -299,7 +299,8 @@ class AssistantAcpSessionStoreLifecycleTest {
     @Test
     void refusesWhenSharedAcpLiveCapacitySaturated() throws Exception {
         AcpProcessManager pm = mock(AcpProcessManager.class);
-        when(pm.liveCount()).thenReturn(4); // run-path saturates the shared cap
+        org.mockito.Mockito.doThrow(new ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException("full", java.util.Map.of()))
+                .when(pm).acquireAssistantSlot(org.mockito.ArgumentMatchers.any());
         SettingsService settings = mock(SettingsService.class);
         when(settings.getAssistantStalenessMarginTokens()).thenReturn(130000);
         when(settings.getAssistantCharsPerToken()).thenReturn(3);
@@ -320,7 +321,7 @@ class AssistantAcpSessionStoreLifecycleTest {
 
         AcpRuntimeException ex = assertThrows(AcpRuntimeException.class, () -> store.acquire("a"));
         assertEquals("ACP_ASSISTANT_BUSY", ex.getErrorCode(), "shared acp_max_live_processes gate refuses spawn");
-        verify(pm, never()).incrementAssistantLiveCount();
+        verify(pm).acquireAssistantSlot(org.mockito.ArgumentMatchers.any());
     }
 
     @Test

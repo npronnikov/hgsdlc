@@ -50,6 +50,7 @@ class AcpProcessManagerTest {
         );
         RunEntity run = RunEntity.builder().id(UUID.randomUUID()).build();
         Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(64);
+        Mockito.lenient().when(settingsService.getAcpCapacityLimits()).thenAnswer(call -> new ru.hgd.sdlc.application.settings.AcpCapacityLimits(settingsService.getAcpMaxLiveProcesses(), 2, 1));
         Mockito.when(settingsService.getRuntimeAgentLaunchCommand("claude"))
                 .thenReturn("echo agent-crashed 1>&2; sleep 1");
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(tempDir);
@@ -100,13 +101,14 @@ class AcpProcessManagerTest {
                 java.time.Duration.ofMillis(300)
         );
         Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(1);
+        Mockito.lenient().when(settingsService.getAcpCapacityLimits()).thenAnswer(call -> new ru.hgd.sdlc.application.settings.AcpCapacityLimits(settingsService.getAcpMaxLiveProcesses(), 2, 1));
 
-        manager.acquireTransientSlot();
+        UUID slot = manager.acquireTransientSlot();
 
         Assertions.assertEquals(1, manager.liveCount());
         Assertions.assertThrows(AcpProcessLimitReachedException.class, manager::acquireTransientSlot);
 
-        manager.releaseTransientSlot();
+        manager.releaseTransientSlot(slot);
 
         Assertions.assertEquals(0, manager.liveCount());
         Mockito.verify(eventPublisher).publishEvent(Mockito.any(AcpSlotFreedEvent.class));
@@ -149,6 +151,7 @@ class AcpProcessManagerTest {
                 .acpProcessStatus(AcpProcessStatus.IDLE)
                 .build();
         Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(1);
+        Mockito.lenient().when(settingsService.getAcpCapacityLimits()).thenAnswer(call -> new ru.hgd.sdlc.application.settings.AcpCapacityLimits(settingsService.getAcpMaxLiveProcesses(), 2, 1));
         Mockito.when(runRepository.findById(idleGateRunId)).thenReturn(java.util.Optional.of(idleGateRun));
 
         boolean hasCapacity = manager.hasCapacity(UUID.randomUUID());
@@ -190,6 +193,7 @@ class AcpProcessManagerTest {
                 new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.parse("2026-07-15T00:00:01Z"))
         ));
         Mockito.when(settingsService.getAcpMaxLiveProcesses()).thenReturn(1);
+        Mockito.lenient().when(settingsService.getAcpCapacityLimits()).thenAnswer(call -> new ru.hgd.sdlc.application.settings.AcpCapacityLimits(settingsService.getAcpMaxLiveProcesses(), 2, 1));
         RunEntity secondRun = RunEntity.builder().id(UUID.randomUUID()).build();
 
         AcpProcessLimitReachedException ex = Assertions.assertThrows(

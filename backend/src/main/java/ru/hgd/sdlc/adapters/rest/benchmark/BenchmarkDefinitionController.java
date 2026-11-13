@@ -27,7 +27,7 @@ import java.util.List;
 import java.util.UUID;
 
 @RestController
-@RequestMapping("/api/benchmark/v3/benchmarks")
+@RequestMapping("/api/benchmark/benchmarks")
 @PreAuthorize("hasAnyRole('ADMIN','FLOW_CONFIGURATOR')")
 @RequiredArgsConstructor
 public class BenchmarkDefinitionController {

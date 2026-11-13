@@ -73,7 +73,7 @@ public interface ExecutionRunRepository {
 
     List<String> findDistinctRunCreators(UUID teamId, Boolean debugMode);
 
-    List<UUID> findOldestQueuedRunIds(int limit);
+    List<UUID> findOldestQueuedRunIds(String reason, int limit);
 
     List<RunEntity> findByStatusInOrderByCreatedAtAsc(Collection<RunStatus> statuses);
 

@@ -47,7 +47,7 @@ for (const scenario of ['recommended', 'notRecommended', 'tie', 'partial', 'stal
       if (endpoint === '/auth/me') data = { username: 'reviewer', roles: ['ADMIN'],
         permissions: Object.fromEntries(PERMISSION_KEYS.map(key => [key, true])) };
       else if (endpoint === '/projects') data = [project];
-      else if (endpoint === '/benchmark/v3/benchmarks') data = [{ id: benchmarkId, projectId: project.id,
+      else if (endpoint === '/benchmark/benchmarks') data = [{ id: benchmarkId, projectId: project.id,
         updatedAt: '2026-11-11T09:00:00Z', basket: { referenceFlow: 'reference@1', cases },
         config: { challengerFlow: 'candidate@2', gateMode: 'AUTOMATIC' }, runs: [report.run] }];
       else if (endpoint.endsWith('/report')) data = report;

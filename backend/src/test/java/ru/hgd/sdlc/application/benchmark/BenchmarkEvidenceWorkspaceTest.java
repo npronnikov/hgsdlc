@@ -29,6 +29,12 @@ import static org.mockito.Mockito.*;
 
 class BenchmarkEvidenceWorkspaceTest {
     @TempDir Path workspace;
+    static BenchmarkWorkDispatcher inlineWork() {
+        SettingsService limits = mock(SettingsService.class);
+        when(limits.getBenchmarkMaxSessions()).thenReturn(1);
+        return new BenchmarkWorkDispatcher(Runnable::run, limits);
+    }
+
     private final ObjectMapper json = new ObjectMapper();
 
     @Test
@@ -80,7 +86,8 @@ class BenchmarkEvidenceWorkspaceTest {
         when(baskets.health(source.getId(), List.of("app")))
                 .thenReturn(new BenchmarkBasketService.Health(Instant.now(), "HEALTHY", null, Map.of()));
 
-        new BenchmarkEvidenceService(jdbc, runs, baskets, paths, settings, json).collectPending();
+        new BenchmarkEvidenceService(jdbc, runs, baskets, paths, settings, json,
+                new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource())).collectPending();
 
         assertEquals("JUDGING", jdbc.queryForObject("SELECT status FROM benchmark_run_cases", String.class));
         Path evidence = workspace.resolve("benchmark-evidence").resolve(benchmark.toString()).resolve("case-1");
@@ -112,8 +119,10 @@ class BenchmarkEvidenceWorkspaceTest {
                       "verdict":"PASS","summary":"Equivalent","findings":[]}}
                     """);
         });
+        AcpProcessLifecyclePort processes = mock(AcpProcessLifecyclePort.class);
+        when(processes.reserveBenchmarkSlot(any())).thenReturn(true);
         BenchmarkJudgeService service = new BenchmarkJudgeService(jdbc, json, acp,
-                mock(AcpProcessLifecyclePort.class), runs, baskets, mock(BenchmarkJudgeResources.class), new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource()));
+                processes, runs, baskets, mock(BenchmarkJudgeResources.class), new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource()), inlineWork());
         service.judgePending();
         assertEquals("EVALUATED", jdbc.queryForObject("SELECT status FROM benchmark_run_cases", String.class));
         service.retry(caseId);

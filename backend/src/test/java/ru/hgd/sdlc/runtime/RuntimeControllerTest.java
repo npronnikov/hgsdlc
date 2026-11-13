@@ -2088,7 +2088,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void continueTakeoverEndpointReturnsRunningAfterRemoteCommit() throws Exception {
+    void continueTakeoverEndpointReturnsQueuedAfterRemoteCommit() throws Exception {
         var flow = createPublishedFlow("ctrl-continue-takeover-flow", approvalFlowYaml("ctrl-continue-takeover-flow"), "implement-change");
 
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Continue takeover");
@@ -2123,7 +2123,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .content(continueBody))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("approved"))
-                .andExpect(jsonPath("$.data.next_run_status").value("running"))
+                .andExpect(jsonPath("$.data.next_run_status").value("queued"))
                 .andExpect(jsonPath("$.data.transition").value("on_approve"))
                 .andExpect(jsonPath("$.data.completion_mode").value("approve_and_continue"));
 
@@ -2137,7 +2137,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .getPayloadJson());
         Assertions.assertEquals("approve_and_continue", completionAuditPayload.path("completion_mode").asText());
         Assertions.assertEquals("approved", completionAuditPayload.path("gate_status_after").asText());
-        Assertions.assertEquals("running", completionAuditPayload.path("run_status_after").asText());
+        Assertions.assertEquals("queued", completionAuditPayload.path("run_status_after").asText());
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
     }
@@ -2181,12 +2181,18 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .content(continueBody))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("approved"))
-                .andExpect(jsonPath("$.data.next_run_status").value("running"))
+                .andExpect(jsonPath("$.data.next_run_status").value("queued"))
                 .andExpect(jsonPath("$.data.transition").value("on_approve"))
                 .andExpect(jsonPath("$.data.completion_mode").value("approve_and_continue"));
 
-        Assertions.assertEquals(RunStatus.RUNNING, runRepository.findById(runId).orElseThrow().getStatus());
+        Assertions.assertEquals(RunStatus.QUEUED, runRepository.findById(runId).orElseThrow().getStatus());
         Assertions.assertEquals(GateStatus.APPROVED, gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus());
+        Assertions.assertEquals(List.of(runId), runRepository.findOldestQueuedRunIds("executor_capacity", 100));
+        Assertions.assertTrue(runRepository.findOldestQueuedRunIds("acp_capacity", 100).isEmpty());
+        // Simulate a later scheduler pass: the decision is already committed, only dispatch is retried.
+        controllableTaskExecutor.acceptSubmissions();
+        executionCommandUseCase.dispatchProcessRunStep(runId);
+        waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
         mockMvc.perform(get("/api/runtime/gates/{gateId}/review", gate.getId())
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
@@ -2542,7 +2548,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         ))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("approved"))
-                .andExpect(jsonPath("$.data.next_run_status").value("running"))
+                .andExpect(jsonPath("$.data.next_run_status").value("queued"))
                 .andExpect(jsonPath("$.data.transition").value("on_approve"));
 
         org.mockito.Mockito.verify(executionCommandUseCase, org.mockito.Mockito.times(1))
@@ -2695,7 +2701,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .content(continueBody))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("approved"))
-                .andExpect(jsonPath("$.data.next_run_status").value("running"));
+                .andExpect(jsonPath("$.data.next_run_status").value("queued"));
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
     }
@@ -2770,7 +2776,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .content(continueBody))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("approved"))
-                .andExpect(jsonPath("$.data.next_run_status").value("running"));
+                .andExpect(jsonPath("$.data.next_run_status").value("queued"));
 
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.COMPLETED);
     }

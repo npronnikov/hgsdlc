@@ -70,6 +70,7 @@ export function updateRuntimeSettings(payload: Partial<SettingsFormValues>): Pro
       acp_idle_timeout_seconds: payload.acp_idle_timeout_seconds,
       acp_max_live_processes: payload.acp_max_live_processes,
       assistant_max_sessions: payload.assistant_max_sessions,
+      benchmark_max_sessions: payload.benchmark_max_sessions,
       assistant_chars_per_token: payload.assistant_chars_per_token,
       assistant_staleness_margin_tokens: payload.assistant_staleness_margin_tokens,
       allow_parallel_runs: payload.allow_parallel_runs ?? false,

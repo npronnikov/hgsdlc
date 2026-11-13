@@ -24,9 +24,9 @@ class BenchmarkJdbcTimeBindingTest {
                 .create(UUID.randomUUID(), "reference@1", List.of("api"), "operator");
         new BenchmarkDispatcher(jdbc, null, null, null, null, null, null, null, null, null, json)
                 .tick();
-        new BenchmarkEvidenceService(jdbc, null, null, null, null, json)
+        new BenchmarkEvidenceService(jdbc, null, null, null, null, json, null)
                 .collectPending();
-        new BenchmarkJudgeService(jdbc, json, null, null, null, null, null, null)
+        new BenchmarkJudgeService(jdbc, json, null, org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort.class), null, null, null, null, null)
                 .judgePending();
 
         assertFalse(jdbc.calls.stream().flatMap(call -> List.of(call.args()).stream())

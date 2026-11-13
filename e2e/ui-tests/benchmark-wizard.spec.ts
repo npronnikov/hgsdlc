@@ -47,17 +47,17 @@ test('creates a benchmark with project-scoped adapters and editable judge additi
       data = [];
     } else if (endpoint === '/runs/model-preflight') data = { available_models: [{ model_id: 'model', name: 'Default model' }, { model_id: 'candidate-model', name: 'Candidate model' }],
       selected_model: 'model', defaulted_node_ids: [], unavailable_model_nodes: [] };
-    else if (endpoint === '/benchmark/v3/judge-defaults') data = {
+    else if (endpoint === '/benchmark/judge-defaults') data = {
       language: 'ru', instruction: baseInstruction, schemaJson: baseSchema,
     };
     else if (endpoint.endsWith('/sources')) data = [{ runId: 'source', featureRequest: 'Add checkout E2E tests',
       finishedAt: '2026-11-11T09:00:00Z', flow: flow.canonical_name, aliases: ['code'], protectedRun: true }];
-    else if (endpoint === '/benchmark/v3/baskets') data = { ...basket, cases: [] };
-    else if (endpoint === '/benchmark/v3/baskets/basket/cases') data = basket;
-    else if (endpoint === '/benchmark/v3/benchmarks' && route.request().method() === 'POST') {
+    else if (endpoint === '/benchmark/baskets') data = { ...basket, cases: [] };
+    else if (endpoint === '/benchmark/baskets/basket/cases') data = basket;
+    else if (endpoint === '/benchmark/benchmarks' && route.request().method() === 'POST') {
       submitted = route.request().postDataJSON();
       data = { id: 'saved', resourceVersion: 0 };
-    } else if (endpoint === '/benchmark/v3/benchmarks/saved') data = {
+    } else if (endpoint === '/benchmark/benchmarks/saved') data = {
       id: 'saved', projectId: project.id, basket, config: submitted, resourceVersion: 0, runs: [], envKeys: ['branch'],
     };
     await route.fulfill({ json: { status: 'ok', data } });

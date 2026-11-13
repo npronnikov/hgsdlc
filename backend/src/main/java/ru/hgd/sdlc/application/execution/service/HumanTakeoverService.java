@@ -331,7 +331,7 @@ public class HumanTakeoverService {
                 "takeover_completed_repositories", repositoryCompletionPayloads(repositoryCompletions),
                 "completion_mode", completionMode,
                 "gate_status_after", approveGate ? "approved" : approvalContract.takeoverOrigin(ctx.gate().getPayloadJson()).name().toLowerCase(java.util.Locale.ROOT),
-                "run_status_after", approveGate ? "running" : "waiting_gate",
+                "run_status_after", approveGate ? "queued" : "waiting_gate",
                 "allow_unchanged_takeover", command.allowUnchangedTakeover(),
                 "comment", TextUtil.trimToNull(command.comment())
         );

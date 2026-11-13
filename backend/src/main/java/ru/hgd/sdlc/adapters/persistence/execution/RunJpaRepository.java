@@ -150,9 +150,10 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
             from RunEntity r
             where r.status = ru.hgd.sdlc.domain.execution.RunStatus.QUEUED
               and r.clearedAt is null
-            order by r.createdAt asc, r.id asc
+              and coalesce(r.queuedReason, 'acp_capacity') = :reason
+            order by case when r.launchSource = ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK then 1 else 0 end, r.createdAt asc, r.id asc
             """)
-    List<UUID> findOldestQueuedRunIds(Pageable pageable);
+    List<UUID> findOldestQueuedRunIds(@Param("reason") String reason, Pageable pageable);
 
     List<RunEntity> findByStatusInOrderByCreatedAtAsc(Collection<RunStatus> statuses);
 
@@ -205,6 +206,7 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
             where r.projectId = :projectId
               and r.status = ru.hgd.sdlc.domain.execution.RunStatus.COMPLETED
               and r.debugMode = false
+              and r.launchSource <> ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK
               and r.flowCanonicalName not like 'benchmark:%'
               and r.finishedAt is not null
               and r.finishedAt >= :finishedFromInclusive

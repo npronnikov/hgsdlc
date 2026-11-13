@@ -9,6 +9,12 @@ import java.util.UUID;
 public interface AcpProcessLifecyclePort {
     boolean hasCapacity(UUID runId);
 
+    boolean reserveBenchmarkSlot(UUID owner);
+
+    void releaseBenchmarkSlot(UUID owner);
+
+    void setBenchmarkJudgePending(boolean pending);
+
     void ensureProcess(RunEntity run, String codingAgent);
 
     void stop(UUID runId, String reason);

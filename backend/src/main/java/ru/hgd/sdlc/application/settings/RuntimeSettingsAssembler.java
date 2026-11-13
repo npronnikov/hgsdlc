@@ -21,6 +21,21 @@ public class RuntimeSettingsAssembler {
     private final AgentTemplateLoader agentTemplateLoader;
     private final ScmProviderConfigService scmProviderConfigService;
     private final ApplicationEventPublisher eventPublisher;
+    private final java.util.concurrent.locks.ReentrantLock runtimeUpdateLock = new java.util.concurrent.locks.ReentrantLock();
+
+    /** Like ACP admission, runtime coordination is local to this application instance. */
+    private Runnable lockRuntimeUpdate() {
+        runtimeUpdateLock.lock();
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override
+                        public void afterCompletion(int status) { runtimeUpdateLock.unlock(); }
+                    });
+            return () -> {};
+        }
+        return runtimeUpdateLock::unlock;
+    }
 
     record ModelCatalogFingerprint(
             String codingAgent,
@@ -79,6 +94,7 @@ public class RuntimeSettingsAssembler {
                 normalizer.resolveAcpGateIdleTimeoutSeconds(str(all, SettingsService.ACP_GATE_IDLE_TIMEOUT_SECONDS_KEY, null)),
                 intOr(all, SettingsService.ACP_MAX_LIVE_PROCESSES_KEY, 4),
                 intOr(all, SettingsService.ASSISTANT_MAX_SESSIONS_KEY, 2),
+                AcpCapacityLimits.from(all).benchmark(),
                 intOr(all, SettingsService.ASSISTANT_CHARS_PER_TOKEN_KEY, 3),
                 intOr(all, SettingsService.ASSISTANT_STALENESS_MARGIN_TOKENS_KEY, 130000),
                 intOr(all, SettingsService.ASSISTANT_TURN_TIMEOUT_SECONDS_KEY, 600),
@@ -157,6 +173,7 @@ public class RuntimeSettingsAssembler {
                 acpGateIdleTimeoutSeconds,
                 acpMaxLiveProcesses,
                 assistantMaxSessions,
+                null,
                 assistantCharsPerToken,
                 assistantStalenessMarginTokens,
                 null,
@@ -187,6 +204,7 @@ public class RuntimeSettingsAssembler {
             Integer acpGateIdleTimeoutSeconds,
             Integer acpMaxLiveProcesses,
             Integer assistantMaxSessions,
+            Integer benchmarkMaxSessions,
             Integer assistantCharsPerToken,
             Integer assistantStalenessMarginTokens,
             Integer assistantTurnTimeoutSeconds,
@@ -205,147 +223,163 @@ public class RuntimeSettingsAssembler {
             String benchJudgeFlow,
             String actorId
     ) {
-        ModelCatalogFingerprint modelCatalogBefore = ModelCatalogFingerprint.from(readRuntimeSettingsSnapshot());
-        String resolvedWorkspaceRoot = workspaceRoot != null
-                ? workspaceRoot
-                : systemSettingStore.getWorkspaceRoot();
-        SystemSetting workspaceSetting = systemSettingStore.updateWorkspaceRoot(resolvedWorkspaceRoot, actorId);
-        String resolvedCodingAgent = codingAgent != null
-                ? codingAgent
-                : systemSettingStore.getRuntimeCodingAgent();
-        SystemSetting codingAgentSetting = systemSettingStore.updateRuntimeCodingAgent(resolvedCodingAgent, actorId);
-        String resolvedDefaultCodingModel = defaultCodingModel != null
-                ? defaultCodingModel
-                : systemSettingStore.getDefaultCodingModel();
-        SystemSetting defaultCodingModelSetting = systemSettingStore.updateDefaultCodingModel(
-                resolvedDefaultCodingModel, actorId);
-        int resolvedAiTimeoutSeconds = aiTimeoutSeconds != null
-                ? aiTimeoutSeconds
-                : systemSettingStore.getAiTimeoutSeconds();
-        SystemSetting aiTimeoutSetting = systemSettingStore.updateAiTimeoutSeconds(resolvedAiTimeoutSeconds, actorId);
-        int normalizedAcpIdleTimeoutSeconds = acpIdleTimeoutSeconds != null
-                ? acpIdleTimeoutSeconds
-                : systemSettingStore.getAcpIdleTimeoutSeconds();
-        SystemSetting acpIdleTimeoutSetting = systemSettingStore.updateAcpIdleTimeoutSeconds(
-                normalizedAcpIdleTimeoutSeconds, actorId);
-        int normalizedAcpGateIdleTimeoutSeconds = acpGateIdleTimeoutSeconds != null
-                ? acpGateIdleTimeoutSeconds
-                : systemSettingStore.getAcpGateIdleTimeoutSeconds();
-        SystemSetting acpGateIdleTimeoutSetting = systemSettingStore.updateAcpGateIdleTimeoutSeconds(
-                normalizedAcpGateIdleTimeoutSeconds, actorId);
-        int normalizedAcpMaxLiveProcesses = acpMaxLiveProcesses != null
-                ? acpMaxLiveProcesses
-                : systemSettingStore.getAcpMaxLiveProcesses();
-        SystemSetting acpMaxLiveProcessesSetting = systemSettingStore.updateAcpMaxLiveProcesses(
-                normalizedAcpMaxLiveProcesses, actorId);
-        int normalizedAssistantMaxSessions = assistantMaxSessions != null
-                ? assistantMaxSessions
-                : systemSettingStore.getAssistantMaxSessions();
-        SystemSetting assistantMaxSessionsSetting = systemSettingStore.updateAssistantMaxSessions(
-                normalizedAssistantMaxSessions, actorId);
-        int normalizedAssistantCharsPerToken = assistantCharsPerToken != null
-                ? assistantCharsPerToken
-                : systemSettingStore.getAssistantCharsPerToken();
-        SystemSetting assistantCharsPerTokenSetting = systemSettingStore.updateAssistantCharsPerToken(
-                normalizedAssistantCharsPerToken, actorId);
-        int normalizedAssistantStalenessMarginTokens = assistantStalenessMarginTokens != null
-                ? assistantStalenessMarginTokens
-                : systemSettingStore.getAssistantStalenessMarginTokens();
-        SystemSetting assistantStalenessMarginTokensSetting = systemSettingStore.updateAssistantStalenessMarginTokens(
-                normalizedAssistantStalenessMarginTokens, actorId);
-        int normalizedAssistantTurnTimeoutSeconds = assistantTurnTimeoutSeconds != null
-                ? assistantTurnTimeoutSeconds
-                : systemSettingStore.getAssistantTurnTimeoutSeconds();
-        SystemSetting assistantTurnTimeoutSetting = systemSettingStore.updateAssistantTurnTimeoutSeconds(
-                normalizedAssistantTurnTimeoutSeconds, actorId);
-        int normalizedDiskMinFreeGb = diskMinFreeGb != null
-                ? diskMinFreeGb
-                : systemSettingStore.getDiskMinFreeGb();
-        SystemSetting diskMinFreeGbSetting = systemSettingStore.updateDiskMinFreeGb(
-                normalizedDiskMinFreeGb, actorId);
-        int normalizedWorkspaceRetentionDaysTerminal = workspaceRetentionDaysTerminal != null
-                ? workspaceRetentionDaysTerminal
-                : systemSettingStore.getWorkspaceRetentionDaysTerminal();
-        SystemSetting workspaceRetentionDaysTerminalSetting = systemSettingStore.updateWorkspaceRetentionDaysTerminal(
-                normalizedWorkspaceRetentionDaysTerminal, actorId);
-        int normalizedWorkspaceRetentionDaysActive = workspaceRetentionDaysActive != null
-                ? workspaceRetentionDaysActive
-                : systemSettingStore.getWorkspaceRetentionDaysActive();
-        SystemSetting workspaceRetentionDaysActiveSetting = systemSettingStore.updateWorkspaceRetentionDaysActive(
-                normalizedWorkspaceRetentionDaysActive, actorId);
-        String resolvedWorkspaceCleanupCron = workspaceCleanupCron != null
-                ? workspaceCleanupCron
-                : systemSettingStore.getWorkspaceCleanupCron();
-        SystemSetting workspaceCleanupCronSetting = systemSettingStore.updateWorkspaceCleanupCron(
-                resolvedWorkspaceCleanupCron, actorId);
-        int normalizedServerMetricIntervalSeconds = serverMetricIntervalSeconds != null
-                ? serverMetricIntervalSeconds
-                : systemSettingStore.getServerMetricIntervalSeconds();
-        SystemSetting serverMetricIntervalSecondsSetting = systemSettingStore.updateServerMetricIntervalSeconds(
-                normalizedServerMetricIntervalSeconds, actorId);
-        int normalizedServerMetricRetentionDays = serverMetricRetentionDays != null
-                ? serverMetricRetentionDays
-                : systemSettingStore.getServerMetricRetentionDays();
-        SystemSetting serverMetricRetentionDaysSetting = systemSettingStore.updateServerMetricRetentionDays(
-                normalizedServerMetricRetentionDays, actorId);
-        boolean normalizedAllowParallelRuns = allowParallelRuns != null
-                ? allowParallelRuns
-                : systemSettingStore.isAllowParallelRuns();
-        SystemSetting allowParallelRunsSetting = systemSettingStore.updateAllowParallelRuns(normalizedAllowParallelRuns, actorId);
-        String resolvedPromptLanguage = promptLanguage != null
-                ? promptLanguage
-                : currentSettingValue(SettingsService.PROMPT_LANGUAGE_KEY);
-        SystemSetting promptLanguageSetting = systemSettingStore.updatePromptLanguage(resolvedPromptLanguage, actorId);
+        Runnable unlock = lockRuntimeUpdate();
+        try {
+            SettingsService.RuntimeSettings before = readRuntimeSettingsSnapshot();
+            int total = acpMaxLiveProcesses == null ? before.acpMaxLiveProcesses() : normalizer.normalizeAcpMaxLiveProcesses(acpMaxLiveProcesses);
+            int assistant = assistantMaxSessions == null ? before.assistantMaxSessions() : normalizer.normalizeAssistantMaxSessions(assistantMaxSessions);
+            int benchmark = benchmarkMaxSessions == null ? before.benchmarkMaxSessions() : normalizer.normalizeBenchmarkMaxSessions(benchmarkMaxSessions);
+            if (acpMaxLiveProcesses != null || assistantMaxSessions != null || benchmarkMaxSessions != null) {
+                if (assistant + benchmark >= total) {
+                    throw new ValidationException("assistant_max_sessions + benchmark_max_sessions must be less than acp_max_live_processes");
+                }
+            }
+            ModelCatalogFingerprint modelCatalogBefore = ModelCatalogFingerprint.from(before);
+            String resolvedWorkspaceRoot = workspaceRoot != null
+                    ? workspaceRoot
+                    : systemSettingStore.getWorkspaceRoot();
+            SystemSetting workspaceSetting = systemSettingStore.updateWorkspaceRoot(resolvedWorkspaceRoot, actorId);
+            String resolvedCodingAgent = codingAgent != null
+                    ? codingAgent
+                    : systemSettingStore.getRuntimeCodingAgent();
+            SystemSetting codingAgentSetting = systemSettingStore.updateRuntimeCodingAgent(resolvedCodingAgent, actorId);
+            String resolvedDefaultCodingModel = defaultCodingModel != null
+                    ? defaultCodingModel
+                    : systemSettingStore.getDefaultCodingModel();
+            SystemSetting defaultCodingModelSetting = systemSettingStore.updateDefaultCodingModel(
+                    resolvedDefaultCodingModel, actorId);
+            int resolvedAiTimeoutSeconds = aiTimeoutSeconds != null
+                    ? aiTimeoutSeconds
+                    : systemSettingStore.getAiTimeoutSeconds();
+            SystemSetting aiTimeoutSetting = systemSettingStore.updateAiTimeoutSeconds(resolvedAiTimeoutSeconds, actorId);
+            int normalizedAcpIdleTimeoutSeconds = acpIdleTimeoutSeconds != null
+                    ? acpIdleTimeoutSeconds
+                    : systemSettingStore.getAcpIdleTimeoutSeconds();
+            SystemSetting acpIdleTimeoutSetting = systemSettingStore.updateAcpIdleTimeoutSeconds(
+                    normalizedAcpIdleTimeoutSeconds, actorId);
+            int normalizedAcpGateIdleTimeoutSeconds = acpGateIdleTimeoutSeconds != null
+                    ? acpGateIdleTimeoutSeconds
+                    : systemSettingStore.getAcpGateIdleTimeoutSeconds();
+            SystemSetting acpGateIdleTimeoutSetting = systemSettingStore.updateAcpGateIdleTimeoutSeconds(
+                    normalizedAcpGateIdleTimeoutSeconds, actorId);
+            int normalizedAcpMaxLiveProcesses = acpMaxLiveProcesses != null
+                    ? acpMaxLiveProcesses
+                    : systemSettingStore.getAcpMaxLiveProcesses();
+            SystemSetting acpMaxLiveProcessesSetting = systemSettingStore.updateAcpMaxLiveProcesses(
+                    normalizedAcpMaxLiveProcesses, actorId);
+            int normalizedAssistantMaxSessions = assistantMaxSessions != null
+                    ? assistantMaxSessions
+                    : systemSettingStore.getAssistantMaxSessions();
+            SystemSetting assistantMaxSessionsSetting = systemSettingStore.updateAssistantMaxSessions(
+                    normalizedAssistantMaxSessions, actorId);
+            systemSettingStore.updateBenchmarkMaxSessions(benchmark, actorId);
+            int normalizedAssistantCharsPerToken = assistantCharsPerToken != null
+                    ? assistantCharsPerToken
+                    : systemSettingStore.getAssistantCharsPerToken();
+            SystemSetting assistantCharsPerTokenSetting = systemSettingStore.updateAssistantCharsPerToken(
+                    normalizedAssistantCharsPerToken, actorId);
+            int normalizedAssistantStalenessMarginTokens = assistantStalenessMarginTokens != null
+                    ? assistantStalenessMarginTokens
+                    : systemSettingStore.getAssistantStalenessMarginTokens();
+            SystemSetting assistantStalenessMarginTokensSetting = systemSettingStore.updateAssistantStalenessMarginTokens(
+                    normalizedAssistantStalenessMarginTokens, actorId);
+            int normalizedAssistantTurnTimeoutSeconds = assistantTurnTimeoutSeconds != null
+                    ? assistantTurnTimeoutSeconds
+                    : systemSettingStore.getAssistantTurnTimeoutSeconds();
+            SystemSetting assistantTurnTimeoutSetting = systemSettingStore.updateAssistantTurnTimeoutSeconds(
+                    normalizedAssistantTurnTimeoutSeconds, actorId);
+            int normalizedDiskMinFreeGb = diskMinFreeGb != null
+                    ? diskMinFreeGb
+                    : systemSettingStore.getDiskMinFreeGb();
+            SystemSetting diskMinFreeGbSetting = systemSettingStore.updateDiskMinFreeGb(
+                    normalizedDiskMinFreeGb, actorId);
+            int normalizedWorkspaceRetentionDaysTerminal = workspaceRetentionDaysTerminal != null
+                    ? workspaceRetentionDaysTerminal
+                    : systemSettingStore.getWorkspaceRetentionDaysTerminal();
+            SystemSetting workspaceRetentionDaysTerminalSetting = systemSettingStore.updateWorkspaceRetentionDaysTerminal(
+                    normalizedWorkspaceRetentionDaysTerminal, actorId);
+            int normalizedWorkspaceRetentionDaysActive = workspaceRetentionDaysActive != null
+                    ? workspaceRetentionDaysActive
+                    : systemSettingStore.getWorkspaceRetentionDaysActive();
+            SystemSetting workspaceRetentionDaysActiveSetting = systemSettingStore.updateWorkspaceRetentionDaysActive(
+                    normalizedWorkspaceRetentionDaysActive, actorId);
+            String resolvedWorkspaceCleanupCron = workspaceCleanupCron != null
+                    ? workspaceCleanupCron
+                    : systemSettingStore.getWorkspaceCleanupCron();
+            SystemSetting workspaceCleanupCronSetting = systemSettingStore.updateWorkspaceCleanupCron(
+                    resolvedWorkspaceCleanupCron, actorId);
+            int normalizedServerMetricIntervalSeconds = serverMetricIntervalSeconds != null
+                    ? serverMetricIntervalSeconds
+                    : systemSettingStore.getServerMetricIntervalSeconds();
+            SystemSetting serverMetricIntervalSecondsSetting = systemSettingStore.updateServerMetricIntervalSeconds(
+                    normalizedServerMetricIntervalSeconds, actorId);
+            int normalizedServerMetricRetentionDays = serverMetricRetentionDays != null
+                    ? serverMetricRetentionDays
+                    : systemSettingStore.getServerMetricRetentionDays();
+            SystemSetting serverMetricRetentionDaysSetting = systemSettingStore.updateServerMetricRetentionDays(
+                    normalizedServerMetricRetentionDays, actorId);
+            boolean normalizedAllowParallelRuns = allowParallelRuns != null
+                    ? allowParallelRuns
+                    : systemSettingStore.isAllowParallelRuns();
+            SystemSetting allowParallelRunsSetting = systemSettingStore.updateAllowParallelRuns(normalizedAllowParallelRuns, actorId);
+            String resolvedPromptLanguage = promptLanguage != null
+                    ? promptLanguage
+                    : currentSettingValue(SettingsService.PROMPT_LANGUAGE_KEY);
+            SystemSetting promptLanguageSetting = systemSettingStore.updatePromptLanguage(resolvedPromptLanguage, actorId);
 
-        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgentSetting.getSettingValue());
-        String resolvedAgentLaunchCommand = agentLaunchCommand != null
-                ? agentLaunchCommand
-                : systemSettingStore.getRuntimeAgentLaunchCommand(normalizedAgent);
-        SystemSetting launchCommandSetting = systemSettingStore.updateRuntimeAgentLaunchCommand(
-                normalizedAgent, resolvedAgentLaunchCommand, actorId);
+            String normalizedAgent = normalizer.normalizeCodingAgent(codingAgentSetting.getSettingValue());
+            String resolvedAgentLaunchCommand = agentLaunchCommand != null
+                    ? agentLaunchCommand
+                    : systemSettingStore.getRuntimeAgentLaunchCommand(normalizedAgent);
+            SystemSetting launchCommandSetting = systemSettingStore.updateRuntimeAgentLaunchCommand(
+                    normalizedAgent, resolvedAgentLaunchCommand, actorId);
 
-        String normalizedAgentSettingsJson = agentSettingsJson != null
-                ? normalizer.normalizeAgentSettingsJson(agentSettingsJson)
-                : systemSettingStore.getRuntimeAgentSettingsJson(normalizedAgent);
-        SystemSetting settingsJsonSetting = systemSettingStore.updateRuntimeAgentSettingsJson(
-                normalizedAgent, normalizedAgentSettingsJson, actorId);
+            String normalizedAgentSettingsJson = agentSettingsJson != null
+                    ? normalizer.normalizeAgentSettingsJson(agentSettingsJson)
+                    : systemSettingStore.getRuntimeAgentSettingsJson(normalizedAgent);
+            SystemSetting settingsJsonSetting = systemSettingStore.updateRuntimeAgentSettingsJson(
+                    normalizedAgent, normalizedAgentSettingsJson, actorId);
 
-        boolean normalizedAgentSettingsJsonEnabled = agentSettingsJsonEnabled != null
-                ? agentSettingsJsonEnabled
-                : systemSettingStore.isRuntimeAgentSettingsJsonEnabled(normalizedAgent);
-        SystemSetting settingsJsonEnabledSetting = systemSettingStore.updateRuntimeAgentSettingsJsonEnabled(
-                normalizedAgent, normalizedAgentSettingsJsonEnabled, actorId);
-        boolean normalizedAgentLoginShellEnabled = agentLoginShellEnabled != null
-                ? agentLoginShellEnabled
-                : systemSettingStore.isAgentLoginShellEnabled();
-        SystemSetting loginShellEnabledSetting = systemSettingStore.updateAgentLoginShellEnabled(
-                normalizedAgentLoginShellEnabled, actorId);
+            boolean normalizedAgentSettingsJsonEnabled = agentSettingsJsonEnabled != null
+                    ? agentSettingsJsonEnabled
+                    : systemSettingStore.isRuntimeAgentSettingsJsonEnabled(normalizedAgent);
+            SystemSetting settingsJsonEnabledSetting = systemSettingStore.updateRuntimeAgentSettingsJsonEnabled(
+                    normalizedAgent, normalizedAgentSettingsJsonEnabled, actorId);
+            boolean normalizedAgentLoginShellEnabled = agentLoginShellEnabled != null
+                    ? agentLoginShellEnabled
+                    : systemSettingStore.isAgentLoginShellEnabled();
+            SystemSetting loginShellEnabledSetting = systemSettingStore.updateAgentLoginShellEnabled(
+                    normalizedAgentLoginShellEnabled, actorId);
 
-        // null = «не менять»; пустая строка = судья не настроен (частичный PUT)
-        String resolvedBenchJudgeFlow = benchJudgeFlow != null
-                ? benchJudgeFlow
-                : currentSettingValue(SettingsService.BENCH_JUDGE_FLOW_KEY);
-        SystemSetting benchJudgeFlowSetting = systemSettingStore.updateBenchJudgeFlow(
-                resolvedBenchJudgeFlow, actorId);
+            // null = «не менять»; пустая строка = судья не настроен (частичный PUT)
+            String resolvedBenchJudgeFlow = benchJudgeFlow != null
+                    ? benchJudgeFlow
+                    : currentSettingValue(SettingsService.BENCH_JUDGE_FLOW_KEY);
+            SystemSetting benchJudgeFlowSetting = systemSettingStore.updateBenchJudgeFlow(
+                    resolvedBenchJudgeFlow, actorId);
 
-        systemSettingStore.latestOf(
-                workspaceSetting, codingAgentSetting, defaultCodingModelSetting, aiTimeoutSetting,
-                acpIdleTimeoutSetting, acpGateIdleTimeoutSetting, acpMaxLiveProcessesSetting,
-                assistantMaxSessionsSetting, assistantCharsPerTokenSetting, assistantStalenessMarginTokensSetting,
-                assistantTurnTimeoutSetting,
-                diskMinFreeGbSetting, workspaceRetentionDaysTerminalSetting, workspaceRetentionDaysActiveSetting,
-                workspaceCleanupCronSetting, serverMetricIntervalSecondsSetting, serverMetricRetentionDaysSetting,
-                allowParallelRunsSetting, promptLanguageSetting, launchCommandSetting,
-                settingsJsonSetting, settingsJsonEnabledSetting,
-                loginShellEnabledSetting, benchJudgeFlowSetting
-        );
+            systemSettingStore.latestOf(
+                    workspaceSetting, codingAgentSetting, defaultCodingModelSetting, aiTimeoutSetting,
+                    acpIdleTimeoutSetting, acpGateIdleTimeoutSetting, acpMaxLiveProcessesSetting,
+                    assistantMaxSessionsSetting, assistantCharsPerTokenSetting, assistantStalenessMarginTokensSetting,
+                    assistantTurnTimeoutSetting,
+                    diskMinFreeGbSetting, workspaceRetentionDaysTerminalSetting, workspaceRetentionDaysActiveSetting,
+                    workspaceCleanupCronSetting, serverMetricIntervalSecondsSetting, serverMetricRetentionDaysSetting,
+                    allowParallelRunsSetting, promptLanguageSetting, launchCommandSetting,
+                    settingsJsonSetting, settingsJsonEnabledSetting,
+                    loginShellEnabledSetting, benchJudgeFlowSetting
+            );
 
-        SettingsService.RuntimeSettings updated = readRuntimeSettingsSnapshot();
-        boolean modelCatalogChanged = !modelCatalogBefore.equals(ModelCatalogFingerprint.from(updated));
-        if (eventPublisher != null) {
-            eventPublisher.publishEvent(new RuntimeSettingsUpdatedEvent(modelCatalogChanged));
+            SettingsService.RuntimeSettings updated = readRuntimeSettingsSnapshot();
+            boolean modelCatalogChanged = !modelCatalogBefore.equals(ModelCatalogFingerprint.from(updated));
+            if (eventPublisher != null) {
+                eventPublisher.publishEvent(new RuntimeSettingsUpdatedEvent(modelCatalogChanged,
+                        new AcpCapacityLimits(updated.acpMaxLiveProcesses(), updated.assistantMaxSessions(), updated.benchmarkMaxSessions())));
+            }
+            return updated;
+        } finally {
+            unlock.run();
         }
-        return updated;
     }
 
     @Transactional

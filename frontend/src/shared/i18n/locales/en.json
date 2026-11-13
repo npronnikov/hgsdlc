@@ -259,6 +259,8 @@
     "collapseSidebar": "Collapse sidebar"
   },
   "settings": {
+    "benchmarkMaxSessionsLabel": "Benchmark session limit",
+    "benchmarkMaxSessionsHint": "Shared ACP process limit for candidates and judges across all benchmarks. 0 disables new processes. Assistant and benchmark limits together must be below the total ACP limit.",
     "assistantMaxSessionsLabel": "Assistant max sessions",
     "assistantMaxSessionsHint": "Maximum simultaneous assistant ACP sessions",
     "assistantCharsPerTokenLabel": "Assistant chars per token",
@@ -3416,8 +3418,8 @@
     "decisionScope": "This decision applies to the overall recommendation across all cases in run {{run}}.",
     "decisionHistory": "Decision history",
     "openGate": "Open gate",
-    "retryJudge": "Retry Judge",
-    "rerunJudgeConfirm": "Run Judge again for this case? A new verdict will replace the current one in the comparison.",
+    "retryJudge": "Retry evaluation",
+    "rerunJudgeConfirm": "Retry evaluation for this case? Data will be prepared again if needed. Previous attempts will be kept, and the new verdict will replace the current one in the comparison.",
     "judgeQueued": "Judge is queued. The evaluation will start shortly.",
     "judgeRunning": "Judge is evaluating this case. Open the log tab to follow progress.",
     "previousComparison": "A Judge rerun is in progress. The comparison shown here uses the previous verdict until the new evaluation finishes.",
@@ -3443,8 +3445,6 @@
     "caseView": {
       "title": "Case {{caseNumber}}",
       "context": "Case context",
-      "hideContext": "Hide context",
-      "showContext": "Show context",
       "runs": "Runs",
       "comparison": "Comparison",
       "judgeFindings": "Judge findings",

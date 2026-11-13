@@ -5,8 +5,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.networknt.schema.JsonSchemaFactory;
-import com.networknt.schema.SpecVersion;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Service;
@@ -95,7 +93,7 @@ public class BenchmarkJudgeDefaults {
             if ((!properties.isObject() || properties.isEmpty())
                     && (!required.isArray() || required.isEmpty())) return BenchmarkRunService.CORE_SCHEMA;
             String merged = json.writeValueAsString(schema);
-            JsonSchemaFactory.getInstance(SpecVersion.VersionFlag.V202012).getSchema(merged);
+            BenchmarkJudgeSchema.compile(merged);
             return merged;
         } catch (JsonProcessingException | IllegalArgumentException ex) {
             throw invalidSchema();

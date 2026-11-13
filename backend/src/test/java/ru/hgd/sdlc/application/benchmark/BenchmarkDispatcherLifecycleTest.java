@@ -105,6 +105,25 @@ class BenchmarkDispatcherLifecycleTest {
     }
 
     @Test
+    void staleCompletionCannotCloseRunReopenedForEvidenceRetry() {
+        jdbc.update("UPDATE benchmark_run_cases SET status='EVIDENCE_FAILED'");
+        JdbcTemplate racing = spy(jdbc);
+        doAnswer(call -> {
+            // A retry commits after finishRuns selected the completed parent, before its UPDATE.
+            jdbc.update("UPDATE benchmark_run_cases SET status='EVIDENCE_PENDING'");
+            jdbc.update("UPDATE benchmark_runs SET status='RUNNING', resource_version=resource_version+1");
+            return call.callRealMethod();
+        }).when(racing).update(contains("SET status='COMPLETED'"), any(Object[].class));
+        BenchmarkDispatcher finisher = new BenchmarkDispatcher(racing, baskets, runs, repositories, paths, state,
+                execution, cancellation, approvals, gates, new ObjectMapper());
+
+        finisher.tick();
+
+        assertEquals("RUNNING", jdbc.queryForObject("SELECT status FROM benchmark_runs", String.class));
+        assertEquals("EVIDENCE_PENDING", jdbc.queryForObject("SELECT status FROM benchmark_run_cases", String.class));
+    }
+
+    @Test
     void cancellationDuringCreationNeverDispatchesOrRevivesCase() {
         when(execution.createRun(any(), isNull())).thenAnswer(call -> {
             dispatcher.cancelCase(caseId, null);
@@ -194,7 +213,7 @@ class BenchmarkDispatcherLifecycleTest {
         dispatcher.tick();
         verify(approvals).approveGate(eq(gate.getId()), argThat(command -> command.expectedGateVersion() == 7),
                 argThat(user -> "benchmark-system".equals(user.getUsername())));
-        verify(approvals).dispatchProcessRunStep(candidateId);
+        verify(approvals).dispatchProcessRunStep(candidateId, 0);
     }
 
     @Test

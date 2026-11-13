@@ -262,7 +262,7 @@ public class BenchmarkDispatcher {
                     && gate.getStatus() == GateStatus.AWAITING_ASSIGNEE_DECISION) {
                 approvals.approveGate(gate.getId(), new ApproveGateCommand(gate.getResourceVersion(),
                         "Benchmark automatic approval", List.of()), BenchGatePolicyService.benchmarkSystemUser());
-                approvals.dispatchProcessRunStep(candidate.getId());
+                approvals.dispatchProcessRunStep(candidate.getId(), candidate.getDebugContinuationEpoch());
                 return;
             }
         }
@@ -278,12 +278,22 @@ public class BenchmarkDispatcher {
     }
 
     private void finishRuns() {
-        jdbc.update("""
-                UPDATE benchmark_runs SET status='COMPLETED', finished_at=?, resource_version=resource_version+1
+        record Completion(UUID id, long version) {}
+        List<Completion> completed = jdbc.query("""
+                SELECT id, resource_version FROM benchmark_runs
                 WHERE status='RUNNING' AND NOT EXISTS (
                     SELECT 1 FROM benchmark_run_cases c WHERE c.benchmark_run_id=benchmark_runs.id
                       AND c.status IN ('PENDING','PREPARING','RUNNING','ASSISTANCE_REQUIRED','EVIDENCE_PENDING','EVIDENCE_COLLECTING','JUDGING'))
-                """, Timestamp.from(Instant.now()));
+                """, (rs, row) -> new Completion(rs.getObject("id", UUID.class), rs.getLong("resource_version")));
+        for (Completion run : completed) {
+            // Retry increments the parent version. A stale completion must not close its new work.
+            jdbc.update("""
+                    UPDATE benchmark_runs SET status='COMPLETED', finished_at=?, resource_version=resource_version+1
+                    WHERE id=? AND status='RUNNING' AND resource_version=? AND NOT EXISTS (
+                        SELECT 1 FROM benchmark_run_cases c WHERE c.benchmark_run_id=benchmark_runs.id
+                          AND c.status IN ('PENDING','PREPARING','RUNNING','ASSISTANCE_REQUIRED','EVIDENCE_PENDING','EVIDENCE_COLLECTING','JUDGING'))
+                    """, Timestamp.from(Instant.now()), run.id(), run.version());
+        }
     }
 
     private static String branch(UUID caseId) { return "benchmark/" + caseId; }

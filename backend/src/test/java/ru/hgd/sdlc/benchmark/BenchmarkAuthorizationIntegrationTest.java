@@ -155,7 +155,7 @@ class BenchmarkAuthorizationIntegrationTest extends RuntimeIntegrationTestBase {
     }
 
     private MockHttpServletRequestBuilder request(String endpoint, UUID runId, UUID caseUuid, UUID evaluationId, UUID recommendationId) {
-        String path = "/api/benchmark/v3/runs/" + runId;
+        String path = "/api/benchmark/runs/" + runId;
         return switch (endpoint) {
             case "run" -> get(path);
             case "report" -> get(path + "/report");
@@ -166,7 +166,7 @@ class BenchmarkAuthorizationIntegrationTest extends RuntimeIntegrationTestBase {
             case "decision" -> post(path + "/recommendations/" + recommendationId + "/decisions")
                     .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"RECOMMEND\"}");
             case "deleteRun" -> delete(path);
-            case "deleteDefinition" -> delete("/api/benchmark/v3/benchmarks/" + definition);
+            case "deleteDefinition" -> delete("/api/benchmark/benchmarks/" + definition);
             default -> throw new IllegalArgumentException(endpoint);
         };
     }

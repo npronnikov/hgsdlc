@@ -46,14 +46,23 @@ class AnalyticsControllerTest extends RuntimeIntegrationTestBase {
         saveRun(RunStatus.COMPLETED, end.minusSeconds(1), true, RunLaunchSource.FLOW_DEBUGGER, "flow@1");
         saveRun(RunStatus.COMPLETED, end.minusSeconds(1), false, RunLaunchSource.BENCHMARK, "flow@1");
         saveRun(RunStatus.COMPLETED, end.minusSeconds(1), false, RunLaunchSource.RUN_CONSOLE, "benchmark:test@1");
-        mockMvc.perform(get("/api/analytics/teams").param("period", "7d").param("project_id", project.getId().toString())
+        saveRun(RunStatus.COMPLETED, end.minusSeconds(8 * 86400L), false, RunLaunchSource.BENCHMARK, "flow@1");
+        saveRun(RunStatus.COMPLETED, end.minusSeconds(8 * 86400L), false, RunLaunchSource.RUN_CONSOLE, "benchmark:test@1");
+        var teamResponse = mockMvc.perform(get("/api/analytics/teams").param("period", "7d").param("project_id", project.getId().toString())
                         .header("Authorization", "Bearer " + admin))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.summary.successful").value(2))
                 .andExpect(jsonPath("$.data.summary.failed").value(2))
                 .andExpect(jsonPath("$.data.summary.cancelled").value(1))
                 .andExpect(jsonPath("$.data.summary.success_rate").value(40.0))
-                .andExpect(jsonPath("$.data.summary.previous_successful").value(1));
+                .andExpect(jsonPath("$.data.summary.previous_successful").value(1))
+                .andReturn().getResponse();
+        var teamSummary = objectMapper.readTree(teamResponse.getContentAsString()).path("data").path("summary");
+        mockMvc.perform(get("/api/analytics/projects/{id}/autonomy", project.getId()).param("period", "7d")
+                        .header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.summary.successful_runs_current").value(teamSummary.path("successful").asInt()))
+                .andExpect(jsonPath("$.data.summary.successful_runs_previous").value(teamSummary.path("previous_successful").asInt()));
     }
 
     @Test
