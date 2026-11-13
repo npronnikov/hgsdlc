@@ -253,7 +253,8 @@ public class DebugContinuationTxService {
     }
 
     private boolean eligible(RunEntity run) {
-        return run.isDebugMode() && run.getLaunchSource() == RunLaunchSource.FLOW_DEBUGGER
+        return !RunStartFailure.isNonRecoverable(run.getErrorCode())
+                && run.isDebugMode() && run.getLaunchSource() == RunLaunchSource.FLOW_DEBUGGER
                 && run.usesPerAttemptCheckpoints() && run.getDebugFlowBaselineJson() != null
                 && run.getClearedAt() == null
                 && (run.getStatus() == RunStatus.FAILED || run.getStatus() == RunStatus.CRASHED

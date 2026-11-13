@@ -1436,8 +1436,9 @@ class RunLifecycleServiceTest {
         Assertions.assertEquals("repository_branch_overrides contains unselected alias: frontend", ex.getMessage());
     }
 
-    @Test
-    void createRunDeletesFreshWorkspaceWhenRunInsertFails() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"absent", "committed", "unavailable"})
+    void createRunDeletesFreshWorkspaceOnlyAfterConfirmedAbsence(String outcome) throws Exception {
         UUID projectId = UUID.randomUUID();
         arrangeSuccessfulCreateRun(projectId, List.of(
                 projectRepository(projectId, "main", "https://git.example.com/main.git", "main")
@@ -1454,6 +1455,13 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any()
         )).thenThrow(insertFailure);
+        if (outcome.equals("unavailable")) {
+            Mockito.when(runStateTxService.isRunAbsentAfterCreation(Mockito.any(), Mockito.any()))
+                    .thenThrow(new IllegalStateException("database unavailable"));
+        } else {
+            Mockito.when(runStateTxService.isRunAbsentAfterCreation(Mockito.any(), Mockito.any()))
+                    .thenReturn(outcome.equals("absent"));
+        }
         Path runRoot = Path.of("/tmp/workspace/runs/run-1");
         Path userCtxDir = runRoot.resolve(".hgsdlc/user_ctx");
         Mockito.when(workspaceFs.exists(runRoot)).thenReturn(true);
@@ -1482,6 +1490,10 @@ class RunLifecycleServiceTest {
         RuntimeException thrown = Assertions.assertThrows(RuntimeException.class, () -> service.createRun(command, null));
 
         Assertions.assertSame(insertFailure, thrown);
+        if (!outcome.equals("absent")) {
+            Mockito.verify(workspacePort, Mockito.never()).deleteIfExists(Mockito.any());
+            return;
+        }
         Mockito.verify(workspacePort).deleteIfExists(userCtxDir.resolve("spec.md"));
         Mockito.verify(workspacePort).deleteIfExists(userCtxDir);
         Mockito.verify(workspacePort).deleteIfExists(runRoot.resolve(".hgsdlc"));
@@ -2463,6 +2475,8 @@ class RunLifecycleServiceTest {
                 RunStatus.restartRecoveryStatuses()
         )).thenReturn(List.of(runningRun));
 
+        Mockito.when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
+                .thenReturn(List.of(NodeExecutionEntity.builder().id(UUID.randomUUID()).build()));
         service.recoverActiveRuns();
 
         Mockito.verify(runStateTxService).markRunCrashed(runId, "backend_restart_reconciliation");
@@ -2588,6 +2602,8 @@ class RunLifecycleServiceTest {
                     return runningRun;
                 });
 
+        Mockito.when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
+                .thenReturn(List.of(NodeExecutionEntity.builder().id(UUID.randomUUID()).build()));
         service.recoverActiveRuns();
 
         // markRunCrashed mutated the shared instance to CRASHED (terminal) before the

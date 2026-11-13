@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import ru.hgd.sdlc.domain.execution.RunStartFailure;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import lombok.RequiredArgsConstructor;
@@ -96,6 +98,8 @@ public class RunLifecycleService {
     private final WorkspacePort workspacePort;
     private final RunWorkflowLockService runWorkflowLockService;
     private final DebugWorkerEpochService workerEpochs;
+    @org.springframework.beans.factory.annotation.Autowired
+    private RuntimeStartupAdmission startupAdmission;
     private final Set<UUID> activeStarts = ConcurrentHashMap.newKeySet();
     private ExecutionAuditEventRepository continuationAudits;
     private RunRepositoryRepository continuationRepositories;
@@ -119,6 +123,7 @@ public class RunLifecycleService {
     /** Prepares files and snapshots without holding the finalization transaction. */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public PreparedRunCreation prepareRun(CreateRunCommand command, User user) {
+        if (startupAdmission != null) startupAdmission.requireReady();
         createRunValidator.validateCreateRunCommand(command);
         RunLaunchSource launchSource = createRunValidator.resolveLaunchSource(command.launchSource());
         var project = user == null
@@ -406,7 +411,7 @@ public class RunLifecycleService {
             }, () -> {
                 // A commit/afterCommit failure may have left a durable Run. Never remove its files.
                 try {
-                    if (runRepository.findById(runId).isEmpty()) {
+                    if (runStateTxService.isRunAbsentAfterCreation(project.getId(), runId)) {
                         bestEffortDeleteRunWorkspace(runWorkspaceRoot);
                     }
                 } catch (RuntimeException ex) {
@@ -535,18 +540,24 @@ public class RunLifecycleService {
     }
 
     private boolean prepareStartLocked(RunEntity run) {
+        if (startupAdmission != null) startupAdmission.requireReady();
         UUID runId = run.getId();
         if (activeStarts.contains(runId)) {
             return false;
         }
-        if (run.getStatus() == RunStatus.CREATED) {
-            run = runStateTxService.markRunStarted(runId, clockPort.now());
+        if (run.getStatus() != RunStatus.CREATED && run.getStatus() != RunStatus.RUNNING) return false;
+        try {
+            if (run.getStatus() == RunStatus.CREATED) {
+                run = runStateTxService.markRunStarted(runId, clockPort.now());
+            }
+            if (run.getStatus() != RunStatus.RUNNING) return false;
+            cleanupWorkspacesIfLowDisk();
+            runWorkspaceBootstrap.ensureWorkspacePrepared(run);
+            runWorkspaceBootstrap.requireWorkspaceReady(run);
+        } catch (RuntimeException ex) {
+            recordStartFailureLocked(runId, RunStartFailure.WORKSPACE_UNUSABLE, ex);
+            throw ex;
         }
-        if (run.getStatus() != RunStatus.RUNNING) {
-            return false;
-        }
-        cleanupWorkspacesIfLowDisk();
-        runWorkspaceBootstrap.ensureWorkspacePrepared(run);
         // Reserve the worker before releasing the lock so cancellation and debug
         // continuation cannot observe a quiescent run before the tick starts.
         workerEpochs.register(runId);
@@ -592,6 +603,7 @@ public class RunLifecycleService {
 
     private boolean prepareResumeLocked(UUID runId) {
         RunEntity run = getRunEntity(runId);
+        requireRecoverableStart(run);
         if (run.isBenchmarkProtected() && run.getLaunchSource() != RunLaunchSource.BENCHMARK) {
             throw new ConflictException("Protected benchmark source Run cannot be resumed");
         }
@@ -643,6 +655,7 @@ public class RunLifecycleService {
 
     private RunEntity retryRunLocked(UUID runId, User user) {
         RunEntity run = getRunEntity(runId);
+        requireRecoverableStart(run);
         if (run.isBenchmarkProtected()) {
             throw new ConflictException("Protected benchmark Run cannot be retried");
         }
@@ -710,12 +723,25 @@ public class RunLifecycleService {
                 RunStatus.restartRecoveryStatuses()
         );
         for (RunEntity run : activeRuns) {
-            if (run.getStatus() == RunStatus.RUNNING) {
-                if (continuationTx != null && continuationTx.reopenUnstartedDispatch(run.getId())) continue;
-                runStateTxService.markRunCrashed(run.getId(), "backend_restart_reconciliation");
-            } else if (run.getStatus() == RunStatus.WAITING_PUBLISH) {
-                runPublishService.markInterruptedPublishFailed(run.getId());
-            }
+            runWorkflowLockService.withLock(run.getId(), () -> {
+                if (!workerEpochs.isQuiescent(run.getId())) return;
+                if (run.getStatus() == RunStatus.CREATED || run.getStatus() == RunStatus.RUNNING) {
+                    if (run.getStatus() == RunStatus.RUNNING && continuationTx != null
+                            && continuationTx.reopenUnstartedDispatch(run.getId())) return;
+                    boolean unstarted = nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(run.getId()).isEmpty();
+                    if (unstarted && run.getLaunchSource() == RunLaunchSource.BENCHMARK) {
+                        runStateTxService.reopenUnstartedBenchmark(run.getId());
+                    } else if (unstarted) {
+                        runStateTxService.markRunStartCrashed(run.getId(),
+                                RunStartFailure.INTERRUPTED,
+                                "Backend stopped before the first node started; create a new Run");
+                    } else if (run.getStatus() == RunStatus.RUNNING) {
+                        runStateTxService.markRunCrashed(run.getId(), "backend_restart_reconciliation");
+                    }
+                } else if (run.getStatus() == RunStatus.WAITING_PUBLISH) {
+                    runPublishService.markInterruptedPublishFailed(run.getId());
+                }
+            });
         }
         cleanupRecordedAcpProcesses();
     }
@@ -757,6 +783,7 @@ public class RunLifecycleService {
 
     private RunEntity recoverCrashedRunLocked(UUID runId, User user) {
         RunEntity run = getRunEntity(runId);
+        requireRecoverableStart(run);
         if (run.isDebugMode()) {
             throw new ConflictException("DEBUG_CONTINUATION_REQUIRED");
         }
@@ -780,14 +807,46 @@ public class RunLifecycleService {
     }
 
     private void executePreparedRun(UUID runId) {
+        long epoch = workerEpochs.currentEpoch(runId);
         try {
             runStepService.processRunStep(runId);
         } catch (RuntimeException ex) {
             log.error("runtime tick failed after commit for run_id={}", runId, ex);
+            runWorkflowLockService.withLock(runId, () -> {
+                if (workerEpochs.isCurrent(runId, epoch)) {
+                    recordStartFailureLocked(runId, RunStartFailure.WORKSPACE_UNUSABLE, ex);
+                }
+            });
             throw ex;
         } finally {
             activeStarts.remove(runId);
             workerEpochs.complete(runId);
+        }
+    }
+
+    public void recordRejectedStart(UUID runId, RuntimeException failure) {
+        runWorkflowLockService.withLock(runId, () -> {
+            if (workerEpochs.isQuiescent(runId) && !activeStarts.contains(runId)
+                    && getRunEntity(runId).getStatus() == RunStatus.CREATED) {
+                recordStartFailureLocked(runId, RunStartFailure.REJECTED, failure);
+            }
+        });
+    }
+
+    private void recordStartFailureLocked(UUID runId, String code, RuntimeException failure) {
+        try {
+            String message = TextUtil.trimToNull(failure.getMessage());
+            runStateTxService.markRunStartCrashed(runId, code,
+                    TextUtil.truncate(message == null ? failure.getClass().getSimpleName() : message, 2000));
+        } catch (RuntimeException persistenceFailure) {
+            failure.addSuppressed(persistenceFailure);
+            log.error("run_start_failure_not_recorded run_id={}", runId, persistenceFailure);
+        }
+    }
+
+    private void requireRecoverableStart(RunEntity run) {
+        if (RunStartFailure.isNonRecoverable(run.getErrorCode())) {
+            throw new ConflictException("Run start failed; create a new Run instead of continuing it");
         }
     }
 

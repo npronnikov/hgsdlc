@@ -70,6 +70,8 @@ public class RunScheduleService {
     private final ScmProviderUsageService scmProviderUsageService;
     private final ExternalGateScheduleBindingService externalGateBindings;
     private final org.springframework.transaction.support.TransactionTemplate finalization;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission startupAdmission;
 
     public RunScheduleService(
             ExecutionRunScheduleRepository scheduleRepository,
@@ -258,6 +260,7 @@ public class RunScheduleService {
     }
 
     private RunScheduleEntity dispatchPrepared(UUID scheduleId, Instant now, boolean trigger) {
+        if (startupAdmission != null) startupAdmission.requireReady();
         RunScheduleEntity snapshot = getSchedule(scheduleId);
         if (snapshot.getStatus() != RunScheduleStatus.ACTIVE) {
             if (trigger) { throw new ValidationException("Schedule is paused"); }

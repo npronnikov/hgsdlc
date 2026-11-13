@@ -54,6 +54,19 @@ class DebugContinuationOptionsTest {
         Mockito.when(audits.findByRunIdOrderBySequenceNoAsc(runId)).thenAnswer(call -> List.copyOf(events));
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"RUN_START_REJECTED", "RUN_WORKSPACE_UNUSABLE", "RUN_START_INTERRUPTED"})
+    void failedStartNeverOffersAnExistingDebugCheckpoint(String code) {
+        var attempt = add("A", 1, NodeExecutionStatus.CRASHED, true, true);
+        start(attempt);
+        run.setStatus(RunStatus.CRASHED);
+        run.setErrorCode(code);
+        var options = service.options(run, "A", true);
+        assertEquals("RUN_NOT_ELIGIBLE", options.getFirst().reason());
+        assertFalse(options.getFirst().available());
+        Mockito.verifyNoInteractions(workspace);
+    }
+
     @Test
     void returnsBothActiveAttemptsOfSameNodeInAuditSequenceOrder() {
         var a1 = add("A", 1, NodeExecutionStatus.SUCCEEDED, true, true);

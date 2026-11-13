@@ -20,6 +20,12 @@ public class RunCreationGuard {
     private final ExecutionRunRepository runs;
     private final SettingsService settings;
 
+    /** The project lock waits out any still-finishing creation transaction before testing absence. */
+    public boolean isRunAbsentAfterCreation(UUID projectId, UUID runId) {
+        projects.lockById(projectId).orElseThrow(() -> new NotFoundException("Project not found: " + projectId));
+        return runs.findById(runId).isEmpty();
+    }
+
     /** Called inside creation's transaction. Global lock order: project, schedule, adapters by ID. */
     public void check(UUID projectId, String effectiveBranch, boolean debugMode) {
         var project = projects.lockById(projectId)

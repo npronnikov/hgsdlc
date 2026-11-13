@@ -147,7 +147,6 @@ public class RunWorkspaceBootstrap {
                 auditTxService.appendAudit(
                         run.getId(), null, null, "checkout_failed", ActorType.SYSTEM, "runtime", payload
                 );
-                runStateTxService.failRun(run.getId(), ex.getErrorCode(), ex.getMessage());
                 throw ex;
             }
         }
@@ -175,6 +174,38 @@ public class RunWorkspaceBootstrap {
                         "run_scope_root", runScopeRoot.toString()
                 )
         );
+    }
+
+    /** Readiness is more than a .git directory: all selected repositories and mandatory outputs must exist. */
+    public void requireWorkspaceReady(RunEntity run) {
+        Path root = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
+        Path scope = runWorkspacePaths.resolveRunScopeRoot(root);
+        var repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
+        if (repositories.isEmpty()) throw new ru.hgd.sdlc.domain.shared.ValidationException("Run repositories are missing");
+        for (Path directory : List.of(scope.resolve("context"), scope.resolve("nodes"), scope.resolve("logs"))) {
+            if (!workspacePort.isDirectory(directory)) {
+                throw new ru.hgd.sdlc.domain.shared.ValidationException("Run workspace directory is missing: " + directory);
+            }
+        }
+        for (var repository : repositories) {
+            Path path = repository.root().toAbsolutePath().normalize();
+            if (!path.startsWith(root) || path.equals(root) || !workspacePort.isDirectory(path)
+                    || !workspacePort.exists(path.resolve(".git"))
+                    || TextUtil.trimToNull(repository.baseHeadSha()) == null
+                    || TextUtil.trimToNull(workBranchService.readGitHead(run, path)) == null) {
+                throw new ru.hgd.sdlc.domain.shared.ValidationException("Run repository is not ready: " + repository.alias());
+            }
+        }
+        for (Path file : List.of(root.resolve(AgentRulesFile.forAgent(resolveRunCodingAgent(run))),
+                scope.resolve("context/context-manifest.json"))) {
+            try {
+                if (!workspacePort.exists(file) || workspacePort.isDirectory(file) || workspacePort.size(file) == 0) {
+                    throw new ru.hgd.sdlc.domain.shared.ValidationException("Run bootstrap file is missing: " + file);
+                }
+            } catch (IOException ex) {
+                throw new ru.hgd.sdlc.domain.shared.ValidationException("Run bootstrap file is unreadable: " + file);
+            }
+        }
     }
 
     public void materializeAgentSettingsJson(RunEntity run, Path projectRoot) {

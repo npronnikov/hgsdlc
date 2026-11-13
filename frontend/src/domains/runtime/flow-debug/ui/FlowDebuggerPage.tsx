@@ -25,6 +25,7 @@
  * debug/api/flowDebugApi.ts (через useFlowDebugger и useDraftYaml).
  */
 
+import { hasRunStartFailure } from '@domains/runtime/lib/runStartFailure';
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { setFlowDebugLiveState } from '@domains/assistant';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
@@ -378,9 +379,9 @@ export function FlowDebuggerPage(): JSX.Element {
         draftPublishedEndState={draftPublishedEndState}
         runIsActive={runIsActive}
         runCompleted={runCompleted}
-        runFailed={runFailed}
-        runCrashed={run?.status === 'crashed'}
-        canContinueFromNode={Boolean(selectedNodeId && selectedNodeExec)}
+        runFailed={runFailed && !hasRunStartFailure(run)}
+        runCrashed={run?.status === 'crashed' && !hasRunStartFailure(run)}
+        canContinueFromNode={Boolean(selectedNodeId && selectedNodeExec) && !hasRunStartFailure(run)}
         starting={starting}
         stopping={stopping}
         recovering={recovering}

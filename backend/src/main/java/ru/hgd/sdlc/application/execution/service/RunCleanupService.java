@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import ru.hgd.sdlc.domain.execution.RunStartFailure;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -86,15 +88,16 @@ public class RunCleanupService {
     /**
      * Only finished, non-recoverable runs: an active run (RUNNING/QUEUED/gate waits) can have
      * a live agent process writing into its workspace — purging it mid-flight was the
-     * realistic DirectoryNotEmptyException trigger. CRASHED stays too: it is terminal but
-     * recoverable (recoverCrashedRun re-clones from the workspace state).
+     * realistic DirectoryNotEmptyException trigger. Keep recoverable CRASHED runs; a failed
+     * start or deleted adapter makes recovery impossible and permits the existing purge.
      */
     private boolean isPurgeable(RunEntity run) {
         if (run.getExternalGateRetryReservedAt() != null) return false;
         RunStatus status = run.getStatus();
         return status == RunStatus.COMPLETED || status == RunStatus.FAILED || status == RunStatus.CANCELLED
                 || (status == RunStatus.CRASHED
-                    && externalGateBindingRepository.existsByRunIdAndDeletedAdapter(run.getId()));
+                    && (RunStartFailure.isNonRecoverable(run.getErrorCode())
+                        || externalGateBindingRepository.existsByRunIdAndDeletedAdapter(run.getId())));
     }
 
     private List<Path> resolveWorkspaceDirectories(List<RunEntity> runs) {

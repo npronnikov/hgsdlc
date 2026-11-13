@@ -21,6 +21,8 @@ public class RunScheduleDispatchJob {
     private final RunScheduleService runScheduleService;
     private final ClockPort clockPort;
     private java.util.UUID cursor;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission startupAdmission;
     private static final int PAGE_SIZE = 50;
     private static final int MAX_PER_TICK = 200;
 
@@ -39,6 +41,7 @@ public class RunScheduleDispatchJob {
             initialDelayString = "${runtime.scheduler.run-schedules.dispatch-initial-delay-ms:${runtime.schedule.dispatch-initial-delay-ms:10000}}"
     )
     public synchronized void dispatchDueSchedules() {
+        if (startupAdmission != null && !startupAdmission.isReady()) return;
         Instant now = clockPort.now();
         for (int processed = 0; processed < MAX_PER_TICK; processed += PAGE_SIZE) {
             List<RunScheduleEntity> candidates = scheduleRepository.findDispatchCandidates(

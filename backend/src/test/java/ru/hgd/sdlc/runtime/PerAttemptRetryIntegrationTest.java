@@ -48,6 +48,7 @@ import static org.mockito.Mockito.*;
 @SpringBootTest(classes = ru.hgd.sdlc.bootstrap.HgdSdlcApplication.class)
 @ActiveProfiles("test")
 class PerAttemptRetryIntegrationTest {
+    @Autowired ru.hgd.sdlc.application.project.port.out.ProjectRepository projects;
     @TempDir Path tempDir;
     @Autowired RunStateTxService state;
     @Autowired NodeExecutionTxService nodeTx;
@@ -263,7 +264,7 @@ class PerAttemptRetryIntegrationTest {
     }
 
     private RunEntity newRun(String nodeId) {
-        return state.createRun(UUID.randomUUID(), UUID.randomUUID(), "main", "test-flow", "{}", null,
+        return state.createRun(UUID.randomUUID(), ru.hgd.sdlc.runtime.support.RunTestProjects.activeProject(projects), "main", "test-flow", "{}", null,
                 RunLaunchSource.RUN_CONSOLE, AiSessionMode.ISOLATED_ATTEMPT_SESSIONS, null,
                 RunPublishMode.LOCAL, "work", RunPublishStatus.PENDING, RunPublishStatus.PENDING,
                 RunPublishStatus.PENDING, nodeId, "test", null, null, "[]", null,

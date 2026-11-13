@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.execution.support;
 
+import ru.hgd.sdlc.domain.execution.RunStartFailure;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
@@ -102,7 +104,8 @@ public class DebugContinuationOptionsService {
     /** Shared eligibility guard for GET options and the locked continuation command. */
     public String runUnavailableReason(RunEntity run, boolean workerQuiescent) {
         if (!run.isDebugMode() || run.getLaunchSource() != RunLaunchSource.FLOW_DEBUGGER
-                || !run.usesPerAttemptCheckpoints() || run.getClearedAt() != null) {
+                || !run.usesPerAttemptCheckpoints() || run.getClearedAt() != null
+                || RunStartFailure.isNonRecoverable(run.getErrorCode())) {
             return "RUN_NOT_ELIGIBLE";
         }
         if (run.getStatus() != RunStatus.FAILED && run.getStatus() != RunStatus.CRASHED

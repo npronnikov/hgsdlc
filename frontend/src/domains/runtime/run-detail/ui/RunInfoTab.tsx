@@ -9,6 +9,7 @@
  * run-info / takeover (строки 828-925).
  */
 
+import { hasRunStartFailure } from '@domains/runtime/lib/runStartFailure';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Button, Descriptions, Tag } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
@@ -124,7 +125,7 @@ export function RunInfoTab({
       <Descriptions.Item label={t('runInfo.acpPid')}>
         <span className="mono">{run?.acp_process_pid || '—'}</span>
       </Descriptions.Item>
-      {run?.status === 'crashed' && (
+      {run?.status === 'crashed' && !hasRunStartFailure(run) && !run?.cleared_at && (
         <Descriptions.Item label={t('runInfo.recovery')}>
           <Button type="primary" onClick={onRecoverRun} loading={recoverRunLoading}>
             {t('runInfo.recoverRun')}

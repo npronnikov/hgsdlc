@@ -308,23 +308,26 @@ public class RuntimeCommandService implements
                             workerEpochs.complete(runId);
                         }
                     });
-                } catch (RejectedExecutionException ex) {
-                    workerEpochs.complete(runId);
-                    throw ex;
                 } catch (RuntimeException ex) {
                     workerEpochs.complete(runId);
+                    runLifecycleService.recordRejectedStart(runId, ex);
                     throw ex;
                 }
             });
             return;
         }
-        executeRunTask(runId, () -> {
-            try {
-                startRun(runId);
-            } catch (Exception ex) {
-                log.error("async_run_failed operation=start_run run_id={}", runId, ex);
-            }
-        });
+        try {
+            executeRunTask(runId, () -> {
+                try {
+                    startRun(runId);
+                } catch (Exception ex) {
+                    log.error("async_run_failed operation=start_run run_id={}", runId, ex);
+                }
+            });
+        } catch (RuntimeException ex) {
+            runLifecycleService.recordRejectedStart(runId, ex);
+            throw ex;
+        }
     }
 
     public void dispatchProcessRunStep(UUID runId) {
