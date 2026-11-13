@@ -8,7 +8,7 @@
  * Контракт: возвращает данные/сеттеры формы, но НЕ CRUD списка — это useScheduleList.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Form } from 'antd';
 import {
@@ -65,6 +65,13 @@ export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResul
   const [requiredEnvVars, setRequiredEnvVars] = useState<string[]>([]);
   const [envFields, setEnvFields] = useState<EnvField[]>();
   const [flowDetailsLoading, setFlowDetailsLoading] = useState(false);
+  const [flowDetailsError, setFlowDetailsError] = useState('');
+  const [flowReadyKey, setFlowReadyKey] = useState<string | null>(null);
+  const [reloadFlow, setReloadFlow] = useState(0);
+  const initializeMapping = useRef(false);
+  const flowSelectionKey = `${selectedProjectId}/${selectedFlowId}/${reloadFlow}`;
+  const flowDetailsReady = createOpen && flowReadyKey === flowSelectionKey;
+  const retryFlowDetails = () => { setFlowReadyKey(null); setReloadFlow(value => value + 1); };
 
   const publishModeOptions = usePublishModes('schedule', selectedProjectId);
   const publishModeValue = Form.useWatch('publish_mode', form) as string | undefined;
@@ -174,33 +181,6 @@ export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResul
   const showProjectArtifactsRepositorySelect =
     selectedFlowIsSingleRepository && selectedRepositoryAliasList.length > 1;
 
-  // ───────── reset repository_aliases при смене project (только вне редактирования) ─────────
-  useEffect(() => {
-    if (!selectedProjectId || editingSchedule) return;
-    const project = projectById.get(selectedProjectId);
-    if (project) {
-      form.setFieldValue('target_branch', defaultBranchForProject(project));
-      const defaultAliases = defaultRepositoryAliasesForFlow(project);
-      form.setFieldValue('repository_aliases', defaultAliases);
-      form.setFieldValue('flow_repository_alias', defaultAliases[0]);
-      form.setFieldValue('repository_branch_overrides', {});
-    }
-  }, [selectedProjectId, projectById, form, editingSchedule]);
-
-  // ───────── пересборка alias mapping при смене project или flow ─────────
-  useEffect(() => {
-    if (!selectedProjectId || editingSchedule) return;
-    const project = projectById.get(selectedProjectId);
-    if (project) {
-      setRepositoryAliasMapping(
-        buildRepositoryAliasMapping({
-          flowAliases: extractFlowRepositoryAliases(flowDetails),
-          selectedAliases: defaultRepositoryAliasesForFlow(project),
-        }) || {},
-      );
-    }
-  }, [selectedProjectId, projectById, flowDetails, form, editingSchedule]);
-
   // ───────── publish_mode по умолчанию (вне редактирования) ─────────
   useEffect(() => {
     if (editingSchedule) return;
@@ -211,75 +191,58 @@ export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResul
     }
   }, [editingSchedule, form, publishModeOptions, publishModeValue]);
 
-  // ───────── flow details loading ─────────
+  // Metadata requests never reinitialize saved or edited launch values.
   useEffect(() => {
-    if (!selectedFlowId) {
-      setFlowDetails(null);
-      setRepositoryMappingOpen(false);
-      setRepositoryAliasMapping({});
-      setRequiredEnvVars([]);
-      setEnvFields(undefined);
-      form.setFieldValue('env', {});
-      form.setFieldValue('repository_aliases', []);
-      form.setFieldValue('flow_repository_alias', undefined);
-      return;
-    }
+    setFlowReadyKey(null);
+    setFlowDetailsError('');
+    setFlowDetails(null);
+    setFlowDetailsLoading(false);
+    if (!createOpen || !selectedFlowId) return;
     if (selectedFlowId === EDITING_FLOW_SENTINEL) {
-      setFlowDetails(null);
-      setRequiredEnvVars([]);
-      setEnvFields(undefined);
+      setFlowDetailsError(t('schedule.flowUnavailable'));
       return;
     }
     let active = true;
-    const loadFlowDetailsEffect = async () => {
-      setFlowDetailsLoading(true);
-      try {
-        const details = await fetchFlowDetails(selectedFlowId);
-        if (!active) return;
-        setFlowDetails(details);
-        const parsed = parseYaml(details?.flow_yaml || '') as
-          | { nodes?: Record<string, unknown>[]; env_fields?: EnvField[] }
-          | null;
-        const rawNodes = Array.isArray(parsed?.nodes) ? parsed.nodes : [];
-        const keys = collectRequiredEnvVarsFromNodes(rawNodes);
-        setRequiredEnvVars(keys);
-        setEnvFields(parsed?.env_fields);
-        const project = projectById.get(form.getFieldValue('project_id') || '');
-        const defaultAliases = defaultRepositoryAliasesForFlow(project);
-        form.setFieldValue('repository_aliases', defaultAliases);
-        form.setFieldValue('flow_repository_alias', defaultAliases[0]);
-        setRepositoryAliasMapping(
-          buildRepositoryAliasMapping({
-            flowAliases: extractFlowRepositoryAliases(details),
-            selectedAliases: defaultAliases,
-          }) || {},
-        );
-        const currentEnv = (form.getFieldValue('env') || {}) as Record<string, string>;
-        const nextEnv: Record<string, string> = {};
-        keys.forEach((key) => {
-          if (Object.prototype.hasOwnProperty.call(currentEnv, key)) {
-            const value = currentEnv[key];
-            if (value !== undefined) {
-              nextEnv[key] = value;
-            }
-          }
-        });
-        form.setFieldValue('env', nextEnv);
-      } catch (err) {
-        if (!active) return;
-        setRequiredEnvVars([]);
-        setEnvFields(undefined);
-        form.setFieldValue('env', {});
-        message.errorFrom(err, t('schedule.errorLoadFlowDetails'));
-      } finally {
-        if (active) setFlowDetailsLoading(false);
+    setFlowDetailsLoading(true);
+    void fetchFlowDetails(selectedFlowId).then(details => {
+      if (!active) return;
+      const parsed = parseYaml(details?.flow_yaml || '') as
+        | { nodes?: Record<string, unknown>[]; env_fields?: EnvField[] } | null;
+      setRequiredEnvVars(collectRequiredEnvVarsFromNodes(Array.isArray(parsed?.nodes) ? parsed.nodes : []));
+      setEnvFields(parsed?.env_fields);
+      setFlowDetails(details);
+      if (initializeMapping.current) {
+        setRepositoryAliasMapping(current => Object.keys(current).length ? current :
+          buildRepositoryAliasMapping({ flowAliases: extractFlowRepositoryAliases(details),
+            selectedAliases: form.getFieldValue('repository_aliases') || [] }) || {});
+        initializeMapping.current = false;
       }
-    };
-    void loadFlowDetailsEffect();
-    return () => {
-      active = false;
-    };
-  }, [selectedFlowId, form, projectById, t]);
+      setFlowReadyKey(flowSelectionKey);
+    }).catch(err => {
+      if (!active) return;
+      setFlowDetailsError(t('schedule.errorLoadFlowDetails'));
+      message.errorFrom(err, t('schedule.errorLoadFlowDetails'));
+    }).finally(() => { if (active) setFlowDetailsLoading(false); });
+    return () => { active = false; };
+  }, [createOpen, selectedFlowId, selectedProjectId, reloadFlow, flowSelectionKey, form, t]);
+
+  const handleProjectChange = (projectId: string | null) => {
+    setSelectedProjectId(projectId);
+    const project = projectById.get(projectId || '');
+    const aliases = defaultRepositoryAliasesForFlow(project);
+    form.setFieldsValue({ project_id: projectId, target_branch: defaultBranchForProject(project),
+      repository_aliases: aliases, flow_repository_alias: aliases[0], repository_branch_overrides: {},
+      external_gate_bindings: {} });
+    setRepositoryAliasMapping({});
+    initializeMapping.current = true;
+  };
+
+  const handleFlowChange = (flowId: string | null) => {
+    setSelectedFlowId(flowId);
+    form.setFieldValue('external_gate_bindings', {});
+    setRepositoryAliasMapping({});
+    initializeMapping.current = true;
+  };
 
   // ───────── handlers ─────────
   const handleRepositoryAliasesChange = (aliases: string[] | string): void => {
@@ -297,6 +260,7 @@ export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResul
   };
 
   const handleFlowAliasMappingChange = (projectAlias: string, flowAlias: string): void => {
+    initializeMapping.current = false;
     setRepositoryAliasMapping((current) => {
       const currentEntries = Object.entries(current || {});
       const existingFlowAliasForProject = currentEntries.find(
@@ -318,6 +282,9 @@ export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResul
   };
 
   const openCreateDialog = (): void => {
+    form.resetFields();
+    retryFlowDetails();
+    initializeMapping.current = true;
     setEditingSchedule(null);
     setSelectedFlowId(null);
     setRequiredEnvVars([]);
@@ -343,6 +310,9 @@ export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResul
   };
 
   const openEditDialog = (row: ScheduleRecord): void => {
+    form.resetFields();
+    retryFlowDetails();
+    initializeMapping.current = false;
     const flowId = flowIdByCanonicalName.get(row.flow_canonical_name) || EDITING_FLOW_SENTINEL;
     setEditingSchedule(row);
     setSelectedProjectId(row.project_id || null);
@@ -364,6 +334,7 @@ export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResul
       flow_repository_alias: row.flow_repository_alias || undefined,
       repository_branch_overrides: row.repository_branch_overrides || {},
       env: parseEnvJson(row.env_json),
+      external_gate_bindings: row.external_gate_bindings || {},
       debug_mode: Boolean(row.debug_mode),
       cron_expr: row.cron_expr,
       timezone: row.timezone || DEFAULT_TIMEZONE,
@@ -402,9 +373,13 @@ export function useScheduleForm(args: UseScheduleFormArgs): UseScheduleFormResul
     editingSchedule,
     setEditingSchedule,
     selectedFlowId,
-    setSelectedFlowId,
+    setSelectedFlowId: handleFlowChange,
+    handleProjectChange,
     flowDetails,
     flowDetailsLoading,
+    flowDetailsReady,
+    flowDetailsError,
+    retryFlowDetails,
     requiredEnvVars,
     envFields,
     branchOverridesOpen,

@@ -153,7 +153,7 @@ it('shows the launch failure reason instead of a successful trigger notification
   let current!: ReturnType<typeof useScheduleList>;
   function Consumer() {
     const [form] = Form.useForm();
-    current = useScheduleList({ form, flowById: new Map(), flowIdByCanonicalName: new Map(), projectById: new Map(),
+    current = useScheduleList({ formReady: true, form, flowById: new Map(), flowIdByCanonicalName: new Map(), projectById: new Map(),
       selectedProjectId: null, editingSchedule: null, selectedFlowId: null, flowDetails: null,
       repositoryAliasMapping: {}, selectedFlowIsMultirepository: false,
       closeDialog: () => {}, openEditDialog: () => {}, applyInitialProjectFields: () => {} });
@@ -175,7 +175,7 @@ it('hides an opened schedule deletion confirmation on denial and prevents its de
   let current!: ReturnType<typeof useScheduleList>;
   function Consumer() {
     const [form] = Form.useForm();
-    current = useScheduleList({ form, flowById: new Map(), flowIdByCanonicalName: new Map(), projectById: new Map(),
+    current = useScheduleList({ formReady: true, form, flowById: new Map(), flowIdByCanonicalName: new Map(), projectById: new Map(),
       selectedProjectId: null, editingSchedule: null, selectedFlowId: null, flowDetails: null, repositoryAliasMapping: {}, selectedFlowIsMultirepository: false,
       closeDialog: () => {}, openEditDialog: () => {}, applyInitialProjectFields: () => {} });
     return null;
@@ -212,10 +212,10 @@ it('does not silently replace a pinned adapter during an unrelated edit', async 
   let values = { project_id: 'p1', flow_canonical_name: 'flow@0.1', target_branch: 'main',
     feature_request: 'Edited schedule', publish_mode: 'local', gate_mode: 'require_all_gates',
     cron_expr: '0 */30 * * * *', timezone: 'UTC', overlap_strategy: 'skip', external_gate_bindings: {} };
-  const form = { validateFields: vi.fn(async () => values) } as unknown as ReturnType<typeof Form.useForm>[0];
+  const form = { validateFields: vi.fn(async () => values), getFieldValue: (key: string) => (values as Record<string, unknown>)[key] } as unknown as ReturnType<typeof Form.useForm>[0];
   let current!: ReturnType<typeof useScheduleList>;
   function Consumer() {
-    current = useScheduleList({ form, flowById: new Map(), flowIdByCanonicalName: new Map(), projectById: new Map(),
+    current = useScheduleList({ formReady: true, form, flowById: new Map(), flowIdByCanonicalName: new Map(), projectById: new Map(),
       selectedProjectId: 'p1', editingSchedule: { id: 'schedule-1', project_id: 'p1',
         flow_canonical_name: 'flow@0.1', cron_expr: '0 */30 * * * *',
         external_gate_bindings: { 'gate-a': 'jenkins@old' } } as ScheduleRecord,
@@ -225,6 +225,7 @@ it('does not silently replace a pinned adapter during an unrelated edit', async 
   }
   render(<PermissionVisibilityContext.Provider value><PermissionModalProvider><Consumer />
   </PermissionModalProvider></PermissionVisibilityContext.Provider>);
+  await act(async () => { await current.loadData(); });
   await act(async () => { await current.submitSchedule(); });
   expect(requestMock).not.toHaveBeenCalled();
   values = { ...values, external_gate_bindings: { 'gate-a': 'jenkins@new' } };

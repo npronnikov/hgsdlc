@@ -60,6 +60,7 @@ export interface ScheduleStats {
 }
 
 export interface UseScheduleListArgs {
+  formReady: boolean;
   form: FormInstance;
   flowById: Map<string, PipelineFlow>;
   flowIdByCanonicalName: Map<string, string>;
@@ -81,6 +82,7 @@ export interface UseScheduleListResult {
   flows: PipelineFlow[];
   schedules: ScheduleRecord[];
   loading: boolean;
+  dataReady: boolean;
   submitting: boolean;
   allowParallelRuns: boolean | null;
   setProjects: (value: PipelineProject[]) => void;
@@ -129,6 +131,9 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
   const [flows, setFlows] = useState<PipelineFlow[]>([]);
   const [schedules, setSchedules] = useState<ScheduleRecord[]>([]);
   const [loading, setLoading] = useState(false);
+  const [dataReady, setDataReady] = useState(false);
+  const readiness = useRef(false);
+  readiness.current = args.formReady && dataReady && !loading;
   const [submitting, setSubmitting] = useState(false);
   const [allowParallelRuns, setAllowParallelRuns] = useState<boolean | null>(null);
   const [statusFilter, setStatusFilter] = useState<string | null>(null);
@@ -143,6 +148,7 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
   // ───────── loadData ─────────
   const loadData = useCallback(async () => {
     setLoading(true);
+    setDataReady(false);
     try {
       const [projectData, flowData, scheduleData, settingsData] = await Promise.all([
         fetchProjects(),
@@ -165,6 +171,7 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
       setProjects(activeProjects);
       setFlows(publishedFlows);
       setSchedules(scheduleData || []);
+      setDataReady(settingsData != null);
       setAllowParallelRuns(settingsData == null ? null
         : Boolean((settingsData as { allow_parallel_runs?: boolean }).allow_parallel_runs));
     } catch (err) {
@@ -216,10 +223,16 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
 
   // ───────── submitSchedule ─────────
   const submitSchedule = async (): Promise<void> => {
+    if (!readiness.current) return;
+    const selection = { project: form.getFieldValue('project_id'), flow: form.getFieldValue('flow_id') };
+    const stillReady = () => readiness.current && selection.project === form.getFieldValue('project_id')
+      && selection.flow === form.getFieldValue('flow_id');
     try {
       const values = (await form.validateFields()) as SchedulePayload & {
         repository_branch_overrides?: RepositoryBranchOverrides;
       };
+      if (!stillReady()) return;
+      values.env = form.getFieldValue('env') || {};
       const flowCanonicalName =
         selectedFlowId === EDITING_FLOW_SENTINEL
           ? editingSchedule?.flow_canonical_name
@@ -235,6 +248,7 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
         return;
       }
       const gateNodes = await fetchScheduleGatePreflight(values.project_id, flowCanonicalName);
+      if (!stillReady()) return;
       const bindings: Record<string, string> = {};
       const preserved = editingSchedule?.project_id === values.project_id
         && editingSchedule.flow_canonical_name === flowCanonicalName
@@ -354,6 +368,7 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
     flows,
     schedules,
     loading,
+    dataReady,
     submitting,
     allowParallelRuns,
     setProjects,

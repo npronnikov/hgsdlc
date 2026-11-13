@@ -37,6 +37,10 @@ export interface UseScheduleFormResult {
   setSelectedFlowId: (value: string | null) => void;
   flowDetails: PipelineFlow | null;
   flowDetailsLoading: boolean;
+  flowDetailsReady: boolean;
+  flowDetailsError: string;
+  retryFlowDetails: () => void;
+  handleProjectChange: (projectId: string | null) => void;
   requiredEnvVars: string[];
   envFields?: EnvField[];
   branchOverridesOpen: boolean;

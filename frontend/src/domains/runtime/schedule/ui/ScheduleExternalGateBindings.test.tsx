@@ -3,6 +3,7 @@ import { Form } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from 'i18next';
 import { fetchScheduleGatePreflight } from '../api';
+import { useScheduleExternalGateBindings } from '../hooks/useScheduleExternalGateBindings';
 import { ScheduleExternalGateBindings } from './ScheduleExternalGateBindings';
 
 vi.mock('../api', async () => ({ ...await vi.importActual<typeof import('../api')>('../api'),
@@ -24,13 +25,13 @@ function Harness({ onForm, editingSchedule = null }: { onForm: (form: ReturnType
   editingSchedule?: Parameters<typeof ScheduleExternalGateBindings>[0]['editingSchedule'] }) {
   const [form] = Form.useForm();
   onForm(form);
+  const state = useScheduleExternalGateBindings({ form, open: true, flows: [
+    { value: 'flow-a', canonicalName: 'flow-a@1' }, { value: 'flow-b', canonicalName: 'flow-b@1' },
+  ] as never, editingSchedule });
   return <Form form={form} initialValues={{ project_id: 'project-a', flow_id: 'flow-a' }}>
     <Form.Item name="project_id" hidden><input /></Form.Item>
     <Form.Item name="flow_id" hidden><input /></Form.Item>
-    <ScheduleExternalGateBindings form={form} open flows={[
-      { value: 'flow-a', canonicalName: 'flow-a@1' },
-      { value: 'flow-b', canonicalName: 'flow-b@1' },
-    ] as never} editingSchedule={editingSchedule} />
+    <ScheduleExternalGateBindings state={state} open editingSchedule={editingSchedule} />
   </Form>;
 }
 

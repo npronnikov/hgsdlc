@@ -84,10 +84,17 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
       onCancel={closeDialog}
       onOk={() => void submitSchedule()}
       confirmLoading={submitting}
+      okButtonProps={{ disabled: !vm.canSubmitSchedule }}
       width={760}
       okText={editingSchedule ? t('common.save') : t('common.create')}
     >
       <Form form={form} layout="vertical">
+        {vm.flowDetailsError && <Alert type="error" showIcon
+          message={t('schedule.requiredDataUnavailable')} description={vm.flowDetailsError}
+          action={<Button onClick={vm.retryFlowDetails}>{t('common.retry')}</Button>} />}
+        {!vm.dataReady && !vm.loading && <Alert type="error" showIcon
+          message={t('schedule.requiredDataUnavailable')}
+          action={<Button onClick={() => void vm.loadData()}>{t('common.retry')}</Button>} />}
         <div className="schedule-form-grid">
           <Form.Item
             name="project_id"
@@ -252,8 +259,8 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
             </div>
           )}
 
-          <ScheduleExternalGateBindings form={form} open={createOpen}
-            flows={flowOptions} editingSchedule={editingSchedule} />
+          <ScheduleExternalGateBindings state={vm.gatePreflight} open={createOpen}
+            editingSchedule={editingSchedule} />
 
           <Form.Item
             name="publish_mode"

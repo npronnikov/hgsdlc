@@ -2597,6 +2597,8 @@
     "deleteConfirmContent": "This action removes schedule configuration and cannot be undone.",
     "scheduleDeleted": "Schedule deleted",
     "errorScheduleAction": "Failed to complete schedule action",
+    "requiredDataUnavailable": "Required data could not be loaded. Saving is unavailable.",
+    "flowUnavailable": "The selected flow is unavailable.",
     "errorLoadFlowDetails": "Failed to load flow details",
     "fieldFlow": "Flow",
     "colFlow": "Flow",
