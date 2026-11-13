@@ -298,6 +298,7 @@ class RunLifecycleServiceTest {
         Assertions.assertTrue(ex.getMessage().contains("Cannot start run for target branch 'main'"));
         Assertions.assertTrue(ex.getMessage().contains("blocking run " + blockingRunId));
         Assertions.assertTrue(ex.getMessage().contains("status running"));
+        Assertions.assertInstanceOf(ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException.class, ex);
     }
 
     @Test

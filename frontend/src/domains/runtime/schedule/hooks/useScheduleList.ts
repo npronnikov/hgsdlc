@@ -82,6 +82,7 @@ export interface UseScheduleListResult {
   schedules: ScheduleRecord[];
   loading: boolean;
   submitting: boolean;
+  allowParallelRuns: boolean | null;
   setProjects: (value: PipelineProject[]) => void;
   setFlows: (value: PipelineFlow[]) => void;
   setSchedules: (value: ScheduleRecord[]) => void;
@@ -129,6 +130,7 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
   const [schedules, setSchedules] = useState<ScheduleRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [allowParallelRuns, setAllowParallelRuns] = useState<boolean | null>(null);
   const [statusFilter, setStatusFilter] = useState<string | null>(null);
   const [projectFilter, setProjectFilter] = useState<string | null>(null);
   const [searchText, setSearchText] = useState('');
@@ -163,6 +165,8 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
       setProjects(activeProjects);
       setFlows(publishedFlows);
       setSchedules(scheduleData || []);
+      setAllowParallelRuns(settingsData == null ? null
+        : Boolean((settingsData as { allow_parallel_runs?: boolean }).allow_parallel_runs));
     } catch (err) {
       message.errorFrom(err, t('schedule.errorLoadSchedules'));
     } finally {
@@ -317,8 +321,12 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
         await resumeSchedule(row.id);
         message.success(t('schedule.scheduleResumed'));
       } else if (action === 'trigger') {
-        await triggerSchedule(row.id);
-        message.success(t('schedule.runTriggered'));
+        const result = await triggerSchedule(row.id);
+        if (result.last_run_status === 'failed_to_create') {
+          message.error(result.last_launch_error_message || result.last_launch_error_code || t('schedule.errorScheduleAction'));
+        } else {
+          message.success(t('schedule.runTriggered'));
+        }
       } else if (action === 'delete') {
         const confirmed = await new Promise<boolean>((resolve) => {
           modal.confirm({
@@ -347,6 +355,7 @@ export function useScheduleList(args: UseScheduleListArgs): UseScheduleListResul
     schedules,
     loading,
     submitting,
+    allowParallelRuns,
     setProjects,
     setFlows,
     setSchedules,

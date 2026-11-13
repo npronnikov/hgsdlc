@@ -2,6 +2,8 @@ package ru.hgd.sdlc.application.execution.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -10,6 +12,7 @@ import org.springframework.scheduling.support.CronExpression;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.command.CreateRunScheduleCommand;
 import ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry;
+import ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
@@ -45,6 +48,7 @@ import java.util.UUID;
 
 @Service
 public class RunScheduleService {
+    private static final Logger log = LoggerFactory.getLogger(RunScheduleService.class);
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
     private static final TypeReference<List<Map<String, String>>> OUTBOUND_HOOKS_TYPE = new TypeReference<>() {
@@ -185,6 +189,7 @@ public class RunScheduleService {
         schedule.setRepositoryBranchOverridesJson(jsonPayloads.toJson(command.repositoryBranchOverrides()));
         schedule.setExternalGateBindingsJson(jsonPayloads.toJson(bindings));
         schedule.setLastLaunchErrorCode(null);
+        schedule.setLastLaunchErrorMessage(null);
         schedule.setDebugMode(Boolean.TRUE.equals(command.debugMode()));
         schedule.setCronExpr(cronExpr);
         schedule.setTimezone(zoneId.getId());
@@ -236,7 +241,11 @@ public class RunScheduleService {
             throw new ValidationException("Schedule is paused");
         }
         Instant now = clockPort.now();
-        launchAndMark(schedule, now, now);
+        try {
+            launchAndMark(schedule, now, now);
+        } catch (RunParallelismConflictException ex) {
+            markParallelismBlocked(schedule, ex);
+        }
         schedule.setUpdatedAt(now);
         return scheduleRepository.save(schedule);
     }
@@ -266,7 +275,12 @@ public class RunScheduleService {
             schedule.setUpdatedAt(now);
             return scheduleRepository.save(schedule);
         }
-        launchAndMark(schedule, now, window);
+        try {
+            launchAndMark(schedule, now, window);
+        } catch (RunParallelismConflictException ex) {
+            // A run from another schedule or a manual launch occupies the branch.
+            // SKIP consumes this window without turning an overlap into a failure.
+        }
         schedule.setLastFireAt(window);
         schedule.setNextFireAt(computeNextFire(schedule.getCronExpr(), schedule.getTimezone(), now));
         schedule.setQueueOnePending(false);
@@ -284,7 +298,14 @@ public class RunScheduleService {
             return scheduleRepository.save(schedule);
         }
         Instant scheduledFor = schedule.isQueueOnePending() ? now : window;
-        launchAndMark(schedule, now, scheduledFor);
+        try {
+            launchAndMark(schedule, now, scheduledFor);
+        } catch (RunParallelismConflictException ex) {
+            schedule.setQueueOnePending(true);
+            schedule.setLastFireAt(window);
+            schedule.setUpdatedAt(now);
+            return scheduleRepository.save(schedule);
+        }
         schedule.setQueueOnePending(false);
         schedule.setLastFireAt(window);
         schedule.setNextFireAt(computeNextFire(schedule.getCronExpr(), schedule.getTimezone(), now));
@@ -293,7 +314,11 @@ public class RunScheduleService {
     }
 
     private RunScheduleEntity dispatchStartAnyway(RunScheduleEntity schedule, Instant now, Instant window) {
-        launchAndMark(schedule, now, window);
+        try {
+            launchAndMark(schedule, now, window);
+        } catch (RunParallelismConflictException ex) {
+            markParallelismBlocked(schedule, ex);
+        }
         schedule.setQueueOnePending(false);
         schedule.setLastFireAt(window);
         schedule.setNextFireAt(computeNextFire(schedule.getCronExpr(), schedule.getTimezone(), now));
@@ -309,15 +334,37 @@ public class RunScheduleService {
             schedule.setLastRunId(run.getId());
             schedule.setLastRunStatus(run.getStatus().name().toLowerCase(Locale.ROOT));
             schedule.setLastLaunchErrorCode(null);
+            schedule.setLastLaunchErrorMessage(null);
             dispatchRunAfterCommit(run.getId());
+        } catch (RunParallelismConflictException ex) {
+            log.info("schedule_run_blocked schedule_id={} reason={}", schedule.getId(), ex.getMessage());
+            throw ex;
         } catch (ExternalGateScheduleBindingService.BindingException ex) {
+            log.warn("schedule_run_binding_failed schedule_id={} code={}", schedule.getId(), ex.getErrorCode(), ex);
             schedule.setLastRunStatus("failed_to_create");
             schedule.setLastLaunchErrorCode(ex.getErrorCode());
+            schedule.setLastLaunchErrorMessage(launchErrorMessage(ex));
         } catch (RuntimeException ex) {
+            log.error("schedule_run_create_failed schedule_id={}", schedule.getId(), ex);
             schedule.setLastRunStatus("failed_to_create");
             schedule.setLastLaunchErrorCode("SCHEDULE_RUN_CREATE_FAILED");
+            schedule.setLastLaunchErrorMessage(launchErrorMessage(ex));
         }
         schedule.setUpdatedAt(now);
+    }
+
+    private void markParallelismBlocked(RunScheduleEntity schedule, RunParallelismConflictException ex) {
+        schedule.setLastRunStatus("failed_to_create");
+        schedule.setLastLaunchErrorCode("SCHEDULE_RUN_PARALLELISM_BLOCKED");
+        schedule.setLastLaunchErrorMessage(launchErrorMessage(ex));
+    }
+
+    private String launchErrorMessage(RuntimeException ex) {
+        String message = TextUtil.trimToNull(ex.getMessage());
+        if (message == null) {
+            message = ex.getClass().getSimpleName();
+        }
+        return message.length() > 2000 ? message.substring(0, 2000) : message;
     }
 
     private void dispatchRunAfterCommit(UUID runId) {

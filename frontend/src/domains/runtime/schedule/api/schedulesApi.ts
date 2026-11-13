@@ -130,8 +130,8 @@ export function resumeSchedule(id: string): Promise<void> {
 }
 
 /** POST /run-schedules/:id/trigger. */
-export function triggerSchedule(id: string): Promise<void> {
-  return apiRequest<void>(`/run-schedules/${id}/trigger`, {
+export function triggerSchedule(id: string): Promise<ScheduleRecord> {
+  return apiRequest<ScheduleRecord>(`/run-schedules/${id}/trigger`, {
     method: 'POST',
     headers: withIdempotencyKey(),
   });

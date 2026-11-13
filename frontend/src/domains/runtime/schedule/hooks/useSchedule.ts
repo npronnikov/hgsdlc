@@ -71,6 +71,7 @@ export interface UseScheduleResult {
   schedules: ScheduleRecord[];
   loading: boolean;
   submitting: boolean;
+  allowParallelRuns: boolean | null;
   // dialog state
   createOpen: boolean;
   editingSchedule: ScheduleRecord | null;
@@ -208,6 +209,7 @@ export function useSchedule(): UseScheduleResult {
     schedules: list.schedules,
     loading: list.loading,
     submitting: list.submitting,
+    allowParallelRuns: list.allowParallelRuns,
     createOpen: form.createOpen,
     editingSchedule: form.editingSchedule,
     selectedProjectId,

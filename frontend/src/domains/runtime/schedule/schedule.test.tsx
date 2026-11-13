@@ -1,7 +1,7 @@
 // Слитный сьют: 2 исходных файлов (рецепт merge-suites v2 + канонический мок-харнесс).
 
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { apiRequest } from '@shared/index';
+import { apiRequest, message } from '@shared/index';
 import { buildRepositoryLaunchPayload } from '@domains/project/pipeline';
 import { createSchedule, updateSchedule, type CreateScheduleArgs, deleteSchedule, fetchScheduleGatePreflight } from './api/schedulesApi';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -144,6 +144,33 @@ describe('updateSchedule', () => {
 });
 
 describe('useScheduleList.permissions.test', () => {
+it('shows the launch failure reason instead of a successful trigger notification', async () => {
+  vi.mocked(apiRequest).mockResolvedValue({ last_run_status: 'failed_to_create',
+    last_launch_error_code: 'SCHEDULE_RUN_PARALLELISM_BLOCKED',
+    last_launch_error_message: 'Blocking run run-123 is waiting for publication' });
+  const success = vi.spyOn(message, 'success').mockImplementation(() => undefined as never);
+  const error = vi.spyOn(message, 'error').mockImplementation(() => undefined as never);
+  let current!: ReturnType<typeof useScheduleList>;
+  function Consumer() {
+    const [form] = Form.useForm();
+    current = useScheduleList({ form, flowById: new Map(), flowIdByCanonicalName: new Map(), projectById: new Map(),
+      selectedProjectId: null, editingSchedule: null, selectedFlowId: null, flowDetails: null,
+      repositoryAliasMapping: {}, selectedFlowIsMultirepository: false,
+      closeDialog: () => {}, openEditDialog: () => {}, applyInitialProjectFields: () => {} });
+    return <Form form={form} />;
+  }
+  try {
+    render(<PermissionVisibilityContext.Provider value><PermissionModalProvider><Consumer />
+      </PermissionModalProvider></PermissionVisibilityContext.Provider>);
+    await act(async () => { await current.runAction('trigger', { id: 'schedule-1' } as ScheduleRecord); });
+    expect(error).toHaveBeenCalledWith('Blocking run run-123 is waiting for publication');
+    expect(success).not.toHaveBeenCalled();
+  } finally {
+    success.mockRestore();
+    error.mockRestore();
+  }
+});
+
 it('hides an opened schedule deletion confirmation on denial and prevents its delayed delete', async () => {
   let current!: ReturnType<typeof useScheduleList>;
   function Consumer() {

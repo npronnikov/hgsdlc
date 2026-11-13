@@ -60,6 +60,7 @@ export interface ScheduleRecord {
   last_run_id?: string | null;
   last_run_status?: string | null;
   last_launch_error_code?: string | null;
+  last_launch_error_message?: string | null;
   external_gate_bindings?: Record<string, string>;
   next_fire_at?: string | null;
   repository_aliases?: string[];

@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
+import ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -229,7 +230,7 @@ public class RunLifecycleService {
                     project.getId(), normalizedBranch, RunStatus.parallelBlockingStatuses()
             );
             if (blockingRun.isPresent()) {
-                throw new ConflictException(blockingRunMessage(blockingRun.get()));
+                throw new RunParallelismConflictException(blockingRunMessage(blockingRun.get()));
             }
         }
 

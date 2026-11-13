@@ -94,8 +94,11 @@ export function ScheduleColumns({
     {
       title: t('schedule.colStatus'),
       dataIndex: 'status',
-      render: (value: string) => (
-        <Tag color={statusColor(value)}>{value || t('common.unknown')}</Tag>
+      render: (value: string, row: ScheduleRecord) => (
+        <Space direction="vertical" size={0}>
+          <Tag color={statusColor(value)}>{value || t('common.unknown')}</Tag>
+          {row.queue_one_pending && <Tag color="processing">{t('schedule.waitingForOverlap')}</Tag>}
+        </Space>
       ),
     },
     {
@@ -103,7 +106,19 @@ export function ScheduleColumns({
       key: 'last_run',
       render: (_: unknown, row: ScheduleRecord) => {
         if (row.last_run_status === 'failed_to_create') {
-          return <Tag color="error">{row.last_launch_error_code || 'SCHEDULE_RUN_CREATE_FAILED'}</Tag>;
+          const blocked = row.last_launch_error_code === 'SCHEDULE_RUN_PARALLELISM_BLOCKED';
+          return (
+            <Space direction="vertical" size={4}>
+              <Tag color={blocked ? 'warning' : 'error'}>
+                {blocked ? t('schedule.parallelismBlocked') : row.last_launch_error_code || 'SCHEDULE_RUN_CREATE_FAILED'}
+              </Tag>
+              {row.last_launch_error_message && (
+                <Text type="secondary" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+                  {row.last_launch_error_message}
+                </Text>
+              )}
+            </Space>
+          );
         }
         if (!row.last_run_id) return '—';
         return (

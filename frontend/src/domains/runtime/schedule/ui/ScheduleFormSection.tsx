@@ -12,7 +12,7 @@
  */
 
 import { useEffect } from 'react';
-import { Button, Card, Form, Input, Modal, Select } from 'antd';
+import { Alert, Button, Card, Form, Input, Modal, Select } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { envVariableHint, envVariableLabel } from '@shared/lib/envVariables';
 import type { UseScheduleResult } from '../hooks';
@@ -62,6 +62,7 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
   } = vm;
 
   const overlapLabelMap = overlapLabels(t);
+  const overlapStrategy = Form.useWatch('overlap_strategy', form);
   const gateModeLabelMap = gateModeLabels(t);
 
   // Серверное правило CreateRunValidator (валидация командой едина для прямых
@@ -312,6 +313,7 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
           <Form.Item
             name="overlap_strategy"
             label={t('schedule.fieldOverlapStrategy')}
+            tooltip={t('schedule.overlapPolicyHint')}
             initialValue="skip"
             rules={[{ required: true, message: t('schedule.validationSelectOverlapStrategy') }]}
           >
@@ -324,6 +326,11 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
             />
           </Form.Item>
         </div>
+
+        {overlapStrategy === 'start_anyway' && vm.allowParallelRuns === false && (
+          <Alert type="warning" showIcon message={t('schedule.startAnywayBlockedWarning')}
+            style={{ marginBottom: 16 }} />
+        )}
 
         <Form.Item
           name="feature_request"

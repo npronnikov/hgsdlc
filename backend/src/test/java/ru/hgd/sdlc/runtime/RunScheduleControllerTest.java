@@ -189,6 +189,22 @@ class RunScheduleControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void triggerScheduleReturnsAndPersistsFailureReason() throws Exception {
+        UUID scheduleId = createSchedule();
+        jdbcTemplate.update("UPDATE projects SET status = 'ARCHIVED' WHERE id = ?", project.getId());
+        String reason = "Project is archived and cannot be launched: " + project.getId();
+
+        mockMvc.perform(post("/api/run-schedules/{scheduleId}/trigger", scheduleId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.last_run_status").value("failed_to_create"))
+                .andExpect(jsonPath("$.data.last_launch_error_code").value("SCHEDULE_RUN_CREATE_FAILED"))
+                .andExpect(jsonPath("$.data.last_launch_error_message").value(reason));
+
+        Assertions.assertEquals(reason, runScheduleRepository.findById(scheduleId).orElseThrow().getLastLaunchErrorMessage());
+    }
+
+    @Test
     void triggerScheduleUpdatesLastRunStatusAfterRunCompletion() throws Exception {
         UUID scheduleId = createSchedule();
 
