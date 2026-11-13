@@ -16,6 +16,8 @@ import java.util.UUID;
 @Transactional
 public class ExternalGateExecutionRepositoryImpl implements ExternalGateExecutionRepository {
     private final ExternalGateExecutionJpaRepository repository;
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
 
     public ExternalGateExecutionRepositoryImpl(ExternalGateExecutionJpaRepository repository) {
         this.repository = repository;
@@ -29,6 +31,13 @@ public class ExternalGateExecutionRepositoryImpl implements ExternalGateExecutio
     @Override
     public Optional<ExternalGateExecutionEntity> findById(UUID id) {
         return repository.findById(id);
+    }
+
+    @Override
+    public Optional<ExternalGateExecutionEntity> findByIdForUpdate(UUID id) {
+        var execution = repository.findById(id);
+        execution.ifPresent(value -> entityManager.refresh(value, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE));
+        return execution;
     }
 
     @Override

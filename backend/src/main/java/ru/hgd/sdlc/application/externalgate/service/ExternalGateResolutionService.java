@@ -137,7 +137,7 @@ public class ExternalGateResolutionService {
 
     private void resolveTerminalActive(UUID executionId, ExternalGateProviderPort.TerminalResult terminal,
                                 String resolutionSource, UUID terminalExchangeId) {
-        Optional<ExternalGateExecutionEntity> claimed = txService.claimForResolving(executionId);
+        Optional<ExternalGateExecutionEntity> claimed = txService.claimForTerminal(executionId, terminalExchangeId);
         if (claimed.isEmpty()) {
             auditLateEvent(executionId, resolutionSource);
             return;

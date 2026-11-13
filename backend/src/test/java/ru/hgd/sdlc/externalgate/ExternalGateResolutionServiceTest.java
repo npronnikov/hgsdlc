@@ -136,6 +136,7 @@ class ExternalGateResolutionServiceTest {
                 .build();
         when(executionRepository.findById(executionId)).thenReturn(Optional.of(execution));
         when(txService.claimForResolving(executionId)).thenReturn(Optional.of(execution));
+        when(txService.claimForTerminal(eq(executionId), any())).thenReturn(Optional.of(execution));
         when(bindingRepo.findById(bindingId)).thenReturn(Optional.of(
                 RunExternalGateBindingEntity.builder()
                         .id(bindingId).runId(runId).nodeId("N2NGate").adapterId("jenkins@test")
@@ -251,6 +252,7 @@ class ExternalGateResolutionServiceTest {
     @Test
     void timeoutLosesRaceWhenGateAlreadyClaimedOrResolved() {
         when(txService.claimForResolving(executionId)).thenReturn(Optional.empty());
+        when(txService.claimForTerminal(eq(executionId), any())).thenReturn(Optional.empty());
 
         service.applyTimeout(executionId);
 
@@ -333,6 +335,7 @@ class ExternalGateResolutionServiceTest {
     @Test
     void duplicateResolutionIsIdempotent() {
         when(txService.claimForResolving(executionId)).thenReturn(Optional.empty());
+        when(txService.claimForTerminal(eq(executionId), any())).thenReturn(Optional.empty());
 
         service.resolveTerminal(executionId,
                 new ExternalGateProviderPort.TerminalResult(ExternalGateProviderPort.GateOutcome.SUCCESS,
@@ -348,6 +351,7 @@ class ExternalGateResolutionServiceTest {
         // audit_events.run_id NOT NULL: null в позднем событии ронял вставку и
         // превращал идемпотентный ответ (202/пустой claim) в 500 на реальной БД
         when(txService.claimForResolving(executionId)).thenReturn(Optional.empty());
+        when(txService.claimForTerminal(eq(executionId), any())).thenReturn(Optional.empty());
 
         service.resolveTerminal(executionId,
                 new ExternalGateProviderPort.TerminalResult(ExternalGateProviderPort.GateOutcome.SUCCESS,

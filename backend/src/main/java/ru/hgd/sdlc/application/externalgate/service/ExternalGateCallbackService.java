@@ -58,6 +58,7 @@ public class ExternalGateCallbackService {
     private final ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository adapterConfigRepository;
     private final ExternalGateCallbackTokenService callbackTokenService = new ExternalGateCallbackTokenService();
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+    private final org.springframework.transaction.support.TransactionTemplate recording;
 
     public ExternalGateCallbackService(
             ExternalGateExecutionRepository executionRepository,
@@ -70,8 +71,11 @@ public class ExternalGateCallbackService {
             ru.hgd.sdlc.application.externalgate.port.out.ExternalGateCallbackRepository callbackRepository,
             ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository exchangeRepository,
             com.fasterxml.jackson.databind.ObjectMapper objectMapper,
-            ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository adapterConfigRepository
+            ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository adapterConfigRepository,
+            org.springframework.transaction.PlatformTransactionManager transactionManager
     ) {
+        this.recording = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
+        this.recording.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.executionRepository = executionRepository;
         this.runRepository = runRepository;
         this.bindingRepository = bindingRepository;
@@ -106,6 +110,8 @@ public class ExternalGateCallbackService {
                 "/api/external-gates/callback/" + providerType,
                 exchangeRepository.findDuplicate(execution.getId(), ExternalGateExchangeDirection.INBOUND,
                         dedupeKeyOf(eventId, body)).isPresent())) {
+            recordDelivery(authorizationHeader, null, null, duplicateRequest(execution.getId(),
+                    dedupeKeyOf(eventId, body), "/api/external-gates/callback/" + providerType));
             return new Accepted(AcceptResult.DUPLICATE, execution.getId(), execution.getRoute());
         }
 
@@ -144,12 +150,13 @@ public class ExternalGateCallbackService {
         }
 
         if (outcome instanceof ExternalGateProviderPort.CallbackIgnored ignored) {
-            var exchangeIgnored = txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
+            var receiptIgnored = recordDelivery(authorizationHeader, null, null, new ExternalGateTxService.AppendExchangeRequest(
                     execution.getId(), ExternalGateExchangeDirection.INBOUND, "CALLBACK", dedupeKey,
                     "POST", "/api/external-gates/callback/" + providerType,
                     Map.of("Authorization", "<redacted>"), body,
                     202, Map.of(), "{\"accepted\":true}", "PENDING", null, null));
-            boolean duplicateIgnored = exchangeIgnored.getDuplicateCount() > 0;
+            boolean duplicateIgnored = receiptIgnored.terminalDuplicate()
+                    || receiptIgnored.exchange().getDuplicateCount() > 0;
             return new Accepted(
                     duplicateIgnored ? AcceptResult.DUPLICATE : AcceptResult.NON_TERMINAL,
                     execution.getId(), null);
@@ -157,11 +164,13 @@ public class ExternalGateCallbackService {
 
         ExternalGateProviderPort.CallbackTerminal terminal =
                 (ExternalGateProviderPort.CallbackTerminal) outcome;
-        var exchange = txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
+        var receipt = recordDelivery(authorizationHeader, null, null, new ExternalGateTxService.AppendExchangeRequest(
                 execution.getId(), ExternalGateExchangeDirection.INBOUND, "CALLBACK", dedupeKey,
                 "POST", "/api/external-gates/callback/" + providerType,
                 Map.of("Authorization", "<redacted>"), body,
                 202, Map.of(), "{\"accepted\":true}", "TERMINAL", null, null));
+        if (receipt.terminalDuplicate()) return new Accepted(AcceptResult.DUPLICATE, gateId, receipt.execution().getRoute());
+        var exchange = receipt.exchange();
         boolean duplicate = exchange.getDuplicateCount() > 0;
         if (duplicate) {
             // Первая доставка зафиксировала exchange, но могла не доехать до
@@ -207,6 +216,7 @@ public class ExternalGateCallbackService {
         }
         if (checkTerminalOrDeadline(execution, dedupeKey, route,
                 callbackRepository.findByExecutionIdAndDedupeKey(gateId, dedupeKey).isPresent())) {
+            recordDelivery(authorizationHeader, "duplicate", null, duplicateRequest(gateId, dedupeKey, route));
             return new Accepted(AcceptResult.DUPLICATE, gateId, execution.getRoute());
         }
         if (status == null || status.isBlank()) {
@@ -220,22 +230,17 @@ public class ExternalGateCallbackService {
             default -> null;
         };
 
-        boolean recordedDuplicate = recordCallback(execution, dedupeKey, normalized, details);
-
-        if (outcome == null) {
-            // Не-терминальный статус: зафиксирован в таблице колбеков, гейт ждёт дальше
-            txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
-                    gateId, ExternalGateExchangeDirection.INBOUND, "CALLBACK", dedupeKey,
-                    "POST", route, Map.of("Authorization", "<redacted>"), rawBody,
-                    202, Map.of(), "{\"accepted\":true}", "PENDING", null, null));
-            return new Accepted(AcceptResult.NON_TERMINAL, gateId, null);
-        }
-
-        var exchange = txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
+        var receipt = recordDelivery(authorizationHeader, normalized, details,
+                new ExternalGateTxService.AppendExchangeRequest(
                 gateId, ExternalGateExchangeDirection.INBOUND, "CALLBACK", dedupeKey,
                 "POST", route, Map.of("Authorization", "<redacted>"), rawBody,
-                202, Map.of(), "{\"accepted\":true}", "TERMINAL", null, null));
-        boolean duplicate = exchange.getDuplicateCount() > 0 || recordedDuplicate;
+                202, Map.of(), "{\"accepted\":true}", outcome == null ? "PENDING" : "TERMINAL", null, null));
+        if (receipt.terminalDuplicate()) return new Accepted(AcceptResult.DUPLICATE, gateId, receipt.execution().getRoute());
+        var exchange = receipt.exchange();
+        boolean duplicate = exchange.getDuplicateCount() > 0;
+        if (outcome == null) {
+            return new Accepted(duplicate ? AcceptResult.DUPLICATE : AcceptResult.NON_TERMINAL, gateId, null);
+        }
         if (duplicate) {
             // как в provider-пути: первая доставка могла не доехать до разрешения
             ExternalGateExecutionEntity fresh = executionRepository.findById(gateId).orElse(execution);
@@ -254,6 +259,45 @@ public class ExternalGateCallbackService {
                 new ExternalGateProviderPort.TerminalResult(outcome, normalized, null, null),
                 "CALLBACK", exchange.getId());
         return new Accepted(AcceptResult.ACCEPTED, gateId, "terminal");
+    }
+
+    private ExternalGateTxService.AppendExchangeRequest duplicateRequest(UUID executionId, String key, String route) {
+        return new ExternalGateTxService.AppendExchangeRequest(executionId, ExternalGateExchangeDirection.INBOUND,
+                "CALLBACK", key, "POST", route, Map.of(), null, 202, Map.of(), null, "PENDING", null, null);
+    }
+
+    private record Receipt(ExternalGateExecutionEntity execution,
+            ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeEntity exchange,
+            boolean terminalDuplicate, CallbackRejectedException rejection) {}
+
+    /** Only DB admission and journal writes run under this lock; parsing, I/O and resolution stay outside. */
+    private Receipt recordDelivery(String authorizationHeader, String genericStatus, Object details,
+            ExternalGateTxService.AppendExchangeRequest request) {
+        Receipt receipt = recording.execute(transaction -> {
+            var execution = executionRepository.findByIdForUpdate(request.executionId())
+                    .orElseThrow(() -> new CallbackRejectedException(404, "unknown gate"));
+            admission(authorizationHeader, execution);
+            boolean duplicate = genericStatus != null
+                    ? callbackRepository.findByExecutionIdAndDedupeKey(execution.getId(), request.dedupeKey()).isPresent()
+                    : exchangeRepository.findDuplicate(execution.getId(), ExternalGateExchangeDirection.INBOUND,
+                            request.dedupeKey()).isPresent();
+            try {
+                if (checkTerminalOrDeadline(execution, request.dedupeKey(), request.requestUrl(), duplicate)) {
+                    // Increment the existing journal counter under the same lock, if retention kept it.
+                    var existing = exchangeRepository.findDuplicate(execution.getId(), ExternalGateExchangeDirection.INBOUND,
+                            request.dedupeKey());
+                    var exchange = existing.isPresent() ? txService.appendExchange(request) : null;
+                    return new Receipt(execution, exchange, true, null);
+                }
+            } catch (CallbackRejectedException rejection) {
+                // Commit the late-event diagnostic, then return the existing HTTP rejection outside the transaction.
+                return new Receipt(execution, null, false, rejection);
+            }
+            if (genericStatus != null) recordCallback(execution, request.dedupeKey(), genericStatus, details);
+            return new Receipt(execution, txService.appendExchange(request), false, null);
+        });
+        if (receipt.rejection() != null) throw receipt.rejection();
+        return receipt;
     }
 
     /** Авторизация токеном адаптера перед проверкой режима и состояния. */
@@ -287,7 +331,7 @@ public class ExternalGateCallbackService {
         }
         // Deadline строг: результат после него не может «обогнать» on_timeout —
         // иначе гонка «поздний SUCCESS против сканера» решалась бы непредсказуемо.
-        if (execution.getDeadlineAt() != null && Instant.now().isAfter(execution.getDeadlineAt())) {
+        if (execution.getDeadlineAt() != null && !Instant.now().isBefore(execution.getDeadlineAt())) {
             journalLateCallback(execution, dedupeKey, "deadline passed", route);
             throw new CallbackRejectedException(410, "gate deadline passed");
         }
@@ -352,7 +396,7 @@ public class ExternalGateCallbackService {
                     execution.getId(), ExternalGateExchangeDirection.INBOUND, "CALLBACK", dedupeKey,
                     "POST", route,
                     Map.of("Authorization", "<redacted>"), null,
-                    410, Map.of(), "\"accepted\":false", "LATE: " + reason, null, null));
+                    410, Map.of(), "\"accepted\":false", "LATE", null, null));
         } catch (RuntimeException ex) {
             // журнал — best-effort: отказ журнала не должен менять код ответа
         }
