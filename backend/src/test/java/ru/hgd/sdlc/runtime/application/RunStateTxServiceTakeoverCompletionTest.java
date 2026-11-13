@@ -578,7 +578,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         assertEquals(NodeExecutionStatus.WAITING_GATE, persistedNode.getStatus());
         assertEquals(0L, persistedNode.getResourceVersion());
         assertEquals("waiting_gate", persistedSchedule.getLastRunStatus());
-        assertEquals(1L, persistedSchedule.getResourceVersion());
+        assertEquals(0L, persistedSchedule.getResourceVersion());
         assertEquals(1, completionEvents.size());
         assertEquals(ActorType.HUMAN, completionEvents.getFirst().getActorType());
         assertEquals("reviewer", completionEvents.getFirst().getActorId());
@@ -701,7 +701,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         assertNull(persistedRun.getErrorMessage());
         assertEquals(1L, persistedRun.getResourceVersion());
         assertEquals("queued", persistedSchedule.getLastRunStatus());
-        assertEquals(1L, persistedSchedule.getResourceVersion());
+        assertEquals(0L, persistedSchedule.getResourceVersion());
         assertEquals(
                 java.util.List.of(
                         "gate_approve_commit_created",

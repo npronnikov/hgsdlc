@@ -200,6 +200,10 @@ public class RuntimeCommandService implements
         return runLifecycleService.createRun(command, user);
     }
 
+    public PreparedRunCreation prepareRun(CreateRunCommand command, User user) {
+        return runLifecycleService.prepareRun(command, user);
+    }
+
     public void startRun(UUID runId) {
         runLifecycleService.startRun(runId);
     }

@@ -85,7 +85,7 @@ public class RunStateTxService {
     private final ExternalGateBindingService externalGateBindingService;
     private final RunExternalGateBindingRepository externalGateBindingRepository;
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.REQUIRED)
     public RunEntity createRun(
             UUID runId,
             UUID projectId,
@@ -1490,13 +1490,13 @@ public class RunStateTxService {
         if (scheduleId == null || run.getId() == null || run.getStatus() == null) {
             return;
         }
-        RunScheduleEntity schedule = runScheduleRepository.findById(scheduleId).orElse(null);
-        if (schedule == null || !Objects.equals(schedule.getLastRunId(), run.getId())) {
-            return;
+        try {
+            runScheduleRepository.updateLastRunStatusIfLastRunMatches(scheduleId, run.getId(),
+                    run.getStatus().name().toLowerCase(Locale.ROOT), clockPort.now());
+        } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
+            // Bulk updates flush pending Run/gate changes; preserve their conflict contract.
+            throw new ConflictException("Run state changed concurrently");
         }
-        schedule.setLastRunStatus(run.getStatus().name().toLowerCase(Locale.ROOT));
-        schedule.setUpdatedAt(clockPort.now());
-        runScheduleRepository.save(schedule);
     }
 
     private RunEntity getRun(UUID runId) {

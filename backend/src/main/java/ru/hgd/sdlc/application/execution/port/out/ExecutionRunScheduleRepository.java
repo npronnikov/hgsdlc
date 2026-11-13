@@ -17,6 +17,8 @@ public interface ExecutionRunScheduleRepository {
 
     Optional<RunScheduleEntity> findById(UUID id);
 
+    Optional<RunScheduleEntity> findByIdForUpdate(UUID id);
+
     Optional<RunScheduleEntity> findByIdAndProjectTeamId(UUID id, UUID teamId);
 
     List<RunScheduleEntity> findAllByOrderByCreatedAtDesc();

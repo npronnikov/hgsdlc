@@ -59,7 +59,8 @@ class RunScheduleDispatchJobTest {
                 identityPort,
                 Mockito.mock(ProjectRepository.class),
                 Mockito.mock(ScmProviderUsageService.class),
-                Mockito.mock(ru.hgd.sdlc.application.externalgate.service.ExternalGateScheduleBindingService.class)
+                Mockito.mock(ru.hgd.sdlc.application.externalgate.service.ExternalGateScheduleBindingService.class),
+                Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class)
         );
         job = new RunScheduleDispatchJob(scheduleRepository, runScheduleService, clockPort);
     }
@@ -89,6 +90,7 @@ class RunScheduleDispatchJobTest {
         Mockito.when(scheduleRepository.findDueActive(Mockito.eq(NOW), Mockito.any()))
                 .thenReturn(List.of(schedule));
         Mockito.when(scheduleRepository.findById(scheduleId)).thenReturn(java.util.Optional.of(schedule));
+        Mockito.when(scheduleRepository.findByIdForUpdate(scheduleId)).thenReturn(java.util.Optional.of(schedule));
         Mockito.when(runRepository.existsActiveByScheduleIdAndStatuses(Mockito.eq(scheduleId), Mockito.any()))
                 .thenReturn(true);
 

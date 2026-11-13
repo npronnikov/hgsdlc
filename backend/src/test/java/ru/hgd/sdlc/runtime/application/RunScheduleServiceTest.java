@@ -49,6 +49,13 @@ class RunScheduleServiceTest {
         scheduleRepository = Mockito.mock(ExecutionRunScheduleRepository.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         executionStartUseCase = Mockito.mock(ExecutionStartUseCase.class);
+        Mockito.when(executionStartUseCase.prepareRun(Mockito.any(), Mockito.isNull())).thenAnswer(invocation -> {
+            // Simulate preparation failures before the transaction, as the real lifecycle does.
+            RunEntity run = executionStartUseCase.createRun(invocation.getArgument(0), null);
+            return new ru.hgd.sdlc.application.execution.service.PreparedRunCreation(() -> run, () -> {});
+        });
+        Mockito.when(scheduleRepository.findByIdForUpdate(Mockito.any())).thenAnswer(invocation ->
+                scheduleRepository.findById(invocation.getArgument(0)));
         createRunValidator = Mockito.mock(CreateRunValidator.class);
         projectRepository = Mockito.mock(ProjectRepository.class);
         scmProviderUsageService = Mockito.mock(ScmProviderUsageService.class);
@@ -77,7 +84,8 @@ class RunScheduleServiceTest {
                 identityPort,
                 projectRepository,
                 scmProviderUsageService,
-                bindingService
+                bindingService,
+                Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class)
         );
     }
 

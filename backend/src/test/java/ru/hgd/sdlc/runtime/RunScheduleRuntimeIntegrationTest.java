@@ -175,8 +175,8 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
                 UUID.randomUUID(),
                 project.getId(),
                 projectRepoUrl(project),
-                now,
-                now
+                java.sql.Timestamp.from(now),
+                java.sql.Timestamp.from(now)
         );
 
         RunScheduleEntity schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
@@ -233,7 +233,7 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
         Assertions.assertTrue(runRepository.findFirstByScheduleIdOrderByCreatedAtDesc(schedule.getId()).isPresent());
     }
 
-    private RunScheduleEntity createActiveDueSchedule(RunScheduleOverlapStrategy overlapStrategy) {
+    protected RunScheduleEntity createActiveDueSchedule(RunScheduleOverlapStrategy overlapStrategy) {
         Instant now = Instant.now();
         return runScheduleRepository.save(RunScheduleEntity.builder()
                 .id(UUID.randomUUID())

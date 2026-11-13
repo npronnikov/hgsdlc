@@ -36,6 +36,11 @@ public class RunScheduleRepositoryImpl implements ExecutionRunScheduleRepository
     }
 
     @Override
+    public Optional<RunScheduleEntity> findByIdForUpdate(UUID id) {
+        return repository.findByIdForUpdate(id);
+    }
+
+    @Override
     public Optional<RunScheduleEntity> findByIdAndProjectTeamId(UUID id, UUID teamId) {
         return repository.findByIdAndProjectTeamId(id, teamId);
     }

@@ -111,6 +111,14 @@ public class RunLifecycleService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RunEntity createRun(CreateRunCommand command, User user) {
+        try (PreparedRunCreation prepared = prepareRun(command, user)) {
+            return prepared.persist();
+        }
+    }
+
+    /** Prepares files and snapshots without holding the finalization transaction. */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public PreparedRunCreation prepareRun(CreateRunCommand command, User user) {
         createRunValidator.validateCreateRunCommand(command);
         RunLaunchSource launchSource = createRunValidator.resolveLaunchSource(command.launchSource());
         var project = user == null
@@ -277,7 +285,6 @@ public class RunLifecycleService {
         List<RunUserFileService.StoredUserFile> storedUserFiles = List.of();
         McpRunSnapshot mcpSnapshot;
         Instant createdAt;
-        RunEntity run;
         try {
             storedUserFiles = runUserFileService.storeUserFiles(runWorkspaceRoot, command.userFiles());
             workspaceFs.createDirectories(runWorkspaceRoot);
@@ -344,66 +351,82 @@ public class RunLifecycleService {
                             .updatedAt(createdAt)
                             .build())
                     .toList();
-            run = runStateTxService.createRun(
-                    runId,
-                    project.getId(),
-                    normalizedBranch,
-                    flowVersion.getCanonicalName(),
-                    flowSnapshotJson,
-                    modelResolutionJson,
-                    launchSource,
-                    aiSessionMode,
-                    runSessionId,
-                    publishMode,
-                    workBranch,
-                    initialPublishStatus,
-                    initialPushStatus,
-                    initialPrStatus,
-                    flowModel.getStartNodeId(),
-                    command.featureRequest().trim(),
-                    environmentJson,
-                    launchParamsJson,
-                    manifestJson,
-                    runWorkspaceRoot.toString(),
-                    createdBy,
-                    createdAt,
-                    gateMode,
-                    gateMode == RunGateMode.SKIP_ALL_GATES,
-                    debugMode,
-                    command.scheduleId(),
-                    command.scheduledFor(),
-                    runRepositories,
-                    mcpSnapshotJson,
-                    flowModel,
-                    command.externalGateBindings(),
-                    debugFlowBaselineJson
-            );
+            FlowModel preparedFlow = flowModel;
+            String preparedModelResolution = modelResolutionJson;
+            List<RunUserFileService.StoredUserFile> preparedUserFiles = storedUserFiles;
+            return new PreparedRunCreation(() -> {
+                RunEntity run = runStateTxService.createRun(
+                        runId,
+                        project.getId(),
+                        normalizedBranch,
+                        flowVersion.getCanonicalName(),
+                        flowSnapshotJson,
+                        preparedModelResolution,
+                        launchSource,
+                        aiSessionMode,
+                        runSessionId,
+                        publishMode,
+                        workBranch,
+                        initialPublishStatus,
+                        initialPushStatus,
+                        initialPrStatus,
+                        preparedFlow.getStartNodeId(),
+                        command.featureRequest().trim(),
+                        environmentJson,
+                        launchParamsJson,
+                        manifestJson,
+                        runWorkspaceRoot.toString(),
+                        createdBy,
+                        createdAt,
+                        gateMode,
+                        gateMode == RunGateMode.SKIP_ALL_GATES,
+                        debugMode,
+                        command.scheduleId(),
+                        command.scheduledFor(),
+                        runRepositories,
+                        mcpSnapshotJson,
+                        preparedFlow,
+                        command.externalGateBindings(),
+                        debugFlowBaselineJson
+                );
+                if (!preparedUserFiles.isEmpty()) {
+                    // Optional audit runs only after the transaction that owns creation commits.
+                    Runnable audit = () -> auditUserFiles(runId, createdBy, preparedUserFiles);
+                    if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+                        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                                new org.springframework.transaction.support.TransactionSynchronization() {
+                                    @Override
+                                    public void afterCommit() { audit.run(); }
+                                });
+                    } else {
+                        audit.run();
+                    }
+                }
+                return run;
+            }, () -> {
+                // A commit/afterCommit failure may have left a durable Run. Never remove its files.
+                try {
+                    if (runRepository.findById(runId).isEmpty()) {
+                        bestEffortDeleteRunWorkspace(runWorkspaceRoot);
+                    }
+                } catch (RuntimeException ex) {
+                    log.warn("Cannot establish creation outcome for run_id={}; keeping workspace", runId, ex);
+                }
+            });
         } catch (RuntimeException e) {
             bestEffortDeleteRunWorkspace(runWorkspaceRoot);
             throw e;
         }
-        if (!storedUserFiles.isEmpty()) {
-            try {
-                auditTxService.appendAudit(
-                        runId,
-                        null,
-                        null,
-                        "user_files_attached",
-                        ActorType.HUMAN,
-                        createdBy,
-                        storedUserFiles.stream()
-                                .map(file -> jsonPayloads.mapOf(
-                                        "name", file.name(),
-                                        "size_bytes", file.sizeBytes(),
-                                        "sha256", file.sha256()
-                                ))
-                                .toList()
-                );
-            } catch (RuntimeException ex) {
-                log.warn("user_files_attached audit failed for run_id={}", runId, ex);
-            }
+    }
+
+    private void auditUserFiles(UUID runId, String createdBy, List<RunUserFileService.StoredUserFile> files) {
+        try {
+            auditTxService.appendAudit(runId, null, null, "user_files_attached", ActorType.HUMAN, createdBy,
+                    files.stream().map(file -> jsonPayloads.mapOf("name", file.name(),
+                            "size_bytes", file.sizeBytes(), "sha256", file.sha256())).toList());
+        } catch (RuntimeException ex) {
+            log.warn("user_files_attached audit failed for run_id={}", runId, ex);
         }
-        return run;
     }
 
     private boolean hasAiNodes(FlowModel flowModel) {

@@ -69,6 +69,7 @@ public class RunScheduleService {
     private final ProjectRepository projectRepository;
     private final ScmProviderUsageService scmProviderUsageService;
     private final ExternalGateScheduleBindingService externalGateBindings;
+    private final org.springframework.transaction.support.TransactionTemplate finalization;
 
     public RunScheduleService(
             ExecutionRunScheduleRepository scheduleRepository,
@@ -81,7 +82,8 @@ public class RunScheduleService {
             IdentityPort identityPort,
             ProjectRepository projectRepository,
             ScmProviderUsageService scmProviderUsageService,
-            ExternalGateScheduleBindingService externalGateBindings
+            ExternalGateScheduleBindingService externalGateBindings,
+            org.springframework.transaction.PlatformTransactionManager transactionManager
     ) {
         this.scheduleRepository = scheduleRepository;
         this.runRepository = runRepository;
@@ -94,6 +96,7 @@ public class RunScheduleService {
         this.projectRepository = projectRepository;
         this.scmProviderUsageService = scmProviderUsageService;
         this.externalGateBindings = externalGateBindings;
+        this.finalization = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
     }
 
     @Transactional
@@ -234,41 +237,63 @@ public class RunScheduleService {
         scheduleRepository.deleteById(scheduleId);
     }
 
-    @Transactional
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public RunScheduleEntity triggerNow(UUID scheduleId) {
-        RunScheduleEntity schedule = getSchedule(scheduleId);
-        if (schedule.getStatus() != RunScheduleStatus.ACTIVE) {
-            throw new ValidationException("Schedule is paused");
-        }
-        Instant now = clockPort.now();
-        try {
-            launchAndMark(schedule, now, now);
-        } catch (RunParallelismConflictException ex) {
-            markParallelismBlocked(schedule, ex);
-        }
-        schedule.setUpdatedAt(now);
-        return scheduleRepository.save(schedule);
+        return dispatchPrepared(scheduleId, clockPort.now(), true);
     }
 
-    @Transactional
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public RunScheduleEntity dispatchDueSchedule(UUID scheduleId, Instant now) {
-        RunScheduleEntity schedule = getSchedule(scheduleId);
-        if (schedule.getStatus() != RunScheduleStatus.ACTIVE) {
-            return schedule;
-        }
-        Instant window = schedule.getNextFireAt() == null ? now : schedule.getNextFireAt();
-        if (schedule.getNextFireAt() != null && schedule.getNextFireAt().isAfter(now)) {
-            return schedule;
-        }
-
-        return switch (schedule.getOverlapStrategy()) {
-            case SKIP -> dispatchSkip(schedule, now, window);
-            case QUEUE_ONE -> dispatchQueueOne(schedule, now, window);
-            case START_ANYWAY -> dispatchStartAnyway(schedule, now, window);
-        };
+        return dispatchPrepared(scheduleId, now, false);
     }
 
-    private RunScheduleEntity dispatchSkip(RunScheduleEntity schedule, Instant now, Instant window) {
+    private RunScheduleEntity dispatchPrepared(UUID scheduleId, Instant now, boolean trigger) {
+        RunScheduleEntity snapshot = getSchedule(scheduleId);
+        if (snapshot.getStatus() != RunScheduleStatus.ACTIVE) {
+            if (trigger) { throw new ValidationException("Schedule is paused"); }
+            return snapshot;
+        }
+        if (!trigger && snapshot.getNextFireAt() != null && snapshot.getNextFireAt().isAfter(now)) {
+            return snapshot;
+        }
+        Instant window = trigger || snapshot.getNextFireAt() == null ? now : snapshot.getNextFireAt();
+        PreparedRunCreation prepared = null;
+        RuntimeException preparationFailure = null;
+        try {
+            externalGateBindings.validateStored(snapshot.getProjectId(), snapshot.getFlowCanonicalName(),
+                    parseStringMapJson(snapshot.getExternalGateBindingsJson()));
+            prepared = executionStartUseCase.prepareRun(toCreateRunCommand(snapshot,
+                    snapshot.isQueueOnePending() ? now : window), null);
+        } catch (RuntimeException ex) {
+            preparationFailure = ex;
+        }
+        final PreparedRunCreation creation = prepared;
+        final RuntimeException failure = preparationFailure;
+        try {
+            return finalization.execute(status -> {
+                RunScheduleEntity schedule = scheduleRepository.findByIdForUpdate(scheduleId).orElse(null);
+                if (schedule == null) { return null; }
+                if (schedule.getResourceVersion() != snapshot.getResourceVersion()
+                        || schedule.getStatus() != RunScheduleStatus.ACTIVE) { return schedule; }
+                if (trigger) {
+                    try { launchAndMark(schedule, now, creation, failure); }
+                    catch (RunParallelismConflictException ex) { markParallelismBlocked(schedule, ex); }
+                    schedule.setUpdatedAt(now);
+                    return scheduleRepository.save(schedule);
+                }
+                return switch (schedule.getOverlapStrategy()) {
+                    case SKIP -> dispatchSkip(schedule, now, window, creation, failure);
+                    case QUEUE_ONE -> dispatchQueueOne(schedule, now, window, creation, failure);
+                    case START_ANYWAY -> dispatchStartAnyway(schedule, now, window, creation, failure);
+                };
+            });
+        } finally {
+            if (prepared != null) { prepared.close(); }
+        }
+    }
+
+    private RunScheduleEntity dispatchSkip(RunScheduleEntity schedule, Instant now, Instant window,
+            PreparedRunCreation creation, RuntimeException failure) {
         if (hasActiveRun(schedule.getId())) {
             schedule.setLastFireAt(window);
             schedule.setNextFireAt(computeNextFire(schedule.getCronExpr(), schedule.getTimezone(), now));
@@ -276,7 +301,7 @@ public class RunScheduleService {
             return scheduleRepository.save(schedule);
         }
         try {
-            launchAndMark(schedule, now, window);
+            launchAndMark(schedule, now, creation, failure);
         } catch (RunParallelismConflictException ex) {
             // A run from another schedule or a manual launch occupies the branch.
             // SKIP consumes this window without turning an overlap into a failure.
@@ -288,7 +313,8 @@ public class RunScheduleService {
         return scheduleRepository.save(schedule);
     }
 
-    private RunScheduleEntity dispatchQueueOne(RunScheduleEntity schedule, Instant now, Instant window) {
+    private RunScheduleEntity dispatchQueueOne(RunScheduleEntity schedule, Instant now, Instant window,
+            PreparedRunCreation creation, RuntimeException failure) {
         if (hasActiveRun(schedule.getId())) {
             if (!schedule.isQueueOnePending()) {
                 schedule.setQueueOnePending(true);
@@ -297,9 +323,8 @@ public class RunScheduleService {
             schedule.setUpdatedAt(now);
             return scheduleRepository.save(schedule);
         }
-        Instant scheduledFor = schedule.isQueueOnePending() ? now : window;
         try {
-            launchAndMark(schedule, now, scheduledFor);
+            launchAndMark(schedule, now, creation, failure);
         } catch (RunParallelismConflictException ex) {
             schedule.setQueueOnePending(true);
             schedule.setLastFireAt(window);
@@ -313,9 +338,10 @@ public class RunScheduleService {
         return scheduleRepository.save(schedule);
     }
 
-    private RunScheduleEntity dispatchStartAnyway(RunScheduleEntity schedule, Instant now, Instant window) {
+    private RunScheduleEntity dispatchStartAnyway(RunScheduleEntity schedule, Instant now, Instant window,
+            PreparedRunCreation creation, RuntimeException failure) {
         try {
-            launchAndMark(schedule, now, window);
+            launchAndMark(schedule, now, creation, failure);
         } catch (RunParallelismConflictException ex) {
             markParallelismBlocked(schedule, ex);
         }
@@ -326,29 +352,23 @@ public class RunScheduleService {
         return scheduleRepository.save(schedule);
     }
 
-    private void launchAndMark(RunScheduleEntity schedule, Instant now, Instant scheduledFor) {
-        try {
-            externalGateBindings.validateStored(schedule.getProjectId(), schedule.getFlowCanonicalName(),
-                    parseStringMapJson(schedule.getExternalGateBindingsJson()));
-            RunEntity run = executionStartUseCase.createRun(toCreateRunCommand(schedule, scheduledFor), null);
+    private void launchAndMark(RunScheduleEntity schedule, Instant now,
+            PreparedRunCreation creation, RuntimeException failure) {
+        if (failure instanceof RunParallelismConflictException conflict) { throw conflict; }
+        if (failure != null) {
+            log.error("schedule_run_create_failed schedule_id={}", schedule.getId(), failure);
+            schedule.setLastRunStatus("failed_to_create");
+            schedule.setLastLaunchErrorCode(failure instanceof ExternalGateScheduleBindingService.BindingException binding
+                    ? binding.getErrorCode() : "SCHEDULE_RUN_CREATE_FAILED");
+            schedule.setLastLaunchErrorMessage(launchErrorMessage(failure));
+        } else {
+            // Persistence errors escape the owning transaction: never commit partial Run creation.
+            RunEntity run = creation.persist();
             schedule.setLastRunId(run.getId());
             schedule.setLastRunStatus(run.getStatus().name().toLowerCase(Locale.ROOT));
             schedule.setLastLaunchErrorCode(null);
             schedule.setLastLaunchErrorMessage(null);
             dispatchRunAfterCommit(run.getId());
-        } catch (RunParallelismConflictException ex) {
-            log.info("schedule_run_blocked schedule_id={} reason={}", schedule.getId(), ex.getMessage());
-            throw ex;
-        } catch (ExternalGateScheduleBindingService.BindingException ex) {
-            log.warn("schedule_run_binding_failed schedule_id={} code={}", schedule.getId(), ex.getErrorCode(), ex);
-            schedule.setLastRunStatus("failed_to_create");
-            schedule.setLastLaunchErrorCode(ex.getErrorCode());
-            schedule.setLastLaunchErrorMessage(launchErrorMessage(ex));
-        } catch (RuntimeException ex) {
-            log.error("schedule_run_create_failed schedule_id={}", schedule.getId(), ex);
-            schedule.setLastRunStatus("failed_to_create");
-            schedule.setLastLaunchErrorCode("SCHEDULE_RUN_CREATE_FAILED");
-            schedule.setLastLaunchErrorMessage(launchErrorMessage(ex));
         }
         schedule.setUpdatedAt(now);
     }
