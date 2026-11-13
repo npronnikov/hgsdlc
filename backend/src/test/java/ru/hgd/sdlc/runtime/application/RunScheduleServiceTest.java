@@ -372,6 +372,54 @@ class RunScheduleServiceTest {
         Mockito.verify(bindingService).resolve(projectId, "flow@test", Map.of());
     }
 
+    @Test
+    void impossibleCronCannotMutateScheduleOnUpdateOrResume() {
+        var schedule = dueSchedule(RunScheduleOverlapStrategy.QUEUE_ONE);
+        var next = schedule.getNextFireAt();
+        var impossible = withField(updateCommand(schedule.getProjectId(), Map.of()), "cronExpr", "0 0 0 31 2 *");
+        Assertions.assertThrows(ValidationException.class, () -> service.update(schedule.getId(), impossible));
+        Assertions.assertEquals(next, schedule.getNextFireAt());
+        Assertions.assertEquals("0 */30 * * * *", schedule.getCronExpr());
+        schedule.setCronExpr("0 0 0 31 2 *");
+        schedule.setStatus(RunScheduleStatus.PAUSED);
+        Assertions.assertThrows(ValidationException.class, () -> service.resume(schedule.getId()));
+        Assertions.assertEquals(RunScheduleStatus.PAUSED, schedule.getStatus());
+        Mockito.verify(scheduleRepository, Mockito.never()).save(Mockito.any());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"cronExpr,cron_expr,128", "timezone,timezone,64",
+            "flowCanonicalName,flow_canonical_name,255", "targetBranch,target_branch,255",
+            "workBranch,work_branch,255", "flowRepositoryAlias,flow_repository_alias,64"})
+    void oversizedFieldsFailBeforePersistence(String field, String apiField, int max) {
+        var command = withField(updateCommand(UUID.randomUUID(), Map.of()), field, "x".repeat(max + 1));
+        var error = Assertions.assertThrows(ValidationException.class, () -> service.create(command, null));
+        Assertions.assertTrue(error.getMessage().contains(apiField));
+        Mockito.verifyNoInteractions(scheduleRepository);
+    }
+
+    @Test
+    void leapDayAndUnicodeBranchAtDatabaseLimitAreAccepted() {
+        UUID projectId = UUID.randomUUID();
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(java.util.Optional.of(new Project()));
+        Mockito.when(createRunValidator.normalizeBranch(Mockito.any())).thenAnswer(call -> call.getArgument(0));
+        Mockito.when(scheduleRepository.save(Mockito.any())).thenAnswer(call -> call.getArgument(0));
+        var command = withField(withField(updateCommand(projectId, Map.of()), "cronExpr", "0 0 0 29 2 *"),
+                "targetBranch", "😀".repeat(255));
+        var result = service.create(command, null);
+        Assertions.assertEquals(Instant.parse("2028-02-29T00:00:00Z"), result.getNextFireAt());
+        Assertions.assertEquals("😀".repeat(255), result.getTargetBranch());
+        Assertions.assertThrows(ValidationException.class, () -> service.create(
+                withField(command, "targetBranch", "😀".repeat(256)), null));
+    }
+
+    private CreateRunScheduleCommand withField(CreateRunScheduleCommand source, String name, Object value) {
+        var mapper = new ObjectMapper();
+        var fields = mapper.convertValue(source, new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+        fields.put(name, value);
+        return mapper.convertValue(fields, CreateRunScheduleCommand.class);
+    }
+
     private static CreateRunScheduleCommand updateCommand(UUID projectId, Map<String, String> bindings) {
         return new CreateRunScheduleCommand(projectId, "main", "flow@test", "Scheduled work",
                 "isolated_attempt_sessions", "local", "require_all_gates", null, Map.of(),

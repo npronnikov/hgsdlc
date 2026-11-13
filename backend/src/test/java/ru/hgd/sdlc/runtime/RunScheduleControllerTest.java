@@ -226,6 +226,33 @@ class RunScheduleControllerTest extends RuntimeIntegrationTestBase {
         );
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"0 0 0 31 2 *", "oversized"})
+    void invalidCronReturns400WithoutChangingStoredConfiguration(String cron) throws Exception {
+        UUID id = createSchedule();
+        var before = runScheduleRepository.findById(id).orElseThrow();
+        if (cron.equals("oversized")) cron = "0,".repeat(65) + "0 * * * * *";
+        var body = new LinkedHashMap<String, Object>();
+        body.put("project_id", project.getId());
+        body.put("flow_canonical_name", flow.getCanonicalName());
+        body.put("feature_request", "Changed request");
+        body.put("target_branch", "main");
+        body.put("ai_session_mode", "isolated_attempt_sessions");
+        body.put("publish_mode", "local");
+        body.put("cron_expr", cron);
+        body.put("timezone", "UTC");
+        body.put("overlap_strategy", "skip");
+        mockMvc.perform(patch("/api/run-schedules/" + id).header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .string(org.hamcrest.Matchers.containsString("cron_expr")));
+        var after = runScheduleRepository.findById(id).orElseThrow();
+        Assertions.assertEquals(before.getFeatureRequest(), after.getFeatureRequest());
+        Assertions.assertEquals(before.getNextFireAt(), after.getNextFireAt());
+        Assertions.assertEquals(before.getResourceVersion(), after.getResourceVersion());
+    }
+
     private UUID createSchedule() throws Exception {
         String body = objectMapper.writeValueAsString(Map.of(
                 "project_id", project.getId(),

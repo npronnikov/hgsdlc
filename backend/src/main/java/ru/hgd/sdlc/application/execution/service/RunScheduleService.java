@@ -106,7 +106,7 @@ public class RunScheduleService {
         ZoneId zoneId = parseZone(command.timezone());
         CronExpression cron = parseCron(cronExpr);
         Instant now = clockPort.now();
-        Instant nextFireAt = computeNextFire(cron, zoneId, now);
+        Instant nextFireAt = requireNextFire(cron, zoneId, now);
         String targetBranch = createRunValidator.normalizeBranch(command.targetBranch());
         String workBranch = normalizeWorkBranch(command.workBranch(), targetBranch);
         RunPublishMode publishMode = createRunValidator.resolvePublishMode(command.publishMode());
@@ -168,9 +168,10 @@ public class RunScheduleService {
         String cronExpr = normalizeCron(command.cronExpr());
         ZoneId zoneId = parseZone(command.timezone());
         RunPublishMode publishMode = createRunValidator.resolvePublishMode(command.publishMode());
-        scmProviderUsageService.validateProjectPublishMode(resolveProject(command.projectId()), publishMode);
         RunGateMode gateMode = createRunValidator.resolveGateMode(command.gateMode());
         Instant now = clockPort.now();
+        Instant nextFireAt = requireNextFire(parseCron(cronExpr), zoneId, now);
+        scmProviderUsageService.validateProjectPublishMode(resolveProject(command.projectId()), publishMode);
         Map<String, String> requestedBindings = command.externalGateBindings() == null
                 ? parseStringMapJson(schedule.getExternalGateBindingsJson()) : command.externalGateBindings();
         Map<String, String> bindings = externalGateBindings.resolve(
@@ -198,7 +199,7 @@ public class RunScheduleService {
         schedule.setTimezone(zoneId.getId());
         schedule.setOverlapStrategy(resolveOverlapStrategy(command.overlapStrategy()));
         schedule.setQueueOnePending(false);
-        schedule.setNextFireAt(computeNextFire(cronExpr, zoneId.getId(), now));
+        schedule.setNextFireAt(nextFireAt);
         schedule.setUpdatedAt(now);
         return scheduleRepository.save(schedule);
     }
@@ -217,14 +218,18 @@ public class RunScheduleService {
     @Transactional
     public RunScheduleEntity resume(UUID scheduleId) {
         RunScheduleEntity schedule = getSchedule(scheduleId);
+        Instant now = clockPort.now();
+        createRunValidator.validateCreateRunCommand(toCreateRunCommand(schedule, now));
+        validateFieldLengths(schedule.getCronExpr(), schedule.getTimezone(), schedule.getFlowCanonicalName(),
+                schedule.getTargetBranch(), schedule.getWorkBranch(), schedule.getFlowRepositoryAlias());
+        Instant nextFireAt = requireNextFire(parseCron(schedule.getCronExpr()), parseZone(schedule.getTimezone()), now);
         externalGateBindings.validateStored(schedule.getProjectId(), schedule.getFlowCanonicalName(),
                 parseStringMapJson(schedule.getExternalGateBindingsJson()));
         if (schedule.getStatus() == RunScheduleStatus.ACTIVE) {
             return schedule;
         }
-        Instant now = clockPort.now();
         schedule.setStatus(RunScheduleStatus.ACTIVE);
-        schedule.setNextFireAt(computeNextFire(schedule.getCronExpr(), schedule.getTimezone(), now));
+        schedule.setNextFireAt(nextFireAt);
         schedule.setUpdatedAt(now);
         return scheduleRepository.save(schedule);
     }
@@ -451,6 +456,9 @@ public class RunScheduleService {
     }
 
     private void validateCreateCommand(CreateRunScheduleCommand command) {
+        if (command == null) throw new ValidationException("Request body is required");
+        validateFieldLengths(command.cronExpr(), command.timezone(), command.flowCanonicalName(),
+                command.targetBranch(), command.workBranch(), command.flowRepositoryAlias());
         createRunValidator.validateCreateRunCommand(new CreateRunCommand(
                 command.projectId(),
                 command.targetBranch(),
@@ -533,6 +541,30 @@ public class RunScheduleService {
         } catch (Exception ex) {
             throw new ValidationException("Failed to parse schedule repository mapping json");
         }
+    }
+
+    private void validateFieldLengths(String cron, String timezone, String flow, String targetBranch,
+            String workBranch, String flowRepositoryAlias) {
+        validateLength("cron_expr", cron, 128);
+        validateLength("timezone", timezone, 64);
+        validateLength("flow_canonical_name", flow, 255);
+        validateLength("target_branch", targetBranch, 255);
+        validateLength("work_branch", workBranch, 255);
+        validateLength("flow_repository_alias", flowRepositoryAlias, 64);
+    }
+
+    private void validateLength(String field, String raw, int maximum) {
+        String value = TextUtil.trimToNull(raw);
+        // PostgreSQL varchar limits count Unicode characters, not UTF-16 code units.
+        if (value != null && value.codePointCount(0, value.length()) > maximum) {
+            throw new ValidationException(field + " must contain at most " + maximum + " characters");
+        }
+    }
+
+    private Instant requireNextFire(CronExpression cron, ZoneId zone, Instant now) {
+        Instant next = computeNextFire(cron, zone, now);
+        if (next == null) throw new ValidationException("cron_expr has no future occurrence");
+        return next;
     }
 
     private CronExpression parseCron(String rawCronExpr) {
