@@ -69,6 +69,7 @@ public class AssistantStreamHandler {
             Map.entry("ACP_TIMEOUT", "Assistant call timed out. Please retry."),
             Map.entry("ACP_CALL_FAILED", "Assistant call failed. Please retry."),
             Map.entry("ACP_CLIENT_GONE", "Assistant connection was lost."),
+            Map.entry("RUN_CANCELLED", "The run was cancelled."),
             Map.entry("ACP_CALLBACK_WITHOUT_TURN", "Assistant call failed. Please retry."),
             Map.entry("ACP_FILE_READ_FAILED", "Assistant call failed. Please retry."),
             Map.entry("ACP_FILE_WRITE_FAILED", "Assistant call failed. Please retry."),
