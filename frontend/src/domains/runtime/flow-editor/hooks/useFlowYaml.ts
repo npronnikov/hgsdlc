@@ -104,7 +104,7 @@ function yamlScalar(value: string | null | undefined): string {
  */
 const EMITTER_MANAGED_NODE_KEYS = new Set([
   'id', 'type', 'node_kind', 'nodeKind', 'gate_kind', 'gateKind', 'executor_kind', 'executorKind',
-  'title', 'description', 'instruction',
+  'title', 'description', 'instruction', 'group_id',
   'execution_context', 'allowed_roles', 'allowedRoles', 'assignee', 'reviewers',
   'skill_refs', 'subagent_refs', 'mcp_refs', 'response_schema',
   'produced_artifacts', 'expected_mutations', 'adapter', 'rawNode',
@@ -178,10 +178,19 @@ export function buildFlowYamlFromGraph(
     meta.responseSchema.trim().split('\n').forEach((line) => lines.push(`  ${line}`));
   }
   lines.push('');
+  if (meta.envFields?.length) {
+    lines.push(stringifyYaml({ env_fields: meta.envFields }, { lineWidth: 0, version: '1.1' }).trimEnd());
+    lines.push('');
+  }
+  if (meta.groups?.length) {
+    lines.push(stringifyYaml({ groups: meta.groups }, { lineWidth: 0, version: '1.1' }).trimEnd());
+    lines.push('');
+  }
   lines.push('nodes:');
   graphNodes.forEach((node) => {
     const data = (node.data ?? {}) as FlowNodeData;
     lines.push(`  - id: ${yamlScalar(node.id)}`);
+    if (data.groupId !== undefined) lines.push(`    group_id: ${yamlScalar(data.groupId)}`);
     if (data.title) {
       lines.push(`    title: ${yamlScalar(data.title)}`);
     }
@@ -470,6 +479,8 @@ export function useFlowYaml(deps: UseFlowYamlDeps): UseFlowYamlResult {
 
     setFlowMeta((prev) => ({
       ...prev,
+      envFields: (parsed as { env_fields?: FlowMetadata['envFields'] }).env_fields,
+      groups: (parsed as { groups?: FlowMetadata['groups'] }).groups,
       flowId: isCreateMode ? (String((parsed as { id?: string }).id ?? prev.flowId)) : prev.flowId,
       title: String((parsed as { title?: string }).title ?? prev.title),
       description: String((parsed as { description?: string }).description ?? prev.description),

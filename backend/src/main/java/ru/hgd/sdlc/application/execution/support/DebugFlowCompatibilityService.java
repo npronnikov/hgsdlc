@@ -77,6 +77,8 @@ public class DebugFlowCompatibilityService {
         JsonNode maskedProposed = proposed.deepCopy();
         maskAiFields(maskedOriginal);
         maskAiFields(maskedProposed);
+        maskDisplayFields(maskedOriginal);
+        maskDisplayFields(maskedProposed);
         collectDifferences(maskedOriginal, maskedProposed, "", changed);
         List<NodeModel> originalNodes = originalModel.getNodes();
         List<NodeModel> proposedNodes = proposedModel.getNodes();
@@ -122,6 +124,13 @@ public class DebugFlowCompatibilityService {
             return json.readValue(snapshotJson, FlowModel.class);
         } catch (JsonProcessingException ex) {
             throw new ValidationException("Invalid run flow snapshot");
+        }
+    }
+
+    private void maskDisplayFields(JsonNode tree) {
+        if (tree instanceof ObjectNode root) root.remove(List.of("groups", "env_fields"));
+        for (JsonNode node : tree.path("nodes")) {
+            if (node instanceof ObjectNode object) object.remove("group_id");
         }
     }
 

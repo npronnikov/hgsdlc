@@ -594,11 +594,15 @@ export function validateFlowIssues(
     // Rework гейта — возврат к уже выполненной ноде за её checkpoint'ом, а не ветка «нет».
     // Бэкенд отбраковывает такой флоу на публикации (FlowValidator.validateForPublish);
     // здесь это лишь подсветка в Problems bar, сохранить черновик по-прежнему можно.
-    if ((kind === 'human_input' || kind === 'human_approval') && data.onRework?.transition) {
+    if ((kind === 'human_input' || kind === 'human_approval' || kind === 'external_gate')
+      && data.onRework?.transition) {
       const target = nodesById.get(data.onRework.transition);
       const targetKind = target ? normalizeNodeKind(target.data ?? {}) : null;
       if (targetKind && targetKind !== 'ai' && targetKind !== 'command') {
-        errors.push(t('flowEditor.valGateReworkTargetKind', {
+        const messageKey = kind === 'external_gate'
+          ? 'flowEditor.valExternalGateReworkTargetKind'
+          : 'flowEditor.valGateReworkTargetKind';
+        errors.push(t(messageKey, {
           nodeId: node.id,
           target: data.onRework.transition,
           kind: targetKind,

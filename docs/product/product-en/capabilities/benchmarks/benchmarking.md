@@ -48,7 +48,7 @@ If the Challenger is a draft, do not edit or delete it until the run finishes: e
 
 ## Further reading
 
-- [Detailed benchmark guide](../../../../benchmark-runs.md) (Russian)
+- [Detailed benchmark guide](../../../../user-guide/benchmarks/benchmark-runs.md) (Russian)
 - [Upgrade to 2.4.0](../../../../releases/upgrade-2.3.1-to-2.4.0.md) (Russian)
 
 - [Launching a Flow](../execution/run-launch.md)

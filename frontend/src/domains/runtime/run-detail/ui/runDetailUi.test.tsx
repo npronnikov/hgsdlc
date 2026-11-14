@@ -2631,6 +2631,14 @@ function renderTab(run: Record<string, unknown> | null): ReturnType<typeof rende
   );
 }
 
+it.each(['RUN_START_REJECTED', 'RUN_WORKSPACE_UNUSABLE', 'RUN_START_INTERRUPTED'])(
+  'shows %s without offering recovery', (errorCode) => {
+    renderTab({ status: 'crashed', error_code: errorCode, error_message: 'Create a new Run' });
+    expect(screen.getByText(errorCode)).toBeInTheDocument();
+    expect(screen.getByText('Create a new Run')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /recover/i })).not.toBeInTheDocument();
+  });
+
 describe('RunInfoTab attached files', () => {
   it('shows display names for stored user files (extract suffixes unwrapped)', () => {
     renderTab({

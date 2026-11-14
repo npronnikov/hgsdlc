@@ -2769,11 +2769,127 @@ body {
   font-size: var(--fs-12);
 }
 
-.flow-editor-center-tabs {
+.flow-editor-center-toolbar {
   flex: 0 0 auto;
   display: flex;
+  align-items: center;
+  justify-content: space-between;
   padding: 0 4px;
   border-bottom: 1px solid var(--border);
+}
+
+.flow-editor-center-tabs {
+  display: flex;
+}
+
+.flow-validation-status {
+  flex: 0 0 180px;
+  max-width: calc(100% - 120px);
+  height: 28px;
+  color: var(--text-muted);
+}
+
+.flow-validation-status.has-errors {
+  color: var(--danger);
+}
+
+.flow-validation-status.is-checked {
+  color: var(--success);
+}
+
+.flow-validation-status-button {
+  width: 100%;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.flow-validation-status-button:disabled {
+  cursor: default;
+}
+
+.flow-validation-status-button:not(:disabled):hover {
+  background: var(--surface-2);
+}
+
+.flow-validation-status-button:focus-visible {
+  outline: 2px solid var(--focus-ring-primary);
+}
+
+.flow-validation-status-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-validation-status-error {
+  max-width: 320px;
+  overflow-wrap: anywhere;
+}
+
+.flow-validation-diagnostic {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.flow-validation-diagnostic .flow-validation-link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  gap: 3px 12px;
+}
+
+.flow-validation-diagnostic .flow-validation-link > strong {
+  grid-area: 1 / 1;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.flow-validation-diagnostic .flow-validation-node-id {
+  grid-area: 1 / 2;
+}
+
+.flow-validation-diagnostic .flow-validation-link > span:not(.flow-validation-node-id) {
+  grid-column: 1 / -1;
+}
+
+.flow-validation-diagnostic details {
+  margin-top: 6px;
+  color: var(--text-muted);
+  font-size: var(--fs-12);
+}
+
+.flow-validation-diagnostic summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.flow-validation-diagnostic summary:hover {
+  color: var(--text);
+}
+
+.flow-validation-diagnostic pre {
+  white-space: pre-wrap;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
 }
 
 .flow-editor-center-tab {
@@ -2969,7 +3085,10 @@ body {
 }
 
 .flow-problems {
-  flex: 0 0 auto;
+  flex: 0 0 min(220px, 30vh);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   border: 1px solid var(--border);
   border-top: 0;
   border-radius: 0 0 var(--radius-md) var(--radius-md);
@@ -2977,26 +3096,96 @@ body {
   overflow: hidden;
 }
 
-.flow-validation-alert.ant-alert {
-  border-left: 0;
-  border-radius: 0;
-  border-right: 0;
+.flow-problems-header {
+  flex: 0 0 36px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 14px;
+  border-bottom: 1px solid var(--border);
 }
 
-.flow-problems.has-errors {
-  border-color: color-mix(in srgb, var(--status-err) 52%, var(--border));
-  background: color-mix(in srgb, var(--status-err) 5%, var(--surface));
+.flow-problems-header h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+
+.flow-problems-count {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--surface-3);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.flow-problems.has-errors .flow-problems-count {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+
+.flow-problems-close {
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.flow-problems-close:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.flow-problems-close:focus-visible {
+  outline: 2px solid var(--focus-ring-primary);
 }
 
 .flow-problems-body {
-  max-height: 180px;
+  flex: 1;
+  min-height: 0;
   overflow: auto;
-  border-top: 1px solid var(--border);
+  padding: 6px;
+  scrollbar-gutter: stable;
+}
+
+.flow-validation-list .flow-validation-item {
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: var(--fs-12);
+}
+
+.flow-validation-list .flow-validation-item + .flow-validation-item {
+  margin-top: 2px;
+}
+
+.flow-validation-list .flow-validation-item:hover,
+.flow-validation-list .flow-validation-item:focus-within {
+  border-color: var(--border);
   background: var(--surface-2);
 }
 
-.flow-validation-list .ant-list-item {
-  padding: 8px 12px;
+.flow-validation-icon {
+  flex: 0 0 14px;
+  margin-top: 3px;
+  color: var(--danger);
+  font-size: 14px;
 }
 
 .flow-validation-link {
@@ -3004,7 +3193,7 @@ body {
   appearance: none;
   background: transparent;
   border: 0;
-  color: var(--status-err);
+  color: inherit;
   cursor: pointer;
   display: flex;
   font: inherit;
@@ -3015,10 +3204,6 @@ body {
   width: 100%;
 }
 
-.flow-validation-link:hover > :first-child {
-  text-decoration: underline;
-}
-
 .flow-validation-link:focus-visible {
   border-radius: var(--radius-sm);
   outline: 2px solid var(--focus-ring-primary);
@@ -3026,13 +3211,18 @@ body {
 }
 
 .flow-validation-node-id {
-  background: color-mix(in srgb, var(--status-err) 10%, var(--surface));
+  max-width: 100%;
+  justify-self: end;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
   flex: 0 0 auto;
   font-family: var(--font-mono);
-  font-size: 10px;
-  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  padding: 1px 6px;
 }
 
 .flow-panel-empty {

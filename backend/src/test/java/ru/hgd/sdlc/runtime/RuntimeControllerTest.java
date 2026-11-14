@@ -558,6 +558,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.max_live_processes").value(4))
                 .andExpect(jsonPath("$.data.live_processes").value(0))
+                .andExpect(jsonPath("$.data.benchmark_live_sessions").value(0))
                 .andExpect(jsonPath("$.data.by_agent").isMap())
                 .andExpect(jsonPath("$.data.processes").isArray());
     }

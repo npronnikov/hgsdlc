@@ -2,6 +2,8 @@ package ru.hgd.sdlc.application.execution.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -10,6 +12,7 @@ import org.springframework.scheduling.support.CronExpression;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.command.CreateRunScheduleCommand;
 import ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry;
+import ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
@@ -45,6 +48,7 @@ import java.util.UUID;
 
 @Service
 public class RunScheduleService {
+    private static final Logger log = LoggerFactory.getLogger(RunScheduleService.class);
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
     };
     private static final TypeReference<List<Map<String, String>>> OUTBOUND_HOOKS_TYPE = new TypeReference<>() {
@@ -65,6 +69,9 @@ public class RunScheduleService {
     private final ProjectRepository projectRepository;
     private final ScmProviderUsageService scmProviderUsageService;
     private final ExternalGateScheduleBindingService externalGateBindings;
+    private final org.springframework.transaction.support.TransactionTemplate finalization;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission startupAdmission;
 
     public RunScheduleService(
             ExecutionRunScheduleRepository scheduleRepository,
@@ -77,7 +84,8 @@ public class RunScheduleService {
             IdentityPort identityPort,
             ProjectRepository projectRepository,
             ScmProviderUsageService scmProviderUsageService,
-            ExternalGateScheduleBindingService externalGateBindings
+            ExternalGateScheduleBindingService externalGateBindings,
+            org.springframework.transaction.PlatformTransactionManager transactionManager
     ) {
         this.scheduleRepository = scheduleRepository;
         this.runRepository = runRepository;
@@ -90,6 +98,7 @@ public class RunScheduleService {
         this.projectRepository = projectRepository;
         this.scmProviderUsageService = scmProviderUsageService;
         this.externalGateBindings = externalGateBindings;
+        this.finalization = new org.springframework.transaction.support.TransactionTemplate(transactionManager);
     }
 
     @Transactional
@@ -99,7 +108,7 @@ public class RunScheduleService {
         ZoneId zoneId = parseZone(command.timezone());
         CronExpression cron = parseCron(cronExpr);
         Instant now = clockPort.now();
-        Instant nextFireAt = computeNextFire(cron, zoneId, now);
+        Instant nextFireAt = requireNextFire(cron, zoneId, now);
         String targetBranch = createRunValidator.normalizeBranch(command.targetBranch());
         String workBranch = normalizeWorkBranch(command.workBranch(), targetBranch);
         RunPublishMode publishMode = createRunValidator.resolvePublishMode(command.publishMode());
@@ -161,9 +170,14 @@ public class RunScheduleService {
         String cronExpr = normalizeCron(command.cronExpr());
         ZoneId zoneId = parseZone(command.timezone());
         RunPublishMode publishMode = createRunValidator.resolvePublishMode(command.publishMode());
-        scmProviderUsageService.validateProjectPublishMode(resolveProject(command.projectId()), publishMode);
         RunGateMode gateMode = createRunValidator.resolveGateMode(command.gateMode());
         Instant now = clockPort.now();
+        Instant nextFireAt = requireNextFire(parseCron(cronExpr), zoneId, now);
+        scmProviderUsageService.validateProjectPublishMode(resolveProject(command.projectId()), publishMode);
+        schedule = scheduleRepository.findByIdForUpdate(scheduleId)
+                .orElseThrow(() -> new NotFoundException("Run schedule not found: " + scheduleId));
+        RunScheduleEntity current = schedule;
+        schedule = current.toBuilder().build();
         Map<String, String> requestedBindings = command.externalGateBindings() == null
                 ? parseStringMapJson(schedule.getExternalGateBindingsJson()) : command.externalGateBindings();
         Map<String, String> bindings = externalGateBindings.resolve(
@@ -184,13 +198,15 @@ public class RunScheduleService {
         schedule.setFlowRepositoryAlias(command.flowRepositoryAlias());
         schedule.setRepositoryBranchOverridesJson(jsonPayloads.toJson(command.repositoryBranchOverrides()));
         schedule.setExternalGateBindingsJson(jsonPayloads.toJson(bindings));
-        schedule.setLastLaunchErrorCode(null);
         schedule.setDebugMode(Boolean.TRUE.equals(command.debugMode()));
         schedule.setCronExpr(cronExpr);
         schedule.setTimezone(zoneId.getId());
         schedule.setOverlapStrategy(resolveOverlapStrategy(command.overlapStrategy()));
+        if (configuration(schedule).equals(configuration(current))) { return current; }
+        schedule.setLastLaunchErrorCode(null);
+        schedule.setLastLaunchErrorMessage(null);
         schedule.setQueueOnePending(false);
-        schedule.setNextFireAt(computeNextFire(cronExpr, zoneId.getId(), now));
+        schedule.setNextFireAt(nextFireAt);
         schedule.setUpdatedAt(now);
         return scheduleRepository.save(schedule);
     }
@@ -209,14 +225,18 @@ public class RunScheduleService {
     @Transactional
     public RunScheduleEntity resume(UUID scheduleId) {
         RunScheduleEntity schedule = getSchedule(scheduleId);
+        Instant now = clockPort.now();
+        createRunValidator.validateCreateRunCommand(toCreateRunCommand(schedule, now));
+        validateFieldLengths(schedule.getCronExpr(), schedule.getTimezone(), schedule.getFlowCanonicalName(),
+                schedule.getTargetBranch(), schedule.getWorkBranch(), schedule.getFlowRepositoryAlias());
+        Instant nextFireAt = requireNextFire(parseCron(schedule.getCronExpr()), parseZone(schedule.getTimezone()), now);
         externalGateBindings.validateStored(schedule.getProjectId(), schedule.getFlowCanonicalName(),
                 parseStringMapJson(schedule.getExternalGateBindingsJson()));
         if (schedule.getStatus() == RunScheduleStatus.ACTIVE) {
             return schedule;
         }
-        Instant now = clockPort.now();
         schedule.setStatus(RunScheduleStatus.ACTIVE);
-        schedule.setNextFireAt(computeNextFire(schedule.getCronExpr(), schedule.getTimezone(), now));
+        schedule.setNextFireAt(nextFireAt);
         schedule.setUpdatedAt(now);
         return scheduleRepository.save(schedule);
     }
@@ -229,95 +249,147 @@ public class RunScheduleService {
         scheduleRepository.deleteById(scheduleId);
     }
 
-    @Transactional
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public RunScheduleEntity triggerNow(UUID scheduleId) {
-        RunScheduleEntity schedule = getSchedule(scheduleId);
-        if (schedule.getStatus() != RunScheduleStatus.ACTIVE) {
-            throw new ValidationException("Schedule is paused");
-        }
-        Instant now = clockPort.now();
-        launchAndMark(schedule, now, now);
-        schedule.setUpdatedAt(now);
-        return scheduleRepository.save(schedule);
+        return dispatchPrepared(scheduleId, clockPort.now(), true);
     }
 
-    @Transactional
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public RunScheduleEntity dispatchDueSchedule(UUID scheduleId, Instant now) {
-        RunScheduleEntity schedule = getSchedule(scheduleId);
-        if (schedule.getStatus() != RunScheduleStatus.ACTIVE) {
-            return schedule;
-        }
-        Instant window = schedule.getNextFireAt() == null ? now : schedule.getNextFireAt();
-        if (schedule.getNextFireAt() != null && schedule.getNextFireAt().isAfter(now)) {
-            return schedule;
-        }
-
-        return switch (schedule.getOverlapStrategy()) {
-            case SKIP -> dispatchSkip(schedule, now, window);
-            case QUEUE_ONE -> dispatchQueueOne(schedule, now, window);
-            case START_ANYWAY -> dispatchStartAnyway(schedule, now, window);
-        };
+        return dispatchPrepared(scheduleId, now, false);
     }
 
-    private RunScheduleEntity dispatchSkip(RunScheduleEntity schedule, Instant now, Instant window) {
-        if (hasActiveRun(schedule.getId())) {
-            schedule.setLastFireAt(window);
-            schedule.setNextFireAt(computeNextFire(schedule.getCronExpr(), schedule.getTimezone(), now));
-            schedule.setUpdatedAt(now);
-            return scheduleRepository.save(schedule);
+    private RunScheduleEntity dispatchPrepared(UUID scheduleId, Instant now, boolean trigger) {
+        if (startupAdmission != null) startupAdmission.requireReady();
+        RunScheduleEntity snapshot = getSchedule(scheduleId);
+        if (snapshot.getStatus() != RunScheduleStatus.ACTIVE) {
+            if (trigger) { throw new ValidationException("Schedule is paused"); }
+            return snapshot;
         }
-        launchAndMark(schedule, now, window);
-        schedule.setLastFireAt(window);
-        schedule.setNextFireAt(computeNextFire(schedule.getCronExpr(), schedule.getTimezone(), now));
-        schedule.setQueueOnePending(false);
-        schedule.setUpdatedAt(now);
-        return scheduleRepository.save(schedule);
-    }
-
-    private RunScheduleEntity dispatchQueueOne(RunScheduleEntity schedule, Instant now, Instant window) {
-        if (hasActiveRun(schedule.getId())) {
-            if (!schedule.isQueueOnePending()) {
-                schedule.setQueueOnePending(true);
-            }
-            schedule.setLastFireAt(window);
-            schedule.setUpdatedAt(now);
-            return scheduleRepository.save(schedule);
+        boolean due = snapshot.getNextFireAt() == null || !snapshot.getNextFireAt().isAfter(now);
+        if (!trigger && !due && !snapshot.isQueueOnePending()) { return snapshot; }
+        Instant window = due ? (snapshot.getNextFireAt() == null ? now : snapshot.getNextFireAt()) : null;
+        PreparedRunCreation prepared = null;
+        RuntimeException preparationFailure = null;
+        boolean wait = !trigger && snapshot.getOverlapStrategy() != RunScheduleOverlapStrategy.START_ANYWAY
+                && (hasActiveRun(scheduleId) || (snapshot.getOverlapStrategy() == RunScheduleOverlapStrategy.QUEUE_ONE
+                && !executionStartUseCase.canAcceptStart()));
+        if (!wait) {
+            try {
+                externalGateBindings.validateStored(snapshot.getProjectId(), snapshot.getFlowCanonicalName(),
+                        parseStringMapJson(snapshot.getExternalGateBindingsJson()));
+                prepared = executionStartUseCase.prepareRun(toCreateRunCommand(snapshot,
+                        trigger || snapshot.isQueueOnePending() ? now : window), null);
+            } catch (RuntimeException ex) { preparationFailure = ex; }
         }
-        Instant scheduledFor = schedule.isQueueOnePending() ? now : window;
-        launchAndMark(schedule, now, scheduledFor);
-        schedule.setQueueOnePending(false);
-        schedule.setLastFireAt(window);
-        schedule.setNextFireAt(computeNextFire(schedule.getCronExpr(), schedule.getTimezone(), now));
-        schedule.setUpdatedAt(now);
-        return scheduleRepository.save(schedule);
-    }
-
-    private RunScheduleEntity dispatchStartAnyway(RunScheduleEntity schedule, Instant now, Instant window) {
-        launchAndMark(schedule, now, window);
-        schedule.setQueueOnePending(false);
-        schedule.setLastFireAt(window);
-        schedule.setNextFireAt(computeNextFire(schedule.getCronExpr(), schedule.getTimezone(), now));
-        schedule.setUpdatedAt(now);
-        return scheduleRepository.save(schedule);
-    }
-
-    private void launchAndMark(RunScheduleEntity schedule, Instant now, Instant scheduledFor) {
+        final PreparedRunCreation creation = prepared;
+        final RuntimeException failure = preparationFailure;
         try {
-            externalGateBindings.validateStored(schedule.getProjectId(), schedule.getFlowCanonicalName(),
-                    parseStringMapJson(schedule.getExternalGateBindingsJson()));
-            RunEntity run = executionStartUseCase.createRun(toCreateRunCommand(schedule, scheduledFor), null);
+            return finalization.execute(status -> {
+                projectRepository.lockById(snapshot.getProjectId());
+                RunScheduleEntity schedule = scheduleRepository.findByIdForUpdate(scheduleId).orElse(null);
+                if (schedule == null) { return null; }
+                if (schedule.getResourceVersion() != snapshot.getResourceVersion()
+                        || schedule.getStatus() != RunScheduleStatus.ACTIVE) { return schedule; }
+                if (trigger) {
+                    launchAndMark(schedule, creation, failure, true);
+                    schedule.setUpdatedAt(now);
+                    return scheduleRepository.save(schedule);
+                }
+                boolean blocked = wait || (schedule.getOverlapStrategy() != RunScheduleOverlapStrategy.START_ANYWAY
+                        && hasActiveRun(scheduleId));
+                LaunchResult result = blocked ? LaunchResult.BLOCKED
+                        : launchAndMark(schedule, creation, failure,
+                                schedule.getOverlapStrategy() == RunScheduleOverlapStrategy.START_ANYWAY);
+                boolean pending = schedule.getOverlapStrategy() == RunScheduleOverlapStrategy.QUEUE_ONE
+                        && result == LaunchResult.BLOCKED;
+                boolean changed = pending != schedule.isQueueOnePending() || window != null
+                        || result != LaunchResult.BLOCKED;
+                schedule.setQueueOnePending(pending);
+                if (window != null) { consumeWindow(schedule, window, now); }
+                if (!changed) { return schedule; }
+                schedule.setUpdatedAt(now);
+                return scheduleRepository.save(schedule);
+            });
+        } catch (RuntimeException ex) {
+            // The owning transaction has ended. A separate transaction resolves an uncertain commit
+            // under the same project lock before recording a known, terminal creation failure.
+            return finalization.execute(status -> {
+                projectRepository.lockById(snapshot.getProjectId());
+                RunScheduleEntity current = scheduleRepository.findByIdForUpdate(scheduleId).orElse(null);
+                if (creation != null && creation.runId() != null && runRepository.findById(creation.runId()).isPresent()) {
+                    log.error("schedule_finalize_failed_after_commit schedule_id={}", scheduleId, ex);
+                    return current;
+                }
+                if (current == null || current.getResourceVersion() != snapshot.getResourceVersion()
+                        || current.getStatus() != RunScheduleStatus.ACTIVE) { return current; }
+                markCreationFailed(current, ex);
+                if (!trigger) {
+                    current.setQueueOnePending(false);
+                    if (window != null) { consumeWindow(current, window, now); }
+                }
+                current.setUpdatedAt(now);
+                return scheduleRepository.save(current);
+            });
+        } finally {
+            if (prepared != null) { prepared.close(); }
+        }
+    }
+
+    private void consumeWindow(RunScheduleEntity schedule, Instant window, Instant now) {
+        schedule.setLastFireAt(window);
+        schedule.setNextFireAt(computeNextFire(schedule.getCronExpr(), schedule.getTimezone(), now));
+    }
+
+    private enum LaunchResult { CREATED, BLOCKED, FAILED }
+
+    private LaunchResult launchAndMark(RunScheduleEntity schedule, PreparedRunCreation creation,
+            RuntimeException failure, boolean reportBlock) {
+        try {
+            if (failure != null) { throw failure; }
+            RunEntity run = creation.persist();
             schedule.setLastRunId(run.getId());
             schedule.setLastRunStatus(run.getStatus().name().toLowerCase(Locale.ROOT));
             schedule.setLastLaunchErrorCode(null);
+            schedule.setLastLaunchErrorMessage(null);
             dispatchRunAfterCommit(run.getId());
-        } catch (ExternalGateScheduleBindingService.BindingException ex) {
-            schedule.setLastRunStatus("failed_to_create");
-            schedule.setLastLaunchErrorCode(ex.getErrorCode());
+            return LaunchResult.CREATED;
+        } catch (RunParallelismConflictException ex) {
+            if (reportBlock) {
+                schedule.setLastLaunchErrorCode("SCHEDULE_RUN_PARALLELISM_BLOCKED");
+                schedule.setLastLaunchErrorMessage(launchErrorMessage(ex));
+            }
+            return LaunchResult.BLOCKED;
         } catch (RuntimeException ex) {
-            schedule.setLastRunStatus("failed_to_create");
-            schedule.setLastLaunchErrorCode("SCHEDULE_RUN_CREATE_FAILED");
+            if (failure == null) { throw ex; } // Roll back all persistence before writing diagnostics.
+            markCreationFailed(schedule, ex);
+            return LaunchResult.FAILED;
         }
-        schedule.setUpdatedAt(now);
+    }
+
+    private void markCreationFailed(RunScheduleEntity schedule, RuntimeException failure) {
+        log.error("schedule_run_create_failed schedule_id={}", schedule.getId(), failure);
+        schedule.setLastLaunchErrorCode(failure instanceof ExternalGateScheduleBindingService.BindingException binding
+                ? binding.getErrorCode() : "SCHEDULE_RUN_CREATE_FAILED");
+        schedule.setLastLaunchErrorMessage(launchErrorMessage(failure));
+    }
+
+    private List<Object> configuration(RunScheduleEntity s) {
+        return java.util.Arrays.asList(s.getProjectId(), s.getFlowCanonicalName(), s.getTargetBranch(),
+                s.getFeatureRequest(), s.getAiSessionMode(), s.getPublishMode(), s.getGateMode(), s.getWorkBranch(),
+                parseEnvJson(s.getEnvJson()), parseOutboundHooksJson(s.getOutboundHooksJson()),
+                parseStringListJson(s.getRepositoryAliasesJson()), parseStringMapJson(s.getRepositoryAliasMappingJson()),
+                s.getFlowRepositoryAlias(), parseStringMapJson(s.getRepositoryBranchOverridesJson()),
+                parseStringMapJson(s.getExternalGateBindingsJson()), s.isDebugMode(), s.getCronExpr(),
+                s.getTimezone(), s.getOverlapStrategy());
+    }
+
+    private String launchErrorMessage(RuntimeException ex) {
+        String message = TextUtil.trimToNull(ex.getMessage());
+        if (message == null) {
+            message = ex.getClass().getSimpleName();
+        }
+        return message.length() > 2000 ? message.substring(0, 2000) : message;
     }
 
     private void dispatchRunAfterCommit(UUID runId) {
@@ -365,7 +437,8 @@ public class RunScheduleService {
             return Map.of();
         }
         try {
-            return objectMapper.readValue(rawEnv, MAP_TYPE);
+            var value = objectMapper.readValue(rawEnv, MAP_TYPE);
+            return value == null ? Map.of() : value;
         } catch (Exception ex) {
             throw new ValidationException("Failed to parse schedule env_json");
         }
@@ -382,6 +455,9 @@ public class RunScheduleService {
     }
 
     private void validateCreateCommand(CreateRunScheduleCommand command) {
+        if (command == null) throw new ValidationException("Request body is required");
+        validateFieldLengths(command.cronExpr(), command.timezone(), command.flowCanonicalName(),
+                command.targetBranch(), command.workBranch(), command.flowRepositoryAlias());
         createRunValidator.validateCreateRunCommand(new CreateRunCommand(
                 command.projectId(),
                 command.targetBranch(),
@@ -449,7 +525,8 @@ public class RunScheduleService {
             return List.of();
         }
         try {
-            return objectMapper.readValue(rawJson, STRING_LIST_TYPE);
+            var value = objectMapper.readValue(rawJson, STRING_LIST_TYPE);
+            return value == null ? List.of() : value;
         } catch (Exception ex) {
             throw new ValidationException("Failed to parse schedule repository_aliases_json");
         }
@@ -460,10 +537,35 @@ public class RunScheduleService {
             return Map.of();
         }
         try {
-            return objectMapper.readValue(rawJson, STRING_MAP_TYPE);
+            var value = objectMapper.readValue(rawJson, STRING_MAP_TYPE);
+            return value == null ? Map.of() : value;
         } catch (Exception ex) {
             throw new ValidationException("Failed to parse schedule repository mapping json");
         }
+    }
+
+    private void validateFieldLengths(String cron, String timezone, String flow, String targetBranch,
+            String workBranch, String flowRepositoryAlias) {
+        validateLength("cron_expr", cron, 128);
+        validateLength("timezone", timezone, 64);
+        validateLength("flow_canonical_name", flow, 255);
+        validateLength("target_branch", targetBranch, 255);
+        validateLength("work_branch", workBranch, 255);
+        validateLength("flow_repository_alias", flowRepositoryAlias, 64);
+    }
+
+    private void validateLength(String field, String raw, int maximum) {
+        String value = TextUtil.trimToNull(raw);
+        // PostgreSQL varchar limits count Unicode characters, not UTF-16 code units.
+        if (value != null && value.codePointCount(0, value.length()) > maximum) {
+            throw new ValidationException(field + " must contain at most " + maximum + " characters");
+        }
+    }
+
+    private Instant requireNextFire(CronExpression cron, ZoneId zone, Instant now) {
+        Instant next = computeNextFire(cron, zone, now);
+        if (next == null) throw new ValidationException("cron_expr has no future occurrence");
+        return next;
     }
 
     private CronExpression parseCron(String rawCronExpr) {

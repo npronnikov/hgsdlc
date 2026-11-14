@@ -60,6 +60,7 @@ class ExternalGateCallbackServiceTest {
                 .status(ExternalGateExecutionStatus.WAITING)
                 .deadlineAt(Instant.now().plusSeconds(600)).startedAt(Instant.now()).build();
         when(executions.findById(gateId)).thenReturn(Optional.of(execution));
+        when(executions.findByIdForUpdate(gateId)).thenReturn(Optional.of(execution));
         when(adapters.findById("jenkins@a")).thenReturn(Optional.of(adapter(projectId,
                 ExternalAdapterStatus.ACTIVE, new ExternalGateCallbackTokenService().hash(token))));
         when(tx.appendExchange(any())).thenReturn(ExternalGateExchangeEntity.builder()
@@ -69,7 +70,7 @@ class ExternalGateCallbackServiceTest {
         when(callbacks.findByExecutionIdAndDedupeKey(any(), any())).thenReturn(Optional.empty());
         service = new ExternalGateCallbackService(executions, bindings,
                 new ExternalGateProviderRegistry(List.of(provider)), tx, resolutions,
-                new ExternalGateProperties(), runs, callbacks, exchanges, new ObjectMapper(), adapters);
+                new ExternalGateProperties(), runs, callbacks, exchanges, new ObjectMapper(), adapters, mock(org.springframework.transaction.PlatformTransactionManager.class));
     }
 
     private ExternalAdapterConfigEntity adapter(UUID owner, ExternalAdapterStatus status, String hash) {

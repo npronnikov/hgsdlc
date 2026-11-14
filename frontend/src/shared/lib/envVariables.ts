@@ -8,25 +8,21 @@
 
 type RawNode = Record<string, unknown> | null | undefined;
 
-export interface ExternalGateEnvironmentNode {
-  node_id: string;
-  active_adapters: { id: string; referenced_env_keys?: string[] }[];
+/** Optional YAML display metadata. It never supplies values or adds required inputs. */
+export interface EnvField {
+  key: string;
+  title: string;
+  hint?: string;
 }
 
-/** Adapter references are hints, not required fields: only the backend can evaluate fallback. */
-export function collectExternalGateEnvKeys(nodes: ExternalGateEnvironmentNode[],
-  bindings: Record<string, string> = {}, existingKeys: string[] = []): string[] {
-  const keys = new Set<string>();
-  const existing = new Set(existingKeys);
-  for (const node of nodes) {
-    const selectedId = bindings[node.node_id];
-    const adapter = selectedId ? node.active_adapters.find(item => item.id === selectedId)
-      : node.active_adapters.length === 1 ? node.active_adapters[0] : undefined;
-    for (const key of adapter?.referenced_env_keys ?? []) {
-      if (!existing.has(key)) keys.add(key);
-    }
-  }
-  return [...keys].sort((a, b) => a.localeCompare(b));
+export function envVariableLabel(fields: EnvField[] | null | undefined, key: string): string {
+  const title = Array.isArray(fields) ? fields.find((field) => field?.key === key)?.title : undefined;
+  return typeof title === 'string' && title.trim() ? title.trim() : `env.${key}`;
+}
+
+export function envVariableHint(fields: EnvField[] | null | undefined, key: string): string | undefined {
+  const hint = Array.isArray(fields) ? fields.find((field) => field?.key === key)?.hint : undefined;
+  return typeof hint === 'string' ? hint.trim() || undefined : undefined;
 }
 
 // LHS <#assign env.X = ...> задаёт переменную, а не требует её (parity AiInstructionEnvVarScanner)
@@ -40,6 +36,11 @@ function isAssignLeftSide(instruction: string, matchStart: number): boolean {
   return matchStart < eq;
 }
 
+function hasDefaultValue(instruction: string, matchEnd: number): boolean {
+  const suffix = instruction.slice(matchEnd);
+  return /^\s*!(?!=)/.test(suffix);
+}
+
 export function collectRequiredEnvVarsFromNodes(nodes: RawNode[] = []): string[] {
   const required = new Set<string>();
   const dot = /\benv\.([A-Za-z_][A-Za-z0-9_]*)/g;
@@ -47,19 +48,21 @@ export function collectRequiredEnvVarsFromNodes(nodes: RawNode[] = []): string[]
 
   nodes.forEach((node) => {
     const kind = String(node?.type ?? node?.node_kind ?? '').trim().toLowerCase();
-    if (kind !== 'ai') {
+    if (kind !== 'ai' && kind !== 'command' && kind !== 'external_command') {
       return;
     }
     const instruction = String(node?.instruction ?? '');
     for (const match of instruction.matchAll(dot)) {
       const g = match[1];
-      if (g !== undefined && !isAssignLeftSide(instruction, match.index ?? 0)) {
+      if (g !== undefined && !isAssignLeftSide(instruction, match.index ?? 0)
+        && !hasDefaultValue(instruction, (match.index ?? 0) + match[0].length)) {
         required.add(g);
       }
     }
     for (const match of instruction.matchAll(bracket)) {
       const g = match[1] ?? match[2];
-      if (g !== undefined && !isAssignLeftSide(instruction, match.index ?? 0)) {
+      if (g !== undefined && !isAssignLeftSide(instruction, match.index ?? 0)
+        && !hasDefaultValue(instruction, (match.index ?? 0) + match[0].length)) {
         required.add(g);
       }
     }
@@ -75,17 +78,8 @@ export function buildEnvObject(values: Record<string, unknown> = {}): Record<str
     if (!normalizedKey) {
       return;
     }
-    if (typeof value === 'string') {
-      const normalizedValue = value.trim();
-      if (!normalizedValue) {
-        return;
-      }
-      result[normalizedKey] = normalizedValue;
-      return;
-    }
-    if (value !== undefined && value !== null) {
-      result[normalizedKey] = value;
-    }
+    // Undefined is an untouched/omitted field. Null and every explicit value retain their semantics.
+    if (value !== undefined) result[normalizedKey] = value;
   });
   return result;
 }

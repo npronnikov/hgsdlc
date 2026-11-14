@@ -200,6 +200,10 @@ public class RuntimeCommandService implements
         return runLifecycleService.createRun(command, user);
     }
 
+    public PreparedRunCreation prepareRun(CreateRunCommand command, User user) {
+        return runLifecycleService.prepareRun(command, user);
+    }
+
     public void startRun(UUID runId) {
         runLifecycleService.startRun(runId);
     }
@@ -277,6 +281,16 @@ public class RuntimeCommandService implements
         return failureSnapshotService.retryPush(runId, operationId, user == null ? "system" : user.getUsername());
     }
 
+    @Override
+    public boolean canAcceptStart() {
+        if (taskExecutor instanceof org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor pool) {
+            var executor = pool.getThreadPoolExecutor();
+            return !executor.isShutdown() && (executor.getQueue().remainingCapacity() > 0
+                    || executor.getPoolSize() < executor.getMaximumPoolSize());
+        }
+        return true;
+    }
+
     public void dispatchStartRun(UUID runId) {
         if (workflowLocks != null && workerEpochs != null) {
             workflowLocks.withLock(runId, () -> {
@@ -294,23 +308,26 @@ public class RuntimeCommandService implements
                             workerEpochs.complete(runId);
                         }
                     });
-                } catch (RejectedExecutionException ex) {
-                    workerEpochs.complete(runId);
-                    throw ex;
                 } catch (RuntimeException ex) {
                     workerEpochs.complete(runId);
+                    runLifecycleService.recordRejectedStart(runId, ex);
                     throw ex;
                 }
             });
             return;
         }
-        executeRunTask(runId, () -> {
-            try {
-                startRun(runId);
-            } catch (Exception ex) {
-                log.error("async_run_failed operation=start_run run_id={}", runId, ex);
-            }
-        });
+        try {
+            executeRunTask(runId, () -> {
+                try {
+                    startRun(runId);
+                } catch (Exception ex) {
+                    log.error("async_run_failed operation=start_run run_id={}", runId, ex);
+                }
+            });
+        } catch (RuntimeException ex) {
+            runLifecycleService.recordRejectedStart(runId, ex);
+            throw ex;
+        }
     }
 
     public void dispatchProcessRunStep(UUID runId) {

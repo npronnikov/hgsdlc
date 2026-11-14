@@ -32,8 +32,8 @@ import java.util.UUID;
 
 /**
  * Транзакционное ядро внешнего гейта: парковка рана, журнал exchange с
- * redaction/retention, CAS-переходы статусов execution. Все мутации — в
- * REQUIRES_NEW, чтобы завершение гейта было атомарным с записью результата.
+ * redaction/retention, CAS-переходы статусов execution. Переходы — в REQUIRES_NEW;
+ * журнал присоединяется к короткой транзакции callback или открывает свою.
  */
 @Service
 public class ExternalGateTxService {
@@ -78,10 +78,11 @@ public class ExternalGateTxService {
             ExternalAdapterConfigEntity adapter
     ) {
         Instant now = Instant.now();
-        java.time.Duration timeout = java.time.Duration.ofSeconds(adapter.getCompletionTimeoutSeconds());
+        var settings = ExternalGateSettingsSnapshot.from(binding, adapter);
+        java.time.Duration timeout = java.time.Duration.ofSeconds(settings.timeoutSeconds());
         UUID executionId = UUID.randomUUID();
         String callbackUrl = null;
-        if (adapter.getCompletionMode() == ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode.CALLBACK) {
+        if (settings.mode() == ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode.CALLBACK) {
             // Внешней job передаётся URL; отдельный Callback-токен пользователь хранит в её секретах.
             callbackUrl = genericCallbackUrl(properties.getPublicBaseUrl(), run.getId(), executionId);
         }
@@ -94,7 +95,8 @@ public class ExternalGateTxService {
                 .bindingId(binding.getId())
                 .adapterId(binding.getAdapterId())
                 .providerType(extractProviderType(binding.getAdapterId()))
-                .completionMode(adapter.getCompletionMode())
+                .completionMode(settings.mode())
+                .pollIntervalSeconds(settings.pollSeconds())
                 .status(ExternalGateExecutionStatus.DISPATCH_PENDING)
                 .deadlineAt(now.plus(timeout))
                 .externalPhase("QUEUE")
@@ -114,7 +116,7 @@ public class ExternalGateTxService {
                         "external_gate_id", execution.getId().toString(),
                         "adapter_id", binding.getAdapterId(),
                         "provider_type", execution.getProviderType(),
-                        "completion_mode", adapter.getCompletionMode().name(),
+                        "completion_mode", settings.mode().name(),
                         "deadline_at", execution.getDeadlineAt().toString()));
         hookDispatcher.dispatch(run.getId(),
                 ru.hgd.sdlc.domain.webhook.WebhookEvent.EXTERNAL_GATE_WAITING);
@@ -131,8 +133,11 @@ public class ExternalGateTxService {
     }
 
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    // Standalone writers start a short transaction; callback + exchange share their owning transaction.
+    @Transactional
     public ExternalGateExchangeEntity appendExchange(AppendExchangeRequest request) {
+        ExternalGateExecutionEntity execution = executionRepository.findByIdForUpdate(request.executionId())
+                .orElseThrow(() -> new IllegalArgumentException("External gate not found: " + request.executionId()));
         // Дедупликация входящих событий по ключу
         if (request.dedupeKey() != null) {
             Optional<ExternalGateExchangeEntity> existing = exchangeRepository.findDuplicate(
@@ -144,9 +149,7 @@ public class ExternalGateTxService {
             }
         }
         int sequenceNo = exchangeRepository.findMaxSequenceNo(request.executionId()) + 1;
-        ExternalGateExchangeEntity exchange;
-        try {
-            exchange = exchangeRepository.save(ExternalGateExchangeEntity.builder()
+        ExternalGateExchangeEntity exchange = exchangeRepository.save(ExternalGateExchangeEntity.builder()
                 .id(UUID.randomUUID())
                 .executionId(request.executionId())
                 .sequenceNo(sequenceNo)
@@ -171,33 +174,33 @@ public class ExternalGateTxService {
                 .durationMs(request.durationMs())
                 .createdAt(Instant.now())
                 .build());
-        } catch (org.springframework.dao.DataIntegrityViolationException race) {
-            // Конкурентный дубль dedupe-ключа: констрейнт отбил вторую вставку —
-            // перечитываем и наращиваем счётчик, отправителю всё равно вернётся 202
-            return exchangeRepository.findDuplicate(request.executionId(), request.direction(), request.dedupeKey())
-                    .map(existing -> {
-                        existing.setDuplicateCount(existing.getDuplicateCount() + 1);
-                        return exchangeRepository.save(existing);
-                    })
-                    .orElseThrow(() -> race);
-        }
-        pruneRetention(request.executionId());
+        pruneRetention(execution);
         return exchange;
     }
 
-    /** Retention: храним первый exchange (TRIGGER — «что мы отправили») + последние N-1. */
-    private void pruneRetention(UUID executionId) {
-        Optional<ExternalGateExchangeEntity> first = exchangeRepository.findFirstByExecutionId(executionId);
+    /** Keep first/newest records plus terminal evidence that may still be used after this commit. */
+    private void pruneRetention(ExternalGateExecutionEntity execution) {
+        UUID executionId = execution.getId();
+        UUID firstId = exchangeRepository.findFirstByExecutionId(executionId)
+                .map(ExternalGateExchangeEntity::getId).orElse(null);
         List<ExternalGateExchangeEntity> all = exchangeRepository.findByExecutionIdOrderBySequenceNoDesc(executionId);
-        int keepTotal = properties.getMaxExchanges();
-        int kept = 0;
-        UUID firstId = first.map(ExternalGateExchangeEntity::getId).orElse(null);
-        for (ExternalGateExchangeEntity exchange : all) {
-            boolean isFirst = exchange.getId().equals(firstId);
-            if (isFirst || kept < keepTotal - 1) {
-                kept++;
-                continue;
-            }
+        boolean unsettled = execution.getStatus() != ExternalGateExecutionStatus.RESOLVED
+                && execution.getStatus() != ExternalGateExecutionStatus.TIMED_OUT
+                && execution.getStatus() != ExternalGateExecutionStatus.FAILED
+                && execution.getStatus() != ExternalGateExecutionStatus.CANCELLED;
+        var protectedIds = new java.util.HashSet<UUID>();
+        protectedIds.add(firstId);
+        protectedIds.add(execution.getTerminalExchangeId());
+        if (!all.isEmpty()) protectedIds.add(all.getFirst().getId()); // never reuse a sequence number
+        for (var exchange : all) {
+            // The commit-to-claim window and evidence I/O must not invalidate a resolver's reference.
+            if (unsettled && "TERMINAL".equals(exchange.getObservation())) protectedIds.add(exchange.getId());
+        }
+        protectedIds.remove(null);
+        int remaining = Math.max(0, Math.max(2, properties.getMaxExchanges()) - protectedIds.size());
+        for (var exchange : all) {
+            if (protectedIds.contains(exchange.getId())) continue;
+            if (remaining > 0) { remaining--; continue; }
             exchangeRepository.deleteById(exchange.getId());
         }
     }
@@ -276,7 +279,7 @@ public class ExternalGateTxService {
      * заявляется тоже — техническая ошибка может случиться ещё на триггере. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<ExternalGateExecutionEntity> claimForResolving(UUID executionId) {
-        ExternalGateExecutionEntity execution = executionRepository.findById(executionId).orElse(null);
+        ExternalGateExecutionEntity execution = executionRepository.findByIdForUpdate(executionId).orElse(null);
         if (execution == null) {
             return Optional.empty();
         }
@@ -291,13 +294,23 @@ public class ExternalGateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Optional<ExternalGateExecutionEntity> claimForTerminal(UUID executionId, UUID terminalExchangeId) {
+        var execution = executionRepository.findByIdForUpdate(executionId).orElse(null);
+        if (execution == null || (execution.getDeadlineAt() != null
+                && !Instant.now().isBefore(execution.getDeadlineAt()))) return Optional.empty();
+        var claimed = claimForResolving(executionId);
+        claimed.ifPresent(value -> value.setTerminalExchangeId(terminalExchangeId));
+        return claimed;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ExternalGateExecutionEntity completeResolved(
             UUID executionId,
             String route,
             String stepSummaryJson,
             UUID terminalExchangeId
     ) {
-        ExternalGateExecutionEntity execution = requireExecution(executionId);
+        ExternalGateExecutionEntity execution = executionRepository.findByIdForUpdate(executionId).orElseThrow();
         execution.setStatus(ExternalGateExecutionStatus.RESOLVED);
         execution.setRoute(route);
         execution.setStepSummaryJson(stepSummaryJson);
@@ -305,6 +318,7 @@ public class ExternalGateTxService {
         execution.setFinishedAt(Instant.now());
         execution.setNextPollAt(null);
         ExternalGateExecutionEntity saved = executionRepository.save(execution);
+        pruneRetention(saved);
         hookDispatcher.dispatch(execution.getRunId(),
                 ru.hgd.sdlc.domain.webhook.WebhookEvent.EXTERNAL_GATE_RESOLVED);
         return saved;

@@ -54,6 +54,37 @@ class DebugFlowCompatibilityServiceTest {
     }
 
     @Test
+    void permitsGroupEditsOnAllNodeTypesWithoutChangingRuntimeSnapshot() throws Exception {
+        String grouped = baseYaml().replace("nodes:", "groups: [{id: stage, title: Stage}]\nnodes:")
+                .replace("    title: Work", "    title: Work\n    group_id: stage")
+                .replace("    title: Done", "    title: Done\n    group_id: stage");
+        String snapshot = run.getFlowSnapshotJson();
+        when(content.resolveFlowYaml(draft)).thenReturn(grouped);
+        assertDoesNotThrow(() -> compatibility.check(run, 7));
+        assertEquals(snapshot, run.getFlowSnapshotJson());
+        run.setDebugFlowBaselineJson(json.writeValueAsString(parser.parseNormalizedTree(grouped)));
+        when(content.resolveFlowYaml(draft)).thenReturn(baseYaml());
+        assertDoesNotThrow(() -> compatibility.check(run, 7));
+        when(content.resolveFlowYaml(draft)).thenReturn(grouped.replace("transition: done", "transition: work"));
+        var error = assertThrows(ValidationException.class, () -> compatibility.check(run, 7));
+        assertTrue(error.getErrors().contains("nodes[0].on_success.transition"));
+    }
+
+    @Test
+    void permitsEnvDisplayEditsButKeepsOriginalSnapshotAndRequiredKeys() throws Exception {
+        String snapshot = run.getFlowSnapshotJson();
+        String named = baseYaml() + "\nenv_fields: [{key: TOKEN, title: Token, hint: Example}]\n";
+        when(content.resolveFlowYaml(draft)).thenReturn(named);
+        assertDoesNotThrow(() -> compatibility.check(run, 7));
+        assertEquals(snapshot, run.getFlowSnapshotJson());
+        run.setDebugFlowBaselineJson(json.writeValueAsString(parser.parseNormalizedTree(named)));
+        when(content.resolveFlowYaml(draft)).thenReturn(baseYaml());
+        assertDoesNotThrow(() -> compatibility.check(run, 7));
+        when(content.resolveFlowYaml(draft)).thenReturn(named.replace("env.TOKEN", "env.OTHER"));
+        assertThrows(ValidationException.class, () -> compatibility.check(run, 7));
+    }
+
+    @Test
     void permitsAiInstructionAndReferenceEdits() {
         String edited = baseYaml().replace("instruction: 'Use <#if env.TOKEN??>${env.TOKEN}</#if>'",
                 "instruction: 'Review with <#if env.TOKEN??>${env.TOKEN}</#if>'")

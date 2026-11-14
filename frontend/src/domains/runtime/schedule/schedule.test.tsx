@@ -1,7 +1,7 @@
 // Слитный сьют: 2 исходных файлов (рецепт merge-suites v2 + канонический мок-харнесс).
 
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { apiRequest } from '@shared/index';
+import { apiRequest, message } from '@shared/index';
 import { buildRepositoryLaunchPayload } from '@domains/project/pipeline';
 import { createSchedule, updateSchedule, type CreateScheduleArgs, deleteSchedule, fetchScheduleGatePreflight } from './api/schedulesApi';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -108,7 +108,7 @@ describe('buildScheduleBody (via createSchedule)', () => {
     expect(body).not.toHaveProperty('pr_commit_strategy');
     expect(body.work_branch).toBe('feat/x');
     expect(body.debug_mode).toBe(true);
-    expect(body.env).toEqual({ A: '1' });
+    expect(body.env).toEqual({ A: ' 1 ', B: '' });
     expect(body.repository_aliases).toEqual(['backend']);
     expect(body.flow_repository_alias).toBeUndefined();
     expect(body.repository_branch_overrides).toEqual({ backend: 'feat/b' });
@@ -144,11 +144,38 @@ describe('updateSchedule', () => {
 });
 
 describe('useScheduleList.permissions.test', () => {
+it('shows the launch failure reason instead of a successful trigger notification', async () => {
+  vi.mocked(apiRequest).mockResolvedValue({ last_run_status: 'completed',
+    last_launch_error_code: 'SCHEDULE_RUN_PARALLELISM_BLOCKED',
+    last_launch_error_message: 'Blocking run run-123 is waiting for publication' });
+  const success = vi.spyOn(message, 'success').mockImplementation(() => undefined as never);
+  const error = vi.spyOn(message, 'error').mockImplementation(() => undefined as never);
+  let current!: ReturnType<typeof useScheduleList>;
+  function Consumer() {
+    const [form] = Form.useForm();
+    current = useScheduleList({ formReady: true, form, flowById: new Map(), flowIdByCanonicalName: new Map(), projectById: new Map(),
+      selectedProjectId: null, editingSchedule: null, selectedFlowId: null, flowDetails: null,
+      repositoryAliasMapping: {}, selectedFlowIsMultirepository: false,
+      closeDialog: () => {}, openEditDialog: () => {}, applyInitialProjectFields: () => {} });
+    return <Form form={form} />;
+  }
+  try {
+    render(<PermissionVisibilityContext.Provider value><PermissionModalProvider><Consumer />
+      </PermissionModalProvider></PermissionVisibilityContext.Provider>);
+    await act(async () => { await current.runAction('trigger', { id: 'schedule-1' } as ScheduleRecord); });
+    expect(error).toHaveBeenCalledWith('Blocking run run-123 is waiting for publication');
+    expect(success).not.toHaveBeenCalled();
+  } finally {
+    success.mockRestore();
+    error.mockRestore();
+  }
+});
+
 it('hides an opened schedule deletion confirmation on denial and prevents its delayed delete', async () => {
   let current!: ReturnType<typeof useScheduleList>;
   function Consumer() {
     const [form] = Form.useForm();
-    current = useScheduleList({ form, flowById: new Map(), flowIdByCanonicalName: new Map(), projectById: new Map(),
+    current = useScheduleList({ formReady: true, form, flowById: new Map(), flowIdByCanonicalName: new Map(), projectById: new Map(),
       selectedProjectId: null, editingSchedule: null, selectedFlowId: null, flowDetails: null, repositoryAliasMapping: {}, selectedFlowIsMultirepository: false,
       closeDialog: () => {}, openEditDialog: () => {}, applyInitialProjectFields: () => {} });
     return null;
@@ -185,10 +212,10 @@ it('does not silently replace a pinned adapter during an unrelated edit', async 
   let values = { project_id: 'p1', flow_canonical_name: 'flow@0.1', target_branch: 'main',
     feature_request: 'Edited schedule', publish_mode: 'local', gate_mode: 'require_all_gates',
     cron_expr: '0 */30 * * * *', timezone: 'UTC', overlap_strategy: 'skip', external_gate_bindings: {} };
-  const form = { validateFields: vi.fn(async () => values) } as unknown as ReturnType<typeof Form.useForm>[0];
+  const form = { validateFields: vi.fn(async () => values), getFieldValue: (key: string) => (values as Record<string, unknown>)[key] } as unknown as ReturnType<typeof Form.useForm>[0];
   let current!: ReturnType<typeof useScheduleList>;
   function Consumer() {
-    current = useScheduleList({ form, flowById: new Map(), flowIdByCanonicalName: new Map(), projectById: new Map(),
+    current = useScheduleList({ formReady: true, form, flowById: new Map(), flowIdByCanonicalName: new Map(), projectById: new Map(),
       selectedProjectId: 'p1', editingSchedule: { id: 'schedule-1', project_id: 'p1',
         flow_canonical_name: 'flow@0.1', cron_expr: '0 */30 * * * *',
         external_gate_bindings: { 'gate-a': 'jenkins@old' } } as ScheduleRecord,
@@ -198,6 +225,7 @@ it('does not silently replace a pinned adapter during an unrelated edit', async 
   }
   render(<PermissionVisibilityContext.Provider value><PermissionModalProvider><Consumer />
   </PermissionModalProvider></PermissionVisibilityContext.Provider>);
+  await act(async () => { await current.loadData(); });
   await act(async () => { await current.submitSchedule(); });
   expect(requestMock).not.toHaveBeenCalled();
   values = { ...values, external_gate_bindings: { 'gate-a': 'jenkins@new' } };

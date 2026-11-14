@@ -42,7 +42,7 @@ import { externalGateLaunchReady, useExternalGatePreflight, useMcpPreflight, use
 
 import { useFlowDebugger } from '../hooks/useFlowDebugger';
 import { FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY } from '../lib/flowDebuggerFormat';
-import { readStoredInfoPanelHeight } from '@domains/runtime/lib';
+import { hasRunStartFailure, readStoredInfoPanelHeight } from '@domains/runtime/lib';
 import { FlowDebuggerHeader } from './FlowDebuggerHeader';
 import { GraphCenterPanel } from './GraphCenterPanel';
 import { ExecutionInfoPanel } from './ExecutionInfoPanel';
@@ -126,7 +126,7 @@ export function FlowDebuggerPage(): JSX.Element {
     runIsActive, runCompleted, runFailed, hasPublicationRequest, launchBlocked,
     launchBlockReason, runDraftReposReady, runDraftRepoSelection,
     publishLabel, releaseLabel,
-    runDraftModalOpen, setRunDraftModalOpen, runDraftRequiredEnvVars,
+    runDraftModalOpen, setRunDraftModalOpen, runDraftRequiredEnvVars, runDraftEnvFields,
     runDraftForm,
     infoScope, setInfoScope, selectedNodeId,
     selectedNode, selectedNodeExec,
@@ -310,6 +310,7 @@ export function FlowDebuggerPage(): JSX.Element {
       starting={starting}
       runDraftForm={runDraftForm}
       runDraftRequiredEnvVars={runDraftRequiredEnvVars}
+      runDraftEnvFields={runDraftEnvFields}
       projects={projects}
       selectedProjectId={selectedProjectId}
       onSelectedProjectIdChange={(id) => {
@@ -377,9 +378,9 @@ export function FlowDebuggerPage(): JSX.Element {
         draftPublishedEndState={draftPublishedEndState}
         runIsActive={runIsActive}
         runCompleted={runCompleted}
-        runFailed={runFailed}
-        runCrashed={run?.status === 'crashed'}
-        canContinueFromNode={Boolean(selectedNodeId && selectedNodeExec)}
+        runFailed={runFailed && !hasRunStartFailure(run)}
+        runCrashed={run?.status === 'crashed' && !hasRunStartFailure(run)}
+        canContinueFromNode={Boolean(selectedNodeId && selectedNodeExec) && !hasRunStartFailure(run)}
         starting={starting}
         stopping={stopping}
         recovering={recovering}

@@ -86,9 +86,13 @@ public class FlowYamlParser {
             String type = text(node.get("type"));
             String schemaPath = resolveSchema(type);
             if (schemaPath == null) {
-                throw new ValidationException("Unsupported node type or kind");
+                throw new ValidationException("Node " + node.path("id").asText("?") + ": Unsupported node type or kind");
             }
-            schemaValidator.validate(node, schemaPath);
+            try {
+                schemaValidator.validate(node, schemaPath);
+            } catch (ValidationException error) {
+                throw new ValidationException("Node " + node.path("id").asText("?") + ": " + error.getMessage());
+            }
         }
     }
 

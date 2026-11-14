@@ -3,15 +3,16 @@ import { Form } from 'antd';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import i18n from 'i18next';
 import { fetchScheduleGatePreflight } from '../api';
+import { useScheduleExternalGateBindings } from '../hooks/useScheduleExternalGateBindings';
 import { ScheduleExternalGateBindings } from './ScheduleExternalGateBindings';
 
 vi.mock('../api', async () => ({ ...await vi.importActual<typeof import('../api')>('../api'),
   fetchScheduleGatePreflight: vi.fn() }));
 
 const single = [{ node_id: 'gate-a', adapter_type: 'jenkins', status: 'ok',
-  active_adapters: [{ id: 'jenkins@one', display_name: 'One' }] }];
+  active_adapters: [{ id: 'jenkins@one', display_name: 'One', referenced_env_keys: ['KEY'] }] }];
 const multiple = [{ node_id: 'gate-a', adapter_type: 'jenkins', status: 'choice_required',
-  active_adapters: [{ id: 'jenkins@one', display_name: 'One' },
+  active_adapters: [{ id: 'jenkins@one', display_name: 'One', referenced_env_keys: ['KEY'] },
     { id: 'jenkins@two', display_name: 'Two' }] }];
 
 function deferred<T>() {
@@ -24,13 +25,13 @@ function Harness({ onForm, editingSchedule = null }: { onForm: (form: ReturnType
   editingSchedule?: Parameters<typeof ScheduleExternalGateBindings>[0]['editingSchedule'] }) {
   const [form] = Form.useForm();
   onForm(form);
+  const state = useScheduleExternalGateBindings({ form, open: true, flows: [
+    { value: 'flow-a', canonicalName: 'flow-a@1' }, { value: 'flow-b', canonicalName: 'flow-b@1' },
+  ] as never, editingSchedule });
   return <Form form={form} initialValues={{ project_id: 'project-a', flow_id: 'flow-a' }}>
     <Form.Item name="project_id" hidden><input /></Form.Item>
     <Form.Item name="flow_id" hidden><input /></Form.Item>
-    <ScheduleExternalGateBindings form={form} open flows={[
-      { value: 'flow-a', canonicalName: 'flow-a@1' },
-      { value: 'flow-b', canonicalName: 'flow-b@1' },
-    ] as never} editingSchedule={editingSchedule} />
+    <ScheduleExternalGateBindings state={state} open editingSchedule={editingSchedule} />
   </Form>;
 }
 
@@ -94,6 +95,7 @@ describe('ScheduleExternalGateBindings', () => {
     await waitFor(() => expect(form.getFieldValue(['external_gate_bindings', 'gate-a']))
       .toBe('jenkins@one'));
     expect(screen.getByText(/only ACTIVE adapter/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText('env.KEY')).not.toBeInTheDocument();
     act(() => form.setFieldValue('flow_id', 'flow-b'));
     const selector = await screen.findByRole('combobox', { name: /gate-a/ });
     expect(form.getFieldValue(['external_gate_bindings', 'gate-a'])).toBeUndefined();

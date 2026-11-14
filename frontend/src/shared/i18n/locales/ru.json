@@ -65,6 +65,8 @@
     "invalidScope": "Выбранная команда или проект недоступны. Измените фильтры."
   },
   "common": {
+    "optionalEnvHint": "Включите поле, чтобы передать значение. Включённое пустое поле передаёт пустую строку; незаданное поле позволяет адаптеру использовать значение по умолчанию.",
+    "sendEnvValue": "Передавать env.{{key}}",
     "externalGateProvidersLoadError": "Не удалось загрузить провайдеров внешнего гейта. Обновите страницу.",
     "actions": "Действия",
     "cancel": "Отмена",
@@ -262,7 +264,7 @@
   },
   "settings": {
     "benchmarkMaxSessionsLabel": "Лимит сессий бенчмарков",
-    "benchmarkMaxSessionsHint": "Общий лимит ACP-процессов кандидатов и судей во всех бенчмарках. 0 — новые процессы отключены. Сумма лимитов ассистента и бенчмарков должна быть меньше общего лимита ACP.",
+    "benchmarkMaxSessionsHint": "Максимальное число одновременно работающих агентов бенчмарков — кандидатов и судей вместе. 0 — приостановить запуск новых задач. Ожидающие задачи останутся в очереди, уже запущенные продолжат работу. Сумма лимитов ассистента и бенчмарков должна быть меньше общего лимита ACP.",
     "assistantMaxSessionsLabel": "Лимит сессий ассистента",
     "assistantMaxSessionsHint": "Максимум одновременных ACP-сессий ассистента",
     "assistantCharsPerTokenLabel": "Символов на токен",
@@ -736,9 +738,43 @@
     "publicationWithdrawn": "Заявка на публикацию отозвана",
     "withdrawPublicationFailed": "Не удалось отозвать заявку на публикацию"
   },
+  "flowDiagnostics": {
+    "missingClosing": "Не найден закрывающий символ {{symbol}}. Закройте скобку или кавычку.",
+    "details": "Исходное сообщение",
+    "syntaxAt": "Строка {{line}}, столбец {{column}}: {{reason}}",
+    "required": "Не заполнено обязательное поле {{field}}. Добавьте его в YAML.",
+    "type": "Поле {{field}}: ожидается тип {{type}}. Проверьте значение.",
+    "assignment": "Некорректное значение {{value}} в поле {{field}}. Проверьте формат и допустимые роли.",
+    "gateRequired": "Для внешнего гейта требуется {{field}}. Добавьте это поле в ноду.",
+    "syntax": {
+      "DUPLICATE_KEY": "Ключ указан повторно. Оставьте только одно значение каждого ключа.",
+      "TAB_AS_INDENT": "Для отступов использована табуляция. Замените её пробелами.",
+      "BAD_INDENT": "Нарушены отступы YAML. Выровняйте поля одного уровня.",
+      "MULTILINE_IMPLICIT_KEY": "Ключ занял несколько строк. Проверьте двоеточие после имени поля и отступы.",
+      "MISSING_CHAR": "Пропущен обязательный символ.",
+      "UNEXPECTED_TOKEN": "Неожиданный символ или элемент. Проверьте отступы и разделители."
+    }
+  },
   "flowEditor": {
+    "expandGroup": "Раскрыть группу",
+    "collapseGroup": "Свернуть группу",
+    "groupStatus": {
+      "running": "Выполняется",
+      "waiting_gate": "Ожидает решения",
+      "waiting_external_gate": "Ожидает внешнего события",
+      "failed": "Ошибка",
+      "crashed": "Сбой",
+      "cancelled": "Отменено пользователем"
+    },
     "loadingRoles": "Загрузка ролей…",
-    "validationLoading": "Проверка flow…",
+    "validationLoading": "Проверяем…",
+    "validationUnavailable": "Не удалось проверить",
+    "validationErrorCount": "Ошибок: {{count}}",
+    "validationChanged": "Есть изменения",
+    "validationChecked": "Проверено",
+    "validationNotChecked": "Не проверено",
+    "validationUpdating": "Результат проверки обновляется. Пока показаны предыдущие ошибки.",
+    "validationNoErrors": "Ошибок нет",
     "libDescAi": "Выполнить инструкцию AI",
     "libDescCommand": "Выполнить shell-команду",
     "libDescHumanInput": "Собрать ручной ввод",
@@ -1116,7 +1152,8 @@
     "valExternalGateHandlerRequired": "Узел {{nodeId}}: external_gate требует handler {{handler}}",
     "valExternalGateLoopRequired": "Узел {{nodeId}}: on_rework требует max_loop_count >= 1",
     "valExternalGateKeepChangesRequired": "Узел {{nodeId}}: on_rework требует явного keep_changes",
-    "valExternalGateSessionPolicyRequired": "Узел {{nodeId}}: on_rework требует session_policy"
+    "valExternalGateSessionPolicyRequired": "Узел {{nodeId}}: on_rework требует session_policy",
+    "valExternalGateReworkTargetKind": "on_rework внешнего гейта должен вести в ai- или command-ноду (сейчас {{kind}}): {{nodeId}} → {{target}}. Для перехода вперёд используйте on_success/on_timeout"
   },
   "flowDebug": {
     "phSelectProject": "Выберите проект",
@@ -1173,7 +1210,6 @@
     "launchExecutionSection": "Исполнение",
     "launchEnvHint": "Значения передаются только этому запуску.",
     "launchLocalHint": "Локальный commit без push и PR. Рабочую ветку создаст сервер.",
-    "missingLaunchEnv": "Заполните обязательные env: {{names}}",
     "ruleEnvValue": "Введите значение для env.{{key}}",
     "toastFailedLoadDraft": "Не удалось загрузить черновик",
     "toastDraftSaved": "Черновик сохранён",
@@ -2512,7 +2548,12 @@
     "statusPaused": "Приостановленные",
     "overlapSkip": "Пропустить, если запуск активен",
     "overlapQueue": "Поставить в очередь одно окно ожидания",
-    "overlapStartAnyway": "Запустить в любом случае (параллельно)",
+    "overlapStartAnyway": "Запустить параллельно, если разрешено",
+    "configChangeCancelsPending": "Изменение настроек отменяет ожидающий запуск. Сохранение без изменений сохраняет ожидание.",
+    "overlapPolicyHint": "SKIP пропускает пересечение, QUEUE_ONE ждёт освобождения. При запрете параллельных запусков учитываются также ручные запуски и другие расписания того же проекта и целевой ветки. START_ANYWAY не отменяет глобальный запрет.",
+    "parallelismBlocked": "Ветка занята: параллельные запуски запрещены",
+    "waitingForOverlap": "Ожидает запуска",
+    "startAnywayBlockedWarning": "Параллельные запуски запрещены в настройках. Если для этого проекта и целевой ветки есть активный запуск, START_ANYWAY будет заблокирован. Выберите SKIP для пропуска или QUEUE_ONE для ожидания.",
     "gateSkipAll": "Пропустить все гейты",
     "gateRequireAll": "Требовать все гейты",
     "gateRequirePo": "Требовать только PO-гейты",
@@ -2564,6 +2605,8 @@
     "deleteConfirmContent": "Это действие удаляет конфигурацию расписания и не может быть отменено.",
     "scheduleDeleted": "Расписание удалено",
     "errorScheduleAction": "Не удалось выполнить действие с расписанием",
+    "requiredDataUnavailable": "Не удалось загрузить обязательные данные. Сохранение недоступно.",
+    "flowUnavailable": "Выбранный Flow недоступен.",
     "errorLoadFlowDetails": "Не удалось загрузить детали сценария",
     "fieldFlow": "Сценарий",
     "colFlow": "Сценарий",
@@ -2628,6 +2671,9 @@
     "langRussian": "Русский",
     "executionTitle": "Выполнение",
     "executionDesc": "Управление таймаутами и параллелизмом.",
+    "assistantTitle": "Ассистент",
+    "benchmarkLiveCount": "бенчмарки: {{count}}",
+    "benchmarkLiveSessionsTitle": "Занятые ACP-слоты бенчмарков: кандидаты и судьи, включая резерв на запуск",
     "aiTimeout": "AI-таймаут",
     "aiTimeoutHint": "Максимальное время ожидания для AI-узла и выполнения команды (секунды)",
     "acpIdleTimeout": "ACP-таймаут простоя",

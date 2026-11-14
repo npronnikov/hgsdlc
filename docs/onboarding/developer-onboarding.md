@@ -1580,7 +1580,7 @@ classDiagram
 
 В 2.4 конфигурация бенчмарка (`benchmarks`) отделена от его прогонов (`benchmark_runs`). API `/api/benchmark` обслуживает корзины исходных Run, конфигурации, запуск кандидатов и отчёты Final Judge. Кейсы используют завершённые рабочие Run с доступным workspace; конфигурация и состав корзины фиксируются для каждого прогона. Процессные метрики и оценки судьи хранятся отдельно; решение пользователя связано с версией рекомендации.
 
-Начните с [руководства](../benchmark-runs.md) и [описания миграции](../benchmark-migration.md). Ключевые сервисы: `BenchmarkDefinitionService`, `BenchmarkRunService`, `BenchmarkBasketService`, `BenchmarkJudgeService`, `BenchmarkReportService`. Старые suites/tasks и `projects.bench_tasks_dir` удалены.
+Начните с [руководства](../user-guide/benchmarks/benchmark-runs.md) и [описания миграции](../releases/benchmark-migration.md). Ключевые сервисы: `BenchmarkDefinitionService`, `BenchmarkRunService`, `BenchmarkBasketService`, `BenchmarkJudgeService`, `BenchmarkReportService`. Старые suites/tasks и `projects.bench_tasks_dir` удалены.
 
 ### Platform Settings
 

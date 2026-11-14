@@ -259,6 +259,7 @@ function renderActions(
   extraValues: Record<string, unknown> = {},
 ) {
   const form = {
+    getFieldValue: (key: string) => extraValues[key],
     validateFields: vi.fn().mockResolvedValue({
       project_id: 'project-1',
       feature_request: 'Do work',
@@ -942,6 +943,20 @@ describe('useRunLaunchPrefill composed with useRunLaunchForm', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.clearAllMocks();
+  });
+
+  it.each([
+    ['env_fields: [{key: TEAM, title: Team}]\n', ['TEAM']],
+    ['', ['TEAM']],
+  ])('keeps flow inputs with and without display metadata: %s', async (declarations, expected) => {
+    vi.mocked(fetchFlowDetails).mockResolvedValue({ ...FLOW_DETAILS,
+      flow_yaml: declarations + 'nodes: [{id: n1, type: ai, instruction: "Use env.TEAM"}]' });
+    const holder: VmHolder = { current: null };
+    render(<MemoryRouter initialEntries={['/run-launch?retryRunId=run-1']}>
+      <ComposedProbe holder={holder} />
+    </MemoryRouter>);
+    await waitFor(() => expect(message.info).toHaveBeenCalled());
+    expect(holder.current?.requiredEnvVars).toEqual(expected);
   });
 
   it('prefill survives form resets and reaches validateFields', async () => {

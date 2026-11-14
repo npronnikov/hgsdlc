@@ -17,6 +17,8 @@ public interface ExecutionRunScheduleRepository {
 
     Optional<RunScheduleEntity> findById(UUID id);
 
+    Optional<RunScheduleEntity> findByIdForUpdate(UUID id);
+
     Optional<RunScheduleEntity> findByIdAndProjectTeamId(UUID id, UUID teamId);
 
     List<RunScheduleEntity> findAllByOrderByCreatedAtDesc();
@@ -28,6 +30,8 @@ public interface ExecutionRunScheduleRepository {
     List<RunScheduleEntity> findByLastRunIdIn(Collection<UUID> runIds);
 
     List<RunScheduleEntity> findDueActive(Instant now, Pageable pageable);
+
+    List<RunScheduleEntity> findDispatchCandidates(Instant now, UUID afterId, Pageable pageable);
 
     void delete(RunScheduleEntity schedule);
 

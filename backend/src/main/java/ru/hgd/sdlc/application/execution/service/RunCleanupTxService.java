@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import ru.hgd.sdlc.domain.execution.RunStartFailure;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -81,7 +83,8 @@ public class RunCleanupTxService {
             boolean purgeable = status == RunStatus.COMPLETED || status == RunStatus.FAILED
                     || status == RunStatus.CANCELLED
                     || (status == RunStatus.CRASHED
-                        && externalGateBindingRepository.existsByRunIdAndDeletedAdapter(runId));
+                        && (RunStartFailure.isNonRecoverable(run.getErrorCode())
+                            || externalGateBindingRepository.existsByRunIdAndDeletedAdapter(runId)));
             if (!purgeable || run.getExternalGateRetryReservedAt() != null) {
                 throw new ConflictException("Run changed before purge: " + runId);
             }
@@ -95,19 +98,19 @@ public class RunCleanupTxService {
                     .collect(java.util.stream.Collectors.joining(",")) + "]";
             jdbcTemplate.update("INSERT INTO run_purge_audit(id,actor,included_benchmark_runs,run_uuids_json,purged_at) VALUES(?,?,?,?,?)",
                     UUID.randomUUID(), actor == null || actor.isBlank() ? "system" : actor,
-                    includeBenchmarkRuns, idsJson, now);
+                    includeBenchmarkRuns, idsJson, java.sql.Timestamp.from(now));
             if (includeBenchmarkRuns) {
                 for (UUID runId : runIds) {
                     jdbcTemplate.update("""
                             UPDATE benchmark_basket_cases SET health_status='UNAVAILABLE',
                                 health_reason='Source Run explicitly purged', checked_at=?
                             WHERE source_run_id=?
-                            """, now, runId);
+                            """, java.sql.Timestamp.from(now), runId);
                     jdbcTemplate.update("""
                             UPDATE benchmark_run_cases SET availability_status='UNAVAILABLE',
                                 health_reason='Source or candidate Run explicitly purged', health_checked_at=?
                             WHERE source_run_id=? OR candidate_run_id=?
-                            """, now, runId, runId);
+                            """, java.sql.Timestamp.from(now), runId, runId);
                 }
             }
         }

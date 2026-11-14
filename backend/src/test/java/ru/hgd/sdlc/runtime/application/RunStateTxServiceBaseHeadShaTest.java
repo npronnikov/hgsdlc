@@ -30,7 +30,7 @@ class RunStateTxServiceBaseHeadShaTest {
     private final ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
 
     private RunStateTxService newService() {
-        return new RunStateTxService(
+        return new RunStateTxService(org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.service.RunCreationGuard.class),
                 runRepository,
                 Mockito.mock(ExecutionRunScheduleRepository.class),
                 Mockito.mock(ExecutionNodeExecutionRepository.class),

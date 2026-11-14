@@ -2,19 +2,20 @@ import { Alert, Input, Select, Spin, Tag } from 'antd';
 import { useTranslation } from 'react-i18next';
 import { McpPreflightSection } from '@domains/runtime/run-launch';
 import type { useBenchmarkWizard } from '../hooks/useBenchmarkWizard';
+import { envVariableHint, envVariableLabel } from '@shared/lib/envVariables';
 
 type Props = Pick<ReturnType<typeof useBenchmarkWizard>, 'draft' | 'update' | 'candidateNodes' | 'candidatePreflight'
-  | 'envLoading' | 'envError' | 'envFlow' | 'requiredEnvVars' | 'gateLoading' | 'gateError' | 'gateNodes' | 'gateEnvVars'>;
+  | 'envLoading' | 'envError' | 'envFlow' | 'requiredEnvVars' | 'envFields' | 'gateLoading' | 'gateError' | 'gateNodes'>;
 
 export function BenchmarkCandidateLaunchSettings({ draft, update, candidateNodes, candidatePreflight,
-  envLoading, envError, envFlow, requiredEnvVars, gateLoading, gateError, gateNodes, gateEnvVars }: Props): JSX.Element | null {
+  envLoading, envError, envFlow, requiredEnvVars, envFields, gateLoading, gateError, gateNodes }: Props): JSX.Element | null {
   const { t } = useTranslation();
   if (!draft.challengerFlow) return null;
   const { mcp, models } = candidatePreflight;
   const mcpRefs = candidateNodes.flatMap((node) => Array.isArray(node.mcp_refs)
     ? node.mcp_refs.filter((ref): ref is string => typeof ref === 'string')
       .map((ref) => ({ nodeId: String(node.id), ref })) : []);
-  const envKeys = envFlow === draft.challengerFlow ? [...requiredEnvVars, ...gateEnvVars] : [];
+  const envKeys = envFlow === draft.challengerFlow ? requiredEnvVars : [];
   const availableGates = gateNodes.filter((node) => node.status !== 'missing');
 
   return <section className="bm-span-2 bm-candidate-launch" aria-labelledby="benchmark-candidate-launch-title">
@@ -84,12 +85,12 @@ export function BenchmarkCandidateLaunchSettings({ draft, update, candidateNodes
         {envError && <Alert type="error" showIcon message={envError} />}
         {!envLoading && !envError && envKeys.length === 0 && <p className="bm-muted">{t('benchRebuild.noCandidateEnv')}</p>}
         <div className="bm-flow-grid">{envKeys.map((key) => <div className="bm-field" key={key}>
-          <label htmlFor={`benchmark-env-${key}`}>{`env.${key}`}</label>
+          <label htmlFor={`benchmark-env-${key}`}>{envVariableLabel(envFields, key)}</label>
           <Input id={`benchmark-env-${key}`} value={draft.env[key] || ''}
-            aria-required={requiredEnvVars.includes(key)}
-            placeholder={draft.configuredEnvKeys.includes(key) ? t('benchRebuild.envAlreadySet') : undefined}
+            aria-required
+            placeholder={draft.configuredEnvKeys.includes(key) ? t('benchRebuild.envAlreadySet') : envVariableHint(envFields, key)}
             onChange={(event) => update({ env: { ...draft.env, [key]: event.target.value },
-              configuredEnvKeys: event.target.value.trim() || !requiredEnvVars.includes(key) ? draft.configuredEnvKeys
+              configuredEnvKeys: event.target.value.trim() ? draft.configuredEnvKeys
                 : draft.configuredEnvKeys.filter((configured) => configured !== key) })} />
         </div>)}</div>
       </section>

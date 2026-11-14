@@ -14,6 +14,8 @@ public interface ExternalGateExecutionRepository {
 
     Optional<ExternalGateExecutionEntity> findById(UUID id);
 
+    Optional<ExternalGateExecutionEntity> findByIdForUpdate(UUID id);
+
     Optional<ExternalGateExecutionEntity> findByNodeExecutionId(UUID nodeExecutionId);
 
     List<ExternalGateExecutionEntity> findClaimableDispatch(Instant now);

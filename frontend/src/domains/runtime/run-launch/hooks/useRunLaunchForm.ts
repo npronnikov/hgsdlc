@@ -219,7 +219,6 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
         );
         setRepositoryMappingOpen(false);
         setRequiredEnvVars(keys);
-        form.setFieldValue('env', {});
         setLaunchConfig({
           ...context,
           loading: false,
@@ -233,7 +232,6 @@ export function useRunLaunchForm(args: UseRunLaunchFormArgs): UseRunLaunchFormRe
         if (!active) return;
         message.errorFrom(err, t('runLaunch.errorLoadConfig'));
         setRequiredEnvVars([]);
-        form.setFieldValue('env', {});
         setLaunchConfig({ ...EMPTY_LAUNCH_CONFIG, ...context, error: true });
       }
     };

@@ -11,12 +11,15 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
+import type { editor as MonacoEditorApi, IRange } from 'monaco-editor';
 import { Background, ConnectionMode, Controls, ReactFlow, type ReactFlowInstance } from 'reactflow';
 import 'reactflow/dist/style.css';
-import { Alert, Button, Card, Collapse, Dropdown, List, Modal, Select, Space, Typography } from 'antd';
+import { Button, Card, Collapse, Dropdown, List, Modal, Select, Space, Typography } from 'antd';
 import {
   AppstoreOutlined,
   BugOutlined,
+  CloseCircleOutlined,
+  CloseOutlined,
   CompressOutlined,
   DownOutlined,
   EditOutlined,
@@ -36,24 +39,26 @@ import {
   useFullscreen,
   configureMonacoThemes,
   message,
-  toRussianError,
 } from '@shared/index';
 import { HeaderActionsPortal } from '@app/shell';
 import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { setFlowEditorLiveState } from '@domains/assistant';
 
+import { useFlowGroupExpansion, useGroupedFlowGraph } from '../../flow-graph/useFlowGroups';
 import { FlowDirectionToggle } from '../../flow-graph/FlowDirectionToggle';
 import { edgeTypes } from '../../flow-graph/FlowEdge';
 import { NODE_KIND_META, nodeTypes } from '../../flow-graph/FlowNode';
 import { FlowMetaPanel, FlowVersionPanel } from './FlowMetaPanel';
 import { NodeEditPanel } from './NodeEditPanel';
 import { FlowOutline } from './FlowOutline';
+import { FlowValidationStatus } from './FlowValidationStatus';
 import { useFlowEditor } from '../hooks/useFlowEditor';
 import { useFlowEditProposal } from '../hooks/useFlowEditProposal';
 import { canOpenDebugRun } from '../model/canOpenDebugRun';
 import { getExistingRouteKeys, getRouteTarget } from '../model/connectionUx';
-import { findFlowYamlNodeIdAtOffset, type ValidationIssue } from '../../lib';
+import { findFlowYamlNodeIdAtOffset, type FlowGraphNode, type ValidationIssue } from '../../lib';
+import { formatValidationMessage } from '../model/formatValidationMessage';
 
 const { Text } = Typography;
 const EXISTING_CONNECTION_FEEDBACK_MS = 1600;
@@ -110,8 +115,20 @@ const YAML_AUTO_APPLY_DELAY_MS = 900;
 const FLOW_EDITOR_MIN_ZOOM = 0.25;
 
 type MonacoYamlEditor = {
-  getModel?: () => { getOffsetAt: (pos: { lineNumber: number; column: number }) => number } | null;
+  getModel?: () => {
+    getOffsetAt: (pos: { lineNumber: number; column: number }) => number;
+    getFullModelRange?: () => IRange;
+  } | null;
   getValue: () => string;
+  setValue?: (value: string) => void;
+  executeEdits?: MonacoEditorApi.IStandaloneCodeEditor['executeEdits'];
+  pushUndoStop?: () => boolean;
+  saveViewState?: () => MonacoEditorApi.ICodeEditorViewState | null;
+  restoreViewState?: (state: MonacoEditorApi.ICodeEditorViewState | null) => void;
+  onDidDispose?: (cb: () => void) => unknown;
+  setSelection?: MonacoEditorApi.IStandaloneCodeEditor['setSelection'];
+  revealPositionInCenter?: MonacoEditorApi.IStandaloneCodeEditor['revealPositionInCenter'];
+  focus?: () => void;
   onDidChangeCursorPosition: (cb: (event: { position?: { lineNumber: number; column: number } }) => void) => void;
   addCommand: (keybinding: number, handler: () => void | Promise<void>) => void;
 };
@@ -261,14 +278,36 @@ export function FlowEditorPage(): JSX.Element {
   const yamlAutoApplyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const yamlDirtyRef = useRef<boolean>(false);
   const yamlAppliedFromEditorRef = useRef<boolean>(false);
+  const yamlGraphValueRef = useRef<string | null>(null);
   const yamlEditorRef = useRef<MonacoYamlEditor | null>(null);
   const yamlEditorValueRef = useRef<string>('');
+  const yamlSyncingRef = useRef(false);
+  const pendingYamlIssueRef = useRef<ValidationIssue | null>(null);
+  const syncYamlEditorValue = useCallback((value: string): void => {
+    yamlEditorValueRef.current = value;
+    setYamlEditorValue(value);
+    const instance = yamlEditorRef.current;
+    if (!instance || instance.getValue() === value) return;
+    const viewState = instance.saveViewState?.();
+    const range = instance.getModel?.()?.getFullModelRange?.();
+    yamlSyncingRef.current = true;
+    try {
+      instance.pushUndoStop?.();
+      const edited = range && instance.executeEdits?.('flow-source-sync', [{ range, text: value }]);
+      if (!edited) instance.setValue?.(value);
+      instance.pushUndoStop?.();
+      if (viewState) instance.restoreViewState?.(viewState);
+    } finally {
+      yamlSyncingRef.current = false;
+    }
+  }, []);
   const saveCoordinatorRef = useRef<DraftSaveCoordinator | null>(null);
   const cancelConfirmationRef = useRef<{ destroy?: () => void } | null>(null);
   const cancelConfirmationRequestRef = useRef(0);
   const teamPublishRequestRef = useRef(0);
   const pageMountedRef = useRef(true);
   const saveContextIdentity = editor.draftIdentity ?? `${isCreateMode ? 'create' : 'flow'}\u0000${flowId ?? ''}`;
+  const groupExpansion = useFlowGroupExpansion(`${saveContextIdentity}\u0000${editor.flowVersion}`);
   const saveRouteContextRef = useRef<{
     identity: string;
     token: SaveContextToken;
@@ -306,6 +345,7 @@ export function FlowEditorPage(): JSX.Element {
         token: {},
       };
       yamlEditorRef.current = null;
+      pendingYamlIssueRef.current = null;
     }
     const context = saveContextRef.current;
     if (context.identity !== saveContextIdentity || context.isEditing !== isEditing) {
@@ -316,6 +356,7 @@ export function FlowEditorPage(): JSX.Element {
         }
         yamlDirtyRef.current = false;
         yamlAppliedFromEditorRef.current = false;
+        yamlGraphValueRef.current = null;
       }
       saveCoordinatorRef.current = null;
       saveContextRef.current = {
@@ -630,6 +671,7 @@ export function FlowEditorPage(): JSX.Element {
   };
 
   const handleYamlEditorChange = (value: string | undefined): void => {
+    if (yamlSyncingRef.current) return;
     const nextValue = value ?? '';
     yamlEditorValueRef.current = nextValue;
     yamlDirtyRef.current = true;
@@ -645,15 +687,10 @@ export function FlowEditorPage(): JSX.Element {
   const debugFlowTarget = flowMeta.canonicalName || flowMeta.flowId;
   const problemCount = validationErrors.length;
   useEffect(() => {
-    if (problemCount === 0) {
+    if (problemCount === 0 && !editor.validationLoading) {
       problemFocusNodeIdRef.current = null;
-      setVisiblePanels((current) => (
-        current.includes('validation')
-          ? current.filter((item) => item !== 'validation')
-          : current
-      ));
     }
-  }, [problemCount]);
+  }, [problemCount, editor.validationLoading]);
   useEffect(() => {
     const nodeId = problemFocusNodeIdRef.current;
     if (nodeId && !validationIssues.some((issue) => issue.nodeId === nodeId)) {
@@ -725,6 +762,12 @@ export function FlowEditorPage(): JSX.Element {
     setPendingProblemNodeId(null);
   };
   const handleProblemClick = (issue: ValidationIssue): void => {
+    if (issue.yamlPosition) {
+      pendingYamlIssueRef.current = issue;
+      setShowYaml(true);
+      focusYamlProblem();
+      return;
+    }
     if (!issue.nodeId || !nodes.some((node) => node.id === issue.nodeId)) {
       return;
     }
@@ -732,6 +775,7 @@ export function FlowEditorPage(): JSX.Element {
       ...node,
       selected: node.id === issue.nodeId,
     })));
+    groupExpansion.expand(nodes.find((node) => node.id === issue.nodeId)?.data.groupId);
     setSelectedNodeId(issue.nodeId);
     setContextMenu(null);
     if (showYaml) {
@@ -750,23 +794,6 @@ export function FlowEditorPage(): JSX.Element {
     setPendingProblemNodeId(issue.nodeId);
   };
 
-  useEffect(() => {
-    if (!pendingProblemNodeId || showYaml || !flowInstance || activeFlowCanvasKey !== flowCanvasKey || layoutPending) {
-      return;
-    }
-    const targetNode = nodes.find((node) => node.id === pendingProblemNodeId);
-    if (targetNode) {
-      const focused = flowInstance.fitView({
-        nodes: [targetNode],
-        duration: 400,
-        padding: 1.25,
-        maxZoom: 1.2,
-      });
-      if (!focused) return;
-    }
-    problemFocusPendingRef.current = false;
-    setPendingProblemNodeId(null);
-  }, [activeFlowCanvasKey, flowCanvasKey, flowInstance, layoutPending, nodes, pendingProblemNodeId, showYaml]);
   const viewsMenu = {
     items: PANEL_OPTIONS.map(({ key, labelKey }) => {
       const isVisible = isPanelVisible(key);
@@ -820,7 +847,10 @@ export function FlowEditorPage(): JSX.Element {
 
   const handleOutlineSelect = (nodeId: string): void => {
     clearProblemFocus();
+    groupExpansion.expand(nodes.find((node) => node.id === nodeId)?.data.groupId);
     setSelectedNodeId(nodeId);
+    problemFocusPendingRef.current = true;
+    setPendingProblemNodeId(nodeId);
     setContextMenu(null);
   };
 
@@ -828,10 +858,14 @@ export function FlowEditorPage(): JSX.Element {
   // Порт 1:1 из frontend/src/pages/FlowEditor.jsx:234-256.
   const handleYamlEditorMount = (monacoEditor: MonacoYamlEditor, monaco: MonacoNs): void => {
     yamlEditorRef.current = monacoEditor;
+    monacoEditor.onDidDispose?.(() => {
+      if (yamlEditorRef.current === monacoEditor) yamlEditorRef.current = null;
+    });
     monacoEditor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, async () => {
       await saveCurrentDraftAndFinishEditing();
     });
     monacoEditor.onDidChangeCursorPosition((event) => {
+      if (yamlSyncingRef.current) return;
       const model = monacoEditor.getModel?.();
       if (!model || !event?.position) {
         return;
@@ -845,21 +879,42 @@ export function FlowEditorPage(): JSX.Element {
       setSelectedNodeId(nodeId);
       setContextMenu(null);
     });
+    syncYamlEditorValue(yamlEditorValueRef.current);
+    focusYamlProblem();
   };
+
+  function focusYamlProblem(): void {
+    const issue = pendingYamlIssueRef.current;
+    const instance = yamlEditorRef.current;
+    if (!issue?.yamlPosition || !instance) return;
+    pendingYamlIssueRef.current = null;
+    // A click on an old result must not move the cursor in a newer buffer.
+    if (instance.getValue() !== issue.yamlSource) return;
+    const { line, column } = issue.yamlPosition;
+    instance.setSelection?.({ startLineNumber: line, startColumn: column, endLineNumber: line, endColumn: column + 1 });
+    instance.revealPositionInCenter?.({ lineNumber: line, column });
+    instance.focus?.();
+  }
 
   useEffect(() => {
     if (!showYaml) {
+      yamlGraphValueRef.current = null;
       return;
     }
     // Сохранённый снимок в режиме просмотра всегда авторитетен.
     if (!isEditing) {
       yamlDirtyRef.current = false;
       yamlAppliedFromEditorRef.current = false;
+      yamlGraphValueRef.current = null;
       const viewYaml = rawFlowYaml || buildFlowYaml();
-      yamlEditorValueRef.current = viewYaml;
-      setYamlEditorValue(viewYaml);
+      syncYamlEditorValue(viewYaml);
       return;
     }
+    // Validation and selection recreate buildFlowYaml too. Compare the graph's
+    // content so those renders never replace Monaco's text, cursor or undo stack.
+    const viewYaml = buildFlowYaml();
+    const graphChanged = yamlGraphValueRef.current !== viewYaml;
+    yamlGraphValueRef.current = viewYaml;
     // Не затираем текст, который правит пользователь (dirty), и пропускаем один sync
     // сразу после apply из редактора (иначе buildFlowYaml() затрёт только что введённое).
     if (yamlDirtyRef.current) {
@@ -869,10 +924,11 @@ export function FlowEditorPage(): JSX.Element {
       yamlAppliedFromEditorRef.current = false;
       return;
     }
-    const viewYaml = buildFlowYaml();
-    yamlEditorValueRef.current = viewYaml;
-    setYamlEditorValue(viewYaml);
-  }, [showYaml, isEditing, rawFlowYaml, buildFlowYaml]);
+    if (!graphChanged) {
+      return;
+    }
+    syncYamlEditorValue(viewYaml);
+  }, [showYaml, isEditing, rawFlowYaml, buildFlowYaml, syncYamlEditorValue]);
 
   // Publish the LIVE (unsaved) editor snapshot into the assistant store so the AI
   // assistant sees the current edits, not the persisted flow (P1-4). Recompute the
@@ -918,7 +974,7 @@ export function FlowEditorPage(): JSX.Element {
     applyConnection(sourceId, targetId, routeKey);
   }, [applyConnection, nodes, showExistingConnectionFeedback]);
 
-  const nodesForCanvas = useMemo(() => {
+  const nodesForCanvas = useMemo<FlowGraphNode[]>(() => {
     if (layoutPending && !hasLayoutForCurrentNodes) {
       return [];
     }
@@ -1005,6 +1061,35 @@ export function FlowEditorPage(): JSX.Element {
     });
   }, [connectionSourceNodeId, edges, getRouteOptions, nodes, recentExistingConnection, selectedNodeId, t]);
 
+  const groupedGraph = useGroupedFlowGraph({
+    nodes: nodesForCanvas, edges: edgesForCanvas, groups: flowMeta.groups,
+    expanded: groupExpansion.expanded, toggle: groupExpansion.toggle, direction: graphDirection,
+  });
+
+  useEffect(() => {
+    if (!groupedGraph.revision || groupedGraph.pending || !flowInstance || showYaml || problemFocusPendingRef.current) return;
+    const timer = setTimeout(() => { void flowInstance.fitView({ duration: 300, padding: 0.15 }); }, 50);
+    return () => clearTimeout(timer);
+  }, [groupedGraph.revision, groupedGraph.pending, flowInstance, showYaml]);
+
+  useEffect(() => {
+    if (!pendingProblemNodeId || showYaml || !flowInstance || activeFlowCanvasKey !== flowCanvasKey || layoutPending || groupedGraph.pending) {
+      return;
+    }
+    const targetNode = (groupedGraph.revision ? groupedGraph.nodes : nodes).find((node) => node.id === pendingProblemNodeId);
+    if (!targetNode) return;
+    if (targetNode) {
+      const focused = flowInstance.fitView({
+        nodes: [targetNode],
+        duration: 400,
+        padding: 1.25,
+        maxZoom: 1.2,
+      });
+      if (!focused) return;
+    }
+    problemFocusPendingRef.current = false;
+    setPendingProblemNodeId(null);
+  }, [activeFlowCanvasKey, flowCanvasKey, flowInstance, layoutPending, nodes, pendingProblemNodeId, showYaml, groupedGraph.pending, groupedGraph.revision]);
   const pendingSourceNode = pendingConnection
     ? nodes.find((node) => node.id === pendingConnection.source)
     : null;
@@ -1123,6 +1208,9 @@ export function FlowEditorPage(): JSX.Element {
                     children: (
                       <FlowOutline
                         nodes={nodes}
+                        groups={flowMeta.groups}
+                        expandedGroups={groupExpansion.expanded}
+                        onToggleGroup={groupExpansion.toggle}
                         selectedNodeId={selectedNodeId}
                         onSelectNode={handleOutlineSelect}
                       />
@@ -1165,50 +1253,38 @@ export function FlowEditorPage(): JSX.Element {
                 />
               </Space>
             </div>
-            <div className="flow-editor-center-tabs" role="tablist" aria-label={t('flowEditor.ariaFlowViews')}>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={!showYaml}
-                className={`flow-editor-center-tab${!showYaml ? ' is-active' : ''}`}
-                onClick={() => setShowYaml(false)}
-              >
-                {t('flowEditor.tabGraph')}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={showYaml}
-                className={`flow-editor-center-tab${showYaml ? ' is-active' : ''}`}
-                onClick={() => setShowYaml(true)}
-              >
-                YAML
-              </button>
-            </div>
-            {(editor.validationLoading || editor.validationError) && (
-              <Alert className="flow-validation-alert" showIcon type={editor.validationError ? 'error' : 'info'}
-                message={editor.validationError ?? t('flowEditor.validationLoading', { defaultValue: 'Validating flow…' })}
-                action={editor.validationError ? <Button size="small" onClick={editor.retryValidation}>{t('common.retry', { defaultValue: 'Retry' })}</Button> : undefined} />
-            )}
-            {problemCount > 0 && (
-              <Alert
-                className="flow-validation-alert"
-                type="error"
-                showIcon
-                message={t('flowEditor.validationAlertTitle', { count: problemCount })}
-                action={(
-                  <Button
-                    danger
-                    size="small"
-                    aria-controls="flow-validation-problems"
-                    aria-expanded={isPanelVisible('validation')}
-                    onClick={toggleProblems}
-                  >
-                    {t('flowEditor.validationShowErrors')}
-                  </Button>
-                )}
+            <div className="flow-editor-center-toolbar">
+              <div className="flow-editor-center-tabs" role="tablist" aria-label={t('flowEditor.ariaFlowViews')}>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={!showYaml}
+                  className={`flow-editor-center-tab${!showYaml ? ' is-active' : ''}`}
+                  onClick={() => setShowYaml(false)}
+                >
+                  {t('flowEditor.tabGraph')}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={showYaml}
+                  className={`flow-editor-center-tab${showYaml ? ' is-active' : ''}`}
+                  onClick={() => setShowYaml(true)}
+                >
+                  YAML
+                </button>
+              </div>
+              <FlowValidationStatus
+                loading={editor.validationLoading}
+                checking={editor.validationChecking}
+                hasResult={editor.validationHasResult}
+                error={editor.validationError}
+                problemCount={problemCount}
+                problemsVisible={isPanelVisible('validation')}
+                onToggleProblems={toggleProblems}
+                onRetry={editor.retryValidation}
               />
-            )}
+            </div>
             <div className="flow-canvas" ref={flowWrapperRef}>
               {showYaml ? (
                 <Editor
@@ -1218,7 +1294,7 @@ export function FlowEditorPage(): JSX.Element {
                   beforeMount={configureMonacoThemes}
                   onMount={handleYamlEditorMount}
                   theme={monacoTheme}
-                  value={yamlEditorValue}
+                  defaultValue={yamlEditorValue}
                   onChange={handleYamlEditorChange}
                   options={{ ...YAML_VIEW_OPTIONS, readOnly: isReadOnly } as unknown as Record<string, unknown>}
                 />
@@ -1226,11 +1302,11 @@ export function FlowEditorPage(): JSX.Element {
                 <>
                   <ReactFlow
                     key={flowCanvasKey}
-                    nodes={nodesForCanvas}
-                    edges={edgesForCanvas}
+                    nodes={groupedGraph.nodes}
+                    edges={groupedGraph.edges}
                     edgeTypes={edgeTypes}
                     connectionMode={ConnectionMode.Loose}
-                    onNodesChange={onNodesChange}
+                    onNodesChange={(changes) => onNodesChange(groupedGraph.toCanonicalChanges(changes))}
                     onNodeDragStop={onNodeDragStop}
                     onEdgesChange={(changes) => {
                       if (isReadOnly) {
@@ -1254,6 +1330,7 @@ export function FlowEditorPage(): JSX.Element {
                       if (isReadOnly) {
                         return;
                       }
+                      if (!nodes.some((node) => node.id === connection.source) || !nodes.some((node) => node.id === connection.target)) return;
                       if (!connection.source || !connection.target) {
                         return;
                       }
@@ -1287,7 +1364,7 @@ export function FlowEditorPage(): JSX.Element {
                     nodesDraggable={!isReadOnly}
                     nodesConnectable={!isReadOnly}
                     isValidConnection={(connection) => connection.source !== connection.target}
-                    minZoom={FLOW_EDITOR_MIN_ZOOM}
+                    minZoom={groupedGraph.revision ? 0.05 : FLOW_EDITOR_MIN_ZOOM}
                     fitView
                     onInit={handleFlowInit}
                     onMoveStart={(event) => {
@@ -1296,6 +1373,7 @@ export function FlowEditorPage(): JSX.Element {
                     onConnectStart={(_, params) => handleConnectStart(params?.nodeId)}
                     onConnectEnd={clearConnectionCandidates}
                     onNodeClick={(_, node) => {
+                      if (node.data?.groupView) return;
                       clearProblemFocus();
                       setSelectedNodeId(node.id);
                       setContextMenu(null);
@@ -1317,7 +1395,7 @@ export function FlowEditorPage(): JSX.Element {
                       });
                     }}
                     onNodeContextMenu={(event, node) => {
-                      if (isReadOnly) {
+                      if (isReadOnly || node.data?.groupView) {
                         return;
                       }
                       event.preventDefault();
@@ -1408,30 +1486,53 @@ export function FlowEditorPage(): JSX.Element {
               )}
             </div>
           </Card>
-          {problemCount > 0 && isPanelVisible('validation') && (
+          {isPanelVisible('validation') && (
             <section
               id="flow-validation-problems"
-              className="flow-problems has-errors"
+              className={`flow-problems${problemCount ? ' has-errors' : ''}`}
               aria-label={t('flowEditor.panelProblems')}
             >
+              <div className="flow-problems-header">
+                <h3>{t('flowEditor.panelProblems')}</h3>
+                <span className="flow-problems-count">{problemCount}</span>
+                <button
+                  type="button"
+                  className="flow-problems-close"
+                  aria-label={`${t('common.close')}: ${t('flowEditor.panelProblems')}`}
+                  title={t('common.close')}
+                  onClick={toggleProblems}
+                >
+                  <CloseOutlined aria-hidden="true" />
+                </button>
+              </div>
               <div className="flow-problems-body">
                 <List
                   className="flow-validation-list"
                   dataSource={validationIssues}
+                  locale={{ emptyText: editor.validationLoading ? t('flowEditor.validationUpdating') : t('flowEditor.validationNoErrors') }}
                   renderItem={(issue) => {
-                    const text = issue.fromServer ? toRussianError(issue.message, issue.message) : issue.message;
+                    const text = issue.fromServer ? formatValidationMessage(issue.message, t) : issue.message;
+                    const nodeTitle = nodes.find(node => node.id === issue.nodeId)?.data.title;
                     return (
-                      <List.Item className="card-muted">
-                        {issue.nodeId ? (
-                          <button
-                            type="button"
-                            className="flow-validation-link"
-                            onClick={() => handleProblemClick(issue)}
-                          >
-                            <span>{text}</span>
-                            <span className="flow-validation-node-id">{issue.nodeId}</span>
-                          </button>
-                        ) : text}
+                      <List.Item className="flow-validation-item">
+                        <CloseCircleOutlined className="flow-validation-icon" aria-hidden="true" />
+                        <div className="flow-validation-diagnostic">
+                          {issue.nodeId || issue.yamlPosition ? (
+                            <button
+                              type="button"
+                              className="flow-validation-link"
+                              onClick={() => handleProblemClick(issue)}
+                            >
+                              {nodeTitle && <strong>{nodeTitle}</strong>}
+                              <span>{text}</span>
+                              {issue.nodeId && <span className="flow-validation-node-id">{issue.nodeId}</span>}
+                            </button>
+                          ) : text}
+                          {issue.fromServer && text !== issue.message && <details>
+                            <summary>{t('flowDiagnostics.details')}</summary>
+                            <pre>{issue.message}</pre>
+                          </details>}
+                        </div>
                       </List.Item>
                     );
                   }}

@@ -361,9 +361,9 @@ export function RunLaunchPage(): JSX.Element {
                       <McpPreflightSection preflight={vm.mcpPreflight} />
                     )}
                     <ExternalGateSection
+                      requiredEnvKeys={vm.requiredEnvVars}
                       nodes={externalGatePreflight.nodes}
                       loading={externalGatePreflight.loading}
-                      existingEnvKeys={vm.requiredEnvVars}
                     />
                   </div>
                   <RunModelSection vm={vm} />

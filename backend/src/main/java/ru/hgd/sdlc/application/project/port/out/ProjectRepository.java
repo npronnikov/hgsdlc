@@ -18,6 +18,8 @@ public interface ProjectRepository {
 
     Optional<Project> findById(UUID projectId);
 
+    Optional<Project> lockById(UUID projectId);
+
     Optional<Project> findByIdAndTeamId(UUID projectId, UUID teamId);
 
     Project save(Project project);

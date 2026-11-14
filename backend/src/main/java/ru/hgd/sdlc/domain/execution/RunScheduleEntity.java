@@ -8,10 +8,11 @@ import java.util.UUID;
 
 @Getter
 @Setter
-@Builder
+@Builder(toBuilder = true)
 @NoArgsConstructor
 @AllArgsConstructor
 @Entity
+@org.hibernate.annotations.DynamicUpdate
 @Table(name = "run_schedules")
 public class RunScheduleEntity {
     @Id
@@ -100,6 +101,9 @@ public class RunScheduleEntity {
 
     @Column(name = "last_launch_error_code", length = 64)
     private String lastLaunchErrorCode;
+
+    @Column(name = "last_launch_error_message", columnDefinition = "TEXT")
+    private String lastLaunchErrorMessage;
 
     @Column(name = "created_by", nullable = false, length = 128)
     private String createdBy;

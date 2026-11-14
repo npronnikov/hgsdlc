@@ -158,11 +158,14 @@ const deferred = () => {
 };
 
 describe('flow validation ownership', () => {
+  afterEach(() => vi.useRealTimers());
   it('does not apply normalization or old errors after draft/flow/version changes', async () => {
+    vi.useFakeTimers();
     const first = deferred(); const second = deferred(); const third = deferred();
     vi.mocked(validateFlowYaml).mockReset().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockReturnValueOnce(third.promise);
     const { result, rerender } = renderHook(({ owner, version, yaml }) => useFlowValidation({ owner, version, yaml }), { initialProps: { owner: 'flow-a', version: '1', yaml: 'draft-a' } });
     rerender({ owner: 'flow-a', version: '1', yaml: 'draft-b' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
     await act(async () => { first.resolve({ valid: false, errors: ['stale legacy error'], normalized_assignments: {} }); });
     expect(result.current.errors).toEqual([]);
     expect(result.current.valid).toBe(false);

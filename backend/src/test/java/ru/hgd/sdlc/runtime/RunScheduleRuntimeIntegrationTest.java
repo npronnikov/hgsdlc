@@ -3,6 +3,8 @@ package ru.hgd.sdlc.runtime;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -47,8 +49,63 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
         var remoteRepo = initGitRemoteRepoOnce();
         String repoUrl = remoteRepo.toUri().toString();
         configureRuntime(tempDir.resolve("workspace"), repoUrl);
+        settingsService.updateAllowParallelRuns(false, "test");
         project = createProject(repoUrl);
         flow = createPublishedFlow("schedule-runtime-flow", terminalOnlyFlowYaml("schedule-runtime-flow"), "complete");
+    }
+
+    @Test
+    void startAnywayCanOverlapWhenGlobalPolicyAllowsIt() {
+        settingsService.updateAllowParallelRuns(true, "test");
+        RunScheduleEntity schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.START_ANYWAY);
+        RunEntity blocker = runRepository.save(activeRunForSchedule(schedule));
+
+        dispatchJob.dispatchDueSchedules();
+
+        RunScheduleEntity updated = runScheduleRepository.findById(schedule.getId()).orElseThrow();
+        Assertions.assertNotNull(updated.getLastRunId());
+        Assertions.assertNotEquals(blocker.getId(), updated.getLastRunId());
+        Assertions.assertNull(updated.getLastLaunchErrorCode());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"SKIP,false", "SKIP,true", "QUEUE_ONE,false", "QUEUE_ONE,true", "START_ANYWAY,false", "START_ANYWAY,true"})
+    void globalBranchConflictUsesScheduleStrategy(RunScheduleOverlapStrategy strategy, boolean otherSchedule) {
+        settingsService.updateAllowParallelRuns(false, "test");
+        UUID otherScheduleId = otherSchedule ? createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP).getId() : null;
+        if (otherSchedule) {
+            var other = runScheduleRepository.findById(otherScheduleId).orElseThrow();
+            other.setStatus(RunScheduleStatus.PAUSED);
+            runScheduleRepository.save(other);
+        }
+        RunScheduleEntity schedule = createActiveDueSchedule(strategy);
+        // Use the effective repository branch, not the legacy schedule target_branch.
+        schedule.setRepositoryBranchOverridesJson("{\"main\":\"release/test\"}");
+        runScheduleRepository.save(schedule);
+        RunEntity blocker = activeRunForSchedule(schedule);
+        blocker.setScheduleId(otherScheduleId);
+        blocker.setTargetBranch("release/test");
+        blocker.setStatus(RunStatus.PUBLISH_FAILED);
+        runRepository.save(blocker);
+
+        dispatchJob.dispatchDueSchedules();
+
+        RunScheduleEntity updated = runScheduleRepository.findById(schedule.getId()).orElseThrow();
+        Assertions.assertNull(updated.getLastRunId());
+        Assertions.assertEquals(strategy == RunScheduleOverlapStrategy.QUEUE_ONE, updated.isQueueOnePending());
+        if (strategy == RunScheduleOverlapStrategy.START_ANYWAY) {
+            Assertions.assertEquals("SCHEDULE_RUN_PARALLELISM_BLOCKED", updated.getLastLaunchErrorCode());
+            Assertions.assertTrue(updated.getLastLaunchErrorMessage().contains(blocker.getId().toString()));
+            Assertions.assertTrue(updated.getLastLaunchErrorMessage().contains("publish_failed"));
+            Assertions.assertTrue(updated.getLastLaunchErrorMessage().contains("release/test"));
+        } else {
+            Assertions.assertNull(updated.getLastLaunchErrorCode());
+        }
+        if (strategy == RunScheduleOverlapStrategy.QUEUE_ONE) {
+            Assertions.assertTrue(updated.getNextFireAt().isAfter(schedule.getNextFireAt()));
+        } else {
+            Assertions.assertTrue(updated.getNextFireAt().isAfter(schedule.getNextFireAt()));
+        }
     }
 
     @Test
@@ -118,8 +175,8 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
                 UUID.randomUUID(),
                 project.getId(),
                 projectRepoUrl(project),
-                now,
-                now
+                java.sql.Timestamp.from(now),
+                java.sql.Timestamp.from(now)
         );
 
         RunScheduleEntity schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
@@ -176,7 +233,7 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
         Assertions.assertTrue(runRepository.findFirstByScheduleIdOrderByCreatedAtDesc(schedule.getId()).isPresent());
     }
 
-    private RunScheduleEntity createActiveDueSchedule(RunScheduleOverlapStrategy overlapStrategy) {
+    protected RunScheduleEntity createActiveDueSchedule(RunScheduleOverlapStrategy overlapStrategy) {
         Instant now = Instant.now();
         return runScheduleRepository.save(RunScheduleEntity.builder()
                 .id(UUID.randomUUID())

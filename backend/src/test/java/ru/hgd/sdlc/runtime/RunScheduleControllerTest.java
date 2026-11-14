@@ -189,6 +189,22 @@ class RunScheduleControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void triggerScheduleReturnsAndPersistsFailureReason() throws Exception {
+        UUID scheduleId = createSchedule();
+        jdbcTemplate.update("UPDATE projects SET status = 'ARCHIVED' WHERE id = ?", project.getId());
+        String reason = "Project is archived and cannot be launched: " + project.getId();
+
+        mockMvc.perform(post("/api/run-schedules/{scheduleId}/trigger", scheduleId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.last_run_status").isEmpty())
+                .andExpect(jsonPath("$.data.last_launch_error_code").value("SCHEDULE_RUN_CREATE_FAILED"))
+                .andExpect(jsonPath("$.data.last_launch_error_message").value(reason));
+
+        Assertions.assertEquals(reason, runScheduleRepository.findById(scheduleId).orElseThrow().getLastLaunchErrorMessage());
+    }
+
+    @Test
     void triggerScheduleUpdatesLastRunStatusAfterRunCompletion() throws Exception {
         UUID scheduleId = createSchedule();
 
@@ -208,6 +224,33 @@ class RunScheduleControllerTest extends RuntimeIntegrationTestBase {
                 terminalRun.getStatus().name().toLowerCase(),
                 schedule.getLastRunStatus()
         );
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"0 0 0 31 2 *", "oversized"})
+    void invalidCronReturns400WithoutChangingStoredConfiguration(String cron) throws Exception {
+        UUID id = createSchedule();
+        var before = runScheduleRepository.findById(id).orElseThrow();
+        if (cron.equals("oversized")) cron = "0,".repeat(65) + "0 * * * * *";
+        var body = new LinkedHashMap<String, Object>();
+        body.put("project_id", project.getId());
+        body.put("flow_canonical_name", flow.getCanonicalName());
+        body.put("feature_request", "Changed request");
+        body.put("target_branch", "main");
+        body.put("ai_session_mode", "isolated_attempt_sessions");
+        body.put("publish_mode", "local");
+        body.put("cron_expr", cron);
+        body.put("timezone", "UTC");
+        body.put("overlap_strategy", "skip");
+        mockMvc.perform(patch("/api/run-schedules/" + id).header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .string(org.hamcrest.Matchers.containsString("cron_expr")));
+        var after = runScheduleRepository.findById(id).orElseThrow();
+        Assertions.assertEquals(before.getFeatureRequest(), after.getFeatureRequest());
+        Assertions.assertEquals(before.getNextFireAt(), after.getNextFireAt());
+        Assertions.assertEquals(before.getResourceVersion(), after.getResourceVersion());
     }
 
     private UUID createSchedule() throws Exception {

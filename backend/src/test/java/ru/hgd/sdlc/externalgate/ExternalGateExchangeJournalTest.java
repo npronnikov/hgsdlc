@@ -45,8 +45,12 @@ class ExternalGateExchangeJournalTest {
         when(exchangeRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         when(exchangeRepository.findFirstByExecutionId(any())).thenReturn(Optional.empty());
         when(exchangeRepository.findByExecutionIdOrderBySequenceNoDesc(any())).thenReturn(List.of());
+        var executions = mock(ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository.class);
+        when(executions.findByIdForUpdate(executionId)).thenReturn(Optional.of(
+                ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionEntity.builder().id(executionId)
+                        .status(ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus.WAITING).build()));
         txService = new ExternalGateTxService(
-                mock(ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository.class),
+                executions,
                 exchangeRepository,
                 mock(ExecutionRunRepository.class),
                 mock(ExecutionNodeExecutionRepository.class),

@@ -255,3 +255,7 @@ databaseChangeLog:
       file: db/changelog/131-run-purge-audit.sql
   - include:
       file: db/changelog/132-benchmark-definitions.sql
+  - include:
+      file: db/changelog/133-run-schedule-error-message.sql
+  - include:
+      file: db/changelog/134-external-gate-settings-snapshot.sql

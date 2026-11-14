@@ -6,6 +6,7 @@ import { BugOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useEffect, useState } from 'react';
 import { TESTIDS } from '@shared/index';
+import { envVariableHint, envVariableLabel, type EnvField } from '@shared/lib/envVariables';
 import {
   ExternalGateSection,
   McpPreflightSection,
@@ -22,6 +23,7 @@ export interface RunDraftModalProps {
   starting: boolean;
   runDraftForm: FormInstance<DebugLaunchFormValues>;
   runDraftRequiredEnvVars: string[];
+  runDraftEnvFields?: EnvField[];
   /** Проект выбирается в модалке (паритет со страницей запуска). */
   projects: Array<{
     id: string;
@@ -131,6 +133,7 @@ export function RunDraftModal({
   starting,
   runDraftForm,
   runDraftRequiredEnvVars,
+  runDraftEnvFields,
   projects,
   selectedProjectId,
   onSelectedProjectIdChange,
@@ -365,8 +368,7 @@ export function RunDraftModal({
         {externalGateLoading && externalGateNodes.length === 0 && (
           <Typography.Text type="secondary">{t('runLaunch.externalGateLoading')}</Typography.Text>
         )}
-        <ExternalGateSection nodes={externalGateNodes} loading={externalGateLoading}
-          existingEnvKeys={runDraftRequiredEnvVars} />
+        <ExternalGateSection nodes={externalGateNodes} loading={externalGateLoading} requiredEnvKeys={runDraftRequiredEnvVars} />
         {runDraftRequiredEnvVars.length > 0 && (
           <div className="debug-launch-subsection">
             <h4>{t('flowDebug.cardTitleEnvVars')}</h4>
@@ -375,19 +377,14 @@ export function RunDraftModal({
               {runDraftRequiredEnvVars.map((key) => (
                 <Form.Item
                   key={key}
-                  label={`env.${key}`}
+                  label={envVariableLabel(runDraftEnvFields, key)}
                   name={['env', key]}
                   rules={[{ required: true, whitespace: true, message: t('flowDebug.ruleEnvValue', { key }) }]}
                 >
-                  <Input />
+                  <Input placeholder={envVariableHint(runDraftEnvFields, key)} />
                 </Form.Item>
               ))}
             </div>
-            {missingEnv.length > 0 && (
-              <Typography.Text type="warning">
-                {t('flowDebug.missingLaunchEnv', { names: missingEnv.join(', ') })}
-              </Typography.Text>
-            )}
           </div>
         )}
       </section>

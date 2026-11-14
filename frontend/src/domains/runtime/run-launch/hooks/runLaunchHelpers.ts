@@ -28,6 +28,8 @@ export function parseFlowSnapshot(flowYaml: unknown): ParsedFlowYaml {
     const parsed = parseYaml(String(flowYaml)) as
       | {
           nodes?: unknown[];
+          groups?: import('../../lib/types').FlowGroup[];
+          env_fields?: import('@shared/lib/envVariables').EnvField[];
           start_node_id?: string;
           startNodeId?: string;
           multirepository?: boolean;
@@ -44,6 +46,8 @@ export function parseFlowSnapshot(flowYaml: unknown): ParsedFlowYaml {
         start_node_id: parsed?.start_node_id || parsed?.startNodeId || '',
         multirepository: Boolean(parsed?.multirepository),
         nodes: rawNodes,
+        ...(parsed?.groups ? { groups: parsed.groups } : {}),
+        ...(parsed?.env_fields ? { env_fields: parsed.env_fields } : {}),
       },
       rawNodes,
     };

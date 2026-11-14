@@ -92,9 +92,7 @@ export function useRunLaunchPrefill(args: UseRunLaunchPrefillArgs): void {
       }
     }
     // Лишние env-ключи безвредны: бэкенд требует только required ⊆ provided
-    const env = Object.fromEntries(
-      Object.entries(prefill.env || {}).map(([key, value]) => [key, value == null ? '' : String(value)]),
-    );
+    const env = { ...prefill.env };
     form.setFieldValue('env', env);
 
     // Исторический выбор сверяется с текущим preflight в RunLaunchPage.

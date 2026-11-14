@@ -27,7 +27,7 @@
 ## Новое в 2.4
 
 - [Release notes 2.4.0](../releases/release-notes-2.4.0.md)
-- [Бенчмарки на завершённых Run](../benchmark-runs.md)
+- [Бенчмарки на завершённых Run](benchmarks/benchmark-runs.md)
 - [Проектные и глобальные MCP servers](flow-authoring/mcp.md)
 - [Flow Debug и продолжение с checkpoint](flow-authoring/validation-and-debug.md)
 - [Обновление с 2.3.1](../releases/upgrade-2.3.1-to-2.4.0.md)

@@ -258,8 +258,8 @@ public abstract class RuntimeIntegrationTestBase {
                 saved.getId(),
                 repoUrl,
                 "main",
-                saved.getCreatedAt(),
-                saved.getUpdatedAt()
+                java.sql.Timestamp.from(saved.getCreatedAt()),
+                java.sql.Timestamp.from(saved.getUpdatedAt())
         );
         return saved;
     }
@@ -276,8 +276,8 @@ public abstract class RuntimeIntegrationTestBase {
                 """,
                 id,
                 "Runtime Provider " + id,
-                now,
-                now
+                java.sql.Timestamp.from(now),
+                java.sql.Timestamp.from(now)
         );
         return id;
     }

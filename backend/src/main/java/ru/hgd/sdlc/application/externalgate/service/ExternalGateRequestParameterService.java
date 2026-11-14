@@ -11,6 +11,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
@@ -53,8 +54,12 @@ public class ExternalGateRequestParameterService {
                                           List<Map<String, String>> repositoryContext, UUID gateId, String callbackUrl) {
         if (run == null) throw new RequestParameterException("TEMPLATE_CONTEXT_UNAVAILABLE", "run");
         Map<String, Object> context = contexts.resolve(run, null);
+        Map<String, Object> environment = new LinkedHashMap<>();
+        if (context.get("env") instanceof Map<?, ?> supplied) {
+            supplied.forEach((key, value) -> environment.put(String.valueOf(key), value));
+        }
         return values.resolve(config.requestParameters(), Map.of(
-                "run", context.get("run"), "env", context.get("env"), "repositories", repositoryContext,
+                "run", context.get("run"), "env", environment, "repositories", repositoryContext,
                 "gate", Map.of("id", gateId == null ? "" : gateId.toString(),
                         "callback_url", callbackUrl == null ? "" : callbackUrl)));
     }

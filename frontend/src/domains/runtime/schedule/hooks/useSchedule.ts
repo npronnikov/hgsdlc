@@ -39,6 +39,7 @@ import type {
 } from '../model';
 import { useScheduleForm } from './useScheduleForm';
 import { useScheduleList } from './useScheduleList';
+import { useScheduleExternalGateBindings } from './useScheduleExternalGateBindings';
 import {
   EDITING_FLOW_SENTINEL,
   SCHEDULE_DEFAULT_TIMEZONE,
@@ -71,6 +72,7 @@ export interface UseScheduleResult {
   schedules: ScheduleRecord[];
   loading: boolean;
   submitting: boolean;
+  allowParallelRuns: boolean | null;
   // dialog state
   createOpen: boolean;
   editingSchedule: ScheduleRecord | null;
@@ -79,7 +81,13 @@ export interface UseScheduleResult {
   selectedFlowId: string | null;
   flowDetails: PipelineFlow | null;
   flowDetailsLoading: boolean;
+  flowDetailsError: string;
+  retryFlowDetails: () => void;
+  canSubmitSchedule: boolean;
+  dataReady: boolean;
+  gatePreflight: ReturnType<typeof useScheduleExternalGateBindings>;
   requiredEnvVars: string[];
+  envFields?: import('@shared/lib/envVariables').EnvField[];
   branchOverridesOpen: boolean;
   repositoryMappingOpen: boolean;
   repositoryAliasMapping: RepositoryAliasMapping;
@@ -167,7 +175,10 @@ export function useSchedule(): UseScheduleResult {
     setSelectedProjectId,
   });
 
+  const gatePreflight = useScheduleExternalGateBindings({ form: form.form, open: form.createOpen,
+    flows: form.flowOptions, editingSchedule: form.editingSchedule });
   const list = useScheduleList({
+    formReady: form.flowDetailsReady && gatePreflight.ready,
     form: form.form,
     flowById,
     flowIdByCanonicalName,
@@ -207,13 +218,20 @@ export function useSchedule(): UseScheduleResult {
     schedules: list.schedules,
     loading: list.loading,
     submitting: list.submitting,
+    allowParallelRuns: list.allowParallelRuns,
     createOpen: form.createOpen,
     editingSchedule: form.editingSchedule,
     selectedProjectId,
     selectedFlowId: form.selectedFlowId,
     flowDetails: form.flowDetails,
     flowDetailsLoading: form.flowDetailsLoading,
+    flowDetailsError: form.flowDetailsError,
+    retryFlowDetails: form.retryFlowDetails,
+    canSubmitSchedule: list.dataReady && !list.loading && form.flowDetailsReady && gatePreflight.ready,
+    dataReady: list.dataReady,
+    gatePreflight,
     requiredEnvVars: form.requiredEnvVars,
+    envFields: form.envFields,
     branchOverridesOpen: form.branchOverridesOpen,
     repositoryMappingOpen: form.repositoryMappingOpen,
     repositoryAliasMapping: form.repositoryAliasMapping,
@@ -246,7 +264,7 @@ export function useSchedule(): UseScheduleResult {
     setProjectFilter: list.setProjectFilter,
     setBranchOverridesOpen: form.setBranchOverridesOpen,
     setRepositoryMappingOpen: form.setRepositoryMappingOpen,
-    setSelectedProjectId,
+    setSelectedProjectId: form.handleProjectChange,
     setSelectedFlowId: form.setSelectedFlowId,
     handleRepositoryAliasesChange: form.handleRepositoryAliasesChange,
     handleFlowAliasMappingChange: form.handleFlowAliasMappingChange,

@@ -17,6 +17,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
 class ExternalAdapterConfigCompletionTest {
+    private RunExternalGateBindingRepository bindings;
     private ExternalGateProperties properties;
     private ExternalAdapterConfigService service;
     private FakeRepo repo;
@@ -33,7 +34,8 @@ class ExternalAdapterConfigCompletionTest {
                 new ru.hgd.sdlc.application.externalgate.model.RequestParameter("RETURN_URL", "${gate.callback_url}",
                         ru.hgd.sdlc.application.externalgate.model.RequestParameter.Location.BODY)));
         when(provider.parseAndValidate(anyString())).thenReturn(providerConfig);
-        service = new ExternalAdapterConfigService(repo, mock(RunExternalGateBindingRepository.class),
+        bindings = mock(RunExternalGateBindingRepository.class);
+        service = new ExternalAdapterConfigService(repo, bindings,
                 new ExternalGateProviderRegistry(List.of(provider)), mock(ExternalHttpTransportPort.class),
                 new SecretStorePort() {
                     public String store(byte[] value) { return "mem://secret"; }
@@ -45,6 +47,19 @@ class ExternalAdapterConfigCompletionTest {
     private ExternalAdapterConfigService.CreateCommand command(ExternalGateCompletionMode mode) {
         return new ExternalAdapterConfigService.CreateCommand(UUID.randomUUID(), "jenkins", "Jenkins",
                 "connection: {}", "outbound-secret", true, mode, null, null);
+    }
+
+    @Test
+    void activeBindingPreventsModeChangeButAllowsTimingChanges() {
+        var adapter = service.create(command(ExternalGateCompletionMode.POLLING));
+        when(bindings.existsByAdapterIdAndRunStatusIn(eq(adapter.getId()), any())).thenReturn(true);
+        assertThatThrownBy(() -> service.update(adapter.getId(), new ExternalAdapterConfigService.UpdateCommand(
+                null, null, null, null, ExternalGateCompletionMode.CALLBACK, null, null)))
+                .isInstanceOf(ru.hgd.sdlc.domain.shared.ConflictException.class);
+        var updated = service.update(adapter.getId(), new ExternalAdapterConfigService.UpdateCommand(
+                null, null, null, null, null, 3600, 60));
+        assertThat(updated.getCompletionTimeoutSeconds()).isEqualTo(3600);
+        assertThat(updated.getPollIntervalSeconds()).isEqualTo(60);
     }
 
     @Test

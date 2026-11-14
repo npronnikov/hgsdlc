@@ -55,6 +55,8 @@ export { formatRunConsoleUserRequest } from './runConsoleUserRequest';
 
 export { displayUserName } from './userFiles';
 
+export { hasRunStartFailure } from './runStartFailure';
+
 export {
   NOTIFIED_GATES_STORAGE_KEY,
   MAX_NOTIFIED_GATES,

@@ -50,6 +50,7 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 @SpringBootTest(classes = ru.hgd.sdlc.bootstrap.HgdSdlcApplication.class)
 @ActiveProfiles("test")
 class PerAttemptReworkTransitionIntegrationTest {
+    @Autowired ru.hgd.sdlc.application.project.port.out.ProjectRepository projects;
     @TempDir Path tempDir;
     @Autowired RunStateTxService state;
     @Autowired NodeExecutionTxService nodeTx;
@@ -286,7 +287,7 @@ class PerAttemptReworkTransitionIntegrationTest {
 
     private RunEntity newRun(String currentNodeId) {
         UUID id = UUID.randomUUID();
-        return state.createRun(id, UUID.randomUUID(), "main", "test-flow", "{}", null,
+        return state.createRun(id, ru.hgd.sdlc.runtime.support.RunTestProjects.activeProject(projects), "main", "test-flow", "{}", null,
                 RunLaunchSource.RUN_CONSOLE, AiSessionMode.ISOLATED_ATTEMPT_SESSIONS, null,
                 RunPublishMode.LOCAL, "work", RunPublishStatus.PENDING, RunPublishStatus.PENDING,
                 RunPublishStatus.PENDING, currentNodeId, "test", null, null, "[]", null,

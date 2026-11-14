@@ -162,9 +162,13 @@ class NotificationCliTest(unittest.TestCase):
                                 daemon=True,
                             )
                             reader.start()
+                            startup_line = startup.get(timeout=10)
+                            if not startup_line:
+                                _, stderr = process.communicate(timeout=5)
+                                self.fail(f"Adapter exited before startup (code {process.returncode}): {stderr}")
                             self.assertEqual(
                                 f"Notification adapter listening on http://0.0.0.0:{port}/webhook\n",
-                                startup.get(timeout=10),
+                                startup_line,
                             )
                             reader.join(timeout=1)
                             incoming = {

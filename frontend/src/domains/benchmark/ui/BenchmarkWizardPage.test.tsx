@@ -35,7 +35,7 @@ vi.mock('@domains/runtime/run-launch/api/runLaunchApi', () => ({
 vi.mock('@domains/runtime/flow-editor/api', () => ({
   fetchVersions: vi.fn().mockResolvedValue([{ flow_id: 'challenger', version: '1',
     canonical_name: 'challenger', status: 'published' }]),
-  fetchFlowVersion: vi.fn().mockResolvedValue({ flow_yaml: 'nodes:\n  - type: ai\n    instruction: "Use ${env.ticket_number}"\n' }),
+  fetchFlowVersion: vi.fn().mockResolvedValue({ flow_yaml: 'env_fields: [{key: ticket_number, title: Номер тикета, hint: "Например, PROJ-123"}]\nnodes:\n  - type: ai\n    instruction: "Use ${env.ticket_number}"\n' }),
   querySkills: vi.fn().mockResolvedValue([{ canonical: 'review@1', name: 'Review', version: '1',
     codingAgent: 'qwen', status: 'published', lifecycleStatus: 'active' }]),
   querySubagents: vi.fn().mockResolvedValue([{ canonical: 'security@1', name: 'Security', version: '1',
@@ -77,7 +77,7 @@ describe('BenchmarkWizardPage localization', () => {
     vi.mocked(fetchExternalGatePreflight).mockReset().mockResolvedValue([]);
     vi.mocked(fetchVersions).mockReset().mockResolvedValue([{ flow_id: 'challenger', version: '1',
       canonical_name: 'challenger', status: 'published' }]);
-    vi.mocked(fetchFlowVersion).mockReset().mockResolvedValue({ flow_yaml: 'nodes:\n  - type: ai\n    instruction: "Use ${env.ticket_number}"\n' });
+    vi.mocked(fetchFlowVersion).mockReset().mockResolvedValue({ flow_yaml: 'env_fields: [{key: ticket_number, title: Номер тикета, hint: "Например, PROJ-123"}]\nnodes:\n  - type: ai\n    instruction: "Use ${env.ticket_number}"\n' });
   });
 
   it('copies saved cases before changing the basket in the editor', async () => {
@@ -88,7 +88,7 @@ describe('BenchmarkWizardPage localization', () => {
       cases: [{ ...definition.basket.cases[0]!, id: 'case-copy' }] });
     vi.mocked(removeBasketCase).mockResolvedValue({ ...definition.basket, id: 'basket-copy', cases: [] });
     render(<MemoryRouter initialEntries={['/benchmark/new?benchmarkId=benchmark']}><BenchmarkWizardPage /></MemoryRouter>);
-    fireEvent.change(await screen.findByLabelText('env.ticket_number'), { target: { value: 'TICKET-42' } });
+    fireEvent.change(await screen.findByLabelText('Номер тикета'), { target: { value: 'TICKET-42' } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     fireEvent.click(await screen.findByRole('checkbox'));
@@ -100,7 +100,7 @@ describe('BenchmarkWizardPage localization', () => {
   it('saves benchmark configuration without creating a run', async () => {
     await i18n.changeLanguage('en');
     render(<MemoryRouter initialEntries={['/benchmark/new?benchmarkId=benchmark']}><BenchmarkWizardPage /></MemoryRouter>);
-    fireEvent.change(await screen.findByLabelText('env.ticket_number'), { target: { value: 'TICKET-42' } });
+    fireEvent.change(await screen.findByLabelText('Номер тикета'), { target: { value: 'TICKET-42' } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled());
@@ -161,7 +161,8 @@ describe('BenchmarkWizardPage localization', () => {
     await i18n.changeLanguage('ru');
     render(<MemoryRouter initialEntries={['/benchmark/new?benchmarkId=benchmark']}><BenchmarkWizardPage /></MemoryRouter>);
     expect(await screen.findByText('Сценарий 1 · эталон')).toBeInTheDocument();
-    const envInput = await screen.findByLabelText('env.ticket_number');
+    const envInput = await screen.findByLabelText('Номер тикета');
+    expect(envInput).toHaveAttribute('placeholder', 'Например, PROJ-123');
     expect(screen.getByRole('button', { name: 'Продолжить' })).toBeDisabled();
     fireEvent.change(envInput, { target: { value: 'TICKET-42' } });
     expect(screen.getByRole('button', { name: 'Продолжить' })).toBeEnabled();
@@ -211,6 +212,18 @@ describe('BenchmarkWizardPage localization', () => {
 
   });
 
+  it('keeps flow inputs without env_fields and does not add adapter inputs', async () => {
+    await i18n.changeLanguage('en');
+    vi.mocked(fetchFlowVersion).mockResolvedValue({ flow_yaml: 'nodes: [{type: ai, instruction: "Use env.ticket_number"}]' });
+    vi.mocked(fetchExternalGatePreflight).mockResolvedValue([{ node_id: 'approval', adapter_type: 'jenkins', status: 'ok',
+      active_adapters: [{ id: 'jenkins', display_name: 'Jenkins CI', referenced_env_keys: ['KEY'] }] }]);
+    render(<MemoryRouter initialEntries={['/benchmark/new?benchmarkId=benchmark']}><BenchmarkWizardPage /></MemoryRouter>);
+    fireEvent.change(await screen.findByLabelText('env.ticket_number'), { target: { value: 'TICKET-42' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled());
+    expect(screen.queryByLabelText('env.KEY')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Номер тикета')).not.toBeInTheDocument();
+  });
+
   it('requires an external gate adapter when the flow has multiple choices', async () => {
     await i18n.changeLanguage('en');
     vi.mocked(fetchExternalGatePreflight).mockResolvedValue([{ node_id: 'approval', adapter_type: 'webhook',
@@ -220,17 +233,17 @@ describe('BenchmarkWizardPage localization', () => {
     vi.mocked(getBenchmark).mockResolvedValue({ ...definition,
       config: { ...definition.config, gateMode: 'MANUAL' } });
     render(<MemoryRouter initialEntries={['/benchmark/new?benchmarkId=benchmark']}><BenchmarkWizardPage /></MemoryRouter>);
-    fireEvent.change(await screen.findByLabelText('env.ticket_number'), { target: { value: 'TICKET-42' } });
+    fireEvent.change(await screen.findByLabelText('Номер тикета'), { target: { value: 'TICKET-42' } });
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
     fireEvent.mouseDown(screen.getByText('Select adapter'));
     fireEvent.click(await screen.findByText('Adapter B'));
     expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled();
-    expect(screen.getAllByLabelText('env.ticket_number')).toHaveLength(1);
-    fireEvent.change(screen.getByLabelText('env.branch'), { target: { value: 'main' } });
+    expect(screen.getAllByLabelText('Номер тикета')).toHaveLength(1);
+    expect(screen.queryByLabelText('env.branch')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /6.*Results/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(updateBenchmark).toHaveBeenCalledWith('benchmark', 0, expect.objectContaining({
-      externalGateBindings: { approval: 'adapter-b' }, env: { ticket_number: 'TICKET-42', branch: 'main' },
+      externalGateBindings: { approval: 'adapter-b' }, env: { ticket_number: 'TICKET-42' },
     })));
   });
 
@@ -238,16 +251,16 @@ describe('BenchmarkWizardPage localization', () => {
     await i18n.changeLanguage('en');
     vi.mocked(fetchExternalGatePreflight).mockResolvedValue([{ node_id: 'approval', adapter_type: 'jenkins', status: 'ok',
       active_adapters: [{ id: 'jenkins', display_name: 'Jenkins CI', referenced_env_keys: ['branch'] }] }]);
-    vi.mocked(fetchFlowVersion).mockResolvedValue({ flow_yaml: 'nodes:\n  - id: implement\n    type: ai\n    mcp_refs: [docs]\n    instruction: "Use ${env.ticket_number}"\n' });
+    vi.mocked(fetchFlowVersion).mockResolvedValue({ flow_yaml: 'env_fields: [{key: ticket_number, title: Номер тикета, hint: "Например, PROJ-123"}]\nnodes:\n  - id: implement\n    type: ai\n    mcp_refs: [docs]\n    instruction: "Use ${env.ticket_number}"\n' });
     render(<MemoryRouter initialEntries={['/benchmark/new?benchmarkId=benchmark']}><BenchmarkWizardPage /></MemoryRouter>);
     const section = await screen.findByRole('region', { name: 'Launch parameters for Flow 2 · Challenger' });
     expect(within(section).queryByRole('button')).not.toBeInTheDocument();
     expect(within(section).getByRole('heading', { name: 'MCP references' })).toBeInTheDocument();
     expect(within(section).getByRole('heading', { name: 'Challenger models' })).toBeInTheDocument();
     expect(await within(section).findByText('docs')).toBeInTheDocument();
-    fireEvent.change(await within(section).findByLabelText('env.ticket_number'), { target: { value: 'TICKET-42' } });
+    fireEvent.change(await within(section).findByLabelText('Номер тикета'), { target: { value: 'TICKET-42' } });
     expect(await within(section).findByText('Jenkins CI')).toBeInTheDocument();
-    expect(within(section).getByLabelText('env.branch')).toBeInTheDocument();
+    expect(within(section).queryByLabelText('env.branch')).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled());
     expect(preflightMcpRefs).toHaveBeenCalledWith('project', 'challenger', expect.any(AbortSignal), false);
     expect(preflightRunModels).toHaveBeenCalledWith('project', 'challenger', undefined, expect.any(AbortSignal), false);
@@ -265,7 +278,7 @@ describe('BenchmarkWizardPage localization', () => {
     vi.mocked(fetchExternalGatePreflight).mockResolvedValue([{ node_id: 'approval', adapter_type: 'jenkins',
       status: 'missing', active_adapters: [] }]);
     render(<MemoryRouter initialEntries={['/benchmark/new?benchmarkId=benchmark']}><BenchmarkWizardPage /></MemoryRouter>);
-    fireEvent.change(await screen.findByLabelText('env.ticket_number'), { target: { value: 'TICKET-42' } });
+    fireEvent.change(await screen.findByLabelText('Номер тикета'), { target: { value: 'TICKET-42' } });
     expect(await screen.findByRole('alert')).toHaveTextContent('approval');
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Check adapters' })).not.toBeInTheDocument();
@@ -276,7 +289,7 @@ describe('BenchmarkWizardPage localization', () => {
     let resolveMcp!: (issues: Awaited<ReturnType<typeof preflightMcpRefs>>) => void;
     vi.mocked(preflightMcpRefs).mockImplementationOnce(() => new Promise(resolve => { resolveMcp = resolve; }));
     render(<MemoryRouter initialEntries={['/benchmark/new?benchmarkId=benchmark']}><BenchmarkWizardPage /></MemoryRouter>);
-    fireEvent.change(await screen.findByLabelText('env.ticket_number'), { target: { value: 'TICKET-42' } });
+    fireEvent.change(await screen.findByLabelText('Номер тикета'), { target: { value: 'TICKET-42' } });
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
     await act(async () => { resolveMcp([{ node_id: 'implement', mcp_ref: 'docs', code: 'MCP_REF_NOT_FOUND' }]); });
     expect(await screen.findByRole('alert')).toHaveTextContent('implement → docs');
@@ -287,7 +300,7 @@ describe('BenchmarkWizardPage localization', () => {
     await i18n.changeLanguage('en');
     vi.mocked(preflightRunModels).mockRejectedValueOnce(new Error('Model catalog unavailable'));
     render(<MemoryRouter initialEntries={['/benchmark/new?benchmarkId=benchmark']}><BenchmarkWizardPage /></MemoryRouter>);
-    fireEvent.change(await screen.findByLabelText('env.ticket_number'), { target: { value: 'TICKET-42' } });
+    fireEvent.change(await screen.findByLabelText('Номер тикета'), { target: { value: 'TICKET-42' } });
     expect(await screen.findByRole('alert')).toHaveTextContent('Model catalog unavailable');
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
   });
@@ -295,7 +308,7 @@ describe('BenchmarkWizardPage localization', () => {
     await i18n.changeLanguage('en');
     vi.mocked(getBenchmark).mockResolvedValue({ ...definition, config: { ...definition.config, runModel: 'other' } });
     render(<MemoryRouter initialEntries={['/benchmark/new?benchmarkId=benchmark']}><BenchmarkWizardPage /></MemoryRouter>);
-    fireEvent.change(await screen.findByLabelText('env.ticket_number'), { target: { value: 'TICKET-42' } });
+    fireEvent.change(await screen.findByLabelText('Номер тикета'), { target: { value: 'TICKET-42' } });
     const model = await screen.findByRole('combobox', { name: 'Challenger model' });
     expect(await screen.findByText('Model Y (other)')).toBeInTheDocument();
     fireEvent.mouseDown(model);

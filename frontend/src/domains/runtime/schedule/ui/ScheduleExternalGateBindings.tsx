@@ -1,25 +1,20 @@
-import { Alert, Form, Select, Spin, Typography } from 'antd';
-import type { FormInstance } from 'antd';
+import { Alert, Button, Form, Select, Spin, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
-import type { FlowOption, ScheduleRecord } from '../model';
+import type { ScheduleRecord } from '../model';
 import { useScheduleExternalGateBindings } from '../hooks/useScheduleExternalGateBindings';
-import { ExternalGateEnvironmentFields } from '@shared/ui/ExternalGateEnvironmentFields';
 
-export function ScheduleExternalGateBindings({ form, open, flows, editingSchedule, existingEnvKeys }: {
-  form: FormInstance;
+export function ScheduleExternalGateBindings({ state, open, editingSchedule }: {
+  state: ReturnType<typeof useScheduleExternalGateBindings>;
   open: boolean;
-  flows: FlowOption[];
   editingSchedule: ScheduleRecord | null;
-  existingEnvKeys?: string[];
 }): JSX.Element | null {
   const { t } = useTranslation();
-  const { projectId, flowName, nodes, loading, error } = useScheduleExternalGateBindings({
-    form, open, flows, editingSchedule,
-  });
+  const { projectId, flowName, nodes, loading, error, retry } = state;
 
   if (!open || !projectId || !flowName) return null;
   if (loading) return <Spin size="small" aria-label={t('schedule.externalGatesLoading')} />;
-  if (error) return <Alert type="error" showIcon message={error} />;
+  if (error) return <Alert type="error" showIcon message={t('schedule.requiredDataUnavailable')}
+    description={error} action={<Button onClick={retry}>{t('common.retry')}</Button>} />;
   if (nodes.length === 0) return null;
   return <div data-testid="schedule-external-gate-bindings">
     <Typography.Title level={5}>{t('schedule.externalGatesTitle')}</Typography.Title>
@@ -42,6 +37,5 @@ export function ScheduleExternalGateBindings({ form, open, flows, editingSchedul
             placeholder={t('schedule.externalGatesChoose')} />
         </Form.Item>;
     })}
-    <ExternalGateEnvironmentFields nodes={nodes} existingKeys={existingEnvKeys} />
   </div>;
 }

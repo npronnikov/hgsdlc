@@ -8,6 +8,7 @@ import { Handle, Position, type NodeProps } from 'reactflow';
 import { useTranslation } from 'react-i18next';
 
 import type { FlowNodeData, FlowNodeKind } from '../lib/types';
+import { FlowGroup } from './FlowGroup';
 
 // Названия типов узлов не переводятся (en.json — источник формулировок):
 // это терминология платформы и в YAML она совпадает с kind'ами.
@@ -131,7 +132,7 @@ function FlowNodeComponent({ data, isConnectable, selected }: NodeProps<FlowNode
   const titleAttr = typeof nodeData.title === 'string' ? nodeData.title : undefined;
   return (
     <div
-      className={`flow-node ${visuals.variant || nodeData.variant || ''} ${hasCustomRoute ? 'flow-node-has-custom-route' : ''} ${connectionStateClass} ${statusClass} ${selected ? 'is-selected' : ''} ${validationErrorCount > 0 ? 'is-invalid' : ''}`}
+      className={`flow-node ${nodeData.suppressRunPulse ? 'suppress-run-pulse' : ''} ${visuals.variant || nodeData.variant || ''} ${hasCustomRoute ? 'flow-node-has-custom-route' : ''} ${connectionStateClass} ${statusClass} ${selected ? 'is-selected' : ''} ${validationErrorCount > 0 ? 'is-invalid' : ''}`}
     >
       <Handle
         id="easy-connect-source"
@@ -247,4 +248,4 @@ function FlowNodeComponent({ data, isConnectable, selected }: NodeProps<FlowNode
 
 export const FlowNode = memo(FlowNodeComponent);
 
-export const nodeTypes = { flowNode: FlowNode };
+export const nodeTypes = { flowNode: FlowNode, flowGroup: FlowGroup };

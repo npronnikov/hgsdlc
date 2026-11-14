@@ -15,6 +15,8 @@ import java.util.UUID;
 @Transactional
 public class RunScheduleRepositoryImpl implements ExecutionRunScheduleRepository {
     private final RunScheduleJpaRepository repository;
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
 
     public RunScheduleRepositoryImpl(RunScheduleJpaRepository repository) {
         this.repository = repository;
@@ -33,6 +35,13 @@ public class RunScheduleRepositoryImpl implements ExecutionRunScheduleRepository
     @Override
     public Optional<RunScheduleEntity> findById(UUID id) {
         return repository.findById(id);
+    }
+
+    @Override
+    public Optional<RunScheduleEntity> findByIdForUpdate(UUID id) {
+        var schedule = repository.findById(id);
+        schedule.ifPresent(value -> entityManager.refresh(value, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE));
+        return schedule;
     }
 
     @Override
@@ -67,6 +76,11 @@ public class RunScheduleRepositoryImpl implements ExecutionRunScheduleRepository
                 now,
                 pageable
         );
+    }
+
+    @Override
+    public List<RunScheduleEntity> findDispatchCandidates(Instant now, UUID afterId, Pageable pageable) {
+        return repository.findDispatchCandidates(now, afterId, pageable);
     }
 
     @Override

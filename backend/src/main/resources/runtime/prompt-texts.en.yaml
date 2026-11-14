@@ -46,7 +46,12 @@ sections:
   # Inserted last when node skill_refs are present.
   skills_list_header: "Use connected skills:"
   # Inserted last when node subagent_refs are present.
-  subagents_list_header: "Use connected subagents:"
+  subagents_list_header: |-
+    Use the subagents listed below to carry out the task.
+    Wait for every subagent you launch to finish and incorporate its result into the step outcome. Only then save `step-summary.json` and send your final response.
+    For background tasks, use the available tools to wait and check their status. If a wait times out while a task is still running, keep waiting.
+
+    Connected subagents:
 
 inputs:
   # Added for artifact_ref when artifact key cannot be resolved. Placeholder: {path}

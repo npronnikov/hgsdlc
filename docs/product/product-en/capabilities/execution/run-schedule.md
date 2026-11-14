@@ -33,7 +33,11 @@ Set a schedule when you need the same process regularly. For example, you can ru
 | --- | --- |
 | `SKIP` | The new Run is skipped. |
 | `QUEUE_ONE` | One pending Run is retained. |
-| `START_ANYWAY` | A new Run is created in parallel. |
+| `START_ANYWAY` | A new Run is created in parallel if global settings permit it. |
+
+Global parallel-run restrictions take precedence. When the same project and target branch are occupied, `SKIP` consumes the window, `QUEUE_ONE` waits, and `START_ANYWAY` reports a block. Manual Runs and other schedules also count. When parallel Runs are allowed, `SKIP` and `QUEUE_ONE` still account for active Runs from their own schedule.
+
+The form warns when `START_ANYWAY` is selected while parallel Runs are disabled. The schedule list shows the error code and reason, including the blocking Run ID and status. “Run now” makes an immediate attempt without queuing it and also respects the global restriction.
 
 ## Things to consider
 

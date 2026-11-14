@@ -48,6 +48,7 @@ class RunStatusClassificationTest {
         Assertions.assertEquals(active, parallelBlocking);
         Assertions.assertEquals(active, scheduleOverlapBlocking);
         Assertions.assertEquals(List.of(
+                RunStatus.CREATED,
                 RunStatus.RUNNING,
                 RunStatus.QUEUED,
                 RunStatus.WAITING_GATE,

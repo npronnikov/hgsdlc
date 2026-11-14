@@ -17,6 +17,10 @@ import java.util.function.Consumer;
 public interface ExecutionStartUseCase {
     RunEntity createRun(CreateRunCommand command, User user);
 
+    ru.hgd.sdlc.application.execution.service.PreparedRunCreation prepareRun(CreateRunCommand command, User user);
+
+    boolean canAcceptStart();
+
     void dispatchStartRun(UUID runId);
 
     RunEntity resumeRun(UUID runId);

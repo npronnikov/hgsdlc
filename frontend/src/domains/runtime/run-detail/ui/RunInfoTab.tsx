@@ -17,7 +17,7 @@ import {
   formatRunConsoleUserRequest,
   StatusTag,
 } from '@shared/index';
-import { displayUserName } from '@domains/runtime/lib';
+import { displayUserName, hasRunStartFailure } from '@domains/runtime/lib';
 import { formatDateTime, formatRunElapsed, type RunLike } from '../model';
 
 // Изолированный тикер длительности run: ре-рендерится раз в секунду только сам,
@@ -124,7 +124,7 @@ export function RunInfoTab({
       <Descriptions.Item label={t('runInfo.acpPid')}>
         <span className="mono">{run?.acp_process_pid || '—'}</span>
       </Descriptions.Item>
-      {run?.status === 'crashed' && (
+      {run?.status === 'crashed' && !hasRunStartFailure(run) && !run?.cleared_at && (
         <Descriptions.Item label={t('runInfo.recovery')}>
           <Button type="primary" onClick={onRecoverRun} loading={recoverRunLoading}>
             {t('runInfo.recoverRun')}

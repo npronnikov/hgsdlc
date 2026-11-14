@@ -39,6 +39,7 @@ public enum RunStatus {
             CRASHED
     );
     private static final List<RunStatus> RESTART_RECOVERY_STATUSES = List.of(
+            CREATED,
             RUNNING,
             QUEUED,
             WAITING_GATE,

@@ -1259,7 +1259,8 @@ public class RuntimeController {
             @JsonProperty("live_processes") int liveProcesses,
             @JsonProperty("by_agent") Map<String, Integer> byAgent,
             @JsonProperty("processes") List<AcpRuntimeProcessResponse> processes,
-            @JsonProperty("assistant_live_sessions") int assistantLiveSessions
+            @JsonProperty("assistant_live_sessions") int assistantLiveSessions,
+            @JsonProperty("benchmark_live_sessions") int benchmarkLiveSessions
     ) {}
 
     public record AcpRuntimeProcessResponse(

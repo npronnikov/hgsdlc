@@ -26,6 +26,7 @@ import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @ActiveProfiles("test")
 class PerAttemptCheckpointIntegrationTest {
+    @Autowired ru.hgd.sdlc.application.project.port.out.ProjectRepository projects;
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
@@ -58,7 +59,7 @@ class PerAttemptCheckpointIntegrationTest {
 
         UUID newRunId = UUID.randomUUID();
         runStateTxService.createRun(
-                newRunId, UUID.randomUUID(), "main", "new-flow", "{}", null,
+                newRunId, ru.hgd.sdlc.runtime.support.RunTestProjects.activeProject(projects), "main", "new-flow", "{}", null,
                 RunLaunchSource.RUN_CONSOLE, AiSessionMode.ISOLATED_ATTEMPT_SESSIONS,
                 null, RunPublishMode.LOCAL, "main", RunPublishStatus.PENDING,
                 RunPublishStatus.PENDING, RunPublishStatus.PENDING, "step", "new request",

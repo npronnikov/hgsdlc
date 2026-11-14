@@ -56,14 +56,14 @@ public class ExternalGateBindingService {
                 .orElseThrow(() -> new ValidationException(
                         "Cannot resolve project for run " + runId + " — external gate binding impossible"));
         UUID projectId = run.getProjectId();
-        for (NodeModel node : flowModel.getNodes()) {
-            if (node == null || !isExternalGateNode(node)) {
-                continue;
-            }
-            if (bindingRepository.findByRunIdAndNodeId(runId, node.getId()).isPresent()) {
-                continue;
-            }
-            AdapterSelection selection = resolveAdapter(node, projectId, explicitChoices);
+        var selections = flowModel.getNodes().stream().filter(node -> node != null && isExternalGateNode(node))
+                .filter(node -> bindingRepository.findByRunIdAndNodeId(runId, node.getId()).isEmpty())
+                .map(node -> Map.entry(node, resolveAdapter(node, projectId, explicitChoices)))
+                .sorted(java.util.Comparator.comparing(entry -> entry.getValue().adapter().getId()))
+                .toList();
+        for (var entry : selections) {
+            NodeModel node = entry.getKey();
+            AdapterSelection selection = entry.getValue();
             ExternalAdapterConfigEntity locked = configRepository.lockById(selection.adapter().getId())
                     .orElseThrow(() -> new ConflictException("External Gate adapter is unavailable: "
                             + selection.adapter().getId()));
@@ -78,6 +78,9 @@ public class ExternalGateBindingService {
                     .adapterId(locked.getId())
                     .configYaml(locked.getConfigYaml())
                     .configSha256(locked.getConfigSha256())
+                    .completionMode(locked.getCompletionMode())
+                    .completionTimeoutSeconds(locked.getCompletionTimeoutSeconds())
+                    .pollIntervalSeconds(locked.getPollIntervalSeconds())
                     .bindingSource(selection.source())
                     .boundAt(Instant.now())
                     .build());

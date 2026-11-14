@@ -47,6 +47,7 @@ import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowGroupModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -297,6 +298,7 @@ class RunLifecycleServiceTest {
         Assertions.assertTrue(ex.getMessage().contains("Cannot start run for target branch 'main'"));
         Assertions.assertTrue(ex.getMessage().contains("blocking run " + blockingRunId));
         Assertions.assertTrue(ex.getMessage().contains("status running"));
+        Assertions.assertInstanceOf(ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException.class, ex);
     }
 
     @Test
@@ -870,6 +872,11 @@ class RunLifecycleServiceTest {
                 .nodes(List.of(draftNode))
                 .build();
 
+        flowModel.setGroups(List.of(new FlowGroupModel("specification", "Specification")));
+        flowModel.setEnvFields(List.of(new ru.hgd.sdlc.application.catalog.workflow.result.FlowEnvFieldModel(
+                "check_name", "Название проверки", "Например, Проверка Jenkins")));
+        draftNode.setGroupId("specification");
+
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
         Mockito.when(flowVersionRepository.findFirstByCanonicalName("my-flow@1.0"))
                 .thenReturn(Optional.of(flowVersion));
@@ -968,6 +975,9 @@ class RunLifecycleServiceTest {
         FlowModel savedSnapshot = objectMapper.readValue(flowSnapshotCaptor.getValue(), FlowModel.class);
         NodeModel savedNode = savedSnapshot.getNodes().getFirst();
 
+        Assertions.assertEquals(List.of(new FlowGroupModel("specification", "Specification")), savedSnapshot.getGroups());
+        Assertions.assertEquals("specification", savedNode.getGroupId());
+        Assertions.assertEquals(flowModel.getEnvFields(), savedSnapshot.getEnvFields());
         Assertions.assertEquals("main/docs/input.md", savedNode.getExecutionContext().getFirst().getPath());
         Assertions.assertEquals("notes/input.md", savedNode.getExecutionContext().get(1).getPath());
         Assertions.assertEquals("main/openspec/changes/*/proposal.md", savedNode.getProducedArtifacts().getFirst().getPath());
@@ -1426,8 +1436,9 @@ class RunLifecycleServiceTest {
         Assertions.assertEquals("repository_branch_overrides contains unselected alias: frontend", ex.getMessage());
     }
 
-    @Test
-    void createRunDeletesFreshWorkspaceWhenRunInsertFails() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"absent", "committed", "unavailable"})
+    void createRunDeletesFreshWorkspaceOnlyAfterConfirmedAbsence(String outcome) throws Exception {
         UUID projectId = UUID.randomUUID();
         arrangeSuccessfulCreateRun(projectId, List.of(
                 projectRepository(projectId, "main", "https://git.example.com/main.git", "main")
@@ -1444,6 +1455,13 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any()
         )).thenThrow(insertFailure);
+        if (outcome.equals("unavailable")) {
+            Mockito.when(runStateTxService.isRunAbsentAfterCreation(Mockito.any(), Mockito.any()))
+                    .thenThrow(new IllegalStateException("database unavailable"));
+        } else {
+            Mockito.when(runStateTxService.isRunAbsentAfterCreation(Mockito.any(), Mockito.any()))
+                    .thenReturn(outcome.equals("absent"));
+        }
         Path runRoot = Path.of("/tmp/workspace/runs/run-1");
         Path userCtxDir = runRoot.resolve(".hgsdlc/user_ctx");
         Mockito.when(workspaceFs.exists(runRoot)).thenReturn(true);
@@ -1472,6 +1490,10 @@ class RunLifecycleServiceTest {
         RuntimeException thrown = Assertions.assertThrows(RuntimeException.class, () -> service.createRun(command, null));
 
         Assertions.assertSame(insertFailure, thrown);
+        if (!outcome.equals("absent")) {
+            Mockito.verify(workspacePort, Mockito.never()).deleteIfExists(Mockito.any());
+            return;
+        }
         Mockito.verify(workspacePort).deleteIfExists(userCtxDir.resolve("spec.md"));
         Mockito.verify(workspacePort).deleteIfExists(userCtxDir);
         Mockito.verify(workspacePort).deleteIfExists(runRoot.resolve(".hgsdlc"));
@@ -2453,6 +2475,8 @@ class RunLifecycleServiceTest {
                 RunStatus.restartRecoveryStatuses()
         )).thenReturn(List.of(runningRun));
 
+        Mockito.when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
+                .thenReturn(List.of(NodeExecutionEntity.builder().id(UUID.randomUUID()).build()));
         service.recoverActiveRuns();
 
         Mockito.verify(runStateTxService).markRunCrashed(runId, "backend_restart_reconciliation");
@@ -2578,6 +2602,8 @@ class RunLifecycleServiceTest {
                     return runningRun;
                 });
 
+        Mockito.when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId))
+                .thenReturn(List.of(NodeExecutionEntity.builder().id(UUID.randomUUID()).build()));
         service.recoverActiveRuns();
 
         // markRunCrashed mutated the shared instance to CRASHED (terminal) before the

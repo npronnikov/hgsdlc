@@ -45,8 +45,7 @@ public class ExternalGatePollingWorker {
 
     private final ExternalGateExecutionRepository executionRepository;
     private final RunExternalGateBindingRepository bindingRepository;
-    private final ExternalAdapterConfigRepository adapterConfigRepository;
-    private final SecretStorePort secretStore;
+    private final ExternalAdapterRuntimeAccess runtimeAccess;
     private final ExecutionRunRepository runRepository;
     private final ExternalGateProviderRegistry providerRegistry;
     private final ExternalHttpTransportPort transport;
@@ -57,8 +56,7 @@ public class ExternalGatePollingWorker {
     public ExternalGatePollingWorker(
             ExternalGateExecutionRepository executionRepository,
             RunExternalGateBindingRepository bindingRepository,
-            ExternalAdapterConfigRepository adapterConfigRepository,
-            SecretStorePort secretStore,
+            ExternalAdapterRuntimeAccess runtimeAccess,
             ExecutionRunRepository runRepository,
             ExternalGateProviderRegistry providerRegistry,
             ExternalHttpTransportPort transport,
@@ -68,8 +66,7 @@ public class ExternalGatePollingWorker {
     ) {
         this.executionRepository = executionRepository;
         this.bindingRepository = bindingRepository;
-        this.adapterConfigRepository = adapterConfigRepository;
-        this.secretStore = secretStore;
+        this.runtimeAccess = runtimeAccess;
         this.runRepository = runRepository;
         this.providerRegistry = providerRegistry;
         this.transport = transport;
@@ -83,6 +80,7 @@ public class ExternalGatePollingWorker {
         if (!startupRecovered) return;
         // deadline-свип до опроса: в пределах тика просроченный гейт должен
         // уйти в on_timeout раньше, чем опрос увидит опоздавший результат
+        validateCallbackTokens();
         sweepDeadlines();
         pollDue();
         sweepStuckResolving();
@@ -121,22 +119,22 @@ public class ExternalGatePollingWorker {
                 log.error("external_gate_terminal_recovery_failed executionId={}", execution.getId(), ex);
             }
         }
+        validateCallbackTokens();
         startupRecovered = true;
     }
 
     private void pollOne(ExternalGateExecutionEntity execution) {
         ExternalGateProviderPort provider = providerRegistry.require(execution.getProviderType());
         ExternalGateProviderPort.ProviderConfig config;
-        ExternalAdapterConfigEntity adapter;
+        int pollInterval;
         String secret;
         try {
-            String configYaml = bindingRepository.findById(execution.getBindingId())
-                    .orElseThrow(() -> new IllegalStateException("Binding not found: " + execution.getBindingId()))
-                    .getConfigYaml();
-            config = provider.parseAndValidate(configYaml);
-            adapter = adapterConfigRepository.findById(execution.getAdapterId())
-                    .orElseThrow(() -> new IllegalStateException("Adapter not found: " + execution.getAdapterId()));
-            secret = resolveSecret(adapter);
+            var binding = bindingRepository.findById(execution.getBindingId())
+                    .orElseThrow(() -> new IllegalStateException("Binding not found: " + execution.getBindingId()));
+            config = provider.parseAndValidate(binding.getConfigYaml());
+            var access = runtimeAccess.read(execution.getAdapterId(), execution.getCompletionMode());
+            secret = access.secret();
+            pollInterval = ExternalGateSettingsSnapshot.pollSeconds(execution, binding, access.adapter());
         } catch (RuntimeException setupFailure) {
             // Пропавший секрет/битый конфиг — техническая ошибка гейта: без этого
             // опрос молча ретраился бы каждый тик до deadline (лог-шум и зависший ран)
@@ -163,13 +161,13 @@ public class ExternalGatePollingWorker {
                 outcome = provider.parsePollResponse(config, response);
             } catch (ExternalGateProviderPort.ProtocolException ex) {
                 if (ex.isRetryable()) {
-                    reschedule(execution, adapter.getPollIntervalSeconds(), 1);
+                    reschedule(execution, pollInterval, 1);
                     return;
                 }
                 if ("LOCATOR_LOST".equals(ex.code())) {
                     // 404 queue item (гонка GC Jenkins): job мог уже выполняться —
                     // гасить нельзя, повторяем опрос с удвоенным интервалом
-                    reschedule(execution, adapter.getPollIntervalSeconds(), 2);
+                    reschedule(execution, pollInterval, 2);
                     return;
                 }
                 journalPoll(execution, request, response, "ERROR", ex.code());
@@ -179,7 +177,7 @@ public class ExternalGatePollingWorker {
             if (outcome instanceof ExternalGateProviderPort.PollPending pending) {
                 journalPoll(execution, request, response, "PENDING", null);
                 txService.recordPollPending(execution.getId(), pending.phase(), pending.locator(),
-                        Instant.now().plusSeconds(adapter.getPollIntervalSeconds()));
+                        Instant.now().plusSeconds(pollInterval));
             } else if (outcome instanceof ExternalGateProviderPort.PollTerminal terminal) {
                 ExternalGateExchangeEntity exchange = journalPoll(execution, request, response, "TERMINAL", null);
                 resolutionService.resolveTerminal(execution.getId(), terminal.terminal(), "POLL",
@@ -188,7 +186,7 @@ public class ExternalGatePollingWorker {
         } catch (ExternalHttpTransportPort.ExternalGateTransportException ex) {
             log.warn("external_gate_poll_transport_failed executionId={}: {}",
                     execution.getId(), ex.getMessage());
-            reschedule(execution, adapter.getPollIntervalSeconds(), 1);
+            reschedule(execution, pollInterval, 1);
         }
     }
 
@@ -326,7 +324,7 @@ public class ExternalGatePollingWorker {
                     config,
                     new ExternalGateProviderPort.ProviderExecutionState(
                             execution.getExternalPhase(), execution.getExternalLocator()),
-                    resolveSecret(adapterConfigFor(execution)));
+                    runtimeAccess.read(execution.getAdapterId(), execution.getCompletionMode()).secret());
             if (request.isPresent()) {
                 transport.execute(request.get(), properties.getHttpTimeout());
             }
@@ -335,16 +333,14 @@ public class ExternalGatePollingWorker {
         }
     }
 
-    private ExternalAdapterConfigEntity adapterConfigFor(ExternalGateExecutionEntity execution) {
-        return adapterConfigRepository.findById(execution.getAdapterId())
-                .orElseThrow(() -> new IllegalStateException("Adapter not found: " + execution.getAdapterId()));
-    }
-
-    private String resolveSecret(ExternalAdapterConfigEntity adapter) {
-        try {
-            return new String(secretStore.resolve(adapter.getSecretRef()), StandardCharsets.UTF_8);
-        } catch (RuntimeException ex) {
-            throw new IllegalStateException("SECRET_UNAVAILABLE: " + ex.getMessage(), ex);
+    private void validateCallbackTokens() {
+        for (var execution : executionRepository.findByStatusIn(ACTIVE_STATUSES)) {
+            if (execution.getCompletionMode() != ru.hgd.sdlc.domain.externalgate.ExternalGateCompletionMode.CALLBACK) continue;
+            try {
+                runtimeAccess.validateCallbackToken(execution.getAdapterId(), execution.getCompletionMode());
+            } catch (RuntimeException ex) {
+                resolutionService.technicalFailure(execution.getId(), "CALLBACK_TOKEN_MISSING", ex.getMessage());
+            }
         }
     }
 }

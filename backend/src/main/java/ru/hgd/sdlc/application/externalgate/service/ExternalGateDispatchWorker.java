@@ -43,8 +43,7 @@ public class ExternalGateDispatchWorker {
 
     private final ExternalGateExecutionRepository executionRepository;
     private final RunExternalGateBindingRepository bindingRepository;
-    private final ExternalAdapterConfigRepository adapterConfigRepository;
-    private final SecretStorePort secretStore;
+    private final ExternalAdapterRuntimeAccess runtimeAccess;
     private final ExternalGateProviderRegistry providerRegistry;
     private final ExternalHttpTransportPort transport;
     private final ExternalGateTxService txService;
@@ -56,8 +55,7 @@ public class ExternalGateDispatchWorker {
     public ExternalGateDispatchWorker(
             ExternalGateExecutionRepository executionRepository,
             RunExternalGateBindingRepository bindingRepository,
-            ExternalAdapterConfigRepository adapterConfigRepository,
-            SecretStorePort secretStore,
+            ExternalAdapterRuntimeAccess runtimeAccess,
             ExternalGateProviderRegistry providerRegistry,
             ExternalHttpTransportPort transport,
             ExternalGateTxService txService,
@@ -68,8 +66,7 @@ public class ExternalGateDispatchWorker {
     ) {
         this.executionRepository = executionRepository;
         this.bindingRepository = bindingRepository;
-        this.adapterConfigRepository = adapterConfigRepository;
-        this.secretStore = secretStore;
+        this.runtimeAccess = runtimeAccess;
         this.providerRegistry = providerRegistry;
         this.transport = transport;
         this.txService = txService;
@@ -137,31 +134,21 @@ public class ExternalGateDispatchWorker {
             resolutionService.technicalFailure(execution.getId(), "CONFIG_INVALID", ex.getMessage());
             return;
         }
-        ExternalAdapterConfigEntity adapter = adapterConfigRepository.findById(execution.getAdapterId())
-                .orElse(null);
-        if (adapter == null) {
-            resolutionService.technicalFailure(execution.getId(), "EXTERNAL_ADAPTER_MISSING",
-                    "Adapter config not found: " + execution.getAdapterId());
-            return;
-        }
         String secret;
+        int pollInterval;
+        ExternalGateCompletionMode completionMode = execution.getCompletionMode();
         try {
-            secret = resolveSecret(adapter);
+            var access = runtimeAccess.read(execution.getAdapterId(), completionMode);
+            secret = access.secret();
+            pollInterval = ExternalGateSettingsSnapshot.pollSeconds(execution, binding, access.adapter());
         } catch (RuntimeException ex) {
-            // Секрет недоступен — техническая ошибка, а не retry: иначе execution
-            // клеймился бы каждые 5с без инкремента попыток до самого deadline
-            log.error("external_gate_dispatch_secret_failed executionId={}", execution.getId(), ex);
-            resolutionService.technicalFailure(execution.getId(), "SECRET_UNAVAILABLE", ex.getMessage());
+            String code = ex.getMessage() != null && ex.getMessage().contains(":")
+                    ? ex.getMessage().split(":", 2)[0] : "CONFIG_INVALID";
+            resolutionService.technicalFailure(execution.getId(), code, ex.getMessage());
             return;
         }
-
-        ExternalGateCompletionMode completionMode = adapter.getCompletionMode();
-        // Двойной контракт: generic /callback/{runId}/{gateId} (шарится в UI
-        // адаптера) и провайдеро-специфичный /callback/{providerType}.
-        // Callback URL and attempt ID are available to explicit YAML parameters only.
         String callbackUrl = completionMode == ExternalGateCompletionMode.CALLBACK
-                ? buildGenericCallbackUrl(execution)
-                : null;
+                ? execution.getCallbackUrl() : null;
 
         ExternalGateProviderPort.ExternalGateHttpRequest request;
         try {
@@ -213,7 +200,7 @@ public class ExternalGateDispatchWorker {
                 // Сначала фиксируем принятие: сбой журнала не должен оставлять execution
                 // в DISPATCHING с неизвестной доставкой.
                 Instant nextPollAt = completionMode == ExternalGateCompletionMode.POLLING
-                        ? Instant.now().plusSeconds(adapter.getPollIntervalSeconds())
+                        ? Instant.now().plusSeconds(pollInterval)
                         : null;
                 txService.triggerAccepted(execution.getId(), outcome.queueUrl(), nextPollAt);
                 ExternalGateExchangeJournalHelper.appendTriggerQuietly(txService, execution, journalRequest, response,
@@ -272,14 +259,6 @@ public class ExternalGateDispatchWorker {
     private String buildGenericCallbackUrl(ExternalGateExecutionEntity execution) {
         return ExternalGateTxService.genericCallbackUrl(
                 properties.getPublicBaseUrl(), execution.getRunId(), execution.getId());
-    }
-
-    private String resolveSecret(ExternalAdapterConfigEntity adapter) {
-        try {
-            return new String(secretStore.resolve(adapter.getSecretRef()), StandardCharsets.UTF_8);
-        } catch (RuntimeException ex) {
-            throw new IllegalStateException("SECRET_UNAVAILABLE: " + ex.getMessage(), ex);
-        }
     }
 
     /** Малый helper для журналирования триггера, чтобы не раздувать dispatchOne. */

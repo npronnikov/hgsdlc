@@ -57,6 +57,8 @@ public class BenchmarkDispatcher {
     private final ExecutionApproveUseCase approvals;
     private final ExecutionGateInstanceRepository gates;
     private final ObjectMapper json;
+    @org.springframework.beans.factory.annotation.Autowired
+    private ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission startupAdmission;
 
     private record QueuedCase(UUID id, UUID benchmarkRunId, UUID sourceRunId, UUID candidateRunId,
                               String manifestJson, String featureRequest, String challengerFlow,
@@ -65,6 +67,7 @@ public class BenchmarkDispatcher {
     @Scheduled(fixedDelayString = "${benchmark.dispatch-interval-ms:5000}",
             initialDelayString = "${benchmark.dispatch-initial-delay-ms:15000}")
     public void tick() {
+        if (startupAdmission != null && !startupAdmission.isReady()) return;
         for (QueuedCase candidate : pending()) {
             try { prepareAndLaunch(candidate); }
             catch (RuntimeException ex) {

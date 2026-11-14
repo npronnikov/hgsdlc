@@ -16,6 +16,10 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface RunScheduleJpaRepository extends JpaRepository<RunScheduleEntity, UUID> {
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select s from RunScheduleEntity s where s.id = :id")
+    Optional<RunScheduleEntity> findByIdForUpdate(@Param("id") UUID id);
+
     List<RunScheduleEntity> findAllByOrderByCreatedAtDesc();
 
     @Query("""
@@ -59,7 +63,17 @@ public interface RunScheduleJpaRepository extends JpaRepository<RunScheduleEntit
             Pageable pageable
     );
 
-    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("""
+            select s from RunScheduleEntity s
+            where s.status = ru.hgd.sdlc.domain.execution.RunScheduleStatus.ACTIVE
+              and (s.nextFireAt <= :now or s.queueOnePending = true)
+              and (:afterId is null or s.id > :afterId)
+            order by s.id
+            """)
+    List<RunScheduleEntity> findDispatchCandidates(@Param("now") Instant now,
+            @Param("afterId") UUID afterId, Pageable pageable);
+
+    @Modifying(flushAutomatically = true)
     @Query("""
             update RunScheduleEntity s
             set s.lastRunStatus = :lastRunStatus,

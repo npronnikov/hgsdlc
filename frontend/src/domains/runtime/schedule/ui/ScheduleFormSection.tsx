@@ -12,8 +12,10 @@
  */
 
 import { useEffect } from 'react';
-import { Button, Card, Form, Input, Modal, Select } from 'antd';
+import { Alert, Button, Card, Form, Input, Modal, Select } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { OptionalEnvironmentFields } from '@shared/ui/OptionalEnvironmentFields';
+import { envVariableHint, envVariableLabel } from '@shared/lib/envVariables';
 import type { UseScheduleResult } from '../hooks';
 import { ScheduleExternalGateBindings } from './ScheduleExternalGateBindings';
 import {
@@ -61,6 +63,7 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
   } = vm;
 
   const overlapLabelMap = overlapLabels(t);
+  const overlapStrategy = Form.useWatch('overlap_strategy', form);
   const gateModeLabelMap = gateModeLabels(t);
 
   // Серверное правило CreateRunValidator (валидация командой едина для прямых
@@ -82,10 +85,17 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
       onCancel={closeDialog}
       onOk={() => void submitSchedule()}
       confirmLoading={submitting}
+      okButtonProps={{ disabled: !vm.canSubmitSchedule }}
       width={760}
       okText={editingSchedule ? t('common.save') : t('common.create')}
     >
       <Form form={form} layout="vertical">
+        {vm.flowDetailsError && <Alert type="error" showIcon
+          message={t('schedule.requiredDataUnavailable')} description={vm.flowDetailsError}
+          action={<Button onClick={vm.retryFlowDetails}>{t('common.retry')}</Button>} />}
+        {!vm.dataReady && !vm.loading && <Alert type="error" showIcon
+          message={t('schedule.requiredDataUnavailable')}
+          action={<Button onClick={() => void vm.loadData()}>{t('common.retry')}</Button>} />}
         <div className="schedule-form-grid">
           <Form.Item
             name="project_id"
@@ -250,8 +260,8 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
             </div>
           )}
 
-          <ScheduleExternalGateBindings form={form} open={createOpen}
-            flows={flowOptions} editingSchedule={editingSchedule} existingEnvKeys={requiredEnvVars} />
+          <ScheduleExternalGateBindings state={vm.gatePreflight} open={createOpen}
+            editingSchedule={editingSchedule} />
 
           <Form.Item
             name="publish_mode"
@@ -311,6 +321,8 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
           <Form.Item
             name="overlap_strategy"
             label={t('schedule.fieldOverlapStrategy')}
+            tooltip={t('schedule.overlapPolicyHint')}
+            extra={t('schedule.configChangeCancelsPending')}
             initialValue="skip"
             rules={[{ required: true, message: t('schedule.validationSelectOverlapStrategy') }]}
           >
@@ -324,6 +336,11 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
           </Form.Item>
         </div>
 
+        {overlapStrategy === 'start_anyway' && vm.allowParallelRuns === false && (
+          <Alert type="warning" showIcon message={t('schedule.startAnywayBlockedWarning')}
+            style={{ marginBottom: 16 }} />
+        )}
+
         <Form.Item
           name="feature_request"
           label={t('schedule.fieldFeatureRequest')}
@@ -332,18 +349,20 @@ export function ScheduleFormSection({ vm }: ScheduleFormSectionProps): JSX.Eleme
           <Input.TextArea rows={5} />
         </Form.Item>
 
+        <OptionalEnvironmentFields requiredKeys={requiredEnvVars} keys={vm.gatePreflight.nodes.flatMap(
+          node => node.active_adapters.flatMap(adapter => adapter.referenced_env_keys || []))} />
         {requiredEnvVars.length > 0 && (
           <Card size="small" title={t('schedule.fieldEnvironment')} loading={flowDetailsLoading} style={{ marginTop: 8 }}>
             {requiredEnvVars.map((key) => (
               <Form.Item
                 key={key}
-                label={`env.${key}`}
+                label={envVariableLabel(vm.envFields, key)}
                 name={['env', key]}
                 rules={[
                   { required: true, whitespace: true, message: t('schedule.envValueRequired', { key }) },
                 ]}
               >
-                <Input />
+                <Input placeholder={envVariableHint(vm.envFields, key)} />
               </Form.Item>
             ))}
           </Card>

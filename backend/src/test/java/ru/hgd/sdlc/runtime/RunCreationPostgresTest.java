@@ -1,0 +1,280 @@
+package ru.hgd.sdlc.runtime;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.service.RunScheduleService;
+import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
+import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
+import ru.hgd.sdlc.domain.execution.RunScheduleOverlapStrategy;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+/** Real independent PostgreSQL transactions; also inherits the schedule/runtime regression suite. */
+@Testcontainers(disabledWithoutDocker = true)
+@DirtiesContext
+class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+    }
+
+    @Autowired RunScheduleService schedules;
+    @Autowired PlatformTransactionManager transactionManager;
+    @SpyBean ExecutionRunScheduleRepository schedulePort;
+    @SpyBean RuntimeCommandService commands;
+
+    @Override
+    protected void resetRuntimeData() {
+        // PostgreSQL intentionally forbids deleting published catalog versions.
+        // This database belongs exclusively to this disposable test container.
+        jdbcTemplate.execute("TRUNCATE flows, runs CASCADE");
+        super.resetRuntimeData();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"main,false,1", "release,false,2", "main,true,2"})
+    void independentCreationsSerializeBranchCheck(String secondBranch, boolean parallel, int expected) throws Exception {
+        settingsService.updateAllowParallelRuns(parallel, "test");
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
+        try (var first = commands.prepareRun(command(schedule, "main", "run_console", false), null);
+             var second = commands.prepareRun(command(schedule, secondBranch, "run_console", false), null);
+             var workers = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var start = new java.util.concurrent.CountDownLatch(1);
+            var a = workers.submit(() -> persistAfter(start, first));
+            var b = workers.submit(() -> persistAfter(start, second));
+            start.countDown();
+            assertEquals(expected, a.get(10, java.util.concurrent.TimeUnit.SECONDS)
+                    + b.get(10, java.util.concurrent.TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void manualCreationAndTriggerShareProjectLock() throws Exception {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.START_ANYWAY);
+        var prepared = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        doNothing().when(commands).dispatchStartRun(any());
+        try (var manual = commands.prepareRun(command(schedule, "main", "run_console", false), null);
+             var worker = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            doAnswer(call -> {
+                Object result = call.callRealMethod();
+                prepared.countDown();
+                assertTrue(release.await(10, java.util.concurrent.TimeUnit.SECONDS));
+                return result;
+            }).when(commands).prepareRun(any(), isNull());
+            var triggered = worker.submit(() -> schedules.triggerNow(schedule.getId()));
+            assertTrue(prepared.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            manual.persist();
+            release.countDown();
+            var result = triggered.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            assertNull(result.getLastRunId());
+            assertEquals("SCHEDULE_RUN_PARALLELISM_BLOCKED", result.getLastLaunchErrorCode());
+        }
+    }
+
+    @Test
+    void benchmarkDoesNotBlockOrdinaryRunButOrdinaryRunBlocksBenchmarkAndDebugSkipsCheck() {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
+        commands.createRun(command(schedule, "main", "benchmark", false), null);
+        commands.createRun(command(schedule, "main", "run_console", false), null);
+        assertThrows(ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException.class,
+                () -> commands.createRun(command(schedule, "main", "benchmark", false), null));
+        assertDoesNotThrow(() -> commands.createRun(command(schedule, "main", "flow_debugger", true), null));
+    }
+
+    @Test
+    void rollbackReleasesProjectLockWithoutLeavingBlockingRun() throws Exception {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
+        try (var first = commands.prepareRun(command(schedule, "main", "run_console", false), null);
+             var second = commands.prepareRun(command(schedule, "main", "run_console", false), null);
+             var worker = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var locked = new java.util.concurrent.CountDownLatch(1);
+            var release = new java.util.concurrent.CountDownLatch(1);
+            var rolledBack = worker.submit(() -> new TransactionTemplate(transactionManager).execute(status -> {
+                var run = first.persist();
+                locked.countDown();
+                try { assertTrue(release.await(10, java.util.concurrent.TimeUnit.SECONDS)); }
+                catch (InterruptedException ex) { throw new RuntimeException(ex); }
+                status.setRollbackOnly();
+                return run.getId();
+            }));
+            assertTrue(locked.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            release.countDown();
+            var rolledBackId = rolledBack.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            assertNotNull(second.persist());
+            assertTrue(runRepository.findById(rolledBackId).isEmpty());
+        }
+    }
+
+    private int persistAfter(java.util.concurrent.CountDownLatch start,
+            ru.hgd.sdlc.application.execution.service.PreparedRunCreation plan) throws Exception {
+        start.await();
+        try { plan.persist(); return 1; }
+        catch (ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException ex) { return 0; }
+    }
+
+    private ru.hgd.sdlc.application.execution.command.CreateRunCommand command(
+            RunScheduleEntity schedule, String branch, String source, boolean debug) {
+        return new ru.hgd.sdlc.application.execution.command.CreateRunCommand(
+                schedule.getProjectId(), "ignored-legacy-branch", schedule.getFlowCanonicalName(), "test", source,
+                "isolated_attempt_sessions", "local", "require_all_gates", null, java.util.Map.of(),
+                java.util.List.of(), debug, null, null, java.util.List.of("main"), java.util.Map.of(),
+                "main", java.util.Map.of("main", branch));
+    }
+
+    @Test
+    void rollbackAfterRunInsertRollsBackBindingsAuditAndScheduleWithoutDispatch() {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
+        int runsBefore = jdbcTemplate.queryForObject("select count(*) from runs", Integer.class);
+        int auditsBefore = jdbcTemplate.queryForObject("select count(*) from audit_events", Integer.class);
+        doAnswer(call -> {
+            RunScheduleEntity value = call.getArgument(0);
+            if (value.getLastRunId() != null) { throw new IllegalStateException("injected finalization failure"); }
+            return call.callRealMethod();
+        }).when(schedulePort).save(any());
+        var outcome = schedules.triggerNow(schedule.getId());
+        assertEquals("SCHEDULE_RUN_CREATE_FAILED", outcome.getLastLaunchErrorCode());
+        assertEquals(runsBefore, jdbcTemplate.queryForObject("select count(*) from runs", Integer.class));
+        assertEquals(auditsBefore, jdbcTemplate.queryForObject("select count(*) from audit_events", Integer.class));
+        assertNull(schedulePort.findById(schedule.getId()).orElseThrow().getLastRunId());
+        verify(commands, never()).dispatchStartRun(any());
+    }
+
+    @Test
+    void unchangedSaveRefreshesPendingWrittenAfterInitialRead() throws Exception {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.QUEUE_ONE);
+        var read = new java.util.concurrent.CountDownLatch(1);
+        var continueSave = new java.util.concurrent.CountDownLatch(1);
+        doAnswer(call -> {
+            Object result = call.callRealMethod();
+            if (Thread.currentThread().getName().equals("schedule-save-race")) {
+                read.countDown();
+                assertTrue(continueSave.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            }
+            return result;
+        }).when(schedulePort).findById(schedule.getId());
+        var command = new ru.hgd.sdlc.application.execution.command.CreateRunScheduleCommand(
+                schedule.getProjectId(), "main", schedule.getFlowCanonicalName(), schedule.getFeatureRequest(),
+                "isolated_attempt_sessions", "local", "require_all_gates", null, java.util.Map.of(),
+                java.util.List.of(), false, schedule.getCronExpr(), "UTC", "queue_one",
+                java.util.List.of(), java.util.Map.of(), null, java.util.Map.of(), java.util.Map.of());
+        try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "schedule-save-race"))) {
+            var saved = pool.submit(() -> schedules.update(schedule.getId(), command));
+            assertTrue(read.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            var pending = new TransactionTemplate(transactionManager).execute(status -> {
+                var current = schedulePort.findByIdForUpdate(schedule.getId()).orElseThrow();
+                current.setQueueOnePending(true);
+                current.setNextFireAt(schedule.getNextFireAt().plusSeconds(1800));
+                current.setLastRunStatus("completed");
+                return schedulePort.save(current);
+            });
+            continueSave.countDown();
+            var result = saved.get(15, java.util.concurrent.TimeUnit.SECONDS);
+            assertTrue(result.isQueueOnePending());
+            assertEquals(pending.getNextFireAt(), result.getNextFireAt());
+            assertEquals(pending.getResourceVersion(), result.getResourceVersion());
+            assertEquals("completed", result.getLastRunStatus());
+        } finally { continueSave.countDown(); }
+    }
+
+    @Test
+    void simultaneousDispatchersConsumeOnePendingOnlyOnce() throws Exception {
+        settingsService.updateAllowParallelRuns(true, "test");
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.QUEUE_ONE);
+        var now = java.time.Instant.now();
+        schedule.setQueueOnePending(true);
+        schedule.setNextFireAt(now.plusSeconds(1800));
+        schedulePort.save(schedule);
+        var prepared = new java.util.concurrent.CyclicBarrier(2);
+        doAnswer(call -> {
+            Object result = call.callRealMethod();
+            prepared.await(15, java.util.concurrent.TimeUnit.SECONDS);
+            return result;
+        }).when(commands).prepareRun(any(), isNull());
+        doNothing().when(commands).dispatchStartRun(any());
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(() -> schedules.dispatchDueSchedule(schedule.getId(), now));
+            var second = pool.submit(() -> schedules.dispatchDueSchedule(schedule.getId(), now));
+            first.get(20, java.util.concurrent.TimeUnit.SECONDS);
+            second.get(20, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        assertEquals(1, jdbcTemplate.queryForObject("select count(*) from runs where schedule_id = ?",
+                Integer.class, schedule.getId()));
+        assertFalse(schedulePort.findById(schedule.getId()).orElseThrow().isQueueOnePending());
+        verify(commands).dispatchStartRun(any());
+    }
+
+    @Test
+    void workerSeesCommittedRunAndScheduleAndTriggerPreservesCronCursor() {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
+        var read = new TransactionTemplate(transactionManager);
+        read.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        doAnswer(call -> {
+            var id = call.getArgument(0, java.util.UUID.class);
+            read.execute(status -> {
+                assertTrue(runRepository.findById(id).isPresent());
+                assertEquals(id, schedulePort.findById(schedule.getId()).orElseThrow().getLastRunId());
+                return null;
+            });
+            return null;
+        }).when(commands).dispatchStartRun(any());
+        schedules.triggerNow(schedule.getId());
+        verify(commands).dispatchStartRun(any());
+        assertEquals(schedule.getNextFireAt(), schedulePort.findById(schedule.getId()).orElseThrow().getNextFireAt());
+    }
+
+    @Test
+    void pauseDuringPreparationPreventsFinalization() {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
+        doAnswer(call -> {
+            Object prepared = call.callRealMethod();
+            schedules.pause(schedule.getId());
+            return prepared;
+        }).when(commands).prepareRun(any(), isNull());
+        schedules.triggerNow(schedule.getId());
+        assertNull(schedulePort.findById(schedule.getId()).orElseThrow().getLastRunId());
+        verify(commands, never()).dispatchStartRun(any());
+    }
+
+    @Test
+    void configurationSavePreservesStatusWrittenAfterItWasRead() throws Exception {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
+        var runId = java.util.UUID.randomUUID();
+        schedule.setLastRunId(runId);
+        schedule.setLastRunStatus("running");
+        schedulePort.save(schedule);
+        var tx = new TransactionTemplate(transactionManager);
+        try (var worker = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            tx.execute(status -> {
+                var stale = schedulePort.findById(schedule.getId()).orElseThrow();
+                try {
+                    worker.submit(() -> tx.execute(other -> schedulePort.updateLastRunStatusIfLastRunMatches(
+                            schedule.getId(), runId, "failed", java.time.Instant.now()))).get(10, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (Exception ex) { throw new RuntimeException(ex); }
+                stale.setCronExpr("0 0 * * * *");
+                schedulePort.save(stale);
+                return null;
+            });
+        }
+        var saved = schedulePort.findById(schedule.getId()).orElseThrow();
+        assertEquals("failed", saved.getLastRunStatus());
+        assertEquals("0 0 * * * *", saved.getCronExpr());
+    }
+}

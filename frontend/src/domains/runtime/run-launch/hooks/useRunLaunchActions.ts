@@ -109,6 +109,7 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
         env?: Record<string, string>;
         run_model?: string;
       };
+      values.env = form.getFieldValue('env') || {};
       if (!selectedFlowCanonical) {
         message.error(t('runLaunch.errorSelectFlow'));
         return;

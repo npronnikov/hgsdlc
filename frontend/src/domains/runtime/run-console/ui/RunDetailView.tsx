@@ -43,6 +43,7 @@ import {
   nodeTimelineColor,
   hasGateBeenNotified,
   markGateNotified,
+  hasRunStartFailure,
 } from '@domains/runtime/lib';
 import {
   buildPanelsDropdownMenu,
@@ -368,7 +369,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     && latestRetryableFailedNode !== null;
   // у очищенного рана воркспейса нет — ретрай узла невозможен, только перезапуск Flow целиком
   const isRunCleared = Boolean(run?.cleared_at);
-  const canRetryNode = canRetryFailedNode && !isRunCleared;
+  const canRetryNode = canRetryFailedNode && !isRunCleared && !hasRunStartFailure(run);
 
   const hidePanel = useCallback((panelKey: string) => {
     setVisiblePanels((prev) => prev.filter((key) => key !== panelKey));
@@ -506,7 +507,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       label: t('runConsole.failureSnapshotAction', { branch: `failure/${runId}` }),
       disabled: failureSnapshotBusy,
     }] : []),
-    ...(run.status === 'crashed' && !isRunCleared ? [{
+    ...(run.status === 'crashed' && !isRunCleared && !hasRunStartFailure(run) ? [{
       key: 'recover-run',
       label: t('runConsole.recoverRun'),
       disabled: recovering,
@@ -646,6 +647,8 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                         <LiveGraph
                           key={runId}
                           flowSnapshot={run.flow_snapshot}
+                          runStatus={run.status}
+                          graphIdentity={runId}
                           nodeExecutions={nodes}
                           activeNodeId={run.current_node_id}
                           selectedNodeId={selectedNodeId}

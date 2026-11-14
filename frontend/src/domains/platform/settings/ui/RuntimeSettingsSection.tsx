@@ -104,7 +104,7 @@ export function RuntimeSettingsSection({
           </Form.Item>
         </SettingRow>
         <SettingRow label={t('settingsPage.acpLiveProcessLimit')} hint={t('settingsPage.acpLiveProcessLimitHint')}>
-          <Space size={10}>
+          <Space size={10} wrap style={{ maxWidth: '55%', justifyContent: 'flex-end' }}>
             <Form.Item name="acp_max_live_processes" noStyle>
               <InputNumber min={1} max={64} style={{ width: 100 }} placeholder="4" />
             </Form.Item>
@@ -116,6 +116,11 @@ export function RuntimeSettingsSection({
             {acpStatus?.assistant_live_sessions != null && (
               <Tag color="cyan" title={t('settingsPage.assistantLiveSessionsTitle')}>
                 {t('settingsPage.assistantLiveCount', { count: acpStatus.assistant_live_sessions })}
+              </Tag>
+            )}
+            {acpStatus?.benchmark_live_sessions != null && (
+              <Tag color="purple" title={t('settingsPage.benchmarkLiveSessionsTitle')}>
+                {t('settingsPage.benchmarkLiveCount', { count: acpStatus.benchmark_live_sessions })}
               </Tag>
             )}
           </Space>
@@ -130,6 +135,14 @@ export function RuntimeSettingsSection({
             <InputNumber min={0} max={64} style={{ width: 100 }} placeholder="1" />
           </Form.Item>
         </SettingRow>
+        <SettingRow label={t('settingsPage.allowParallelRuns')} hint={t('settingsPage.allowParallelRunsHint')}>
+          <Form.Item name="allow_parallel_runs" noStyle valuePropName="checked">
+            <Switch checkedChildren={t('settingsPage.switchOn')} unCheckedChildren={t('settingsPage.switchOff')} />
+          </Form.Item>
+        </SettingRow>
+      </SettingSection>
+
+      <SettingSection title={t('settingsPage.assistantTitle')}>
         <SettingRow label={t('settings.assistantCharsPerTokenLabel')} hint={t('settings.assistantCharsPerTokenHint')}>
           <Form.Item name="assistant_chars_per_token" noStyle>
             <InputNumber min={1} max={20} style={{ width: 100 }} placeholder="3" />
@@ -138,11 +151,6 @@ export function RuntimeSettingsSection({
         <SettingRow label={t('settings.assistantStalenessMarginLabel')} hint={t('settings.assistantStalenessMarginHint')}>
           <Form.Item name="assistant_staleness_margin_tokens" noStyle>
             <InputNumber min={1000} style={{ width: 120 }} placeholder="130000" />
-          </Form.Item>
-        </SettingRow>
-        <SettingRow label={t('settingsPage.allowParallelRuns')} hint={t('settingsPage.allowParallelRunsHint')}>
-          <Form.Item name="allow_parallel_runs" noStyle valuePropName="checked">
-            <Switch checkedChildren={t('settingsPage.switchOn')} unCheckedChildren={t('settingsPage.switchOff')} />
           </Form.Item>
         </SettingRow>
       </SettingSection>

@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.execution;
 
+import ru.hgd.sdlc.domain.execution.RunStartFailure;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import lombok.RequiredArgsConstructor;
@@ -70,6 +72,7 @@ public class RunStateTxService {
             GateStatus.FAILED_VALIDATION
     );
 
+    private final ru.hgd.sdlc.application.execution.service.RunCreationGuard creationGuard;
     private final ExecutionRunRepository runRepository;
     private final ExecutionRunScheduleRepository runScheduleRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
@@ -85,7 +88,8 @@ public class RunStateTxService {
     private final ExternalGateBindingService externalGateBindingService;
     private final RunExternalGateBindingRepository externalGateBindingRepository;
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.REQUIRED,
+            noRollbackFor = ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException.class)
     public RunEntity createRun(
             UUID runId,
             UUID projectId,
@@ -120,6 +124,7 @@ public class RunStateTxService {
             Map<String, String> externalGateChoices,
             String debugFlowBaselineJson
     ) {
+        creationGuard.check(projectId, targetBranch, debugMode);
         RunEntity entity = RunEntity.builder()
                 .id(runId)
                 .projectId(projectId)
@@ -1314,6 +1319,41 @@ public class RunStateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean isRunAbsentAfterCreation(UUID projectId, UUID runId) {
+        return creationGuard.isRunAbsentAfterCreation(projectId, runId);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity markRunStartCrashed(UUID runId, String errorCode, String message) {
+        RunEntity run = runRepository.findByIdForUpdate(runId).orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+        if ((run.getStatus() != RunStatus.CREATED && run.getStatus() != RunStatus.RUNNING)
+                || !nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId).isEmpty()) return run;
+        RunStatus previous = run.getStatus();
+        run.setStatus(RunStatus.CRASHED);
+        run.setErrorCode(errorCode);
+        run.setErrorMessage(message);
+        run.setFinishedAt(clockPort.now());
+        run.setPublishStatus(RunPublishStatus.SKIPPED);
+        runRepository.save(run);
+        syncScheduleLastRunStatus(run);
+        appendAuditInternal(runId, null, null, AuditEvent.RUN_CRASHED, ActorType.SYSTEM, "runtime",
+                jsonPayloads.mapOf("previous_run_status", previous.name().toLowerCase(Locale.ROOT),
+                        "error_code", errorCode, "reason", message));
+        return run;
+    }
+
+    /** Benchmark's existing dispatcher owns retrying an unfinished candidate bootstrap. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void reopenUnstartedBenchmark(UUID runId) {
+        RunEntity run = runRepository.findByIdForUpdate(runId).orElseThrow();
+        if (run.getLaunchSource() != RunLaunchSource.BENCHMARK || run.getStatus() != RunStatus.RUNNING
+                || !nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId).isEmpty()) return;
+        run.setStatus(RunStatus.CREATED);
+        run.setStartedAt(null);
+        runRepository.save(run);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markRunCrashed(UUID runId, String reason) {
         RunEntity run = getRun(runId);
         if (run.getStatus() != RunStatus.RUNNING) {
@@ -1393,6 +1433,9 @@ public class RunStateTxService {
         RunEntity run = getRun(runId);
         if (run.getStatus() != RunStatus.CRASHED) {
             throw new ConflictException("Crash recovery is allowed only for crashed runs");
+        }
+        if (RunStartFailure.isNonRecoverable(run.getErrorCode())) {
+            throw new ConflictException("Run start failed; create a new Run instead of recovery");
         }
         externalGateBindingRepository.assertRunAdaptersAvailable(runId);
         run.setStatus(RunStatus.RUNNING);
@@ -1490,13 +1533,13 @@ public class RunStateTxService {
         if (scheduleId == null || run.getId() == null || run.getStatus() == null) {
             return;
         }
-        RunScheduleEntity schedule = runScheduleRepository.findById(scheduleId).orElse(null);
-        if (schedule == null || !Objects.equals(schedule.getLastRunId(), run.getId())) {
-            return;
+        try {
+            runScheduleRepository.updateLastRunStatusIfLastRunMatches(scheduleId, run.getId(),
+                    run.getStatus().name().toLowerCase(Locale.ROOT), clockPort.now());
+        } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
+            // Bulk updates flush pending Run/gate changes; preserve their conflict contract.
+            throw new ConflictException("Run state changed concurrently");
         }
-        schedule.setLastRunStatus(run.getStatus().name().toLowerCase(Locale.ROOT));
-        schedule.setUpdatedAt(clockPort.now());
-        runScheduleRepository.save(schedule);
     }
 
     private RunEntity getRun(UUID runId) {

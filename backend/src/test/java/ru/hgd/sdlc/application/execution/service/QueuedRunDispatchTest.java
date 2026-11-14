@@ -44,7 +44,7 @@ class QueuedRunDispatchTest {
         JsonPayloads json = new JsonPayloads(new ObjectMapper());
         ExecutionAuditEventRepository audits = mock(ExecutionAuditEventRepository.class);
         when(audits.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
-        state = spy(new RunStateTxService(runs, mock(ExecutionRunScheduleRepository.class),
+        state = spy(new RunStateTxService(org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.service.RunCreationGuard.class), runs, mock(ExecutionRunScheduleRepository.class),
                 mock(ExecutionNodeExecutionRepository.class), mock(ExecutionGateInstanceRepository.class),
                 audits, mock(RunRepositoryRepository.class), json,
                 mock(ClockPort.class), mock(AfterCommitHookDispatcher.class), mock(GateReviewOutcomeTxService.class),

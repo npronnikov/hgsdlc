@@ -138,20 +138,26 @@ class AcpCapacityAdmissionTest {
         var process = manager.ensureRunProcess(candidate, "test");
         assertSame(process, manager.ensureRunProcess(candidate, "test"));
         assertEquals(1, manager.benchmarkLiveCount());
+        assertEquals(1, manager.snapshot().benchmarkLiveSessions());
         assertFalse(manager.reserveBenchmarkSlot(UUID.randomUUID()));
         assertThrows(AcpProcessLimitReachedException.class, () -> manager.ensureRunProcess(run(true), "test"));
         manager.ensureRunProcess(run(false), "test");
         assertEquals(2, manager.liveCount());
+        assertEquals(1, manager.snapshot().benchmarkLiveSessions());
         manager.stop(candidate.getId(), "finished");
+        assertEquals(0, manager.snapshot().benchmarkLiveSessions());
         UUID judge = UUID.randomUUID();
         assertTrue(manager.reserveBenchmarkSlot(judge));
+        assertEquals(1, manager.snapshot().benchmarkLiveSessions());
         RunEntity judgeRun = RunEntity.builder().id(judge).launchSource(RunLaunchSource.BENCHMARK).build();
         manager.ensureRunProcess(judgeRun, "test");
         assertEquals(2, manager.liveCount());
         assertEquals(1, manager.benchmarkLiveCount());
+        assertEquals(1, manager.snapshot().benchmarkLiveSessions());
         manager.releaseBenchmarkSlot(judge);
         manager.releaseBenchmarkSlot(judge);
         assertEquals(1, manager.liveCount());
+        assertEquals(0, manager.snapshot().benchmarkLiveSessions());
     }
 
     @Test

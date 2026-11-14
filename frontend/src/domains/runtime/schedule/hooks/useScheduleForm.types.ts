@@ -3,6 +3,7 @@
  */
 
 import type { FormInstance } from 'antd';
+import type { EnvField } from '@shared/lib/envVariables';
 import type { toPublishModeSelectOptions } from '@shared/index';
 import type { PipelineProject, PipelineFlow } from '@domains/project/pipeline';
 import type { RepositoryMappingState } from '@domains/runtime/lib';
@@ -36,7 +37,12 @@ export interface UseScheduleFormResult {
   setSelectedFlowId: (value: string | null) => void;
   flowDetails: PipelineFlow | null;
   flowDetailsLoading: boolean;
+  flowDetailsReady: boolean;
+  flowDetailsError: string;
+  retryFlowDetails: () => void;
+  handleProjectChange: (projectId: string | null) => void;
   requiredEnvVars: string[];
+  envFields?: EnvField[];
   branchOverridesOpen: boolean;
   setBranchOverridesOpen: (updater: (value: boolean) => boolean) => void;
   repositoryMappingOpen: boolean;

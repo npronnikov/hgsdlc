@@ -27,6 +27,8 @@ export interface AcpStatus {
    *  processes once rank#1 unifies the runtimes. Optional: older backends omit
    *  it, in which case the tag is hidden. */
   assistant_live_sessions?: number;
+  /** Occupied benchmark ACP slots (candidates and judges); older backends omit it. */
+  benchmark_live_sessions?: number;
 }
 
 /** GET /settings/coding-agent/models — модель ACP-каталога для дропдауна. */

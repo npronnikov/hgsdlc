@@ -24,10 +24,38 @@
     "fail_on_missing_expected_mutation": { "type": "boolean" },
     "multirepository": { "type": "boolean" },
     "response_schema": { "type": "object" },
+    "env_fields": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["key", "title"],
+        "properties": {
+          "key": { "type": "string", "minLength": 1, "pattern": "\\S" },
+          "title": { "type": "string", "minLength": 1, "pattern": "\\S" },
+          "hint": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "pattern": "\\S" },
+          "title": { "type": "string", "minLength": 1, "pattern": "\\S" }
+        },
+        "additionalProperties": false
+      }
+    },
     "nodes": {
       "type": "array",
       "items": {
         "type": "object",
+        "properties": {
+          "group_id": { "type": "string", "minLength": 1, "pattern": "\\S" }
+        },
         "allOf": [{
           "if": { "properties": { "type": { "const": "human_approval" } }, "required": ["type"] },
           "then": {

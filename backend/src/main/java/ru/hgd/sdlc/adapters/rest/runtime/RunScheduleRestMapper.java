@@ -80,7 +80,8 @@ public class RunScheduleRestMapper {
                 schedule.getFlowRepositoryAlias(),
                 parseStringMap(schedule.getRepositoryBranchOverridesJson()),
                 parseStringMap(schedule.getExternalGateBindingsJson()),
-                schedule.getLastLaunchErrorCode()
+                schedule.getLastLaunchErrorCode(),
+                schedule.getLastLaunchErrorMessage()
         );
     }
 

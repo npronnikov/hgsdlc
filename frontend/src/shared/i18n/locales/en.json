@@ -65,6 +65,8 @@
     "invalidScope": "The selected team or project is unavailable. Change the filters."
   },
   "common": {
+    "optionalEnvHint": "Enable a field to send its value. An enabled empty field sends an empty string; an unset field can use the adapter’s default.",
+    "sendEnvValue": "Send env.{{key}}",
     "externalGateProvidersLoadError": "Could not load external gate providers. Try refreshing the page.",
     "actions": "Actions",
     "cancel": "Cancel",
@@ -260,7 +262,7 @@
   },
   "settings": {
     "benchmarkMaxSessionsLabel": "Benchmark session limit",
-    "benchmarkMaxSessionsHint": "Shared ACP process limit for candidates and judges across all benchmarks. 0 disables new processes. Assistant and benchmark limits together must be below the total ACP limit.",
+    "benchmarkMaxSessionsHint": "Maximum simultaneous benchmark agents, including candidates and judges. 0 pauses the start of new tasks. Waiting tasks remain queued; tasks already started continue running. Assistant and benchmark limits together must be below the total ACP limit.",
     "assistantMaxSessionsLabel": "Assistant max sessions",
     "assistantMaxSessionsHint": "Maximum simultaneous assistant ACP sessions",
     "assistantCharsPerTokenLabel": "Assistant chars per token",
@@ -734,9 +736,43 @@
     "publicationWithdrawn": "Publication request withdrawn",
     "withdrawPublicationFailed": "Failed to withdraw the publication request"
   },
+  "flowDiagnostics": {
+    "missingClosing": "Missing closing {{symbol}}. Close the bracket or quote.",
+    "details": "Original message",
+    "syntaxAt": "Line {{line}}, column {{column}}: {{reason}}",
+    "required": "Required field {{field}} is missing. Add it to the YAML.",
+    "type": "Field {{field}}: expected type {{type}}. Check its value.",
+    "assignment": "Invalid value {{value}} for {{field}}. Check the format and allowed roles.",
+    "gateRequired": "External gate requires {{field}}. Add this field to the node.",
+    "syntax": {
+      "DUPLICATE_KEY": "Duplicate key. Keep only one value for each key.",
+      "TAB_AS_INDENT": "Tabs are used for indentation. Replace them with spaces.",
+      "BAD_INDENT": "Invalid YAML indentation. Align fields at the same level.",
+      "MULTILINE_IMPLICIT_KEY": "A key spans multiple lines. Check the colon after the field name and indentation.",
+      "MISSING_CHAR": "A required character is missing.",
+      "UNEXPECTED_TOKEN": "Unexpected character or item. Check indentation and separators."
+    }
+  },
   "flowEditor": {
+    "expandGroup": "Expand group",
+    "collapseGroup": "Collapse group",
+    "groupStatus": {
+      "running": "Running",
+      "waiting_gate": "Waiting for a decision",
+      "waiting_external_gate": "Waiting for an external event",
+      "failed": "Failed",
+      "crashed": "Crashed",
+      "cancelled": "Cancelled by user"
+    },
     "loadingRoles": "Loading roles…",
-    "validationLoading": "Validating flow…",
+    "validationLoading": "Checking…",
+    "validationUnavailable": "Validation unavailable",
+    "validationErrorCount": "Errors: {{count}}",
+    "validationChanged": "Changes pending",
+    "validationChecked": "Checked",
+    "validationNotChecked": "Not checked",
+    "validationUpdating": "Updating validation. Previous errors remain visible until the check finishes.",
+    "validationNoErrors": "No errors",
     "libDescAi": "Run an AI instruction",
     "libDescCommand": "Execute a shell command",
     "libDescHumanInput": "Collect human input",
@@ -1114,7 +1150,8 @@
     "valExternalGateHandlerRequired": "Node {{nodeId}}: external_gate requires the {{handler}} handler",
     "valExternalGateLoopRequired": "Node {{nodeId}}: on_rework requires max_loop_count >= 1",
     "valExternalGateKeepChangesRequired": "Node {{nodeId}}: on_rework requires an explicit keep_changes choice",
-    "valExternalGateSessionPolicyRequired": "Node {{nodeId}}: on_rework requires session_policy"
+    "valExternalGateSessionPolicyRequired": "Node {{nodeId}}: on_rework requires session_policy",
+    "valExternalGateReworkTargetKind": "External gate on_rework must target an ai or command node (got {{kind}}): {{nodeId}} → {{target}}. Use on_success/on_timeout for forward routes"
   },
   "flowDebug": {
     "phSelectProject": "Select project",
@@ -1171,7 +1208,6 @@
     "launchExecutionSection": "Execution",
     "launchEnvHint": "Values are provided only for this run.",
     "launchLocalHint": "Local commit without push or PR. The server creates the work branch.",
-    "missingLaunchEnv": "Fill in required env values: {{names}}",
     "ruleEnvValue": "Enter value for env.{{key}}",
     "toastFailedLoadDraft": "Failed to load draft",
     "toastDraftSaved": "Draft saved",
@@ -2508,7 +2544,12 @@
     "statusPaused": "Paused",
     "overlapSkip": "Skip if run is active",
     "overlapQueue": "Queue one pending window",
-    "overlapStartAnyway": "Start anyway (parallel)",
+    "overlapStartAnyway": "Start in parallel if allowed",
+    "configChangeCancelsPending": "Changing settings cancels a pending launch. Saving unchanged settings preserves it.",
+    "overlapPolicyHint": "SKIP skips an overlap; QUEUE_ONE waits for it to clear. When parallel runs are disabled, manual runs and other schedules for the same project and target branch also count. START_ANYWAY does not override the global restriction.",
+    "parallelismBlocked": "Branch occupied: parallel runs are disabled",
+    "waitingForOverlap": "Waiting to start",
+    "startAnywayBlockedWarning": "Parallel runs are disabled in settings. START_ANYWAY will be blocked if this project and target branch already have an active run. Choose SKIP to skip the window or QUEUE_ONE to wait.",
     "gateSkipAll": "Skip all gates",
     "gateRequireAll": "Require all gates",
     "gateRequirePo": "Require PO gates only",
@@ -2560,6 +2601,8 @@
     "deleteConfirmContent": "This action removes schedule configuration and cannot be undone.",
     "scheduleDeleted": "Schedule deleted",
     "errorScheduleAction": "Failed to complete schedule action",
+    "requiredDataUnavailable": "Required data could not be loaded. Saving is unavailable.",
+    "flowUnavailable": "The selected flow is unavailable.",
     "errorLoadFlowDetails": "Failed to load flow details",
     "fieldFlow": "Flow",
     "colFlow": "Flow",
@@ -2624,6 +2667,9 @@
     "langRussian": "Russian",
     "executionTitle": "Execution",
     "executionDesc": "Timeout and parallelism controls.",
+    "assistantTitle": "Assistant",
+    "benchmarkLiveCount": "benchmarks: {{count}}",
+    "benchmarkLiveSessionsTitle": "Occupied benchmark ACP slots: candidates and judges, including launch reservations",
     "aiTimeout": "AI timeout",
     "aiTimeoutHint": "Maximum wait time for AI node and command execution (seconds)",
     "acpIdleTimeout": "ACP idle timeout",
