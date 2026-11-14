@@ -37,9 +37,7 @@
 - [ ] На итоговом коммите выполнить полные backend/frontend tests,
   frontend typecheck/lint, сборку и обязательные CI checks.
 - [ ] Проверить миграции на отдельной PostgreSQL и обновление/откат
-  на копии рабочей установки. Opt-in тест `BenchmarkMigrationPostgresTest`
-  использует `BENCHMARK_POSTGRES_JDBC_URL`, `BENCHMARK_POSTGRES_USER`
-  и `BENCHMARK_POSTGRES_PASSWORD`; ему нужна отдельная тестовая БД.
+  на копии рабочей установки.
 - [ ] Выполнить E2E: бенчмарк и повторная оценка, MCP project override,
   остановка/продолжение Debug, external gates и обычная публикация.
 - [ ] Собрать JAR/образы с актуальным SHA итогового коммита. Принудительно

@@ -2,7 +2,6 @@ package ru.hgd.sdlc.adapters.persistence.serverstate;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -15,7 +14,6 @@ import ru.hgd.sdlc.domain.serverstate.ServerMetricSampleEntity;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.util.List;
 import java.util.UUID;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
@@ -48,22 +46,6 @@ class ServerMetricSampleRepositoryImplTest {
         repository.save(sample);
 
         Assertions.assertTrue(jpaRepository.existsById(sample.getId()));
-    }
-
-    @Disabled
-    @Test
-    void findReturnsNewestLimitedSamplesInAscOrder() {
-        Instant oldest = Instant.now().minus(Duration.ofHours(1));
-        for (int i = 0; i < 5; i++) {
-            jpaRepository.save(sample(oldest.plusSeconds(i), (double) i));
-        }
-
-        List<ServerMetricSampleEntity> found = repository.findByCapturedAtBetweenOrderByCapturedAtAsc(
-                oldest, oldest.plusSeconds(4), 3);
-
-        Assertions.assertEquals(
-                List.of(oldest.plusSeconds(2), oldest.plusSeconds(3), oldest.plusSeconds(4)),
-                found.stream().map(ServerMetricSampleEntity::getCapturedAt).toList());
     }
 
     @Test

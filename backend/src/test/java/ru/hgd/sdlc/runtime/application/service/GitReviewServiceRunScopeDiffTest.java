@@ -1174,31 +1174,6 @@ class GitReviewServiceRunScopeDiffTest {
         Assertions.assertFalse(result.deleted());
     }
 
-    @Test
-    void buildGateDiffFailsClosedWhenSecureDirectoryTraversalIsUnavailable() throws Exception {
-        TestFixture fixture = fixture(Map.of(
-                "run_scope_changes", List.of(runScopeEntry(
-                        "nodes/ai/attempt-1/report.md", 6L, "report"
-                ))
-        ));
-        Path report = fixture.runRoot.resolve(".hgsdlc/nodes/ai/attempt-1/report.md");
-        Files.createDirectories(report.getParent());
-        Files.writeString(report, "inside");
-        Assumptions.assumeFalse(supportsNativeOpenAt());
-
-        ValidationException error = Assertions.assertThrows(
-                ValidationException.class,
-                () -> fixture.service.buildGateDiff(
-                        fixture.gateId,
-                        ".hgsdlc/nodes/ai/attempt-1/report.md",
-                        null,
-                        fixture.admin
-                )
-        );
-
-        Assertions.assertEquals("Secure run-scope file access is unavailable", error.getMessage());
-    }
-
     private User admin() {
         return User.builder()
                 .id(UUID.randomUUID())

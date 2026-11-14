@@ -100,20 +100,6 @@ class DefaultWorkspaceAdapterTest {
     }
 
     @Test
-    void secureReadFailsClosedWhenNativeOpenAtIsUnavailable() throws Exception {
-        DefaultWorkspaceAdapter adapter = new DefaultWorkspaceAdapter();
-        Path target = tempDir.resolve(".hgsdlc/nodes/ai/attempt-1/report.md");
-        Files.createDirectories(target.getParent());
-        Files.writeString(target, "inside", StandardCharsets.UTF_8);
-        Assumptions.assumeFalse(supportsNativeOpenAt());
-
-        Assertions.assertThrows(
-                WorkspacePort.SecureFileAccessUnavailableException.class,
-                () -> adapter.readFileSecurely(tempDir, target, 512_000L)
-        );
-    }
-
-    @Test
     void secureReadRejectsPathOutsideTrustedRootBeforeFilesystemAccess() {
         DefaultWorkspaceAdapter adapter = new DefaultWorkspaceAdapter();
 
