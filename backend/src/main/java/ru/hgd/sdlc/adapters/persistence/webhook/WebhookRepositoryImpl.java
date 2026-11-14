@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.adapters.persistence.webhook;
 
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 import ru.hgd.sdlc.domain.webhook.OutboundHookEntity;
 import ru.hgd.sdlc.domain.webhook.OutboundHookRecordEntity;
@@ -63,6 +65,7 @@ public class WebhookRepositoryImpl implements WebhookRepository {
 
 
     @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public OutboundHookRecordEntity saveOutboundHookRecord(OutboundHookRecordEntity entity) {
         return outboundRecords.save(entity);
     }
