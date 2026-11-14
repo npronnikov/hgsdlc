@@ -28,8 +28,9 @@
 
 - [Release notes 2.4.0](../releases/release-notes-2.4.0.md)
 - [Бенчмарки на завершённых Run](benchmarks/benchmark-runs.md)
-- [Проектные и глобальные MCP servers](flow-authoring/mcp.md)
-- [Flow Debug и продолжение с checkpoint](flow-authoring/validation-and-debug.md)
+- [Группы Flow и поля окружения](flow-authoring/README.md)
+- [Явные параметры внешних гейтов](team-setup/external-gates.md)
+- [Обновление с 2.3.2](../releases/upgrade-2.3.2-to-2.4.0.md)
 - [Обновление с 2.3.1](../releases/upgrade-2.3.1-to-2.4.0.md)
 
 ## Как читать документацию

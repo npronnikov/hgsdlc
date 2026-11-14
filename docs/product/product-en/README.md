@@ -129,7 +129,8 @@ Flows, Skills, Subagents, and the test catalog branch must match the selected **
 
 - [Developer onboarding](../../onboarding/developer-onboarding.md).
 - [Technical specification index](../../spec/README.md).
-- [Release notes 2.4.0](../../releases/release-notes-2.4.0.md) (Russian) — benchmarks, project MCP settings, Flow Debug, and fixes.
+- [Release notes 2.4.0](../../releases/release-notes-2.4.0.md) (Russian) — benchmarks, Flow groups, environment fields, and external gates.
+- [Upgrade 2.3.2 → 2.4.0](../../releases/upgrade-2.3.2-to-2.4.0.md) (Russian).
 - [Upgrade 2.3.1 → 2.4.0](../../releases/upgrade-2.3.1-to-2.4.0.md) (Russian).
 - [Release notes 2.1](../../releases/release-notes-2.1.0.md) — release history.
 - [Contributing](../../../CONTRIBUTING.md).
@@ -155,8 +156,8 @@ The team's lasting asset is knowledge of the product and system, constraints, ar
 
 ## Documentation version
 
-- Handbook revision date: **November 11, 2026**.
-- Original handbook baseline: **2.2.0**; benchmark, MCP, and Flow Debug sections are updated for **2.4.0**. See [release notes 2.4.0](../../releases/release-notes-2.4.0.md) (Russian) for other changes.
+- Handbook revision date: **November 14, 2026**.
+- Original handbook baseline: **2.2.0**; capability pages are updated for **2.3.2** and **2.4.0**. See [release notes 2.4.0](../../releases/release-notes-2.4.0.md) (Russian) for the new release.
 - Baseline for capability descriptions: tag **`v2.2.0`**, commit **`ee2b155d`**.
 - Release branch: **`release/2.2.0`**.
 

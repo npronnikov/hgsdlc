@@ -64,7 +64,8 @@ Flow, Skills, Subagents и ветка тестового каталога дол
 
 - [Developer onboarding](docs/onboarding/developer-onboarding.md)
 - [Индекс технических спецификаций](docs/spec/README.md)
-- [Release notes 2.4.0 — бенчмарки, проектные MCP и Flow Debug](docs/releases/release-notes-2.4.0.md)
+- [Release notes 2.4.0 — бенчмарки, группы Flow и внешние гейты](docs/releases/release-notes-2.4.0.md)
+- [Обновление 2.3.2 → 2.4.0](docs/releases/upgrade-2.3.2-to-2.4.0.md)
 - [Обновление 2.3.1 → 2.4.0](docs/releases/upgrade-2.3.1-to-2.4.0.md)
 - [Release notes 2.3.2 — контрольные точки попыток, продолжение Debug, MCP проектов](docs/releases/release-notes-2.3.2.md)
 - [Обновление 2.3.1 → 2.3.2](docs/releases/upgrade-2.3.1-to-2.3.2.md)

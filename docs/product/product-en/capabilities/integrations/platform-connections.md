@@ -54,7 +54,7 @@ A platform operator configures the agent launch command, ACP process limits, tim
 
 ## Further reading
 
-- [Changes in 2.4.0](../../../../releases/release-notes-2.4.0.md) (Russian)
+- [Changes in 2.3.2](../../../../releases/release-notes-2.3.2.md) (Russian)
 - [Project management](../projects/project-management.md)
 - [Launching a Flow](../execution/run-launch.md)
 - [Publishing results](../publication/run-result-publication.md)

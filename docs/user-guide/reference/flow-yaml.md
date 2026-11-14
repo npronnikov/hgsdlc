@@ -19,10 +19,12 @@
 | `fail_on_missing_expected_mutation` | — | Ошибка при отсутствии required mutation |
 | `multirepository` | — | Работа с несколькими репозиториями |
 | `response_schema` | — | JSON Schema ответа Flow |
+| `groups` | — | Список `{id, title}` для сворачиваемых групп графа |
+| `env_fields` | — | Список `{key, title, hint?}` для полей окружения в формах запуска |
 
 ## Общие поля ноды
 
-`id`, `title`, `type`; опционально `description`, `instruction`, `execution_context`, `response_schema`, `produced_artifacts`, `expected_mutations`.
+`id`, `title`, `type`; опционально `group_id`, `description`, `instruction`, `execution_context`, `response_schema`, `produced_artifacts`, `expected_mutations`. `group_id` должен ссылаться на объявленный `groups.id` и не меняет маршрут выполнения. Узлы группы должны образовывать непрерывную линейную цепочку основных переходов.
 
 ## Типы
 

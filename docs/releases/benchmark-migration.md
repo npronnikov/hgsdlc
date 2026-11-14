@@ -19,4 +19,4 @@ WHERE run_id IS NOT NULL OR judge_run_id IS NOT NULL;
 
 В локальной dev PostgreSQL на 2026-11-09 перед добавлением changeset 130 все пять legacy таблиц и выборка legacy Benchmark Runs содержали ноль строк. Это наблюдение не заменяет проверку рабочей БД перед обновлением.
 
-Общий порядок установки и отката: [2.3.1 → 2.4.0](upgrade-2.3.1-to-2.4.0.md). Возможности и ограничения: [руководство по бенчмаркам](../user-guide/benchmarks/benchmark-runs.md).
+Общий порядок установки и отката: [2.3.2 → 2.4.0](upgrade-2.3.2-to-2.4.0.md) или [2.3.1 → 2.4.0](upgrade-2.3.1-to-2.4.0.md). Возможности и ограничения: [руководство по бенчмаркам](../user-guide/benchmarks/benchmark-runs.md).

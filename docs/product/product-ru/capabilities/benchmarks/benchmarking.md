@@ -49,7 +49,7 @@ domain: benchmarks
 ## Подробнее
 
 - [Подробное руководство по бенчмаркам](../../../../user-guide/benchmarks/benchmark-runs.md)
-- [Обновление на 2.4.0](../../../../releases/upgrade-2.3.1-to-2.4.0.md)
+- [Обновление на 2.4.0 с 2.3.2](../../../../releases/upgrade-2.3.2-to-2.4.0.md)
 
 - [Запуск сценария](../execution/run-launch.md)
 - [Консоль запуска и аудит](../observability/run-observability.md)

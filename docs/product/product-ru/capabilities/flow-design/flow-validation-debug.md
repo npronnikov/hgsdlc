@@ -50,7 +50,7 @@ domain: flow-design
 
 ## Подробнее
 
-- [Изменения в 2.4.0](../../../../releases/release-notes-2.4.0.md)
+- [Изменения в 2.3.2](../../../../releases/release-notes-2.3.2.md)
 - [Редактирование сценария](flow-authoring.md)
 - [Запуск сценария](../execution/run-launch.md)
 - [Консоль запуска и аудит](../observability/run-observability.md)

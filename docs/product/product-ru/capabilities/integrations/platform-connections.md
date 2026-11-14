@@ -54,7 +54,7 @@ domain: integrations
 
 ## Подробнее
 
-- [Изменения в 2.4.0](../../../../releases/release-notes-2.4.0.md)
+- [Изменения в 2.3.2](../../../../releases/release-notes-2.3.2.md)
 - [Управление проектами](../projects/project-management.md)
 - [Запуск сценария](../execution/run-launch.md)
 - [Публикация результата](../publication/run-result-publication.md)

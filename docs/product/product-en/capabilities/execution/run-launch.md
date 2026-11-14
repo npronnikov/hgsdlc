@@ -4,7 +4,7 @@ title: Launching a Flow
 group: Execution
 order: 17
 status: implemented
-last_updated: 2026-11-09
+last_updated: 2026-11-14
 id: RUN-001
 domain: execution
 ---
@@ -37,7 +37,7 @@ The product owner interface is experimental and simplified. It focuses on the ta
 The following steps apply to the technical launch form for `ADMIN`, `FLOW_CONFIGURATOR`, and `TEAM_MEMBER`/`DEV`/`QA`/`SA` with project access. Use the separate procedure below for the product owner interface.
 
 1. Select a project and a published Flow, and describe the task.
-2. Set the required environment variables, AI session mode, and publication mode. Select a [Gate mode](../human-gates/gate-processing.md#gate-modes): `require_all_gates`, `require_po_gates_only`, or `skip_all_gates`. Use `require_all_gates` for human review at every Human Gate.
+2. Set the required environment variables, AI session mode, and publication mode. For Flow `env_fields`, the form shows their titles and hints; it also offers variables used by command nodes before launch. Select a [Gate mode](../human-gates/gate-processing.md#gate-modes): `require_all_gates`, `require_po_gates_only`, or `skip_all_gates`. Use `require_all_gates` for human review at every Human Gate.
 3. Select repositories, map their names (aliases) to the Flow, and specify branches.
 4. Select a model. If it is unavailable, review the suggested replacement or correct the agent settings.
 5. After selecting the project and Flow, wait for the MCP ref check. If a server is unavailable, the form shows node → server mappings; correct the settings before launch.

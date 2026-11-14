@@ -50,7 +50,7 @@ Test a draft Flow on a test project before publishing it. You can see how steps 
 
 ## Further reading
 
-- [Changes in 2.4.0](../../../../releases/release-notes-2.4.0.md) (Russian)
+- [Changes in 2.3.2](../../../../releases/release-notes-2.3.2.md) (Russian)
 - [Editing a Flow](flow-authoring.md)
 - [Launching a Flow](../execution/run-launch.md)
 - [Run Console and audit](../observability/run-observability.md)

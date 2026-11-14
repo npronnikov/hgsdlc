@@ -4,7 +4,7 @@ title: Visual and YAML Flow editing
 group: Flow design
 order: 15
 status: implemented
-last_updated: 2026-09-29
+last_updated: 2026-11-14
 id: FLW-001
 domain: flow-design
 ---
@@ -35,6 +35,18 @@ Build a development process from steps: ask an agent to change code, add a valid
 - Loops are limited by `max_loop_count`.
 - Flows for multiple repositories use short names (aliases). Map them to project repositories when launching a Run.
 - Skill, Subagent, and MCP references must resolve to valid versions or configurations.
+
+To organize a large graph, declare `groups` with an `id` and `title` in the
+Flow YAML, then set `group_id` on their nodes. Groups can be collapsed in the
+editor, Flow Debug, and Run Console. They only change how the graph is shown;
+node transitions work as before. Group nodes must form one continuous linear
+chain of primary transitions. Group IDs must be unique, and each `group_id`
+must refer to an existing group.
+
+For environment inputs, add `env_fields` with a `key`, visible `title`, and
+optional `hint`. The launch, Flow Debug, and schedule forms show the title
+and hint while storing the value under its key. Keys cannot be blank or
+duplicated.
 
 To stop when required outputs are missing, enable `fail_on_missing_declared_output` and `fail_on_missing_expected_mutation` in the Flow settings. Both switches are off in the initial form for a new Flow; setting `required: true` on an artifact or change does not replace these settings. `expected_mutations` describes expected changes and does not prohibit edits to other files; see [validation details](../artifacts/workspace-code-artifacts.md).
 
