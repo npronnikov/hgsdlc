@@ -283,7 +283,7 @@ Playwright оставляет HTML-отчёт (`reporter: html`, `open: never`) 
 он может направить тесты на чужой backend. Для диагностики падения смотреть текст
 Playwright и `e2e/.run/inst-N/backend.log`; screenshot/video/trace отключены.
 
-Новые клиентские сценарии из [спецификации](../docs/qa/developer-journey-scenarios.md):
+Новые клиентские сценарии:
 
 | Тест | Путь |
 |---|---|
