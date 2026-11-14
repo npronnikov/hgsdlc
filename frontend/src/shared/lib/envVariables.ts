@@ -36,6 +36,11 @@ function isAssignLeftSide(instruction: string, matchStart: number): boolean {
   return matchStart < eq;
 }
 
+function hasDefaultValue(instruction: string, matchEnd: number): boolean {
+  const suffix = instruction.slice(matchEnd);
+  return /^\s*!(?!=)/.test(suffix);
+}
+
 export function collectRequiredEnvVarsFromNodes(nodes: RawNode[] = []): string[] {
   const required = new Set<string>();
   const dot = /\benv\.([A-Za-z_][A-Za-z0-9_]*)/g;
@@ -43,19 +48,21 @@ export function collectRequiredEnvVarsFromNodes(nodes: RawNode[] = []): string[]
 
   nodes.forEach((node) => {
     const kind = String(node?.type ?? node?.node_kind ?? '').trim().toLowerCase();
-    if (kind !== 'ai') {
+    if (kind !== 'ai' && kind !== 'command' && kind !== 'external_command') {
       return;
     }
     const instruction = String(node?.instruction ?? '');
     for (const match of instruction.matchAll(dot)) {
       const g = match[1];
-      if (g !== undefined && !isAssignLeftSide(instruction, match.index ?? 0)) {
+      if (g !== undefined && !isAssignLeftSide(instruction, match.index ?? 0)
+        && !hasDefaultValue(instruction, (match.index ?? 0) + match[0].length)) {
         required.add(g);
       }
     }
     for (const match of instruction.matchAll(bracket)) {
       const g = match[1] ?? match[2];
-      if (g !== undefined && !isAssignLeftSide(instruction, match.index ?? 0)) {
+      if (g !== undefined && !isAssignLeftSide(instruction, match.index ?? 0)
+        && !hasDefaultValue(instruction, (match.index ?? 0) + match[0].length)) {
         required.add(g);
       }
     }

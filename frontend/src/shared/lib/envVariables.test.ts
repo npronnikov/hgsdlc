@@ -15,13 +15,26 @@ describe('env_fields display metadata', () => {
 });
 
 describe('collectRequiredEnvVarsFromNodes (env-переменные)', () => {
-  it('collects dot and bracket env refs from ai nodes, sorted and deduped', () => {
+  it('collects dot and bracket env refs from ai and command nodes, sorted and deduped', () => {
     const nodes = [
       { type: 'ai', instruction: 'use env.BETA and env["ALPHA"] plus env.BETA again' },
-      { type: 'command', instruction: 'env.GAMMA must be ignored' },
+      { type: 'command', instruction: 'write ${env.GAMMA}' },
       { node_kind: 'ai', instruction: "also env['DELTA']" },
     ];
-    expect(collectRequiredEnvVarsFromNodes(nodes)).toEqual(['ALPHA', 'BETA', 'DELTA']);
+    expect(collectRequiredEnvVarsFromNodes(nodes)).toEqual(['ALPHA', 'BETA', 'DELTA', 'GAMMA']);
+  });
+
+  it('does not require command variables with a FreeMarker default', () => {
+    const nodes = [
+      { type: 'command', instruction: '${env.QA_VALUE} ${env.OPTIONAL!\'qa-default\'} ${env["OTHER"] ! "fallback"}' },
+      { type: 'external_command', instruction: '${env.LEGACY}' },
+    ];
+    expect(collectRequiredEnvVarsFromNodes(nodes)).toEqual(['LEGACY', 'QA_VALUE']);
+  });
+
+  it('still requires a variable when another reference has no default', () => {
+    const nodes = [{ type: 'command', instruction: '${env.VALUE!"fallback"} ${env.VALUE}' }];
+    expect(collectRequiredEnvVarsFromNodes(nodes)).toEqual(['VALUE']);
   });
 
   it('skips FreeMarker <#assign> left-hand side (dot form)', () => {

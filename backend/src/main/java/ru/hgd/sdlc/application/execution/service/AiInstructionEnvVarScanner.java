@@ -24,7 +24,8 @@ public class AiInstructionEnvVarScanner {
         }
         TreeSet<String> required = new TreeSet<>();
         for (NodeModel node : flow.getNodes()) {
-            if (!NodeKind.AI.equals(normalizeNodeKind(node))) {
+            String kind = normalizeNodeKind(node);
+            if (!NodeKind.AI.equals(kind) && !NodeKind.COMMAND.equals(kind)) {
                 continue;
             }
             String instruction = TextUtil.trimToNull(node.getInstruction());
@@ -40,14 +41,14 @@ public class AiInstructionEnvVarScanner {
         TreeSet<String> required = new TreeSet<>();
         Matcher dot = DOT.matcher(instruction);
         while (dot.find()) {
-            if (isAssignLeftSide(instruction, dot.start())) {
+            if (isAssignLeftSide(instruction, dot.start()) || hasDefaultValue(instruction, dot.end())) {
                 continue;
             }
             required.add(dot.group(1));
         }
         Matcher bracket = BRACKET.matcher(instruction);
         while (bracket.find()) {
-            if (isAssignLeftSide(instruction, bracket.start())) {
+            if (isAssignLeftSide(instruction, bracket.start()) || hasDefaultValue(instruction, bracket.end())) {
                 continue;
             }
             required.add(Objects.requireNonNullElse(bracket.group(1), bracket.group(2)));
@@ -69,6 +70,15 @@ public class AiInstructionEnvVarScanner {
             return false;
         }
         return matchStart < eq;
+    }
+
+    private boolean hasDefaultValue(String instruction, int matchEnd) {
+        int next = matchEnd;
+        while (next < instruction.length() && Character.isWhitespace(instruction.charAt(next))) {
+            next++;
+        }
+        return next < instruction.length() && instruction.charAt(next) == '!'
+                && (next + 1 >= instruction.length() || instruction.charAt(next + 1) != '=');
     }
 
     private String normalizeNodeKind(NodeModel node) {
