@@ -1150,7 +1150,8 @@
     "valExternalGateHandlerRequired": "Node {{nodeId}}: external_gate requires the {{handler}} handler",
     "valExternalGateLoopRequired": "Node {{nodeId}}: on_rework requires max_loop_count >= 1",
     "valExternalGateKeepChangesRequired": "Node {{nodeId}}: on_rework requires an explicit keep_changes choice",
-    "valExternalGateSessionPolicyRequired": "Node {{nodeId}}: on_rework requires session_policy"
+    "valExternalGateSessionPolicyRequired": "Node {{nodeId}}: on_rework requires session_policy",
+    "valExternalGateReworkTargetKind": "External gate on_rework must target an ai or command node (got {{kind}}): {{nodeId}} → {{target}}. Use on_success/on_timeout for forward routes"
   },
   "flowDebug": {
     "phSelectProject": "Select project",

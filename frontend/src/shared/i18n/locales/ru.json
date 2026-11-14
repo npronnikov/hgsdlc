@@ -1152,7 +1152,8 @@
     "valExternalGateHandlerRequired": "Узел {{nodeId}}: external_gate требует handler {{handler}}",
     "valExternalGateLoopRequired": "Узел {{nodeId}}: on_rework требует max_loop_count >= 1",
     "valExternalGateKeepChangesRequired": "Узел {{nodeId}}: on_rework требует явного keep_changes",
-    "valExternalGateSessionPolicyRequired": "Узел {{nodeId}}: on_rework требует session_policy"
+    "valExternalGateSessionPolicyRequired": "Узел {{nodeId}}: on_rework требует session_policy",
+    "valExternalGateReworkTargetKind": "on_rework внешнего гейта должен вести в ai- или command-ноду (сейчас {{kind}}): {{nodeId}} → {{target}}. Для перехода вперёд используйте on_success/on_timeout"
   },
   "flowDebug": {
     "phSelectProject": "Выберите проект",

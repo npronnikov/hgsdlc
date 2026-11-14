@@ -2737,24 +2737,43 @@ describe('approval graph validation', () => {
 // external_gate требует on_rework (сервер: FlowValidator.validateExternalGate) — общее
 // правило «on_rework разрешён не для всех видов» не должно давать ложную ошибку.
 describe('flowValidator external_gate on_rework', () => {
-  it('does not flag external_gate on_rework as kind-not-allowed', () => {
-    const node: FlowGraphNode = {
-      id: 'ci-gate',
+  const gateNode = (transition: string): FlowGraphNode => ({
+    id: 'ci-gate',
+    position: { x: 0, y: 0 },
+    data: {
+      type: 'external_gate',
+      adapterType: 'jenkins',
+      onSuccess: 'end',
+      onRework: { transition, maxLoopCount: 2, keepChanges: true, sessionPolicy: 'new_session' },
+      customHandlers: [{ name: 'on_timeout', transition: 'end', maxLoopCount: null, sessionPolicy: '' }],
+      executionContext: [],
+      producedArtifacts: [],
+      expectedMutations: [],
+    },
+  });
+
+  it('accepts rework back to a command node', () => {
+    const command: FlowGraphNode = {
+      id: 'build',
       position: { x: 0, y: 0 },
-      data: {
-        type: 'external_gate',
-        adapterType: 'jenkins',
-        onSuccess: 'end',
-        onRework: { transition: 'end', maxLoopCount: 2, keepChanges: true, sessionPolicy: 'resume_previous_session' },
-        customHandlers: [{ name: 'on_timeout', transition: 'end', maxLoopCount: null, sessionPolicy: '' }],
-        executionContext: [],
-        producedArtifacts: [],
-        expectedMutations: [],
-      },
+      data: { type: 'command' as never, onSuccess: 'ci-gate', executionContext: [] },
     };
-    const errors = validateFlow([node, terminalNode()], baseMeta({ startNodeId: 'ci-gate' }), [], []);
+    const errors = validateFlow([command, gateNode('build'), terminalNode()], baseMeta({ startNodeId: 'build' }), [], []);
 
     expect(errors.some((err) => err.includes('on_rework is allowed only for'))).toBe(false);
+    expect(errors.some((err) => err.includes('on_rework must target an ai or command node'))).toBe(false);
+  });
+
+  it('reports terminal rework as an error on the external gate', () => {
+    const issues = validateFlowIssues([gateNode('end'), terminalNode()], baseMeta({ startNodeId: 'ci-gate' }), [], []);
+
+    expect(issues).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        nodeId: 'ci-gate',
+        message: expect.stringContaining('ci-gate → end'),
+      }),
+    ]));
+    expect(issues.some((issue) => issue.message.includes('on_success/on_timeout'))).toBe(true);
   });
 });
 });
