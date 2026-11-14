@@ -25,7 +25,6 @@
  * debug/api/flowDebugApi.ts (через useFlowDebugger и useDraftYaml).
  */
 
-import { hasRunStartFailure } from '@domains/runtime/lib/runStartFailure';
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { setFlowDebugLiveState } from '@domains/assistant';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
@@ -43,7 +42,7 @@ import { externalGateLaunchReady, useExternalGatePreflight, useMcpPreflight, use
 
 import { useFlowDebugger } from '../hooks/useFlowDebugger';
 import { FLOW_DEBUGGER_INFO_PANEL_HEIGHT_STORAGE_KEY } from '../lib/flowDebuggerFormat';
-import { readStoredInfoPanelHeight } from '@domains/runtime/lib';
+import { hasRunStartFailure, readStoredInfoPanelHeight } from '@domains/runtime/lib';
 import { FlowDebuggerHeader } from './FlowDebuggerHeader';
 import { GraphCenterPanel } from './GraphCenterPanel';
 import { ExecutionInfoPanel } from './ExecutionInfoPanel';

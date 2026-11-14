@@ -1,4 +1,3 @@
-import { hasRunStartFailure } from '@domains/runtime/lib/runStartFailure';
 import React, {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode,
 } from 'react';
@@ -44,6 +43,7 @@ import {
   nodeTimelineColor,
   hasGateBeenNotified,
   markGateNotified,
+  hasRunStartFailure,
 } from '@domains/runtime/lib';
 import {
   buildPanelsDropdownMenu,

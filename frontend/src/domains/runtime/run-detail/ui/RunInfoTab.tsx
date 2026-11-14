@@ -9,7 +9,6 @@
  * run-info / takeover (строки 828-925).
  */
 
-import { hasRunStartFailure } from '@domains/runtime/lib/runStartFailure';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Button, Descriptions, Tag } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
@@ -18,7 +17,7 @@ import {
   formatRunConsoleUserRequest,
   StatusTag,
 } from '@shared/index';
-import { displayUserName } from '@domains/runtime/lib';
+import { displayUserName, hasRunStartFailure } from '@domains/runtime/lib';
 import { formatDateTime, formatRunElapsed, type RunLike } from '../model';
 
 // Изолированный тикер длительности run: ре-рендерится раз в секунду только сам,
