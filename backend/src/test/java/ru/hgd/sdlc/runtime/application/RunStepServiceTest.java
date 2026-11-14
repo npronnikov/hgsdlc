@@ -383,6 +383,33 @@ class RunStepServiceTest {
                 Mockito.any(), Mockito.any());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"ACP_COMPLETION_OBSERVATION_LOST", "ACP_COMPLETION_STOP_UNCONFIRMED"})
+    void completionFailureDoesNotInvokeConfiguredFlowRetry(String errorCode) {
+        UUID runId = UUID.randomUUID();
+        NodeExecutionEntity current = nodeExecFor(runId, "step", "ai");
+        RunEntity run = runningRunWithAiRetryFlow(runId, "step", 2);
+        run.setFlowSnapshotJson(run.getFlowSnapshotJson().replace("AGENT_EXECUTION_FAILED", errorCode));
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(acpProcessLifecyclePort.hasCapacity(runId)).thenReturn(true);
+        Mockito.when(nodeExecutionTxService.createNodeExecution(
+                Mockito.eq(runId), Mockito.eq("step"), Mockito.eq("ai"), Mockito.anyInt())).thenReturn(current);
+        Mockito.when(nodeExecutionRouter.execute(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()))
+                .thenThrow(new RunStepService.NodeFailureException(errorCode, "completion unconfirmed", false));
+
+        service.processRunStep(runId);
+
+        Mockito.verify(runStateTxService).failRun(runId, errorCode, "completion unconfirmed");
+        Mockito.verify(revisitOrchestrationService, Mockito.never()).revisit(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(revisitOrchestrationService, Mockito.never()).retryFailedExecution(Mockito.any(), Mockito.any());
+        Mockito.verify(nodeExecutionRouter, Mockito.times(1)).execute(
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        if ("ACP_COMPLETION_STOP_UNCONFIRMED".equals(errorCode)) {
+            Mockito.verify(acpProcessLifecyclePort, Mockito.never()).stop(Mockito.any(), Mockito.any());
+        }
+    }
+
     @Test
     void perAttemptAutoRetryUsesFailedIdAndCountsInactiveFailures() {
         UUID runId = UUID.randomUUID();

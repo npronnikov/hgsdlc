@@ -9,13 +9,52 @@ through ACP, not shell placeholders.
 Runtime settings:
 
 - `runtime.agent_launch_command.<agent>`: ACP server startup command for the selected agent.
-- `runtime.ai_timeout_seconds`: timeout for one ACP prompt turn.
+- `runtime.ai_timeout_seconds`: deadline for the AI attempt, including the prompt,
+  child completion, status queries and parent finalization.
 - `runtime.acp_idle_timeout_seconds`: time to keep an idle ACP process alive while a run waits at a human gate.
 - `runtime.acp_max_live_processes`: maximum live ACP server processes in the current backend JVM.
 
 `AcpProcessManager` is intentionally single-JVM scoped. Multi-instance runtime
 deployment needs a future DB lease or distributed lock before sharing the live
 process limit across backend instances.
+
+## AI completion (ACP v1)
+
+`session/prompt` returning `end_turn` does not by itself finish an AI node. The
+runtime keeps the turn, callbacks, file listener and ACTIVE process until the
+provider's completion contract confirms child work and parent result processing.
+Only then are `done`, artifact validation, snapshots and node transitions allowed.
+This also applies when the flow has no `subagent_refs` but the agent starts a child.
+Ask Agent, chat and model discovery retain their own turn policies.
+
+| Provider | Completion mechanism | Compatibility check |
+| --- | --- | --- |
+| Qwen / GigaCode | Poll `qwen/status/session/tasks`; require completed tasks and successful `_qwencode/end_turn` for background result processing | Status snapshot v1 is probed before model work; real Qwen 0.21.1 tested |
+| Claude | Bridge holds the v1 prompt through subagents and parent continuation; do not advertise `backgroundSubagents` | `claude-agent-acp` name and version >= 0.59.0 |
+| Codex | Negotiate `subagents: {}`, track standard nested `subagent_update` states, then finalize the parent in the same session | `codex-acp` name and version >= 2.6.0 |
+| OpenCode | Negotiate child status extension, retain updates after the response, then submit finalization to the same native session | `OpenCode` name and agent capability `_meta["opencode/child-session-updates"]: true` |
+
+Real checks cover Qwen 0.21.1 and Codex CLI 0.146.0 with codex-acp 2.6.0;
+the remaining rows describe implemented protocol paths without real-provider
+certification. See the [verification record](../../../openspec/changes/fix-acp-subagent-completion/verification.md)
+for measured coverage. Older/incompatible bridges fail with
+`ACP_COMPLETION_UNSUPPORTED` before starting the AI prompt. There is no automatic
+fallback to unobserved completion and no ACP v2 negotiation in this change.
+
+Unknown/running child states block completion; child errors, EOF, cancellation or
+lost observability fail the attempt. Historical idle events during `session/load`
+do not certify live completion. Unfinished or unconfirmed restored children cause
+`ACP_COMPLETION_RESIDUAL_WORK` before another task is sent. Live state is retained
+between attempts on the same connection. Qwen shell/monitor work in its registry
+must finish; this strict path does not exempt long-lived workspace writers.
+
+All `ACP_COMPLETION_*` failures prohibit automatic session-resume prompt replay.
+The runtime stops the process tree before propagating an uncertain completion.
+If termination cannot be confirmed, `ACP_COMPLETION_STOP_UNCONFIRMED` retains
+the process slot and blocks further use of that run's workspace in this JVM.
+An operator must confirm the remaining processes have stopped before recovery;
+restarting the backend alone is not proof of cleanup. This change does not add a
+cross-JVM workspace lease or solve crash recovery/exactly-once execution (TP-001).
 
 Human-takeover completion uses the same documented deployment scope: a per-run
 JVM lock serializes remote Git fetch/reset work through the final version-checked

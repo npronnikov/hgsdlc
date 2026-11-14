@@ -50,6 +50,8 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     private final ApplicationEventPublisher eventPublisher;
     private final AcpProcessLauncher processLauncher;
     private final ConcurrentHashMap<UUID, AcpRunProcess> processes = new ConcurrentHashMap<>();
+    // Never reuse a workspace after an unconfirmed stop, even if the parent PID died.
+    private final Map<UUID, RuntimeException> unconfirmedStops = new java.util.HashMap<>();
     private enum Consumer { RUN, BENCHMARK, ASSISTANT, MODEL_PROBE }
     // Reservations include starting processes. Assistant/probe owners retain their reservation
     // until their external process is stopped; Runs transfer it into the process registry.
@@ -139,14 +141,12 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         if (runRepository.findById(run.getId()).map(RunEntity::getStatus).orElse(null) == RunStatus.CANCELLED) {
             throw new AcpRuntimeException("RUN_CANCELLED", "Run cancelled by user");
         }
+        if (unconfirmedStops.containsKey(run.getId())) throw unconfirmedStops.get(run.getId());
         String normalizedFingerprint = TextUtil.trimToNull(mcpConfigFingerprint) == null ? "" : mcpConfigFingerprint;
         AcpRunProcess existing = processes.get(run.getId());
         if (existing != null && existing.process().isAlive()) {
             if (!existing.mcpConfigFingerprint().equals(normalizedFingerprint)) {
-                processes.remove(run.getId());
-                destroy(existing);
-                persistStopped(run.getId(), AcpProcessStatus.STOPPED);
-                markProcessMarkerStopped(existing, AcpProcessStatus.STOPPED, "MCP configuration changed");
+                removeAndDestroy(run.getId(), AcpProcessStatus.STOPPED, "MCP configuration changed");
             } else {
                 existing.mark(AcpProcessStatus.IDLE, Instant.now());
                 persistProcessState(run.getId(), existing, AcpProcessStatus.IDLE, existing.process().pid());
@@ -305,14 +305,21 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     private synchronized AcpRunProcess removeAndDestroy(UUID runId, AcpProcessStatus status, String reason) {
-        AcpRunProcess process = processes.remove(runId);
-        reservations.remove(runId);
-        benchmarkProcesses.remove(runId);
+        if (unconfirmedStops.containsKey(runId)) throw unconfirmedStops.get(runId);
+        AcpRunProcess process = processes.get(runId);
         if (process != null) {
-            destroy(process);
+            try {
+                destroy(process);
+            } catch (RuntimeException ex) {
+                unconfirmedStops.put(runId, ex);
+                throw ex;
+            }
             persistStopped(runId, status);
             markProcessMarkerStopped(process, status, reason);
         }
+        processes.remove(runId);
+        reservations.remove(runId);
+        benchmarkProcesses.remove(runId);
         // ACP may restart a judge process during a retry. Its worker still owns the slot.
         if (judgeOwners.contains(runId)) reservations.put(runId, Consumer.BENCHMARK);
         return process;
@@ -401,7 +408,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
 
     synchronized void markStatus(UUID runId, AcpProcessStatus status) {
         AcpRunProcess process = processes.get(runId);
-        if (process == null || !process.process().isAlive()) {
+        if (process == null || !process.process().isAlive() || unconfirmedStops.containsKey(runId)) {
             return;
         }
         process.mark(status, Instant.now());
@@ -410,7 +417,8 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
 
     public synchronized int liveCount() {
         return (int) processes.values().stream()
-                .filter(p -> p.process().isAlive() && !judgeOwners.contains(p.runId())).count()
+                .filter(p -> (p.process().isAlive() || unconfirmedStops.containsKey(p.runId()))
+                        && !judgeOwners.contains(p.runId())).count()
                 + (int) reservations.keySet().stream().filter(id -> !judgeOwners.contains(id)).count()
                 + judgeOwners.size();
     }
@@ -453,7 +461,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         if (consumer == Consumer.BENCHMARK) {
             reserved += judgeOwners.size() + (int) processes.values().stream()
                     .filter(p -> benchmarkProcesses.contains(p.runId()) && !judgeOwners.contains(p.runId())
-                            && p.process().isAlive()).count();
+                            && (p.process().isAlive() || unconfirmedStops.containsKey(p.runId()))).count();
         }
         return reserved;
     }
@@ -666,7 +674,11 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         shuttingDown = true;
         List<UUID> runIds = List.copyOf(processes.keySet());
         for (UUID runId : runIds) {
-            stop(runId, "backend shutdown");
+            try {
+                stop(runId, "backend shutdown");
+            } catch (RuntimeException ex) {
+                log.error("ACP process cleanup unconfirmed at shutdown: run_id={}", runId, ex);
+            }
         }
     }
 }

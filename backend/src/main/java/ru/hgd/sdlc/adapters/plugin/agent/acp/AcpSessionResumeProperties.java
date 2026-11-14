@@ -78,6 +78,7 @@ public class AcpSessionResumeProperties {
     }
 
     public boolean isRetryable(String errorCode) {
-        return enabled && errorCode != null && getRetryableErrorCodes().contains(errorCode);
+        return enabled && errorCode != null && !errorCode.startsWith("ACP_COMPLETION_")
+                && getRetryableErrorCodes().contains(errorCode);
     }
 }

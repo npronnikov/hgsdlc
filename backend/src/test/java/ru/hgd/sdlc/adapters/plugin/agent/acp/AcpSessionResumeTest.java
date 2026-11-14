@@ -71,6 +71,19 @@ class AcpSessionResumeTest {
     }
 
     @Test
+    void uncertainCompletionIsNeverReplayedEvenWhenConfiguredAsRetryable() {
+        AcpSessionResumeProperties props = new AcpSessionResumeProperties();
+        props.setRetryableErrorCodes(java.util.List.of("ACP_COMPLETION_OBSERVATION_LOST"));
+        AcpRuntimeAdapter spied = adapter(props);
+        doThrow(AcpCompletionBarrier.error("OBSERVATION_LOST", "lost after parent response"))
+                .when(spied).executeNodeTurnOnce(any(), any(), any());
+        assertThatThrownBy(() -> spied.executeNodeTurn(request(AcpSessionOperation.NEW_SESSION, null)))
+                .isInstanceOf(AcpRuntimeException.class);
+        verify(spied, times(1)).executeNodeTurnOnce(any(), any(), any());
+        verify(spied, org.mockito.Mockito.never()).sleepBeforeRetry(any());
+    }
+
+    @Test
     void resumesSameSessionOnRetryableErrorAndSucceeds() {
         AcpSessionResumeProperties props = new AcpSessionResumeProperties();
         AcpRuntimeAdapter spied = adapter(props);

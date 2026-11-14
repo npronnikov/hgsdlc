@@ -77,7 +77,7 @@ public class AcpProcessLauncher {
             }
             ProcessShells.configureBashEnvironment(builder);
             process = builder.start();
-            connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper);
+            connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper, codingAgent);
             connection.initialize(initializationTimeout);
             return new StartedAcpProcess(command, process, connection);
         } catch (IOException ex) {
@@ -207,6 +207,9 @@ public class AcpProcessLauncher {
             if (handle.isAlive()) {
                 handle.destroyForcibly();
             }
+        }
+        if (!waitForExit(processTree, PROCESS_TERMINATION_WAIT)) {
+            throw new AcpRuntimeException("ACP_COMPLETION_STOP_UNCONFIRMED", "ACP process tree did not stop");
         }
     }
 

@@ -347,7 +347,12 @@ class AcpProcessManagerTest {
         Mockito.when(parent.descendants()).thenReturn(Stream.of(child));
         Mockito.when(parent.isAlive()).thenReturn(false);
         Mockito.when(child.pid()).thenReturn(2001L);
-        Mockito.when(child.isAlive()).thenReturn(true);
+        java.util.concurrent.atomic.AtomicBoolean childAlive = new java.util.concurrent.atomic.AtomicBoolean(true);
+        Mockito.when(child.isAlive()).thenAnswer(ignored -> childAlive.get());
+        Mockito.when(child.destroyForcibly()).thenAnswer(ignored -> {
+            childAlive.set(false);
+            return true;
+        });
         putProcess(manager, new AcpRunProcess(
                 runId,
                 "qwen",
@@ -364,6 +369,34 @@ class AcpProcessManagerTest {
         Mockito.verify(connection).close();
         Mockito.verify(child).destroy();
         Mockito.verify(child).destroyForcibly();
+    }
+
+    @Test
+    void unconfirmedStopRetainsSlotAndPreventsWorkspaceReuse() throws Exception {
+        var settings = Mockito.mock(SettingsService.class);
+        var repository = Mockito.mock(ExecutionRunRepository.class);
+        var launcher = Mockito.mock(AcpProcessLauncher.class);
+        var manager = new AcpProcessManager(settings, Mockito.mock(RunWorkspacePaths.class), repository,
+                new ObjectMapper(), Mockito.mock(ApplicationEventPublisher.class), launcher);
+        UUID runId = UUID.randomUUID();
+        Process process = Mockito.mock(Process.class);
+        var connection = Mockito.mock(AcpClientSideConnection.class);
+        var tracked = new AcpRunProcess(runId, "qwen", "qwen --acp", process, connection,
+                Path.of("/tmp/run-stop-failed"), Instant.EPOCH,
+                new AcpRunProcess.State(AcpProcessStatus.ACTIVE, Instant.EPOCH));
+        putProcess(manager, tracked);
+        var error = AcpCompletionBarrier.error("STOP_UNCONFIRMED", "child still alive");
+        Mockito.doThrow(error).when(launcher).stop(Mockito.any());
+        org.junit.jupiter.api.Assertions.assertThrows(ru.hgd.sdlc.application.execution.exception.AcpRuntimeException.class,
+                () -> manager.stop(runId, "completion failed"));
+        org.junit.jupiter.api.Assertions.assertEquals(1, manager.liveCount());
+        RunEntity run = new RunEntity();
+        run.setId(runId);
+        org.junit.jupiter.api.Assertions.assertSame(error,
+                org.junit.jupiter.api.Assertions.assertThrows(ru.hgd.sdlc.application.execution.exception.AcpRuntimeException.class,
+                        () -> manager.ensureRunProcess(run, "qwen")));
+        Mockito.verify(launcher, Mockito.never()).start(Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(Path.class));
     }
 
     @Test

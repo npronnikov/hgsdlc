@@ -45,6 +45,7 @@ public class AcpJsonRpcClient implements AutoCloseable {
     private final ArrayDeque<String> stderrTailLines = new ArrayDeque<>();
     private int stderrTailChars = 0;
     private final AtomicBoolean streamsAtEof = new AtomicBoolean(false);
+    private final CompletableFuture<Throwable> failureSignal = new CompletableFuture<>();
     private final Map<String, RequestHandler> requestHandlers;
     private final Map<String, NotificationHandler> notificationHandlers;
     private final Thread stdoutThread;
@@ -169,8 +170,13 @@ public class AcpJsonRpcClient implements AutoCloseable {
     }
 
     private void completePendingExceptionally(Throwable ex) {
+        failureSignal.complete(ex);
         pending.values().forEach(future -> future.completeExceptionally(ex));
         pending.clear();
+    }
+
+    public CompletableFuture<Throwable> failureSignal() {
+        return failureSignal;
     }
 
     /**

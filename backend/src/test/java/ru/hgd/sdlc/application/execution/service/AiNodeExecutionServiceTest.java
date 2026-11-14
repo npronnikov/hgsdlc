@@ -527,8 +527,9 @@ class AiNodeExecutionServiceTest {
         );
     }
 
-    @Test
-    void executePreservesUnavailableModelErrorWhenLoadingExistingSession() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"RUN_MODEL_UNAVAILABLE", "ACP_COMPLETION_OBSERVATION_LOST", "ACP_COMPLETION_STOP_UNCONFIRMED"})
+    void executePreservesNonRetryableErrorWhenLoadingExistingSession(String errorCode) throws Exception {
         UUID runId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
@@ -590,8 +591,8 @@ class AiNodeExecutionServiceTest {
         Mockito.when(runWorkspacePaths.resolveNodeExecutionRoot(run, execution)).thenReturn(runRoot.resolve("node"));
         Mockito.when(codingAgentPort.materializeWorkspace(Mockito.any())).thenReturn(context);
         Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any())).thenThrow(new AcpRuntimeException(
-                "RUN_MODEL_UNAVAILABLE",
-                "Requested run model is no longer available: model-a"
+                errorCode,
+                "Cannot continue the AI attempt"
         ));
 
         RunStepService.NodeFailureException exception = Assertions.assertThrows(
@@ -599,8 +600,8 @@ class AiNodeExecutionServiceTest {
                 () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
         );
 
-        Assertions.assertEquals("RUN_MODEL_UNAVAILABLE", exception.getErrorCode());
-        Mockito.verify(runModelResolutionService).invalidateModels("codex");
+        Assertions.assertEquals(errorCode, exception.getErrorCode());
+        if ("RUN_MODEL_UNAVAILABLE".equals(errorCode)) Mockito.verify(runModelResolutionService).invalidateModels("codex");
         Mockito.verify(acpRuntimePort, Mockito.times(1)).executeNodeTurn(Mockito.any());
     }
 }

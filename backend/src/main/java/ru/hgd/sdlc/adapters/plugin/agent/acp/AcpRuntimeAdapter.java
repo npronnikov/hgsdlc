@@ -169,8 +169,8 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                         promptResult.text()
                 );
             } catch (RuntimeException ex) {
-                if (isTimeout(ex)) {
-                    processManager.stop(request.run().getId(), "ACP prompt timeout");
+                if (isTimeout(ex) || ex instanceof AcpRuntimeException acp && acp.getErrorCode().startsWith("ACP_COMPLETION_")) {
+                    processManager.stop(request.run().getId(), "ACP attempt completion failed");
                 }
                 throw ex;
             } finally {

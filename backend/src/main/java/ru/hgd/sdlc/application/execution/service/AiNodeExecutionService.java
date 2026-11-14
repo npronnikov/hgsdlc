@@ -290,6 +290,9 @@ public class AiNodeExecutionService {
                         ex.getDetails()
                 );
             }
+            if (ex.getErrorCode().startsWith("ACP_COMPLETION_")) {
+                throw new RunStepService.NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
+            }
             if (agentSessionSelection.operation() == AcpSessionOperation.LOAD_SESSION) {
                 auditTxService.appendAudit(
                         run.getId(),

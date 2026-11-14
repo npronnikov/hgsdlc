@@ -189,6 +189,11 @@ public class RunStepService {
             if (isRunCancelled(run.getId())) {
                 return false;
             }
+            if ("ACP_COMPLETION_STOP_UNCONFIRMED".equals(ex.errorCode)) {
+                // Do not retry, restore a checkpoint or enter another node while children may still write.
+                runStateTxService.failRun(run.getId(), ex.errorCode, ex.getMessage());
+                return false;
+            }
             if (NodeKind.AI.equals(nodeKind) || NodeKind.COMMAND.equals(nodeKind)
                     || NodeKind.EXTERNAL_GATE.equals(nodeKind)) {
                 try {
@@ -227,7 +232,8 @@ public class RunStepService {
         }
 
         String normalizedErrorCode = TextUtil.normalize(TextUtil.trimToNull(errorCode));
-        if (normalizedErrorCode.isBlank() || !retryPolicy.onErrors().contains(normalizedErrorCode)) {
+        if (normalizedErrorCode.isBlank() || normalizedErrorCode.startsWith("acp_completion_")
+                || !retryPolicy.onErrors().contains(normalizedErrorCode)) {
             return false;
         }
 

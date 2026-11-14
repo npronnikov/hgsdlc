@@ -25,17 +25,29 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public class AcpClientSideConnection implements AutoCloseable {
     private static final int PROTOCOL_VERSION = 1;
+    private static final String OPENCODE_CHILD_UPDATES = "opencode/child-session-updates";
 
     private final ObjectMapper objectMapper;
     private final Path workspaceRoot;
     private final Process process;
     private final AcpJsonRpcClient client;
+    private final String codingAgent;
+    private volatile JsonNode agentInfo;
+    private volatile JsonNode agentCapabilities;
+    private final Object activityLock = new Object();
+    private final Map<String, AcpCompletionBarrier> sessionActivities = new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile boolean replaying;
     private final AtomicReference<TurnScope> activeTurn = new AtomicReference<>();
     // Agent capability detected at session/new: newer bridges (e.g. claude-agent-acp >= 0.69)
     // report models as the "model" configOption and dropped session/set_model.
     private volatile boolean modelViaConfigOption = false;
 
     public AcpClientSideConnection(Process process, Path workspaceRoot, ObjectMapper objectMapper) {
+        this(process, workspaceRoot, objectMapper, null);
+    }
+
+    public AcpClientSideConnection(Process process, Path workspaceRoot, ObjectMapper objectMapper, String codingAgent) {
+        this.codingAgent = codingAgent;
         this.objectMapper = objectMapper;
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
         this.process = process;
@@ -47,17 +59,32 @@ public class AcpClientSideConnection implements AutoCloseable {
                         "fs/read_text_file", this::handleReadTextFile,
                         "fs/write_text_file", this::handleWriteTextFile
                 ),
-                Map.of("session/update", this::handleSessionUpdate)
+                Map.of("session/update", this::handleSessionUpdate,
+                        "_qwencode/end_turn", this::handleBackgroundEndTurn,
+                        "opencode/session/child_update", this::handleOpenCodeChildUpdate)
         );
+        client.failureSignal().thenAccept(error -> {
+            TurnScope scope = activeTurn.get();
+            if (scope != null && scope.completion() != null) {
+                scope.completion().fail(AcpCompletionBarrier.error("OBSERVATION_LOST", "ACP connection lost during completion"));
+            }
+        });
     }
 
     // timeout == null -> unbounded wait; every run-path caller passes a deadline.
     public void initialize(Duration timeout) {
-        await(client.call("initialize", new InitializeParams(
+        InitializeResult result = await(client.call("initialize", new InitializeParams(
                 PROTOCOL_VERSION,
-                new ClientCapabilities(new FsCapability(true, true), false),
+                new ClientCapabilities(new FsCapability(true, true), false,
+                        "codex".equals(codingAgent) ? Map.of() : null,
+                        "opencode".equals(codingAgent) ? Map.of(OPENCODE_CHILD_UPDATES, true) : null),
                 new ClientInfo("hgsdlc-backend", "0.1.0")
         ), InitializeResult.class, timeout));
+        if (result.protocolVersion() != PROTOCOL_VERSION) {
+            throw AcpCompletionBarrier.error("UNSUPPORTED", "Only the ACP v1 completion contract is supported");
+        }
+        agentInfo = result.agentInfo();
+        agentCapabilities = result.agentCapabilities();
     }
 
     // timeout == null -> unbounded wait; every run-path caller passes a deadline.
@@ -68,18 +95,25 @@ public class AcpClientSideConnection implements AutoCloseable {
                 NewSessionResult.class,
                 timeout
         ));
+        if (observesChildren()) sessionActivities.put(result.sessionId(), new AcpCompletionBarrier(result.sessionId(), null));
         return new SessionResult(result.sessionId(), modelsOf(result.models(), result.configOptions()));
     }
 
     // timeout == null -> unbounded wait; every run-path caller passes a deadline.
     public SessionResult loadSession(Path cwd, String sessionId, Duration timeout) {
-        LoadSessionResult result = await(client.call(
-                "session/load",
-                new LoadSessionParams(cwd.toAbsolutePath().normalize().toString(), List.of(), sessionId),
-                LoadSessionResult.class,
-                timeout
-        ));
-        return new SessionResult(sessionId, modelsOf(result.models(), result.configOptions()));
+        if (observesChildren()) sessionActivities.computeIfAbsent(sessionId, id -> new AcpCompletionBarrier(id, null));
+        replaying = true;
+        try {
+            LoadSessionResult result = await(client.call(
+                    "session/load",
+                    new LoadSessionParams(cwd.toAbsolutePath().normalize().toString(), List.of(), sessionId),
+                    LoadSessionResult.class,
+                    timeout
+            ));
+            return new SessionResult(sessionId, modelsOf(result.models(), result.configOptions()));
+        } finally {
+            replaying = false;
+        }
     }
 
     // session/new models: legacy `models` field first; newer bridges expose the picker
@@ -139,25 +173,73 @@ public class AcpClientSideConnection implements AutoCloseable {
             String sessionId, String text, AcpTurnPolicy turnPolicy, AcpTurnListener listener,
             Duration timeout, List<Path> readOnlyRoots
     ) {
+        AcpCompletionBarrier completion = turnPolicy == AcpTurnPolicy.AI_NODE && codingAgent != null
+                ? new AcpCompletionBarrier(sessionId, timeout) : null;
         TurnScope scope = new TurnScope(sessionId, turnPolicy, listener,
-                readOnlyRoots.stream().map(AcpClientSideConnection::resolvedPath).toList());
-        if (!activeTurn.compareAndSet(null, scope)) {
-            throw new AcpRuntimeException("ACP_TURN_ALREADY_ACTIVE", "Another ACP turn is already active");
+                readOnlyRoots.stream().map(AcpClientSideConnection::resolvedPath).toList(), completion);
+        synchronized (activityLock) {
+            if (!activeTurn.compareAndSet(null, scope)) {
+                throw new AcpRuntimeException("ACP_TURN_ALREADY_ACTIVE", "Another ACP turn is already active");
+            }
+            if (completion != null) {
+                completion.inherit(sessionActivities.get(sessionId));
+                if (observesChildren()) sessionActivities.put(sessionId, completion);
+            }
         }
         try {
+            if (completion != null) {
+                verifyCompletionSupport();
+                if (client.failureSignal().isDone()) {
+                    throw AcpCompletionBarrier.error("OBSERVATION_LOST", "ACP connection is unavailable");
+                }
+                if (qwenFamily()) completion.baseline(taskSnapshot(sessionId, completion));
+                if (!completion.childrenComplete()) {
+                    throw AcpCompletionBarrier.error("RESIDUAL_WORK", "Previous child work is unfinished or unconfirmed after session load");
+                }
+            }
             PromptResult result = await(client.call(
                     "session/prompt",
                     new PromptParams(sessionId, List.of(ContentBlock.text(text))),
                     PromptResult.class,
-                    timeout
+                    completion == null ? timeout : completion.remaining()
             ));
             TokenUsage usage = parseAcpUsage(result.usage());
             if (usage.known()) {
                 scope.listener().onUsage(usage, "acp:session/prompt.usage");
             }
+            if (completion != null) {
+                requireSuccessfulStop(result.stopReason());
+                scope.listener().onThought("[ACP completion] Waiting for child work and parent result processing; provider="
+                        + codingAgent + "; ACP=1; bridge=" + (agentInfo == null ? "unknown" : agentInfo.path("name").asText()
+                        + "@" + agentInfo.path("version").asText()) + "\n");
+                if (qwenFamily()) {
+                    while (!completion.tasksComplete(taskSnapshot(sessionId, completion))) completion.awaitChange();
+                } else {
+                    while (true) {
+                        while (!completion.childrenComplete()) completion.awaitChange();
+                        if (!completion.takeFinalizationRequired()) break;
+                        result = await(client.call("session/prompt", new PromptParams(sessionId, List.of(ContentBlock.text(
+                                "All observed child work has now finished. Consume the child results and finalize the current task and its step summary. Do not repeat the original task or relaunch completed work."))),
+                                PromptResult.class, completion.remaining()));
+                        requireSuccessfulStop(result.stopReason());
+                        TokenUsage finalUsage = parseAcpUsage(result.usage());
+                        if (finalUsage.known()) scope.listener().onUsage(finalUsage, "acp:session/prompt.usage");
+                    }
+                }
+                completion.check();
+                scope.listener().onThought("[ACP completion] Child work and parent processing completed\n");
+            }
             return new PromptTurnResult(result.stopReason(), scope.message().toString());
         } catch (RuntimeException ex) {
-            client.notify("session/cancel", Map.of("sessionId", sessionId));
+            try {
+                client.notify("session/cancel", Map.of("sessionId", sessionId));
+            } catch (RuntimeException cancelFailure) {
+                ex.addSuppressed(cancelFailure);
+            }
+            if (completion != null && (!(ex instanceof AcpRuntimeException acp)
+                    || !acp.getErrorCode().startsWith("ACP_COMPLETION_"))) {
+                throw withCause(AcpCompletionBarrier.error("OBSERVATION_LOST", "Cannot confirm AI attempt completion"), ex);
+            }
             throw ex;
         } finally {
             activeTurn.compareAndSet(scope, null);
@@ -165,6 +247,10 @@ public class AcpClientSideConnection implements AutoCloseable {
     }
 
     public void cancel(String sessionId) {
+        TurnScope scope = activeTurn.get();
+        if (scope != null && scope.completion() != null && scope.completion().owns(sessionId)) {
+            scope.completion().fail(AcpCompletionBarrier.error("CANCELLED", "AI attempt cancelled"));
+        }
         client.notify("session/cancel", Map.of("sessionId", sessionId));
     }
 
@@ -235,6 +321,7 @@ public class AcpClientSideConnection implements AutoCloseable {
 
     private Object handlePermission(JsonNode params) {
         TurnScope scope = requireActiveTurn();
+        requireKnownSession(params);
         RequestPermissionParams request = objectMapper.convertValue(params, RequestPermissionParams.class);
         if (scope.turnPolicy() == AcpTurnPolicy.ASK_AGENT) {
             // Ask-агент отвечает текстом и не меняет файлы; разрешение на инструмент выдать
@@ -251,6 +338,7 @@ public class AcpClientSideConnection implements AutoCloseable {
     }
 
     private Object handleReadTextFile(JsonNode params) {
+        requireKnownSession(params);
         ReadTextFileParams request = objectMapper.convertValue(params, ReadTextFileParams.class);
         Path path = guardedPath(request.path(), false);
         try {
@@ -268,6 +356,7 @@ public class AcpClientSideConnection implements AutoCloseable {
 
     private Object handleWriteTextFile(JsonNode params) {
         TurnScope scope = requireActiveTurn();
+        requireKnownSession(params);
         if (scope.turnPolicy() == AcpTurnPolicy.ASK_AGENT) {
             throw new AcpRuntimeException("ACP_WRITE_DENIED", "Ask-agent turns cannot write files");
         }
@@ -326,15 +415,37 @@ public class AcpClientSideConnection implements AutoCloseable {
     }
 
     private void handleSessionUpdate(JsonNode params) {
+        synchronized (activityLock) {
+            dispatchSessionUpdate(params);
+        }
+    }
+
+    private void dispatchSessionUpdate(JsonNode params) {
         SessionUpdateNotification notification = objectMapper.convertValue(params, SessionUpdateNotification.class);
         TurnScope scope = activeTurn.get();
-        if (scope == null || !scope.sessionId().equals(notification.sessionId())) {
+        if (scope == null || !(scope.sessionId().equals(notification.sessionId())
+                || scope.completion() != null && scope.completion().owns(notification.sessionId()))) {
+            // Retain live activity between attempts. A load replay only supplies
+            // associations: historical idle is not proof that restored work stopped.
+            JsonNode update = params.path("update");
+            if (replaying && update.isObject()) {
+                var association = ((com.fasterxml.jackson.databind.node.ObjectNode) update).deepCopy();
+                association.remove("state");
+                update = association;
+            }
+            for (AcpCompletionBarrier activity : sessionActivities.values()) {
+                if (activity.owns(notification.sessionId())) {
+                    activity.update(notification.sessionId(), update);
+                    break;
+                }
+            }
             return;
         }
+        if (scope.completion() != null) scope.completion().update(notification.sessionId(), params.path("update"));
         SessionUpdate update = notification.update();
         if (update instanceof SessionUpdate.AgentMessageChunk chunk && chunk.content() != null) {
             String text = chunk.content().text();
-            scope.message().append(text == null ? "" : text);
+            if (scope.sessionId().equals(notification.sessionId())) scope.message().append(text == null ? "" : text);
             scope.listener().onMessage(text);
             TokenUsage usage = parseAcpUsage(chunk.usageNode());
             if (usage.known()) {
@@ -354,6 +465,101 @@ public class AcpClientSideConnection implements AutoCloseable {
         }
     }
 
+    private void requireKnownSession(JsonNode params) {
+        TurnScope scope = activeTurn.get();
+        if (scope != null && scope.completion() != null && !scope.completion().owns(params.path("sessionId").asText())) {
+            var failure = AcpCompletionBarrier.error("UNKNOWN_SESSION", "Callback from unannounced session");
+            scope.completion().fail(failure);
+            throw failure;
+        }
+    }
+
+    private void handleBackgroundEndTurn(JsonNode params) {
+        TurnScope scope = activeTurn.get();
+        if (scope != null && scope.completion() != null) scope.completion().notificationEnd(params);
+    }
+
+    private void handleOpenCodeChildUpdate(JsonNode params) {
+        if (!"opencode".equals(codingAgent)) return;
+        synchronized (activityLock) {
+            String root = params.path("rootSessionId").asText();
+            AcpCompletionBarrier activity = sessionActivities.get(root);
+            if (activity == null) return;
+            String parent = params.path("parentSessionId").asText();
+            String child = params.path("childSessionId").asText();
+            if (!activity.owns(parent) || child.isBlank()) {
+                activity.fail(AcpCompletionBarrier.error("OBSERVATION_LOST", "Invalid OpenCode child association"));
+                return;
+            }
+            var association = objectMapper.createObjectNode();
+            association.put("sessionUpdate", "subagent_update");
+            association.put("sessionId", child);
+            if ("status".equals(params.path("type").asText()) && !replaying) {
+                String status = params.path("status").asText();
+                var state = association.putObject("state");
+                switch (status) {
+                    case "created", "running" -> state.put("state", "running");
+                    case "completed" -> { state.put("state", "idle"); state.put("stopReason", "end_turn"); }
+                    case "failed", "interrupted" -> { state.put("state", "idle"); state.put("stopReason", status); }
+                    default -> state.put("state", "unknown");
+                }
+            }
+            activity.update(parent, association);
+            if ("update".equals(params.path("type").asText())) {
+                var notification = objectMapper.createObjectNode();
+                notification.put("sessionId", child);
+                notification.set("update", params.path("update"));
+                dispatchSessionUpdate(notification);
+            }
+        }
+    }
+
+    private boolean observesChildren() {
+        return "codex".equals(codingAgent) || "opencode".equals(codingAgent);
+    }
+
+    private boolean qwenFamily() {
+        return "qwen".equals(codingAgent) || "gigacode".equals(codingAgent);
+    }
+
+    private JsonNode taskSnapshot(String sessionId, AcpCompletionBarrier completion) {
+        Duration remaining = completion.remaining();
+        Duration timeout = remaining == null || remaining.compareTo(Duration.ofSeconds(5)) > 0
+                ? Duration.ofSeconds(5) : remaining;
+        return await(client.call("qwen/status/session/tasks", Map.of("sessionId", sessionId), JsonNode.class, timeout));
+    }
+
+    private void verifyCompletionSupport() {
+        if (qwenFamily()) return; // The status RPC is probed before any model work.
+        String name = agentInfo == null ? "" : agentInfo.path("name").asText();
+        String version = agentInfo == null ? "" : agentInfo.path("version").asText();
+        if ("claude".equals(codingAgent) && name.contains("claude") && versionAtLeast(version, 0, 59, 0)) return;
+        if ("codex".equals(codingAgent) && name.contains("codex") && versionAtLeast(version, 2, 6, 0)) return;
+        if ("opencode".equals(codingAgent) && "OpenCode".equalsIgnoreCase(name) && agentCapabilities != null
+                && agentCapabilities.path("_meta").path(OPENCODE_CHILD_UPDATES).asBoolean()) return;
+        throw AcpCompletionBarrier.error("UNSUPPORTED", "No verified AI completion contract for " + codingAgent
+                + " (" + name + " " + version + "). Upgrade to a supported ACP bridge.");
+    }
+
+    private static boolean versionAtLeast(String version, int major, int minor, int patch) {
+        if (!version.matches("[0-9]+\\.[0-9]+\\.[0-9]+")) return false;
+        String[] parts = version.split("\\.");
+        int[] minimum = {major, minor, patch};
+        try {
+            for (int i = 0; i < 3; i++) {
+                int comparison = Integer.compare(Integer.parseInt(parts[i]), minimum[i]);
+                if (comparison != 0) return comparison > 0;
+            }
+            return true;
+        } catch (NumberFormatException ex) {
+            return false;
+        }
+    }
+
+    private void requireSuccessfulStop(String stopReason) {
+        if (!"end_turn".equals(stopReason)) throw AcpCompletionBarrier.error("STOPPED", "AI turn stopped: " + stopReason);
+    }
+
     private TokenUsage parseAcpUsage(JsonNode usageNode) {
         return TokenUsageParserSupport.parseAcpUsage(usageNode);
     }
@@ -368,15 +574,16 @@ public class AcpClientSideConnection implements AutoCloseable {
             AcpTurnPolicy turnPolicy,
             AcpTurnListener listener,
             StringBuilder message,
-            List<Path> readOnlyRoots
+            List<Path> readOnlyRoots,
+            AcpCompletionBarrier completion
     ) {
-        TurnScope(String sessionId, AcpTurnPolicy turnPolicy, AcpTurnListener listener, List<Path> readOnlyRoots) {
+        TurnScope(String sessionId, AcpTurnPolicy turnPolicy, AcpTurnListener listener, List<Path> readOnlyRoots, AcpCompletionBarrier completion) {
             this(sessionId, turnPolicy, listener == null ? new AcpTurnListener() {
                 @Override
                 public AcpTurnPolicy turnPolicy() {
                     return turnPolicy;
                 }
-            } : listener, new StringBuilder(), List.copyOf(readOnlyRoots));
+            } : listener, new StringBuilder(), List.copyOf(readOnlyRoots), completion);
         }
     }
 
@@ -392,14 +599,16 @@ public class AcpClientSideConnection implements AutoCloseable {
     record ClientInfo(String name, String version) {
     }
 
-    record ClientCapabilities(FsCapability fs, boolean terminal) {
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    record ClientCapabilities(FsCapability fs, boolean terminal, Map<String, Object> subagents,
+                              @JsonProperty("_meta") Map<String, Object> meta) {
     }
 
     record FsCapability(boolean readTextFile, boolean writeTextFile) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record InitializeResult(int protocolVersion) {
+    record InitializeResult(int protocolVersion, JsonNode agentInfo, JsonNode agentCapabilities) {
     }
 
     record NewSessionParams(String cwd, List<Object> mcpServers) {
@@ -519,6 +728,7 @@ public class AcpClientSideConnection implements AutoCloseable {
             }
         }
 
+        @JsonIgnoreProperties(ignoreUnknown = true)
         record Unknown() implements SessionUpdate {
         }
     }
