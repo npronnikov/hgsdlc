@@ -9,8 +9,8 @@ import base from './playwright.config.js';
 //  - timeout: slowMo удлиняет тест — лимит на тест поднят с 30 с (по умолчанию) до 180 с.
 //
 // Запуск:
-//   npx playwright test --config=playwright.slow.config.js gate-approval
-//   SLOWMO=2000 npx playwright test --config=playwright.slow.config.js gate-approval
+//   npx playwright test --config=playwright.slow.config.js flow-happy-journey
+//   SLOWMO=2000 npx playwright test --config=playwright.slow.config.js flow-happy-journey
 // Этот файл — локальная утилита, в CI не используется.
 const slowMo = process.env.SLOWMO != null ? Number(process.env.SLOWMO) : 5000;
 

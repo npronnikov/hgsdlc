@@ -19,6 +19,28 @@ export default async function globalSetup(): Promise<void> {
     await page.getByLabel('Password').fill(PASSWORD);
     await page.getByRole('button', { name: 'Sign in' }).click();
     await page.waitForURL(/#\/overview$/, { timeout: 15000 });
+    const token = await page.evaluate(() => localStorage.getItem('authToken'));
+    if (!token) throw new Error('authToken is missing after login');
+    const settingsResponse = await page.request.get(`${BASE_URL}/api/settings/runtime`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!settingsResponse.ok()) {
+      throw new Error(`runtime settings HTTP ${settingsResponse.status()}`);
+    }
+    const settingsJson = (await settingsResponse.json()) as {
+      data?: { workspace_root?: string; coding_agent?: string };
+      workspace_root?: string;
+      coding_agent?: string;
+    };
+    const settings = settingsJson.data ?? settingsJson;
+    const expectedRoot = process.env.E2E_EXPECTED_WORKSPACE_ROOT;
+    if (settings.workspace_root === '/tmp/workspace'
+      || (expectedRoot && settings.workspace_root !== expectedRoot)) {
+      throw new Error(`unsafe e2e workspace_root: ${settings.workspace_root ?? '<missing>'}`);
+    }
+    if (settings.coding_agent !== 'claude') {
+      throw new Error(`expected e2e stub coding_agent=claude, got ${settings.coding_agent ?? '<missing>'}`);
+    }
     await page.context().storageState({ path: STORAGE_STATE_PATH });
   } catch (err) {
     throw new Error(

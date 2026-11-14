@@ -83,6 +83,8 @@ Backend использует JUnit 5, Spring Boot Test/MockMvc, Mockito и ArchU
 
 Frontend-тесты используют Vitest и Testing Library. E2E-скрипт поднимает изолированный H2 backend с профилем `e2e` и frontend preview; путь отдельного сценария передаётся после `--`. Используйте существующие API fixtures, page objects и `data-testid`; подробности в `e2e/README.md`.
 
+При запросе прогнать E2E следуйте порядку запуска и разбора падений из `AGENTS.md`: после ошибки установите, изменился ли продуктовый контракт, есть ли регрессия продукта, ошибка теста/fixture или проблема окружения. В ответе приведите ожидаемое и фактическое поведение, доказательства, классификацию причины и результат повторной проверки. Не исправляйте тест только ради зелёного статуса.
+
 - Do not create screenshots or screen recordings, or save visual evidence, unless the user explicitly requests it. Report UI verification in text.
 
 ## Архитектура выполнения Flow

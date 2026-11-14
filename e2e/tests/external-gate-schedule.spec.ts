@@ -36,6 +36,22 @@ test('schedule pins its external gate adapter across later adapter additions', a
     const schedule = ((await created.json()) as { data: { id: string; external_gate_bindings: Record<string, string> } }).data;
     expect(schedule.external_gate_bindings).toEqual({ 'e2e-gate': firstId });
 
+    const paused = await request.post(`/api/run-schedules/${schedule.id}/pause`, {
+      headers: world.authHeaders(),
+    });
+    expect(paused.ok(), await paused.text()).toBe(true);
+    expect(((await paused.json()) as { data: { status: string } }).data.status).toBe('paused');
+    const blockedWhilePaused = await request.post(`/api/run-schedules/${schedule.id}/trigger`, {
+      headers: world.authHeaders(world.adminToken, world.idempotent()),
+    });
+    expect(blockedWhilePaused.status()).toBe(400);
+    expect(await blockedWhilePaused.text()).toContain('Schedule is paused');
+    const resumed = await request.post(`/api/run-schedules/${schedule.id}/resume`, {
+      headers: world.authHeaders(),
+    });
+    expect(resumed.ok(), await resumed.text()).toBe(true);
+    expect(((await resumed.json()) as { data: { status: string } }).data.status).toBe('active');
+
     const trigger = async () => {
       const res = await request.post(`/api/run-schedules/${schedule.id}/trigger`, {
         headers: world.authHeaders(world.adminToken, world.idempotent()),

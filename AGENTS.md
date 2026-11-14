@@ -50,6 +50,9 @@
 - Run full backend suite before PR: `cd backend && ./gradlew test`.
 - Frontend unit/component tests use Vitest and Testing Library; run tests, typecheck, and lint for frontend changes.
 - For browser regression coverage, use the existing Playwright fixtures/page objects and stable `data-testid` locators. Prepare scenario data through the API; see `e2e/README.md`.
+- When asked to run E2E, use `e2e/scripts/run-local.sh` (pass a test path after `--` for a focused run). It starts a disposable `e2e` backend with H2 and an isolated workspace. Do not point Playwright at the working platform or use `--skip-backend` for a regression run.
+- If an E2E test fails, inspect the failing step, API response, `e2e/.run/inst-*/backend.log`, test data, and relevant code/specs. Classify the cause as a product regression, intended contract change requiring a test update, test/fixture defect, environment or credential failure, or timing issue. Rerun the focused test only when it resolves a concrete uncertainty; a passing rerun does not erase the original failure. Do not weaken assertions just to make the suite pass.
+- Report the E2E command, number of passing/failing tests, each failure's expected and actual behavior, evidence, cause classification, and any fix plus verification. If the cause remains uncertain, say so. Keep tokens and secrets out of logs and reports.
 
 ## Commit & Pull Request Guidelines
 

@@ -71,9 +71,29 @@ if [[ "$SKIP_BACKEND" -eq 0 && -z "${HGSDLC_SECRET_STORE_ENCRYPTION_KEY:-}" ]]; 
   echo "HGSDLC_SECRET_STORE_ENCRYPTION_KEY is required; generate it once with openssl rand -base64 32" >&2
   exit 2
 fi
+if [[ "$SKIP_BACKEND" -eq 1 && "${E2E_ALLOW_EXTERNAL_BACKEND:-}" != "1" ]]; then
+  echo "--skip-backend requires E2E_ALLOW_EXTERNAL_BACKEND=1; verify the target is a disposable e2e backend" >&2
+  exit 2
+fi
+
+port_is_free() {
+  node -e 'const net = require("node:net"); const s = net.createServer(); s.once("error", () => process.exit(1)); s.listen(Number(process.argv[1]), "127.0.0.1", () => s.close(() => process.exit(0)));' "$1"
+}
+if [[ "$SKIP_BACKEND" -eq 0 ]] && ! port_is_free "$BACKEND_PORT"; then
+  echo "Backend port $BACKEND_PORT is occupied; refusing to attach to another stand" >&2
+  exit 2
+fi
+if [[ "$SKIP_FRONTEND" -eq 0 ]] && ! port_is_free "$FRONTEND_PORT"; then
+  echo "Frontend port $FRONTEND_PORT is occupied; refusing to attach to another stand" >&2
+  exit 2
+fi
 
 RUN_DIR="$E2E_DIR/.run/inst-$INSTANCE"
 mkdir -p "$RUN_DIR/test-results" "$RUN_DIR/report"
+WORKSPACE_ROOT=""
+if [[ "$SKIP_BACKEND" -eq 0 ]]; then
+  WORKSPACE_ROOT="$(mktemp -d "$RUN_DIR/workspace.XXXXXX")"
+fi
 
 BACKEND_URL="http://127.0.0.1:$BACKEND_PORT"
 FRONTEND_URL="http://127.0.0.1:$FRONTEND_PORT"
@@ -89,6 +109,7 @@ echo "=== e2e stand [instance $INSTANCE] ==="
 echo "  backend : $BACKEND_URL  (profile e2e)"
 echo "  frontend: $FRONTEND_URL"
 echo "  run dir : $RUN_DIR"
+[[ -n "$WORKSPACE_ROOT" ]] && echo "  workspace: $WORKSPACE_ROOT"
 echo "  java    : $JAVA_HOME"
 
 PIDS=()
@@ -111,6 +132,9 @@ cleanup() {
   for pid in "${PIDS[@]:-}"; do
     [[ -n "$pid" ]] && kill_tree "$pid"
   done
+  if [[ -n "$WORKSPACE_ROOT" ]]; then
+    rm -rf -- "$WORKSPACE_ROOT"
+  fi
   exit "$code"
 }
 trap cleanup EXIT INT TERM
@@ -125,6 +149,7 @@ if [[ "$SKIP_BACKEND" -eq 0 ]]; then
   (
     cd "$REPO_ROOT/backend"
     exec env SERVER_PORT="$BACKEND_PORT" SPRING_PROFILES_ACTIVE=e2e \
+      HGSDLC_E2E_WORKSPACE_ROOT="$WORKSPACE_ROOT" \
       HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL="$BACKEND_URL" \
       ./gradlew bootRun --no-daemon
   ) > "$RUN_DIR/backend.log" 2>&1 &
@@ -160,6 +185,7 @@ set +e
 (
   cd "$E2E_DIR"
   E2E_BASE_URL="$FRONTEND_URL" \
+  E2E_EXPECTED_WORKSPACE_ROOT="$WORKSPACE_ROOT" \
   E2E_STORAGE_STATE="$RUN_DIR/storageState.json" \
   PLAYWRIGHT_HTML_REPORT="$RUN_DIR/report" \
     npx playwright test --output="$RUN_DIR/test-results" ${PW_ARGS[@]+"${PW_ARGS[@]}"}

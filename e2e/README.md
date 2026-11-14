@@ -1,6 +1,6 @@
 # e2e — Playwright-тесты (регрессионная проверка на каждый PR)
 
-Браузерные e2e-тесты **рядом** со старым `e2e/` (старый не трогается — остаётся базовым набором).
+Браузерные e2e-тесты покрывают отдельные функции и связные клиентские пути разработчика.
 Цель — надёжная регрессионная проверка, которая запускается на каждом PR и блокирует мерж при ошибках.
 Принципы: независимые сценарии, подготовка данных через реальный API, локаторы по `data-testid`,
 проверки по достоверному состоянию из API (см. «Три слоя» и «Принципы» ниже).
@@ -28,7 +28,7 @@ CI подключён; фактический результат зависит 
   сценарии не создавали и не меняли один общий черновик.
 - **UI только там, где он проверяется.** Подготовка данных идёт через API (быстро и детерминированно);
   мы не ведём браузер через несколько экранов ради одного гейта.
-- **`data-testid` вместо AntD-CSS/`.first()`.** Стабильный контракт локаторов на уровне предметной области.
+- **Стабильные локаторы.** Предпочтительны `data-testid` и доступные имена; если компонент их не даёт, ограничивать CSS-локатор конкретной панелью и проверять итог через API.
 - **Методы выражают действия, а не механику.** `gateConsole.approve()` вместо `click('.ant-drawer button')`.
 - **Детерминированные сценарии** — все e2e-тесты запускаются в CI на каждом триггере (без разделения на часть/всё).
 
@@ -36,7 +36,6 @@ CI подключён; фактический результат зависит 
 
 | Раздел | test | Что доказывает |
 |---|---|---|
-| gates | `gate-approval` | Approve на human_approval → run completed |
 | gates | `gate-takeover` | Human Takeover: start → `human_takeover`, continue (без новых коммитов) → `completed` |
 | gates | `gate-human-input` | Заполнение опросника в UI двигает ран к human_approval |
 | gates | `gate-rbac-inbox` | PRODUCT_OWNER и admin видят гейт; TEAM_MEMBER той же команды без разрешённой роли — нет |
@@ -50,9 +49,15 @@ CI подключён; фактический результат зависит 
 | multi-repo | `multi-repo-checkout` | Ран мульти-репо проекта клонирует все репозитории (разные алиасы + repo_url, у каждого есть base_head_sha) |
 | multi-repo | `project-repositories-patch` | PATCH проекта добавляет репозиторий; `project_type` MONOREPO → MULTIREPO |
 | catalog | `catalog-lifecycle` | Publication pipeline: draft и published отражены в каталоге |
+| catalog | `skill-create` | FLOW_CONFIGURATOR создаёт Skill в UI, публикует и сверяет сохранённый `SKILL.md` |
+| catalog | `flow-authoring-ui` | FLOW_CONFIGURATOR собирает граф Flow в UI, публикует и создаёт следующую draft-версию |
+| catalog | `catalog-local-snapshot` | Локальный Git snapshot импортирует Flow/Skill/Subagent без дублей; Flow запускается со ссылками на импортированные версии |
 | catalog | `catalog-search` | Серверный поиск фильтрует карточки каталога |
 | admin | `admin-team-and-users` | Команда и пользователь создаются в UI |
 | admin | `admin-project-from-key` | Проект из URL репозитория создаётся и пригоден для запуска |
+| roles | `product-owner-profile-journey` | DEV расшаривает Launch Profile; PO запускает из Product UI; чужая команда не может запустить |
+| automation | `external-gate-schedule` | Расписание удерживает выбранный Jenkins adapter; pause блокирует trigger, resume возвращает запуск |
+| observability | `run-webhook-analytics` | Completed DEV Run доставляет HTTP webhook, фиксирует историю HTTP 200; команда и проект доступны в фильтрах Analytics |
 
 ## Матрица покрытия — функциональность → тест
 
@@ -63,8 +68,8 @@ CI подключён; фактический результат зависит 
 | Запуск рана по flow (runtime) | `flow-happy-journey`, все `gate-*` | smoke-flow исполняется, ран доходит до гейтов |
 | AI-нода: исполнение кодинг-агента | `ai-stub-agent` | ai-нода выполняется заглушкой claude-агента (профиль `e2e`) и ран доходит до `terminal` (`completed`) |
 | Гейт `human_input`: опросник в UI | `gate-human-input`, `flow-happy-journey` | заполнение динамической формы → ран уходит на `human_approval` |
-| Гейт `human_input`: отправка артефакта (API) | `gate-approval`, `gate-takeover`, `run-artifacts` | артефакт опросника сохраняется (`expected_gate_version` берётся из текущего гейта), ран продвигается дальше |
-| Гейт `human_approval`: Approve | `gate-approval`, `flow-happy-journey` | run → `completed` |
+| Гейт `human_input`: отправка артефакта (API) | `gate-takeover`, `run-artifacts` | артефакт опросника сохраняется (`expected_gate_version` берётся из текущего гейта), ран продвигается дальше |
+| Гейт `human_approval`: Approve | `flow-happy-journey` | run → `completed` |
 | Гейт `human_approval`: Human Takeover | `gate-takeover` | start → `human_takeover`; continue (`allow_unchanged_takeover`) → `completed` + аудит `human_takeover_completed` |
 | Гейт `human_approval`: Rework | `gate-rework` | rework перезапускает ai-ноду (attempt 2), повторный approve → `completed`; аудит `gate_rework_requested` с инструкцией |
 | RBAC: role-scoped gate inbox | `gate-rbac-inbox` | PO видит гейт через API и открывает его из UI; TEAM_MEMBER без разрешённой роли его не видит; admin видит гейт по операторским правам |
@@ -74,7 +79,7 @@ CI подключён; фактический результат зависит 
 | Lifecycle: cancel | `run-lifecycle-cancel` | `POST /runs/{id}/cancel` → `cancelled` + аудит `run_cancelled` |
 | Внешний запуск (API key) | `external-api-key-launch` | `POST /api/external/v1/runs/launch` с `Authorization: ApiKey` → ран на разрешённом проекте; чужой → 403 |
 | Мульти-репозитории | `multi-repo-checkout`, `project-repositories-patch` | ран клонирует все выбранные репо (разные alias + repo_url + base_head_sha); PATCH проекта меняет `project_type` MONOREPO↔MULTIREPO |
-| Каталог: publication pipeline | `catalog-lifecycle` | `publish=true`→`published`, `publish=false`→`draft`; бейдж статуса в каталоге |
+| Каталог: publication pipeline | `catalog-lifecycle`, `skill-create`, `flow-authoring-ui` | UI draft → publish для Subagent/Skill/Flow; новая draft-версия Flow |
 | Каталог: серверный поиск | `catalog-search` | LIKE-фильтр по `name/subagent_id/team_code` фильтрует карточки; сброс возвращает все |
 | Админка: команды | `admin-team-and-users` | команда создаётся в UI и подтверждается в API |
 | Админка: пользователи + роли | `admin-team-and-users` | пользователь с `team_role` создаётся и виден в UI |
@@ -84,9 +89,13 @@ CI подключён; фактический результат зависит 
 **Что НЕ покрывается (осознанные пробелы / блокеры):**
 
 - **AI-нода (реальный агент)** — путь исполнения покрыт заглушкой claude-агента (`ai-stub-agent`, профиль `e2e`), но реальный вызов CLI кодинг-агента, шаг-саммари и динамическая маршрутизация не проверяются.
-- **Flow-authoring UI** (редактирование YAML/flow в Monaco) — намеренно не сделано (большой объём функциональности, риск нестабильности).
+- **YAML/граф синхронизация в Flow editor** — UI-тест собирает граф и проверяет публикацию/версию, но не охватывает полный набор нод и синхронизацию с Monaco.
+- **MCP-вызов кодинг-агентом во время Flow** — E2E проверяет проектную настройку, preflight и прямой вызов `get_ticket`, а AI-нода использует заглушку и не вызывает MCP tool. Для этого нужен отдельный прогон с реальным агентом.
+- **Первый production bootstrap администратора** — профиль `e2e` намеренно засевает `admin/admin`; bootstrap проверяется в `InitialAdminBootstrapIntegrationTest` на backend, отдельный браузерный стенд с production bootstrap пока не добавлен.
 - **Publication-пайплайн flow (approve/reject/retry)** — `publishFlow` использует привилегированный direct-publish (без approval); стадия одобрения/отклонения/повторной публикации не покрыта отдельными сценариями.
-- **Command-нода** — проходит транзитно внутри smoke-flow и теперь имеет проверки чтения/редактирования через `run-code-editor`, но без отдельного «command-only» сценария.
+- **Command-нода** — `developer-env-launch` выполняет отдельный command Flow и сверяет созданный файл; ошибки, retry и лимиты command-ноды этим сценарием не покрыты.
+
+`gate-approval.spec.ts` удалён: тот же approve UI → `completed` уже проверяет `flow-happy-journey` в более полном маршруте. Браузерные тесты с управляемыми API-ответами в `assistant-gate-wait` и `instruction-resizing` оставлены для детерминированных ошибок, которые трудно воспроизвести реальным backend; сквозные пути к backend проверяются отдельно.
 
 ## CI (регрессионная проверка)
 
@@ -190,10 +199,11 @@ backend, global setup или сохранённую авторизацию ос�
 
 ## Параллелизм основного набора
 
-Дизайн независим (`fullyParallel`-ready), но в `playwright.config.js` оставлен **последовательный** режим:
-на in-process H2 под конкуренцией за БД возникает временный сбой из-за таймингов. Для детерминированного
-регрессионного гейта надёжность важнее экономии ~15 c; `workers:N` оправдан на изолированном бэкенде или PostgreSQL.
-Тесты устойчивы к накоплению данных на долгоживущем стенде (два подряд зелёных прогона 17/17).
+В `playwright.config.js` выставлены `workers: 2` и `fullyParallel: false`:
+разные файлы выполняются параллельно, тесты внутри файла — последовательно.
+Сценарии создают собственные данные; глобальные catalog settings меняет только
+сценарий импорта. При сбое под конкуренцией сначала проверить backend log и
+воспроизводимость, затем менять уровень параллелизма.
 
 ## Структура
 
@@ -203,7 +213,7 @@ e2e/
   fixtures/api-world.ts              # конструктор World (порядок зависимостей — здесь)
   lib/antd.ts                        # вспомогательные функции для AntD Select (см. сложности выше)
   pages/                             # Page Objects (data-testid)
-  tests/                             # 17 независимых сценариев
+  tests/                             # независимые функциональные и клиентские сценарии
 ```
 
 ## Запуск
@@ -232,9 +242,14 @@ Backend использует единственный профиль `e2e` и ф
 
 Профиль активирует существующие `StubAcpRuntimeAdapter` (AI-ноды и gate-ask),
 `StubCodingAgentModelCatalogAdapter` (список моделей) и `E2eStubCodingAgentSeed`
-(выбор `claude`). Реальный CLI агента для этих сценариев не требуется. Среде нужны
-Git, Bash, доступный для записи `/tmp/workspace` и общий доступ backend и Playwright
-к локальным git-фикстурам. Заглушка не исполняет инструкции по созданию файлов.
+(выбор `claude` и отдельный `workspace_root`). Если задан `HGSDLC_E2E_WORKSPACE_ROOT`,
+он должен быть абсолютным; иначе backend создаёт уникальный временный каталог.
+`run-local.sh` создаёт отдельный workspace на каждый запуск и удаляет его после
+остановки стенда. `global-setup.ts` проверяет workspace до запуска тестов.
+В профиле `e2e` URL каталога пустой: тест импорта явно задаёт локальный Git snapshot,
+остальные сценарии создают team-компоненты через API. Реальный CLI агента не нужен.
+Среде нужны Git, Bash и общий доступ backend и Playwright к локальным git-фикстурам.
+Заглушка не исполняет инструкции по созданию файлов.
 
 Smoke-сценарии используют собственную фикстуру `e2e/fixtures/flows/smoke.yaml`.
 Её command-нода детерминированно создаёт файлы для код-ревью и human-form опросник;
@@ -253,6 +268,32 @@ export HGSDLC_SECRET_STORE_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 ./scripts/run-local.sh --help                # порты, --keep-up, параллельные --instance
 ```
 
+Проверка публичного мульти-репозитория вынесена в отдельный необязательный набор:
+
+```bash
+e2e/scripts/run-local.sh -- --config playwright.live.config.js
+```
+
+`live-tests/github-multirepo.spec.ts` только читает `multi-back` и `multi-front` с GitHub по закреплённым SHA, создаёт локальные зеркала для backend checkout и сверяет оба SHA и файлы в одном Run. Он не выполняет push и не входит в обязательный CI: доступность GitHub не должна влиять на основную регрессию. Backend checkout по прямому HTTPS URL требует SCM credential даже для публичного репозитория; поэтому этот сценарий передаёт backend локальные `file://` зеркала после read-only GitHub fetch.
+
+Playwright оставляет HTML-отчёт (`reporter: html`, `open: never`) как удобный индекс тестов, шагов и ошибок для локального разбора и CI artifact. Исходники тестов остаются TypeScript; HTML не является тестовой логикой. Скриншоты, видео и trace в основном наборе отключены согласно правилам репозитория. После прогона `run-local.sh` печатает путь к отчёту и команду `npx playwright show-report`.
+
+Скрипт отказывает, если нужный порт занят. `--skip-backend` требует явного
+`E2E_ALLOW_EXTERNAL_BACKEND=1` и не подходит для обычного регрессионного прогона:
+он может направить тесты на чужой backend. Для диагностики падения смотреть текст
+Playwright и `e2e/.run/inst-N/backend.log`; screenshot/video/trace отключены.
+
+Новые клиентские сценарии из [спецификации](../docs/qa/developer-journey-scenarios.md):
+
+| Тест | Путь |
+|---|---|
+| `developer-team-journey` | Новые команды и DEV-учётки → локальный SCM/проект → team Skill/Subagent/Flow → MCP preflight → Run под DEV → rework → approve; чужая команда не видит проект/Run. |
+| `developer-integrations-journey` | DEV настраивает проектный Jenkins adapter, проверяет связь с эмулятором, подключает MCP и вызывает `get_ticket` по HTTP. |
+| `catalog-local-snapshot` | Явно задаёт локальный Git-каталог с Flow/Skill/Subagent и проверяет повторный импорт без дублей. |
+| `developer-env-launch` | DEV вводит обязательную `env`-переменную в форме Run Launch; проверяются сохранённые параметры и результат command-ноды. |
+
+Все эти сценарии работают без внешнего GitHub/GitVerse и не выполняют push в них.
+
 Или вручную (стенд на портах по умолчанию :8080/:4173):
 
 ```bash
@@ -270,7 +311,6 @@ cd e2e && npx playwright test                 # все сценарии
 
 ## Что НЕ делаем (намеренно)
 
-- Не трогаем старый `e2e/` — он остаётся базовым набором.
 - Не записываем сущности напрямую в БД (данные — только через реальный API).
 - Не связываем сценарии общей цепочкой выполнения (порядок зависимостей — в композиции `World`).
 - Не тестируем Monaco-редактор RuleEditor/SkillEditor через Playwright (большой объём функциональности,

@@ -17,3 +17,8 @@ auth:
       display-name: E2E Admin
       password: admin
       global-role: ADMIN
+
+catalog:
+  seed:
+    repo-url: ""
+    default-branch: ""

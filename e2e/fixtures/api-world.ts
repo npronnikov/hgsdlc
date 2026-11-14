@@ -119,6 +119,16 @@ export class World {
     return this;
   }
 
+  async withNewTeam(name = `e2e-team-${runTag()}`): Promise<this> {
+    const res = await this.request.post('/api/admin/teams', {
+      headers: this.authHeaders(),
+      data: { name },
+    });
+    if (!res.ok()) throw new Error(`withNewTeam failed: HTTP ${res.status()} ${await res.text()}`);
+    this.teamId = ((await unwrap(res)) as TeamSummary).id;
+    return this;
+  }
+
   async withUser({
     username,
     password,
@@ -212,12 +222,13 @@ export class World {
   }
 
   async withProject(
-    { repo, branch = 'main', name, alias = 'main', repositories }: {
+    { repo, branch = 'main', name, alias = 'main', repositories, teamId }: {
       repo?: string;
       branch?: string;
       name?: string;
       alias?: string;
       repositories?: ProjectRepository[];
+      teamId?: string;
     } = {},
   ): Promise<this> {
     const scmProviderId = await this.ensureScmProvider();
@@ -228,6 +239,7 @@ export class World {
       data: {
         name: name ?? `e2e-v2-${runTag()}`,
         description: 'e2e_v2 fixture project',
+        team_id: teamId ?? this.teamId,
         scm_provider_id: scmProviderId,
         repositories: repoList,
       },
@@ -241,11 +253,18 @@ export class World {
 
   async withSubagent(
     subagentId?: string,
-    { scope = 'team', publish = false, agent = 'claude', teamCode = 'default' }: { scope?: string; publish?: boolean; agent?: string; teamCode?: string } = {},
+    { scope = 'team', publish = false, agent = 'claude', teamCode = 'default', definitionContent = '---\n{}\n---\ne2e_v2 subagent body.', actorToken = this.adminToken }: {
+      scope?: string;
+      publish?: boolean;
+      agent?: string;
+      teamCode?: string;
+      definitionContent?: string;
+      actorToken?: string;
+    } = {},
   ): Promise<this> {
     const id = subagentId ?? `e2e-v2-subagent-${runTag()}`;
     const res = await this.request.post(`/api/subagents/${id}/save`, {
-      headers: this.authHeaders(this.adminToken, this.idempotent()),
+      headers: this.authHeaders(actorToken, this.idempotent()),
       data: {
         name: 'e2e_v2 Subagent',
         description: 'e2e_v2 fixture subagent',
@@ -260,7 +279,7 @@ export class World {
         forked_by: null,
         source_ref: null,
         source_path: null,
-        definition_content: '---\n{}\n---\ne2e_v2 subagent body.',
+        definition_content: definitionContent,
         publish,
         release: false,
         base_version: null,
@@ -290,11 +309,19 @@ export class World {
 
   async withSkill(
     skillId?: string,
-    { scope = 'team', publish = false, agent = 'claude', teamCode = 'default', skillKind = 'code' }: { scope?: string; publish?: boolean; agent?: string; teamCode?: string; skillKind?: string } = {},
+    { scope = 'team', publish = false, agent = 'claude', teamCode = 'default', skillKind = 'code', skillMarkdown = '---\nname: e2e_v2 Skill\ndescription: e2e_v2 fixture skill\n---\ne2e_v2 skill body.', actorToken = this.adminToken }: {
+      scope?: string;
+      publish?: boolean;
+      agent?: string;
+      teamCode?: string;
+      skillKind?: string;
+      skillMarkdown?: string;
+      actorToken?: string;
+    } = {},
   ): Promise<this> {
     const id = skillId ?? `e2e-v2-skill-${runTag()}`;
     const res = await this.request.post(`/api/skills/${id}/save`, {
-      headers: this.authHeaders(this.adminToken, this.idempotent()),
+      headers: this.authHeaders(actorToken, this.idempotent()),
       data: {
         name: 'e2e_v2 Skill',
         description: 'e2e_v2 fixture skill',
@@ -309,7 +336,7 @@ export class World {
         files: [
           {
             path: 'SKILL.md',
-            text_content: '---\nname: e2e_v2 Skill\ndescription: e2e_v2 fixture skill\n---\ne2e_v2 skill body.',
+            text_content: skillMarkdown,
             is_executable: false,
           },
         ],
@@ -568,17 +595,19 @@ export class World {
     comment = '',
     keepChanges = true,
     sessionPolicy = 'new_session',
+    actorToken = this.adminToken,
   }: {
     instruction: string;
     comment?: string;
     keepChanges?: boolean;
     sessionPolicy?: string;
+    actorToken?: string;
   }): Promise<this> {
     const gate = (await this.getRun()).current_gate;
     if (!gate) throw new Error('requestRework: no current_gate');
     const res = await this.request.post(`/api/gates/${gate.gate_id}/request-rework`, {
       // как и approve, request-rework требует канонический UUID-ключ идемпотентности
-      headers: this.authHeaders(this.adminToken, this.idempotent()),
+      headers: this.authHeaders(actorToken, this.idempotent()),
       data: {
         expected_gate_version: gate.resource_version ?? 0,
         comment,
@@ -592,12 +621,12 @@ export class World {
     return this;
   }
 
-  async approve(comment = 'LGTM'): Promise<this> {
+  async approve(comment = 'LGTM', actorToken = this.adminToken): Promise<this> {
     const gate = (await this.getRun()).current_gate;
     if (!gate) throw new Error('approve: no current_gate');
     const res = await this.request.post(`/api/gates/${gate.gate_id}/approve`, {
       // master (PR #22) требует канонический UUID-ключ идемпотентности на approve
-      headers: this.authHeaders(this.adminToken, this.idempotent()),
+      headers: this.authHeaders(actorToken, this.idempotent()),
       data: {
         expected_gate_version: gate.resource_version ?? 0,
         comment,
