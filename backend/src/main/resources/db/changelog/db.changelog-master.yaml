@@ -259,3 +259,5 @@ databaseChangeLog:
       file: db/changelog/133-run-schedule-error-message.sql
   - include:
       file: db/changelog/134-external-gate-settings-snapshot.sql
+  - include:
+      file: db/changelog/135-identity-links.sql

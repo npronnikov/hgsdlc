@@ -37,7 +37,7 @@ public class User {
     private UUID teamId;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 64)
+    @Column(length = 64)
     private Role role;
 
     @ElementCollection(fetch = FetchType.EAGER)
@@ -47,7 +47,8 @@ public class User {
     @Builder.Default
     private Set<Role> roles = new HashSet<>();
 
-    @Column(nullable = false, length = 255)
+    // Nullable: JIT-пользователи OIDC входят только по токену IdP, без пароля
+    @Column(length = 255)
     private String passwordHash;
 
     @Column(nullable = false)

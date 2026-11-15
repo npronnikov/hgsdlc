@@ -6,6 +6,7 @@ import ru.hgd.sdlc.domain.auth.AuthSession;
 
 import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 @Transactional
 public class AuthSessionRepositoryImpl implements AuthSessionRepository {
     private final AuthSessionJpaRepository repository;
@@ -27,6 +28,10 @@ public class AuthSessionRepositoryImpl implements AuthSessionRepository {
     @Override
     public void delete(AuthSession session) {
         repository.delete(session);
+    }
+    @Override
+    public void deleteByUserId(UUID userId) {
+        repository.deleteByUserId(userId);
     }
     @Override
     public void deleteByExpiresAtBefore(Instant now) {

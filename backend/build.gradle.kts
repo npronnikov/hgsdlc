@@ -68,6 +68,9 @@ dependencies {
     implementation("org.apache.poi:poi:5.5.1")
     implementation("org.apache.poi:poi-scratchpad:5.5.1")
 
+    // OIDC resource server: JWT-валидация внешнего IdP (nimbus-jose-jwt, spring-security-oauth2-jose)
+    implementation("org.springframework.boot:spring-boot-starter-oauth2-resource-server")
+
     // Testing
     testImplementation("org.springframework.boot:spring-boot-starter-test")
     testImplementation("com.tngtech.archunit:archunit-junit5:1.3.0")

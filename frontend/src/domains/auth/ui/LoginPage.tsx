@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { Alert, Button, Card, Form, Input, Typography } from 'antd';
+import { Alert, Button, Card, Form, Input, Spin, Typography } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@shared/auth/AuthContext';
+import { beginOidcLogin, isOidcRedirectInFlight } from '@shared/auth/oidc';
 import { markJustLoggedIn } from '@shared/lib/loginTransition';
 
 const { Title, Text } = Typography;
@@ -98,7 +99,7 @@ interface FlyRect {
 export function LoginPage(): JSX.Element {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { user, login } = useAuth();
+  const { user, login, oidc } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const heroPhrases = useMemo(
     () => HERO_PHRASE_KEYS.map((key) => t(key)),
@@ -142,6 +143,30 @@ export function LoginPage(): JSX.Element {
     }
   };
 
+  // OIDC: redirect на Keycloak (PKCE); сюда возвращаемся только через /login/callback.
+  const handleOidcLogin = async (): Promise<void> => {
+    setError(null);
+    try {
+      await beginOidcLogin();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('login.oidcStartFailed'));
+    }
+  };
+
+  // SSO-режим: редирект на форму авторизации IdP запускаем сами — кнопка
+  // остаётся только как повтор при ошибке старта. Реф-гард: повторный рендер
+  // не должен перегенерировать state/verifier до ухода со страницы.
+  // isOidcRedirectInFlight: страница уже уходит (вход или end_session при
+  // logout) — новый redirect перехватил бы переход и сломал logout (гонка
+  // auth против end_session → invalid_grant «Code not valid» на callback).
+  const oidcRedirectStarted = useRef(false);
+  useEffect(() => {
+    if (!oidc.enabled || oidcRedirectStarted.current || isOidcRedirectInFlight()) return;
+    oidcRedirectStarted.current = true;
+    void handleOidcLogin();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [oidc.enabled]);
+
   const flyStyle: CSSProperties | null = flyRect
     ? {
         position: 'fixed',
@@ -172,26 +197,50 @@ export function LoginPage(): JSX.Element {
             <Text type="secondary">{t('login.subtitle')}</Text>
           </div>
           <Card>
-            <Form layout="vertical" onFinish={handleFinish}>
-              <Form.Item
-                label={t('login.usernameLabel')}
-                name="username"
-                rules={[{ required: true, message: t('login.usernameRequired') }]}
-              >
-                <Input placeholder="admin" />
-              </Form.Item>
-              <Form.Item
-                label={t('login.passwordLabel')}
-                name="password"
-                rules={[{ required: true, message: t('login.passwordRequired') }]}
-              >
-                <Input.Password placeholder="admin" />
-              </Form.Item>
-              {error && <Alert type="error" message={error} style={{ marginBottom: 12 }} />}
-              <Button htmlType="submit" block>
-                {t('login.submit')}
-              </Button>
-            </Form>
+            {oidc.enabled ? (
+              // SSO-режим: авто-redirect на IdP уже запущен; кнопка — повтор при сбое.
+              <>
+                {error ? (
+                  <>
+                    <Alert type="error" message={error} style={{ marginBottom: 12 }} />
+                    <Button block onClick={() => void handleOidcLogin()}>
+                      {t('login.oidcButton')}
+                    </Button>
+                  </>
+                ) : (
+                  <div style={{ display: 'grid', placeItems: 'center', padding: '32px 0' }}>
+                    <Spin />
+                  </div>
+                )}
+              </>
+            ) : oidc.loading ? (
+              // Пока /api/auth/config в полёте: не мигаем формой логин/пароль
+              // там, где деплой настроен на single sign-on.
+              <div style={{ display: 'grid', placeItems: 'center', padding: '32px 0' }}>
+                <Spin />
+              </div>
+            ) : (
+              <Form layout="vertical" onFinish={handleFinish}>
+                <Form.Item
+                  label={t('login.usernameLabel')}
+                  name="username"
+                  rules={[{ required: true, message: t('login.usernameRequired') }]}
+                >
+                  <Input placeholder="admin" />
+                </Form.Item>
+                <Form.Item
+                  label={t('login.passwordLabel')}
+                  name="password"
+                  rules={[{ required: true, message: t('login.passwordRequired') }]}
+                >
+                  <Input.Password placeholder="admin" />
+                </Form.Item>
+                {error && <Alert type="error" message={error} style={{ marginBottom: 12 }} />}
+                <Button htmlType="submit" block>
+                  {t('login.submit')}
+                </Button>
+              </Form>
+            )}
           </Card>
         </div>
         <div className="login-bg">

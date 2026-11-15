@@ -117,7 +117,7 @@ class InputGatePermissionsControllerTest extends RuntimeIntegrationTestBase {
         allowed.setEnabled(false); userRepository.save(allowed);
         mockMvc.perform(get("/api/runtime/gates/{gateId}/permissions", gate.getId())
                         .header("Authorization", "Bearer " + allowedToken))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
     }
 
     @Test void approvalKeepsItsExistingReviewProjection() throws Exception {

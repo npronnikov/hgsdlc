@@ -462,7 +462,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
 
         for (String endpoint : List.of("changes", "diff")) {
             var result = readGateCode(session, endpoint);
-            assertEquals(403, result.getResponse().getStatus());
+            assertEquals(401, result.getResponse().getStatus());
             assertTrue(data(result).isNull() || data(result).isMissingNode());
         }
     }

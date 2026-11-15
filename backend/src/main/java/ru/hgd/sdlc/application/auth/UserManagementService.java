@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.auth.command.DeleteUserCommand;
 import ru.hgd.sdlc.application.auth.command.UpdateUserCommand;
 import ru.hgd.sdlc.application.auth.port.in.UserManagementCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.in.UserManagementQueryUseCase;
+import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.auth.result.UserResult;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
@@ -40,17 +41,20 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
     private final PasswordEncoder passwordEncoder;
     private final TeamRepository teamRepository;
     private final UserAccountPolicy userAccountPolicy;
+    private final AuthSessionRepository sessionRepository;
 
     public UserManagementService(
             UserRepository userRepository,
             PasswordEncoder passwordEncoder,
             TeamRepository teamRepository,
-            UserAccountPolicy userAccountPolicy
+            UserAccountPolicy userAccountPolicy,
+            AuthSessionRepository sessionRepository
     ) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
         this.teamRepository = teamRepository;
         this.userAccountPolicy = userAccountPolicy;
+        this.sessionRepository = sessionRepository;
     }
 
     @Transactional(readOnly = true)
@@ -138,6 +142,10 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
 
         if (enabled != null) {
             user.setEnabled(enabled);
+            // Отключение действует немедленно: все выданные сессии отзываем
+            if (Boolean.FALSE.equals(enabled)) {
+                sessionRepository.deleteByUserId(user.getId());
+            }
         }
 
         User saved = userRepository.save(user);
@@ -156,6 +164,8 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
 
         user.setPasswordHash(passwordEncoder.encode(newPassword));
         userRepository.save(user);
+        // Смена пароля инвалидирует входы со старым паролем
+        sessionRepository.deleteByUserId(targetId);
         log.info("Password changed for user: id={}", targetId);
     }
 
@@ -170,6 +180,7 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
             throw new ForbiddenException("You cannot delete your own account");
         }
 
+        sessionRepository.deleteByUserId(targetId);
         userRepository.delete(user);
         log.info("User deleted: id={}, username={}", targetId, user.getUsername());
     }

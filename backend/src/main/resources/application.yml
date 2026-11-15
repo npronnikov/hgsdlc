@@ -1,6 +1,7 @@
 server:
   port: 8080
 
+
 spring:
   application:
     name: human-guided-sdlc
@@ -40,7 +41,9 @@ spring:
     drop-first: ${DB_RESET:false}
   h2:
     console:
-      enabled: true
+      # Только для локальной разработки: включается профилем local.
+      # e2e/test/postgres консоль не отдают.
+      enabled: false
       path: /h2-console
 
 app:
@@ -54,6 +57,37 @@ auth:
   bootstrap:
     username: ${INITIAL_ADMIN_USERNAME:}
     password-file: ${INITIAL_ADMIN_PASSWORD_FILE:}
+  # Способ входа выводится из настроек: без jwk-set-uri — локальный вход
+  # логином/паролём (режим по умолчанию); credential детектируется по форме
+  # (JWT = две точки, иначе opaque-сессия).
+  # OIDC/JWT-вход: включён фактом настройки jwk-set-uri (см. OidcAuthConfig).
+  # Имена/URI конкретного IdP живут только здесь, не в коде.
+  oidc:
+    # JWKS для проверки подписей; НЕ issuer-uri: OIDC-discovery на старте не нужен,
+    # приложение поднимается без живого IdP (JWKS тянутся лениво при первом decode)
+    jwk-set-uri: ${AUTH_OIDC_JWK_SET_URI:}
+    issuer-uri: ${AUTH_OIDC_ISSUER_URI:}
+    audience: ${AUTH_OIDC_AUDIENCE:hgsdlc-backend}
+    # public client_id SPA (Authorization Code + PKCE); отдаётся в /api/auth/config
+    client-id: ${AUTH_OIDC_CLIENT_ID:hgsdlc-frontend}
+    username-claim: preferred_username
+    display-name-claim: name
+    # dot-пути до списков ролей внутри claims (проверяются по порядку)
+    roles-claims:
+      - realm_access.roles
+    # Значение роли токена -> GlobalRole; пусто = прямое совпадение имён
+    role-map: {}
+    # Служебные роли IdP вне маппинга (glob, '*' — любая последовательность)
+    ignored-role-patterns:
+      - "offline_access"
+      - "uma_authorization"
+      - "default-roles-*"
+    clock-skew-seconds: 30
+    # Потолок exp-iat: защита от бессрочных токенов
+    max-token-lifetime-seconds: 3600
+    jit-provision:
+      # Создавать пользователя при первом входе с неизвестным (issuer, subject)
+      enabled: true
 
 assistant:
   chat:

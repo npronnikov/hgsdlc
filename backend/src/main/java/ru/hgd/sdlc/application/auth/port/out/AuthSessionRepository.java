@@ -4,6 +4,7 @@ import ru.hgd.sdlc.domain.auth.AuthSession;
 
 import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 
 public interface AuthSessionRepository {
     AuthSession save(AuthSession session);
@@ -15,6 +16,9 @@ public interface AuthSessionRepository {
     Optional<AuthSession> findByToken(String token);
 
     void delete(AuthSession session);
+
+    /** Все сессии пользователя: disable/delete/смена пароля отзывают входы немедленно. */
+    void deleteByUserId(UUID userId);
 
     void deleteByExpiresAtBefore(Instant now);
 }

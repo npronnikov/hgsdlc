@@ -132,7 +132,11 @@ describe('AuthProvider server metadata lifecycle', () => {
     localStorage.setItem('authToken', 'alice-session');
     const previous = deferred<RoleCatalog>();
     vi.mocked(apiRequest).mockImplementation(async (path) => {
-      if (path === '/auth/me') return { username: 'alice', roles: [] };
+      // Dual-mode: после logout проба /auth/me должна видеть «нет сессии»
+      if (path === '/auth/me') {
+        if (!localStorage.getItem('authToken')) throw new Error('401-Unauthorized: user is not authorized');
+        return { username: 'alice', roles: [] };
+      }
       if (path === '/auth/login') return { token: 'bob-session', user: { username: 'bob', roles: [] } };
       if (path === '/auth/logout') return null;
       return localStorage.getItem('authToken') === 'alice-session' ? previous.promise : catalog;
@@ -160,7 +164,14 @@ describe('AuthProvider server metadata lifecycle', () => {
   it('ignores late me and catalog responses after logout', async () => {
     localStorage.setItem('authToken', 'session');
     const pendingMe = deferred<{ username: string; roles: string[] }>();
-    vi.mocked(apiRequest).mockImplementation(async (path) => path === '/auth/me' ? pendingMe.promise : null);
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      // Dual-mode: проба /auth/me без сессии должна получать 401
+      if (path === '/auth/me') {
+        if (!localStorage.getItem('authToken')) throw new Error('401-Unauthorized: user is not authorized');
+        return pendingMe.promise;
+      }
+      return null;
+    });
     const first = render(<AuthProvider><Consumer /></AuthProvider>);
     await act(() => auth.logout());
     await act(async () => { pendingMe.resolve({ username: 'old', roles: ['ADMIN'] }); });
@@ -168,8 +179,13 @@ describe('AuthProvider server metadata lifecycle', () => {
     first.unmount();
     localStorage.setItem('authToken', 'next-session');
     const pendingCatalog = deferred<RoleCatalog>();
-    vi.mocked(apiRequest).mockImplementation(async (path) => path === '/auth/me'
-      ? { username: 'next', roles: [] } : path === '/auth/role-catalog' ? pendingCatalog.promise : null);
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/auth/me') {
+        if (!localStorage.getItem('authToken')) throw new Error('401-Unauthorized: user is not authorized');
+        return { username: 'next', roles: [] };
+      }
+      return path === '/auth/role-catalog' ? pendingCatalog.promise : null;
+    });
     render(<AuthProvider><Consumer /></AuthProvider>);
     await waitFor(() => expect(auth.roleCatalogLoading).toBe(true));
     await act(() => auth.logout());

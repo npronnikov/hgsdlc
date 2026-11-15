@@ -62,6 +62,12 @@ public class AuthService implements AuthCommandUseCase, AuthQueryUseCase {
             throw new AuthException("User is disabled");
         }
 
+        // JIT-пользователи OIDC без password_hash: пароль не совпадёт никогда
+        if (user.getPasswordHash() == null) {
+            log.warn("Login failed: passwordless account for username={}", username);
+            throw new AuthException("Invalid credentials");
+        }
+
         if (!passwordEncoder.matches(password, user.getPasswordHash())) {
             log.warn("Login failed: password mismatch for username={}", username);
             throw new AuthException("Invalid credentials");

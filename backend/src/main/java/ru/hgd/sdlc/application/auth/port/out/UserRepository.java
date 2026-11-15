@@ -10,6 +10,9 @@ import java.util.UUID;
 public interface UserRepository {
     Optional<User> findByUsername(String username);
 
+    /** Пользователь по линку внешней identity (issuer + subject из JWT). */
+    Optional<User> findByIdentityLink(String issuer, String subject);
+
     Optional<User> findById(UUID id);
 
     List<User> findAllById(Collection<UUID> ids);

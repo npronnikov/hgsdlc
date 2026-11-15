@@ -51,6 +51,7 @@ function lazyWithRetry<T extends ComponentType<unknown>>(
 // 25 страниц были обёрнуты React.lazy (App.jsx:21-48). Lazy-обёртка над barrel
 // re-export: Rollup при lazy создаёт отдельный чанк на каждый named import.
 const LoginPage = lazyWithRetry(() => import('@domains/auth').then((m) => ({ default: m.LoginPage })));
+const OidcCallbackPage = lazyWithRetry(() => import('@domains/auth').then((m) => ({ default: m.OidcCallbackPage })));
 const OverviewPage = lazyWithRetry(() => import('@domains/overview').then((m) => ({ default: m.OverviewPage })));
 const FlowsPage = lazyWithRetry(() => import('@domains/catalog').then((m) => ({ default: m.FlowsPage })));
 const SkillsPage = lazyWithRetry(() => import('@domains/catalog').then((m) => ({ default: m.SkillsPage })));
@@ -95,6 +96,8 @@ export function AppRoutes(): JSX.Element {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      {/* Возврат с Keycloak после authorization-code flow (PKCE). */}
+      <Route path="/login/callback" element={<OidcCallbackPage />} />
       <Route
         path="/"
         element={

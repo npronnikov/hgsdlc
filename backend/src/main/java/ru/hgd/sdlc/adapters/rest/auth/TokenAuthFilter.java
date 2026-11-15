@@ -25,12 +25,31 @@ public class TokenAuthFilter extends OncePerRequestFilter {
             HttpServletResponse response,
             FilterChain filterChain
     ) throws ServletException, IOException {
+        // JWT-shaped Bearer (2 точки) обрабатывает JwtAuthFilter выше по цепочке:
+        // сессии — непрозрачные UUID без точек, здесь такой токен не бывает.
+        // Пропускаем целиком, включая clearContext(), — иначе затёрли бы контекст,
+        // установленный JWT-фильтром.
+        if (isJwtBearer(request)) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+        // Запрос уже аутентифицирован более ранним фильтром: при включённом OIDC
+        // порядок ApiKey → JWT → opaque делает этот фильтр последним, и
+        // clearContext() ниже затирал ApiKey-аутентификацию — external-API
+        // получал 401. Контекст в начале запроса пуст (SecurityContextHolderFilter),
+        // поэтому не-null здесь — только результат работы ApiKey/JWT-фильтров.
+        if (SecurityContextHolder.getContext().getAuthentication() != null) {
+            filterChain.doFilter(request, response);
+            return;
+        }
         SecurityContextHolder.clearContext();
         String header = request.getHeader("Authorization");
         if (header != null && header.startsWith("Bearer ")) {
             String token = header.substring("Bearer ".length());
             User user = authQueryUseCase.authenticate(token);
-            if (user != null) {
+            // Disabled уже после выдачи сессии: disable убивает сессии сервисом,
+            // это — защита на случай гонки/сессий, выданных до изменений
+            if (user != null && user.isEnabled()) {
                 List<SimpleGrantedAuthority> authorities = user.getEffectiveRoles().stream()
                         .map(role -> new SimpleGrantedAuthority("ROLE_" + role.name()))
                         .toList();
@@ -41,6 +60,14 @@ public class TokenAuthFilter extends OncePerRequestFilter {
             }
         }
         filterChain.doFilter(request, response);
+    }
+
+    private boolean isJwtBearer(HttpServletRequest request) {
+        String header = request.getHeader("Authorization");
+        if (header == null || !header.startsWith("Bearer ")) {
+            return false;
+        }
+        return JwtAuthFilter.looksLikeJwt(header.substring("Bearer ".length()).strip());
     }
 
     // AuthorizationFilter авторизует и ERROR-dispatch (в т.ч. include /error из Tomcat),

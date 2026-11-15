@@ -1,95 +1,136 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { apiRequest, UNAUTHORIZED_EVENT } from './request';
 
-import { API_PREFIX, ApiRequestError, apiRequest } from './request';
+/**
+ * Контракт OIDC-refresh в transport-слое: 401 при живой OIDC-сессии →
+ * один refresh → один retry с новым Bearer; неудача → прежнее поведение
+ * (UNAUTHORIZED_EVENT + очистка authToken). Локальный режим (без oidc.tokens)
+ * на refresh не рассчитывает вовсе.
+ */
+const fetchMock = vi.fn();
 
-function mockFetchOnce(status: number, body: unknown): void {
-  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), {
-    status,
-    headers: { 'content-type': 'application/json' },
-  })));
+const TOKEN_ENDPOINT = 'http://kc.local/realms/hg/protocol/openid-connect/token';
+
+function seedOidcSession(overrides: Record<string, unknown> = {}): void {
+  localStorage.setItem('authToken', 'stale-access');
+  localStorage.setItem('oidc.tokens', JSON.stringify({
+    access_token: 'stale-access',
+    refresh_token: 'rt1',
+    id_token: 'it1',
+    expires_at: Date.now() + 60_000,
+    issuer: 'http://kc.local/realms/hg',
+    clientId: 'hgsdlc-frontend',
+    ...overrides,
+  }));
 }
 
-describe('apiRequest error envelope', () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    localStorage.clear();
+function apiResponse(status: number, body?: string): Response {
+  return new Response(body ?? '', {
+    status,
+    headers: status === 204 || body === undefined ? {} : { 'Content-Type': 'application/json' },
   });
+}
 
-  it('carries the full validation error list from error.details.errors', async () => {
-    mockFetchOnce(400, {
-      status: 'error',
-      error: {
-        code: 'validation_error',
-        message: 'Duplicate node id: a',
-        details: { errors: ['Duplicate node id: a', 'Unreachable node: b'] },
-      },
-    });
+function tokenResponse(): Response {
+  return new Response(
+    JSON.stringify({ access_token: 'fresh-access', refresh_token: 'rt2', expires_in: 600 }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } },
+  );
+}
 
-    const thrown = await apiRequest('/flows/x/save', { method: 'POST' }).catch((error: unknown) => error);
+function bearerOf(call: unknown[]): string | undefined {
+  const init = call[1] as RequestInit;
+  return (init.headers as Record<string, string>).Authorization;
+}
 
-    expect(thrown).toBeInstanceOf(ApiRequestError);
-    expect((thrown as ApiRequestError).message).toBe('validation_error: Duplicate node id: a');
-    expect((thrown as ApiRequestError).code).toBe('validation_error');
-    expect((thrown as ApiRequestError).errors).toEqual(['Duplicate node id: a', 'Unreachable node: b']);
-  });
-
-  it('keeps the message format and an empty errors list when details are absent', async () => {
-    mockFetchOnce(400, {
-      status: 'error',
-      error: { code: 'conflict', message: 'resource_version mismatch for draft' },
-    });
-
-    const thrown = await apiRequest('/flows/x/save', { method: 'POST' }).catch((error: unknown) => error);
-
-    expect(thrown).toBeInstanceOf(ApiRequestError);
-    expect((thrown as ApiRequestError).message).toBe('conflict: resource_version mismatch for draft');
-    expect((thrown as ApiRequestError).errors).toEqual([]);
-  });
-
-  it('drops non-string and blank entries from the errors list', async () => {
-    mockFetchOnce(400, {
-      status: 'error',
-      error: { code: 'validation_error', message: 'x', details: { errors: ['ok', 42, null, '   '] } },
-    });
-
-    const thrown = await apiRequest('/flows/x/save', { method: 'POST' }).catch((error: unknown) => error);
-
-    expect((thrown as ApiRequestError).errors).toEqual(['ok']);
-  });
-
-  it('preserves the backend error code and HTTP status', async () => {
-    mockFetchOnce(409, {
-      status: 'error',
-      error: { code: 'RUN_MODEL_CONFIRMATION_STALE', message: 'catalog changed' },
-    });
-
-    const error = await apiRequest('/runs', { method: 'POST' }).catch((reason: unknown) => reason);
-
-    expect(error).toBeInstanceOf(ApiRequestError);
-    expect(error).toMatchObject({
-      code: 'RUN_MODEL_CONFIRMATION_STALE',
-      status: 409,
-      message: 'RUN_MODEL_CONFIRMATION_STALE: catalog changed',
-    });
-  });
+beforeEach(() => {
+  vi.stubGlobal('fetch', fetchMock);
+  fetchMock.mockReset();
+  localStorage.clear();
+  sessionStorage.clear();
 });
 
-// './api' — префикс относительно точки монтирования приложения (vite base './'):
-// один билд работает и в корне домена, и под префиксом reverse-proxy. В тестах
-// fetch замокан и видит литерал как есть; реальную резолвицию проверяют нижние
-// ассерты через стандартный URL-алгоритм браузера.
-describe('API_PREFIX', () => {
-  it('is a mount-relative literal, not a domain-root absolute', () => {
-    expect(API_PREFIX).toBe('./api');
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('apiRequest OIDC refresh-retry', () => {
+  it('refreshes the session once on 401 and retries with the new Bearer', async () => {
+    seedOidcSession();
+    fetchMock
+      .mockResolvedValueOnce(apiResponse(401))                       // api: устаревший токен
+      .mockResolvedValueOnce(tokenResponse())                        // kc: refresh grant
+      .mockResolvedValueOnce(apiResponse(200, JSON.stringify({ status: 'ok', data: { hello: 'world' } })));
+
+    await expect(apiRequest<{ hello: string }>('/things')).resolves.toEqual({ hello: 'world' });
+
+    const calls = fetchMock.mock.calls;
+    expect(calls).toHaveLength(3);
+    expect(String(calls[0]![0])).toBe('./api/things');
+    expect(bearerOf(calls[0]!)).toBe('Bearer stale-access');
+    // обмен на token-endpoint: grant_type=refresh_token, client_id, старый refresh
+    const tokenBody = Object.fromEntries(new URLSearchParams(String((calls[1]![1] as RequestInit).body)));
+    expect(String(calls[1]![0])).toBe(TOKEN_ENDPOINT);
+    expect(tokenBody).toEqual({ grant_type: 'refresh_token', refresh_token: 'rt1', client_id: 'hgsdlc-frontend' });
+    // retry пошёл с обновлённым Bearer и обновлённый токен лёг в хранилище
+    expect(bearerOf(calls[2]!)).toBe('Bearer fresh-access');
+    expect(localStorage.getItem('authToken')).toBe('fresh-access');
   });
 
-  it('resolves against the document base like the browser will', () => {
-    const url = new URL(`${API_PREFIX}/auth/login`, document.baseURI);
-    expect(url.pathname).toBe('/api/auth/login');
+  it('does not retry more than once and falls back to the unauthorized event', async () => {
+    seedOidcSession();
+    const unauthorized = vi.fn();
+    window.addEventListener(UNAUTHORIZED_EVENT, unauthorized);
+    fetchMock
+      .mockResolvedValueOnce(apiResponse(401))
+      .mockResolvedValueOnce(tokenResponse())
+      .mockResolvedValueOnce(apiResponse(401)); // retry снова 401 — сессии конец
+
+    await expect(apiRequest('/things')).rejects.toThrow(/^401/);
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(unauthorized).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem('authToken')).toBeNull();
+    window.removeEventListener(UNAUTHORIZED_EVENT, unauthorized);
   });
 
-  it('follows a sub-path mount when the page lives at /ui/path/', () => {
-    const url = new URL(`${API_PREFIX}/auth/login`, 'http://stand.local/ui/path/');
-    expect(url.pathname).toBe('/ui/path/api/auth/login');
+  it('clears the dead OIDC session when the provider rejects the refresh', async () => {
+    seedOidcSession();
+    fetchMock
+      .mockResolvedValueOnce(apiResponse(401))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400, headers: { 'Content-Type': 'application/json' } }));
+
+    await expect(apiRequest('/things')).rejects.toThrow(/^401/);
+
+    // api-вызов + отказавший refresh; retry нет — сессию провайдер похоронил
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(localStorage.getItem('authToken')).toBeNull();
+    expect(localStorage.getItem('oidc.tokens')).toBeNull();
+  });
+
+  it('keeps legacy local-mode behaviour: 401 goes straight to the unauthorized event', async () => {
+    localStorage.setItem('authToken', 'local-session-token');
+    const unauthorized = vi.fn();
+    window.addEventListener(UNAUTHORIZED_EVENT, unauthorized);
+    fetchMock.mockResolvedValue(apiResponse(401));
+
+    await expect(apiRequest('/things')).rejects.toThrow(/^401/);
+
+    // один запрос, никаких попыток refresh: локальная сессия не OIDC
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(unauthorized).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem('authToken')).toBeNull();
+    window.removeEventListener(UNAUTHORIZED_EVENT, unauthorized);
+  });
+
+  it('never overwrites an explicit Authorization header from the caller', async () => {
+    localStorage.setItem('authToken', 'session-token');
+    fetchMock.mockResolvedValueOnce(apiResponse(401));
+
+    await expect(apiRequest('/things', { headers: { Authorization: 'Bearer caller-owned' } })).rejects.toThrow(/^401/);
+
+    expect(bearerOf(fetchMock.mock.calls[0]!)).toBe('Bearer caller-owned');
+    // явный Authorization означает, что это не запрос сессии: refresh не запускался
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

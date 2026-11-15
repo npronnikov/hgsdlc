@@ -231,7 +231,7 @@ class AnalyticsControllerTest extends RuntimeIntegrationTestBase {
         user.setEnabled(false);
         userRepository.save(user);
         mockMvc.perform(get("/api/analytics/options").header("Authorization", "Bearer " + token))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isUnauthorized());
     }
 
     @org.junit.jupiter.params.ParameterizedTest

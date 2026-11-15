@@ -12,6 +12,8 @@ import ru.hgd.sdlc.adapters.persistence.auth.AuthBootstrapStateJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.auth.AuthBootstrapStateRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.auth.AuthSessionJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.auth.AuthSessionRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.auth.IdentityLinkJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.auth.IdentityLinkRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.auth.UserJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.auth.UserRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillFileJpaRepository;
@@ -59,6 +61,7 @@ import ru.hgd.sdlc.application.execution.port.out.GateReviewCommentRepository;
 import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
 import ru.hgd.sdlc.application.auth.port.out.AuthBootstrapStateRepository;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
+import ru.hgd.sdlc.application.auth.port.out.IdentityLinkRepository;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.catalog.CatalogTextLength;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
@@ -129,6 +132,11 @@ public class PersistenceAdaptersConfig {
     @Bean
     public UserRepository userRepository(UserJpaRepository userRepository) {
         return new UserRepositoryImpl(userRepository);
+    }
+
+    @Bean
+    public IdentityLinkRepository identityLinkRepository(IdentityLinkJpaRepository identityLinkJpaRepository) {
+        return new IdentityLinkRepositoryImpl(identityLinkJpaRepository);
     }
 
     @Bean

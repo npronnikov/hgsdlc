@@ -2,11 +2,15 @@ package ru.hgd.sdlc.application.auth;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
+import ru.hgd.sdlc.domain.auth.GlobalRole;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @ConfigurationProperties(prefix = "auth")
 @Validated
@@ -15,6 +19,9 @@ public class AuthProperties {
     @Valid
     private Initialization initialization = new Initialization();
     private List<SeedUser> seedUsers = new ArrayList<>();
+    /** OIDC/JWT-вход; включён фактом настройки jwk-set-uri (см. OidcAuthConfig).
+     *  Без него — локальный вход логином/паролём (единственный режим по умолчанию). */
+    private OidcProperties oidc = new OidcProperties();
 
     public long getSessionTtlSeconds() {
         return sessionTtlSeconds;
@@ -38,6 +45,45 @@ public class AuthProperties {
 
     public void setSeedUsers(List<SeedUser> seedUsers) {
         this.seedUsers = seedUsers == null ? new ArrayList<>() : new ArrayList<>(seedUsers);
+    }
+
+    public OidcProperties getOidc() {
+        return oidc;
+    }
+
+    public void setOidc(OidcProperties oidc) {
+        this.oidc = oidc == null ? new OidcProperties() : oidc;
+    }
+
+    /**
+     * JWT-аутентификация внешнего IdP. Имена конкретных провайдеров не зашиты:
+     * всё, что отличает один IdP от другого, — это URI-и и маппинги здесь.
+     */
+    @Data
+    public static class OidcProperties {
+        private String jwkSetUri = "";
+        private String issuerUri = "";
+        private String audience = "";
+        /** Public client_id SPA для Authorization Code + PKCE (публичен, как в discovery). */
+        private String clientId = "hgsdlc-frontend";
+        private String usernameClaim = "preferred_username";
+        private String displayNameClaim = "name";
+        /** Пути до списка ролей внутри claims (dot-path, напр. realm_access.roles). */
+        private List<String> rolesClaims = List.of("realm_access.roles");
+        /** Значение роли из токена -> GlobalRole; пусто = прямое совпадение имён. */
+        private Map<String, GlobalRole> roleMap = new HashMap<>();
+        /** Служебные роли IdP, не участвующие в маппинге (glob, '*' — любая последовательность). */
+        private List<String> ignoredRolePatterns = List.of("offline_access", "uma_authorization", "default-roles-*");
+        private int clockSkewSeconds = 30;
+        /** Потолок exp-iat: защита от бессрочных токенов при ошибке конфигурации IdP. */
+        private long maxTokenLifetimeSeconds = 3600;
+        private JitProvision jitProvision = new JitProvision();
+
+        @Data
+        public static class JitProvision {
+            /** Создавать пользователя при первом входе с неизвестным identity. */
+            private boolean enabled = true;
+        }
     }
 
     public static class Initialization {

@@ -4,7 +4,13 @@
  *   - Bearer из localStorage['authToken'];
  *   - разворот конверта { status:'ok', data } → data;
  *   - 401 (кроме /auth/*) → событие UNAUTHORIZED_EVENT (подписан AuthProvider).
+ *
+ * OIDC-режим: 401 при живой OIDC-сессии сначала пытается обновить access_token
+ * (refresh_token grant, single-flight) и повторить запрос один раз; только при
+ * неудаче 401 обрабатывается как прежде (UNAUTHORIZED_EVENT). Явный Authorization
+ * из options не перезаписывается Bearer-ом сессии и в refresh-retry не участвует.
  */
+import { isOidcSession, tryRefreshOidcSession } from '@shared/auth/oidc';
 
 // Префикс './api' относителен: браузер резолвит его от адреса страницы, поэтому
 // один и тот же билд работает и в корне домена ('/' → /api), и под любым
@@ -36,6 +42,33 @@ export function unauthorizedError(text: string): Error {
 
 export interface ApiRequestOptions extends Omit<RequestInit, 'body'> {
   body?: BodyInit | Record<string, unknown> | null;
+}
+
+/**
+ * 401 → OIDC-refresh → один retry с новым Bearer. Возвращает исходный Response,
+ * если refresh неприменим (не OIDC-сессия, явный Authorization от вызывающего)
+ * или не удался — тогда вызывающий обрабатывает 401 по-старому.
+ */
+async function withOidcTokenRefresh(
+  response: Response,
+  headers: Record<string, string>,
+  explicitAuthorization: boolean,
+  retry: (headers: Record<string, string>) => Promise<Response>,
+): Promise<Response> {
+  if (response.status !== 401 || explicitAuthorization || !isOidcSession()) return response;
+  const renewed = await tryRefreshOidcSession();
+  if (!renewed) return response;
+  return retry({ ...headers, Authorization: `Bearer ${renewed}` });
+}
+
+/** Вытащить headers из options как Record (RequestInit.headers допускает Iterable). */
+function requestHeaders(options: ApiRequestOptions): Record<string, string> {
+  return (options.headers as Record<string, string>) ?? {};
+}
+
+/** Вызывающий передал собственный Authorization — токен сессии его не затирает. */
+function hasExplicitAuthorization(headers: Record<string, string>): boolean {
+  return typeof headers.Authorization === 'string' && headers.Authorization !== '';
 }
 
 interface ApiErrorEnvelope {
@@ -86,23 +119,28 @@ export async function apiRequest<T = unknown>(
   path: string,
   options: ApiRequestOptions = {},
 ): Promise<T> {
-  const token = localStorage.getItem(TOKEN_KEY);
+  const extraHeaders = requestHeaders(options);
+  const explicitAuthorization = hasExplicitAuthorization(extraHeaders);
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    ...((options.headers as Record<string, string>) ?? {}),
+    ...extraHeaders,
   };
+  const token = localStorage.getItem(TOKEN_KEY);
+  if (token && !explicitAuthorization) headers.Authorization = `Bearer ${token}`;
 
-  if (token) headers.Authorization = `Bearer ${token}`;
-
-  const response = await fetch(`${API_PREFIX}${path}`, {
+  const url = `${API_PREFIX}${path}`;
+  const send = (requestHeadersForCall: Record<string, string>): Promise<Response> => fetch(url, {
     method: options.method,
-    headers,
+    headers: requestHeadersForCall,
     body: toBody(options.body),
     signal: options.signal,
     credentials: options.credentials,
     mode: options.mode,
     cache: options.cache,
   } as RequestInit);
+
+  let response = await send(headers);
+  response = await withOidcTokenRefresh(response, headers, explicitAuthorization, send);
 
   if (!response.ok) {
     if (response.status === 401) notifyUnauthorized(path);
@@ -143,18 +181,24 @@ export async function apiRequestBlob(
   path: string,
   options: ApiRequestOptions = {},
 ): Promise<Blob> {
+  const extraHeaders = requestHeaders(options);
+  const explicitAuthorization = hasExplicitAuthorization(extraHeaders);
+  const headers: Record<string, string> = { ...extraHeaders };
   const token = localStorage.getItem(TOKEN_KEY);
-  const headers: Record<string, string> = { ...((options.headers as Record<string, string>) ?? {}) };
-  if (token) headers.Authorization = `Bearer ${token}`;
+  if (token && !explicitAuthorization) headers.Authorization = `Bearer ${token}`;
 
-  const response = await fetch(`${API_PREFIX}${path}`, {
+  const url = `${API_PREFIX}${path}`;
+  const send = (requestHeadersForCall: Record<string, string>): Promise<Response> => fetch(url, {
     method: options.method,
-    headers,
+    headers: requestHeadersForCall,
     signal: options.signal,
     credentials: options.credentials,
     mode: options.mode,
     cache: options.cache,
   } as RequestInit);
+
+  let response = await send(headers);
+  response = await withOidcTokenRefresh(response, headers, explicitAuthorization, send);
 
   if (!response.ok) {
     if (response.status === 401) notifyUnauthorized(path);
@@ -204,19 +248,23 @@ export async function streamAssistantChat({
   /** Extra request headers (e.g. Idempotency-Key); merged over the defaults. */
   headers?: Record<string, string>;
 }): Promise<boolean> {
-  const token = localStorage.getItem(TOKEN_KEY);
+  const explicitAuthorization = hasExplicitAuthorization(extraHeaders ?? {});
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...extraHeaders,
   };
-  if (token) headers.Authorization = `Bearer ${token}`;
+  const token = localStorage.getItem(TOKEN_KEY);
+  if (token && !explicitAuthorization) headers.Authorization = `Bearer ${token}`;
 
-  const response = await fetch(url, {
+  const send = (requestHeadersForCall: Record<string, string>): Promise<Response> => fetch(url, {
     method: 'POST',
-    headers,
+    headers: requestHeadersForCall,
     body: JSON.stringify(body),
     signal,
   });
+
+  let response = await send(headers);
+  response = await withOidcTokenRefresh(response, headers, explicitAuthorization, send);
 
   if (!response.ok) {
     const path = url.startsWith(API_PREFIX) ? url.slice(API_PREFIX.length) : url;

@@ -2,6 +2,7 @@ package ru.hgd.sdlc.bootstrap;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.DispatcherType;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -18,6 +19,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 import org.springframework.security.web.util.matcher.DispatcherTypeRequestMatcher;
 import ru.hgd.sdlc.adapters.rest.auth.ApiKeyAuthFilter;
 import ru.hgd.sdlc.adapters.rest.auth.JsonAuthErrorHandler;
+import ru.hgd.sdlc.adapters.rest.auth.JwtAuthFilter;
 import ru.hgd.sdlc.adapters.rest.auth.TokenAuthFilter;
 import ru.hgd.sdlc.application.auth.AuthBootstrapProperties;
 import ru.hgd.sdlc.application.auth.AuthProperties;
@@ -49,8 +51,12 @@ public class SecurityConfig {
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
                                                    TokenAuthFilter tokenAuthFilter,
                                                    ApiKeyAuthFilter apiKeyAuthFilter,
+                                                   ObjectProvider<JwtAuthFilter> jwtAuthFilterProvider,
                                                    JsonAuthErrorHandler jsonAuthErrorHandler,
                                                    AuthorizationService authorization) throws Exception {
+        // Бин появляется только при настроенном auth.oidc.jwk-set-uri (OidcAuthConfig):
+        // без OIDC цепочка остаётся прежней — ApiKey + opaque-сессии.
+        JwtAuthFilter jwtAuthFilter = jwtAuthFilterProvider.getIfAvailable();
         http
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -65,9 +71,14 @@ public class SecurityConfig {
                         .requestMatchers(new DispatcherTypeRequestMatcher(DispatcherType.ASYNC)).permitAll()
                         .requestMatchers("/", "/index.html", "/assets/**", "/favicon.ico", "/favicon.svg", "/manifest.webmanifest").permitAll()
                         .requestMatchers("/api/auth/login").permitAll()
+                        // Публичный конфиг способов входа (local/oidc capability-флаги):
+                        // фронтенд строит по нему экран логина до всякой аутентификации
+                        .requestMatchers("/api/auth/config").permitAll()
                         // Callback внешних гейтов: публичный вход, авторизация —
                         // bearer-токен адаптера (constant-time сравнение hash в сервисе)
                         .requestMatchers("/api/external-gates/callback/**").permitAll()
+                        // Консоль H2 включается только профилем local (spring.h2.console.enabled);
+                        // без неё эндпоинта нет и матчер ничего не открывает
                         .requestMatchers("/h2-console/**").permitAll()
                         .requestMatchers("/actuator/health").permitAll()
                         // Страница ошибок Boot: ERROR-dispatch после sendError() из любого места
@@ -86,8 +97,19 @@ public class SecurityConfig {
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(jsonAuthErrorHandler)
                         .accessDeniedHandler(jsonAuthErrorHandler))
-                .addFilterBefore(apiKeyAuthFilter, UsernamePasswordAuthenticationFilter.class)
-                .addFilterBefore(tokenAuthFilter, ApiKeyAuthFilter.class);
+                // Bearer-фильтры разбирают схему по форме credential: JwtAuthFilter —
+                // только JWT (2 точки), TokenAuthFilter — только opaque-сессии (UUID).
+                // Порядок ApiKey → JWT → opaque обязателен: TokenAuthFilter начинается
+                // с clearContext() и должен пропускать JWT-shaped Bearer до затирания
+                // контекста, установленного JwtAuthFilter.
+                .addFilterBefore(tokenAuthFilter, UsernamePasswordAuthenticationFilter.class);
+
+        if (jwtAuthFilter != null) {
+            http.addFilterBefore(jwtAuthFilter, TokenAuthFilter.class)
+                .addFilterBefore(apiKeyAuthFilter, JwtAuthFilter.class);
+        } else {
+            http.addFilterBefore(apiKeyAuthFilter, UsernamePasswordAuthenticationFilter.class);
+        }
 
         return http.build();
     }

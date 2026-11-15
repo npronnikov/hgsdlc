@@ -19,6 +19,10 @@ public class UserRepositoryImpl implements UserRepository {
         return repository.findByUsername(username);
     }
     @Override
+    public Optional<User> findByIdentityLink(String issuer, String subject) {
+        return repository.findByIdentityLink(issuer, subject);
+    }
+    @Override
     public Optional<User> findById(UUID id) {
         return repository.findById(id);
     }
