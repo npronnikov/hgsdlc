@@ -234,7 +234,11 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
     }
 
     protected RunScheduleEntity createActiveDueSchedule(RunScheduleOverlapStrategy overlapStrategy) {
-        Instant now = Instant.now();
+        // PG хранит timestamp с точностью до микросекунд: на Linux Instant.now()
+        // несёт наносекунды, после round-trip через БД хвост срезается и assertEquals
+        // по in-memory vs прочитанному Instant падает (на macOS часы и так микросекундные,
+        // поэтому локально не воспроизводится). Обрезаем до микросекунд осознанно.
+        Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         return runScheduleRepository.save(RunScheduleEntity.builder()
                 .id(UUID.randomUUID())
                 .projectId(project.getId())
