@@ -194,3 +194,19 @@ it('hides explicit gate portal containers on denial without losing the owned req
   fireEvent.click(screen.getByRole('button', { name: 'Add request' }));
   expect(submit).toHaveBeenCalledOnce();
 });
+
+it('keeps a mounted draft when only the access token rotates (SSO refresh)', () => {
+  // Ротация access-токена каждые ~4 минуты — не смена актёра: поддерево
+  // не должно перемонтироваться и терять несохранённые правки.
+  auth.user.username = 'alice';
+  auth.user.permissions = { catalog_edit: true };
+  auth.token = 'alice-token-1';
+  const { rerender } = render(<View />);
+  fireEvent.change(screen.getByLabelText('Draft'), { target: { value: 'rotating draft' } });
+
+  auth.token = 'alice-token-2';
+  rerender(<View />);
+
+  expect(screen.getByLabelText('Draft')).toBeVisible();
+  expect(screen.getByLabelText('Draft')).toHaveValue('rotating draft');
+});

@@ -8,6 +8,14 @@ import type { AuthUser, RoleCatalog } from './types';
 vi.mock('@shared/api/request', async () => ({
   ...await vi.importActual<typeof import('@shared/api/request')>('@shared/api/request'), apiRequest: vi.fn(),
 }));
+
+// Проброс single-flight refresh: AuthContext-таймер обязан ходить через
+// tryRefreshOidcSession (общий с transport-слоем), а не дублировать refresh.
+const oidcRefresh = vi.hoisted(() => ({ tryRefresh: vi.fn() }));
+vi.mock('./oidc', async () => ({
+  ...await vi.importActual<typeof import('./oidc')>('./oidc'),
+  tryRefreshOidcSession: (...args: unknown[]) => oidcRefresh.tryRefresh(...args),
+}));
 const catalog: RoleCatalog = {
   roles: [{ id: 'SERVER_ROLE', scope: 'team', label: 'Server role', category: 'member' }, { id: 'GLOBAL_INPUT', scope: 'global', label: 'Global role', category: 'global' }],
   assignments: { global_roles: ['GLOBAL_INPUT'], team_roles: ['SERVER_ROLE'], approval_assignees: ['SERVER_ROLE'], approval_reviewers: ['SERVER_ROLE'], human_input_roles: ['SERVER_ROLE', 'GLOBAL_INPUT'] },
@@ -30,6 +38,7 @@ beforeEach(async () => {
   localStorage.clear();
   await i18n.changeLanguage('en');
   vi.mocked(apiRequest).mockReset();
+  oidcRefresh.tryRefresh.mockReset().mockResolvedValue('jwt-2');
 });
 
 describe('permission refresh request ownership', () => {
@@ -194,4 +203,47 @@ describe('AuthProvider server metadata lifecycle', () => {
     expect(auth.user).toBeNull();
   });
 
+});
+
+describe('oidc proactive refresh and proxy sessions', () => {
+  it('proactive refresh goes through the shared single-flight and applies the new token', async () => {
+    localStorage.setItem('authToken', 'jwt-1');
+    localStorage.setItem('oidc.tokens', JSON.stringify({
+      access_token: 'jwt-1', refresh_token: 'rt1', id_token: null,
+      // окно refresh наступает через ~60 c (TTL 120 c − упреждение 60 c)
+      expires_at: Date.now() + 120_000,
+      issuer: 'http://kc.local/realms/hg', clientId: 'hgsdlc-frontend',
+    }));
+    vi.mocked(apiRequest).mockImplementation(async (path) => path === '/auth/me'
+      ? { username: 'sso-user', roles: [], permissions: {} }
+      : catalog);
+    vi.useFakeTimers();
+    try {
+      render(<AuthProvider><Consumer /></AuthProvider>);
+      // Проба /auth/me и каталог — микрозадачи, таймер ещё далеко
+      await act(async () => { await Promise.resolve(); });
+      expect(screen.getByText('sso-user:Server role')).toBeInTheDocument();
+      expect(oidcRefresh.tryRefresh).not.toHaveBeenCalled();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+
+      expect(oidcRefresh.tryRefresh).toHaveBeenCalledTimes(1);
+      expect(auth.token).toBe('jwt-2');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('loads the role catalog for a proxy-authenticated session without a local token', async () => {
+    // Dual-mode: /auth/me отвечает 200 без локального токена (аутентифицирующий
+    // прокси) — пользователь вошёл, каталог ролей должен загрузиться
+    vi.mocked(apiRequest).mockImplementation(async (path) => path === '/auth/me'
+      ? { username: 'proxy-user', roles: [], permissions: { catalog_view: true } }
+      : catalog);
+    render(<AuthProvider><Consumer /></AuthProvider>);
+    await screen.findByText('proxy-user:Server role');
+    expect(apiRequest).toHaveBeenCalledWith('/auth/role-catalog', { headers: { 'Accept-Language': 'en' } });
+    expect(auth.token).toBeNull();
+    expect(auth.user?.username).toBe('proxy-user');
+  });
 });

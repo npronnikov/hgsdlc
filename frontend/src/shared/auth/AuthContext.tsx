@@ -9,7 +9,7 @@ import {
   isOidcCallback,
   isOidcSession,
   logoutOidc,
-  refreshOidcToken,
+  tryRefreshOidcSession,
   OIDC_REFRESH_BEFORE_MS,
 } from './oidc';
 import { isRoleCatalog, type AuthUser, type RoleCatalog } from './types';
@@ -61,7 +61,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Обмен authorization-code одноразовый: монтирование/перемонтирование провайдера
   // не должно дёргать handleOidcCallback повторно (код уже израсходован).
   const oidcCallbackHandled = useRef(false);
-  const sessionKey = token && user ? `${token}:${user.username}:${locale}` : '';
+  // Ключ сессии — пользователь и локаль, без токена: токен ротируется каждые
+  // ~4 минуты в SSO (и может отсутствовать вовсе в proxy/BFF-режиме, когда
+  // /auth/me аутентифицируется прокси) — каталог ролей не должен ни
+  // перезагружаться на каждую ротацию, ни оставаться незагруженным без токена.
+  const sessionKey = user ? `${user.id ?? user.username}:${locale}` : '';
   const currentSessionKey = useRef(sessionKey);
   currentSessionKey.current = sessionKey;
 
@@ -151,16 +155,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [token]);
 
   // OIDC: упреждающий refresh за 60 c до exp — чтобы UI не ловил 401-вспышки.
-  // Если окно уже наступило (delay<=0), обновляемся сразу.
+  // Если окно уже наступило (delay<=0), обновляемся сразу. Единый single-flight
+  // с transport-слоем (tryRefreshOidcSession): прямой вызов refresh гнал бы
+  // второй параллельный refresh_token-грант при 401 (ротация Keycloak →
+  // проигравший получает invalid_grant → внезапный логаут).
   useEffect(() => {
     if (!token || !user || !isOidcSession()) return;
     const expiry = getTokenExpiry();
     if (!expiry) return;
     const delay = Math.max(expiry - OIDC_REFRESH_BEFORE_MS - Date.now(), 0);
     const timer = setTimeout(() => {
-      void refreshOidcToken()
-        .then((accessToken) => { setToken(accessToken); })
-        .catch(() => { clearSession(); });
+      void tryRefreshOidcSession().then((accessToken) => {
+        if (accessToken) { setToken(accessToken); } else { clearSession(); }
+      });
     }, delay);
     return () => clearTimeout(timer);
   }, [token, user, clearSession]);

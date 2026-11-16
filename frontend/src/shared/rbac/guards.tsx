@@ -16,8 +16,12 @@ export function RequireAuth({ children }: { children: ReactNode }): ReactNode {
 }
 
 export function RequirePermission({ permission, children }: { permission: PermissionKey; children: ReactNode }): ReactNode {
-  const { user, token } = useAuth();
-  const actorKey = `${token || ''}:${user?.id || user?.username || ''}`;
+  const { user } = useAuth();
+  // Ключ — актёр (id/username), НЕ токен: access-токен ротируется каждые ~4 минуты
+  // в SSO-режиме, и key с токеном перемонтировал бы всё поддерево, теряя
+  // несохранённые правки редакторов. Смена пользователя ключ всё равно меняет.
+  const userId = typeof user?.id === 'string' ? user.id : undefined;
+  const actorKey = userId || user?.username || '';
   const parentVisible = usePermissionVisibility();
   const { componentDisabled } = ConfigProvider.useConfig();
   const granted = parentVisible && hasPermission(user, permission);

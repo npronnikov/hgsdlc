@@ -534,6 +534,17 @@ async function refreshTokens(): Promise<string> {
     grant_type: 'refresh_token',
     refresh_token: current.refresh_token,
   });
+  // Сессия могла измениться, пока шёл запрос. Зачищенное хранилище (logout в
+  // этой вкладке) — не воскресаем: no_session, вызывающие не чистят повторно.
+  // Ротация параллельной вкладкой (refresh_token уже другой) — сессия жива:
+  // адоптируем её токены, а не затираем своими и не разлогиниваем все вкладки.
+  const storedNow = readTokens();
+  if (storedNow === null) {
+    throw new OidcError('OIDC session ended while refreshing', 'no_session');
+  }
+  if (storedNow.refresh_token !== current.refresh_token) {
+    return storedNow.access_token;
+  }
   const tokens = persistTokens(current.issuer, current.clientId, set, current);
   return tokens.access_token;
 }

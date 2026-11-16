@@ -13,6 +13,7 @@ import {
   isOidcRedirectInFlight,
   isOidcSession,
   logoutOidc,
+  refreshOidcToken,
   tryRefreshOidcSession,
   _resetOidcRedirectInFlightForTests,
 } from './oidc';
@@ -296,5 +297,65 @@ describe('redirect in flight', () => {
     await logoutOidc();
 
     expect(isOidcRedirectInFlight()).toBe(true);
+  });
+});
+
+describe('refresh vs logout race', () => {
+  beforeEach(() => {
+    _resetOidcRedirectInFlightForTests();
+  });
+
+  it('does not resurrect a session cleared while the refresh request was in flight', async () => {
+    localStorage.setItem('oidc.tokens', JSON.stringify({
+      access_token: 'at1',
+      refresh_token: 'rt1',
+      id_token: 'it1',
+      expires_at: Date.now() + 60_000,
+      issuer: 'http://kc.local/realms/hg',
+      clientId: 'hgsdlc-frontend',
+    }));
+    let release!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { release = resolve; }));
+
+    const pending = refreshOidcToken();
+    // Logout пришёл, пока refresh был в полёте: сессия зачищена
+    clearOidcSession();
+    release(jsonResponse({ access_token: 'at2', refresh_token: 'rt2', expires_in: 300 }));
+
+    // Новые токены не записаны поверх зачищенного хранилища
+    await expect(pending).rejects.toMatchObject({ code: 'no_session' });
+    expect(localStorage.getItem('oidc.tokens')).toBeNull();
+    expect(localStorage.getItem('authToken')).toBeNull();
+  });
+
+  it('adopts the session rotated by a parallel tab instead of overwriting or logging out', async () => {
+    localStorage.setItem('oidc.tokens', JSON.stringify({
+      access_token: 'at1',
+      refresh_token: 'rt1',
+      id_token: 'it1',
+      expires_at: Date.now() + 60_000,
+      issuer: 'http://kc.local/realms/hg',
+      clientId: 'hgsdlc-frontend',
+    }));
+    let release!: (response: Response) => void;
+    fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { release = resolve; }));
+
+    const pending = refreshOidcToken();
+    // Параллельная вкладка отрефрешила первая и записала ротированный токен:
+    // сессия жива — проигравший адоптирует её access_token, не затирает
+    // хранилище и не устраивает логаут всем вкладкам
+    localStorage.setItem('oidc.tokens', JSON.stringify({
+      access_token: 'other-tab',
+      refresh_token: 'rt-rotated-by-other-tab',
+      id_token: null,
+      expires_at: Date.now() + 300_000,
+      issuer: 'http://kc.local/realms/hg',
+      clientId: 'hgsdlc-frontend',
+    }));
+    release(jsonResponse({ access_token: 'at2', refresh_token: 'rt2', expires_in: 300 }));
+
+    await expect(pending).resolves.toBe('other-tab');
+    expect(JSON.parse(localStorage.getItem('oidc.tokens') ?? '{}').access_token).toBe('other-tab');
+    expect(JSON.parse(localStorage.getItem('oidc.tokens') ?? '{}').refresh_token).toBe('rt-rotated-by-other-tab');
   });
 });
