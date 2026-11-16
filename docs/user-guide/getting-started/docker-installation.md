@@ -70,6 +70,9 @@ cp .env.prod.example .env.prod
   отправки триггера, по умолчанию `10s`.
 
 `compose.prod.yml` передаёт эти значения из `.env.prod` в backend-контейнер.
+Он также прокидывает переменные single sign-on (`AUTH_OIDC_*`): SSO включается
+фактом задания `AUTH_OIDC_JWK_SET_URI` — настройка описана в
+[Single sign-on (OIDC/Keycloak)](sso-oidc.md).
 
 Не добавляйте `.env.prod` в Git.
 
