@@ -34,18 +34,30 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
     private final SettingsService settingsService;
     private final ObjectMapper objectMapper;
     private final AcpSessionResumeProperties sessionResumeProperties;
+    private final AcpContextCompactionProperties contextCompactionProperties;
 
     @org.springframework.beans.factory.annotation.Autowired
     public AcpRuntimeAdapter(
             AcpProcessManager processManager,
             SettingsService settingsService,
             ObjectMapper objectMapper,
-            AcpSessionResumeProperties sessionResumeProperties
+            AcpSessionResumeProperties sessionResumeProperties,
+            AcpContextCompactionProperties contextCompactionProperties
     ) {
         this.processManager = processManager;
         this.settingsService = settingsService;
         this.objectMapper = objectMapper;
         this.sessionResumeProperties = sessionResumeProperties;
+        this.contextCompactionProperties = contextCompactionProperties;
+    }
+
+    public AcpRuntimeAdapter(
+            AcpProcessManager processManager,
+            SettingsService settingsService,
+            ObjectMapper objectMapper,
+            AcpSessionResumeProperties sessionResumeProperties
+    ) {
+        this(processManager, settingsService, objectMapper, sessionResumeProperties, new AcpContextCompactionProperties());
     }
 
     public AcpRuntimeAdapter(
@@ -113,6 +125,11 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                 request.stderrPath()
         );
         AcpClientSideConnection connection = process.connection();
+        // after a compaction reload the live process is replaced; the attempt's stderr
+        // log is written once at the end, so tails of replaced processes accumulate here
+        java.util.concurrent.atomic.AtomicReference<AcpClientSideConnection> liveConnection =
+                new java.util.concurrent.atomic.AtomicReference<>(connection);
+        StringBuilder replacedStderrTails = new StringBuilder();
         Duration sessionOpTimeout = aiOpTimeout();
         try {
             AcpClientSideConnection.SessionResult session = operation == AcpSessionOperation.LOAD_SESSION
@@ -134,14 +151,16 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                     objectMapper
             )) {
                 processManager.markStatus(request.run().getId(), AcpProcessStatus.ACTIVE);
-                AcpClientSideConnection.PromptTurnResult promptResult = request.readOnlyRoots().isEmpty() ? connection.prompt(
-                        session.sessionId(),
+                AcpClientSideConnection.PromptTurnResult promptResult = promptWithCompaction(
+                        connection,
+                        request,
+                        session,
+                        modelSelection,
                         prompt,
-                        AcpTurnPolicy.AI_NODE,
                         listener,
-                        Duration.ofSeconds(settingsService.getAiTimeoutSeconds())
-                ) : connection.prompt(session.sessionId(), prompt, AcpTurnPolicy.AI_NODE, listener,
-                        Duration.ofSeconds(settingsService.getAiTimeoutSeconds()), request.readOnlyRoots());
+                        liveConnection,
+                        replacedStderrTails
+                );
                 listener.done(promptResult.stopReason());
                 return new AcpTurnResult(
                         session.sessionId(),
@@ -160,8 +179,153 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
         } finally {
             // covers spawn-of-session/model/prompt failures alike; take-and-clear gives
             // each node attempt its own stderr window in agent.stderr.log
-            AcpStderrLogWriter.write(request.stderrPath(), connection.takeStderrTail());
+            String stderrTail = replacedStderrTails.isEmpty()
+                    ? liveConnection.get().takeStderrTail()
+                    : replacedStderrTails + liveConnection.get().takeStderrTail();
+            AcpStderrLogWriter.write(request.stderrPath(), stderrTail);
         }
+    }
+
+    /**
+     * Промпт узла с упреждающей компактизацией контекста: при заполнении окна
+     * модели до порога текущий turn отменяется (session/cancel), выполняется
+     * команда компактизации агента отдельным turn-ом, процесс пересоздаётся и
+     * сессия загружается заново ({@link #reloadCompactedSession}), затем промпт
+     * узла повторяется. Агентская ошибка промпта (переполнение окна) лечится
+     * тем же путём.
+     */
+    private AcpClientSideConnection.PromptTurnResult promptWithCompaction(
+            AcpClientSideConnection connection,
+            NodeTurnRequest request,
+            AcpClientSideConnection.SessionResult session,
+            AcpModelSelection modelSelection,
+            String prompt,
+            AcpFileLogTurnListener listener,
+            java.util.concurrent.atomic.AtomicReference<AcpClientSideConnection> liveConnection,
+            StringBuilder replacedStderrTails
+    ) {
+        String compressCommand = contextCompactionProperties.commandFor(request.codingAgent());
+        Duration promptTimeout = Duration.ofSeconds(settingsService.getAiTimeoutSeconds());
+        long windowTokens = resolveContextWindowTokens(session, modelSelection);
+        String sessionId = session.sessionId();
+
+        int compactions = 0;
+        while (true) {
+            AcpContextCompactionWatch watch = compressCommand == null
+                    ? null
+                    : new AcpContextCompactionWatch(connection, sessionId, windowTokens,
+                            contextCompactionProperties.getThresholdPercent());
+            AcpTurnListener effectiveListener = watch == null ? listener : watch.wrap(listener);
+            AcpClientSideConnection.PromptTurnResult promptResult = null;
+            AcpRuntimeException failure = null;
+            try {
+                promptResult = request.readOnlyRoots().isEmpty() ? connection.prompt(
+                        sessionId,
+                        prompt,
+                        AcpTurnPolicy.AI_NODE,
+                        effectiveListener,
+                        promptTimeout
+                ) : connection.prompt(sessionId, prompt, AcpTurnPolicy.AI_NODE, effectiveListener,
+                        promptTimeout, request.readOnlyRoots());
+            } catch (AcpRuntimeException ex) {
+                failure = ex;
+            }
+            int maxCompactions = contextCompactionProperties.getMaxCompactionsPerTurn();
+            boolean taskFinished = promptResult != null && "end_turn".equalsIgnoreCase(promptResult.stopReason());
+            boolean thresholdReached = watch != null && watch.compactionTriggered();
+            // восстановление: агентская ошибка промпта лечится компрессией + перезагрузкой
+            boolean recoverable = failure != null && watch != null
+                    && "ACP_REQUEST_FAILED".equals(failure.getErrorCode())
+                    && compactions < maxCompactions;
+            // профилактика: порог окна достигнут, turn не завершён — компрессим заранее
+            boolean preventive = promptResult != null && thresholdReached && !taskFinished
+                    && compactions < maxCompactions;
+
+            if (!recoverable && !preventive) {
+                if (promptResult != null) {
+                    if (thresholdReached && !taskFinished) {
+                        log.warn("acp_context_compaction_limit runId={} sessionId={} compactions={} contextTokens={} thresholdTokens={}: лимит на turn, продолжаю без компактизации",
+                                request.run().getId(), sessionId, compactions, watch.contextTokens(), watch.thresholdTokens());
+                    }
+                    return promptResult;
+                }
+                throw failure;
+            }
+
+            compactions++;
+            if (failure != null) {
+                log.warn("acp_context_compaction_recovery runId={} sessionId={} attempt={} contextTokens={}: промпт упал ({}), выполняю '{}' и повторяю задачу",
+                        request.run().getId(), sessionId, compactions, watch.contextTokens(),
+                        failure.getMessage(), compressCommand);
+            } else {
+                log.warn("acp_context_compaction runId={} sessionId={} attempt={} contextTokens={} windowTokens={} thresholdPercent={}: выполняю '{}' и перезагружаю сессию",
+                        request.run().getId(), sessionId, compactions, watch.contextTokens(), windowTokens,
+                        contextCompactionProperties.getThresholdPercent(), compressCommand);
+            }
+            // компактизация — полноценный turn агента: его события идут в тот же listener
+            connection.prompt(sessionId, compressCommand, AcpTurnPolicy.AI_NODE, listener, promptTimeout);
+            String replacedStderrTail = connection.takeStderrTail();
+            if (replacedStderrTail != null && !replacedStderrTail.isBlank()) {
+                replacedStderrTails.append(replacedStderrTail).append('\n');
+            }
+            // компактная история станет контекстом только в свежем процессе
+            connection = reloadCompactedSession(request, sessionId, modelSelection).connection();
+            liveConnection.set(connection);
+            processManager.markStatus(request.run().getId(), AcpProcessStatus.ACTIVE);
+        }
+    }
+
+    /**
+     * Компактная история применяется только при реконструкции сессии из файла,
+     * поэтому после команды компактизации процесс пересоздаётся и сессия
+     * загружается заново. Модель переустанавливается явно: загруженная сессия
+     * поднимается с дефолтной моделью агента.
+     */
+    private AcpRunProcess reloadCompactedSession(
+            NodeTurnRequest request,
+            String sessionId,
+            AcpModelSelection modelSelection
+    ) {
+        processManager.stop(request.run().getId(), "context compaction reload");
+        AcpRunProcess process = processManager.ensureRunProcess(
+                request.run(),
+                request.codingAgent(),
+                request.additionalCliArgs(),
+                request.environment(),
+                request.mcpConfigFingerprint(),
+                request.stderrPath()
+        );
+        AcpClientSideConnection connection = process.connection();
+        connection.loadSession(request.runWorkspaceRoot(), sessionId, aiOpTimeout());
+        if (modelSelection != null && modelSelection.effectiveModel() != null) {
+            connection.setModel(sessionId, modelSelection.effectiveModel(), aiOpTimeout());
+        }
+        return process;
+    }
+
+    /**
+     * Окно модели — {@code _meta.contextLimit} из каталога агента;
+     * если каталог его не несёт — настройка по умолчанию.
+     */
+    long resolveContextWindowTokens(
+            AcpClientSideConnection.SessionResult session,
+            AcpModelSelection modelSelection
+    ) {
+        String currentModelId = modelSelection != null && modelSelection.effectiveModel() != null
+                ? modelSelection.effectiveModel()
+                : session.models() == null ? null : session.models().currentModelId();
+        if (currentModelId != null && session.models() != null && session.models().availableModels() != null) {
+            for (AcpClientSideConnection.ModelInfo model : session.models().availableModels()) {
+                if (model == null || model.modelId() == null || !model.modelId().equals(currentModelId)) {
+                    continue;
+                }
+                Long contextLimit = model.contextLimit();
+                if (contextLimit != null) {
+                    return contextLimit;
+                }
+            }
+        }
+        return contextCompactionProperties.getDefaultContextWindowTokens();
     }
 
     @Override

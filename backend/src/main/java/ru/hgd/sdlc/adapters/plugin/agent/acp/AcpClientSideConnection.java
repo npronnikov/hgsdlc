@@ -452,7 +452,22 @@ public class AcpClientSideConnection implements AutoCloseable {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record ModelInfo(String modelId, String name, String description) {
+    public record ModelInfo(String modelId, String name, String description, @JsonProperty("_meta") JsonNode meta) {
+        public ModelInfo(String modelId, String name, String description) {
+            this(modelId, name, description, null);
+        }
+
+        /**
+         * Контекстное окно модели из каталога агента ({@code _meta.contextLimit});
+         * null, если каталог его не отдаёт.
+         */
+        public Long contextLimit() {
+            if (meta == null) {
+                return null;
+            }
+            JsonNode limit = meta.path("contextLimit");
+            return limit.isMissingNode() || !limit.canConvertToLong() ? null : limit.asLong();
+        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
