@@ -34,6 +34,15 @@ bench:
 
 runtime:
   queued-run-initial-delay-ms: 86400000
+  # Фоновый dispatch-тик RunScheduleDispatchJob подхватывает due-расписания,
+  # созданные фикстурами, и двигает nextFireAt/queueOnePending прямо под
+  # ассертами гонячих тестов (RunCreationPostgresTest и др.) — под CI-нагрузкой
+  # окно теста шире и тик успевает. Диспатч в тестах стартуется только вручную
+  # (dispatchJob.dispatchDueSchedules()), поэтому тик здесь не нужен.
+  scheduler:
+    run-schedules:
+      dispatch-interval-ms: 3600000
+      dispatch-initial-delay-ms: 3600000
   external-gate:
     # Только для тестовой H2; не использовать для реальных секретов.
     secret-store-encryption-key: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
