@@ -68,8 +68,8 @@ public class OidcUserResolver {
             return null;
         }
         AuthProperties.OidcProperties oidc = properties.getOidc();
-        Set<String> tokenRoles = extractTokenRoles(jwt, oidc);
-        GlobalRole tokenGlobalRole = mapTokenRoles(tokenRoles, oidc);
+        ExtractedRoles extracted = extractTokenRoles(jwt, oidc);
+        GlobalRole tokenGlobalRole = mapTokenRoles(extracted.roles(), oidc);
 
         User user = userRepository.findByIdentityLink(issuer, subject).orElse(null);
         if (user == null) {
@@ -83,7 +83,7 @@ public class OidcUserResolver {
             log.warn("OIDC login denied: user disabled for username={}", user.getUsername());
             throw new AccountDisabledException("User is disabled");
         }
-        return withTokenGlobalRole(user, tokenGlobalRole, !tokenRoles.isEmpty());
+        return withTokenGlobalRole(user, tokenGlobalRole, extracted.claimsPresent());
     }
 
     /** Первый вход: линка нет — создаём пользователя (или линкуем существующего с тем же username). */
@@ -135,25 +135,35 @@ public class OidcUserResolver {
         }
     }
 
-    /** Роли из клеймов: пути roles-claims → список строк, служебные роли отфильтрованы
-     *  по ignored-role-patterns. Пустое множество = IdP не прислал ролевых клеймов
-     *  вовсе (не то же самое, что «роли есть, но не маппятся»). */
-    Set<String> extractTokenRoles(Jwt jwt, AuthProperties.OidcProperties oidc) {
+    /**
+     * Роли из клеймов + факт наличия ролевых клеймов. Служебные роли отфильтрованы
+     * по ignored-role-patterns. claimsPresent=false — ни один из настроенных
+     * claim-путей не найден (IdP без ролевого маппера). claimsPresent=true при
+     * пустом наборе — IdP явно прислал «без ролей» (все отозваны или ушли в
+     * ignored-паттерны): это отзыв, а не «клеймов нет».
+     */
+    record ExtractedRoles(Set<String> roles, boolean claimsPresent) {
+    }
+
+    ExtractedRoles extractTokenRoles(Jwt jwt, AuthProperties.OidcProperties oidc) {
         Set<String> tokenRoles = new LinkedHashSet<>();
+        boolean claimsPresent = false;
         for (String claimPath : oidc.getRolesClaims()) {
             Object value = navigateClaims(jwt.getClaims(), claimPath);
             if (value instanceof Collection<?> collection) {
+                claimsPresent = true;
                 collection.forEach(item -> {
                     if (item != null && !String.valueOf(item).isBlank()) {
                         tokenRoles.add(String.valueOf(item));
                     }
                 });
             } else if (value instanceof String string && !string.isBlank()) {
+                claimsPresent = true;
                 tokenRoles.add(string);
             }
         }
         tokenRoles.removeIf(role -> matchesAnyPattern(role, oidc.getIgnoredRolePatterns()));
-        return tokenRoles;
+        return new ExtractedRoles(tokenRoles, claimsPresent);
     }
 
     /** Роли токена → GlobalRole: role-map (если задан) — единственный источник
@@ -205,16 +215,21 @@ public class OidcUserResolver {
 
     /**
      * Роль из токена перекрывает глобальную роль из БД, но только когда IdP
-     * вообще прислал ролевые клеймы. Токен без ролевых клеймов (IdP без
-     * ролевого маппера) — остаётся роль, назначенная в БД; перекрытие null'ом
-     * глушило бы её для всех таких входов. Сущность управляемая
-     * (@Transactional-сессия): мутация уехала бы в UPDATE на коммите, поэтому
-     * возвращаем отсоединённую копию principal'а (по значению полей), БД не трогаем.
+     * вообще прислал ролевые клеймы (claimsPresent). Токен без ролевых клеймов
+     * (IdP без ролевого маппера) — остаётся роль, назначенная в БД; перекрытие
+     * null'ом гллушило бы её для всех таких входов. Когда клеймы есть — роли
+     * токена источник истины: principal получает согласованные поля, включая
+     * legacy roles/role — иначе getEffectiveRoles() при globalRole=null
+     * откатился бы к старым ролям из БД и вернул бы отозванные полномочия.
+     * Сущность управляемая (@Transactional-сессия): мутация уехала бы в UPDATE
+     * на коммите, поэтому возвращаем отсоединённую копию principal'а
+     * (по значению полей), БД не трогаем.
      */
-    private User withTokenGlobalRole(User user, GlobalRole tokenGlobalRole, boolean tokenHasRoles) {
-        if (!tokenHasRoles || user.getGlobalRole() == tokenGlobalRole) {
+    private User withTokenGlobalRole(User user, GlobalRole tokenGlobalRole, boolean claimsPresent) {
+        if (!claimsPresent) {
             return user;
         }
+        Set<Role> effectiveLegacy = RoleAssignments.legacyRoles(tokenGlobalRole, user.getTeamRole());
         return User.builder()
                 .id(user.getId())
                 .username(user.getUsername())
@@ -222,8 +237,8 @@ public class OidcUserResolver {
                 .globalRole(tokenGlobalRole)
                 .teamRole(user.getTeamRole())
                 .teamId(user.getTeamId())
-                .roles(user.getRoles())
-                .role(user.getRole())
+                .roles(new HashSet<>(effectiveLegacy))
+                .role(effectiveLegacy.isEmpty() ? null : RoleAssignments.primaryRole(effectiveLegacy))
                 .passwordHash(user.getPasswordHash())
                 .enabled(user.isEnabled())
                 .createdAt(user.getCreatedAt())

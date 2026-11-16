@@ -12,6 +12,9 @@ import ru.hgd.sdlc.application.auth.port.out.IdentityLinkRepository;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
 import ru.hgd.sdlc.domain.auth.IdentityLinkEntity;
+import ru.hgd.sdlc.domain.auth.Role;
+import ru.hgd.sdlc.domain.auth.RoleAssignments;
+import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.User;
 
 import java.time.Instant;
@@ -23,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
@@ -57,11 +61,20 @@ class OidcUserResolverTest {
     }
 
     private User dbUser(GlobalRole globalRole, boolean enabled) {
+        return dbUser(globalRole, enabled, java.util.Set.of());
+    }
+
+    /** Пользователь с заполненными legacy-полями (как до миграции глобальных ролей
+     *  и как их пишет JIT при создании): getEffectiveRoles() при globalRole=null
+     *  откатывается именно к ним. */
+    private User dbUser(GlobalRole globalRole, boolean enabled, java.util.Set<Role> legacyRoles) {
         return User.builder()
                 .id(UUID.randomUUID())
                 .username("12205385")
                 .displayName("Тест")
                 .globalRole(globalRole)
+                .roles(new java.util.HashSet<>(legacyRoles))
+                .role(legacyRoles.isEmpty() ? null : RoleAssignments.primaryRole(legacyRoles))
                 .enabled(enabled)
                 .createdAt(Instant.now())
                 .build();
@@ -103,6 +116,94 @@ class OidcUserResolverTest {
                 "groups", java.util.List.of("some_other_role"))));
 
         assertNull(resolved.getGlobalRole());
+    }
+
+    @Test
+    void serviceRolesOnlyTokenRevokesDbRole() {
+        // Отзыв всех ролей в Keycloak: клейм realm_access.roles остался, но
+        // содержит только служебные роли (default-roles-*, offline_access,
+        // uma_authorization). После фильтра пусто — это «ролей нет», а не
+        // «клеймов нет»: DB-роль ADMIN отзывается.
+        User linked = dbUser(GlobalRole.ADMIN, true);
+        when(userRepository.findByIdentityLink(ISSUER, "12205385")).thenReturn(Optional.of(linked));
+
+        User resolved = resolver.resolve(jwt(Map.of(
+                "iss", ISSUER, "sub", "12205385",
+                "realm_access", Map.of("roles", java.util.List.of(
+                        "default-roles-hgsdlc", "offline_access", "uma_authorization")))));
+
+        assertNull(resolved.getGlobalRole());
+        assertTrue(resolved.getEffectiveRoles().isEmpty());
+    }
+
+    @Test
+    void emptyRolesClaimRevokesDbRole() {
+        // Клейм есть, но пустой список — IdP явно сказал «без ролей»
+        User linked = dbUser(GlobalRole.ADMIN, true);
+        when(userRepository.findByIdentityLink(ISSUER, "12205385")).thenReturn(Optional.of(linked));
+
+        User resolved = resolver.resolve(jwt(Map.of(
+                "iss", ISSUER, "sub", "12205385",
+                "groups", java.util.List.of())));
+
+        assertNull(resolved.getGlobalRole());
+        assertTrue(resolved.getEffectiveRoles().isEmpty());
+    }
+
+    @Test
+    void unmappedTokenRoleDoesNotFallBackToLegacyDbRoles() {
+        // Legacy-поля БД (roles={ADMIN}) не должны воскрешать полномочия,
+        // когда токен прислал роли, не маппящиеся ни в одну глобальную
+        User linked = dbUser(null, true, java.util.Set.of(Role.ADMIN));
+        when(userRepository.findByIdentityLink(ISSUER, "12205385")).thenReturn(Optional.of(linked));
+
+        User resolved = resolver.resolve(jwt(Map.of(
+                "iss", ISSUER, "sub", "12205385",
+                "groups", java.util.List.of("some_other_role"))));
+
+        assertNull(resolved.getGlobalRole());
+        assertTrue(resolved.getEffectiveRoles().isEmpty());
+    }
+
+    @Test
+    void mappedTokenRoleDoesNotKeepStaleLegacyRoles() {
+        // Даунгрейд ADMIN → FLOW_CONFIGURATOR в IdP: legacy-набор БД тоже
+        // пересобирается, ADMIN не остаётся ни в effective-ролях, ни в скалярном
+        // role (его читает /auth/me через AuthRestMapper)
+        User linked = dbUser(GlobalRole.ADMIN, true, java.util.Set.of(Role.ADMIN));
+        when(userRepository.findByIdentityLink(ISSUER, "12205385")).thenReturn(Optional.of(linked));
+
+        User resolved = resolver.resolve(jwt(Map.of(
+                "iss", ISSUER, "sub", "12205385",
+                "groups", java.util.List.of("FLOW_CONFIGURATOR"))));
+
+        assertEquals(GlobalRole.FLOW_CONFIGURATOR, resolved.getGlobalRole());
+        assertEquals(java.util.Set.of(Role.FLOW_CONFIGURATOR), resolved.getEffectiveRoles());
+        assertEquals(Role.FLOW_CONFIGURATOR, resolved.getRole());
+    }
+
+    @Test
+    void revokedGlobalRoleKeepsOnlyTeamRole() {
+        // Отзыв глобальной роли в IdP не трогает командную: effective — ровно
+        // командная роль, не пусто (пользователь команды остаётся в команде)
+        // и не эскалация глобальной из БД
+        User linked = User.builder()
+                .id(UUID.randomUUID())
+                .username("12205385")
+                .displayName("Тест")
+                .globalRole(GlobalRole.ADMIN)
+                .teamRole(TeamRole.DEV)
+                .enabled(true)
+                .createdAt(Instant.now())
+                .build();
+        when(userRepository.findByIdentityLink(ISSUER, "12205385")).thenReturn(Optional.of(linked));
+
+        User resolved = resolver.resolve(jwt(Map.of(
+                "iss", ISSUER, "sub", "12205385",
+                "realm_access", Map.of("roles", java.util.List.of("offline_access", "default-roles-hgsdlc")))));
+
+        assertNull(resolved.getGlobalRole());
+        assertEquals(java.util.Set.of(Role.DEV), resolved.getEffectiveRoles());
     }
 
     @Test
