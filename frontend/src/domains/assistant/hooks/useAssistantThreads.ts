@@ -16,7 +16,8 @@ import type { ChatModelOption } from '@domains/runtime/gate';
 import type { ChatMessage, DerivedPageContext } from '../model';
 import { AssistantScreen, buildFlowEditorChanges, buildFlowDebugChanges, prependOlderMessages } from '../model';
 import { buildBenchmarkChanges } from '../model/benchmarkLiveState';
-import { prefetchChatModels, readChatModels, writeChatModelOptions } from '../model/chatModelsCache';
+import { readChatModels, writeChatModelOptions } from '../model/chatModelsCache';
+import { prefetchChatModels } from './chatModelsPrefetch';
 import type { AssistantMode } from './useAssistantMode';
 import { isAbort, nowIso } from './assistantThreadStore';
 

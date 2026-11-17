@@ -25,12 +25,7 @@ vi.mock('../hooks', async (importOriginal) => ({
   useRunGateRows: vi.fn(),
   useConversationProposals: vi.fn(),
   useAssistantProposalEvents: vi.fn(),
-}));
-
-// Прогрев каталога моделей при монтировании оверлея не должен ходить в сеть;
-// остальной модуль кэша (читают реальные хуки) остаётся настоящим.
-vi.mock('../model/chatModelsCache', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../model/chatModelsCache')>()),
+  // Прогрев каталога при монтировании оверлея не должен ходить в сеть.
   prefetchChatModels: vi.fn(() => Promise.resolve(null)),
 }));
 

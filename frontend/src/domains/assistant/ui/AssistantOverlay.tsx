@@ -4,8 +4,7 @@ import { CommentOutlined, RobotOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { TESTIDS } from '@shared/index';
 import { AssistantWindow } from './AssistantWindow';
-import { useAssistantProposalEvents } from '../hooks';
-import { prefetchChatModels } from '../model/chatModelsCache';
+import { prefetchChatModels, useAssistantProposalEvents } from '../hooks';
 import './assistantOverlay.css';
 
 // Global launcher → resizable window; mounted once as a sibling of <AppShell/> inside <RequireAuth/>.

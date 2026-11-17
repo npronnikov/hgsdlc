@@ -20,7 +20,8 @@ import type { UseGateChat } from './useGateChat';
 import { buildGateRows, isGateOpenForChat, useRunGateRows } from './useRunGateRows';
 import type { UseRunGateRows } from './useRunGateRows';
 import { setFlowDebugLiveState, setFlowDebugDraftState } from '../model/flowDebugLiveState';
-import { prefetchChatModels, resetChatModelsCache } from '../model/chatModelsCache';
+import { resetChatModelsCache } from '../model/chatModelsCache';
+import { prefetchChatModels } from './chatModelsPrefetch';
 
 // Канонический мок-харнесс assistant-хуков (рецепт gate-домена): '../api' и
 // '@shared/index' — importActual-spread (union-граф: один голодный мок '../api'
