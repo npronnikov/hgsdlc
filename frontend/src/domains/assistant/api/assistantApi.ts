@@ -270,6 +270,16 @@ export function buildChatContext(
 
 // ───────── CHAT mode (model selector) ─────────
 
+/** Shared agent catalog (the same source as the settings page's default-model
+ *  dropdown): preloads the selector at chat open, before a conversation is
+ *  selected or its agent session has spawned. current_model_id is the platform
+ *  default (default_coding_model), null when unset. */
+export async function fetchAssistantChatModelCatalog(
+  signal?: AbortSignal,
+): Promise<ChatModelsResponse> {
+  return apiRequest<ChatModelsResponse>('/assistant/chat/models', { signal });
+}
+
 /** Selector data for a conversation's agent session; empty until the session
  *  spawns (it spawns lazily on the first turn). */
 export async function fetchAssistantChatModels(

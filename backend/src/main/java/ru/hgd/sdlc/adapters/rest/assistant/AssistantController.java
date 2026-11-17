@@ -208,11 +208,14 @@ public class AssistantController {
         User user = (User) authentication.getPrincipal();
         chatService.requireAssistantKind(id, user.getId());
         AssistantChatModels models = assistantAcpPort.chatModels(id.toString());
-        return new ChatModelsResponse(
-                models.availableModels().stream()
-                        .map(m -> new ModelResponse(m.modelId(), m.name(), m.description()))
-                        .toList(),
-                models.currentModelId());
+        return toChatModelsResponse(models);
+    }
+
+    // Shared agent catalog (same source as the settings page): preloads the selector at
+    // chat open — before a conversation is selected or its agent session has spawned.
+    @GetMapping("/chat/models")
+    public ChatModelsResponse chatModelCatalog() {
+        return toChatModelsResponse(assistantAcpPort.chatModelCatalog());
     }
 
     // -------------------- chat (stream) --------------------
@@ -327,6 +330,14 @@ public class AssistantController {
         return trimmed.length() > IDEMPOTENCY_KEY_MAX_LENGTH
                 ? trimmed.substring(0, IDEMPOTENCY_KEY_MAX_LENGTH)
                 : trimmed;
+    }
+
+    private static ChatModelsResponse toChatModelsResponse(AssistantChatModels models) {
+        return new ChatModelsResponse(
+                models.availableModels().stream()
+                        .map(m -> new ModelResponse(m.modelId(), m.name(), m.description()))
+                        .toList(),
+                models.currentModelId());
     }
 
     private static String bearerToken(String authorization) {

@@ -3,7 +3,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { DRAFT_PREFIX, readDraft, removeDraft, setChatNoneContext, threadKey, writeDraft } from './assistantThreadStore';
 import { act, renderHook, waitFor, render } from '@testing-library/react';
-import { fetchCurrentGateId, fetchPendingProposals, createConversation, deleteConversation, fetchAssistantChatModels, fetchConversationMessages, listConversations, streamAssistantMessage, askGate, fetchGateChat, fetchGateChatModels, fetchRunGates } from '../api';
+import { fetchCurrentGateId, fetchPendingProposals, createConversation, deleteConversation, fetchAssistantChatModelCatalog, fetchAssistantChatModels, fetchConversationMessages, listConversations, streamAssistantMessage, askGate, fetchGateChat, fetchGateChatModels, fetchRunGates } from '../api';
 import type { ConversationCreated, ConversationSummary, RunGateSummary } from '../api';
 import { detectGateContext, useAssistantMode } from './useAssistantMode';
 import type { AssistantMode } from './useAssistantMode';
@@ -20,6 +20,7 @@ import type { UseGateChat } from './useGateChat';
 import { buildGateRows, isGateOpenForChat, useRunGateRows } from './useRunGateRows';
 import type { UseRunGateRows } from './useRunGateRows';
 import { setFlowDebugLiveState, setFlowDebugDraftState } from '../model/flowDebugLiveState';
+import { prefetchChatModels, resetChatModelsCache } from '../model/chatModelsCache';
 
 // Канонический мок-харнесс assistant-хуков (рецепт gate-домена): '../api' и
 // '@shared/index' — importActual-spread (union-граф: один голодный мок '../api'
@@ -36,6 +37,7 @@ vi.mock('../api', async (importOriginal) => ({
   createConversation: vi.fn(),
   deleteConversation: vi.fn(),
   fetchConversationMessages: vi.fn(),
+  fetchAssistantChatModelCatalog: vi.fn(),
   fetchAssistantChatModels: vi.fn(),
   streamAssistantMessage: vi.fn(),
   askGate: vi.fn(),
@@ -448,6 +450,13 @@ beforeEach(() => {
   });
   vi.mocked(deleteConversation).mockResolvedValue(undefined);
   mockMessagePages();
+  // Межтестовое модульное состояние кэша каталога изолируется; дефолт каталога
+  // совпадает с per-conversation списком (один агент -> одинаковые списки).
+  resetChatModelsCache();
+  vi.mocked(fetchAssistantChatModelCatalog).mockResolvedValue({
+    available_models: [{ model_id: 'qwen-max' }, { model_id: 'qwen-plus' }],
+    current_model_id: 'qwen-max',
+  });
   vi.mocked(fetchAssistantChatModels).mockResolvedValue({
     available_models: [{ model_id: 'qwen-max' }, { model_id: 'qwen-plus' }],
     current_model_id: 'qwen-max',
@@ -545,7 +554,9 @@ describe('useAssistantThreads send() contract', () => {
     setFlowDebugDraftState({ canonicalName: 'flow@1.2', yaml: 'instruction: first edit' });
     try {
       const out = renderThreads({ pageCtx, contextKey: 'run:run-1' });
-      await waitFor(() => expect(out.hook.modelsReady).toBe(true));
+      // Каталог делает modelsReady мгновенным — ждём окончания гидрации истории
+      // (send блокируется isTyping во время загрузки сообщений).
+      await waitFor(() => expect(out.messages).toHaveLength(1));
       await sendTurn(out, 'explain');
       expect(vi.mocked(streamAssistantMessage).mock.lastCall?.[1].changes[0]).toMatchObject({
         selectedNodeExecutionId: 'attempt-1', currentYaml: 'instruction: first edit', draftDirty: true,
@@ -614,13 +625,55 @@ describe('useAssistantThreads send() contract', () => {
 });
 
 describe('useAssistantThreads model options', () => {
-  it('clears stale options when the conversation switch refetch fails', async () => {
+  it('keeps the shared catalog options when the conversation switch refetch fails', async () => {
     const out = renderThreads();
     await waitFor(() => expect(out.hook.modelOptions).toHaveLength(2));
     vi.mocked(fetchAssistantChatModels).mockRejectedValue(new Error('boom'));
     act(() => out.hook.selectConversation('c2'));
     await waitFor(() => expect(out.hook.modelsReady).toBe(true));
-    expect(out.hook.modelOptions).toEqual([]);
+    // Провал per-conversation рефетча больше не гасит селектор: остаётся последний
+    // известный общий список агента (каталог), а не пустота.
+    expect(out.hook.modelOptions.map((o) => o.model_id)).toEqual(['qwen-max', 'qwen-plus']);
+  });
+});
+
+describe('useAssistantThreads model catalog (chat open)', () => {
+  it('seeds the selector from the shared catalog before any conversation exists', async () => {
+    vi.mocked(listConversations).mockResolvedValue({ items: [], nextCursor: null });
+    // Прогрев кэша — как это делает AssistantOverlay при загрузке приложения.
+    await prefetchChatModels();
+    const out = renderThreads({ contextKey: 'run:r-1' });
+    await waitFor(() => expect(out.hook.conversationsLoading).toBe(false));
+    // Селектор готов сразу: без выбранной беседы и без спавна её ACP-сессии.
+    expect(out.hook.modelsReady).toBe(true);
+    expect(out.hook.modelOptions.map((o) => o.model_id)).toEqual(['qwen-max', 'qwen-plus']);
+    expect(out.hook.model).toBe('qwen-max');
+  });
+
+  it('carries a pre-create model pick into the lazily created conversation', async () => {
+    vi.mocked(listConversations).mockResolvedValue({ items: [], nextCursor: null });
+    await prefetchChatModels();
+    const out = renderThreads({ contextKey: 'run:r-1' });
+    await waitFor(() => expect(out.hook.conversationsLoading).toBe(false));
+    act(() => out.hook.setModel('qwen-plus'));
+    await sendTurn(out, 'hello');
+    expect(vi.mocked(streamAssistantMessage).mock.calls[0]?.[1].model).toBe('qwen-plus');
+    // Pick потреблён ходом: post-turn refetch принимает authoritative модель сессии.
+    await waitFor(() => expect(out.hook.model).toBe('qwen-max'));
+  });
+
+  it('adopts a pre-create pick when newChat creates the conversation', async () => {
+    vi.mocked(listConversations).mockResolvedValue({ items: [], nextCursor: null });
+    await prefetchChatModels();
+    const out = renderThreads({ contextKey: 'run:r-1' });
+    await waitFor(() => expect(out.hook.conversationsLoading).toBe(false));
+    act(() => out.hook.setModel('qwen-plus'));
+    await act(async () => {
+      await out.hook.newChat();
+    });
+    expect(out.activeConversationId).toBe('c-new');
+    await sendTurn(out, 'hello');
+    expect(vi.mocked(streamAssistantMessage).mock.calls[0]?.[1].model).toBe('qwen-plus');
   });
 });
 
