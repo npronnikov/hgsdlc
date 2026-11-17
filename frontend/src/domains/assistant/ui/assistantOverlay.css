@@ -1,0 +1,41 @@
+/* Лаунчер ассистента (AssistantOverlay): крупный робот + маленький «диалог»-бейдж
+   правее и ниже, периодическое лёгкое покачивание кнопки (тряска — первые ~0.9 с
+   каждого 12-секундного цикла). */
+.assistant-launcher-icon {
+  position: relative;
+  display: flex;
+}
+
+.assistant-launcher-robot {
+  font-size: 22px;
+}
+
+.assistant-launcher-chat {
+  position: absolute;
+  right: -7px;
+  bottom: -6px;
+  padding: 2px;
+  font-size: 10px;
+  line-height: 1;
+  border-radius: 999px;
+}
+
+.assistant-launcher-shake {
+  animation: assistant-launcher-shake 12s ease-in-out infinite;
+}
+
+/* !important обязателен: cssinjs antd вставляет стили в <head> после статического
+   бандла и с большей специфичностью. Бейдж выступает за круг кнопки — content его
+   клипает; у icon фиксированная 18px-ширина, из-за которой робот смещался вправо. */
+.assistant-launcher-shake .ant-float-btn-content { overflow: visible !important; }
+.assistant-launcher-shake .ant-float-btn-icon { width: fit-content !important; }
+
+@keyframes assistant-launcher-shake {
+  0%, 7%, 100% { transform: rotate(0deg); }
+  2% { transform: rotate(-8deg); }
+  5% { transform: rotate(6deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .assistant-launcher-shake { animation: none; }
+}

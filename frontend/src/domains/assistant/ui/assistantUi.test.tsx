@@ -11,10 +11,12 @@ import { setChatNoneContext, threadKey } from '../hooks/assistantThreadStore';
 import { useAssistantChat, useAssistantMode, useAssistantPageContext, useConversationProposals, useRunGateRows } from '../hooks';
 import type { AssistantContext, GateRow, UseAssistantChat } from '../hooks';
 import { AssistantWindow } from './AssistantWindow';
+import { AssistantOverlay } from './AssistantOverlay';
 
 // Канонический мок-харнесс assistant-ui: '../hooks' — importActual-spread
 // (isGateOpenForChat и остальные экспорты барреля остаются настоящими),
-// перегружаются только 5 хуков, которые мокал исходный AssistantWindow-сьют.
+// перегружаются только 5 хуков, которые мокал исходный AssistantWindow-сьют,
+// плюс SSE-хук оверлея (network-free монтирование AssistantOverlay).
 vi.mock('../hooks', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../hooks')>()),
   useAssistantMode: vi.fn(),
@@ -22,6 +24,14 @@ vi.mock('../hooks', async (importOriginal) => ({
   useAssistantChat: vi.fn(),
   useRunGateRows: vi.fn(),
   useConversationProposals: vi.fn(),
+  useAssistantProposalEvents: vi.fn(),
+}));
+
+// Прогрев каталога моделей при монтировании оверлея не должен ходить в сеть;
+// остальной модуль кэша (читают реальные хуки) остаётся настоящим.
+vi.mock('../model/chatModelsCache', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../model/chatModelsCache')>()),
+  prefetchChatModels: vi.fn(() => Promise.resolve(null)),
 }));
 
 describe('AssistantConversationBar.test', () => {
@@ -336,4 +346,17 @@ describe('AssistantWindow composition', () => {
     expect(threadKey('chat', null, null)).toBe('chat:none@flow-editor:f-1');
   });
 });
+});
+
+describe('AssistantOverlay launcher', () => {
+  it('composes a big robot with a smaller chat bubble badge and the periodic shake', () => {
+    render(<AssistantOverlay />);
+    const launcher = screen.getByTestId(TESTIDS.assistant.launcher);
+    // Диалоговая иконка — «облачко»-комментарий меньше робота; тряска описана в
+    // CSS (зацикленные keyframes с паузой), класс — контракт, что она включена.
+    // Открытие окна по клику покрывает e2e (AssistantConsole.open).
+    expect(launcher.querySelector('.assistant-launcher-robot')).toBeInTheDocument();
+    expect(launcher.querySelector('.assistant-launcher-chat')).toHaveClass('anticon-comment');
+    expect(launcher).toHaveClass('assistant-launcher-shake');
+  });
 });
