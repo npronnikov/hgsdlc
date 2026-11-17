@@ -219,9 +219,9 @@ public class RunPublishService {
             publishRunAfterWorkspaceCheck(runId, run, repositories);
         } catch (PublishException ex) {
             markRepositoryPublishFailed(runId, ex.step());
-            publishPipelineTxService.markPublishFailed(runId, ex.step(), ex.errorCode(), ex.getMessage());
+            markPublishFailedAndStop(runId, ex.step(), ex.errorCode(), ex.getMessage());
         } catch (Exception ex) {
-            publishPipelineTxService.markPublishFailed(runId, "publish", "PUBLISH_FAILED", ex.getMessage());
+            markPublishFailedAndStop(runId, "publish", "PUBLISH_FAILED", ex.getMessage());
             log.error("Publish failed for run {}", runId, ex);
         }
     }
@@ -238,7 +238,7 @@ public class RunPublishService {
             return null;
         }
         if (run.getClearedAt() != null) {
-            publishPipelineTxService.markPublishFailed(runId, "publish", "WORKSPACE_CLEARED",
+            markPublishFailedAndStop(runId, "publish", "WORKSPACE_CLEARED",
                     "Run workspace was cleaned: publish continuation is unavailable, restart the whole flow instead");
             return null;
         }
@@ -298,9 +298,21 @@ public class RunPublishService {
     }
 
     /**
-     * Стоп ACP-процесса после уже зафиксированного финального publish-статуса (отдельная
-     * закоммиченная транзакция): сбой остановки не должен откатывать ран в PUBLISH_FAILED —
-     * публикация реально успешна, процесс дотех пор прибьёт recovery/retention.
+     * Фиксация PUBLISH_FAILED и немедленное освобождение ACP-слота: без стопа процесс
+     * рана остаётся живым в IDLE и держит слот acp_max_live_processes, пока его не прибьёт
+     * recovery при рестарте. Retry-publish не страдает — ensureRunProcess пересоздаёт
+     * процесс, когда ран снова дойдёт до выполнения.
+     */
+    private void markPublishFailedAndStop(UUID runId, String step, String errorCode, String errorMessage) {
+        publishPipelineTxService.markPublishFailed(runId, step, errorCode, errorMessage);
+        stopProcessQuietly(runId, "publish failed");
+    }
+
+    /**
+     * Стоп ACP-процесса после уже зафиксированного publish-статуса (отдельная
+     * закоммиченная транзакция): сбой остановки не должен влиять на статус рана —
+     * публикация уже успешна или уже FAILED, процесс дотех пор прибьёт
+     * recovery/retention.
      */
     private void stopProcessQuietly(UUID runId, String reason) {
         try {

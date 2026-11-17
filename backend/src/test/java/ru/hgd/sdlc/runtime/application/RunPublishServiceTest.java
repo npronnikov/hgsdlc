@@ -106,6 +106,126 @@ class RunPublishServiceTest {
         );
     }
 
+    // PR sber/hgsdlc#33: живой ACP-процесс рана, ушедшего в PUBLISH_FAILED, оставался в
+    // IDLE и держал слот acp_max_live_processes до самого рестарта бэкенда. Стоп должен
+    // идти сразу после фиксации PUBLISH_FAILED (отдельная закоммиченная транзакция), по
+    // образцу success-путей; retry-publish пересоздаст процесс через ensureRunProcess.
+    @Test
+    void publishFailureStopsAcpProcessAfterPublishFailedCommitted() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.DIRECT_PUSH);
+        UUID projectId = run.getProjectId();
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
+        PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
+        ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
+        ScmProviderConfigService providerService = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderConfig provider = new ScmProviderConfig();
+        provider.setUsername("bot");
+        provider.setApiToken("token-1");
+        Mockito.when(providerService.getRequired(Mockito.any())).thenReturn(provider);
+        ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort acpProcessLifecyclePort =
+                Mockito.mock(ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort.class);
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(baseProject(projectId)));
+        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation -> {
+            ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
+            List<String> command = request.command();
+            if (command.contains("merge-base")) {
+                return fail("target moved");
+            }
+            return ok();
+        });
+
+        RunPublishService service = newService(
+                runRepository,
+                projectRepository,
+                publishPipelineTxService,
+                processExecutionPort,
+                gitProperties(30),
+                Runnable::run,
+                Mockito.mock(ScmProviderRegistry.class),
+                Mockito.mock(ScmPrService.class),
+                workspacePaths(run),
+                defaultTemplateService(),
+                defaultStepContextResolver(),
+                Mockito.mock(RunBranchSyncService.class),
+                defaultRepositoryWorkspaceService(workspacePaths(run)),
+                Mockito.mock(RunRepositoryRepository.class),
+                providerService,
+                acpProcessLifecyclePort
+        );
+
+        service.publishRun(runId);
+
+        Mockito.verify(publishPipelineTxService).markPublishFailed(
+                Mockito.eq(runId),
+                Mockito.eq("push"),
+                Mockito.eq("TARGET_BRANCH_MOVED"),
+                Mockito.contains("Target branch moved")
+        );
+        Mockito.verify(acpProcessLifecyclePort).stop(runId, "publish failed");
+        org.mockito.InOrder inOrder = Mockito.inOrder(publishPipelineTxService, acpProcessLifecyclePort);
+        inOrder.verify(publishPipelineTxService).markPublishFailed(
+                Mockito.eq(runId),
+                Mockito.eq("push"),
+                Mockito.eq("TARGET_BRANCH_MOVED"),
+                Mockito.contains("Target branch moved")
+        );
+        inOrder.verify(acpProcessLifecyclePort).stop(runId, "publish failed");
+    }
+
+    // Тот же лик в ветке WORKSPACE_CLEARED: beginPublishLocked фиксирует PUBLISH_FAILED
+    // и раньше не останавливал процесс вообще (PR sber/hgsdlc#33, комментарий ревью).
+    @Test
+    void workspaceClearedRunStopsAcpProcessAfterPublishFailedCommitted() throws Exception {
+        UUID runId = UUID.randomUUID();
+        RunEntity run = baseRun(runId, RunPublishMode.DIRECT_PUSH);
+        run.setClearedAt(Instant.now());
+
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
+        PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
+        ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
+        ScmProviderConfigService providerService = Mockito.mock(ScmProviderConfigService.class);
+        ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort acpProcessLifecyclePort =
+                Mockito.mock(ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort.class);
+
+        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+
+        RunPublishService service = newService(
+                runRepository,
+                projectRepository,
+                publishPipelineTxService,
+                processExecutionPort,
+                gitProperties(30),
+                Runnable::run,
+                Mockito.mock(ScmProviderRegistry.class),
+                Mockito.mock(ScmPrService.class),
+                workspacePaths(run),
+                defaultTemplateService(),
+                defaultStepContextResolver(),
+                Mockito.mock(RunBranchSyncService.class),
+                defaultRepositoryWorkspaceService(workspacePaths(run)),
+                Mockito.mock(RunRepositoryRepository.class),
+                providerService,
+                acpProcessLifecyclePort
+        );
+
+        service.publishRun(runId);
+
+        Mockito.verify(publishPipelineTxService).markPublishFailed(
+                Mockito.eq(runId),
+                Mockito.eq("publish"),
+                Mockito.eq("WORKSPACE_CLEARED"),
+                Mockito.contains("workspace was cleaned")
+        );
+        Mockito.verify(acpProcessLifecyclePort).stop(runId, "publish failed");
+        Mockito.verifyNoInteractions(processExecutionPort);
+    }
+
     @Test
     void directPushMapsNonFastForwardToTargetPushRejected() throws Exception {
         UUID runId = UUID.randomUUID();
@@ -1041,6 +1161,44 @@ class RunPublishServiceTest {
             RunRepositoryRepository runRepositoryRepository,
             ScmProviderConfigService providerService
     ) {
+        return newService(
+                runRepository,
+                projectRepository,
+                publishPipelineTxService,
+                processExecutionPort,
+                gitOperationProperties,
+                taskExecutor,
+                scmProviderRegistry,
+                scmPrService,
+                runWorkspacePaths,
+                projectPublicationTemplateService,
+                stepContextResolver,
+                runBranchSyncService,
+                runRepositoryWorkspaceService,
+                runRepositoryRepository,
+                providerService,
+                Mockito.mock(ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort.class)
+        );
+    }
+
+    private RunPublishService newService(
+            ExecutionRunRepository runRepository,
+            ProjectRepository projectRepository,
+            PublishPipelineTxService publishPipelineTxService,
+            ProcessExecutionPort processExecutionPort,
+            GitOperationProperties gitOperationProperties,
+            TaskExecutor taskExecutor,
+            ScmProviderRegistry scmProviderRegistry,
+            ScmPrService scmPrService,
+            RunWorkspacePaths runWorkspacePaths,
+            ProjectPublicationTemplateService projectPublicationTemplateService,
+            StepContextResolver stepContextResolver,
+            RunBranchSyncService runBranchSyncService,
+            RunRepositoryWorkspaceService runRepositoryWorkspaceService,
+            RunRepositoryRepository runRepositoryRepository,
+            ScmProviderConfigService providerService,
+            ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort acpProcessLifecyclePort
+    ) {
         return new RunPublishService(
                 runRepository,
                 projectRepository,
@@ -1059,7 +1217,7 @@ class RunPublishServiceTest {
                 stepContextResolver,
                 new ObjectMapper(),
                 new InstructionTemplateRenderer(),
-                Mockito.mock(ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort.class),
+                acpProcessLifecyclePort,
                 providerService,
                 new RunWorkflowLockService()
         );

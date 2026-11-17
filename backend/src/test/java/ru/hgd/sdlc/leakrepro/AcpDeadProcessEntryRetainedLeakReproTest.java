@@ -34,7 +34,7 @@ import java.util.stream.Stream;
  * Репро + фикс (wf_68069663 #3): мёртвый ACP-процесс гейт-wait рана невидим для свипа и не удаляется.
  *
  * <p>Лик: ран паркуется в human gate ({@code WAITING_GATE}), а его ACP-процесс тем временем умирает
- * (крэш/OOM-kill агента). Единственный штатный уборщик {@code AcpProcessSweeper.sweepIdleGateProcesses()}
+ * (крэш/OOM-kill агента). Единственный штатный уборщик {@code AcpProcessSweeper.sweepStaleProcesses()}
  * итерировал {@code processManager.liveProcesses()}, который фильтрует по {@code process().isAlive()} —
  * мёртвая запись рана в гейт-wait была для свипа невидима. {@code stop()} же вызывается только на
  * терминальных переходах рана. Итог: пока ран висит в гейте, его запись навсегда остаётся в
@@ -148,7 +148,7 @@ class AcpDeadProcessEntryRetainedLeakReproTest {
         Assertions.assertEquals(1, visibleToSweep.size(), "only the live control entry is visible to liveProcesses()");
 
         // (2) Полный проход свипа: мёртвая запись не требует idle-таймаута и собирается сразу.
-        sweepIdleGateProcesses(sweeper);
+        sweepStaleProcesses(sweeper);
 
         // (3) ФИКС: мёртвая запись гейт-wait рана удалена из processes одним проходом свипа,
         // удаление зеркалит idle-путь: destroy (закрытие соединения) + персист SUSPENDED/pid=null.
@@ -196,8 +196,8 @@ class AcpDeadProcessEntryRetainedLeakReproTest {
         return (List<AcpRunProcess>) method.invoke(target);
     }
 
-    private static void sweepIdleGateProcesses(AcpProcessSweeper sweeper) throws Exception {
-        Method method = AcpProcessSweeper.class.getDeclaredMethod("sweepIdleGateProcesses");
+    private static void sweepStaleProcesses(AcpProcessSweeper sweeper) throws Exception {
+        Method method = AcpProcessSweeper.class.getDeclaredMethod("sweepStaleProcesses");
         method.setAccessible(true);
         method.invoke(sweeper);
     }

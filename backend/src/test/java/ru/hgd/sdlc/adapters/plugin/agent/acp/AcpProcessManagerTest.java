@@ -312,7 +312,7 @@ class AcpProcessManagerTest {
         Mockito.when(runRepository.findById(runId)).thenReturn(java.util.Optional.of(run));
         AcpProcessSweeper sweeper = new AcpProcessSweeper(manager, runRepository, settingsService);
 
-        sweeper.sweepIdleGateProcesses();
+        sweeper.sweepStaleProcesses();
 
         Assertions.assertEquals(RunStatus.WAITING_GATE, run.getStatus());
         Assertions.assertEquals(AcpProcessStatus.SUSPENDED, run.getAcpProcessStatus());
