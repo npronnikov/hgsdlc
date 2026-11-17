@@ -399,6 +399,31 @@ class AssistantControllerTest {
         assertNull(response.currentModelId());
     }
 
+    /** Chat-open catalog endpoint: maps the shared catalog without touching any conversation. */
+    @Test
+    void chatModelCatalogMapsSharedCatalog() {
+        when(adapter.chatModelCatalog()).thenReturn(new AssistantChatModels(
+                List.of(new AssistantChatModels.Model("qwen-max", "Qwen Max", "flagship")),
+                "qwen-max"));
+
+        AssistantController.ChatModelsResponse response = controller.chatModelCatalog();
+
+        assertEquals(1, response.availableModels().size());
+        assertEquals("qwen-max", response.availableModels().get(0).modelId());
+        assertEquals("qwen-max", response.currentModelId());
+    }
+
+    /** Catalog unavailable (agent offline): the selector gets an empty list, not an error page. */
+    @Test
+    void chatModelCatalogEmptyWhenAdapterDegraded() {
+        when(adapter.chatModelCatalog()).thenReturn(AssistantChatModels.empty());
+
+        AssistantController.ChatModelsResponse response = controller.chatModelCatalog();
+
+        assertTrue(response.availableModels().isEmpty());
+        assertNull(response.currentModelId());
+    }
+
     /** The ChatContext model selection is forwarded to the ACP turn (chat-mode selector). */
     @Test
     void chatStreamForwardsSelectedModelToAdapter() throws Exception {

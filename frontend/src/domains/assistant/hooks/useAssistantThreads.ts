@@ -16,6 +16,8 @@ import type { ChatModelOption } from '@domains/runtime/gate';
 import type { ChatMessage, DerivedPageContext } from '../model';
 import { AssistantScreen, buildFlowEditorChanges, buildFlowDebugChanges, prependOlderMessages } from '../model';
 import { buildBenchmarkChanges } from '../model/benchmarkLiveState';
+import { readChatModels, writeChatModelOptions } from '../model/chatModelsCache';
+import { prefetchChatModels } from './chatModelsPrefetch';
 import type { AssistantMode } from './useAssistantMode';
 import { isAbort, nowIso } from './assistantThreadStore';
 
@@ -106,46 +108,84 @@ export function useAssistantThreads({
   const [hasMoreMessages, setHasMoreMessages] = useState(false);
   const [loadingMoreMessages, setLoadingMoreMessages] = useState(false);
 
-  // ─── Chat-mode model selector (#models): sourced from the conversation's ACP
-  // session; the list is empty until the session spawns on the first turn, so it
-  // is re-fetched after each completed turn (isTyping false→true→false re-runs it).
-  // The selection is PER-CONVERSATION (each conversation has its own agent
-  // session): an un-sent pick lives in modelPickRef until the turn consumes it,
-  // after which the session's authoritative current_model_id wins (self-heals a
-  // pick the agent silently did not apply).
+  // ─── Chat-mode model selector (#models): два источника. Общий каталог
+  // (chatModelsCache, прогрет оверлеем при загрузке приложения) мгновенно даёт
+  // селектору список — в т.ч. до выбора беседы и спавна её ACP-сессии; per-conversation
+  // запрос (сессия спавнится лениво на первом ходу, поэтому рефетчится после каждого
+  // завершённого turn'а: isTyping false→true→false) доуточняет authoritative
+  // current_model_id. Выбор PER-CONVERSATION: не отправленный pick живёт в
+  // modelPickRef до своего хода; pick ДО создания беседы (пустой контекст) живёт в
+  // pendingModelRef и уезжает в лениво созданную беседу.
   const [model, setModelState] = useState('');
   const [modelOptions, setModelOptions] = useState<ChatModelOption[]>([]);
   const [modelsReady, setModelsReady] = useState(false);
   const modelPickRef = useRef<Map<string, string>>(new Map());
+  const pendingModelRef = useRef('');
+  // Потребление pre-create pick'а обеими точками создания (ленивый send / newChat).
+  const adoptPendingPick = useCallback((conversationId: string) => {
+    if (!pendingModelRef.current) return;
+    modelPickRef.current.set(conversationId, pendingModelRef.current);
+    pendingModelRef.current = '';
+  }, []);
   const setModel = useCallback(
     (value: string) => {
       setModelState(value);
-      if (!activeConversationId) return;
+      if (!activeConversationId) {
+        pendingModelRef.current = value;
+        return;
+      }
       if (value) modelPickRef.current.set(activeConversationId, value);
       else modelPickRef.current.delete(activeConversationId);
     },
     [activeConversationId],
   );
   useEffect(() => {
-    if (mode !== 'chat' || !activeConversationId) {
+    if (mode !== 'chat') {
       setModelOptions([]);
       setModelState('');
       setModelsReady(false);
       return;
     }
+    // Беседы нет (пустой контекст до ленивого создания): каталог уже даёт рабочий
+    // селектор, фоновый prefetch доосвежает его.
+    if (!activeConversationId) {
+      const seeded = readChatModels();
+      setModelOptions(seeded?.options ?? []);
+      setModelState(pendingModelRef.current || seeded?.currentModelId || '');
+      setModelsReady(true);
+      let active = true;
+      void prefetchChatModels().then(() => {
+        if (!active) return;
+        const fresh = readChatModels();
+        if (!fresh) return;
+        setModelOptions(fresh.options);
+        if (!pendingModelRef.current) setModelState(fresh.currentModelId || '');
+      });
+      return () => {
+        active = false;
+      };
+    }
     // Adopt this conversation's un-sent pick (if any) right away, so a switch
-    // never flashes the previous conversation's model.
+    // never flashes the previous conversation's model; без pick'а дефолт каталога
+    // держит слот, пока не приедет current сессии.
     setModelState(modelPickRef.current.get(activeConversationId) ?? '');
-    // A failed/in-flight refetch must not keep the previous conversation's list.
-    setModelOptions([]);
-    setModelsReady(false);
+    // Каталог (один агент рантайма -> одинаковый список у всех сессий) сидамит
+    // селектор мгновенно; точный current сессии приезжает запросом ниже.
+    const seeded = readChatModels();
+    setModelOptions(seeded?.options ?? []);
+    setModelsReady(seeded !== null);
+    if (!modelPickRef.current.get(activeConversationId) && seeded?.currentModelId) {
+      setModelState(seeded.currentModelId);
+    }
     if (isTyping) return;
     let active = true;
     const controller = new AbortController();
     void fetchAssistantChatModels(activeConversationId, controller.signal)
       .then((data) => {
         if (!active) return;
-        setModelOptions(data.available_models ?? []);
+        const options = data.available_models ?? [];
+        setModelOptions(options);
+        writeChatModelOptions(options);
         setModelState(modelPickRef.current.get(activeConversationId) || data.current_model_id || '');
         setModelsReady(true);
       })
@@ -346,6 +386,9 @@ export function useAssistantThreads({
             return;
           }
           conversationId = created.id;
+          // Pre-create pick уезжает в свежую беседу (modelPickRef), чтобы
+          // post-turn refetch и следующие ходы её не потеряли.
+          adoptPendingPick(conversationId);
           const fresh: ConversationSummary = {
             id: conversationId,
             title: null,
@@ -446,7 +489,7 @@ export function useAssistantThreads({
         if (abortRef.current === controller) abortRef.current = null;
       }
     },
-    [isTyping, resolving, mode, activeConversationId, contextKey, conversations, pageCtx, model, setDraft, threadsRef, abortRef, activeThreadKeyRef, setMessages, setIsTyping, setError, setActiveConversationId, appendChunk, dropEmptyPlaceholder, t],
+    [isTyping, resolving, mode, activeConversationId, contextKey, conversations, pageCtx, model, setDraft, threadsRef, abortRef, activeThreadKeyRef, setMessages, setIsTyping, setError, setActiveConversationId, appendChunk, dropEmptyPlaceholder, adoptPendingPick, t],
   );
 
   const selectConversation = useCallback(
@@ -471,6 +514,8 @@ export function useAssistantThreads({
     abortRef.current = controller;
     try {
       const created = await createConversation(contextKey ?? undefined, controller.signal);
+      // Как в ленивом send: pick из пустой панели до создания уезжает в новый чат.
+      adoptPendingPick(created.id);
       const fresh: ConversationSummary = {
         id: created.id,
         title: null,
@@ -489,7 +534,7 @@ export function useAssistantThreads({
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
     }
-  }, [listEnabled, contextKey, abortRef, threadsRef, setActiveConversationId, setMessages, setIsTyping, setError, t]);
+  }, [listEnabled, contextKey, abortRef, threadsRef, setActiveConversationId, setMessages, setIsTyping, setError, adoptPendingPick, t]);
 
   const clear = useCallback(async (): Promise<boolean> => {
     if (mode !== 'chat') return false;

@@ -1,5 +1,6 @@
 export { useAssistantChat } from './useAssistantChat';
 export type { UseAssistantChat } from './useAssistantChat';
+export { prefetchChatModels } from './chatModelsPrefetch';
 export { useAssistantMode, useAssistantPageContext, detectGateContext } from './useAssistantMode';
 export type { AssistantMode, AssistantContext, AssistantRouteKind, Detected } from './useAssistantMode';
 export { useAssistantProposals } from './useAssistantProposals';

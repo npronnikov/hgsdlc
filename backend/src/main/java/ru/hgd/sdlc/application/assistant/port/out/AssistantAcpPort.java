@@ -13,6 +13,11 @@ public interface AssistantAcpPort {
     // Models of the live agent session; empty until the session spawns on the first turn.
     AssistantChatModels chatModels(String sessionKey);
 
+    // Shared per-agent model catalog (the same cached/probed source as the settings page):
+    // serves the selector at chat open, before any conversation session exists. Total: probe
+    // failures degrade to empty, never throw.
+    AssistantChatModels chatModelCatalog();
+
     void cancel(String sessionKey);
 
     void evict(String sessionKey);
