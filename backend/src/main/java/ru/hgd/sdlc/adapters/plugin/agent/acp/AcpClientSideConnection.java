@@ -37,6 +37,8 @@ public class AcpClientSideConnection implements AutoCloseable {
     private final Object activityLock = new Object();
     private final Map<String, AcpCompletionBarrier> sessionActivities = new java.util.concurrent.ConcurrentHashMap<>();
     private volatile boolean replaying;
+    private final java.util.concurrent.atomic.AtomicBoolean clientCancelled =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
     private final AtomicReference<TurnScope> activeTurn = new AtomicReference<>();
     // Agent capability detected at session/new: newer bridges (e.g. claude-agent-acp >= 0.69)
     // report models as the "model" configOption and dropped session/set_model.
@@ -175,6 +177,7 @@ public class AcpClientSideConnection implements AutoCloseable {
     ) {
         AcpCompletionBarrier completion = turnPolicy == AcpTurnPolicy.AI_NODE && codingAgent != null
                 ? new AcpCompletionBarrier(sessionId, timeout) : null;
+        clientCancelled.set(false);
         TurnScope scope = new TurnScope(sessionId, turnPolicy, listener,
                 readOnlyRoots.stream().map(AcpClientSideConnection::resolvedPath).toList(), completion);
         synchronized (activityLock) {
@@ -207,7 +210,7 @@ public class AcpClientSideConnection implements AutoCloseable {
             if (usage.known()) {
                 scope.listener().onUsage(usage, "acp:session/prompt.usage");
             }
-            if (completion != null) {
+            if (completion != null && !clientCancelled.get()) {
                 requireSuccessfulStop(result.stopReason());
                 scope.listener().onThought("[ACP completion] Waiting for child work and parent result processing; provider="
                         + codingAgent + "; ACP=1; bridge=" + (agentInfo == null ? "unknown" : agentInfo.path("name").asText()
@@ -238,7 +241,14 @@ public class AcpClientSideConnection implements AutoCloseable {
             }
             if (completion != null && (!(ex instanceof AcpRuntimeException acp)
                     || !acp.getErrorCode().startsWith("ACP_COMPLETION_"))) {
-                throw withCause(AcpCompletionBarrier.error("OBSERVATION_LOST", "Cannot confirm AI attempt completion"), ex);
+                AcpRuntimeException wrapped = AcpCompletionBarrier.error("OBSERVATION_LOST", "Cannot confirm AI attempt completion");
+                if (ex instanceof AcpRuntimeException original && original.getErrorCode() != null) {
+                    // Keep the agent-reported code reachable for callers (context
+                    // compaction recovery) without reopening session-resume retries.
+                    wrapped = new AcpRuntimeException(wrapped.getErrorCode(), wrapped.getMessage(),
+                            Map.of("original_error_code", original.getErrorCode()));
+                }
+                throw withCause(wrapped, ex);
             }
             throw ex;
         } finally {
@@ -247,9 +257,13 @@ public class AcpClientSideConnection implements AutoCloseable {
     }
 
     public void cancel(String sessionId) {
+        // Client-initiated cancel (context compaction watch, gate stream teardown).
+        // The caller drives the next step itself: a returning "cancelled" turn is
+        // a normal result for it, not a completion failure, and the barrier keeps
+        // its live state for the follow-up turn in the same session.
         TurnScope scope = activeTurn.get();
         if (scope != null && scope.completion() != null && scope.completion().owns(sessionId)) {
-            scope.completion().fail(AcpCompletionBarrier.error("CANCELLED", "AI attempt cancelled"));
+            clientCancelled.set(true);
         }
         client.notify("session/cancel", Map.of("sessionId", sessionId));
     }

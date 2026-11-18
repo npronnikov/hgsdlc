@@ -77,6 +77,47 @@ class AcpCompletionBarrierTest {
     }
 
     @Test
+    void settledForegroundTaskMayUnregisterButVanishedRunningTaskFails() throws Exception {
+        var barrier = new AcpCompletionBarrier("root", Duration.ofSeconds(3));
+        barrier.baseline(json("""
+                {"v":1,"sessionId":"root","tasks":[]}
+                """));
+        assertFalse(barrier.tasksComplete(json("""
+                {"v":1,"sessionId":"root","tasks":[{"id":"fg","kind":"agent","status":"running","isBackgrounded":false,"startTime":1}]}
+                """)));
+        assertTrue(barrier.tasksComplete(json("""
+                {"v":1,"sessionId":"root","tasks":[{"id":"fg","kind":"agent","status":"completed","isBackgrounded":false,"startTime":1,"endTime":2}]}
+                """)));
+        // Qwen unregisters the finished foreground task; its disappearance is legal
+        assertTrue(barrier.tasksComplete(json("""
+                {"v":1,"sessionId":"root","tasks":[]}
+                """)));
+        // a task observed mid-flight that vanishes without a confirmed completion is lost work
+        assertFalse(barrier.tasksComplete(json("""
+                {"v":1,"sessionId":"root","tasks":[{"id":"x","kind":"agent","status":"running","isBackgrounded":true,"startTime":1}]}
+                """)));
+        assertEquals("ACP_COMPLETION_OBSERVATION_LOST",
+                assertThrows(AcpRuntimeException.class, () -> barrier.tasksComplete(json("""
+                        {"v":1,"sessionId":"root","tasks":[]}
+                        """))).getErrorCode());
+    }
+
+    @Test
+    void childOwnedMonitorCompletionNeedsNoRootNotification() throws Exception {
+        var barrier = new AcpCompletionBarrier("root", Duration.ofSeconds(3));
+        barrier.baseline(json("""
+                {"v":1,"sessionId":"root","tasks":[]}
+                """));
+        // Qwen routes the monitor's result notification to the owning child session;
+        // the root never observes it, so the terminal status itself must complete the wait
+        assertTrue(barrier.tasksComplete(json("""
+                {"v":1,"sessionId":"root","tasks":[
+                    {"id":"bg","kind":"monitor","status":"completed","isBackgrounded":true,
+                     "startTime":1,"endTime":2,"ownerAgentId":"child-1"}]}
+                """)));
+    }
+
+    @Test
     void abortWakesWaitAndDeadlineIsNotRenewed() throws Exception {
         var barrier = new AcpCompletionBarrier("root", Duration.ofMillis(40));
         Thread.sleep(60);

@@ -19,6 +19,7 @@ final class CompletionTestProcess extends Process {
     private final Thread worker;
     private volatile boolean alive = true;
     final CountDownLatch parentResponded = new CountDownLatch(1);
+    final CountDownLatch promptReceived = new CountDownLatch(1);
     volatile int promptCount;
 
     CompletionTestProcess(String mode, Path workspace) throws IOException {
@@ -50,12 +51,29 @@ final class CompletionTestProcess extends Process {
     private void serve(String mode, Path workspace) {
         boolean started = false;
         int polls = 0;
+        com.fasterxml.jackson.databind.JsonNode pendingPromptId = null;
         try (var reader = new BufferedReader(new InputStreamReader(requestInput))) {
             for (String line; (line = reader.readLine()) != null;) {
                 var request = mapper.readTree(line);
                 if (!request.has("method")) continue;
                 String method = request.path("method").asText();
                 Object result = Map.of();
+                if ("session/cancel".equals(method) && pendingPromptId != null) {
+                    var promptId = pendingPromptId;
+                    pendingPromptId = null;
+                    send(Map.of("jsonrpc", "2.0", "id", promptId, "result", Map.of("stopReason", "cancelled")));
+                    parentResponded.countDown();
+                    continue;
+                }
+                if ("session/prompt".equals(method) && "client-cancel".equals(mode)) {
+                    started = true;
+                    promptCount++;
+                    update("root", Map.of("sessionUpdate", "agent_message_chunk", "content",
+                            Map.of("type", "text", "text", "initial")));
+                    pendingPromptId = request.get("id");
+                    promptReceived.countDown();
+                    continue;
+                }
                 if ("initialize".equals(method)) {
                     result = Map.of("protocolVersion", 1, "agentInfo", "opencode".equals(mode)
                             ? Map.of("name", "OpenCode", "version", "2.3.0") : "claude".equals(mode)
@@ -113,6 +131,24 @@ final class CompletionTestProcess extends Process {
                     if ("timeout".equals(mode) && started) {
                         tasks.clear();
                         tasks.add(Map.of("id", "never", "kind", "agent", "status", "running", "isBackgrounded", true));
+                    }
+                    if ("qwen-foreground".equals(mode) && started) {
+                        // Qwen lifecycle: a foreground (synchronous) task completes and is
+                        // then unregistered; a child-owned monitor stays completed in the
+                        // registry, and neither result reaches the root as a background
+                        // notification.
+                        tasks.clear();
+                        if (polls == 1) {
+                            tasks.add(Map.of("id", "fg", "kind", "agent", "startTime", 1,
+                                    "status", "running", "isBackgrounded", false));
+                        } else if (polls == 2) {
+                            tasks.add(Map.of("id", "fg", "kind", "agent", "startTime", 1,
+                                    "endTime", 2, "status", "completed", "isBackgrounded", false));
+                        } else {
+                            tasks.add(Map.of("id", "bg", "kind", "monitor", "startTime", 1,
+                                    "endTime", 2, "status", "completed", "isBackgrounded", true,
+                                    "ownerAgentId", "child-1"));
+                        }
                     }
                     result = Map.of("v", 1, "sessionId", "root", "tasks", tasks);
                 }

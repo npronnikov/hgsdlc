@@ -93,6 +93,46 @@ class AcpCompletionProtocolTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"qwen", "gigacode"})
+    void qwenForegroundUnregisterAndChildOwnedMonitorCompleteWithoutRootNotifications(String provider) throws Exception {
+        try (var connection = connect(provider, "qwen-foreground")) {
+            var result = connection.prompt("root", "start", AcpTurnPolicy.AI_NODE, null, Duration.ofSeconds(4));
+            assertEquals("end_turn", result.stopReason());
+        }
+    }
+
+    @Test
+    void clientInitiatedCancelReturnsCancelledResultWithoutCompletionFailure() throws Exception {
+        try (var connection = connect("qwen", "client-cancel")) {
+            var turn = CompletableFuture.supplyAsync(() ->
+                    connection.prompt("root", "start", AcpTurnPolicy.AI_NODE, null, Duration.ofSeconds(10)));
+            assertTrue(((CompletionTestProcess) connection.process()).promptReceived.await(3, TimeUnit.SECONDS));
+            connection.cancel("root");
+            var result = turn.get(3, TimeUnit.SECONDS);
+            assertEquals("cancelled", result.stopReason());
+            assertEquals("initial", result.text());
+            assertFalse(connection.hasActiveTurn());
+        }
+    }
+
+    @Test
+    void compactionWatchCancelsRealTurnAndReceivesCancelledResult() throws Exception {
+        try (var connection = connect("qwen", "client-cancel")) {
+            var watch = new AcpContextCompactionWatch(connection, "root", 1_000, 80);
+            var listener = watch.wrap(() -> AcpTurnPolicy.AI_NODE);
+            var turn = CompletableFuture.supplyAsync(() ->
+                    connection.prompt("root", "start", AcpTurnPolicy.AI_NODE, listener, Duration.ofSeconds(10)));
+            assertTrue(((CompletionTestProcess) connection.process()).promptReceived.await(3, TimeUnit.SECONDS));
+            listener.onUsage(new ru.hgd.sdlc.domain.execution.TokenUsage(
+                    900, 0, 0, 0, 0, 0, 900, true, 1, 0, java.util.Map.of()), "test");
+            var result = turn.get(5, TimeUnit.SECONDS);
+            assertEquals("cancelled", result.stopReason());
+            assertEquals("initial", result.text());
+            assertFalse(connection.hasActiveTurn());
+        }
+    }
+
     @Test
     void claudeUsesSynchronousBridgeWithoutSendingAnExtraPrompt() throws Exception {
         try (var connection = connect("claude", "claude")) {

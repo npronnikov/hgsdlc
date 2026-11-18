@@ -126,8 +126,10 @@ class AcpContextCompactionTest {
         doAnswer(invocation -> {
             AcpTurnListener listener = invocation.getArgument(3);
             listener.onUsage(new TokenUsage(263_000, 5_000, 0, 0, 0, 0, 268_000, true, 1, 0, Map.of()), "test");
-            throw new AcpRuntimeException("ACP_REQUEST_FAILED", "ACP agent error -32603: Internal error",
-                    Map.of("agent_error_data", "{\"details\":\"context length exceeded\"}"));
+            // производственный путь доставляет агентскую ошибку в обёртке барьера
+            // завершения; исходный код сохранён в details.original_error_code
+            throw new AcpRuntimeException("ACP_COMPLETION_OBSERVATION_LOST", "Cannot confirm AI attempt completion",
+                    Map.of("original_error_code", "ACP_REQUEST_FAILED"));
         }).doAnswer(invocation -> new AcpClientSideConnection.PromptTurnResult("end_turn", "сжато"))
           .doAnswer(invocation -> new AcpClientSideConnection.PromptTurnResult("end_turn", "продолжил и закончил"))
           .when(connection).prompt(anyString(), anyString(), any(AcpTurnPolicy.class), any(), any(Duration.class));

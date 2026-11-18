@@ -18,6 +18,7 @@ final class AcpCompletionBarrier {
     private final Map<String, String> baselineTasks = new HashMap<>();
     private final Map<String, Long> processedTasks = new HashMap<>();
     private final Set<String> observedTasks = new HashSet<>();
+    private final Set<String> settledTasks = new HashSet<>();
     private String processingTask;
     private RuntimeException failure;
     private long workRevision;
@@ -121,23 +122,44 @@ final class AcpCompletionBarrier {
             if (fingerprint(task).equals(baselineTasks.get(id))) continue;
             observedTasks.add(id);
             String status = task.path("status").asText();
-            // Qwen routes a child-owned monitor's notification to that child.
-            // Its owner's processed result must be newer than the monitor's end.
-            String resultOwner = task.path("ownerAgentId").asText(id);
             if (!terminal(status)) {
                 complete = false;
             } else if (!"completed".equals(status)) {
                 throw error("CHILD_FAILED", "Background task did not finish successfully: " + id);
-            } else if ((task.path("isBackgrounded").asBoolean() || !"agent".equals(task.path("kind").asText()))
-                    && (!processedTasks.containsKey(resultOwner)
-                    || processedTasks.get(resultOwner) < task.path("endTime").asLong(task.path("startTime").asLong()))) {
+            } else if (requiresResultProcessing(task, id) && !resultProcessed(task, id)) {
                 complete = false;
+            } else {
+                settledTasks.add(id);
             }
         }
-        if (!present.containsAll(observedTasks)) {
-            throw error("OBSERVATION_LOST", "A tracked background task disappeared from the registry");
+        // Qwen unregisters a finished foreground (synchronous) task from the
+        // registry; only a task that already passed all checks may vanish.
+        for (String observed : observedTasks) {
+            if (!present.contains(observed) && !settledTasks.contains(observed)) {
+                throw error("OBSERVATION_LOST", "A tracked background task disappeared from the registry");
+            }
         }
         return complete;
+    }
+
+    /**
+     * Only the root session's background notifications reach {@link #notificationEnd}:
+     * a result routed to a child session is confirmed by that child's own completion.
+     * A task belongs to a child when its registry record carries an explicit
+     * {@code ownerAgentId} other than the task's own id.
+     */
+    private boolean requiresResultProcessing(JsonNode task, String id) {
+        if (!(task.path("isBackgrounded").asBoolean() || !"agent".equals(task.path("kind").asText()))) {
+            return false;
+        }
+        String owner = task.path("ownerAgentId").asText("");
+        return owner.isBlank() || owner.equals(id);
+    }
+
+    private boolean resultProcessed(JsonNode task, String id) {
+        String owner = task.path("ownerAgentId").asText(id);
+        return processedTasks.containsKey(owner)
+                && processedTasks.get(owner) >= task.path("endTime").asLong(task.path("startTime").asLong());
     }
 
     private void validateSnapshot(JsonNode snapshot) {

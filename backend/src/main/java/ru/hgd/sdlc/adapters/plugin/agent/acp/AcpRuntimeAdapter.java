@@ -235,7 +235,7 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
             boolean thresholdReached = watch != null && watch.compactionTriggered();
             // восстановление: агентская ошибка промпта лечится компрессией + перезагрузкой
             boolean recoverable = failure != null && watch != null
-                    && "ACP_REQUEST_FAILED".equals(failure.getErrorCode())
+                    && agentRequestFailed(failure)
                     && compactions < maxCompactions;
             // профилактика: порог окна достигнут, turn не завершён — компрессим заранее
             boolean preventive = promptResult != null && thresholdReached && !taskFinished
@@ -548,4 +548,20 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
             throw new AcpRuntimeException("ACP_PROMPT_READ_FAILED", "Failed to read prompt: " + ex.getMessage());
         }
     }
+    /**
+     * Агентская ошибка запроса (например, переполнение окна модели). Барьер
+     * завершения оборачивает её в {@code ACP_COMPLETION_OBSERVATION_LOST},
+     * сохраняя исходный код в {@code details.original_error_code} — recovery
+     * компактизации распознаёт его там; session-resume повторы остаются закрыты.
+     */
+    private static boolean agentRequestFailed(AcpRuntimeException failure) {
+        if ("ACP_REQUEST_FAILED".equals(failure.getErrorCode())) {
+            return true;
+        }
+        if (!"ACP_COMPLETION_OBSERVATION_LOST".equals(failure.getErrorCode()) || failure.getDetails() == null) {
+            return false;
+        }
+        return "ACP_REQUEST_FAILED".equals(failure.getDetails().get("original_error_code"));
+    }
+
 }
