@@ -6,12 +6,26 @@
 ## Состав и точки обновления
 
 - База сравнения — тег `v2.3.2`; материалы обновлены после
-  включения benchmark и workflow-groups в `master`.
+  включения benchmark и workflow-groups в `master` и дополнены
+  SSO/OIDC, ассистентом и правками рантайма агентов.
 - [Release notes](release-notes-2.4.0.md) и
   инструкции [с 2.3.2](upgrade-2.3.2-to-2.4.0.md) и
   [с 2.3.1](upgrade-2.3.1-to-2.4.0.md) описывают бенчмарки, группы Flow,
-  поля окружения, явные параметры внешних гейтов и миграции `127–134`
-  или `123–134` соответственно.
+  поля окружения, явные параметры внешних гейтов, SSO/OIDC,
+  ассистент и миграции `127–135` или `123–135` соответственно.
+- SSO/OIDC: Authorization Code + PKCE через Keycloak-совместимый IdP,
+  включается `AUTH_OIDC_JWK_SET_URI` (см.
+  [sso-oidc.md](../user-guide/getting-started/sso-oidc.md)); переменные
+  вынесены в `deploy/compose.prod.yml` и `.env.prod.example`.
+  Миграция `135` — таблица `user_identity_links`, `password_hash` и `role`
+  в `users` становятся nullable.
+- Ассистент: выбор модели чата из общего каталога в лаунчере
+  (предзагрузка списка), бейдж активного чата на иконке.
+- Рантайм агентов: автокомпактизация контекста на пороге окна модели
+  (`runtime.acp.context-compaction.commands`), остановка ACP-процесса
+  при неудачной публикации, подчистка процессов терминальных Run и
+  ожидание завершения субагентов до закрытия AI-ноды
+  (AcpCompletionBarrier, PR #47).
 - `backend/src/main/resources/application.yml`: `app.version=2.4.0`,
   `app.nightly=false`. В `release-notes/app-release-notes.md` добавлена
   новая секция; предыдущая история сохранена. `ApiSmokeTest` проверяет
@@ -34,7 +48,7 @@
 | --- | --- |
 | `cd backend && ./gradlew test --tests 'ru.hgd.sdlc.api.ApiSmokeTest' -PskipFrontend=true --console=plain` | 4 теста успешны: API версии, notes и базовые endpoints |
 | `npm --prefix docs/product test` | `docs/index.html` собран, 10 тестов успешны: RU/EN навигация, ссылки, поиск и переключение языка |
-| Статическая проверка релизных материалов | 100 локальных Markdown-ссылок в релизных документах и связанных индексах разрешаются; версия/nightly подтверждены; миграции `123–134` зарегистрированы в Liquibase; `git diff --check` успешен |
+| Статическая проверка релизных материалов | 100 локальных Markdown-ссылок в релизных документах и связанных индексах разрешаются; версия/nightly подтверждены; миграции `123–135` зарегистрированы в Liquibase; `git diff --check` успешен |
 
 ## До публикации
 
@@ -45,6 +59,11 @@
 - [ ] Выполнить E2E: бенчмарк и повторная оценка, MCP project override,
   группы Flow, объявленные поля env, явные параметры external gates,
   остановка/продолжение Debug и обычная публикация.
+- [ ] Проверить SSO вручную на стенде с Keycloak по
+  [sso-oidc.md](../user-guide/getting-started/sso-oidc.md): вход,
+  JIT-провижининг, смена/отзыв роли, logout; изолированный e2e-стенд
+  IdP не поднимает. Убедиться, что без `AUTH_OIDC_JWK_SET_URI`
+  работает локальный вход.
 - [ ] Собрать JAR/образы с актуальным SHA итогового коммита. Принудительно
   обновить build metadata через `./gradlew generateBuildInfo --rerun-tasks`
   перед `./gradlew bootJar`, затем проверить `/api/system/version`
