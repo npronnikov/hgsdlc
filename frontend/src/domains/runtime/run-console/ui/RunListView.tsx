@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { NavigateFunction } from 'react-router-dom';
+import { Link, NavigateFunction } from 'react-router-dom';
 import { Button, Card, Empty, Input, Select, Space, Table, Tooltip } from 'antd';
 import { ClearOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { HeaderActionsPortal } from '@app/shell';
@@ -32,6 +32,17 @@ export function canOpenDebugFromRun(
 }
 
 type Breakpoint = 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'xxl';
+
+/** Маршрут запуска: Debug-раны открываются в flow-debug, остальные — по роли пользователя. */
+export function getRunTargetPath(
+  record: { run_id: string; debug_mode?: boolean; flow_canonical_name?: string | null },
+  user: PermissionHaver,
+): string {
+  if (canOpenDebugFromRun(record, user)) {
+    return `/flow-debug?flowId=${encodeURIComponent(record.flow_canonical_name || '')}&runId=${record.run_id}`;
+  }
+  return getRunDetailPath(user, record.run_id);
+}
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -104,14 +115,23 @@ export function RunListView({
       render: (_: unknown, run: any): ReactNode => {
         const projectName = resolveRunProjectName(run);
         return (
-          <div className="run-console-run-cell">
-            <div className="run-console-run-main">
-              {projectName} [source branch: {run.target_branch || '—'}]
+          // Настоящий <a> (HashRouter Link): средний клик, ctrl/cmd+клик и «открыть
+          // в новой вкладке» работают нативно; onClick не всплывает в row-обработчик.
+          <Link
+            to={getRunTargetPath(run, user)}
+            className="run-console-run-link"
+            data-testid="run-list-row-link"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="run-console-run-cell">
+              <div className="run-console-run-main">
+                {projectName} [source branch: {run.target_branch || '—'}]
+              </div>
+              <div className="run-console-run-meta">
+                <span className="mono">{run.flow_canonical_name || '—'}</span>
+              </div>
             </div>
-            <div className="run-console-run-meta">
-              <span className="mono">{run.flow_canonical_name || '—'}</span>
-            </div>
-          </div>
+          </Link>
         );
       },
     },
@@ -183,6 +203,11 @@ export function RunListView({
       render: (value: string): ReactNode => (value ? <StatusTag value={value} /> : '—'),
     },
   ];
+
+  // Новая вкладка: HashRouter-адрес = текущий pathname + '#' + маршрут запуска.
+  const openRunInNewTab = (record: { run_id: string; debug_mode?: boolean; flow_canonical_name?: string | null }): void => {
+    window.open(`${window.location.pathname}#${getRunTargetPath(record, user)}`, '_blank');
+  };
 
   return (
     <div className="cards-page run-console-page">
@@ -276,12 +301,22 @@ export function RunListView({
             }}
             rowClassName={(record: any) => `run-console-row run-console-row-${record.status || 'unknown'}`}
             onRow={(record: any) => ({
-              onClick: () => {
-                if (canOpenDebugFromRun(record, user)) {
-                  navigate(`/flow-debug?flowId=${encodeURIComponent(record.flow_canonical_name)}&runId=${record.run_id}`);
+              onClick: (event: ReactMouseEvent) => {
+                // Cmd/Ctrl+клик — новая вкладка (на трекпаде/Magic Mouse среднего клика нет)
+                if (event.metaKey || event.ctrlKey) {
+                  event.preventDefault();
+                  openRunInNewTab(record);
                   return;
                 }
-                navigate(getRunDetailPath(user, record.run_id));
+                navigate(getRunTargetPath(record, user));
+              },
+              // Средний клик по любой точке строки — новая вкладка (по ссылке в
+              // первой колонке браузер делает это сам; здесь покрываем остальное).
+              onAuxClick: (event: ReactMouseEvent) => {
+                if (event.button !== 1) return;
+                event.preventDefault();
+                event.stopPropagation();
+                openRunInNewTab(record);
               },
               style: { cursor: 'pointer' },
             })}

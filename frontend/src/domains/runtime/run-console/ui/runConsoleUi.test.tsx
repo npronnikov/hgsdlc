@@ -293,7 +293,12 @@ function mockListApi(runs: unknown[] = [], total = runs.length): void {
 
 function renderListView(): NavigateFunction {
   const navigate = vi.fn() as unknown as NavigateFunction;
-  render(<RunListView navigate={navigate} />);
+  // MemoryRouter: первичная ячейка строки — настоящий <Link>, без роутер-контекста не рендерится
+  render(
+    <MemoryRouter>
+      <RunListView navigate={navigate} />
+    </MemoryRouter>,
+  );
   return navigate;
 }
 
@@ -1173,5 +1178,73 @@ describe('RunListView approval phases', () => {
       const tag = await screen.findByText(label);
       expect(tag).toHaveClass('status-chip-warn');
     }
+  });
+});
+
+describe('RunListView row navigation', () => {
+  beforeEach(() => {
+    useListViewSharedSemantics();
+    vi.clearAllMocks();
+    mockListApi();
+  });
+
+  afterEach(() => { document.body.innerHTML = ''; });
+
+  const run = {
+    run_id: 'run-1',
+    project_id: 'project-1',
+    status: 'completed',
+    flow_canonical_name: 'idea-to-dev@1.0',
+    target_branch: 'main',
+  };
+
+  it('renders the primary cell as a link for native middle-click and open-in-new-tab', async () => {
+    mockListApi([run]);
+    renderListView();
+    const link = await screen.findByTestId('run-list-row-link');
+    // TEAM_MEMBER → run-console (getRunDetailPath); в приложении HashRouter
+    // добавит '#' к href, MemoryRouter рендерит путь как есть
+    expect(link.getAttribute('href')).toBe('/run-console?runId=run-1');
+  });
+
+  it('middle-click on a row opens the run in a new tab without in-app navigation', async () => {
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(null);
+    mockListApi([run]);
+    const navigate = renderListView();
+    const row = await screen.findByText('idea-to-dev@1.0');
+    // fireEvent.auxClick недоступен в этой версии testing-library — диспатчим нативно
+    fireEvent(
+      row.closest('tr') as HTMLElement,
+      new MouseEvent('auxclick', { bubbles: true, button: 1 }),
+    );
+    expect(openSpy).toHaveBeenCalledWith(
+      `${window.location.pathname}#/run-console?runId=run-1`,
+      '_blank',
+    );
+    expect(navigate).not.toHaveBeenCalled();
+    openSpy.mockRestore();
+  });
+
+  it('left-click on the link does not double-navigate through the row handler', async () => {
+    mockListApi([run]);
+    const navigate = renderListView();
+    const link = await screen.findByTestId('run-list-row-link');
+    fireEvent.click(link);
+    // stopPropagation в Link: клик уходит в роутер, а не в row onClick
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('cmd+click anywhere on the row opens the run in a new tab', async () => {
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(null);
+    mockListApi([run]);
+    const navigate = renderListView();
+    const row = await screen.findByText('idea-to-dev@1.0');
+    fireEvent.click(row.closest('tr') as HTMLElement, { metaKey: true });
+    expect(openSpy).toHaveBeenCalledWith(
+      `${window.location.pathname}#/run-console?runId=run-1`,
+      '_blank',
+    );
+    expect(navigate).not.toHaveBeenCalled();
+    openSpy.mockRestore();
   });
 });

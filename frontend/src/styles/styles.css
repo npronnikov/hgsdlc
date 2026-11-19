@@ -7384,6 +7384,12 @@ textarea.ant-input.instruction-textarea {
   overflow-x: auto;
 }
 
+.run-console-run-link {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+
 .run-console-run-cell {
   display: grid;
   gap: 6px;
