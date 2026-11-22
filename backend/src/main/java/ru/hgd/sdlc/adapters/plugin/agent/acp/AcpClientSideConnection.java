@@ -192,7 +192,7 @@ public class AcpClientSideConnection implements AutoCloseable {
         try {
             if (completion != null) {
                 verifyCompletionSupport();
-                if (client.failureSignal().isDone()) {
+                if (hasFailed()) {
                     throw AcpCompletionBarrier.error("OBSERVATION_LOST", "ACP connection is unavailable");
                 }
                 if (qwenFamily()) completion.baseline(taskSnapshot(sessionId, completion));
@@ -289,6 +289,10 @@ public class AcpClientSideConnection implements AutoCloseable {
 
     public boolean isAlive() {
         return client.isAlive();
+    }
+
+    public boolean hasFailed() {
+        return client.failureSignal().isDone();
     }
 
     public String takeStderrTail() {

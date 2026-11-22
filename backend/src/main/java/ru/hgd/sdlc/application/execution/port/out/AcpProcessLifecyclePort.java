@@ -13,6 +13,10 @@ public interface AcpProcessLifecyclePort {
 
     void releaseRunSlot(UUID runId);
 
+    boolean tryAcquireGateAskProcess(UUID runId);
+
+    void releaseGateAskProcess(UUID runId);
+
     boolean reserveBenchmarkSlot(UUID owner);
 
     void releaseBenchmarkSlot(UUID owner);

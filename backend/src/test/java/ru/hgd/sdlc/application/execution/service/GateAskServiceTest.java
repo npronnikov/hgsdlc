@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -472,6 +473,8 @@ class GateAskServiceTest {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         GateChatStore gateChatStore = Mockito.mock(GateChatStore.class);
         UserRepository userRepository = Mockito.mock(UserRepository.class);
+        var acpProcesses = Mockito.mock(AcpProcessLifecyclePort.class);
+        Mockito.when(acpProcesses.tryAcquireGateAskProcess(runId)).thenReturn(true);
         AcpRuntimePort acpRuntimePort = Mockito.mock(AcpRuntimePort.class);
         WorkspacePort workspacePort = Mockito.mock(WorkspacePort.class);
         SettingsService settingsService = Mockito.mock(SettingsService.class);
@@ -482,6 +485,7 @@ class GateAskServiceTest {
                 runRepository,
                 gateChatStore,
                 userRepository,
+                acpProcesses,
                 acpRuntimePort,
                 workspacePort,
                 settingsService,
