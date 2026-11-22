@@ -226,6 +226,7 @@ public class RunStateTxService {
     public boolean markRunResumed(UUID runId, long expectedEpoch, long expectedVersion, String expectedNodeId) {
         RunEntity run = runRepository.findByIdForUpdate(runId).orElse(null);
         if (run == null || run.getStatus() != RunStatus.QUEUED || run.getClearedAt() != null
+                || run.getQueuedGateId() != null
                 || run.getDebugContinuationEpoch() != expectedEpoch
                 || run.getResourceVersion() != expectedVersion
                 || !Objects.equals(run.getCurrentNodeId(), expectedNodeId)) {
@@ -283,19 +284,27 @@ public class RunStateTxService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity cancelRun(UUID runId, String actorId) {
         var currentGate = gateInstanceRepository.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, OPEN_GATE_STATUSES)
+                .filter(candidate -> candidate.getGateKind() != GateKind.AI_CLARIFICATION)
                 .flatMap(candidate -> gateInstanceRepository.findByIdForUpdate(candidate.getId()));
-        RunEntity run = getRun(runId);
+        RunEntity run = runRepository.findByIdForUpdate(runId)
+                .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
         if (run.getStatus() == RunStatus.COMPLETED || run.getStatus() == RunStatus.FAILED || run.getStatus() == RunStatus.CANCELLED) {
             return run;
         }
         RunStatus fromStatus = run.getStatus();
         run.setStatus(RunStatus.CANCELLED);
+        run.setQueuedGateId(null);
+        run.setQueuedAt(null);
+        run.setQueuedReason(null);
         Instant now = clockPort.now();
         run.setFinishedAt(now);
         run.setPublishStatus(RunPublishStatus.SKIPPED);
         runRepository.save(run);
         syncScheduleLastRunStatus(run);
-        currentGate.ifPresent(gate -> {
+        currentGate.or(() -> gateInstanceRepository
+                .findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, OPEN_GATE_STATUSES)
+                .filter(gate -> gate.getGateKind() == GateKind.AI_CLARIFICATION))
+                .ifPresent(gate -> {
                     gate.setStatus(GateStatus.CANCELLED);
                     gate.setClosedAt(now);
                     gateInstanceRepository.save(gate);
@@ -315,6 +324,14 @@ public class RunStateTxService {
         appendAuditInternal(runId, null, null, AuditEvent.RUN_CANCELLED, ActorType.HUMAN, actorId,
                 jsonPayloads.mapOf("from_status", fromStatus.name().toLowerCase(Locale.ROOT)));
         return run;
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void saveClarificationRunState(RunEntity run, GateInstanceEntity gate, String event,
+                                          ActorType actorType, String actor, Map<String, Object> details) {
+        runRepository.save(run);
+        syncScheduleLastRunStatus(run);
+        appendAuditInternal(run.getId(), gate.getNodeExecutionId(), gate.getId(), event, actorType, actor, details);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

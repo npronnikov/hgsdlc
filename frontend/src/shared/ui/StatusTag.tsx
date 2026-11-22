@@ -34,6 +34,7 @@ const toneMap: Record<string, Tone> = {
   degraded: 'warn',
   mutation: 'warn',
   human_input: 'warn',
+  ai_clarification: 'warn',
   publish_failed: 'err',
   crashed: 'err',
   failed: 'err',
@@ -66,6 +67,9 @@ export function formatStatusLabel(value: string | null | undefined): string {
   }
   if (value === 'local') {
     return i18n.t('publishMode.noPublication');
+  }
+  if (value === 'ai_clarification') {
+    return i18n.t('clarification.title');
   }
   return String(value)
     .replace(/_/g, ' ')

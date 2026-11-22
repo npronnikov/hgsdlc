@@ -26,9 +26,12 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.UnprocessableEntityException;
 
 import java.io.IOException;
@@ -419,6 +422,50 @@ class GateAskServiceTest {
         Assertions.assertEquals("Question", contentCaptor.getValue());
     }
 
+    @Test
+    void rejectsChatAndModelsForOpenAndClosedAiClarificationGates() {
+        UUID gateId = UUID.randomUUID();
+        TestFixture fixture = fixture(gateId, UUID.randomUUID(), UUID.randomUUID());
+        fixture.gate().setGateKind(GateKind.AI_CLARIFICATION);
+
+        for (GateStatus status : List.of(GateStatus.AWAITING_INPUT, GateStatus.SUBMITTED)) {
+            fixture.gate().setStatus(status);
+            Assertions.assertThrows(UnprocessableEntityException.class,
+                    () -> fixture.service().ask(gateId, "Question", null));
+            Assertions.assertThrows(UnprocessableEntityException.class,
+                    () -> fixture.service().streamAsk(gateId, "Question", null, null, event -> {}));
+            Assertions.assertThrows(UnprocessableEntityException.class,
+                    () -> fixture.service().getChatModelState(gateId));
+        }
+        Mockito.verifyNoInteractions(fixture.acpRuntimePort());
+    }
+
+    @Test
+    void historicGateCannotLoadTheClarificationSession() {
+        UUID gateId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        TestFixture fixture = fixture(gateId, runId, UUID.randomUUID());
+        NodeExecutionEntity waiting = NodeExecutionEntity.builder()
+                .runId(runId)
+                .nodeKind("ai")
+                .agentSessionId("session-1")
+                .status(NodeExecutionStatus.WAITING_GATE)
+                .clarificationStateJson("{}")
+                .build();
+        Mockito.when(fixture.nodeExecutionRepository().findByRunIdAndStatusInOrderByStartedAtDesc(
+                runId, List.of(NodeExecutionStatus.WAITING_GATE, NodeExecutionStatus.RUNNING)))
+                .thenReturn(List.of(waiting));
+
+        for (RunStatus status : List.of(RunStatus.WAITING_GATE, RunStatus.QUEUED, RunStatus.RUNNING)) {
+            fixture.run().setStatus(status);
+            Assertions.assertThrows(UnprocessableEntityException.class,
+                    () -> fixture.service().ask(gateId, "Question", null, null, "session-1"));
+            Assertions.assertThrows(UnprocessableEntityException.class,
+                    () -> fixture.service().getChatModelState(gateId, "session-1"));
+        }
+        Mockito.verifyNoInteractions(fixture.acpRuntimePort());
+    }
+
     private TestFixture fixture(UUID gateId, UUID runId, UUID gateExecutionId) {
         ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
@@ -491,6 +538,8 @@ class GateAskServiceTest {
         Mockito.when(userRepository.findAllByOrderByCreatedAtAsc()).thenReturn(List.of(owner));
         return new TestFixture(
                 service,
+                gate,
+                run,
                 gateExecution,
                 nodeExecutionRepository,
                 gateChatStore,
@@ -500,6 +549,8 @@ class GateAskServiceTest {
 
     private record TestFixture(
             GateAskService service,
+            GateInstanceEntity gate,
+            RunEntity run,
             NodeExecutionEntity gateExecution,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             GateChatStore gateChatStore,

@@ -19,6 +19,7 @@ import {
   message,
 } from '@shared/index';
 import { formatDateTimeShortRu } from '@shared/lib/format';
+import { getGateDetailPath } from '@shared/lib/runRoutes';
 
 const { Text } = Typography;
 const numberFormat = new Intl.NumberFormat('ru-RU');
@@ -308,7 +309,7 @@ export function OverviewPage(): JSX.Element {
           <Card
             className="overview-detail-card"
             title={t('overview.urgentGates')}
-            extra={<Button size="small" type="default" onClick={() => navigate('/gates-inbox?kind=human_approval')}>{t('overview.openInbox')}</Button>}
+            extra={<Button size="small" type="default" onClick={() => navigate('/gates-inbox')}>{t('overview.openInbox')}</Button>}
             loading={loading}
             size="small"
           >
@@ -320,10 +321,7 @@ export function OverviewPage(): JSX.Element {
               renderItem={(gate) => (
                 <List.Item
                   className="overview-list-item"
-                  onClick={() => {
-                    const gatePath = gate.gate_kind === 'human_input' ? '/gate-input' : '/gate-approval';
-                    navigate(`${gatePath}?runId=${gate.run_id}&gateId=${gate.gate_id}&gateKind=${gate.gate_kind}`);
-                  }}
+                  onClick={() => navigate(getGateDetailPath(gate))}
                 >
                   <List.Item.Meta
                     title={gate.title}

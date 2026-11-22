@@ -228,7 +228,8 @@ public class RuntimeRestMapper {
                 gate.getGateKind().name().toLowerCase(),
                 gate.getStatus().name().toLowerCase(),
                 gate.getAssigneeRole(),
-                parseJson(gate.getPayloadJson()),
+                gate.getGateKind() == ru.hgd.sdlc.domain.execution.GateKind.AI_CLARIFICATION
+                        ? null : parseJson(gate.getPayloadJson()),
                 gate.getOpenedAt(),
                 gate.getClosedAt(),
                 gate.getResourceVersion(),

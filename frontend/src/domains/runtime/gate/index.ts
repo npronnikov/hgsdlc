@@ -13,6 +13,8 @@
  */
 
 export { GatePanel, type GatePanelProps } from './ui/GatePanel';
+export { GateClarificationPanel } from './ui/GateClarificationPanel';
+export { GateClarificationHistory } from './ui/GateClarificationHistory';
 export { default as GatePanelDefault } from './ui/GatePanel';
 export { GateActionRail, type GateActionRailProps } from './ui/GateActionRail';
 export { default as GateActionRailDefault } from './ui/GateActionRail';

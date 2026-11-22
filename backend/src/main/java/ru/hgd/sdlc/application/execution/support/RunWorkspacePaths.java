@@ -67,12 +67,16 @@ public class RunWorkspacePaths {
     }
 
     public Path resolveNodeExecutionRoot(RunEntity run, NodeExecutionEntity execution) {
-        Path path = resolveRunScopeRoot(resolveRunWorkspaceRoot(run))
+        Path path = nodeExecutionRoot(run, execution);
+        workspaceFs.createDirectories(path);
+        return path;
+    }
+
+    public Path nodeExecutionRoot(RunEntity run, NodeExecutionEntity execution) {
+        return resolveRunScopeRoot(resolveRunWorkspaceRoot(run))
                 .resolve("nodes")
                 .resolve(execution.getNodeId())
                 .resolve("attempt-" + execution.getAttemptNo());
-        workspaceFs.createDirectories(path);
-        return path;
     }
 
     public Path resolvePath(RunEntity run, String scopeRaw, String value) {

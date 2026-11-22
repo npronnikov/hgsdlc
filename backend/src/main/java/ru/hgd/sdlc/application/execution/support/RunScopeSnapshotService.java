@@ -6,6 +6,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -112,6 +113,7 @@ public class RunScopeSnapshotService {
 
     private Instant previousGateClosedAt(UUID runId, Instant currentGateStartedAt) {
         return gateInstanceRepository.findByRunIdOrderByOpenedAtDesc(runId).stream()
+                .filter(gate -> gate.getGateKind() != GateKind.AI_CLARIFICATION)
                 .map(GateInstanceEntity::getClosedAt)
                 .filter(closedAt -> closedAt != null)
                 .filter(closedAt -> currentGateStartedAt == null || !closedAt.isAfter(currentGateStartedAt))
@@ -141,7 +143,7 @@ public class RunScopeSnapshotService {
     }
 
     private boolean isNoisyRuntimePath(String path) {
-        if (!path.startsWith("nodes/")) {
+        if (!path.startsWith("nodes/") || AiClarificationPaths.isServicePath(path)) {
             return true;
         }
         return path.endsWith("/agent.stdout.log")

@@ -9,14 +9,27 @@
  * gate-* testid'ы из самого GatePanel) — здесь их тоже нет (R9 1:1).
  */
 
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { GatePanel } from '@domains/runtime/gate';
+import { Alert } from 'antd';
+import { useTranslation } from 'react-i18next';
+import { useMatch, useNavigate, useSearchParams } from 'react-router-dom';
+import { GateClarificationPanel, GatePanel } from '@domains/runtime/gate';
 
 export function HumanGatePage(): JSX.Element {
+  const { t } = useTranslation();
   const navigate = useNavigate();
+  const clarificationRoute = useMatch('/gate-clarification');
   const [searchParams] = useSearchParams();
   const runId = searchParams.get('runId');
   const gateId = searchParams.get('gateId');
+
+  if (clarificationRoute) {
+    return (
+      <div className="cards-page">
+        {gateId ? <GateClarificationPanel runId={runId} gateId={gateId} />
+          : <Alert type="warning" showIcon message={t('gate.gateNotFound')} />}
+      </div>
+    );
+  }
 
   return (
     <GatePanel

@@ -58,6 +58,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     private final Map<UUID, Consumer> reservations = new java.util.HashMap<>();
     private final java.util.Set<UUID> benchmarkProcesses = new java.util.HashSet<>();
     private final java.util.Set<UUID> judgeOwners = new java.util.HashSet<>();
+    private final java.util.Set<UUID> continuationOwners = new java.util.HashSet<>();
     private boolean benchmarkJudgePending;
     private volatile boolean shuttingDown;
 
@@ -190,7 +191,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
                     new AcpRunProcess.State(AcpProcessStatus.IDLE, now)
             );
             processes.put(run.getId(), runProcess);
-            reservations.remove(run.getId());
+            if (!continuationOwners.contains(run.getId())) reservations.remove(run.getId());
             if (consumer == Consumer.BENCHMARK) benchmarkProcesses.add(run.getId());
             else benchmarkProcesses.remove(run.getId());
             writeProcessMarker(runProcess);
@@ -250,6 +251,37 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     @Override
+    public synchronized boolean reserveRunSlot(UUID runId) {
+        RunEntity run = runRepository.findById(runId).orElse(null);
+        if (run == null || run.getStatus() != RunStatus.QUEUED) {
+            return false;
+        }
+        Consumer consumer = run.getLaunchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK
+                ? Consumer.BENCHMARK : Consumer.RUN;
+        try {
+            if (hasTrackedSlot(runId)) {
+                reservations.put(runId, consumer);
+            } else {
+                reserveSlot(runId, consumer);
+            }
+            continuationOwners.add(runId);
+            return true;
+        } catch (AcpProcessLimitReachedException ex) {
+            return false;
+        }
+    }
+
+    @Override
+    public void releaseRunSlot(UUID runId) {
+        boolean released;
+        synchronized (this) {
+            if (!continuationOwners.remove(runId)) return;
+            released = reservations.remove(runId) != null;
+        }
+        if (released) publishSlotFreed();
+    }
+
+    @Override
     public synchronized boolean reserveBenchmarkSlot(UUID owner) {
         if (judgeOwners.contains(owner)) return true;
         if (!hasCapacity(owner, Consumer.BENCHMARK)) return false;
@@ -281,7 +313,12 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     @Override
-    public void suspendIdle(UUID runId) {
+    public synchronized void suspendIdle(UUID runId) {
+        AcpRunProcess existing = processes.get(runId);
+        if (existing == null || existing.status() != AcpProcessStatus.IDLE || !isGateWaitProcess(existing)
+                || continuationOwners.contains(runId)) {
+            return;
+        }
         AcpRunProcess process = removeAndDestroy(runId, AcpProcessStatus.SUSPENDED, "idle timeout");
         if (process != null) {
             publishSlotFreed();
@@ -318,7 +355,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             markProcessMarkerStopped(process, status, reason);
         }
         processes.remove(runId);
-        reservations.remove(runId);
+        if (!continuationOwners.contains(runId)) reservations.remove(runId);
         benchmarkProcesses.remove(runId);
         // ACP may restart a judge process during a retry. Its worker still owns the slot.
         if (judgeOwners.contains(runId)) reservations.put(runId, Consumer.BENCHMARK);
@@ -419,7 +456,8 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         return (int) processes.values().stream()
                 .filter(p -> (p.process().isAlive() || unconfirmedStops.containsKey(p.runId()))
                         && !judgeOwners.contains(p.runId())).count()
-                + (int) reservations.keySet().stream().filter(id -> !judgeOwners.contains(id)).count()
+                + (int) reservations.keySet().stream()
+                        .filter(id -> !judgeOwners.contains(id) && !hasTrackedSlot(id)).count()
                 + judgeOwners.size();
     }
 
@@ -457,13 +495,19 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
 
     private int count(Consumer consumer) {
         int reserved = (int) reservations.entrySet().stream()
-                .filter(entry -> entry.getValue() == consumer && !judgeOwners.contains(entry.getKey())).count();
+                .filter(entry -> entry.getValue() == consumer && !judgeOwners.contains(entry.getKey())
+                        && !hasTrackedSlot(entry.getKey())).count();
         if (consumer == Consumer.BENCHMARK) {
             reserved += judgeOwners.size() + (int) processes.values().stream()
                     .filter(p -> benchmarkProcesses.contains(p.runId()) && !judgeOwners.contains(p.runId())
                             && (p.process().isAlive() || unconfirmedStops.containsKey(p.runId()))).count();
         }
         return reserved;
+    }
+
+    private boolean hasTrackedSlot(UUID runId) {
+        AcpRunProcess process = processes.get(runId);
+        return process != null && (process.process().isAlive() || unconfirmedStops.containsKey(runId));
     }
 
     private ru.hgd.sdlc.application.settings.AcpCapacityLimits limits() {

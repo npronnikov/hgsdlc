@@ -12,6 +12,7 @@ import GateActionRail from './GateActionRail';
 import { GateReviewPanel } from './GateReviewPanel';
 import { GateInlineReviewThread } from './GateInlineReviewThread';
 import { GateReviewCommentModal } from './GateReviewCommentModal';
+import { GateClarificationPanel } from './GateClarificationPanel';
 import { commentSelection } from '../model/commentTypes';
 import { isReviewClosed } from '../model/reviewTypes';
 import type { ReviewVerdict } from '../model/reviewTypes';
@@ -166,6 +167,10 @@ export function GatePanel({
     takeoverPanelMode,
     takeoverCompletionMode,
   );
+
+  if (gate?.gate_kind === 'ai_clarification' && gate.gate_id === gateId) {
+    return <GateClarificationPanel runId={runId} gateId={gate.gate_id} active={active} />;
+  }
 
   return (
     <ConfigProvider getPopupContainer={getPopupContainer}>

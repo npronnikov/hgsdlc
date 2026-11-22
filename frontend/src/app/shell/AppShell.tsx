@@ -141,7 +141,7 @@ export function AppShell(): JSX.Element {
   const isSkillEditorRoute = location.pathname.startsWith('/skills/');
   const isSubagentEditorRoute = location.pathname.startsWith('/subagents/');
   const isFlowEditorRoute = location.pathname.startsWith('/flows/');
-  const isHumanGateRoute = ['/human-gate', '/gate-approval', '/gate-input'].includes(location.pathname);
+  const isHumanGateRoute = ['/human-gate', '/gate-approval', '/gate-input', '/gate-clarification'].includes(location.pathname);
   const isProjectSettingsRoute = /^\/projects\/[^/]+\/settings$/.test(location.pathname);
   const projectIdFromSettingsPath = isProjectSettingsRoute ? location.pathname.split('/')[2] : null;
   const isBenchmarkRoute = location.pathname === '/benchmark' || location.pathname.startsWith('/benchmark/');
@@ -158,15 +158,15 @@ export function AppShell(): JSX.Element {
   const runIdFromQuery = searchParams.get('runId');
   const isRunConsoleRoute = location.pathname === '/run-console';
   const gateKindFromQuery = (searchParams.get('gateKind') || '').toLowerCase();
-  const humanGateTitle = gateKindFromQuery === 'human_approval'
-    ? t('route.humanApprovalGate')
-    : gateKindFromQuery === 'human_input'
-      ? t('route.humanInputGate')
-      : location.pathname === '/gate-approval'
-        ? t('route.humanApprovalGate')
-        : location.pathname === '/gate-input'
-          ? t('route.humanInputGate')
-          : t('route.humanGate');
+  const humanGateTitles: Record<string, string> = {
+    ai_clarification: 'clarification.title',
+    human_approval: 'route.humanApprovalGate',
+    human_input: 'route.humanInputGate',
+    '/gate-clarification': 'clarification.title',
+    '/gate-approval': 'route.humanApprovalGate',
+    '/gate-input': 'route.humanInputGate',
+  };
+  const humanGateTitle = t(humanGateTitles[gateKindFromQuery] ?? humanGateTitles[location.pathname] ?? 'route.humanGate');
   const meta = routeMeta[location.pathname]
     || (isProjectSettingsRoute ? { title: 'route.projectSettings', menuKey: '/projects' } : null)
     || (isBenchmarkRoute ? { title: 'route.benchmark', menuKey: '/benchmark' } : null)

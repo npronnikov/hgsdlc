@@ -77,9 +77,12 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
     }
     @Override
     public boolean markCleared(UUID id, Instant clearedAt) {
-        // Cleanup already owns the workflow lock. Gate mutations do not, so coordinate the persisted
-        // cleared marker with their lifecycle guard before changing the run or deleting any files.
-        entityManager.createQuery("select g from GateInstanceEntity g where g.runId = :runId and g.closedAt is null order by g.openedAt desc",
+        // Graph gate mutations use a gate guard. AI clarification and cleanup both serialize on the Run row.
+        entityManager.createQuery("""
+                select g from GateInstanceEntity g where g.runId = :runId and g.closedAt is null
+                  and g.gateKind <> ru.hgd.sdlc.domain.execution.GateKind.AI_CLARIFICATION
+                order by g.openedAt desc
+                """,
                         ru.hgd.sdlc.domain.execution.GateInstanceEntity.class)
                 .setParameter("runId", id).setMaxResults(1)
                 .setLockMode(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE).getResultList();

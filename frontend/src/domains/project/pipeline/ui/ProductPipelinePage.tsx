@@ -154,7 +154,8 @@ export function ProductPipelinePage(): JSX.Element {
         />
 
         <div
-          className={`vp-stage-center ${isStageVisible ? 'is-visible' : ''} ${showsInlineHumanInputPanel ? 'is-human-input-gate' : ''}`}
+          className={`vp-stage-center ${isStageVisible ? 'is-visible' : ''} ${showsInlineHumanInputPanel
+            || currentGate?.gate_kind === 'ai_clarification' || activeRun?.queued_gate_id ? 'is-human-input-gate' : ''}`}
           style={stageGapStyle}
         >
           {isStageVisible ? (

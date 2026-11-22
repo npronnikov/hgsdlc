@@ -120,6 +120,45 @@ public class RunStepService {
         }
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void continueClarification(UUID runId, UUID executionId, int answeredTurnNo, String reply) {
+        Long epoch = workerEpochs == null ? null : workerEpochs.currentEpoch(runId);
+        if (workerEpochs != null) {
+            workerEpochs.register(runId);
+        }
+        try {
+            RunEntity run = getRunEntity(runId);
+            NodeExecutionEntity execution = nodeExecutionRepository.findByIdAndRunId(executionId, runId).orElse(null);
+            if (run.getStatus() != RunStatus.RUNNING || execution == null
+                    || execution.getStatus() != NodeExecutionStatus.RUNNING
+                    || !execution.getNodeId().equals(run.getCurrentNodeId())
+                    || (epoch != null && !workerEpochs.isCurrent(runId, epoch))) {
+                return;
+            }
+            FlowModel flow = parseFlowSnapshot(run);
+            NodeModel node;
+            try {
+                node = requireNode(flow, run.getCurrentNodeId());
+            } catch (ValidationException | NodeFailureException ex) {
+                failRun(run, "INVALID_FLOW_SNAPSHOT", ex.getMessage());
+                return;
+            }
+            boolean transitioned;
+            try {
+                transitioned = aiNodeExecutionService.continueClarification(this, run, node, execution, answeredTurnNo, reply);
+            } catch (NodeFailureException ex) {
+                transitioned = handleNodeFailure(run, flow, node, execution, NodeKind.AI, ex);
+            }
+            if (transitioned) {
+                processRunStepActive(runId, epoch);
+            }
+        } finally {
+            if (workerEpochs != null) {
+                workerEpochs.complete(runId);
+            }
+        }
+    }
+
     private void processRunStepActive(UUID runId, Long epoch) {
         int iterations = 0;
         while (iterations < maxTickIterations) {
@@ -184,41 +223,48 @@ public class RunStepService {
             runStateTxService.markRunQueued(run.getId(), "acp_capacity");
             return false;
         } catch (NodeFailureException ex) {
-            nodeExecutionTxService.markNodeExecutionFailed(run.getId(), execution.getId(), ex.errorCode, ex.getMessage(),
-                    ex.auditEventType, ex.getDetails());
-            if (isRunCancelled(run.getId())) {
-                return false;
-            }
-            if ("ACP_COMPLETION_STOP_UNCONFIRMED".equals(ex.errorCode)) {
-                // Do not retry, restore a checkpoint or enter another node while children may still write.
-                runStateTxService.failRun(run.getId(), ex.errorCode, ex.getMessage());
-                return false;
-            }
-            if (NodeKind.AI.equals(nodeKind) || NodeKind.COMMAND.equals(nodeKind)
-                    || NodeKind.EXTERNAL_GATE.equals(nodeKind)) {
-                try {
-                    if (NodeKind.AI.equals(nodeKind) && scheduleAutoRetryIfEligible(run, node, execution, ex.errorCode)) {
-                        return true;
-                    }
-                    boolean transitioned = applyImplicitFailureTransition(run, flowModel, execution, node, ex);
-                    if (!transitioned) {
-                        failRun(run, ex.errorCode, ex.getMessage());
-                        return false;
-                    }
-                    return true;
-                } catch (NodeFailureException retryEx) {
-                    log.warn("Failing run {} after auto-retry path failed: {}", run.getId(), retryEx.getMessage());
-                    failRun(run, retryEx.errorCode, retryEx.getMessage());
-                    return false;
-                } catch (RuntimeException retryEx) {
-                    log.warn("Failing run {} after auto-retry path failed: {}", run.getId(), retryEx.getMessage());
-                    failRun(run, "RETRY_PATH_FAILED", retryEx.getMessage());
-                    return false;
-                }
-            }
-            failRun(run, ex.errorCode, ex.getMessage());
+            return handleNodeFailure(run, flowModel, node, execution, nodeKind, ex);
+        }
+    }
+
+    private boolean handleNodeFailure(
+            RunEntity run, FlowModel flowModel, NodeModel node, NodeExecutionEntity execution,
+            String nodeKind, NodeFailureException ex
+    ) {
+        nodeExecutionTxService.markNodeExecutionFailed(run.getId(), execution.getId(), ex.errorCode, ex.getMessage(),
+                ex.auditEventType, ex.getDetails());
+        if (isRunCancelled(run.getId())) {
             return false;
         }
+        if ("ACP_COMPLETION_STOP_UNCONFIRMED".equals(ex.errorCode)) {
+            // Do not retry, restore a checkpoint or enter another node while children may still write.
+            runStateTxService.failRun(run.getId(), ex.errorCode, ex.getMessage());
+            return false;
+        }
+        if (NodeKind.AI.equals(nodeKind) || NodeKind.COMMAND.equals(nodeKind)
+                || NodeKind.EXTERNAL_GATE.equals(nodeKind)) {
+            try {
+                if (NodeKind.AI.equals(nodeKind) && scheduleAutoRetryIfEligible(run, node, execution, ex.errorCode)) {
+                    return true;
+                }
+                boolean transitioned = applyImplicitFailureTransition(run, flowModel, execution, node, ex);
+                if (!transitioned) {
+                    failRun(run, ex.errorCode, ex.getMessage());
+                    return false;
+                }
+                return true;
+            } catch (NodeFailureException retryEx) {
+                log.warn("Failing run {} after auto-retry path failed: {}", run.getId(), retryEx.getMessage());
+                failRun(run, retryEx.errorCode, retryEx.getMessage());
+                return false;
+            } catch (RuntimeException retryEx) {
+                log.warn("Failing run {} after auto-retry path failed: {}", run.getId(), retryEx.getMessage());
+                failRun(run, "RETRY_PATH_FAILED", retryEx.getMessage());
+                return false;
+            }
+        }
+        failRun(run, ex.errorCode, ex.getMessage());
+        return false;
     }
 
     private boolean scheduleAutoRetryIfEligible(

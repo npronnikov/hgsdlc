@@ -68,6 +68,9 @@
               }
             }
           }
+        }, {
+          "if": { "required": ["clarification"] },
+          "then": { "properties": { "type": { "const": "ai" } }, "required": ["type"] }
         }]
       },
       "minItems": 1

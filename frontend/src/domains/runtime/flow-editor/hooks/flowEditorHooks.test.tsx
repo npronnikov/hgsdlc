@@ -463,6 +463,24 @@ function reparseNode(result: { reparsed: Record<string, unknown> }, id: string):
 }
 
 describe('buildFlowYamlFromGraph — roundtrip без потерь', () => {
+  it.each([
+    ['{ enabled: false }', { enabled: false }],
+    ['{ enabled: true }', { enabled: true }],
+    ['{ enabled: true, assignee: TEAM_MEMBER }', { enabled: true, assignee: 'TEAM_MEMBER' }],
+    ['{ enabled: true, assignee: [DEV, QA] }', { enabled: true, assignee: ['DEV', 'QA'] }],
+  ])('preserves clarification %s for server validation', (clarification, expected) => {
+    const result = roundtrip(`nodes:\n  - { id: ai, type: ai, clarification: ${clarification} }\n`);
+    expect(reparseNode(result, 'ai').clarification).toEqual(expected);
+  });
+
+  it('keeps an omitted clarification assignee after clearing an explicit role', () => {
+    const parsed = parseFlowYamlWithMeta('nodes:\n  - { id: ai, type: ai, clarification: { enabled: true, assignee: TEAM_MEMBER } }\n')!;
+    parsed.nodes[0]!.data.clarification = { enabled: true };
+    const yaml = buildFlowYamlFromGraph(parsed.nodes, META, '1.2');
+    expect(parseFlowYamlWithMeta(yaml)?.nodes[0]?.data.clarification).toEqual({ enabled: true });
+    expect(yaml).not.toContain('TEAM_MEMBER');
+  });
+
   it('сохраняет спецификацию и кастомный маршрут command-ноды', () => {
     const result = roundtrip(KITCHEN_SINK_YAML);
     const setup = reparseNode(result, 'setup');

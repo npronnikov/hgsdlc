@@ -93,7 +93,9 @@ public class RunArtifactCarryForwardService {
         Path currentBase = runWorkspacePaths.resolveNodeExecutionRoot(run, currentExecution);
         List<Path> matches;
         try {
-            matches = workspacePort.glob(previousBase, requirement.getPath());
+            matches = workspacePort.glob(previousBase, requirement.getPath()).stream()
+                    .filter(match -> !isPreviousTurnPath(previousBase.relativize(match).toString()))
+                    .toList();
         } catch (IOException ex) {
             throw new RunStepService.NodeFailureException(
                     "REWORK_BASELINE_COPY_FAILED",
@@ -120,6 +122,9 @@ public class RunArtifactCarryForwardService {
             NodeExecutionEntity currentExecution,
             PathRequirement requirement
     ) {
+        if (isPreviousTurnPath(requirement.getPath())) {
+            return;
+        }
         Path previousPath = artifactPathResolver.resolveProducedArtifactPath(
                 run,
                 previousSuccessfulAttempt,
@@ -143,6 +148,11 @@ public class RunArtifactCarryForwardService {
                 requirement.getPath()
         );
         copy(previousPath, currentPath);
+    }
+
+    private boolean isPreviousTurnPath(String path) {
+        return AiClarificationPaths.isAttemptServicePath(path)
+                || Path.of(path).normalize().toString().equals("step-summary.json");
     }
 
     private void copy(Path source, Path target) {

@@ -24,6 +24,15 @@
       "description": "LLM model identifier passed as {{MODEL}} placeholder in the agent launch command. Overrides the model set in the launch command template."
     },
     "routing_type": { "type": "string", "enum": ["static", "dynamic"] },
+    "clarification": {
+      "type": "object",
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "assignee": { "$ref": "#/$defs/team_role" }
+      },
+      "additionalProperties": false
+    },
     "skill_refs": {
       "type": "array",
       "items": { "type": "string" }
@@ -65,6 +74,7 @@
     "^on_(?!success$|failure$)": { "$ref": "#/$defs/handler_config" }
   },
   "$defs": {
+    "team_role": { "type": "string" },
     "handler_config": {
       "type": "object",
       "required": ["transition"],

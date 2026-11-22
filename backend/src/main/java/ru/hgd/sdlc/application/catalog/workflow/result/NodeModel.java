@@ -42,6 +42,9 @@ public class NodeModel {
     private String instruction;
     private String model;
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private AiClarificationConfig clarification;
+
     @JsonProperty("skill_refs")
     private List<String> skillRefs;
 

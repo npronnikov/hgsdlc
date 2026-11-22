@@ -136,6 +136,9 @@ public class FlowYamlParser {
                 kind = text(node.get("type"));
             }
             String id = node.path("id").asText();
+            if (node.has("clarification")) {
+                normalizeClarification(node, kind, id);
+            }
             if (NodeKind.HUMAN_INPUT.equals(normalize(kind)) && node.has("allowed_roles")) {
                 JsonNode raw = node.get("allowed_roles");
                 if (!raw.isArray()) throw assignmentError(id, "allowed_roles", raw);
@@ -160,7 +163,7 @@ public class FlowYamlParser {
                 if (!role.isTextual()) {
                     throw assignmentError(id, "assignee", role);
                 }
-                ((ObjectNode) node).put("assignee", FlowValidator.normalizeApprovalRole(id, "assignee", role.asText()));
+                ((ObjectNode) node).put("assignee", FlowValidator.normalizeTeamRole(id, "assignee", role.asText()));
             }
             if (node.has("reviewers")) {
                 JsonNode reviewers = node.get("reviewers");
@@ -177,6 +180,23 @@ public class FlowYamlParser {
                 FlowValidator.normalizeApprovalReviewers(id, assignee, values).forEach(normalized::add);
                 ((ObjectNode) node).set("reviewers", normalized);
             }
+        }
+    }
+
+    private void normalizeClarification(JsonNode node, String kind, String id) {
+        if (!NodeKind.AI.equals(normalize(kind)) || !NodeKind.AI.equals(normalize(text(node.get("type"))))) {
+            throw new ValidationException("Node " + id + ": clarification is only allowed for AI nodes");
+        }
+        JsonNode clarification = node.get("clarification");
+        if (!(clarification instanceof ObjectNode config)) {
+            throw assignmentError(id, "clarification", clarification);
+        }
+        if (config.has("assignee")) {
+            JsonNode role = config.get("assignee");
+            if (!role.isTextual()) {
+                throw assignmentError(id, "clarification.assignee", role);
+            }
+            config.put("assignee", FlowValidator.normalizeTeamRole(id, "clarification.assignee", role.textValue()));
         }
     }
 

@@ -8,7 +8,12 @@ import { canUseRunConsole, canUseProductLaunch, type PermissionHaver } from '@sh
 type Params = Record<string, string | number | null | undefined>;
 
 export function getGateDetailPath(gate: { run_id: string; gate_id: string; gate_kind: string }): string {
-  return buildPath(gate.gate_kind === 'human_input' ? '/gate-input' : '/gate-approval', {
+  const gatePaths: Record<string, string> = {
+    human_input: '/gate-input',
+    human_approval: '/gate-approval',
+    ai_clarification: '/gate-clarification',
+  };
+  return buildPath(gatePaths[gate.gate_kind] ?? '/gate-approval', {
     runId: gate.run_id,
     gateId: gate.gate_id,
     gateKind: gate.gate_kind,

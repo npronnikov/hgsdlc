@@ -2,6 +2,7 @@ package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
@@ -11,6 +12,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 /**
  * E2E-заглушка {@link AcpRuntimePort} (профиль {@code e2e}).
@@ -46,11 +50,80 @@ public class StubAcpRuntimeAdapter implements AcpRuntimePort {
      * on ask turns / model load / cancel.
      */
     private static final String STUB_SESSION_ID = "e2e-stub-session";
+    private static final String CLARIFICATION_SCENARIO = "E2E_SCENARIO_TWO_CLARIFICATIONS";
+    private final ConcurrentMap<UUID, String> firstClarificationAnswers = new ConcurrentHashMap<>();
 
     @Override
     public AcpTurnResult executeNodeTurn(NodeTurnRequest request) {
         writeTurnLogs(request.stdoutPath(), request.stderrPath(), "node turn completed\n");
+        String instruction = request.node().getInstruction();
+        if (instruction != null && CLARIFICATION_SCENARIO.equals(instruction.strip())) {
+            return executeClarificationScenario(request);
+        }
+        if (request.clarificationTurn() != null) {
+            request.clarificationTurn().onSessionReady().accept(STUB_SESSION_ID);
+        }
         return new AcpTurnResult(STUB_SESSION_ID, null, STUB_STOP_REASON, STUB_NODE_TURN_TEXT);
+    }
+
+    private AcpTurnResult executeClarificationScenario(NodeTurnRequest request) {
+        TurnContinuation turn = request.clarificationTurn();
+        if (turn == null) throw new IllegalStateException("Expected AI clarification to be enabled");
+        UUID executionId = request.execution().getId();
+        String sessionId = STUB_SESSION_ID + "-" + executionId;
+        String nodeId = request.execution().getNodeId();
+        int attempt = request.execution().getAttemptNo();
+        Path root = request.runWorkspaceRoot();
+        Path attemptPath = Path.of(".hgsdlc", "nodes", nodeId, "attempt-" + attempt);
+        Path formPath = attemptPath.resolve("clarification/questions.form.json");
+        Path summaryPath = attemptPath.resolve("step-summary.json");
+        turn.onSessionReady().accept(sessionId);
+        try {
+            switch (turn.turnNo()) {
+                case 1 -> {
+                    String prompt = Files.readString(request.promptPath());
+                    if (!prompt.contains(formPath.toString()) || !prompt.contains(summaryPath.toString())) {
+                        throw new IllegalStateException("Prompt is missing the clarification paths");
+                    }
+                    writeQuestion(root.resolve(formPath), "duplicate_request", "What should happen on a duplicate request?");
+                }
+                case 2 -> {
+                    requireResume(request, sessionId, "Return existing request");
+                    firstClarificationAnswers.put(executionId, turn.reply());
+                    writeQuestion(root.resolve(formPath), "notification", "Who should receive the notification?");
+                }
+                case 3 -> {
+                    requireResume(request, sessionId, "Owner only");
+                    String firstAnswer = firstClarificationAnswers.remove(executionId);
+                    if (firstAnswer == null) throw new IllegalStateException("First answer missing from ACP session");
+                    Files.writeString(root.resolve(attemptPath).resolve("clarification-result.txt"),
+                            firstAnswer + "\n" + turn.reply() + "\n");
+                }
+                default -> throw new IllegalStateException("Unexpected ACP turn: " + turn.turnNo());
+            }
+            String outcome = turn.turnNo() == 3 ? "\"status\":\"done\""
+                    : "\"status\":\"needs_input\",\"clarification\":{\"form_path\":\"clarification/questions.form.json\"}";
+            Files.writeString(root.resolve(summaryPath),
+                    "{\"step_id\":\"%s\",\"attempt\":%d,\"actions\":[],%s}".formatted(nodeId, attempt, outcome));
+        } catch (IOException e) {
+            throw new IllegalStateException("Could not write E2E clarification output", e);
+        }
+        return new AcpTurnResult(sessionId, null, STUB_STOP_REASON, STUB_NODE_TURN_TEXT);
+    }
+
+    private static void requireResume(NodeTurnRequest request, String sessionId, String answer) {
+        if (request.sessionOperation() != AcpSessionOperation.LOAD_SESSION || !sessionId.equals(request.sessionId())
+                || !answer.equals(request.clarificationTurn().reply())) {
+            throw new IllegalStateException("Expected answer in the same ACP session");
+        }
+    }
+
+    private static void writeQuestion(Path path, String field, String label) throws IOException {
+        Files.writeString(path, """
+                {"kind":"human-form","version":"1","title":"Implementation question","fields":[
+                  {"id":"%s","type":"text","label":"%s","required":true,"value":null}
+                ]}
+                """.formatted(field, label));
     }
 
     @Override

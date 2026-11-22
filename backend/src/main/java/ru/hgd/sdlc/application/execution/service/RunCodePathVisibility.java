@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import ru.hgd.sdlc.application.execution.support.AiClarificationPaths;
+
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
@@ -28,6 +30,9 @@ final class RunCodePathVisibility {
         }
         if (!"nodes".equals(hgsdlcChild)) {
             return false;
+        }
+        if (hgsdlcIndex == 0 && AiClarificationPaths.isServicePath(String.join("/", segments.subList(1, segments.size())))) {
+            return true;
         }
         for (int i = hgsdlcIndex + 2; i < segments.size(); i++) {
             String segment = segments.get(i);

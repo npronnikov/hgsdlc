@@ -231,7 +231,10 @@ public class ArtifactMaterializer {
                 continue;
             }
             Path path = artifactPathResolver.resolveProducedArtifactPath(run, execution, requirement.getScope(), requirement.getPath());
-            snapshot.put(path.toString(), workspaceFs.fileChecksumOrNull(path));
+            if ("project".equals(artifactPathResolver.defaultScope(requirement.getScope()))
+                    || !AiClarificationPaths.isAttemptServicePath(requirement.getPath())) {
+                snapshot.put(path.toString(), workspaceFs.fileChecksumOrNull(path));
+            }
         }
         return snapshot;
     }
@@ -257,7 +260,10 @@ public class ArtifactMaterializer {
                 List<Path> existing = workspacePort.glob(base, pattern);
                 for (Path p : existing) {
                     String rel = base.relativize(p).toString().replace('\\', '/');
-                    snapshot.put(rel, workspaceFs.fileChecksumOrNull(p));
+                    if ("project".equals(artifactPathResolver.defaultScope(req.getScope()))
+                            || !AiClarificationPaths.isAttemptServicePath(rel)) {
+                        snapshot.put(rel, workspaceFs.fileChecksumOrNull(p));
+                    }
                 }
             } catch (IOException e) {
                 log.warn("glob_pre_snapshot_failed pattern={} run={}: {}", req.getPath(), run.getId(), e.getMessage());

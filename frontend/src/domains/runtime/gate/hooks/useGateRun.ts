@@ -261,6 +261,7 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
         return;
       }
       setGate(currentGate);
+      if (currentGate.gate_kind === 'ai_clarification') return;
       if (currentGate.gate_kind === 'human_input') {
         try {
           const permissions = await loadInputGatePermissions(gateId);

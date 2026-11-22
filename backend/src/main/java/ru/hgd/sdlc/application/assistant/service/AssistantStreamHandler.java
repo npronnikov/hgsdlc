@@ -64,6 +64,7 @@ public class AssistantStreamHandler {
             Map.entry("ACP_ASSISTANT_BUSY", "Assistant is busy. Please retry shortly."),
             Map.entry("ACP_TURN_ALREADY_ACTIVE", "A response is already being generated for this conversation."),
             Map.entry("ACP_SESSION_MISSING", "Assistant session expired. Please retry."),
+            Map.entry("ACP_SESSION_MISMATCH", "The agent returned a different session than requested."),
             Map.entry("ACP_SESSION_RESUME_INTERRUPTED", "Assistant session resume was interrupted. Please retry."),
             Map.entry("ACP_ASK_SESSION_MISSING", "Assistant session is not available. Please retry."),
             Map.entry("ACP_TIMEOUT", "Assistant call timed out. Please retry."),

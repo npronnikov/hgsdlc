@@ -11,6 +11,7 @@
 import { useRef, useState } from 'react';
 import { Alert, Button, Input, Space, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { GateClarificationPanel } from '@domains/runtime/gate';
 import {
   HumanFormViewer,
   isHumanForm,
@@ -73,6 +74,7 @@ export function RunStage(props: RunStageProps): JSX.Element {
   const { t } = useTranslation();
   const {
     activeRunId,
+    activeRun,
     currentNodeTitle,
     currentProjectName,
     statusText,
@@ -92,6 +94,8 @@ export function RunStage(props: RunStageProps): JSX.Element {
     onGateDone,
   } = props;
   const gateActions = useGateActions();
+  const clarificationGateId = currentGate?.gate_kind === 'ai_clarification'
+    ? currentGate.gate_id : activeRun?.queued_gate_id;
   const panelIdentity = gateDraftIdentity || JSON.stringify([activeRunId, currentGate?.gate_id, currentGate?.gate_kind]);
   const retainedPanel = useRef({ identity: panelIdentity, granted: false });
   if (retainedPanel.current.identity !== panelIdentity) {
@@ -113,7 +117,7 @@ export function RunStage(props: RunStageProps): JSX.Element {
     : stageMessages[progressMessageIndex % stageMessages.length];
 
   return (
-    <div className={`vp-center-panel vp-live-run-panel ${showsInlineHumanInputPanel ? 'is-human-input' : ''}`}>
+    <div className={`vp-center-panel vp-live-run-panel ${showsInlineHumanInputPanel || clarificationGateId ? 'is-human-input' : ''}`}>
       <Text className="vp-stage-kicker">{t('pipeline.pipelineStatus')}</Text>
       <Title level={3} className="vp-stage-title">
         {currentNodeTitle || t('pipeline.spinningUp')}
@@ -125,11 +129,16 @@ export function RunStage(props: RunStageProps): JSX.Element {
         {elapsedRunTimeLabel ? ` · ${elapsedRunTimeLabel}` : ''}
       </Text>
 
-      {!hasHumanGate && (
+      {!hasHumanGate && !clarificationGateId && (
         <div className="vp-live-message-strip">
           <Text key={isFlowFinished ? 'flow-finished' : progressMessageIndex} className="vp-live-message-text">
             {rotatingProgressMessage}
           </Text>
+        </div>
+      )}
+      {clarificationGateId && (
+        <div className="vp-inline-gate-panel">
+          <GateClarificationPanel runId={activeRunId} gateId={clarificationGateId} onAnswered={onGateDone} />
         </div>
       )}
 

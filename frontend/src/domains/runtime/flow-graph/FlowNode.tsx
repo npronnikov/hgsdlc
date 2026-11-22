@@ -6,6 +6,8 @@
 import { memo, type CSSProperties } from 'react';
 import { Handle, Position, type NodeProps } from 'reactflow';
 import { useTranslation } from 'react-i18next';
+import { MessageFilled } from '@ant-design/icons';
+import { Tooltip } from 'antd';
 
 import type { FlowNodeData, FlowNodeKind } from '../lib/types';
 import { FlowGroup } from './FlowGroup';
@@ -194,6 +196,13 @@ function FlowNodeComponent({ data, isConnectable, selected }: NodeProps<FlowNode
           <div className="flow-node-title" title={titleAttr}>{nodeData.title}</div>
           <div className="flow-node-meta">{visuals.label || nodeData.typeLabel}</div>
         </div>
+        {nodeData.nodeKind === 'ai' && nodeData.clarification?.enabled && (
+          <Tooltip title={t('clarification.description')}>
+            <span className="flow-node-clarification-icon">
+              <MessageFilled aria-label={t('clarification.title')} />
+            </span>
+          </Tooltip>
+        )}
         {nodeData.isStart && <span className="flow-node-start">{t('flowEditor.badgeStart')}</span>}
         {validationErrorCount > 0 && (
           <span

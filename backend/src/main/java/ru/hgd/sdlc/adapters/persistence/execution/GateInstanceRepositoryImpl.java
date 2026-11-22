@@ -22,6 +22,16 @@ public class GateInstanceRepositoryImpl implements ExecutionGateInstanceReposito
     }
 
     @Override
+    public Optional<UUID> findRunIdByGateId(UUID id) {
+        return repository.findRunIdByGateId(id);
+    }
+
+    @Override
+    public Optional<GateInstanceEntity> findByNodeExecutionIdAndClarificationTurn(UUID executionId, int turn) {
+        return repository.findByNodeExecutionIdAndClarificationTurn(executionId, turn);
+    }
+
+    @Override
     public Optional<GateInstanceEntity> findByIdAndProjectTeamId(UUID id, UUID teamId) {
         return repository.findByIdAndProjectTeamId(id, teamId);
     }

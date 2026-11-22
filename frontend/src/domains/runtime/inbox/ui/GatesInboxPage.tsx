@@ -73,8 +73,11 @@ export function GatesInboxPage(): JSX.Element {
 
   const gateKindOptions = useMemo(() => {
     const set = new Set(gates.map((item) => item.gate_kind).filter(Boolean));
-    return Array.from(set).map((value) => ({ value, label: value.replace(/_/g, ' ') }));
-  }, [gates]);
+    return Array.from(set).map((value) => ({
+      value,
+      label: value === 'ai_clarification' ? t('clarification.title') : value.replace(/_/g, ' '),
+    }));
+  }, [gates, t]);
 
   const roleOptions = useMemo(() => {
     const set = new Set(gates.map((item) => item.assignee_role).filter(Boolean));
@@ -292,6 +295,7 @@ export function GatesInboxPage(): JSX.Element {
               navigate(getGateDetailPath(record));
             },
             'data-testid': 'gates-inbox-row',
+            'data-gate-id': record.gate_id,
             style: { cursor: 'pointer' },
           })}
         />

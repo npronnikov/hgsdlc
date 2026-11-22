@@ -1,4 +1,23 @@
 {
+  "clarification": {
+    "title": "AI Clarification",
+    "allow": "Allow the agent to ask questions about the task",
+    "description": "If the agent needs more information about the task, it can pause the step and ask a person for clarification.",
+    "assignee": "Responder role",
+    "defaultAssignee": "Default ({{roles}})",
+    "opened": "AI requested clarification",
+    "node": "Node {{node}}",
+    "answer": "Answer and continue",
+    "answeredBy": "Answered by {{user}}",
+    "queued": "Answer saved. Waiting for the agent to start.",
+    "workspaceCleared": "The workspace was cleared. The agent cannot continue this attempt.",
+    "loadFailed": "Could not load the clarification",
+    "formUnavailable": "The clarification form is unavailable",
+    "answerFailed": "Could not submit the answer",
+    "history": "Clarifications",
+    "noHistory": "This attempt has no clarifications",
+    "historyItem": "Clarification {{number}} · {{date}}"
+  },
   "analytics": {
     "p90HumanWait": "User wait: p90",
     "p90HumanWaitDefinition": "90% of runs have an average user wait time at or below this value. Each run averages measured human input/approval intervals. Nearest-rank method; runs without measured intervals are excluded.",

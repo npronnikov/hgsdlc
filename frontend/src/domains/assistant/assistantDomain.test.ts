@@ -192,6 +192,11 @@ describe('fetchCurrentGateId', () => {
     vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(null)));
     await expect(fetchCurrentGateId('r-1')).resolves.toBeNull();
   });
+
+  it('excludes AI clarifications from current gate chat', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ gate_id: 'g-9', gate_kind: 'ai_clarification' })));
+    await expect(fetchCurrentGateId('r-1')).resolves.toBeNull();
+  });
 });
 
 

@@ -57,6 +57,8 @@ class RuntimeArchitectureTest {
                         && ("ExecutionCommandUseCase".equals(simpleName)
                         || "ExecutionQueryUseCase".equals(simpleName)
                         || "ExecutionGateReviewUseCase".equals(simpleName)
+                        || "ExecutionClarificationUseCase".equals(simpleName)
+                        || input.getName().startsWith("ru.hgd.sdlc.application.execution.port.in.ExecutionClarificationUseCase$")
                         || "ExecutionDebugContinuationUseCase".equals(simpleName)
                         || "ExecutionDebugContinuationQueryUseCase".equals(simpleName)
                         || "RunMcpPreflightUseCase".equals(simpleName))) {

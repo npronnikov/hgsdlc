@@ -109,6 +109,9 @@ public class RunEntity {
     @Column(name = "queued_reason", length = 64)
     private String queuedReason;
 
+    @Column(name = "queued_gate_id")
+    private UUID queuedGateId;
+
     @Column(name = "queued_at")
     private Instant queuedAt;
 

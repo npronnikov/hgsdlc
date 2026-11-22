@@ -32,7 +32,7 @@ Legacy-алиасы (нормализуются ДО валидации): `type:
 ## Поля ноды по kind (REQUIRED / опционально)
 | kind | REQUIRED | ключевые опциональные |
 |---|---|---|
-| `ai` | id, title, type, execution_context, routing_type | instruction (обязат. для start ai), model, skill_refs, subagent_refs, mcp_refs, retry_policy, produced_artifacts, expected_mutations, on_success, кастомные `on_*` |
+| `ai` | id, title, type, execution_context, routing_type | instruction (обязат. для start ai), model, clarification, skill_refs, subagent_refs, mcp_refs, retry_policy, produced_artifacts, expected_mutations, on_success, кастомные `on_*` |
 | `command` | id, title, type, on_success | instruction, execution_context, command_spec, success_exit_codes, idempotent, retry_policy, produced_artifacts, expected_mutations, кастомные `on_*` |
 | `human_approval` | id, title, type, execution_context, on_approve, on_rework | instruction, assignee, reviewers, allowed_actions, review_artifacts, produced_artifacts, expected_mutations |
 | `human_input` | id, title, type, instruction, execution_context (≥1), on_submit, on_rework | input_artifact, output_artifact, allowed_roles, completion_policy, produced_artifacts, expected_mutations |
@@ -50,6 +50,8 @@ Human approval: явный `assignee` — одна точная роль из PR
 - Handler — только объект `{ transition: <id> }`: строковая форма `on_success: node-id` и посторонние ключи внутри handler'а (легаси `max_rework_iterations`, `next_node`, `allow_retry`, опечатки) отбраковываются JSON-схемой ноды при сохранении.
 
 ## Переиспользуемые shapes
+- `clarification` (только `type: ai`) включает запросы к человеку из текущей AI-попытки. Для назначения владельцу продукта добавь `clarification: { enabled: true, assignee: PRODUCT_OWNER }`.
+  `enabled` — обязательное булево поле блока. `assignee` — необязательная командная роль из `team_roles` серверного каталога. При отсутствии роли отвечают `TEAM_MEMBER`, `DEV`, `QA`, `SA`. Явный `TEAM_MEMBER` требует точного совпадения. При `require_po_gates_only` нужен явный `PRODUCT_OWNER`. `skip_all_gates` отключает уточнения. Runtime добавляет протокол формы в промпт автоматически, в том числе при пустых `skill_refs`. `ai_clarification` — вид гейта в Run. В графе используется исходная AI-нода с её прежними переходами.
 - execution_context entry: `type` (обязат.), `path`, `scope`, `required` (обязат.), `modifiable`, `node_id`, `transfer_mode`.
 - produced_artifacts (PathRequirement): `path` (обязат.), `scope`, `required` (обязат.), `modifiable`. `modifiable: true` запрещён для ai/command.
 - expected_mutations: как PathRequirement + `node_id`; `scope` только `project`; `node_id` только для glob-путей (с `*`).

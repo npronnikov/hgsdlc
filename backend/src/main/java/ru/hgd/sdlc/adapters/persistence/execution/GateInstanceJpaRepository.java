@@ -15,6 +15,11 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface GateInstanceJpaRepository extends JpaRepository<GateInstanceEntity, UUID> {
+    @Query("select g.runId from GateInstanceEntity g where g.id = :id")
+    Optional<UUID> findRunIdByGateId(@Param("id") UUID id);
+
+    Optional<GateInstanceEntity> findByNodeExecutionIdAndClarificationTurn(UUID executionId, int turn);
+
     @Lock(LockModeType.PESSIMISTIC_READ)
     @Query("select g from GateInstanceEntity g where g.id = :id")
     Optional<GateInstanceEntity> findByIdForShare(@Param("id") UUID id);

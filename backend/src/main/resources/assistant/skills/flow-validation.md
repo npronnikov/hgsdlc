@@ -24,6 +24,7 @@ description: "Что отбраковывает флоу и почему. Схе
 - `human_input` ОБЯЗАТЕЛЬНО `on_submit` + `on_rework`; `human_approval` — `on_approve` + `on_rework`.
 - `on_rework` ГЕЙТА обязан вести в `ai`- или `command`-ноду. Rework — это возврат к уже выполненной ноде (к её checkpoint'у), а не ветка «нет»: цель `terminal`/гейт отбраковывается на публикации («gate on_rework must target an ai or command node»). Развилку «да/нет» вперёд собирай на `on_approve`/`on_submit`, а не на `on_rework`.
 - Стартовый ai-узел обязан иметь `instruction`.
+- Блок `clarification` допустим у AI-ноды. `enabled` должен быть boolean, `assignee`, если указан, — строковый ID командной роли. `type: ai_clarification` даёт ошибку неизвестного типа.
 
 ## Циклы и reentry-поля
 - `max_loop_count` обязателен только на циклических рёбрах executor-нод (ai/command); на нециклическом — ЗАПРЕЩЁН. Цикл через гейт (`on_rework: transition: <ai-продюсер>`) валиден БЕЗ `max_loop_count` — handler гейта нести его не может (схема: только transition — любое лишнее поле роняет СОХРАНЕНИЕ, а не игнорируется), лимит итераций задаёт рецензент. Если back-edge — `on_success` отдельного ai-фиксера, лимит вешается там.
@@ -38,7 +39,7 @@ description: "Что отбраковывает флоу и почему. Схе
 
 ## Куда смотреть за route (step-summary)
 AI dynamic выбирает ветку через поле `route` в step-summary. Источник step-summary — ПРИОРИТЕТНО файл `step-summary.json` в рутине ноды; иначе stdout-маркер `STEP_SUMMARY:` + блок ```` ```json ````. Значение `route` должно дословно совпадать с ключом handler (с `on_`). Инструкция ai-ноды должна указывать агенту ГДЕ и КАК эммитить `route`.
-- Контракт step-summary ai-ноды: обязательны `step_id` (string), `attempt` (int≥1), `status`, `actions` (массив string); `route` опционален схемой (по факту обязателен для dynamic), `rework_instruction` — свободное поле.
+- Контракт step-summary ai-ноды: обязательны `step_id` (string), `attempt` (int≥1), `status`, `actions` (массив string). При обычном завершении dynamic также обязателен `route`. При доступном уточнении ход с `status: needs_input` и `clarification.form_path: clarification/questions.form.json` открывает форму и ожидает ответ внутри той же попытки. Runtime подставляет пути и шаблоны автоматически.
 
 ## Runtime-коды (при ЗАПУСКЕ, не при сохранении) → причина → фикс
 | Код | Причина | Фикс |

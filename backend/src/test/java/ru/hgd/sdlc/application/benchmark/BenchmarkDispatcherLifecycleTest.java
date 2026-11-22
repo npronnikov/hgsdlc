@@ -17,6 +17,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionApproveUseCase;
@@ -72,9 +73,11 @@ class BenchmarkDispatcherLifecycleTest {
                     feature_request CLOB, status VARCHAR, candidate_status VARCHAR, dispatch_token UUID,
                     dispatch_lease_until TIMESTAMP WITH TIME ZONE, started_at TIMESTAMP WITH TIME ZONE,
                     finished_at TIMESTAMP WITH TIME ZONE, error_code VARCHAR, error_message CLOB, health_reason VARCHAR,
+                    assistance_gate_id UUID,
                     resource_version BIGINT DEFAULT 0)
                 """);
         jdbc.execute("CREATE TABLE runs(id UUID, work_branch VARCHAR, launch_source VARCHAR)");
+        jdbc.execute("CREATE TABLE gate_instances(id UUID PRIMARY KEY, closed_at TIMESTAMP WITH TIME ZONE)");
 
         ObjectMapper json = new ObjectMapper();
         var config = json.createObjectNode();
@@ -241,6 +244,70 @@ class BenchmarkDispatcherLifecycleTest {
         dispatcher.tick();
         assertEquals("RUNNING", status());
         verifyNoInteractions(approvals, gates);
+    }
+
+    @Test
+    void automaticClarificationAssistanceFollowsCurrentGateAndContinuesAfterAnswer() {
+        active("AUTOMATIC");
+        candidate.setLaunchSource(RunLaunchSource.BENCHMARK);
+        var policy = new BenchGatePolicyService(jdbc);
+        var human = User.builder().id(UUID.randomUUID()).username("operator").enabled(true).build();
+        var first = gate(GateKind.AI_CLARIFICATION, GateStatus.AWAITING_INPUT);
+        var second = gate(GateKind.AI_CLARIFICATION, GateStatus.AWAITING_INPUT);
+        jdbc.update("INSERT INTO gate_instances(id) VALUES(?)", first.getId());
+        when(gates.findByRunIdOrderByOpenedAtDesc(candidateId)).thenReturn(List.of(first));
+        assertFalse(policy.isClarificationAllowed(candidate, first.getId(), human));
+
+        dispatcher.tick();
+        assertEquals("ASSISTANCE_REQUIRED", status());
+        assertTrue(policy.isClarificationAllowed(candidate, first.getId(), human));
+        assertFalse(policy.isClarificationAllowed(candidate, first.getId(), BenchGatePolicyService.benchmarkSystemUser()));
+
+        first.setClosedAt(Instant.now());
+        jdbc.update("UPDATE gate_instances SET closed_at=now() WHERE id=?", first.getId());
+        jdbc.update("INSERT INTO gate_instances(id) VALUES(?)", second.getId());
+        when(gates.findByRunIdOrderByOpenedAtDesc(candidateId)).thenReturn(List.of(second, first));
+        assertFalse(policy.isClarificationAllowed(candidate, second.getId(), human));
+        dispatcher.tick();
+        assertEquals("ASSISTANCE_REQUIRED", status());
+        assertFalse(policy.isClarificationAllowed(candidate, first.getId(), human));
+        assertTrue(policy.isClarificationAllowed(candidate, second.getId(), human));
+
+        second.setClosedAt(Instant.now());
+        jdbc.update("UPDATE gate_instances SET closed_at=now() WHERE id=?", second.getId());
+        candidate.setStatus(RunStatus.QUEUED);
+        dispatcher.tick();
+        assertEquals("RUNNING", status());
+        assertFalse(policy.isClarificationAllowed(candidate, second.getId(), human));
+
+        candidate.setStatus(RunStatus.COMPLETED);
+        dispatcher.tick();
+        assertEquals("EVIDENCE_PENDING", status());
+        verifyNoInteractions(approvals);
+    }
+
+    @Test
+    void manualClarificationAllowsHumanImmediatelyAndCancellationRevokesIt() {
+        active("MANUAL");
+        candidate.setLaunchSource(RunLaunchSource.BENCHMARK);
+        var policy = new BenchGatePolicyService(jdbc);
+        var human = User.builder().id(UUID.randomUUID()).username("operator").enabled(true).build();
+        var clarification = gate(GateKind.AI_CLARIFICATION, GateStatus.AWAITING_INPUT);
+        assertTrue(policy.isClarificationAllowed(candidate, clarification.getId(), human));
+        assertFalse(policy.isClarificationAllowed(candidate, clarification.getId(), BenchGatePolicyService.benchmarkSystemUser()));
+        dispatcher.tick();
+        assertEquals("RUNNING", status());
+        verifyNoInteractions(approvals, gates);
+
+        doAnswer(call -> {
+            candidate.setStatus(RunStatus.CANCELLED);
+            return null;
+        }).when(cancellation).cancelRun(candidateId, human);
+        dispatcher.cancelCase(caseId, human);
+        dispatcher.tick();
+        assertEquals("CANCELLED", status());
+        assertFalse(policy.isClarificationAllowed(candidate, clarification.getId(), human));
+        verify(cancellation).cancelRun(candidateId, human);
     }
 
     private GateInstanceEntity gate(GateKind kind, GateStatus status) {

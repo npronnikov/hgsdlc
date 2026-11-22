@@ -222,7 +222,7 @@ public class AcpClientSideConnection implements AutoCloseable {
                         while (!completion.childrenComplete()) completion.awaitChange();
                         if (!completion.takeFinalizationRequired()) break;
                         result = await(client.call("session/prompt", new PromptParams(sessionId, List.of(ContentBlock.text(
-                                "All observed child work has now finished. Consume the child results and finalize the current task and its step summary. Do not repeat the original task or relaunch completed work."))),
+                                "All observed child work has now finished. Consume the child results and write the step summary for this turn according to your original instructions. Do not repeat the original task or relaunch completed work."))),
                                 PromptResult.class, completion.remaining()));
                         requireSuccessfulStop(result.stopReason());
                         TokenUsage finalUsage = parseAcpUsage(result.usage());
@@ -575,7 +575,14 @@ public class AcpClientSideConnection implements AutoCloseable {
     }
 
     private TokenUsage parseAcpUsage(JsonNode usageNode) {
-        return TokenUsageParserSupport.parseAcpUsage(usageNode);
+        TokenUsage usage = TokenUsageParserSupport.parseAcpUsage(usageNode);
+        if (usage.known() && (usageNode.path("cumulative").asBoolean()
+                || "session".equals(usageNode.path("scope").textValue()))) {
+            return new TokenUsage(usage.inputTokens(), usage.outputTokens(), usage.cachedInputTokens(),
+                    usage.cacheCreationInputTokens(), usage.cacheReadInputTokens(), usage.reasoningOutputTokens(),
+                    usage.totalTokens(), true, 1, 0, Map.of("cumulative", true));
+        }
+        return usage;
     }
 
     @Override

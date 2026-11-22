@@ -1,6 +1,6 @@
 ---
 version: "1.0"
-last_updated: 2026-09-07
+last_updated: 2026-11-22
 ---
 
 # Дизайн: Gate Decision (Решение гейта)
@@ -37,13 +37,14 @@ last_updated: 2026-09-07
 | `run_id` | UUID | FK → runs |
 | `node_execution_id` | UUID | FK → node_executions |
 | `node_id` | VARCHAR | ID ноды в flow |
-| `gate_kind` | ENUM | `HUMAN_INPUT` / `HUMAN_APPROVAL` |
+| `gate_kind` | ENUM | `HUMAN_INPUT` / `HUMAN_APPROVAL` / `AI_CLARIFICATION` |
 | `status` | ENUM | GateStatus |
 | `assignee_role` | VARCHAR | Роль, требуемая для принятия решения по гейту |
 | `payload_json` | JSONB | Результат решения, комментарий, инструкция доработки |
 | `opened_at` | TIMESTAMP | Когда гейт был открыт |
 | `closed_at` | TIMESTAMP | Когда гейт был разрешён |
 | `resource_version` | BIGINT | Оптимистическая блокировка |
+| `clarification_turn` | INTEGER | Номер хода уточнения. Вместе с `node_execution_id` уникален |
 
 ---
 
@@ -117,6 +118,16 @@ GateDecisionService.submitInput(gateId, SubmitInputCommand, user)
        при конфликте откатить всё; устаревший или отменённый submit → Conflict
   5. После commit и освобождения workflow-блокировок отправить GATE_DECIDED
 ```
+
+---
+
+## Уточнение действующей AI-попытки
+
+`AiClarificationPolicy` применяет режим Run к конфигурации ноды из snapshot. `AgentPromptBuilder` подставляет путь `.hgsdlc/nodes/<nodeId>/attempt-<attemptNo>/clarification/questions.form.json`, а `AiClarificationPaths` читает этот файл от каталога того же исполнения. Рабочие файлы формы и итога очищаются перед следующим ходом.
+
+`AiClarificationGateService` сериализует открытие, принятие ответа и захват продолжения через блокировку Run. В записи гейта хранятся исходная форма, summary соответствующего хода, заполненная форма и автор ответа. Уникальность пары исполнения и номера хода предотвращает повторное создание гейта. Продолжение ссылается на отвеченный гейт через `runs.queued_gate_id`. Сессия, исходное состояние файлов и длительность активных ходов относятся к исходному исполнению ноды.
+
+Новые столбцы допускают `NULL` для существующих Run, попыток и гейтов. Применение схемы не преобразует их данные.
 
 ---
 

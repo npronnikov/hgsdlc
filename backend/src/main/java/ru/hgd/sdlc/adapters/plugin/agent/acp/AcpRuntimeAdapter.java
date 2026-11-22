@@ -80,7 +80,7 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                 return executeNodeTurnOnce(request, operation, sessionIdRef);
             } catch (AcpRuntimeException ex) {
                 boolean lastAttempt = attempt >= maxAttempts;
-                if (lastAttempt || !sessionResumeProperties.isRetryable(ex.getErrorCode())) {
+                if (lastAttempt || isReplyTurn(request) || !sessionResumeProperties.isRetryable(ex.getErrorCode())) {
                     throw ex;
                 }
                 // Сессия уже создана — продолжаем ЕЁ (session/load по сохранённому id,
@@ -130,25 +130,32 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
         java.util.concurrent.atomic.AtomicReference<AcpClientSideConnection> liveConnection =
                 new java.util.concurrent.atomic.AtomicReference<>(connection);
         StringBuilder replacedStderrTails = new StringBuilder();
-        Duration sessionOpTimeout = aiOpTimeout();
         try {
+            Duration sessionOpTimeout = nodeTurnTimeout(request);
             AcpClientSideConnection.SessionResult session = operation == AcpSessionOperation.LOAD_SESSION
                     ? connection.loadSession(request.runWorkspaceRoot(), sessionIdRef.get(), sessionOpTimeout)
                     : connection.newSession(request.runWorkspaceRoot(), sessionOpTimeout);
             sessionIdRef.set(session.sessionId());
+            if (request.clarificationTurn() != null) {
+                if (isReplyTurn(request) && !request.sessionId().equals(session.sessionId())) {
+                    throw new AcpRuntimeException("ACP_SESSION_MISMATCH", "ACP loaded a different session ID");
+                }
+                request.clarificationTurn().onSessionReady().accept(session.sessionId());
+            }
 
             AcpModelSelection modelSelection = selectModel(
                     connection,
                     session,
                     request.requestedModel(),
                     hasResolvedModels(request.run()),
-                    sessionOpTimeout
+                    nodeTurnTimeout(request)
             );
-            String prompt = readPrompt(request);
+            String prompt = isReplyTurn(request) ? request.clarificationTurn().reply() : readPrompt(request);
             try (AcpFileLogTurnListener listener = new AcpFileLogTurnListener(
                     AcpTurnPolicy.AI_NODE,
                     request.stdoutPath(),
-                    objectMapper
+                    objectMapper,
+                    isReplyTurn(request)
             )) {
                 processManager.markStatus(request.run().getId(), AcpProcessStatus.ACTIVE);
                 AcpClientSideConnection.PromptTurnResult promptResult = promptWithCompaction(
@@ -182,7 +189,7 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
             String stderrTail = replacedStderrTails.isEmpty()
                     ? liveConnection.get().takeStderrTail()
                     : replacedStderrTails + liveConnection.get().takeStderrTail();
-            AcpStderrLogWriter.write(request.stderrPath(), stderrTail);
+            AcpStderrLogWriter.write(request.stderrPath(), stderrTail, isReplyTurn(request));
         }
     }
 
@@ -204,8 +211,7 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
             java.util.concurrent.atomic.AtomicReference<AcpClientSideConnection> liveConnection,
             StringBuilder replacedStderrTails
     ) {
-        String compressCommand = contextCompactionProperties.commandFor(request.codingAgent());
-        Duration promptTimeout = Duration.ofSeconds(settingsService.getAiTimeoutSeconds());
+        String compressCommand = isReplyTurn(request) ? null : contextCompactionProperties.commandFor(request.codingAgent());
         long windowTokens = resolveContextWindowTokens(session, modelSelection);
         String sessionId = session.sessionId();
 
@@ -219,6 +225,7 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
             AcpClientSideConnection.PromptTurnResult promptResult = null;
             AcpRuntimeException failure = null;
             try {
+                Duration promptTimeout = nodeTurnTimeout(request);
                 promptResult = request.readOnlyRoots().isEmpty() ? connection.prompt(
                         sessionId,
                         prompt,
@@ -263,7 +270,7 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                         contextCompactionProperties.getThresholdPercent(), compressCommand);
             }
             // компактизация — полноценный turn агента: его события идут в тот же listener
-            connection.prompt(sessionId, compressCommand, AcpTurnPolicy.AI_NODE, listener, promptTimeout);
+            connection.prompt(sessionId, compressCommand, AcpTurnPolicy.AI_NODE, listener, nodeTurnTimeout(request));
             String replacedStderrTail = connection.takeStderrTail();
             if (replacedStderrTail != null && !replacedStderrTail.isBlank()) {
                 replacedStderrTails.append(replacedStderrTail).append('\n');
@@ -296,9 +303,9 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                 request.stderrPath()
         );
         AcpClientSideConnection connection = process.connection();
-        connection.loadSession(request.runWorkspaceRoot(), sessionId, aiOpTimeout());
+        connection.loadSession(request.runWorkspaceRoot(), sessionId, nodeTurnTimeout(request));
         if (modelSelection != null && modelSelection.effectiveModel() != null) {
-            connection.setModel(sessionId, modelSelection.effectiveModel(), aiOpTimeout());
+            connection.setModel(sessionId, modelSelection.effectiveModel(), nodeTurnTimeout(request));
         }
         return process;
     }
@@ -539,6 +546,21 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
      */
     private Duration aiOpTimeout() {
         return Duration.ofSeconds(settingsService.getAiTimeoutSeconds());
+    }
+
+    private Duration nodeTurnTimeout(NodeTurnRequest request) {
+        if (request.clarificationTurn() == null) {
+            return aiOpTimeout();
+        }
+        long remaining = request.clarificationTurn().deadlineNanos() - System.nanoTime();
+        if (remaining <= 0) {
+            throw new AcpRuntimeException("ACP_TIMEOUT", "The AI attempt has exhausted its active timeout");
+        }
+        return Duration.ofNanos(remaining);
+    }
+
+    private static boolean isReplyTurn(NodeTurnRequest request) {
+        return request.clarificationTurn() != null && request.clarificationTurn().isReplyTurn();
     }
 
     private String readPrompt(NodeTurnRequest request) {

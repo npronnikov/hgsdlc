@@ -1,4 +1,5 @@
 import { Checkbox, Form, Input, InputNumber, Radio, Select, Typography } from 'antd';
+import { useId } from 'react';
 import { i18n } from '@shared/i18n';
 
 /**
@@ -58,22 +59,25 @@ export function validateHumanForm(form: HumanFormPayload | null | undefined): st
 
 interface FieldInputProps {
   field: HumanFormField;
+  inputId: string;
   onChange: (fieldId: string, value: unknown) => void;
   readOnly: boolean;
 }
 
-function FieldInput({ field, onChange, readOnly }: FieldInputProps): JSX.Element {
+function FieldInput({ field, inputId, onChange, readOnly }: FieldInputProps): JSX.Element {
   const { id, type, options = [], value } = field;
 
   if (readOnly) {
     const display = Array.isArray(value) ? value.join(', ') : (value ?? '—');
-    return <Text>{String(display)}</Text>;
+    return <Text className="human-form-viewer__value">{String(display)}</Text>;
   }
 
+  const groupProps = { role: type === 'radio' ? 'radiogroup' : 'group', 'aria-labelledby': `${inputId}-label` };
   switch (type) {
     case 'textarea':
       return (
         <Input.TextArea
+          id={inputId}
           data-testid={`human-input-input-${id}`}
           autoSize={{ minRows: 4, maxRows: 12 }}
           value={(value as string) || ''}
@@ -83,6 +87,8 @@ function FieldInput({ field, onChange, readOnly }: FieldInputProps): JSX.Element
     case 'radio':
       return (
         <Radio.Group
+          {...groupProps}
+          name={inputId}
           data-testid={`human-input-group-${id}`}
           value={(value as string) ?? null}
           onChange={(e) => onChange(id, e.target.value)}
@@ -96,6 +102,7 @@ function FieldInput({ field, onChange, readOnly }: FieldInputProps): JSX.Element
     case 'checkbox':
       return (
         <Checkbox.Group
+          {...groupProps}
           data-testid={`human-input-group-${id}`}
           value={(value as string[]) ?? []}
           onChange={(vals) => onChange(id, vals)}
@@ -109,6 +116,7 @@ function FieldInput({ field, onChange, readOnly }: FieldInputProps): JSX.Element
     case 'select':
       return (
         <Select
+          id={inputId}
           data-testid={`human-input-input-${id}`}
           style={{ width: '100%' }}
           value={(value as string) ?? undefined}
@@ -119,6 +127,7 @@ function FieldInput({ field, onChange, readOnly }: FieldInputProps): JSX.Element
     case 'number':
       return (
         <InputNumber
+          id={inputId}
           data-testid={`human-input-input-${id}`}
           style={{ width: '100%' }}
           value={(value as number) ?? null}
@@ -128,6 +137,7 @@ function FieldInput({ field, onChange, readOnly }: FieldInputProps): JSX.Element
     default:
       return (
         <Input
+          id={inputId}
           data-testid={`human-input-input-${id}`}
           value={(value as string) || ''}
           onChange={(e) => onChange(id, e.target.value)}
@@ -143,6 +153,7 @@ export interface HumanFormViewerProps {
 }
 
 export function HumanFormViewer({ formJson, onChange, readOnly = false }: HumanFormViewerProps): JSX.Element {
+  const formId = useId();
   const fields = formJson?.fields || [];
 
   const handleChange = (fieldId: string, value: unknown): void => {
@@ -155,23 +166,27 @@ export function HumanFormViewer({ formJson, onChange, readOnly = false }: HumanF
   };
 
   return (
-    <div style={{ padding: '4px 0' }}>
+    <div className="human-form-viewer">
       {formJson?.title && (
         <Title level={5} style={{ marginTop: 0, marginBottom: 16 }}>
           {formJson.title}
         </Title>
       )}
       <Form layout="vertical" style={{ marginBottom: 0 }}>
-        {fields.map((field) => (
-          <Form.Item
-            key={field.id}
-            label={<Text strong>{field.label || field.id}</Text>}
-            required={!readOnly && field.required}
-            style={{ marginBottom: 16 }}
-          >
-            <FieldInput field={field} onChange={handleChange} readOnly={readOnly} />
-          </Form.Item>
-        ))}
+        {fields.map((field, index) => {
+          const inputId = `${formId}-field-${index}`;
+          const isGroup = field.type === 'radio' || field.type === 'checkbox';
+          return (
+            <Form.Item
+              key={field.id}
+              htmlFor={readOnly || isGroup ? undefined : inputId}
+              label={<Text strong id={`${inputId}-label`}>{field.label || field.id}</Text>}
+              required={!readOnly && field.required}
+            >
+              <FieldInput field={field} inputId={inputId} onChange={handleChange} readOnly={readOnly} />
+            </Form.Item>
+          );
+        })}
       </Form>
     </div>
   );

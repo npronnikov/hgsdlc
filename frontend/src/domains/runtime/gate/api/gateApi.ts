@@ -17,6 +17,9 @@ import type {
   ChatModelOption,
   ChatSessionOption,
   TakeoverCompletionMode,
+  GateClarification,
+  AnswerClarificationRequest,
+  AnswerClarificationReceipt,
 } from '../model/types';
 
 import type { GateReviewComment, CreateGateReviewCommentRequest } from '../model/commentTypes';
@@ -28,8 +31,24 @@ export function loadRun(runId: string): Promise<GateRun> {
   return apiRequest<GateRun>(`/runs/${runId}`);
 }
 
-export function loadRunGates(runId: string): Promise<Gate[]> {
-  return apiRequest<Gate[]>(`/runs/${runId}/gates`);
+export function loadRunGates(runId: string, signal?: AbortSignal): Promise<Gate[]> {
+  const path = `/runs/${runId}/gates`;
+  return signal ? apiRequest<Gate[]>(path, { signal }) : apiRequest<Gate[]>(path);
+}
+
+export function loadGateClarification(gateId: string, signal?: AbortSignal): Promise<GateClarification> {
+  return apiRequest<GateClarification>(`/gates/${gateId}/clarification`, { signal });
+}
+
+export function answerGateClarification(
+  gateId: string,
+  body: AnswerClarificationRequest,
+): Promise<AnswerClarificationReceipt> {
+  return apiRequest<AnswerClarificationReceipt>(`/gates/${gateId}/answer-clarification`, {
+    method: 'POST',
+    headers: { 'Idempotency-Key': body.request_id },
+    body: JSON.stringify(body),
+  });
 }
 
 export function loadGateReview(gateId: string, signal?: AbortSignal): Promise<GateReview> {

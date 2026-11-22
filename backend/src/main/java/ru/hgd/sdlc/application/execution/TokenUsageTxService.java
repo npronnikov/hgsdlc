@@ -47,9 +47,28 @@ public class TokenUsageTxService {
             String codingAgent,
             AgentTokenUsageParseResult result
     ) {
+        persistTurnUsage(runId, nodeExecutionId, codingAgent, result, 1);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void persistTurnUsage(
+            UUID runId, UUID nodeExecutionId, String codingAgent, AgentTokenUsageParseResult result, int turnNo
+    ) {
         RunEntity run = getRun(runId);
         NodeExecutionEntity execution = getNodeExecution(runId, nodeExecutionId);
-        execution.setTokenUsageJson(jsonPayloads.toJson(TokenUsagePayload.from(result.usage())));
+        TokenUsage attempt = result.usage();
+        if (turnNo > 1) {
+            TokenUsage prior = deserializeOrUnknown(execution.getTokenUsageJson());
+            if (!attempt.known()) {
+                attempt = prior;
+            } else if (result.source() == null || !result.source().endsWith(":cumulative")) {
+                TokenUsage sum = prior.plus(attempt);
+                attempt = new TokenUsage(sum.inputTokens(), sum.outputTokens(), sum.cachedInputTokens(),
+                        sum.cacheCreationInputTokens(), sum.cacheReadInputTokens(), sum.reasoningOutputTokens(),
+                        sum.totalTokens(), true, 1, 0, sum.details());
+            }
+        }
+        execution.setTokenUsageJson(jsonPayloads.toJson(TokenUsagePayload.from(attempt)));
         nodeExecutionRepository.save(execution);
 
         TokenUsage aggregate = recomputeAggregate(runId);
@@ -63,7 +82,7 @@ public class TokenUsageTxService {
                 result.usage().known() ? "token_usage_captured" : "token_usage_unavailable",
                 ActorType.SYSTEM,
                 "runtime",
-                buildAuditPayload(nodeExecutionId, execution.getNodeId(), codingAgent, result)
+                buildAuditPayload(nodeExecutionId, execution.getNodeId(), codingAgent, result, turnNo)
         );
     }
 
@@ -116,13 +135,15 @@ public class TokenUsageTxService {
             UUID nodeExecutionId,
             String nodeId,
             String codingAgent,
-            AgentTokenUsageParseResult result
+            AgentTokenUsageParseResult result,
+            int turnNo
     ) {
         if (result.usage().known()) {
             return jsonPayloads.mapOf(
                     "node_execution_id", nodeExecutionId,
                     "node_id", nodeId,
                     "coding_agent", TextUtil.normalize(codingAgent),
+                    "turn_no", turnNo,
                     "source", result.source(),
                     "warnings", result.warnings(),
                     "usage", CompactTokenUsagePayload.from(result.usage())
@@ -132,6 +153,7 @@ public class TokenUsageTxService {
                 "node_execution_id", nodeExecutionId,
                 "node_id", nodeId,
                 "coding_agent", TextUtil.normalize(codingAgent),
+                "turn_no", turnNo,
                 "source", result.source(),
                 "warnings", result.warnings()
         );

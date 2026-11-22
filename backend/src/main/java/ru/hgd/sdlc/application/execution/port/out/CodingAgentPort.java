@@ -6,6 +6,7 @@ import ru.hgd.sdlc.application.execution.exception.*;
 import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.execution.support.AgentRulesFile;
+import ru.hgd.sdlc.application.execution.support.AiClarificationPolicy;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.execution.support.SubagentFileTarget;
@@ -57,8 +58,17 @@ public abstract class CodingAgentPort {
         Path workingRoot,
         Path nodeExecutionRoot,
         List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress,
-        String model
+        String model,
+        boolean clarificationAvailable
     ) {
+        public MaterializationRequest(
+                RunEntity run, FlowModel flowModel, NodeModel node, NodeExecutionEntity execution,
+                List<Map<String, Object>> resolvedContext, Path projectRoot, Path workingRoot,
+                Path nodeExecutionRoot, List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress, String model
+        ) {
+            this(run, flowModel, node, execution, resolvedContext, projectRoot, workingRoot, nodeExecutionRoot,
+                    workflowProgress, model, AiClarificationPolicy.isAvailable(run, node));
+        }
     }
 
     public AgentInvocationContext materializeWorkspace(MaterializationRequest request) throws CodingAgentException {
@@ -147,14 +157,11 @@ public abstract class CodingAgentPort {
             );
         }
 
-        AgentPromptBuilder.AgentPromptPackage promptPackage = agentPromptBuilder.build(
-            run,
-            flowModel,
-            node,
-            request.execution(),
-            request.resolvedContext(),
-            request.workflowProgress()
-        );
+        AgentPromptBuilder.AgentPromptPackage promptPackage = request.clarificationAvailable()
+                ? agentPromptBuilder.build(run, flowModel, node, request.execution(),
+                        request.resolvedContext(), request.workflowProgress(), true)
+                : agentPromptBuilder.build(run, flowModel, node, request.execution(),
+                        request.resolvedContext(), request.workflowProgress());
         writeFileOrThrow(promptPath, promptPackage.prompt().getBytes(StandardCharsets.UTF_8));
 
         return new AgentInvocationContext(

@@ -4,10 +4,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import ru.hgd.sdlc.application.catalog.CatalogTextLength;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.FlowValidator;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.catalog.workflow.result.AiClarificationConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -101,6 +104,68 @@ class FlowYamlParserTest {
         );
         Assertions.assertTrue(ex.getMessage().startsWith("Node "));
         Assertions.assertTrue(ex.getMessage().contains("Unsupported node type or kind"));
+    }
+
+    @Test
+    void clarificationAssigneeRemainsOptionalInSnapshot() throws Exception {
+        ObjectMapper json = new ObjectMapper();
+        for (AiClarificationConfig config : List.of(new AiClarificationConfig(false, null),
+                new AiClarificationConfig(true, null), new AiClarificationConfig(true, "TEAM_MEMBER"))) {
+            String yamlConfig = "    clarification:\n      enabled: " + config.enabled() + "\n";
+            if (config.assignee() != null) {
+                yamlConfig += "      assignee: team_member\n";
+            }
+            FlowModel flow = parser.parse(clarificationFlowYaml("ai", yamlConfig));
+            Assertions.assertTrue(new FlowValidator(CatalogTextLength.CODE_POINTS).validate(flow).isEmpty());
+            var snapshot = json.valueToTree(flow);
+            var node = snapshot.path("nodes").get(0);
+            Assertions.assertEquals(config.assignee() != null, node.path("clarification").has("assignee"));
+            Assertions.assertEquals(config, json.treeToValue(node, NodeModel.class).getClarification());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{enabled: 'true'}", "{enabled: true, assignee: [DEV]}",
+            "{enabled: true, assignee: ADMIN}", "{enabled: true, assignee: null}", "{assignee: QA}", "true"})
+    void invalidClarificationIdentifiesNode(String clarification) {
+        var error = Assertions.assertThrows(ValidationException.class,
+                () -> parser.parse(clarificationFlowYaml("ai", "    clarification: " + clarification + "\n")));
+        Assertions.assertTrue(error.getMessage().startsWith("Node work: "));
+        Assertions.assertTrue(error.getMessage().contains("clarification"));
+    }
+
+    @Test
+    void clarificationRequiresAiNodeAndCannotBeUsedAsNodeType() {
+        var commandError = Assertions.assertThrows(ValidationException.class,
+                () -> parser.parse(clarificationFlowYaml("command", "    clarification: {enabled: true}\n")));
+        Assertions.assertEquals("Node work: clarification is only allowed for AI nodes", commandError.getMessage());
+        var typeError = Assertions.assertThrows(ValidationException.class,
+                () -> parser.parse(clarificationFlowYaml("ai_clarification", "")));
+        Assertions.assertEquals("Node work: Unsupported node type or kind", typeError.getMessage());
+    }
+
+    private String clarificationFlowYaml(String type, String clarificationYaml) {
+        return """
+                id: test
+                version: '1.0'
+                canonical_name: test@1.0
+                title: Test
+                start_node_id: work
+                failure_node_id: done
+                nodes:
+                  - id: work
+                    type: %s
+                    title: Work
+                    instruction: Prepare the report
+                    execution_context: []
+                    routing_type: static
+                    on_success:
+                      transition: done
+                %s  - id: done
+                    title: Done
+                    type: terminal
+                    execution_context: []
+                """.formatted(type, clarificationYaml);
     }
 
     @Test

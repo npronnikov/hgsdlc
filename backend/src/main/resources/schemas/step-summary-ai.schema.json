@@ -10,5 +10,19 @@
     "route": { "type": "string", "minLength": 1 },
     "actions": { "type": "array", "items": { "type": "string" } }
   },
+  "if": {
+    "required": ["clarification"],
+    "properties": {
+      "status": { "const": "needs_input" },
+      "clarification": { "type": "object", "required": ["form_path"] }
+    }
+  },
+  "then": {
+    "properties": {
+      "clarification": {
+        "properties": { "form_path": { "const": "clarification/questions.form.json" } }
+      }
+    }
+  },
   "additionalProperties": true
 }

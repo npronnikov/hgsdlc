@@ -35,9 +35,11 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.UnprocessableEntityException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -47,6 +49,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -255,7 +260,10 @@ public class GateAskService {
                         ))
                         .toList(),
                 models.currentModelId(),
-                toSessionInfo(availableExecutions),
+                toSessionInfo(availableExecutions.stream()
+                        .filter(execution -> !context.reservedSessionIds().contains(
+                                TextUtil.trimToNull(execution.getAgentSessionId())))
+                        .toList()),
                 context.sessionId()
         );
     }
@@ -433,6 +441,10 @@ public class GateAskService {
         GateInstanceEntity gate = gateInstanceRepository.findById(gateId)
                 .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
 
+        if (gate.getGateKind() == GateKind.AI_CLARIFICATION) {
+            throw new UnprocessableEntityException("Ask Agent is unavailable for AI clarification gates");
+        }
+
         NodeExecutionEntity gateExecution = nodeExecutionRepository.findById(gate.getNodeExecutionId())
                 .orElseThrow(() -> new NotFoundException("NodeExecution not found: " + gate.getNodeExecutionId()));
 
@@ -444,7 +456,25 @@ public class GateAskService {
         if (sessionId == null) {
             throw new UnprocessableEntityException("Gate ask requires an upstream agent session");
         }
-        return new AskSessionContext(gateExecution, run, sessionId);
+        Set<String> reserved = reservedSessionIds(run);
+        if (reserved.contains(sessionId)) {
+            throw new UnprocessableEntityException("The agent session is reserved for AI clarification");
+        }
+        return new AskSessionContext(gateExecution, run, sessionId, reserved);
+    }
+
+    private Set<String> reservedSessionIds(RunEntity run) {
+        if (run.getStatus() != RunStatus.WAITING_GATE && run.getStatus() != RunStatus.QUEUED
+                && run.getStatus() != RunStatus.RUNNING) {
+            return Set.of();
+        }
+        return nodeExecutionRepository.findByRunIdAndStatusInOrderByStartedAtDesc(
+                        run.getId(), List.of(NodeExecutionStatus.WAITING_GATE, NodeExecutionStatus.RUNNING)).stream()
+                .filter(execution -> execution.getClarificationStateJson() != null)
+                .map(NodeExecutionEntity::getAgentSessionId)
+                .map(TextUtil::trimToNull)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     private void emit(Consumer<GateAskStreamEvent> consumer, GateAskStreamEvent event) {
@@ -502,7 +532,8 @@ public class GateAskService {
     private record AskSessionContext(
             NodeExecutionEntity gateExecution,
             RunEntity run,
-            String sessionId
+            String sessionId,
+            Set<String> reservedSessionIds
     ) {
     }
 

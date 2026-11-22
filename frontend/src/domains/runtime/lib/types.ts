@@ -126,6 +126,7 @@ export interface FlowNodeData {
   skillRefs?: string[];
   subagentRefs?: string[];
   mcpRefs?: string[];
+  clarification?: { enabled: boolean; assignee?: string };
   allowedRoles?: string[];
   assignee?: string;
   reviewers?: string[];

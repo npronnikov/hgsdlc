@@ -39,7 +39,9 @@
 
 ## AI
 
-Дополнительные поля: `model`, `routing_type` (`static`/`dynamic`), `skill_refs`, `subagent_refs`, `mcp_refs`, `retry_policy`. Для AI не задавайте явный `on_failure`: runtime использует `failure_node_id`.
+Дополнительные поля: `model`, `routing_type` (`static`/`dynamic`), `skill_refs`, `subagent_refs`, `mcp_refs`, `retry_policy`, `clarification`. Для AI не задавайте явный `on_failure`: runtime использует `failure_node_id`.
+
+`clarification` поддерживает обязательный boolean `enabled` и необязательный скаляр `assignee` с командной ролью из серверного каталога. [Пример включения](../flow-authoring/nodes.md#уточнение-в-ходе-ai-попытки).
 
 ## Command
 

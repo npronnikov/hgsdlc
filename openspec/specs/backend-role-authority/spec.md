@@ -102,6 +102,11 @@ Production frontend SHALL получать role ids, options, defaults, labels �
 - **WHEN** проверяются допустимые approval роли текущего backend
 - **THEN** role catalog, YAML validation и resolved node/flow schemas принимают один и тот же набор и отвергают global roles
 
+#### Scenario: AI clarification assignee uses team roles
+- **WHEN** автор сохраняет `clarification.assignee` у AI-ноды
+- **THEN** сервер принимает скалярную роль из `team_roles` каталога и нормализует регистр
+- **AND** отсутствие `assignee` сохраняется отдельно от явно выбранного `TEAM_MEMBER`
+
 #### Scenario: Existing review history is read after a profile or permission change
 - **WHEN** backend формирует текущую проекцию review history или точного command replay
 - **THEN** текущие display names и permissions определяются сервером, а сохранённые ids, roles, usernames, decisions, versions и receipts остаются неизменными

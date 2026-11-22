@@ -39,6 +39,7 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
             update RunEntity r
             set r.clearedAt = :clearedAt, r.resourceVersion = r.resourceVersion + 1
             where r.id = :id and r.clearedAt is null and r.benchmarkProtected = false
+              and r.queuedGateId is null
             """)
     int markCleared(@Param("id") UUID id, @Param("clearedAt") Instant clearedAt);
 

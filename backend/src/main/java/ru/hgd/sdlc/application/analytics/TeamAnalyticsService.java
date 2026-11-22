@@ -214,7 +214,10 @@ public class TeamAnalyticsService implements TeamAnalyticsQueryUseCase {
                 complete = false;
                 continue;
             }
-            minutes += Duration.between(interval.startedAt(), interval.finishedAt()).toMillis() / 60000.0;
+            long millis = interval.activeMillis() == null
+                    ? Duration.between(interval.startedAt(), interval.finishedAt()).toMillis()
+                    : interval.activeMillis();
+            minutes += millis / 60000.0;
             completedCount++;
         }
         return new IntervalTotal(minutes, complete, completedCount);

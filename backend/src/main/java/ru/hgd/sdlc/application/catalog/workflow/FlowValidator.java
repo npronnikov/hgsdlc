@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.catalog.workflow;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.catalog.CatalogTextLength;
+import ru.hgd.sdlc.application.catalog.workflow.result.AiClarificationConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
@@ -216,6 +217,7 @@ public class FlowValidator {
         }
         validateExecutionContext(node, nodeKind, nodesById, errors);
         validateDeclaredOutputs(node, nodeKind, errors);
+        validateClarification(node, nodeKind, errors);
 
         if (node.getSkillRefs() != null && !node.getSkillRefs().isEmpty() && !NodeKind.AI.equals(nodeKind)) {
             errors.add("skill_refs only allowed for AI nodes: " + node.getId());
@@ -492,7 +494,7 @@ public class FlowValidator {
         }
     }
 
-    static String normalizeApprovalRole(String id, String field, String role) {
+    static String normalizeTeamRole(String id, String field, String role) {
         try {
             return TeamRole.valueOf(role.trim().toUpperCase(Locale.ROOT)).name();
         } catch (IllegalArgumentException | NullPointerException ex) {
@@ -504,12 +506,34 @@ public class FlowValidator {
         if (reviewers == null) return null;
         String effectiveAssignee = assignee == null ? RoleAssignments.DEFAULT_APPROVAL_ASSIGNEE.name() : assignee;
         var normalized = new ArrayList<String>();
-        for (String role : reviewers) normalized.add(normalizeApprovalRole(id, "reviewers", role));
+        for (String role : reviewers) normalized.add(normalizeTeamRole(id, "reviewers", role));
         if (normalized.isEmpty() || new HashSet<>(normalized).size() != normalized.size()
                 || normalized.contains(effectiveAssignee)) {
             throw new ValidationException("Node " + id + ": invalid reviewers value=" + reviewers);
         }
         return normalized;
+    }
+
+    private void validateClarification(NodeModel node, String nodeKind, List<String> errors) {
+        AiClarificationConfig clarification = node.getClarification();
+        if (clarification == null) {
+            return;
+        }
+        if (!NodeKind.AI.equals(nodeKind) || !NodeKind.AI.equals(normalize(node.getType()))) {
+            errors.add("Node " + node.getId() + ": clarification is only allowed for AI nodes");
+            return;
+        }
+        if (clarification.enabled() == null) {
+            errors.add("Node " + node.getId() + ": clarification.enabled must be a boolean");
+        }
+        if (clarification.assignee() != null) {
+            try {
+                String role = normalizeTeamRole(node.getId(), "clarification.assignee", clarification.assignee());
+                node.setClarification(new AiClarificationConfig(clarification.enabled(), role));
+            } catch (ValidationException ex) {
+                errors.add(ex.getMessage());
+            }
+        }
     }
 
     private void validateApprovalAssignments(NodeModel node, List<String> errors) {
@@ -518,7 +542,7 @@ public class FlowValidator {
         }
         if (node.getAssignee() != null) {
             try {
-                node.setAssignee(normalizeApprovalRole(node.getId(), "assignee", node.getAssignee()));
+                node.setAssignee(normalizeTeamRole(node.getId(), "assignee", node.getAssignee()));
             } catch (ValidationException ex) {
                 errors.add(ex.getMessage());
             }

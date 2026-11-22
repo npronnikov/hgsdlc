@@ -165,6 +165,9 @@ public class ArtifactPathResolver {
                 .resolve("nodes")
                 .resolve(sourceExecution.getNodeId())
                 .resolve("attempt-" + sourceExecution.getAttemptNo());
+        if (AiClarificationPaths.isAttemptServicePath(fileName)) {
+            return null;
+        }
         if (run.usesPerAttemptCheckpoints()) {
             if (activeVersions == null) {
                 return null;
@@ -175,6 +178,7 @@ public class ArtifactPathResolver {
             List<Path> matches = activeVersions.readableByExecution(sourceExecution.getId()).stream()
                     .map(version -> Path.of(version.getPath()).toAbsolutePath().normalize())
                     .filter(path -> path.startsWith(nodeDir))
+                    .filter(path -> !AiClarificationPaths.isAttemptServicePath(nodeDir.relativize(path).toString()))
                     .filter(path -> matcher == null ? path.equals(literalPath)
                             : matcher.test(nodeDir.relativize(path).toString()))
                     .filter(path -> workspacePort.exists(path) && !workspacePort.isDirectory(path))
@@ -186,13 +190,18 @@ public class ArtifactPathResolver {
             return matches.isEmpty() ? null : matches.getFirst();
         }
         if (runWorkspacePaths.isGlobPattern(fileName)) {
-            return resolveArtifactRefGlobMatch(nodeDir, fileName);
+            return uniqueArtifactRefGlobMatch(resolveGlobMatches(nodeDir, fileName).stream()
+                    .filter(path -> !AiClarificationPaths.isAttemptServicePath(nodeDir.relativize(path).toString()))
+                    .toList(), fileName);
         }
         return nodeDir.resolve(fileName).normalize();
     }
 
     public Path resolveArtifactRefGlobMatch(Path base, String pattern) {
-        List<Path> matches = resolveGlobMatches(base, pattern);
+        return uniqueArtifactRefGlobMatch(resolveGlobMatches(base, pattern), pattern);
+    }
+
+    private Path uniqueArtifactRefGlobMatch(List<Path> matches, String pattern) {
         if (matches.isEmpty()) {
             return null;
         }
@@ -229,11 +238,15 @@ public class ArtifactPathResolver {
             if ("project".equals(defaultScope(requirement.getScope()))) {
                 return List.of(projectWorkspacePathResolver.resolveProjectPath(run, requirement.getPath()).absolutePath());
             }
-            return List.of(runWorkspacePaths.resolvePath(run, requirement.getScope(), requirement.getPath()));
+            Path base = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run));
+            Path path = runWorkspacePaths.resolvePath(run, requirement.getScope(), requirement.getPath());
+            return AiClarificationPaths.isServicePath(base, path) ? List.of() : List.of(path);
         }
         if (!"project".equals(defaultScope(requirement.getScope()))) {
             Path base = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run));
-            return resolveGlobMatches(base, requirement.getPath());
+            return resolveGlobMatches(base, requirement.getPath()).stream()
+                    .filter(path -> !AiClarificationPaths.isServicePath(base, path))
+                    .toList();
         }
         ProjectWorkspacePathResolution resolvedGlob =
                 projectWorkspacePathResolver.resolveProjectGlob(run, requirement.getPath());
