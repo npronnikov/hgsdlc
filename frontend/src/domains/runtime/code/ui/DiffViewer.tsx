@@ -392,6 +392,8 @@ export default function DiffViewer({
         options={{
           ...READONLY_OPTIONS,
           renderSideBySide: diffMode === 'side-by-side',
+          // The read-only diff has no revert actions, and a pending menu update can race with disposal.
+          renderGutterMenu: false,
           useInlineViewWhenSpaceIsLimited: false,
           ignoreTrimWhitespace: false,
           contextmenu: onContextMenu ? false : READONLY_OPTIONS.contextmenu,
