@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { World } from '../fixtures/api-world';
 import type { Gate } from '../fixtures/types';
 import { chooseAntSelectOption } from '../lib/antd';
+import { RunConsolePage } from '../pages/RunConsolePage';
 
 interface FlowDraft {
   canonical_name: string;
@@ -111,4 +112,20 @@ test('two AI clarifications continue the same attempt and route once', async ({ 
       can_answer: false, answered_by: 'admin', form: { fields: [{ id: field, value: answer }] },
     });
   }
+
+  await test.step('Scroll the node clarification history in a short viewport', async () => {
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await new RunConsolePage(page).open(runId);
+    await page.locator('.react-flow__node[data-id="implement"]').click();
+    await page.getByRole('tab', { name: 'Clarifications', exact: true }).click();
+    const history = page.getByRole('tabpanel', { name: 'Clarifications' });
+    await history.getByRole('tab', { name: /\bClarification 2\b/ }).click();
+    await expect(history.getByText('Owner only', { exact: true })).toBeVisible();
+    await expect.poll(() => history.evaluate((panel) => panel.scrollHeight - panel.clientHeight)).toBeGreaterThan(0);
+
+    await history.hover();
+    const initialScroll = await history.evaluate((panel) => panel.scrollTop);
+    await page.mouse.wheel(0, 600);
+    await expect.poll(() => history.evaluate((panel) => panel.scrollTop)).toBeGreaterThan(initialScroll);
+  });
 });
