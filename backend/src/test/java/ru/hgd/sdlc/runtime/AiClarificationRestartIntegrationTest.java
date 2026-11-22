@@ -1,6 +1,10 @@
 package ru.hgd.sdlc.runtime;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.builder.SpringApplicationBuilder;
@@ -16,19 +20,25 @@ import org.springframework.test.context.DynamicPropertySource;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
+import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionClarificationUseCase;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
 import ru.hgd.sdlc.application.execution.service.AiClarificationGateService;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
+import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -36,12 +46,16 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
+import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -64,29 +78,44 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
     @Autowired ExecutionNodeExecutionRepository executions;
     @Autowired AiClarificationGateService clarifications;
     @Autowired ClarificationProbe originalProbe;
+    @Autowired RunScopeSnapshotService runScopeSnapshots;
 
-    @Test
-    void queuedAnswerRestartsInSameAttemptAndClaimedRunCrashes() throws Exception {
+    private Project project;
+    private User actor;
+
+    @BeforeEach
+    void setUp() throws Exception {
         resetRuntimeData();
         String remote = initGitRemoteRepoOnce().toUri().toString();
         configureRuntime(tempDir.resolve("workspace"), remote);
-        var project = createProject(remote);
-        var flow = createPublishedFlow("clarification-restart", flowYaml(), "work");
+        project = createProject(remote);
+        actor = userRepository.findByUsername("admin").orElseThrow();
+        originalProbe.capacity = true;
+        originalProbe.script = ClarificationProbe::restartTurn;
+    }
+
+    @Test
+    void queuedAnswerRestartsInSameAttemptAndClaimedRunCrashes() throws Exception {
+        var flow = createPublishedFlow("clarification-restart", flowYaml("clarification-restart", "result.txt", "done"), "work");
         var exactFlow = createPublishedFlow("clarification-exact",
-                flowYaml().replace("clarification-restart", "clarification-exact")
+                flowYaml("clarification-exact", "result.txt", "done")
                         .replace("enabled: true", "enabled: true, assignee: TEAM_MEMBER"), "work");
-        var actor = userRepository.findByUsername("admin").orElseThrow();
         var qa = createTeamUser("clarification-qa", "qa", TeamRole.QA, project.getTeamId());
         var member = createTeamUser("clarification-member", "member", TeamRole.TEAM_MEMBER, project.getTeamId());
         var outsider = createTeamUser("clarification-outsider", "outsider", TeamRole.QA, createTeam("other").getId());
-        originalProbe.capacity = true;
-        UUID runId = start(project.getId(), flow.getCanonicalName(), actor);
-        UUID claimedRunId = start(project.getId(), exactFlow.getCanonicalName(), actor);
+        UUID runId = start(flow.getCanonicalName(), RunStatus.WAITING_GATE);
+        UUID claimedRunId = start(exactFlow.getCanonicalName(), RunStatus.WAITING_GATE);
         originalProbe.capacity = false;
         var attempt = executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work").getFirst();
         assertNotNull(attempt.getCheckpointRef());
+        assertNull(attempt.getStepSummaryJson());
         var first = openGate(runId);
-        assertTrue(clarifications.read(first.getId(), qa).canAnswer());
+        assertEquals(1, first.getClarificationTurn());
+        var firstQuestion = clarifications.read(first.getId(), qa);
+        assertTrue(firstQuestion.canAnswer());
+        assertEquals(firstQuestion.originalForm(), firstQuestion.summary().at("/clarification/form"));
+        assertFalse(Files.exists(attemptPath(runId, 1).resolve("clarification")));
+        assertFalse(Files.exists(attemptPath(runId, 1).resolve("result.txt")));
         assertThrows(NotFoundException.class, () -> clarifications.read(first.getId(), outsider));
         var answers = objectMapper.readTree("{\"answer\":\"keep\"}");
         UUID key = UUID.randomUUID();
@@ -102,6 +131,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         assertQueued(runRepository, runId, first.getId());
         assertEquals(GateStatus.SUBMITTED, gateInstanceRepository.findById(first.getId()).orElseThrow().getStatus());
         assertEquals("keep", clarifications.read(first.getId(), actor).filledForm().at("/fields/0/value").asText());
+        Files.delete(attemptPath(runId, 1).resolve("step-summary.json"));
 
         var claimedGate = openGate(claimedRunId);
         assertTrue(clarifications.read(claimedGate.getId(), member).canAnswer());
@@ -127,10 +157,12 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
             secondGateId = second.getId();
             assertNotEquals(first.getId(), secondGateId);
             assertEquals(attempt.getId(), second.getNodeExecutionId());
+            assertEquals(2, second.getClarificationTurn());
             assertEquals(decision.decisionId(),
                     clarifications.answer(first.getId(), first.getResourceVersion(), key, answers, actor).decisionId());
             assertEquals(GateStatus.AWAITING_INPUT, openGate(runId).getStatus());
         }
+        Files.delete(attemptPath(runId, 1).resolve("step-summary.json"));
 
         try (var restarted = restart()) {
             var probe = restarted.getBean(ClarificationProbe.class);
@@ -138,6 +170,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
             var freshGates = restarted.getBean(ExecutionClarificationUseCase.class);
             var second = freshGates.read(secondGateId, actor);
             assertTrue(second.canAnswer());
+            assertEquals("Who receives notification?", second.originalForm().at("/fields/0/label").asText());
             freshGates.answer(secondGateId, second.gate().getResourceVersion(), UUID.randomUUID(),
                     objectMapper.readTree("{\"answer\":\"owner\"}"), actor);
             assertQueued(freshRuns, runId, secondGateId);
@@ -151,33 +184,150 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
             assertEquals(attempt.getCheckpointRef(), completed.getCheckpointRef());
             assertEquals(SESSION_ID, completed.getAgentSessionId());
             assertEquals(NodeExecutionStatus.SUCCEEDED, completed.getStatus());
+            var summary = objectMapper.readTree(completed.getStepSummaryJson());
+            assertEquals("done", summary.path("status").asText());
+            assertEquals("on_done", summary.path("route").asText());
+            assertFalse(summary.has("clarification"));
             assertEquals(List.of(3), probe.turns(runId));
             assertEquals(1, executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "done").size());
             assertNull(terminal.getQueuedGateId());
             assertNull(terminal.getQueuedAt());
             assertNull(terminal.getQueuedReason());
-            assertEquals("keep owner", Files.readString(java.nio.file.Path.of(terminal.getWorkspaceRoot(),
-                    ".hgsdlc", "nodes", "work", "attempt-1", "result.txt")));
+            assertEquals("keep owner", Files.readString(attemptPath(runId, 1).resolve("result.txt")));
             assertEquals("keep", freshGates.read(first.getId(), actor).filledForm().at("/fields/0/value").asText());
             assertEquals("owner", freshGates.read(secondGateId, actor).filledForm().at("/fields/0/value").asText());
             assertTrue(freshGates.read(first.getId(), actor).originalForm().at("/fields/0/value").isNull());
         }
     }
 
-    private UUID start(UUID projectId, String flow, User actor) {
-        var run = runtime.createRun(new CreateRunCommand(projectId, "main", flow,
+    @Test
+    void reworkCarriesForwardTheFlowArtifactAndStartsWithACleanSummary() throws Exception {
+        var flow = createPublishedFlow("clarification-rework", flowYaml("clarification-rework", "clarification/spec.md", "review") + """
+                  - id: review
+                    title: Review
+                    type: human_approval
+                    execution_context: []
+                    assignee: TEAM_MEMBER
+                    on_approve: {transition: done}
+                    on_rework: {transition: work}
+                """, "work");
+        originalProbe.script = (request, summary) -> {
+            int attemptNo = request.execution().getAttemptNo();
+            int turnNo = request.clarificationTurn().turnNo();
+            Path spec = summary.resolveSibling("clarification/spec.md");
+            if (turnNo == 1) {
+                if (attemptNo == 2) {
+                    assertEquals("First spec", Files.readString(spec));
+                }
+                Files.writeString(summary, clarificationSummary(attemptNo, "Question for attempt " + attemptNo));
+            } else {
+                if (attemptNo == 1) {
+                    Files.createDirectories(spec.getParent());
+                    Files.writeString(spec, "First spec");
+                } else {
+                    Files.delete(spec);
+                }
+                Files.writeString(summary, doneSummary(attemptNo));
+            }
+            return "work recorded";
+        };
+
+        UUID runId = start(flow.getCanonicalName(), RunStatus.WAITING_GATE);
+        var first = openGate(runId);
+        answerAndDispatch(runId, first);
+        var review = waitForGateStatus(runId, Duration.ofSeconds(15), GateStatus.AWAITING_ASSIGNEE_DECISION);
+        var reviewExecution = executions.findById(review.getNodeExecutionId()).orElseThrow();
+        assertTrue(runScopeSnapshots.listRunScopeChanges(runRepository.findById(runId).orElseThrow(), reviewExecution)
+                .stream().map(RunScopeChangeEntry::path).anyMatch("nodes/work/attempt-1/clarification/spec.md"::equals));
+
+        runtime.requestRework(review.getId(), new ReworkGateCommand(review.getResourceVersion(), null,
+                "Revise the spec", true, "new_session", List.of()), UUID.randomUUID(), actor);
+
+        var second = waitForGateStatus(runId, Duration.ofSeconds(15), GateStatus.AWAITING_INPUT);
+        assertEquals(GateKind.AI_CLARIFICATION, second.getGateKind());
+        assertNotEquals(first.getNodeExecutionId(), second.getNodeExecutionId());
+        assertEquals(1, second.getClarificationTurn());
+        var secondQuestion = clarifications.read(second.getId(), actor);
+        assertEquals(2, secondQuestion.summary().path("attempt").asInt());
+        assertEquals("Question for attempt 2", secondQuestion.originalForm().at("/fields/0/label").asText());
+        assertEquals("Question for attempt 1", clarifications.read(first.getId(), actor).originalForm().at("/fields/0/label").asText());
+
+        answerAndDispatch(runId, second);
+        var failed = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.FAILED);
+        assertEquals("NODE_VALIDATION_FAILED", failed.getErrorCode());
+        assertTrue(failed.getErrorMessage().contains("clarification/spec.md"), failed.getErrorMessage());
+        assertNull(executions.findById(second.getNodeExecutionId()).orElseThrow().getStepSummaryJson());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("invalidClarifications")
+    void invalidRequestsFailBeforeOpeningAGate(String scenario, String summary, boolean stdoutOnly, boolean enabled) throws Exception {
+        String yaml = flowYaml("clarification-invalid", "result.txt", "done")
+                .replace("enabled: true", "enabled: " + enabled);
+        var flow = createPublishedFlow("clarification-invalid", yaml, "work");
+        originalProbe.script = (request, path) -> {
+            if (stdoutOnly) {
+                return "STEP_SUMMARY:\n```json\n" + summary + "\n```";
+            }
+            Files.writeString(path, summary);
+            return "work recorded";
+        };
+
+        UUID runId = start(flow.getCanonicalName(), RunStatus.FAILED);
+        assertEquals("AI_CLARIFICATION_INVALID", runRepository.findById(runId).orElseThrow().getErrorCode());
+        assertTrue(gateInstanceRepository.findByRunIdOrderByOpenedAtDesc(runId).isEmpty());
+    }
+
+    private static Stream<Arguments> invalidClarifications() {
+        String valid = clarificationSummary(1, "Who receives notification?");
+        return Stream.of(
+                Arguments.of("Missing form", "{\"step_id\":\"work\",\"attempt\":1,\"status\":\"needs_input\",\"actions\":[]}", false, true),
+                Arguments.of("Invalid form", valid.replace("human-form", "unknown"), false, true),
+                Arguments.of("Wrong step", valid.replace("\"work\"", "\"other\""), false, true),
+                Arguments.of("Wrong attempt", clarificationSummary(2, "Who receives notification?"), false, true),
+                Arguments.of("Only stdout", valid, true, true),
+                Arguments.of("Clarification disabled", valid, false, false));
+    }
+
+    @Test
+    void needsInputStatusWithoutAFormStillUsesTheOrdinaryRouteWhenDisabled() throws Exception {
+        var flow = createPublishedFlow("clarification-disabled", flowYaml("clarification-disabled", "result.txt", "done")
+                .replace("enabled: true", "enabled: false"), "work");
+        originalProbe.script = (request, summary) -> {
+            Files.writeString(summary.resolveSibling("result.txt"), "Finished");
+            Files.writeString(summary, doneSummary(1).replace("\"status\":\"done\"", "\"status\":\"needs_input\""));
+            return "work recorded";
+        };
+
+        UUID runId = start(flow.getCanonicalName(), RunStatus.COMPLETED);
+        assertTrue(gateInstanceRepository.findByRunIdOrderByOpenedAtDesc(runId).isEmpty());
+    }
+
+    private UUID start(String flow, RunStatus expectedStatus) {
+        var run = runtime.createRun(new CreateRunCommand(project.getId(), "main", flow,
                 "Restart clarification", "run_console", "isolated_attempt_sessions", "local", "require_all_gates",
                 null, Map.of(), List.of(), true, null, null, List.of("main"), Map.of(), "main", Map.of(),
                 null, false, List.of(), List.of(), Map.of(), null), actor);
         runtime.startRun(run.getId());
         var started = runRepository.findById(run.getId()).orElseThrow();
-        assertEquals(RunStatus.WAITING_GATE, started.getStatus(), () -> executions
+        assertEquals(expectedStatus, started.getStatus(), () -> executions
                 .findByRunIdOrderByStartedAtAsc(run.getId()).stream()
                 .map(execution -> execution.getErrorCode() + ": " + execution.getErrorMessage()).toList().toString());
         return run.getId();
     }
 
-    private ru.hgd.sdlc.domain.execution.GateInstanceEntity openGate(UUID runId) {
+    private void answerAndDispatch(UUID runId, GateInstanceEntity gate) throws Exception {
+        clarifications.answer(gate.getId(), gate.getResourceVersion(), UUID.randomUUID(),
+                objectMapper.readTree("{\"answer\":\"keep\"}"), actor);
+        assertTrue(runtime.tryDispatchQueuedRunStep(runId));
+    }
+
+    private Path attemptPath(UUID runId, int attemptNo) {
+        return Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot(),
+                ".hgsdlc", "nodes", "work", "attempt-" + attemptNo);
+    }
+
+    private GateInstanceEntity openGate(UUID runId) {
         return gateInstanceRepository.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, List.of(GateStatus.AWAITING_INPUT))
                 .orElseThrow();
     }
@@ -223,6 +373,7 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
 
     static class ClarificationProbe implements BeanPostProcessor {
         volatile boolean capacity;
+        volatile TurnScript script = ClarificationProbe::restartTurn;
         private final List<AcpRuntimePort.NodeTurnRequest> turns = new CopyOnWriteArrayList<>();
 
         List<Integer> turns(UUID runId) {
@@ -238,51 +389,70 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
             var acp = spy((AcpRuntimePort) bean);
             doAnswer(call -> {
                 AcpRuntimePort.NodeTurnRequest request = call.getArgument(0);
-                var turn = request.clarificationTurn();
-                assertNotNull(turn);
-                var attempt = request.runWorkspaceRoot().resolve(".hgsdlc/nodes/work/attempt-1");
+                var attempt = request.runWorkspaceRoot().resolve(".hgsdlc/nodes/work/attempt-" + request.execution().getAttemptNo());
                 var summary = attempt.resolve("step-summary.json");
-                var form = attempt.resolve("clarification/questions.form.json");
-                assertFalse(Files.exists(summary));
-                assertFalse(Files.exists(form));
-                if (turn.turnNo() > 1) {
-                    assertEquals(AcpSessionOperation.LOAD_SESSION, request.sessionOperation());
-                    assertEquals(SESSION_ID, request.sessionId());
-                    assertEquals(turn.turnNo() == 2 ? "keep" : "owner", turn.reply());
+                assertFalse(Files.exists(summary), "Every ACP turn must start with a clean step summary");
+                var turn = request.clarificationTurn();
+                if (turn != null) {
+                    turn.onSessionReady().accept(SESSION_ID);
                 }
-                turn.onSessionReady().accept(SESSION_ID);
-                if (turn.turnNo() < 3) {
-                    String question = turn.turnNo() == 1 ? "What to do with the duplicate?" : "Who receives notification?";
-                    Files.writeString(form, """
-                            {"kind":"human-form","version":"1","title":"Question","fields":[
-                              {"id":"answer","type":"text","label":"%s","required":true,"value":null}
-                            ]}
-                            """.formatted(question));
-                    Files.writeString(summary, """
-                            {"step_id":"work","attempt":1,"status":"needs_input",
-                             "actions":["Checked the request"],"clarification":{"form_path":"clarification/questions.form.json"}}
-                            """);
-                    if (turn.turnNo() == 2) {
-                        Files.writeString(attempt.resolve("result.txt"), turn.reply());
-                    }
-                } else {
-                    Files.writeString(attempt.resolve("result.txt"), " " + turn.reply(), java.nio.file.StandardOpenOption.APPEND);
-                    Files.writeString(summary, """
-                            {"step_id":"work","attempt":1,"status":"done","actions":["Recorded both answers"]}
-                            """);
-                }
+                String text = script.execute(request, summary);
                 turns.add(request);
-                return new AcpTurnResult(SESSION_ID, null, "end_turn", "work recorded");
+                return new AcpTurnResult(SESSION_ID, null, "end_turn", text);
             }).when(acp).executeNodeTurn(any());
             return acp;
         }
+
+        private static String restartTurn(AcpRuntimePort.NodeTurnRequest request, Path summary) throws IOException {
+            var turn = request.clarificationTurn();
+            assertNotNull(turn);
+            if (turn.turnNo() > 1) {
+                assertEquals(AcpSessionOperation.LOAD_SESSION, request.sessionOperation());
+                assertEquals(SESSION_ID, request.sessionId());
+                assertEquals(turn.turnNo() == 2 ? "keep" : "owner", turn.reply());
+            }
+            Path result = summary.resolveSibling("result.txt");
+            switch (turn.turnNo()) {
+                case 1 -> Files.writeString(summary, clarificationSummary(1, "What to do with the duplicate?"));
+                case 2 -> {
+                    Files.writeString(summary, clarificationSummary(1, "Who receives notification?"));
+                    Files.writeString(result, turn.reply());
+                }
+                case 3 -> {
+                    Files.writeString(result, " " + turn.reply(), StandardOpenOption.APPEND);
+                    Files.writeString(summary, doneSummary(1));
+                }
+                default -> fail("Unexpected clarification turn " + turn.turnNo());
+            }
+            return "work recorded";
+        }
     }
 
-    private static String flowYaml() {
+    private interface TurnScript {
+        String execute(AcpRuntimePort.NodeTurnRequest request, Path summary) throws IOException;
+    }
+
+    private static String clarificationSummary(int attemptNo, String question) {
         return """
-                id: clarification-restart
+                {"step_id":"work","attempt":%d,"status":"needs_input","actions":["Checked the request"],"clarification":{
+                  "form":{"kind":"human-form","version":"1","title":"Question","fields":[
+                    {"id":"answer","type":"text","label":"%s","required":true,"value":null}
+                  ]}
+                }}
+                """.formatted(attemptNo, question);
+    }
+
+    private static String doneSummary(int attemptNo) {
+        return """
+                {"step_id":"work","attempt":%d,"status":"done","route":"on_done","actions":["Recorded the answers"]}
+                """.formatted(attemptNo);
+    }
+
+    private static String flowYaml(String id, String artifactPath, String successNode) {
+        return """
+                id: %s
                 version: "1.0"
-                canonical_name: clarification-restart@1.0
+                canonical_name: %s@1.0
                 title: Clarification restart
                 start_node_id: work
                 failure_node_id: failed
@@ -290,15 +460,15 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
                   - id: work
                     title: Work
                     type: ai
-                    routing_type: static
+                    routing_type: dynamic
                     clarification: {enabled: true}
                     execution_context: []
                     instruction: Record the answers
                     skill_refs: []
                     produced_artifacts:
-                      - {scope: run, path: result.txt, required: true}
+                      - {scope: run, path: "**/%s", required: true}
                     expected_mutations: []
-                    on_success: {transition: done}
+                    on_done: {transition: %s}
                   - id: done
                     title: Done
                     type: terminal
@@ -312,6 +482,6 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
                     execution_context: []
                     produced_artifacts: []
                     expected_mutations: []
-                """;
+                """.formatted(id, id, artifactPath, successNode);
     }
 }

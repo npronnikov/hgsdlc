@@ -24,6 +24,7 @@ import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentPort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.support.AiClarificationPaths;
 import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -114,6 +115,7 @@ class AiNodeExecutionServiceTest {
                 mcpWorkspaceMaterializer,
                 List.of(codingAgentPort)
         );
+        service.setClarificationSupport(Mockito.mock(AiClarificationPaths.class), null);
     }
 
     @Test
@@ -328,6 +330,7 @@ class AiNodeExecutionServiceTest {
                 runWorkspaceBootstrap,
                 List.of(codingAgentPort, openCodePort)
         );
+        openCodeService.setClarificationSupport(Mockito.mock(AiClarificationPaths.class), null);
         UUID runId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()

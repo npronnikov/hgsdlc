@@ -143,7 +143,7 @@ public class RunScopeSnapshotService {
     }
 
     private boolean isNoisyRuntimePath(String path) {
-        if (!path.startsWith("nodes/") || AiClarificationPaths.isServicePath(path)) {
+        if (!path.startsWith("nodes/")) {
             return true;
         }
         return path.endsWith("/agent.stdout.log")

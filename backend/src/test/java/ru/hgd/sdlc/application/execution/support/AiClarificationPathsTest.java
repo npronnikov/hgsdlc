@@ -15,10 +15,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class AiClarificationPathsTest {
-    private static final String FORM = """
-            {"kind":"human-form","version":"1","title":"Question","fields":[
-              {"id":"request","type":"text","label":"What?","required":true,"value":null}
-            ]}
+    private static final String SUMMARY = """
+            {"step_id":"implement","attempt":1,"status":"needs_input","actions":[],
+             "clarification":{"form":{"kind":"human-form","version":"1","title":"Question","fields":[
+               {"id":"request","type":"text","label":"What?","required":true,"value":null}
+             ]}}}
             """;
 
     @TempDir
@@ -28,29 +29,31 @@ class AiClarificationPathsTest {
     private final AiClarificationPaths clarificationPaths = new AiClarificationPaths(paths, files, new ObjectMapper());
 
     @Test
-    void resetsTurnFilesWithoutChangingTheAttemptOrProject() throws Exception {
+    void resetsOnlyTheCurrentAttemptSummary() throws Exception {
         RunEntity run = RunEntity.builder().workspaceRoot(workspace.toString()).build();
         NodeExecutionEntity first = NodeExecutionEntity.builder().nodeId("implement").attemptNo(1).build();
         NodeExecutionEntity second = NodeExecutionEntity.builder().nodeId("implement").attemptNo(2).build();
         Path firstRoot = paths.resolveNodeExecutionRoot(run, first);
         Path secondRoot = paths.resolveNodeExecutionRoot(run, second);
-        Path projectForm = paths.resolveProjectRoot(run).resolve(AiClarificationPaths.FORM_PATH);
-        Files.createDirectories(projectForm.getParent());
-        Files.writeString(projectForm, "project copy");
+        Path projectSummary = paths.resolveProjectRoot(run).resolve("step-summary.json");
+        Files.createDirectories(projectSummary.getParent());
+        Files.writeString(projectSummary, "project copy");
+        Path spec = firstRoot.resolve("clarification/spec.md");
+        Files.createDirectories(spec.getParent());
+        Files.writeString(spec, "Flow artifact");
+        Files.writeString(firstRoot.resolve("step-summary.json"), SUMMARY);
+        Files.writeString(secondRoot.resolve("step-summary.json"), "{}");
 
-        clarificationPaths.prepareTurn(run, first);
-        Files.writeString(firstRoot.resolve(AiClarificationPaths.FORM_PATH), FORM);
-        Files.writeString(firstRoot.resolve("step-summary.json"), "{}");
-        Files.writeString(firstRoot.resolve("product.json"), "{}");
         clarificationPaths.prepareTurn(run, second);
 
-        assertThat(clarificationPaths.readForm(run, first).path("title").asText()).isEqualTo("Question");
-        assertThat(secondRoot.resolve(AiClarificationPaths.FORM_PATH)).doesNotExist();
+        assertThat(clarificationPaths.readSummaryIfPresent(run, first).at("/clarification/form/title").asText())
+                .isEqualTo("Question");
+        assertThat(clarificationPaths.readSummaryIfPresent(run, second)).isNull();
+        assertThat(secondRoot.resolve("clarification")).doesNotExist();
         clarificationPaths.prepareTurn(run, first);
-        assertThat(firstRoot.resolve(AiClarificationPaths.FORM_PATH)).doesNotExist();
         assertThat(firstRoot.resolve("step-summary.json")).doesNotExist();
-        assertThat(firstRoot.resolve("product.json")).exists();
-        assertThat(projectForm).hasContent("project copy");
+        assertThat(spec).hasContent("Flow artifact");
+        assertThat(projectSummary).hasContent("project copy");
     }
 
     @Test
@@ -58,29 +61,55 @@ class AiClarificationPathsTest {
         RunEntity run = RunEntity.builder().workspaceRoot(workspace.toString()).build();
         NodeExecutionEntity execution = NodeExecutionEntity.builder().nodeId("../other/attempt-1").attemptNo(1).build();
 
-        assertThat(clarificationPaths.workspaceAvailable(run, execution)).isFalse();
         assertThatThrownBy(() -> clarificationPaths.prepareTurn(run, execution))
                 .isInstanceOf(ValidationException.class);
     }
 
     @Test
-    void refusesSymlinksInTheFormPathAndAttemptDirectory() throws Exception {
+    void refusesSymlinksInTheSummaryPathAndAttemptDirectory() throws Exception {
         RunEntity run = RunEntity.builder().workspaceRoot(workspace.toString()).build();
         NodeExecutionEntity execution = NodeExecutionEntity.builder().nodeId("implement").attemptNo(1).build();
         Path attempt = paths.resolveNodeExecutionRoot(run, execution);
-        Path otherForm = Files.writeString(workspace.resolve("other.form.json"), FORM);
-        clarificationPaths.prepareTurn(run, execution);
-        Path form = attempt.resolve(AiClarificationPaths.FORM_PATH);
-        Files.createSymbolicLink(form, otherForm);
+        Path otherSummary = Files.writeString(workspace.resolve("step-summary.json"), SUMMARY);
+        Path summary = attempt.resolve("step-summary.json");
+        Files.createSymbolicLink(summary, otherSummary);
 
-        assertThatThrownBy(() -> clarificationPaths.readForm(run, execution))
+        assertThatThrownBy(() -> clarificationPaths.readSummaryIfPresent(run, execution))
                 .isInstanceOf(ValidationException.class);
-        Files.delete(form);
-        Files.delete(form.getParent());
-        Files.createSymbolicLink(form.getParent(), workspace);
-        assertThat(clarificationPaths.workspaceAvailable(run, execution)).isFalse();
+        clarificationPaths.prepareTurn(run, execution);
+        Files.delete(attempt);
+        Files.createSymbolicLink(attempt, workspace);
+        assertThatThrownBy(() -> clarificationPaths.readSummaryIfPresent(run, execution))
+                .isInstanceOf(ValidationException.class);
         assertThatThrownBy(() -> clarificationPaths.prepareTurn(run, execution))
                 .isInstanceOf(ValidationException.class);
-        assertThat(otherForm).exists();
+        assertThat(otherSummary).hasContent(SUMMARY);
+    }
+
+    @Test
+    void enforcesOrdinarySummaryLimit() throws Exception {
+        String summary = """
+                {"step_id":"implement","attempt":1,"status":"done","actions":[]}
+                """;
+        assertSummarySizeLimit(summary, 1536 * 1024, "1.5 MiB");
+    }
+
+    @Test
+    void allowsLargerSummaryForAnEmbeddedClarification() throws Exception {
+        assertSummarySizeLimit(SUMMARY, 3 * 1024 * 1024, "3 MiB");
+    }
+
+    private void assertSummarySizeLimit(String json, int limit, String limitDescription) throws Exception {
+        RunEntity run = RunEntity.builder().workspaceRoot(workspace.toString()).build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder().nodeId("implement").attemptNo(1).build();
+        Path summary = paths.resolveNodeExecutionRoot(run, execution).resolve("step-summary.json");
+        String atLimit = json + " ".repeat(limit - json.length());
+        Files.writeString(summary, atLimit);
+        assertThat(clarificationPaths.readSummaryIfPresent(run, execution)).isNotNull();
+
+        Files.writeString(summary, atLimit + " ");
+        assertThatThrownBy(() -> clarificationPaths.readSummaryIfPresent(run, execution))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining(limitDescription);
     }
 }

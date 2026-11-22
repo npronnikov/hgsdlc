@@ -15,11 +15,14 @@ import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.RoleAssignments;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.catalog.workflow.RoutingType;
+import ru.hgd.sdlc.domain.catalog.workflow.StepSummaryFile;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.project.RepositoryAlias;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.LogicalPathUtil;
 
 import java.util.*;
+import java.util.regex.PatternSyntaxException;
 
 @Component
 public class FlowValidator {
@@ -903,6 +906,9 @@ public class FlowValidator {
                     errors.add("produced_artifacts scope is required: " + node.getId());
                 } else if (!Set.of("project", "run").contains(scope)) {
                     errors.add("Unsupported produced_artifacts scope: " + node.getId());
+                } else if ("run".equals(scope) && targetsStepSummary(normalizePath(entry.getPath()))) {
+                    errors.add("produced_artifacts path conflicts with reserved run file " + StepSummaryFile.NAME
+                            + ": " + node.getId() + " -> " + entry.getPath());
                 }
                 if (Set.of(NodeKind.AI, NodeKind.COMMAND).contains(nodeKind) && Boolean.TRUE.equals(entry.getModifiable())) {
                     errors.add("produced_artifacts modifiable=true is not supported for ai/command nodes: " + node.getId());
@@ -934,6 +940,17 @@ public class FlowValidator {
                     errors.add("expected_mutations node_id is only allowed for glob paths: " + node.getId());
                 }
             }
+        }
+    }
+
+    private boolean targetsStepSummary(String path) {
+        if (StepSummaryFile.isReservedPath(path)) {
+            return true;
+        }
+        try {
+            return isGlobPattern(path) && LogicalPathUtil.matchesGlob(path, StepSummaryFile.NAME);
+        } catch (PatternSyntaxException ex) {
+            return false;
         }
     }
 

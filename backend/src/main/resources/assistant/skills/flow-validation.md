@@ -35,11 +35,14 @@ description: "Что отбраковывает флоу и почему. Схе
 - `human_input` `execution_context`: `type=artifact_ref`, `scope=run`, `transfer_mode=by_ref`, `node_id` обязателен, ≥1 `modifiable: true`. `produced_artifacts` обязаны ТОЧНО совпадать с modifiable-множеством (лишние/недостающие → ошибка; коллизия `path`×`node_id` → ошибка). Modifiable-артефакт обязан приходить от ПРЯМОГО предшественника, объявившего его в `produced_artifacts`; гейт БЕЗ предшественников (напр. стартовый) — всегда ошибка валидации: submit гейта требует ≥1 modifiable-артефакта, а без предшественников resolver всегда даёт пустой набор («human_input without predecessor nodes cannot be submitted at runtime»); согласование artifact_ref↔produced проверяется только у human_input — рассинхрон у ai-нод ловится лишь в рантайме (`MISSING_EXECUTION_CONTEXT`).
 - `expected_mutations`: `scope` только `project`; `node_id` только для glob-путей (с `*`). Glob в ИМЕНИ файла запрещён; в каталоге — ок.
 - `produced_artifacts.modifiable: true` запрещён для ai/command. `transfer_mode: by_value` — только ai.
+- `step-summary.json` в корне попытки зарезервирован runtime. `produced_artifacts` с `scope: run` отклоняет точный путь и glob, который захватывает этот файл. Одноимённый файл в подкаталоге или репозитории допустим.
 - `multirepository: true` → все project-пути вида `alias:path`; `false` → `alias:path` запрещён, путь относительный без `..` и без ведущего `/`.
 
 ## Куда смотреть за route (step-summary)
-AI dynamic выбирает ветку через поле `route` в step-summary. Источник step-summary — ПРИОРИТЕТНО файл `step-summary.json` в рутине ноды; иначе stdout-маркер `STEP_SUMMARY:` + блок ```` ```json ````. Значение `route` должно дословно совпадать с ключом handler (с `on_`). Инструкция ai-ноды должна указывать агенту ГДЕ и КАК эммитить `route`.
-- Контракт step-summary ai-ноды: обязательны `step_id` (string), `attempt` (int≥1), `status`, `actions` (массив string). При обычном завершении dynamic также обязателен `route`. При доступном уточнении ход с `status: needs_input` и `clarification.form_path: clarification/questions.form.json` открывает форму и ожидает ответ внутри той же попытки. Runtime подставляет пути и шаблоны автоматически.
+AI dynamic выбирает ветку через поле `route` в `step-summary.json` в каталоге текущей попытки. Если файла нет, обычный итог можно вернуть в stdout после маркера `STEP_SUMMARY:` в блоке ```` ```json ````. Значение `route` должно дословно совпадать с ключом handler (с `on_`).
+- Обязательные поля AI-итога — `step_id` (string), `attempt` (int≥1), `status` (string), `actions` (массив string). При завершении dynamic также обязателен `route`.
+- Если уточнения доступны, агент записывает `status: needs_input` и объект `clarification.form` (`human-form` версии `1`) в свежий `step-summary.json` с ID ноды и номером текущей попытки. Runtime подставляет путь и шаблон автоматически. Проверки обязательных выходов и маршрута выполняются при финальном `done`.
+- Максимальный размер обычного AI-итога — 1,5 МиБ. Для `needs_input` со встроенной формой предел составляет 3 МиБ.
 
 ## Runtime-коды (при ЗАПУСКЕ, не при сохранении) → причина → фикс
 | Код | Причина | Фикс |
@@ -48,6 +51,7 @@ AI dynamic выбирает ветку через поле `route` в step-summa
 | `TEMPLATE_VAR_UNRESOLVED` | нет переменной без `!`-дефолта | добавь `!"default"`, упорядочь граф |
 | `TRANSITION_NOT_FOUND` | AI dynamic route==null / route не среди handlers / невалидный session_policy / пустой target | объяви handler, сверь имя route, проверь target id |
 | `NODE_SUMMARY_VALIDATION_FAILED` | step-summary не прошёл per-kind схему / command summary без route | приведи step-summary к схеме, добавь route |
+| `AI_CLARIFICATION_INVALID` | отсутствующая или невалидная форма, неверная попытка, запрос только в stdout или уточнения выключены | сверь доступность уточнений и запиши встроенную форму в `step-summary.json` текущей попытки |
 | `MAX_LOOP_COUNT_EXCEEDED` | SUCCEEDED-прогоны ноды превысили `max_loop_count` (`3` → 4-й проход роняет цикл) | увеличь лимит; run идёт implicit failure в `failure_node_id` |
 | `COMMAND_EXECUTION_FAILED` | exit-code не в `success_exit_codes` | проверь скрипт / расширь `success_exit_codes` |
 | `AGENT_SESSION_RESUME_FAILED` | `resume_previous_session` без prior AI-сессии | смени на `new_session` или обеспечь prior сессию |

@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.ExecutionTraceBuilder;
+import ru.hgd.sdlc.application.execution.support.AiClarificationForm;
 import ru.hgd.sdlc.application.execution.support.AiClarificationPaths;
 import ru.hgd.sdlc.application.execution.support.AiClarificationPolicy;
 import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
@@ -192,12 +193,10 @@ public class AiNodeExecutionService {
         FlowModel flowModel = parseFlowSnapshot(run);
         renderAiNodeInstructionTemplate(run, flowModel, node);
         boolean clarificationAvailable = AiClarificationPolicy.isAvailable(run, node);
-        if (clarificationAvailable) {
-            prepareClarificationTurn(run, execution);
-        }
         ReworkContext reworkContext = resolveReworkContext(run, node, flowModel, execution);
         AttemptArtifactPolicy attemptArtifactPolicy = nodeExecutionSupportService.resolveAttemptArtifactPolicy(run, node, execution);
         nodeExecutionSupportService.carryForwardRunScopedProducedArtifacts(run, node, execution, attemptArtifactPolicy);
+        prepareTurn(run, execution, clarificationAvailable);
         List<Map<String, Object>> resolvedContext = nodeExecutionSupportService.resolveExecutionContext(run, node);
         List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress = loadWorkflowProgress(run);
         CodingAgentPort strategy = resolveCodingAgentStrategy(flowModel);
@@ -288,7 +287,7 @@ public class AiNodeExecutionService {
         } catch (JsonProcessingException | IllegalArgumentException ex) {
             throw clarificationFailure("AI attempt baseline is unavailable");
         }
-        prepareClarificationTurn(run, execution);
+        prepareTurn(run, execution, true);
         FlowModel flow = parseFlowSnapshot(run);
         String codingAgent = resolveCodingAgentStrategy(flow).codingAgent();
         Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
@@ -448,41 +447,17 @@ public class AiNodeExecutionService {
         if (clarificationAvailable && !persistAttemptState(run, execution, baseline.withActiveNanos(activeNanos))) {
             return false;
         }
-        JsonNode currentFileSummary = null;
-        if (clarificationAvailable) {
-            try {
-                currentFileSummary = clarificationPaths.readSummaryIfPresent(run, execution);
-            } catch (ValidationException ex) {
-                throw clarificationFailure(ex.getMessage());
-            }
-        }
+        JsonNode currentFileSummary = readTurnSummary(run, execution, clarificationAvailable);
         String stepSummaryJson = currentFileSummary == null
-                ? nodeExecutionSupportService.extractStepSummary(run, execution, agentResult.text())
+                ? nodeExecutionSupportService.extractStepSummaryFromStdout(agentResult.text())
                 : currentFileSummary.toString();
         JsonNode summary = currentFileSummary == null ? readSummary(stepSummaryJson) : currentFileSummary;
         if (summary != null && "needs_input".equals(summary.path("status").textValue())) {
             if (clarificationAvailable) {
-                if (currentFileSummary == null || !node.getId().equals(summary.path("step_id").textValue())
-                        || !summary.path("attempt").isIntegralNumber()
-                        || !summary.path("attempt").canConvertToInt()
-                        || execution.getAttemptNo() != summary.path("attempt").intValue()
-                        || !AiClarificationPaths.FORM_PATH.equals(summary.path("clarification").path("form_path").textValue())) {
-                    throw clarificationFailure("The summary must identify this attempt and its issued clarification form");
-                }
-                JsonNode form;
-                try {
-                    form = clarificationPaths.readForm(run, execution);
-                } catch (ValidationException ex) {
-                    throw clarificationFailure(ex.getMessage());
-                }
-                nodeExecutionSupportService.validateStepSummaryOrThrow(
-                        stepSummaryJson, NodeKind.AI, node.getId(), execution.getAttemptNo());
-                var assignee = AiClarificationPolicy.assignee(node);
-                clarificationGates.open(run.getId(), execution.getId(), turnNo,
-                        assignee == null ? null : assignee.name(), form, summary);
+                openClarification(run, node, execution, turnNo, currentFileSummary, stepSummaryJson);
                 return false;
             }
-            if (summary.path("clarification").has("form_path")) {
+            if (summary.path("clarification").has("form")) {
                 throw clarificationFailure("Clarification is disabled for this node");
             }
         }
@@ -632,12 +607,45 @@ public class AiNodeExecutionService {
         }
     }
 
-    private void prepareClarificationTurn(RunEntity run, NodeExecutionEntity execution) {
+    private void prepareTurn(RunEntity run, NodeExecutionEntity execution, boolean clarificationAvailable) {
         try {
             clarificationPaths.prepareTurn(run, execution);
         } catch (ValidationException ex) {
+            throw clarificationAvailable ? clarificationFailure(ex.getMessage())
+                    : new RunStepService.NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
+        }
+    }
+
+    private JsonNode readTurnSummary(RunEntity run, NodeExecutionEntity execution, boolean clarificationAvailable) {
+        try {
+            return clarificationPaths.readSummaryIfPresent(run, execution);
+        } catch (ValidationException ex) {
+            throw clarificationAvailable ? clarificationFailure(ex.getMessage())
+                    : new RunStepService.NodeFailureException("NODE_SUMMARY_VALIDATION_FAILED", ex.getMessage(), false);
+        }
+    }
+
+    private void openClarification(RunEntity run, NodeModel node, NodeExecutionEntity execution, int turnNo,
+                                   JsonNode summary, String stepSummaryJson) {
+        if (summary == null) {
+            throw clarificationFailure("Clarification must be written to the current step-summary.json");
+        }
+        JsonNode attempt = summary.path("attempt");
+        if (!node.getId().equals(summary.path("step_id").textValue()) || !attempt.isIntegralNumber()
+                || !attempt.canConvertToInt() || execution.getAttemptNo() != attempt.intValue()) {
+            throw clarificationFailure("The summary must identify this AI attempt");
+        }
+        JsonNode form = summary.path("clarification").path("form");
+        try {
+            AiClarificationForm.validate(form);
+        } catch (ValidationException ex) {
             throw clarificationFailure(ex.getMessage());
         }
+        nodeExecutionSupportService.validateStepSummaryOrThrow(
+                stepSummaryJson, NodeKind.AI, node.getId(), execution.getAttemptNo());
+        var assignee = AiClarificationPolicy.assignee(node);
+        clarificationGates.open(run.getId(), execution.getId(), turnNo,
+                assignee == null ? null : assignee.name(), form, summary);
     }
 
     private boolean persistAttemptState(RunEntity run, NodeExecutionEntity execution, AttemptState state) {

@@ -239,6 +239,10 @@ public class NodeExecutionSupportService {
         return stepSummaryService.extractStepSummary(run, execution, stdout);
     }
 
+    public String extractStepSummaryFromStdout(String stdout) {
+        return stepSummaryService.extractStepSummaryFromStdout(stdout);
+    }
+
     public Path resolveStepSummaryPath(RunEntity run, NodeExecutionEntity execution) {
         return stepSummaryService.resolveStepSummaryPath(run, execution);
     }

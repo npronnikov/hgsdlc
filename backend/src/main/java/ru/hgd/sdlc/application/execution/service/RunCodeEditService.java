@@ -10,7 +10,6 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.support.ContentHashing;
-import ru.hgd.sdlc.application.execution.support.AiClarificationPaths;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
@@ -84,10 +83,6 @@ public class RunCodeEditService {
         Path resolved = resolveWorkspacePath(run, projectRoot, sanitized);
         if (run.getStatus().blocksWorkspaceEdit()) {
             throw new ConflictException("workspace_busy: run is executing or queued for an AI node");
-        }
-        Path runScope = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run));
-        if (AiClarificationPaths.resolvesToServicePath(runScope, resolved)) {
-            throw new NotFoundException("File not found: " + sanitized);
         }
         if (!workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
             throw new NotFoundException("File not found: " + sanitized);

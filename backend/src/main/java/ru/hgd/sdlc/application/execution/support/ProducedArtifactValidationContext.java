@@ -90,22 +90,17 @@ public class ProducedArtifactValidationContext {
     }
 
     public boolean exists(Path path) {
-        return !isReservedExplicitPath() && workspacePort.exists(path);
+        return workspacePort.exists(path);
     }
 
     public String checksum(Path path) {
-        return isReservedExplicitPath() ? null : workspaceFs.fileChecksumOrNull(path);
+        return workspaceFs.fileChecksumOrNull(path);
     }
 
     public List<Path> globMatches() {
         String pattern = globPattern == null ? requirement.getPath() : globPattern;
         try {
             List<Path> matches = workspacePort.glob(globBase, pattern);
-            if (isRunScope()) {
-                matches = matches.stream()
-                        .filter(match -> !AiClarificationPaths.isAttemptServicePath(relativeToBase(match)))
-                        .toList();
-            }
             if (matches.size() > maxGlobMatchesPerPattern) {
                 throw new RunStepService.NodeFailureException(
                         "GLOB_RESULT_TOO_LARGE",
@@ -121,14 +116,6 @@ public class ProducedArtifactValidationContext {
                     true
             );
         }
-    }
-
-    private boolean isReservedExplicitPath() {
-        return explicitPath != null && isRunScope() && AiClarificationPaths.isAttemptServicePath(requirement.getPath());
-    }
-
-    private boolean isRunScope() {
-        return !"project".equals(artifactPathResolver.defaultScope(requirement.getScope()));
     }
 
     public String relativeToBase(Path match) {

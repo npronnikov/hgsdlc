@@ -13,9 +13,9 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 import ru.hgd.sdlc.application.execution.service.RunUserFileService;
-import ru.hgd.sdlc.application.execution.support.AiClarificationPaths;
 import ru.hgd.sdlc.application.execution.support.AiClarificationPolicy;
 import ru.hgd.sdlc.domain.catalog.workflow.RoutingType;
+import ru.hgd.sdlc.domain.catalog.workflow.StepSummaryFile;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
@@ -120,10 +120,10 @@ public class AgentPromptBuilder {
     }
 
     private String renderPrompt(AgentInput a, PromptTexts texts, String attemptNodeId, boolean clarificationAvailable) {
-        String summaryPath = runScopeArtifactPath(attemptNodeId, a.attemptNo(), "step-summary.json");
+        String summaryPath = runScopeArtifactPath(attemptNodeId, a.attemptNo(), StepSummaryFile.NAME);
         String rendered = promptTemplate
                 .replace(CLARIFICATION_SECTION_TOKEN,    clarificationAvailable
-                        ? buildClarificationSection(a, texts, summaryPath, attemptNodeId) : "")
+                        ? buildClarificationSection(a, texts, summaryPath) : "")
                 .replace(SYSTEM_INTRO_SECTION_TOKEN,      buildSystemIntroSection(texts, clarificationAvailable))
                 .replace(WORKFLOW_PROGRESS_SECTION_TOKEN, buildWorkflowProgressSection(a.workflowProgress(), a.stepId(), a.attemptNo(), texts))
                 .replace(TASK_SECTION_TOKEN,              buildTaskSection(a.task(), texts))
@@ -232,10 +232,8 @@ public class AgentPromptBuilder {
                 .stripTrailing() + "\n\n";
     }
 
-    private String buildClarificationSection(AgentInput input, PromptTexts texts, String summaryPath, String attemptNodeId) {
+    private String buildClarificationSection(AgentInput input, PromptTexts texts, String summaryPath) {
         return texts.clarification()
-                .replace("{clarification_form_path}", runScopeArtifactPath(attemptNodeId, input.attemptNo(), AiClarificationPaths.FORM_PATH))
-                .replace("{form_path}", AiClarificationPaths.FORM_PATH)
                 .replace("{step_summary_path}", summaryPath)
                 .replace("{step_id}", jsonStringContents(input.stepId()))
                 .replace("{attempt_no}", String.valueOf(input.attemptNo()))

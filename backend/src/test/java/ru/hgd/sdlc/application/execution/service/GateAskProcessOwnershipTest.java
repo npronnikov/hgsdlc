@@ -26,7 +26,6 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
-import ru.hgd.sdlc.application.execution.support.AiClarificationPaths;
 import ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
@@ -111,9 +110,6 @@ class GateAskProcessOwnershipTest {
         when(executions.findByIdAndRunId(attempt.getId(), run.getId())).thenReturn(Optional.of(attempt));
         when(executions.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), attempt.getNodeId()))
                 .thenReturn(Optional.of(attempt));
-        var paths = mock(AiClarificationPaths.class);
-        when(paths.workspaceAvailable(run, attempt)).thenReturn(true);
-
         var processes = new AcpProcessManager(settings, workspacePaths, runs, mapper, event -> {}, launcher);
         var adapter = new AcpRuntimeAdapter(processes, settings, mapper);
         var continuationProcess = stubProcess(continuation, attempt.getAgentSessionId());
@@ -143,7 +139,7 @@ class GateAskProcessOwnershipTest {
         }).when(steps).continueClarification(eq(run.getId()), eq(attempt.getId()), eq(1), anyString());
         var state = mock(RunStateTxService.class);
         var clarifications = new AiClarificationGateService(runs, executions, gates, null, null, null,
-                state, paths, null, mapper);
+                state, null, mapper);
         runtime = new RuntimeCommandService(null, steps, null, null, gateAsk, null, queuedTasks::add, null, null);
         runtime.setEpochCoordination(new DebugWorkerEpochService(runs), new RunWorkflowLockService());
         runtime.setQueuedRunCoordination(runs, state);

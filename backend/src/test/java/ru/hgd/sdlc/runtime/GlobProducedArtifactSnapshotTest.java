@@ -5,6 +5,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -130,6 +132,48 @@ class GlobProducedArtifactSnapshotTest extends RuntimeIntegrationTestBase {
 
         Assertions.assertEquals(RunStatus.FAILED, failed.getStatus());
         Assertions.assertEquals("GLOB_RESULT_TOO_LARGE", failed.getErrorCode());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"clarification/spec.md", "*/spec.md"})
+    void clarificationDirectoryArtifactIsRecordedAndResolvedByTheNextNode(String path) throws Exception {
+        var flow = createPublishedFlow("clarification-artifact", """
+                id: clarification-artifact
+                version: "1.0"
+                canonical_name: clarification-artifact@1.0
+                title: Clarification artifact
+                start_node_id: write-spec
+                failure_node_id: failed
+                nodes:
+                  - id: write-spec
+                    title: Write spec
+                    type: command
+                    execution_context: []
+                    instruction: |
+                      dir=.hgsdlc/nodes/write-spec/attempt-1/clarification
+                      mkdir -p "$dir"
+                      echo 'Flow spec' > "$dir/spec.md"
+                    produced_artifacts:
+                      - {scope: run, path: "%s", required: true}
+                    on_success: {transition: read-spec}
+                  - id: read-spec
+                    title: Read spec
+                    type: command
+                    instruction: echo 'Artifact resolved'
+                    execution_context:
+                      - {type: artifact_ref, node_id: write-spec, scope: run, path: "%s", required: true}
+                    on_success: {transition: done}
+                  - {id: done, title: Done, type: terminal, execution_context: []}
+                  - {id: failed, title: Failed, type: terminal, terminal_status: failed, execution_context: []}
+                """.formatted(path, path), "write-spec");
+
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Write the spec");
+        var run = waitForRunStatus(runId, java.time.Duration.ofSeconds(15), RunStatus.COMPLETED, RunStatus.FAILED);
+
+        Assertions.assertEquals(RunStatus.COMPLETED, run.getStatus(), run.getErrorMessage());
+        Assertions.assertTrue(artifactVersionRepository.findByRunIdOrderByCreatedAtDesc(runId).stream()
+                .anyMatch(version -> "write-spec".equals(version.getNodeId())
+                        && version.getPath().endsWith("/write-spec/attempt-1/clarification/spec.md")));
     }
 
     // ── Flow YAML builders ────────────────────────────────────────────────────

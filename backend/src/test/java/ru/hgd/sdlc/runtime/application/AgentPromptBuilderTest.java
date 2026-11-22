@@ -59,13 +59,12 @@ class AgentPromptBuilderTest {
 
             var examples = jsonBlocks.matcher(prompt);
             Assertions.assertTrue(examples.find());
-            var form = mapper.readTree(examples.group(1));
-            AiClarificationForm.validate(form);
-            Assertions.assertEquals("human-form", form.path("kind").textValue());
-            Assertions.assertTrue(form.at("/fields/0/value").isNull());
-            Assertions.assertTrue(examples.find());
             var clarification = mapper.readTree(examples.group(1));
             schemas.validate(clarification, "schemas/step-summary-ai.schema.json");
+            var form = clarification.at("/clarification/form");
+            AiClarificationForm.validate(form);
+            Assertions.assertTrue(form.at("/fields/0/value").isNull());
+            Assertions.assertEquals("implement", clarification.path("step_id").textValue());
             Assertions.assertEquals("needs_input", clarification.path("status").textValue());
             Assertions.assertEquals(attempt, clarification.path("attempt").intValue());
             Assertions.assertFalse(clarification.has("route"));
@@ -74,18 +73,19 @@ class AgentPromptBuilderTest {
             schemas.validate(done, "schemas/step-summary-ai.schema.json");
             Assertions.assertEquals("done", done.path("status").textValue());
             Assertions.assertEquals("dynamic".equals(routing), done.has("route"));
+            Assertions.assertFalse(done.has("clarification"));
+            Assertions.assertFalse(examples.find());
 
-            String formPath = clarification.at("/clarification/form_path").textValue();
-            String prefix = ".hgsdlc/nodes/implement/attempt-" + attempt + "/";
-            Assertions.assertTrue(prompt.contains("`" + prefix + formPath + "`"));
-            Assertions.assertTrue(prompt.contains("`" + prefix + "step-summary.json`"));
-            Assertions.assertFalse(prompt.contains("{clarification_form_path}") || prompt.contains("{step_summary_path}"));
-            Path agentForm = paths.resolveAgentWorkingDirectory(run).resolve(prefix + formPath);
-            Files.createDirectories(agentForm.getParent());
-            Files.writeString(agentForm, form.toString());
-            Path runtimeForm = paths.resolveNodeExecutionRoot(run, execution).resolve(formPath);
-            Assertions.assertEquals(runtimeForm, agentForm);
-            Assertions.assertEquals(form, mapper.readTree(Files.readString(runtimeForm)));
+            String summaryPath = ".hgsdlc/nodes/implement/attempt-" + attempt + "/step-summary.json";
+            var pathsInPrompt = Pattern.compile("`(\\.hgsdlc/[^`]+)`").matcher(prompt).results()
+                    .map(match -> match.group(1)).toList();
+            Assertions.assertEquals(List.of(summaryPath, summaryPath), pathsInPrompt);
+            Assertions.assertFalse(prompt.contains("{step_summary_path}"));
+            Path agentSummary = paths.resolveAgentWorkingDirectory(run).resolve(summaryPath);
+            Path runtimeSummary = paths.resolveNodeExecutionRoot(run, execution).resolve("step-summary.json");
+            Assertions.assertEquals(runtimeSummary, agentSummary);
+            Files.writeString(agentSummary, clarification.toString());
+            Assertions.assertEquals(form, mapper.readTree(Files.readString(runtimeSummary)).at("/clarification/form"));
         }
     }
 

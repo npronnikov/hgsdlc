@@ -49,40 +49,9 @@ sections:
 
     When the available information is sufficient, continue the work and save a `done` summary using the regular template below after completing it. Clarification is available on any turn as questions arise.
 
-    When a human answer is needed, write the form to `{clarification_form_path}` and the current turn summary with status `needs_input` to `{step_summary_path}`. Both paths are relative to the Run workspace root. The form and turn summary are allowed runtime files. Output files may remain incomplete while waiting for the answer.
+    When a human answer is needed, write the current turn summary with status `needs_input` and the embedded `clarification.form` to `{step_summary_path}`. This path is relative to the Run workspace root. Output files may remain incomplete while waiting for the answer.
 
-    The form below includes examples of free-text and choice fields. Choose the field types and number of fields needed for the current task. Replace the text in angle brackets with your title, questions, and answer choices.
-
-    ```json
-    {
-      "kind": "human-form",
-      "version": "1",
-      "title": "<title of the task clarification>",
-      "fields": [
-        {
-          "id": "question_1",
-          "type": "text",
-          "label": "<question requiring a human answer>",
-          "required": true,
-          "value": null
-        },
-        {
-          "id": "question_2",
-          "type": "radio",
-          "label": "<question with a single choice>",
-          "required": true,
-          "options": ["<answer choice 1>", "<answer choice 2>"],
-          "value": null
-        }
-      ]
-    }
-    ```
-
-    Give each field a unique `id` and set `value` to `null`. Put the question in `label`. Use `text` or `textarea` for free text, `radio` or `select` for one choice, and `checkbox` for multiple choices.
-
-    For `radio`, `select`, and `checkbox`, `options` is required and contains a nonempty array of unique, nonempty JSON strings. Each string serves as both the displayed label and the answer value. Omit `options` for `text` and `textarea`. After a human answer, `value` contains a string for free text or a single selected choice, an array of selected strings for `checkbox`, or `null` for an unanswered optional field.
-
-    List the actions already taken in `actions` in the turn summary. Leave the array empty if no actions have been taken yet.
+    The example below includes free-text and choice fields. Choose the field types and number of fields needed for the current task. Replace the text in angle brackets with your title, questions, and answer choices. List the actions already taken in `actions`. Leave the array empty if no actions have been taken yet.
 
     ```json
     {
@@ -90,11 +59,38 @@ sections:
       "attempt": {attempt_no},
       "status": "needs_input",
       "actions": [],
-      "clarification": {"form_path": "{form_path}"}
+      "clarification": {
+        "form": {
+          "kind": "human-form",
+          "version": "1",
+          "title": "<title of the task clarification>",
+          "fields": [
+            {
+              "id": "question_1",
+              "type": "text",
+              "label": "<question requiring a human answer>",
+              "required": true,
+              "value": null
+            },
+            {
+              "id": "question_2",
+              "type": "radio",
+              "label": "<question with a single choice>",
+              "required": true,
+              "options": ["<answer choice 1>", "<answer choice 2>"],
+              "value": null
+            }
+          ]
+        }
+      }
     }
     ```
 
-    After saving the form and `needs_input` summary, wait for any child tasks you started and finish this turn. The next message in this conversation will contain the answer. Incorporate it and continue the same task with the accumulated context. If another human decision is needed, write a fresh form and `needs_input` summary to the same files. Once the task is complete, write the regular step summary with status `done`, including `route` if the regular summary calls for it.
+    Give each field a unique `id` and set `value` to `null`. Put the question in `label`. Use `text` or `textarea` for free text, `radio` or `select` for one choice, and `checkbox` for multiple choices.
+
+    For `radio`, `select`, and `checkbox`, `options` is required and contains a nonempty array of unique, nonempty JSON strings. Each string serves as both the displayed label and the answer value. Omit `options` for `text` and `textarea`. After a human answer, `value` contains a string for free text or a single selected choice, an array of selected strings for `checkbox`, or `null` for an unanswered optional field.
+
+    Wait for any child tasks you started, save the `needs_input` summary, and finish this turn. The next message in this conversation will contain the answer. Incorporate it and continue the same task with the accumulated context. For each further question, write a fresh `needs_input` summary with a new form at the same path. Once the task is complete, write the regular step summary with status `done` to the same path, including `route` if the regular summary calls for it.
 
   # Always inserted before footer. Placeholders: {step_id}, {attempt_no}, {step_summary_path}
   structured_output: "After completing your work, save a step summary to `{step_summary_path}` in JSON format:\n\n```json\n{\n  \"step_id\": \"{step_id}\",\n  \"attempt\": {attempt_no},\n  \"status\": \"done\"{route_json_line},\n  \"actions\": [\"describe each main action taken\"]\n}\n```\n\nWrite only the JSON object to the file with no extra text."

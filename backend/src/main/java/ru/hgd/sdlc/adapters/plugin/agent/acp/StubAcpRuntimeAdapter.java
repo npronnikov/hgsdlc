@@ -73,38 +73,39 @@ public class StubAcpRuntimeAdapter implements AcpRuntimePort {
         String sessionId = STUB_SESSION_ID + "-" + executionId;
         String nodeId = request.execution().getNodeId();
         int attempt = request.execution().getAttemptNo();
-        Path root = request.runWorkspaceRoot();
         Path attemptPath = Path.of(".hgsdlc", "nodes", nodeId, "attempt-" + attempt);
-        Path formPath = attemptPath.resolve("clarification/questions.form.json");
-        Path summaryPath = attemptPath.resolve("step-summary.json");
+        Path relativeSummaryPath = attemptPath.resolve("step-summary.json");
+        Path summaryPath = request.runWorkspaceRoot().resolve(relativeSummaryPath);
+        if (Files.exists(summaryPath)) {
+            throw new IllegalStateException("Expected a clean step summary before the ACP turn");
+        }
         turn.onSessionReady().accept(sessionId);
         try {
             switch (turn.turnNo()) {
                 case 1 -> {
                     String prompt = Files.readString(request.promptPath());
-                    if (!prompt.contains(formPath.toString()) || !prompt.contains(summaryPath.toString())) {
-                        throw new IllegalStateException("Prompt is missing the clarification paths");
+                    if (!prompt.contains(relativeSummaryPath.toString()) || !prompt.contains("\"form\": {")) {
+                        throw new IllegalStateException("Prompt is missing the embedded clarification example");
                     }
-                    writeQuestion(root.resolve(formPath), "duplicate_request", "What should happen on a duplicate request?");
+                    writeQuestion(summaryPath, nodeId, attempt, "duplicate_request", "What should happen on a duplicate request?");
                 }
                 case 2 -> {
                     requireResume(request, sessionId, "Return existing request");
                     firstClarificationAnswers.put(executionId, turn.reply());
-                    writeQuestion(root.resolve(formPath), "notification", "Who should receive the notification?");
+                    writeQuestion(summaryPath, nodeId, attempt, "notification", "Who should receive the notification?");
                 }
                 case 3 -> {
                     requireResume(request, sessionId, "Owner only");
                     String firstAnswer = firstClarificationAnswers.remove(executionId);
                     if (firstAnswer == null) throw new IllegalStateException("First answer missing from ACP session");
-                    Files.writeString(root.resolve(attemptPath).resolve("clarification-result.txt"),
+                    Files.writeString(summaryPath.resolveSibling("clarification-result.txt"),
                             firstAnswer + "\n" + turn.reply() + "\n");
+                    Files.writeString(summaryPath, """
+                            {"step_id":"%s","attempt":%d,"status":"done","actions":[]}
+                            """.formatted(nodeId, attempt));
                 }
                 default -> throw new IllegalStateException("Unexpected ACP turn: " + turn.turnNo());
             }
-            String outcome = turn.turnNo() == 3 ? "\"status\":\"done\""
-                    : "\"status\":\"needs_input\",\"clarification\":{\"form_path\":\"clarification/questions.form.json\"}";
-            Files.writeString(root.resolve(summaryPath),
-                    "{\"step_id\":\"%s\",\"attempt\":%d,\"actions\":[],%s}".formatted(nodeId, attempt, outcome));
         } catch (IOException e) {
             throw new IllegalStateException("Could not write E2E clarification output", e);
         }
@@ -118,12 +119,14 @@ public class StubAcpRuntimeAdapter implements AcpRuntimePort {
         }
     }
 
-    private static void writeQuestion(Path path, String field, String label) throws IOException {
-        Files.writeString(path, """
-                {"kind":"human-form","version":"1","title":"Implementation question","fields":[
-                  {"id":"%s","type":"text","label":"%s","required":true,"value":null}
-                ]}
-                """.formatted(field, label));
+    private static void writeQuestion(Path summaryPath, String nodeId, int attempt, String field, String label) throws IOException {
+        Files.writeString(summaryPath, """
+                {"step_id":"%s","attempt":%d,"status":"needs_input","actions":[],"clarification":{
+                  "form":{"kind":"human-form","version":"1","title":"Implementation question","fields":[
+                    {"id":"%s","type":"text","label":"%s","required":true,"value":null}
+                  ]}
+                }}
+                """.formatted(nodeId, attempt, field, label));
     }
 
     @Override

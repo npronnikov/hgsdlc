@@ -16,7 +16,6 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.AiClarificationForm;
-import ru.hgd.sdlc.application.execution.support.AiClarificationPaths;
 import ru.hgd.sdlc.application.execution.support.AiClarificationPolicy;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
@@ -58,7 +57,6 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
     private final BenchGatePolicyService benchmark;
     private final GateDecisionPolicyService gatePolicy;
     private final RunStateTxService runState;
-    private final AiClarificationPaths paths;
     private final ClockPort clock;
     private final ObjectMapper mapper;
 
@@ -182,8 +180,7 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
         GateInstanceEntity gate = getGate(gateId);
         NodeExecutionEntity execution = executionFor(gate);
         if (gate.getGateKind() != GateKind.AI_CLARIFICATION || gate.getStatus() != GateStatus.SUBMITTED
-                || !runId.equals(gate.getRunId()) || !matchesExecution(run, execution, NodeExecutionStatus.WAITING_GATE)
-                || !paths.workspaceAvailable(run, execution)) {
+                || !runId.equals(gate.getRunId()) || !matchesExecution(run, execution, NodeExecutionStatus.WAITING_GATE)) {
             return Optional.empty();
         }
         String reply = AiClarificationForm.reply(payload(gate).get("filled_form"));
@@ -201,7 +198,7 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
     private boolean canAnswer(RunEntity run, GateInstanceEntity gate, User user) {
         NodeExecutionEntity execution = executionFor(gate);
         if (!isCurrentQuestion(run, gate) || !matchesExecution(run, execution, NodeExecutionStatus.WAITING_GATE)
-                || !paths.workspaceAvailable(run, execution) || !benchmark.isClarificationAllowed(run, gate.getId(), user)) {
+                || !benchmark.isClarificationAllowed(run, gate.getId(), user)) {
             return false;
         }
         var node = gatePolicy.requireNode(gatePolicy.parseFlowSnapshot(run), gate.getNodeId());
