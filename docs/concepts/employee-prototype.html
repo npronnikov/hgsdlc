@@ -1,0 +1,779 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Василий · цифровой сотрудник HGSDLC</title>
+<style>
+:root {
+  --canvas:#f3f6f3; --paper:#fff; --ink:#172c29; --muted:#536761;
+  --line:#d8e4dc; --forest:#112e28; --mint:#daefe2; --green:#19634f;
+  --green-dark:#124939; --amber:#765115; --amber-bg:#fff1d5;
+  --sans:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"IBM Plex Mono","SFMono-Regular",Consolas,monospace;
+}
+* { box-sizing:border-box }
+body { margin:0; background:var(--canvas); color:var(--ink); font:14px/1.5 var(--sans) }
+button,input,textarea,select { font:inherit }
+button { cursor:pointer }
+button:disabled { cursor:default; opacity:.55 }
+button:focus-visible,textarea:focus-visible,select:focus-visible,input:focus-visible,a:focus-visible,[tabindex]:focus-visible { outline:2px solid #23836b; outline-offset:3px }
+h1,h2,h3,p { margin:0 }
+h1,h2,h3 { line-height:1.18; letter-spacing:-.025em }
+button,textarea,select { color:inherit }
+button { border:1px solid var(--line); border-radius:7px; background:var(--paper); padding:8px 12px; font-weight:610; line-height:1.35 }
+button:hover:not(:disabled) { border-color:#8aaca0; background:#eff7f2 }
+button.primary { background:var(--green); border-color:var(--green); color:white }
+button.primary:hover:not(:disabled) { background:var(--green-dark); border-color:var(--green-dark) }
+button.quiet { border-color:transparent; background:transparent; padding:6px 8px; color:var(--green) }
+button.quiet:hover:not(:disabled) { background:var(--mint) }
+button.small { font-size:12px }
+code,.mono { font:12px/1.5 var(--mono); overflow-wrap:anywhere }
+.muted { color:var(--muted) }
+[hidden] { display:none!important }
+.shell { display:grid; grid-template-columns:242px minmax(0,1fr); min-height:100dvh }
+.rail { background:var(--forest); color:#e9f3ed; height:100dvh; position:sticky; top:0; padding:24px 17px 18px; display:flex; flex-direction:column; gap:22px }
+.brand { display:flex; align-items:center; gap:10px; padding:0 8px; font-size:16px; font-weight:740; letter-spacing:.015em }
+.brand-shape { width:29px; height:29px; display:grid; grid-template-columns:repeat(2,6px); grid-template-rows:repeat(2,6px); gap:3px; align-content:center; justify-content:center; border-radius:7px; background:#b8e7cd }
+.brand-shape i { background:#194e40; border-radius:1px }
+.brand-shape i:nth-child(2) { border-radius:50% }
+.rail-header { margin-top:9px }
+.rail button { color:inherit; background:transparent; border-color:#426758; text-align:left }
+.rail button:hover:not(:disabled) { background:#204336; border-color:#6b907f }
+.rail .section-label { color:#b4cdc0; padding:0 8px 5px; font-size:12px; font-weight:640 }
+#assignmentList { min-height:0; overflow:auto; display:grid; align-content:start; gap:5px }
+#assignmentList button { display:grid; gap:4px; width:100%; padding:11px; border-color:transparent; overflow-wrap:anywhere }
+#assignmentList button[aria-current="true"] { color:#f5fcf8; border-color:#456b59; background:#24473b }
+.rail-note { color:#bbd4c6; font-size:11px; font-weight:520 }
+.rail-footer { margin-top:auto; display:grid; gap:10px; padding:0 8px }
+.rail-footer p { color:#b4cdc0; font-size:12px }
+.rail-footer button { padding:6px 8px; justify-self:start }
+.main { min-width:0; width:100%; max-width:1500px; margin:0 auto; padding:0 clamp(18px,3vw,45px) 32px }
+.top { min-height:63px; display:flex; align-items:center; justify-content:space-between; gap:10px }
+.crumb { color:var(--muted); font-size:13px; display:flex; align-items:center; gap:10px }
+.crumb strong { color:var(--ink) }
+.mode { display:inline-flex; gap:7px; align-items:center; padding:4px 9px; border:1px solid var(--line); border-radius:20px; color:var(--muted); font-size:11px; background:#f9fcfa; white-space:nowrap }
+.mode::before { content:""; width:6px; height:6px; border-radius:50%; background:#62877a }
+.profile { min-height:146px; border:1px solid #cde4d5; background:#e2f0e7; border-radius:14px 14px 3px 3px; display:flex; align-items:center; justify-content:space-between; gap:18px; padding:24px; position:relative; isolation:isolate; overflow:hidden }
+.profile::after { content:""; position:absolute; z-index:-1; right:35px; top:-165px; width:380px; height:380px; border:1px solid #c4dfce; border-radius:50%; box-shadow:0 0 0 25px #e2f0e7,0 0 0 26px #c4dfce,0 0 0 51px #e2f0e7,0 0 0 52px #c4dfce,0 0 0 77px #e2f0e7,0 0 0 78px #c4dfce; pointer-events:none }
+.identity,.actions { display:flex; align-items:center; gap:12px; min-width:0 }
+.identity { gap:17px }
+.avatar { width:62px; height:62px; border-radius:18px; background:#194c3f; color:#d7f6e4; display:grid; place-items:center; font-size:32px; line-height:1; font-weight:630; flex:none }
+.profile h1 { font-size:clamp(28px,4vw,42px); margin:1px 0 4px; font-weight:720 }
+.role { color:#305e4e; font-size:12px; font-weight:680 }
+.profile-summary { color:#3f5e52; font-size:12px }
+.profile .actions { flex-wrap:wrap; justify-content:flex-end }
+.assignment { margin-top:25px }
+.taskline { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; margin-bottom:15px }
+.taskline .task-id { color:#456858; font-size:11px; margin-bottom:4px; display:inline-block }
+.taskline h2 { font-size:clamp(22px,3.25vw,31px); overflow-wrap:anywhere }
+.status { display:inline-flex; align-items:center; gap:6px; padding:5px 9px; border-radius:20px; font-size:11px; font-weight:700; color:#43574c; background:#eaf0eb; white-space:nowrap }
+.status::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor }
+.status.wait { background:var(--amber-bg); color:var(--amber) }
+.status.done { background:#d8f2e3; color:#1b6348 }
+.status.active { background:#def0f4; color:#2b5e6a }
+.grid { display:grid; grid-template-columns:minmax(0,1.17fr) minmax(0,1fr); gap:14px; align-items:start }
+.panel { border:1px solid var(--line); background:var(--paper); border-radius:11px; min-width:0 }
+.panel-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:16px 18px; border-bottom:1px solid var(--line) }
+.panel-heading h3 { font-size:17px }
+.work { min-height:520px }
+.tabs { display:flex; border-bottom:1px solid var(--line); padding:0 14px; gap:12px }
+.tabs button { background:transparent; border:0; border-bottom:2px solid transparent; border-radius:0; padding:10px 4px 8px; font-size:12px; color:var(--muted); white-space:nowrap }
+.tabs button[aria-selected="true"] { border-bottom-color:var(--green); color:var(--green) }
+.pad { padding:15px 18px 18px }
+.now { padding:15px; border:1px solid #d4e6db; border-left:3px solid #3e866c; border-radius:7px; background:#f1f8f3 }
+.now.wait { border-left-color:#a87625; background:#fdf7e9; border-color:#f0e4c8; border-left-color:#a87625 }
+.now strong { display:block; font-size:15px; margin-bottom:4px }
+.now p { font-size:13px; overflow-wrap:anywhere }
+.now .actions { margin-top:11px; flex-wrap:wrap }
+.now .actions button { font-size:12px }
+.demo-action { margin-top:12px; display:flex; align-items:center; gap:10px; justify-content:space-between; padding:10px 12px; border-radius:7px; border:1px dashed #98b7aa; background:#f8fbf9 }
+.demo-action div { min-width:0 }
+.demo-action strong,.demo-action span { display:block; font-size:11px; color:var(--muted) }
+.demo-action strong { color:var(--green); margin-bottom:2px }
+.demo-action button { font-size:12px; flex:none }
+.timeline { margin-top:16px }
+.timeline-head { font-weight:680; margin-bottom:8px; font-size:13px; display:flex; justify-content:space-between; align-items:center }
+.timeline ul { margin:0; padding:3px 5px 0 0; list-style:none; max-height:295px; overflow:auto }
+.timeline li { display:grid; grid-template-columns:18px minmax(0,1fr); min-height:50px; position:relative; padding-left:1px }
+.timeline li:not(:last-child)::after { position:absolute; content:""; width:1px; background:#ccdfd3; top:16px; bottom:-4px; left:6px }
+.timeline .pin { width:11px; height:11px; margin:5px 0 0; display:block; background:#e2f0e7; border:2px solid #5f8a78; border-radius:50%; z-index:1 }
+.timeline .recent .pin { background:#2d7c63; border-color:#2d7c63 }
+.event { border:0; text-align:left; padding:2px 6px 5px; margin:0; min-width:0; display:block; width:100%; background:white; align-self:start }
+.event strong { display:block; font-size:13px; overflow-wrap:anywhere }
+.event code { color:#4b6859; font-weight:500; font-size:11px }
+.empty { background:#f6f9f7; color:var(--muted); border-radius:7px; padding:12px; font-size:13px }
+.preflight { display:grid; gap:10px; margin-top:15px }
+.preflight p { border-bottom:1px solid var(--line); padding:0 1px 8px; display:flex; gap:10px; align-items:baseline; overflow-wrap:anywhere; font-size:13px }
+.preflight span { color:var(--green); font-family:var(--mono); font-size:11px }
+.chat { min-height:520px; display:grid; grid-template-rows:auto minmax(240px,1fr) auto }
+.chat .panel-heading { align-items:flex-start }
+.chat .panel-heading p { margin-top:3px; font-size:11px }
+.chatlog { height:364px; overflow:auto; display:flex; flex-direction:column; gap:11px; padding:15px }
+.message { max-width:94%; min-width:0; align-self:flex-start; overflow-wrap:anywhere }
+.message.user { align-self:flex-end }
+.author { font-weight:660; color:#4b655a; font-size:11px; margin:0 0 4px 5px }
+.user .author { text-align:right; margin:0 5px 4px 0 }
+.bubble { background:#f1f6f2; border-radius:2px 9px 9px 9px; padding:9px 11px; color:#213e34; font-size:13px; white-space:pre-wrap }
+.user .bubble { background:#e0efe6; border-radius:9px 2px 9px 9px }
+.message.question .bubble { background:#fff6e5; border:1px solid #efdfba }
+.attach { margin-top:7px; text-align:left; font-size:11px }
+.compose { border-top:1px solid var(--line); padding:11px 13px }
+.compose .hints { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:8px }
+.hints button { font-size:11px; font-weight:630; padding:5px 7px; color:var(--green); background:#f4faf6 }
+.composer { display:flex; gap:7px; align-items:center; min-width:0 }
+.composer textarea { min-height:39px; max-height:140px; resize:vertical; flex:1; min-width:0; padding:8px; font-size:12px }
+textarea,select,.title-input { width:100%; border:1px solid #b9cdc0; background:white; border-radius:6px; padding:8px }
+textarea:disabled { background:#f2f6f2 }
+.compose-note { font-size:11px; color:var(--muted); margin-top:6px }
+.specs { margin:0; display:grid; gap:7px }
+.specs > div { display:grid; gap:3px; padding:8px 0; border-bottom:1px solid var(--line) }
+dt { font-size:11px; font-weight:690; color:var(--muted) }
+dd { margin:0; overflow-wrap:anywhere; font-size:13px }
+.files { margin:11px 0 0; padding:0; list-style:none; display:grid; gap:6px }
+.files button { display:block; width:100%; text-align:left; font-size:12px; padding:7px 9px; font-weight:500 }
+.run-list { padding:0; list-style:none; display:grid; gap:8px; margin:0 }
+.run-list button { width:100%; text-align:left; display:grid; gap:5px; padding:11px }
+.run-card { display:flex; gap:8px; align-items:center; justify-content:space-between }
+dialog { width:min(540px,calc(100vw - 26px)); max-height:85dvh; color:var(--ink); border:1px solid #afcbbd; border-radius:12px; padding:0; box-shadow:0 17px 55px #09271f31; overflow:auto }
+dialog::backdrop { background:#17382cb5 }
+.modal-head { position:sticky; top:0; z-index:2; background:white; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; gap:10px; padding:15px 17px }
+.modal-head h2 { font-size:20px }
+.modal-body { padding:16px 17px; display:grid; gap:12px }
+.modal-body form { padding:0 }
+.modal-actions { border-top:1px solid var(--line); padding:12px 17px; display:flex; justify-content:flex-end; gap:8px }
+fieldset { border:1px solid var(--line); border-radius:7px; margin:0; padding:6px 11px 9px; display:grid; gap:5px }
+legend,.field > span { font-size:12px; font-weight:690 }
+.field { display:grid; gap:4px }
+.option { display:flex; align-items:flex-start; gap:6px; font-size:13px }
+.option input { accent-color:var(--green); margin-top:4px }
+.option code { display:block; color:var(--muted); font-size:11px }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.5 var(--mono); background:#eef5ef; border:1px solid var(--line); border-radius:7px; margin:0; padding:12px }
+#toast { position:fixed; bottom:16px; right:16px; max-width:calc(100vw - 32px); padding:9px 13px; background:var(--forest); color:white; border-radius:7px; font-size:13px; z-index:5 }
+@media(max-width:1050px) { .shell { grid-template-columns:200px minmax(0,1fr) } .grid { gap:10px } .pad,.panel-heading { padding-left:13px; padding-right:13px } }
+@media(max-width:860px) { .grid { grid-template-columns:minmax(0,1fr) } .work,.chat { min-height:0 } .chatlog { height:330px } }
+@media(max-width:640px) {
+  .shell { display:block }
+  .rail { position:static; height:auto; padding:11px 14px; gap:8px }
+  .rail-header { margin-top:0 }
+  #assignmentList { display:flex; overflow:auto }
+  #assignmentList button { width:auto; flex:none; max-width:min(245px,70vw); padding:6px 8px }
+  .rail-footer { display:flex; margin:0; padding:0; justify-content:flex-end }
+  .rail-footer p { display:none }
+  .main { padding:0 12px 20px }
+  .top { min-height:46px; flex-wrap:wrap; padding:7px 0 }
+  .crumb { gap:6px; font-size:12px }
+  .mode { padding:4px 7px; font-size:10px }
+  .profile { padding:16px 12px; flex-wrap:wrap; gap:12px; min-height:0 }
+  .profile::after { right:-220px }
+  .profile .actions { justify-content:flex-start }
+  .avatar { width:46px; height:46px; border-radius:12px; font-size:25px }
+  .identity { gap:10px }
+  .assignment { margin-top:18px }
+  .taskline { flex-wrap:wrap; gap:7px }
+  .demo-action { align-items:flex-start; flex-wrap:wrap }
+  .profile .actions button { font-size:12px }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="rail" aria-label="Поручения сотрудника">
+    <div class="brand"><span class="brand-shape" aria-hidden="true"><i></i><i></i><i></i><i></i></span>HGSDLC</div>
+    <div class="rail-header">
+      <div class="section-label">Поручения Василия</div>
+      <nav id="assignmentList" aria-label="Список поручений"></nav>
+    </div>
+    <div class="rail-footer"><p>Данные демонстрации хранятся в этом браузере.</p><button type="button" class="small" data-action="reset">Начать заново</button></div>
+  </aside>
+  <main class="main">
+    <div class="top"><div class="crumb"><span>Сотрудники</span><span aria-hidden="true">/</span><strong>Василий</strong></div><span class="mode">Интерактивное демо</span></div>
+    <section class="profile" aria-labelledby="employeeTitle">
+      <div class="identity">
+        <div class="avatar" aria-hidden="true">В</div>
+        <div><div class="role">Цифровой сотрудник</div><h1 id="employeeTitle">Василий</h1><p id="profileSummary" class="profile-summary"></p></div>
+      </div>
+      <div class="actions"><button type="button" data-action="profile">Настроить профиль</button><button type="button" class="primary" data-action="new">Дать поручение</button></div>
+    </section>
+    <section class="assignment" aria-labelledby="taskTitle">
+      <div class="taskline"><div><span id="taskId" class="task-id mono"></span><h2 id="taskTitle"></h2></div><span id="taskStatus" class="status" role="status"></span></div>
+      <div class="grid">
+        <section class="panel work" aria-labelledby="workTitle">
+          <div class="panel-heading"><h3 id="workTitle">Рабочее место</h3><button type="button" class="quiet small" data-action="task">Постановка</button></div>
+          <div class="tabs" role="tablist" aria-label="Рабочее место">
+            <button type="button" role="tab" id="tab-work" aria-controls="workBody" data-tab="work">Работа</button>
+            <button type="button" role="tab" id="tab-runs" aria-controls="workBody" data-tab="runs">Запуски <span id="runCount"></span></button>
+            <button type="button" role="tab" id="tab-files" aria-controls="workBody" data-tab="files">Workspace</button>
+          </div>
+          <div id="workBody" class="pad" role="tabpanel" aria-labelledby="tab-work" tabindex="0"></div>
+        </section>
+        <section class="panel chat" aria-labelledby="chatTitle">
+          <div class="panel-heading"><div><h3 id="chatTitle">Чат поручения</h3><p id="chatMeta" class="muted"></p></div></div>
+          <div id="chatLog" class="chatlog" role="log" aria-label="Сообщения" tabindex="0"></div>
+          <form id="chatForm" class="compose">
+            <div id="hints" class="hints"></div>
+            <div class="composer"><textarea id="chatInput" aria-label="Написать Василию" rows="1" maxlength="700" placeholder="Написать Василию…"></textarea><button id="sendButton" type="submit" class="primary">Отправить</button></div>
+            <p id="composeNote" class="compose-note"></p>
+          </form>
+        </section>
+      </div>
+    </section>
+  </main>
+</div>
+<dialog id="modal" aria-labelledby="modalTitle"></dialog>
+<div id="toast" role="status" hidden></div>
+<script>
+"use strict";
+
+const $ = (selector) => document.querySelector(selector);
+const storageKey = "hgsdlc.employee.prototype.v1";
+const question = "Старые ссылки без срока действия тоже нужно отключать или сохранить для совместимости?";
+const defaultTask = "Проверь гостевые ссылки. Если найдёшь дефект, исправь его и повтори проверку.";
+const compatibility = "Старые ссылки должны работать";
+const disableOld = "Старые ссылки тоже отключи";
+const statusQuestion = "Что сейчас происходит?";
+const providers = {
+  codex: { name: "Codex", model: "gpt-5.4", extension: "toml" },
+  qwen: { name: "Qwen", model: "qwen3-coder-plus", extension: "md" },
+};
+const catalog = {
+  skills: [
+    { id: "acceptance-review", version: "1.2", title: "Разбор отчёта приёмки", guide: true },
+    { id: "release-checklist", version: "1.0", title: "Чек-лист готовности к релизу", guide: false, providers: ["codex"] },
+  ],
+  agents: [
+    { id: "report-reviewer", version: "1.1", title: "Ревьюер результатов" },
+    { id: "qa-analyst", version: "1.0", title: "Аналитик проверок", providers: ["qwen"] },
+  ],
+};
+const scenarios = {
+  question: "Требуется решение человека",
+  defect: "Найден однозначный дефект",
+  passed: "Все проверки прошли",
+};
+const phaseStatus = {
+  draft: ["Готово к запуску", ""],
+  first: ["Ждёт Run", "active"],
+  question: ["Ждёт ответа", "wait"],
+  fix: ["Ждёт исправление", "active"],
+  retest: ["Ждёт повторную проверку", "active"],
+  done: ["Завершено", "done"],
+};
+
+function initialState() {
+  return {
+    selected: 101, nextTask: 102, nextRun: 248,
+    profile: { provider: "codex", skills: ["acceptance-review"], agents: ["report-reviewer"] },
+    tasks: [{
+      id: 101, title: "Проверка гостевых ссылок", text: defaultTask,
+      scenario: "question", phase: "draft", messages: [], events: [], runs: [],
+    }],
+  };
+}
+
+function loadState() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(storageKey));
+    if (saved && saved.tasks.some((item) => item.id === saved.selected)) return saved;
+  } catch {
+    // The prototype still runs if this browser disables storage for local files.
+  }
+  return initialState();
+}
+
+let state = loadState();
+let tab = "work";
+let dialogMode = null;
+let toastTimer;
+const task = () => state.tasks.find((item) => item.id === state.selected);
+const taskId = (item) => "ПР-" + item.id;
+const sessionId = (item) => "acp-" + item.id + "-vasiliy";
+const workspace = (item) => "/workspace/assignments/" + item.id + "/";
+const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (character) => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+})[character]);
+const text = escapeHtml;
+
+function setState() {
+  try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch { /* local-file storage can be disabled */ }
+  render();
+}
+
+function tell(message) {
+  clearTimeout(toastTimer);
+  $("#toast").textContent = message;
+  $("#toast").hidden = false;
+  toastTimer = setTimeout(() => { $("#toast").hidden = true; }, 2600);
+}
+
+function event(item, title, source, detail) {
+  item.events.push({ title, source, detail });
+}
+
+function chat(item, author, message, options = {}) {
+  item.messages.push({ author, message, ...options });
+}
+
+function resourceFiles(profile) {
+  const root = "." + profile.provider;
+  const files = [];
+  for (const skill of catalog.skills.filter((entry) => profile.skills.includes(entry.id))) {
+    const path = root + "/skills/" + skill.id + "@" + skill.version + "/";
+    files.push({ path: path + "SKILL.md", content: "# " + skill.title + "\n\nПроверь отчёт приёмки, выдели конкретное наблюдение и укажи, мешает ли оно выполнить поручение." });
+    if (skill.guide) files.push({ path: path + "references/acceptance.md", content: "# Правила разбора отчёта\n\nPASS: все критерии соблюдены.\nFAIL: наблюдение противоречит критерию.\nNEEDS_DECISION: в требованиях нет правила для наблюдаемого случая. Спроси владельца поручения." });
+  }
+  for (const agent of catalog.agents.filter((entry) => profile.agents.includes(entry.id))) {
+    const extension = providers[profile.provider].extension;
+    const content = extension === "toml"
+      ? 'name = "' + agent.id + '"\ndescription = "' + agent.title + '"\ndeveloper_instructions = "Прочитай отчёт и выдели наблюдения, для которых необходимо решение человека."'
+      : "---\nname: " + agent.id + "\ndescription: " + agent.title + "\n---\n\nПрочитай отчёт и выдели наблюдения, для которых необходимо решение человека.";
+    files.push({ path: root + "/agents/" + agent.id + "." + extension, content });
+  }
+  return files;
+}
+
+function launch(item, kind, assignment) {
+  const definitions = {
+    first: ["acceptance.guest-links@1.4", "Приёмка гостевых ссылок"],
+    fix: ["fix.guest-links@2.1", "Исправление гостевых ссылок"],
+    retest: ["acceptance.guest-links@1.4", "Повторная приёмка"],
+  };
+  const [workflow, title] = definitions[kind];
+  const run = { id: "R-" + state.nextRun++, kind, workflow, title, assignment, status: "RUNNING" };
+  item.runs.push(run);
+  item.phase = kind;
+  event(item, "Василий запустил «" + title.toLowerCase() + "»", "MCP  runs.launch  /  " + run.id,
+    "Вход workflow\n" + assignment + "\n\nОтвет HGSDLC\n" + JSON.stringify({ session_id: sessionId(item), run_id: run.id, status: run.status }, null, 2));
+  event(item, "Василий ждёт завершения " + run.id, "MCP  runs.wait  /  COMPLETED",
+    "Василий вызвал runs.wait для " + run.id + " в сессии " + sessionId(item) + ". При получении результата он продолжит тот же ход.");
+  return run;
+}
+
+function start(item) {
+  item.profile = structuredClone(state.profile);
+  const files = resourceFiles(item.profile);
+  event(item, "Подготовлен workspace поручения", "workspace.prepare",
+    workspace(item) + "\n\n" + (files.map((file) => file.path).join("\n") || "Каталожные ресурсы не выбраны."));
+  event(item, "Открыта ACP-сессия", "ACP  session/new",
+    JSON.stringify({ sessionId: sessionId(item), cwd: workspace(item), provider: item.profile.provider, model: providers[item.profile.provider].model, mcpServers: ["hgsdlc"] }, null, 2));
+  event(item, "Василий прочитал список доступных workflow", "MCP  workflows.list", "acceptance.guest-links@1.4\nfix.guest-links@2.1");
+  chat(item, "user", item.text);
+  const run = launch(item, "first", item.text);
+  chat(item, "employee", "Запустил приёмку. Дождусь результата " + run.id + " и разберу отчёт.", { runId: run.id });
+}
+
+function finish(item, message, run) {
+  item.phase = "done";
+  event(item, "Василий завершил поручение", "MCP  assignment.complete", message + "\n\nСессия " + sessionId(item));
+  chat(item, "employee", message, { runId: run.id, final: true });
+}
+
+function inspectReport(item, run) {
+  event(item, "Василий прочитал отчёт " + run.id, "MCP  runs.read_output", run.report);
+  if (item.profile.skills.includes("acceptance-review")) {
+    event(item, "Навык помог определить исход проверки", "read  references/acceptance.md",
+      resourceFiles(item.profile).find((file) => file.path.endsWith("references/acceptance.md")).content);
+  }
+  const agent = catalog.agents.find((entry) => item.profile.agents.includes(entry.id));
+  if (agent) {
+    const finding = run.result === "NEEDS_DECISION"
+      ? "В требованиях нет правила для ранее выданных ссылок. Нужно уточнение владельца поручения."
+      : run.result === "FAIL" ? "Новые ссылки остаются доступны после истечения срока. Дефект воспроизводится."
+      : "Отчёт подтверждает все критерии приёмки.";
+    event(item, "Сабагент вернул вывод Василию", "ACP  " + agent.id, finding);
+  }
+}
+
+function finishRun(item) {
+  const run = item.runs.at(-1);
+  if (!run || run.status !== "RUNNING") return;
+  run.status = "COMPLETED";
+  event(item, "HGSDLC вернул результат ожидания " + run.id, "MCP  runs.wait  /  COMPLETED",
+    JSON.stringify({ run_id: run.id, status: "COMPLETED", session_id: sessionId(item) }, null, 2));
+  if (run.kind === "first") {
+    if (item.scenario === "question") {
+      run.result = "NEEDS_DECISION";
+      run.report = "Отчёт приёмки\n\nPASS   Новые ссылки закрываются после истечения срока.\nПРОВЕРКА  Ранее выданные ссылки без срока по-прежнему открываются.\n\nДля старых ссылок правило в постановке отсутствует.";
+    } else if (item.scenario === "defect") {
+      run.result = "FAIL";
+      run.report = "Отчёт приёмки\n\nFAIL   Новая ссылка открывается после истечения срока.\nФикстура  expired-new-link\nОжидалось HTTP 410, получено HTTP 200.";
+    } else {
+      run.result = "PASS";
+      run.report = "Отчёт приёмки\n\nPASS   Новая ссылка доступна до истечения срока.\nPASS   Просроченная ссылка возвращает HTTP 410.\nPASS   Ссылки с отозванным доступом закрыты.";
+    }
+    inspectReport(item, run);
+    if (run.result === "NEEDS_DECISION" && !item.decision) {
+      item.phase = "question";
+      event(item, "Василий задал вопрос и завершил ход", "MCP  chat.ask  /  ACP  end_turn",
+        "question_id: q-" + item.id + "\nsession_id: " + sessionId(item) + "\n\n" + question);
+      chat(item, "employee", "Проверка завершилась. Новые ссылки работают как ожидается. В отчёте остался случай со старыми ссылками. " + question, { question: true, runId: run.id });
+    } else if (run.result === "FAIL" || item.decision === "disable") {
+      beginFix(item, run);
+    } else {
+      finish(item, run.result === "PASS" ? "Все проверки прошли. Прикладываю отчёт приёмки." : "Проверка закончена. Новые ссылки закрываются по сроку, ранее выданные остаются доступны согласно твоему уточнению.", run);
+    }
+  } else if (run.kind === "fix") {
+    run.report = "Исправление подготовлено.\nРевизия  7fe4a2c\nИзменения готовы к повторной проверке.";
+    event(item, "Василий прочитал результат исправления", "MCP  runs.read_output", run.report);
+    const retest = launch(item, "retest", "Проверь ревизию 7fe4a2c из " + run.id + ". " + (item.instruction || "Проверь срок действия гостевых ссылок."));
+    chat(item, "employee", "Исправление готово. Запустил повторную приёмку на полученной ревизии.", { runId: retest.id });
+  } else {
+    run.report = "Повторная приёмка\n\nPASS   Ревизия 7fe4a2c прошла проверку.\nPASS   Поведение гостевых ссылок соответствует постановке.\nPASS   Проверки доступа пройдены.";
+    event(item, "Василий прочитал итоговый отчёт", "MCP  runs.read_output", run.report);
+    finish(item, "Повторная приёмка прошла. Исправление проверено, в отчёте есть результаты проверок доступа и срока действия.", run);
+  }
+}
+
+function beginFix(item, source) {
+  const details = source.result === "FAIL"
+    ? "Новая просроченная ссылка возвращает HTTP 200 вместо HTTP 410. Фикстура expired-new-link."
+    : "По ответу владельца нужно отключить и старые ссылки без срока действия.";
+  const run = launch(item, "fix", details + "\nИсточник: " + source.id + "\n" + (item.instruction || ""));
+  chat(item, "employee", source.result === "FAIL"
+    ? "Нашёл дефект в отчёте. Передал воспроизведение в workflow исправления и жду результат."
+    : "Понял решение. Запустил исправление старых ссылок с учётом твоего ответа.", { runId: run.id });
+}
+
+function handleMessage(item, message) {
+  chat(item, "user", message);
+  const input = message.toLowerCase().replace(/ё/g, "е");
+  const isStatus = /что сейчас|статус|прогресс|как дела|что происходит|сколько|этап/.test(input);
+  if (isStatus) {
+    const latest = item.runs.at(-1);
+    if (latest) event(item, "Василий проверил состояние " + latest.id, "MCP  runs.get", "Статус Run: " + latest.status + "\nСессия: " + sessionId(item));
+    chat(item, "employee", current(item).description, latest ? { runId: latest.id } : {});
+    return;
+  }
+  if (item.phase === "done") {
+    chat(item, "employee", "Итог и отчёты сохранены в этом поручении. Продолжение можно оформить отдельным поручением.");
+    return;
+  }
+  const decision = /сохран|должны работать|только нов|не отключ|остав/.test(input) ? "preserve"
+    : /отключ|закры|удали/.test(input) && /стар|ранее|все/.test(input) ? "disable" : null;
+  if (decision) item.decision = decision;
+  if (item.phase === "question") {
+    if (!decision) {
+      chat(item, "employee", "Пока жду решения именно по старым ссылкам. Можно выбрать один из вариантов под чатом.");
+      return;
+    }
+    item.instruction = message;
+    event(item, "Ответ человека открыл следующий ход той же сессии", "ACP  session/prompt  /  " + sessionId(item),
+      JSON.stringify({ question_id: "q-" + item.id, session_id: sessionId(item), cwd: workspace(item), message }, null, 2));
+    if (decision === "disable") beginFix(item, item.runs[0]);
+    else finish(item, "Принял. Новые ссылки закрываются после истечения срока, старые остаются доступны. По твоему уточнению исправление не требуется. Вот отчёт.", item.runs[0]);
+    return;
+  }
+  item.instruction = message;
+  const run = item.runs.at(-1);
+  event(item, "Василий получил уточнение во время ожидания", "MCP  runs.wait  /  chat_message",
+    "Сессия: " + sessionId(item) + "\nОжидание: " + run.id + "\n\n" + message);
+  chat(item, "employee", "Принял уточнение. Учту его в следующем решении. Продолжаю ждать " + run.id + ".", { runId: run.id });
+}
+
+function current(item) {
+  const latest = item.runs.at(-1);
+  if (item.phase === "draft") return {
+    title: "Поручение готово к запуску",
+    description: "Василий получит постановку, подготовит каталог ресурсов и откроет отдельную ACP-сессию.",
+  };
+  if (item.phase === "question") return {
+    title: "Нужен ответ по старым ссылкам",
+    description: "Василий закончил текущий ход и ждёт ответа в чате. Ответ откроет следующий ход той же ACP-сессии.",
+  };
+  if (item.phase === "done") return {
+    title: "Василий вернул результат",
+    description: item.messages.findLast((message) => message.author === "employee" && message.final)?.message
+      || "Итог и ссылка на результаты сохранены в чате. Запуски и отчёты доступны во вкладке «Запуски».",
+  };
+  return {
+    title: {
+      first: "Василий ждёт отчёт приёмки",
+      fix: "Василий ждёт результат исправления",
+      retest: "Василий ждёт повторную приёмку",
+    }[item.phase],
+    description: "Василий вызвал runs.wait для " + latest.id + ". После COMPLETED он прочитает результат и сам решит, что делать дальше.",
+  };
+}
+
+function statusBadge(status) {
+  const done = status === "COMPLETED";
+  return '<span class="status ' + (done ? "done" : "active") + '">' + (done ? "Завершён" : "Выполняется") + "</span>";
+}
+
+function demoControls(item) {
+  if (!["first", "fix", "retest"].includes(item.phase)) return "";
+  const label = {
+    first: "Вернуть отчёт",
+    fix: "Завершить исправление",
+    retest: "Вернуть итог приёмки",
+  }[item.phase];
+  return '<div class="demo-action"><div><strong>Управление демонстрацией</strong><span>' +
+    (item.phase === "first" ? text(scenarios[item.scenario]) : "Имитирует завершение Run в HGSDLC") +
+    '</span></div><button type="button" data-action="finish-run">' + label + "</button></div>";
+}
+
+function renderWork(item) {
+  if (tab === "runs") {
+    if (!item.runs.length) return '<p class="empty">Запуски появятся, когда Василий вызовет workflow.</p>';
+    return '<ul class="run-list">' + item.runs.map((run) =>
+      '<li><button type="button" data-run="' + text(run.id) + '"><span class="run-card"><strong>' +
+      text(run.title) + "</strong>" + statusBadge(run.status) + "</span><code>" + text(run.id) + " / " +
+      text(run.workflow) + "</code></button></li>").join("") + "</ul>" + demoControls(item);
+  }
+  if (tab === "files") {
+    if (!item.profile) return '<p class="empty">Workspace появится перед открытием ACP-сессии.</p>';
+    const files = resourceFiles(item.profile);
+    return '<dl class="specs"><div><dt>Каталог поручения</dt><dd><code>' + workspace(item) +
+      '</code></dd></div><div><dt>ACP session ID</dt><dd><code>' + sessionId(item) +
+      '</code></dd></div><div><dt>Coding agent и модель</dt><dd>' +
+      text(providers[item.profile.provider].name) + " / " + text(providers[item.profile.provider].model) +
+      '</dd></div></dl><div class="timeline"><p class="timeline-head">Ресурсы при открытии сессии</p>' +
+      (files.length ? '<ul class="files">' + files.map((file, index) => '<li><button type="button" data-file="' + index +
+        '"><code>' + text(file.path) + "</code></button></li>").join("") + '</ul>' :
+        '<p class="empty">В профиле при запуске не были выбраны навыки или сабагенты.</p>') + "</div>";
+  }
+  const info = current(item);
+  let button = "";
+  if (item.phase === "draft") button = '<button type="button" class="primary" data-action="start">Запустить поручение</button>';
+  if (item.phase === "question") button = '<button type="button" class="primary" data-action="focus-chat">Ответить в чате</button>';
+  if (item.phase === "done") button = '<button type="button" data-run="' + item.runs.at(-1).id + '">Открыть итоговый отчёт</button>';
+  let activity = '<div class="preflight"><p><span>01</span>Подготовка workspace и ресурсов профиля</p><p><span>02</span>Запуск приёмки и ожидание результата через MCP</p><p><span>03</span>Решение сотрудника по результату проверки</p></div>';
+  if (item.events.length) {
+    activity = '<div class="timeline"><div class="timeline-head">Действия Василия<span class="muted mono">' +
+      item.events.length + '</span></div><ul>' + item.events.map((entry, index) => ({ entry, index })).reverse().map(({ entry, index }, rank) =>
+        '<li class="' + (rank === 0 ? "recent" : "") + '"><span class="pin" aria-hidden="true"></span><button type="button" class="event" data-event="' +
+        index + '"><strong>' + text(entry.title) + '</strong><code>' + text(entry.source) + "</code></button></li>").join("") + "</ul></div>";
+  }
+  return '<div class="now ' + (item.phase === "question" ? "wait" : "") + '"><strong>' + text(info.title) +
+    '</strong><p class="muted">' + text(info.description) + "</p>" +
+    (button ? '<div class="actions">' + button + '</div>' : '') + '</div>' + demoControls(item) + activity;
+}
+
+function renderChat(item) {
+  $("#chatMeta").textContent = item.profile ? sessionId(item) : "Переписка появится при запуске";
+  const chatLog = $("#chatLog");
+  if (!item.messages.length) {
+    chatLog.innerHTML = '<p class="empty">После запуска здесь появятся сообщения Василия, его вопросы и ссылки на Run.</p>';
+  } else {
+    chatLog.innerHTML = item.messages.map((message) =>
+      '<article class="message ' + (message.author === "user" ? "user" : "employee") + (message.question ? " question" : "") +
+      '"><p class="author">' + (message.author === "user" ? "Вы" : "Василий") + '</p><div class="bubble">' + text(message.message) +
+      (message.runId ? '<div><button type="button" class="attach" data-run="' + text(message.runId) + '">' +
+        'Открыть Run ' + text(message.runId) + '</button></div>' : "") + "</div></article>").join("");
+  }
+  chatLog.scrollTop = chatLog.scrollHeight;
+  const hints = item.phase === "question" ? [compatibility, disableOld] :
+    ["first", "fix", "retest"].includes(item.phase) ? [statusQuestion] : [];
+  $("#hints").innerHTML = hints.map((hint) => '<button type="button" data-reply="' + text(hint) + '">' + text(hint) + "</button>").join("");
+  $("#chatInput").disabled = item.phase === "draft";
+  $("#sendButton").disabled = item.phase === "draft";
+  $("#composeNote").textContent = {
+    draft: "Запустите поручение, чтобы начать чат.",
+    question: "Ответ продолжит ту же ACP-сессию.",
+    done: "В чате можно спросить о результате.",
+  }[item.phase] || "Василий получит сообщение во время ожидания Run.";
+}
+
+function render() {
+  const item = task();
+  const [label, tone] = phaseStatus[item.phase];
+  const provider = providers[state.profile.provider];
+  $("#profileSummary").textContent = provider.name + " / " + provider.model + " • Навыков: " + state.profile.skills.length + " • Сабагентов: " + state.profile.agents.length;
+  $("#assignmentList").innerHTML = state.tasks.map((entry) =>
+    '<button type="button" data-task="' + entry.id + '" aria-current="' + (entry.id === item.id) + '"><strong>' + text(entry.title) +
+    '</strong><span class="rail-note">' + taskId(entry) + ' / ' + phaseStatus[entry.phase][0] + '</span></button>').join("");
+  $("#taskId").textContent = "Поручение " + taskId(item);
+  $("#taskTitle").textContent = item.title;
+  $("#taskStatus").textContent = label;
+  $("#taskStatus").className = "status " + tone;
+  $("#runCount").textContent = item.runs.length ? "(" + item.runs.length + ")" : "";
+  document.querySelectorAll("[data-tab]").forEach((button) => {
+    const selected = button.dataset.tab === tab;
+    button.setAttribute("aria-selected", selected);
+    button.tabIndex = selected ? 0 : -1;
+  });
+  $("#workBody").setAttribute("aria-labelledby", "tab-" + tab);
+  $("#workBody").innerHTML = renderWork(item);
+  renderChat(item);
+}
+
+function openDialog(title, body, actions = "", mode = null) {
+  dialogMode = mode;
+  $("#modal").innerHTML = '<header class="modal-head"><h2 id="modalTitle">' + text(title) +
+    '</h2><button type="button" class="small" aria-label="Закрыть" data-action="close">Закрыть</button></header>' +
+    '<div class="modal-body">' + body + '</div>' + (actions ? '<div class="modal-actions">' + actions + '</div>' : '');
+  if (!$("#modal").open) $("#modal").showModal();
+}
+
+function profileOptions(field, provider, selected) {
+  return catalog[field].filter((entry) => !entry.providers || entry.providers.includes(provider)).map((entry) =>
+    '<label class="option"><input type="checkbox" name="' + field + '" value="' + entry.id + '"' + (selected.includes(entry.id) ? " checked" : "") +
+    '><span>' + text(entry.title) + '<code>' + text(entry.id + "@" + entry.version) + '</code></span></label>').join("");
+}
+
+function refreshProfileOptions(profile) {
+  $("#profileModel").textContent = providers[profile.provider].model;
+  for (const field of ["skills", "agents"]) {
+    $("#profile-" + field).innerHTML = profileOptions(field, profile.provider, profile[field]);
+  }
+}
+
+function profileDialog() {
+  openDialog("Профиль Василия",
+    '<form id="profileForm" class="modal-body"><label class="field"><span>Coding agent</span><select name="provider">' +
+    Object.entries(providers).map(([value, provider]) => '<option value="' + value + '"' + (state.profile.provider === value ? " selected" : "") +
+      ">" + provider.name + "</option>").join("") +
+    '</select></label><div class="field"><span>Модель</span><code id="profileModel"></code></div>' +
+    '<fieldset><legend>Навыки из каталога</legend><div id="profile-skills"></div></fieldset>' +
+    '<fieldset><legend>Сабагенты из каталога</legend><div id="profile-agents"></div></fieldset>' +
+    '<p class="muted">Выбранные версии установятся в workspace следующего поручения.</p></form>',
+    '<button type="submit" form="profileForm" class="primary">Сохранить профиль</button>', "profile");
+  refreshProfileOptions(state.profile);
+  $("#profileForm").addEventListener("change", (change) => {
+    if (change.target.name === "provider") refreshProfileOptions(formProfile());
+  });
+}
+
+function formProfile() {
+  const data = new FormData($("#profileForm"));
+  return { provider: data.get("provider"), skills: data.getAll("skills"), agents: data.getAll("agents") };
+}
+
+function newDialog() {
+  openDialog("Дать поручение",
+    '<form id="newForm" class="modal-body">' +
+    '<label class="field"><span>Название</span><input class="title-input" required name="title" maxlength="72" value="Проверка гостевых ссылок"></label>' +
+    '<label class="field"><span>Что поручить Василию</span><textarea required name="text" rows="3" maxlength="1500">' + text(defaultTask) +
+    '</textarea></label><label class="field"><span>Исход отчёта в демонстрации</span><select name="scenario">' +
+    Object.entries(scenarios).map(([value, label]) => '<option value="' + value + '">' + label + '</option>').join("") +
+    '</select></label><p class="muted">Василий подготовит отдельный workspace и разыграет выбранный сценарий приёмки.</p></form>',
+    '<button type="submit" form="newForm" class="primary">Дать поручение</button>', "new");
+}
+
+function resultDialog(run) {
+  function detail(label, value) {
+    return "<div><dt>" + text(label) + "</dt><dd><code>" + text(value) + "</code></dd></div>";
+  }
+  openDialog(run.title, '<dl class="specs">' + detail("Run", run.id) + detail("Workflow", run.workflow) +
+    detail("Статус", run.status) + detail("Workspace Run", "/workspace/runs/" + run.id.toLowerCase() + "/") +
+    '</dl><h3>Вход workflow</h3><pre>' + text(run.assignment) + '</pre><h3>Отчёт</h3>' +
+    (run.report ? '<pre>' + text(run.report) + '</pre>' : '<p class="empty">Отчёт появится после завершения Run.</p>'));
+}
+
+function submitChat(message) {
+  const value = message.trim();
+  if (!value || task().phase === "draft") return;
+  $("#chatInput").value = "";
+  handleMessage(task(), value);
+  setState();
+  $("#chatInput").focus({ preventScroll:true });
+}
+
+$("#chatForm").addEventListener("submit", (submission) => {
+  submission.preventDefault();
+  submitChat($("#chatInput").value);
+});
+$("#chatInput").addEventListener("keydown", (press) => {
+  if (press.key === "Enter" && !press.shiftKey && !press.isComposing) {
+    press.preventDefault();
+    $("#chatForm").requestSubmit();
+  }
+});
+
+$("#modal").addEventListener("submit", (submission) => {
+  submission.preventDefault();
+  if (dialogMode === "profile") {
+    state.profile = formProfile();
+    $("#modal").close();
+    setState();
+    tell("Профиль сохранён");
+  } else if (dialogMode === "new") {
+    const data = new FormData(submission.target);
+    const title = data.get("title").trim();
+    const description = data.get("text").trim();
+    if (!title || !description) { tell("Укажите название и текст поручения."); return; }
+    const item = { id: state.nextTask++, title, text: description, scenario: data.get("scenario"), phase: "draft", messages: [], events: [], runs: [] };
+    state.tasks.push(item);
+    state.selected = item.id;
+    tab = "work";
+    $("#chatInput").value = "";
+    $("#modal").close();
+    start(item);
+    setState();
+  }
+});
+
+document.querySelector(".tabs").addEventListener("keydown", (press) => {
+  const order = ["work", "runs", "files"];
+  const index = order.indexOf(tab);
+  const byKey = { ArrowLeft: (index + 2) % 3, ArrowRight: (index + 1) % 3, Home: 0, End: 2 };
+  if (!Object.hasOwn(byKey, press.key)) return;
+  press.preventDefault();
+  tab = order[byKey[press.key]];
+  render();
+  $("#tab-" + tab).focus();
+});
+
+document.addEventListener("click", (interaction) => {
+  const button = interaction.target.closest("button");
+  if (!button) return;
+  const item = task();
+  const { action, run, file, event: logIndex, reply } = button.dataset;
+  if (button.dataset.task) {
+    state.selected = Number(button.dataset.task);
+    tab = "work";
+    $("#chatInput").value = "";
+    setState();
+    $('[data-task="' + state.selected + '"]').focus({ preventScroll:true });
+  } else if (button.dataset.tab) {
+    tab = button.dataset.tab;
+    render();
+  } else if (run) {
+    const selected = item.runs.find((entry) => entry.id === run);
+    if (selected) resultDialog(selected);
+  } else if (file !== undefined) {
+    const entry = resourceFiles(item.profile)[Number(file)];
+    openDialog("Файл workspace", '<p><code>' + text(entry.path) + '</code></p><pre>' + text(entry.content) + '</pre>');
+  } else if (logIndex !== undefined) {
+    const entry = item.events[Number(logIndex)];
+    openDialog(entry.title, '<p><code>' + text(entry.source) + '</code></p><pre>' + text(entry.detail) + '</pre>');
+  } else if (reply) {
+    submitChat(reply);
+  } else {
+    switch (action) {
+      case "profile": profileDialog(); break;
+      case "new": newDialog(); break;
+      case "task": openDialog(item.title, '<p>' + text(item.text) + '</p><p class="muted">Демонстрация: ' + text(scenarios[item.scenario]) + '</p>'); break;
+      case "start":
+        start(item);
+        setState();
+        $("#workBody").focus({ preventScroll:true });
+        break;
+      case "finish-run":
+        finishRun(item);
+        setState();
+        if (item.phase === "question") $("#chatInput").focus();
+        else $("#workBody").focus({ preventScroll:true });
+        break;
+      case "focus-chat": $("#chatInput").focus(); break;
+      case "close": $("#modal").close(); break;
+      case "reset":
+        openDialog("Начать заново?", '<p>Демонстрация вернётся к первому поручению. Введённые сообщения и настройки будут сброшены.</p>',
+          '<button type="button" data-action="close">Отмена</button><button type="button" class="primary" data-action="confirm-reset">Начать заново</button>');
+        break;
+      case "confirm-reset":
+        state = initialState();
+        tab = "work";
+        $("#chatInput").value = "";
+        $("#modal").close();
+        setState();
+        break;
+    }
+  }
+});
+
+render();
+</script>
+</body>
+</html>
