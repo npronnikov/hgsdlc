@@ -3,12 +3,20 @@ package ru.hgd.sdlc.application.execution.support;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class AiClarificationFormTest {
+    private static final String OPTIONAL_FORM = """
+            {"kind":"human-form","version":"1","title":"Details","fields":[
+              {"id":"roles","type":"checkbox","label":"Who?","required":false,"options":["SA","QA"],"value":null},
+              {"id":"notes","type":"textarea","label":"Notes?","required":false,"value":null}
+            ]}
+            """;
     private final ObjectMapper mapper = new ObjectMapper();
 
     @Test
@@ -49,6 +57,71 @@ class AiClarificationFormTest {
 
         assertThat(AiClarificationForm.reply(AiClarificationForm.answer(original, submitted)))
                 .isEqualTo("Who?: QA, SA\nNotes?: Immediately");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"notes\":null}", "{\"notes\":\"\\t\\u00a0\"}", "{\"roles\":[]}"})
+    void rejectsFormsWithNoAnswerValues(String answersJson) throws Exception {
+        JsonNode form = mapper.readTree(OPTIONAL_FORM);
+        JsonNode answers = mapper.readTree(answersJson);
+
+        assertThatThrownBy(() -> AiClarificationForm.answer(form, answers))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Answer at least one question");
+    }
+
+    @Test
+    void formatsAnAnswerWithOtherOptionalFieldsLeftBlank() throws Exception {
+        JsonNode form = mapper.readTree(OPTIONAL_FORM);
+        JsonNode answers = mapper.readTree("{\"roles\":[],\"notes\":\"Immediately\"}");
+
+        assertThat(AiClarificationForm.reply(AiClarificationForm.answer(form, answers)))
+                .isEqualTo("Who?: \nNotes?: Immediately");
+    }
+
+    @Test
+    void rejectsUnicodeWhitespaceInRequiredTextWhenAnotherFieldIsFilled() throws Exception {
+        JsonNode form = mapper.readTree("""
+                {"kind":"human-form","version":"1","title":"Details","fields":[
+                  {"id":"required","type":"text","label":"Required?","required":true,"value":null},
+                  {"id":"notes","type":"textarea","label":"Notes?","required":false,"value":null}
+                ]}
+                """);
+        var answers = mapper.createObjectNode().put("required", "\u00a0").put("notes", "Immediately");
+
+        assertThatThrownBy(() -> AiClarificationForm.answer(form, answers))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Invalid answer for required");
+
+        answers.put("required", "Owner");
+        assertThat(AiClarificationForm.reply(AiClarificationForm.answer(form, answers)))
+                .isEqualTo("Required?: Owner\nNotes?: Immediately");
+    }
+
+    @Test
+    void rejectsAWhitespaceOnlyRequiredSelectionFromAnExistingForm() throws Exception {
+        JsonNode form = mapper.readTree("""
+                {"kind":"human-form","version":"1","title":"Details","fields":[
+                  {"id":"roles","type":"checkbox","label":"Who?","required":true,"options":["\\u00a0","QA"],"value":null},
+                  {"id":"notes","type":"textarea","label":"Notes?","required":false,"value":null}
+                ]}
+                """);
+        var answers = mapper.createObjectNode().put("notes", "Immediately");
+        answers.putArray("roles").add("\u00a0");
+
+        assertThatThrownBy(() -> AiClarificationForm.answer(form, answers))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("Invalid selected options for roles");
+        answers.putArray("roles").add("QA");
+        assertThat(AiClarificationForm.reply(AiClarificationForm.answer(form, answers)))
+                .isEqualTo("Who?: QA\nNotes?: Immediately");
+    }
+
+    @Test
+    void returnsAnEmptyReplyForPreviouslyAcceptedBlankFields() throws Exception {
+        JsonNode filled = mapper.readTree(OPTIONAL_FORM.replace("\"value\":null", "\"value\":\"\\u00a0\""));
+
+        assertThat(AiClarificationForm.reply(filled)).isEmpty();
     }
 
     @Test

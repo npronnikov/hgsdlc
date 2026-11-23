@@ -8,10 +8,12 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 public final class AiClarificationForm {
     private static final Set<String> TEXT_TYPES = Set.of("text", "textarea");
     private static final Set<String> CHOICE_TYPES = Set.of("radio", "select", "checkbox");
+    private static final Pattern NON_WHITESPACE = Pattern.compile("\\P{IsWhite_Space}");
 
     private AiClarificationForm() {
     }
@@ -61,10 +63,10 @@ public final class AiClarificationForm {
             }
             if ("checkbox".equals(type)) {
                 Set<String> selected = optionValues(value, id);
-                if ((required && selected.isEmpty()) || !optionValues(field.path("options"), id).containsAll(selected)) {
+                if ((required && !hasAnswerValue(value)) || !optionValues(field.path("options"), id).containsAll(selected)) {
                     throw invalid("Invalid selected options for " + id);
                 }
-            } else if (!value.isTextual() || (required && value.textValue().isBlank())
+            } else if (!value.isTextual() || (required && !hasAnswerText(value.textValue()))
                     || (CHOICE_TYPES.contains(type) && !optionValues(field.path("options"), id).contains(value.textValue()))) {
                 throw invalid("Invalid answer for " + id);
             }
@@ -75,11 +77,17 @@ public final class AiClarificationForm {
                 throw invalid("Unknown field: " + id);
             }
         });
+        if (!hasAnswer(filled.path("fields"))) {
+            throw invalid("Answer at least one question");
+        }
         return filled;
     }
 
     public static String reply(JsonNode filledForm) {
         JsonNode fields = filledForm.path("fields");
+        if (!hasAnswer(fields)) {
+            return "";
+        }
         if (fields.size() == 1) {
             return replyValue(fields.get(0).path("value"));
         }
@@ -88,6 +96,31 @@ public final class AiClarificationForm {
             answers.add(field.path("label").asText() + ": " + replyValue(field.path("value")));
         }
         return String.join("\n", answers);
+    }
+
+    public static boolean hasAnswerText(String value) {
+        return value != null && NON_WHITESPACE.matcher(value).find();
+    }
+
+    private static boolean hasAnswer(JsonNode fields) {
+        for (JsonNode field : fields) {
+            if (hasAnswerValue(field.path("value"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasAnswerValue(JsonNode value) {
+        if (!value.isArray()) {
+            return hasAnswerText(value.textValue());
+        }
+        for (JsonNode selection : value) {
+            if (hasAnswerText(selection.textValue())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String replyValue(JsonNode value) {

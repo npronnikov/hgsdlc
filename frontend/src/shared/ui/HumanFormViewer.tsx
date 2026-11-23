@@ -45,14 +45,17 @@ export function isHumanForm(payload: unknown): HumanFormPayload | null {
   }
 }
 
-export function validateHumanForm(form: HumanFormPayload | null | undefined): string | null {
+function hasHumanFormValue(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length > 0;
+  return value !== null && value !== undefined && value !== '';
+}
+
+export function validateHumanForm(
+  form: HumanFormPayload | null | undefined,
+  hasValue = hasHumanFormValue,
+): string | null {
   if (!form) return null;
-  const missing = (form.fields || []).filter((f) => {
-    if (!f.required) return false;
-    if (f.value === null || f.value === undefined || f.value === '') return true;
-    if (Array.isArray(f.value) && f.value.length === 0) return true;
-    return false;
-  });
+  const missing = (form.fields || []).filter((field) => field.required && !hasValue(field.value));
   if (missing.length === 0) return null;
   return i18n.t('humanForm.requiredFields', { fields: missing.map((f) => f.label || f.id).join(', ') });
 }

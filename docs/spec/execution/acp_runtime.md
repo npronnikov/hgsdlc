@@ -64,6 +64,12 @@ process can stop during the wait. When the queued answer gets an ACP slot, the
 runtime loads the original session and sends the answer as the next prompt. Only
 active turns consume the AI timeout budget.
 
+An ACP timeout in a clarification reply turn keeps the error code
+`ACP_TIMEOUT`. For an ordinary turn with `LOAD_SESSION`, the runtime records
+`agent_session_load_failed` and reports `AGENT_SESSION_RESUME_FAILED` on a
+timeout. This includes turns that use a shared Run session and turns after
+rework with `resume_previous_session`. Flow retry rules match the reported code.
+
 The 2026-11-22 real protocol check used Codex CLI 0.146.0 and
 `@agentclientprotocol/codex-acp` 2.6.0 over ACP v1 with default TLS. The first process
 wrote a synthetic question form and stopped. The second process loaded the same

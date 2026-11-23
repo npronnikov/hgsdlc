@@ -274,6 +274,9 @@ public class AiNodeExecutionService {
             RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution,
             int answeredTurnNo, String reply
     ) {
+        if (!AiClarificationForm.hasAnswerText(reply)) {
+            throw clarificationFailure("Saved clarification answer is empty");
+        }
         if (!AiClarificationPolicy.isAvailable(run, node)) {
             throw clarificationFailure("Clarification is disabled for this node");
         }
@@ -378,8 +381,8 @@ public class AiNodeExecutionService {
             if (ex.getErrorCode().startsWith("ACP_COMPLETION_")) {
                 throw new RunStepService.NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
             }
-            if (!"ACP_TIMEOUT".equals(ex.getErrorCode())
-                    && agentSessionSelection.operation() == AcpSessionOperation.LOAD_SESSION) {
+            boolean replyTimeout = resuming && "ACP_TIMEOUT".equals(ex.getErrorCode());
+            if (agentSessionSelection.operation() == AcpSessionOperation.LOAD_SESSION && !replyTimeout) {
                 auditTxService.appendAudit(
                         run.getId(),
                         execution.getId(),

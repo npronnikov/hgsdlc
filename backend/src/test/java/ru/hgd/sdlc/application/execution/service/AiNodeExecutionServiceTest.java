@@ -4,8 +4,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import ru.hgd.sdlc.application.catalog.workflow.result.AiClarificationConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AgentInvocationContext;
 import ru.hgd.sdlc.application.execution.AgentPromptBuilder;
@@ -27,9 +30,11 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.AiClarificationPaths;
 import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.ReworkAuditSourceResolver;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -41,6 +46,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 class AiNodeExecutionServiceTest {
@@ -530,17 +536,27 @@ class AiNodeExecutionServiceTest {
         );
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"RUN_MODEL_UNAVAILABLE", "ACP_COMPLETION_OBSERVATION_LOST", "ACP_COMPLETION_STOP_UNCONFIRMED"})
-    void executePreservesNonRetryableErrorWhenLoadingExistingSession(String errorCode) throws Exception {
+    @ParameterizedTest
+    @CsvSource({
+            "shared, RUN_MODEL_UNAVAILABLE, RUN_MODEL_UNAVAILABLE",
+            "shared, ACP_COMPLETION_OBSERVATION_LOST, ACP_COMPLETION_OBSERVATION_LOST",
+            "shared, ACP_COMPLETION_STOP_UNCONFIRMED, ACP_COMPLETION_STOP_UNCONFIRMED",
+            "shared, ACP_TIMEOUT, AGENT_SESSION_RESUME_FAILED",
+            "rework, ACP_TIMEOUT, AGENT_SESSION_RESUME_FAILED",
+            "new, ACP_TIMEOUT, ACP_TIMEOUT"
+    })
+    void executeClassifiesAcpErrorsForOrdinaryTurns(String sessionSource, String errorCode, String expectedCode)
+            throws CodingAgentException {
         UUID runId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();
         RunEntity run = RunEntity.builder()
                 .id(runId)
                 .flowSnapshotJson("{\"coding_agent\":\"codex\",\"nodes\":[{\"id\":\"draft\",\"node_kind\":\"ai\"}]}")
                 .modelResolutionJson("{\"version\":1,\"selected_model\":\"model-a\"}")
-                .aiSessionMode(AiSessionMode.SHARED_RUN_SESSION)
-                .runSessionId("run-session-1")
+                .aiSessionMode("shared".equals(sessionSource)
+                        ? AiSessionMode.SHARED_RUN_SESSION : AiSessionMode.ISOLATED_ATTEMPT_SESSIONS)
+                .runSessionId("shared".equals(sessionSource) ? "run-session-1" : null)
+                .checkpointMode("rework".equals(sessionSource) ? "PER_ATTEMPT" : null)
                 .status(RunStatus.RUNNING)
                 .build();
         NodeModel node = NodeModel.builder()
@@ -558,6 +574,16 @@ class AiNodeExecutionServiceTest {
                 .status(NodeExecutionStatus.RUNNING)
                 .startedAt(Instant.now())
                 .build();
+        if ("rework".equals(sessionSource)) {
+            UUID previousExecutionId = UUID.randomUUID();
+            ReworkAuditSourceResolver sources = Mockito.mock(ReworkAuditSourceResolver.class);
+            service.setReworkSources(sources);
+            Mockito.when(sources.forAttempt(runId, node.getId(), executionId)).thenReturn(Optional.of(
+                    new ReworkAuditSourceResolver.Source(previousExecutionId, true, "resume_previous_session")));
+            Mockito.when(nodeExecutionRepository.findById(previousExecutionId)).thenReturn(Optional.of(
+                    NodeExecutionEntity.builder().id(previousExecutionId).runId(runId).nodeId(node.getId())
+                            .status(NodeExecutionStatus.SUCCEEDED).agentSessionId("previous-session").build()));
+        }
         Path runRoot = Path.of("/tmp/run-root");
         AgentInvocationContext context = new AgentInvocationContext(
                 runRoot,
@@ -603,8 +629,56 @@ class AiNodeExecutionServiceTest {
                 () -> service.execute(Mockito.mock(RunStepService.class), run, node, execution)
         );
 
-        Assertions.assertEquals(errorCode, exception.getErrorCode());
+        Assertions.assertEquals(expectedCode, exception.getErrorCode());
         if ("RUN_MODEL_UNAVAILABLE".equals(errorCode)) Mockito.verify(runModelResolutionService).invalidateModels("codex");
-        Mockito.verify(acpRuntimePort, Mockito.times(1)).executeNodeTurn(Mockito.any());
+        var turn = ArgumentCaptor.forClass(AcpRuntimePort.NodeTurnRequest.class);
+        Mockito.verify(acpRuntimePort).executeNodeTurn(turn.capture());
+        Assertions.assertEquals("new".equals(sessionSource) ? AcpSessionOperation.NEW_SESSION : AcpSessionOperation.LOAD_SESSION,
+                turn.getValue().sessionOperation());
+        Assertions.assertEquals(switch (sessionSource) {
+            case "shared" -> "run-session-1";
+            case "rework" -> "previous-session";
+            default -> null;
+        }, turn.getValue().sessionId());
+        verifySessionLoadAudit(runId, executionId, expectedCode);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "ACP_TIMEOUT, ACP_TIMEOUT",
+            "ACP_REQUEST_FAILED, AGENT_SESSION_RESUME_FAILED"
+    })
+    void continueClarificationPreservesOnlyTimeoutFromLoadSession(String errorCode, String expectedCode) {
+        var run = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.RUNNING)
+                .flowSnapshotJson("{\"coding_agent\":\"codex\"}").build();
+        var node = NodeModel.builder().id("draft").nodeKind("ai")
+                .clarification(new AiClarificationConfig(true, null)).build();
+        var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(run.getId()).nodeId(node.getId())
+                .status(NodeExecutionStatus.RUNNING).agentSessionId("attempt-session")
+                .clarificationStateJson("""
+                        {"mutations":{},"globProduced":{},"explicitProduced":{},"activeNanos":0}
+                        """).build();
+        var root = Path.of("/tmp/run-root");
+        Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn("codex");
+        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(60);
+        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(root);
+        Mockito.when(runWorkspacePaths.resolveProjectRoot(run)).thenReturn(root.resolve("project"));
+        Mockito.when(runWorkspacePaths.resolveAgentWorkingDirectory(run)).thenReturn(root);
+        Mockito.when(runWorkspacePaths.nodeExecutionRoot(run, attempt)).thenReturn(root.resolve("attempt"));
+        Mockito.when(acpRuntimePort.executeNodeTurn(Mockito.any())).thenThrow(new AcpRuntimeException(errorCode, "test"));
+
+        var failure = Assertions.assertThrows(RunStepService.NodeFailureException.class,
+                () -> service.continueClarification(Mockito.mock(RunStepService.class), run, node, attempt, 1, "Keep"));
+
+        Assertions.assertEquals(expectedCode, failure.getErrorCode());
+        Mockito.verify(acpRuntimePort).executeNodeTurn(Mockito.argThat(turn ->
+                turn.sessionOperation() == AcpSessionOperation.LOAD_SESSION && "Keep".equals(turn.clarificationTurn().reply())));
+        verifySessionLoadAudit(run.getId(), attempt.getId(), expectedCode);
+    }
+
+    private void verifySessionLoadAudit(UUID runId, UUID executionId, String errorCode) {
+        Mockito.verify(auditTxService, "AGENT_SESSION_RESUME_FAILED".equals(errorCode) ? Mockito.times(1) : Mockito.never())
+                .appendAudit(Mockito.eq(runId), Mockito.eq(executionId), Mockito.isNull(), Mockito.eq("agent_session_load_failed"),
+                        Mockito.eq(ActorType.SYSTEM), Mockito.eq("runtime"), Mockito.any());
     }
 }

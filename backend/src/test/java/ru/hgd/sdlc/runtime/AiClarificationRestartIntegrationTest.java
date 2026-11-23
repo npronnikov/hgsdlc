@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.runtime;
 
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -11,12 +12,18 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
@@ -33,6 +40,8 @@ import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.execution.ActorType;
+import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
@@ -59,6 +68,9 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
@@ -77,8 +89,12 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
     @Autowired RuntimeCommandService runtime;
     @Autowired ExecutionNodeExecutionRepository executions;
     @Autowired AiClarificationGateService clarifications;
+    @Autowired AcpProcessLifecyclePort acpProcesses;
     @Autowired ClarificationProbe originalProbe;
     @Autowired RunScopeSnapshotService runScopeSnapshots;
+    @SpyBean AuditTxService auditWrites;
+    @SpyBean NodeExecutionTxService nodeWrites;
+    @SpyBean RunStateTxService runState;
 
     private Project project;
     private User actor;
@@ -301,6 +317,237 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
 
         UUID runId = start(flow.getCanonicalName(), RunStatus.COMPLETED);
         assertTrue(gateInstanceRepository.findByRunIdOrderByOpenedAtDesc(runId).isEmpty());
+    }
+
+    @Test
+    void unexpectedAuditFailureAfterClaimFailsTheRunAndKeepsTheAnswer() throws Exception {
+        UUID runId = startWithOptionalClarification("clarification-audit-failure");
+        var gate = openGate(runId);
+        UUID executionId = gate.getNodeExecutionId();
+        doThrow(new DataAccessResourceFailureException("Test audit write failure"))
+                .when(auditWrites).appendAudit(eq(runId), eq(executionId), isNull(), eq("agent_invocation_started"),
+                        eq(ActorType.SYSTEM), eq("runtime"), any());
+
+        answerAndDispatch(runId, gate);
+
+        var failed = runRepository.findById(runId).orElseThrow();
+        assertEquals(RunStatus.FAILED, failed.getStatus());
+        assertEquals("CLARIFICATION_CONTINUATION_FAILED", failed.getErrorCode());
+        assertNull(failed.getQueuedGateId());
+        var attempt = executions.findById(executionId).orElseThrow();
+        assertEquals(NodeExecutionStatus.FAILED, attempt.getStatus());
+        assertEquals(failed.getErrorCode(), attempt.getErrorCode());
+        var events = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
+                .filter(event -> event.getEventType().equals(AuditEvent.RUN_FAILED)).toList();
+        assertEquals(1, events.size());
+        assertEquals(executionId, events.getFirst().getNodeExecutionId());
+        assertEquals(gate.getId(), events.getFirst().getGateId());
+        assertEquals(GateStatus.SUBMITTED, clarifications.read(gate.getId(), actor).gate().getStatus());
+        assertEquals("keep", clarifications.read(gate.getId(), actor).filledForm().at("/fields/0/value").asText());
+        assertEquals(List.of(1), originalProbe.turns(runId));
+        verify(acpProcesses).stop(runId, "clarification continuation failed");
+        verify(acpProcesses).releaseRunSlot(runId);
+    }
+
+    @Test
+    void cancellationTakesPrecedenceOverAnUnexpectedContinuationFailure() throws Exception {
+        UUID runId = startWithOptionalClarification("clarification-cancelled");
+        var gate = openGate(runId);
+        doAnswer(invocation -> {
+            runtime.cancelRun(runId, actor);
+            throw new DataAccessResourceFailureException("Test audit write failure");
+        }).when(auditWrites).appendAudit(eq(runId), eq(gate.getNodeExecutionId()), isNull(), eq("agent_invocation_started"),
+                eq(ActorType.SYSTEM), eq("runtime"), any());
+
+        answerAndDispatch(runId, gate);
+
+        assertEquals(RunStatus.CANCELLED, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals(NodeExecutionStatus.CANCELLED, executions.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
+        assertFalse(auditEventRepository.existsByRunIdAndEventType(runId, AuditEvent.RUN_FAILED));
+        verify(acpProcesses).stop(runId, "run cancelled");
+        verify(acpProcesses, never()).stop(runId, "clarification continuation failed");
+        verify(acpProcesses).releaseRunSlot(runId);
+    }
+
+    @Test
+    void unexpectedTransitionFailurePreservesTheSuccessfulAttempt() throws Exception {
+        UUID runId = startWithOptionalClarification("clarification-transition-failure");
+        var gate = openGate(runId);
+        doThrow(new DataAccessResourceFailureException("Test transition failure"))
+                .when(runState).applyTransition(eq(runId), eq(gate.getNodeExecutionId()), isNull(),
+                        eq("done"), eq("on_done"), isNull());
+
+        answerAndDispatch(runId, gate);
+
+        var failed = runRepository.findById(runId).orElseThrow();
+        assertEquals(RunStatus.FAILED, failed.getStatus());
+        assertEquals("CLARIFICATION_CONTINUATION_FAILED", failed.getErrorCode());
+        assertEquals(NodeExecutionStatus.SUCCEEDED, executions.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
+        assertEquals(List.of(1, 2), originalProbe.turns(runId));
+        verify(acpProcesses).releaseRunSlot(runId);
+    }
+
+    @Test
+    void nextNodeStartFailureAfterClarificationFailsTheRunAndPreservesTheAnswer() throws Exception {
+        UUID runId = startWithOptionalClarification("clarification-next-node-failure");
+        var gate = openGate(runId);
+        doThrow(new DataAccessResourceFailureException("Test next-node creation failure"))
+                .when(nodeWrites).createNodeExecution(runId, "done", "terminal", 1);
+
+        answerAndDispatch(runId, gate);
+
+        var failed = runRepository.findById(runId).orElseThrow();
+        assertEquals(RunStatus.FAILED, failed.getStatus());
+        assertEquals("NODE_EXECUTION_START_FAILED", failed.getErrorCode());
+        assertEquals("done", failed.getCurrentNodeId());
+        assertNull(failed.getQueuedGateId());
+        assertEquals(NodeExecutionStatus.SUCCEEDED, executions.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
+        assertTrue(executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "done").isEmpty());
+        var events = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
+                .filter(event -> event.getEventType().equals(AuditEvent.RUN_FAILED)).toList();
+        assertEquals(1, events.size());
+        assertEquals("done", objectMapper.readTree(events.getFirst().getPayloadJson()).path("node_id").asText());
+        assertNull(events.getFirst().getNodeExecutionId());
+        var answer = clarifications.read(gate.getId(), actor);
+        assertEquals(GateStatus.SUBMITTED, answer.gate().getStatus());
+        assertEquals("keep", answer.filledForm().at("/fields/0/value").asText());
+        assertEquals(List.of(1, 2), originalProbe.turns(runId));
+        verify(acpProcesses).stop(runId, "node execution start failed");
+        verify(acpProcesses).releaseRunSlot(runId);
+    }
+
+    @Test
+    void cancellationAfterTransitionTakesPrecedenceOverNextNodeStartFailure() throws Exception {
+        UUID runId = startWithOptionalClarification("clarification-next-node-cancelled");
+        var gate = openGate(runId);
+        doAnswer(invocation -> {
+            runtime.cancelRun(runId, actor);
+            throw new DataAccessResourceFailureException("Test next-node creation failure");
+        }).when(nodeWrites).createNodeExecution(runId, "done", "terminal", 1);
+
+        answerAndDispatch(runId, gate);
+
+        assertEquals(RunStatus.CANCELLED, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals(NodeExecutionStatus.SUCCEEDED, executions.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
+        assertFalse(auditEventRepository.existsByRunIdAndEventType(runId, AuditEvent.RUN_FAILED));
+        verify(acpProcesses, never()).stop(runId, "node execution start failed");
+        verify(acpProcesses).releaseRunSlot(runId);
+    }
+
+    @Test
+    void manualResumeDoesNotStartASecondWorkerDuringClarification() throws Exception {
+        UUID runId = startWithOptionalClarification("clarification-active-worker");
+        var gate = openGate(runId);
+        doAnswer(invocation -> {
+            assertEquals(RunStatus.RUNNING, runtime.resumeRun(runId).getStatus());
+            return invocation.callRealMethod();
+        }).when(auditWrites).appendAudit(eq(runId), eq(gate.getNodeExecutionId()), isNull(), eq("agent_invocation_started"),
+                eq(ActorType.SYSTEM), eq("runtime"), any());
+
+        answerAndDispatch(runId, gate);
+
+        assertEquals(RunStatus.COMPLETED, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals(1, executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work").size());
+        assertEquals(List.of(1, 2), originalProbe.turns(runId));
+    }
+
+    @Test
+    void staleContinuationFailureCannotFinishTheRun() throws Exception {
+        UUID runId = startWithOptionalClarification("clarification-stale-failure");
+        var gate = openGate(runId);
+        clarifications.answer(gate.getId(), gate.getResourceVersion(), UUID.randomUUID(),
+                objectMapper.readTree("{\"answer\":\"keep\"}"), actor);
+        long epoch = runRepository.findById(runId).orElseThrow().getDebugContinuationEpoch();
+        assertTrue(clarifications.claim(runId, gate.getId(), epoch).isPresent());
+
+        assertFalse(runState.failClaimedClarification(runId, gate.getNodeExecutionId(), gate.getId(), epoch + 1));
+        assertFalse(runState.failClaimedClarification(runId, UUID.randomUUID(), gate.getId(), epoch));
+        assertFalse(runState.failNodeStart(runId, "work", epoch + 1));
+        assertFalse(runState.failNodeStart(runId, "done", epoch));
+        assertEquals(RunStatus.RUNNING, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals(NodeExecutionStatus.RUNNING, executions.findById(gate.getNodeExecutionId()).orElseThrow().getStatus());
+        assertFalse(auditEventRepository.existsByRunIdAndEventType(runId, AuditEvent.RUN_FAILED));
+    }
+
+    @Test
+    void blankAnswerReturnsBadRequestAndTheSameVersionAcceptsACorrection() throws Exception {
+        UUID runId = startWithOptionalClarification("clarification-blank-answer");
+        var gate = openGate(runId);
+        var respondent = createTeamUser("clarification-answerer-" + UUID.randomUUID(), "answerer",
+                TeamRole.TEAM_MEMBER, project.getTeamId());
+        var token = login(respondent.getUsername(), "answerer");
+        var body = objectMapper.createObjectNode().put("expected_gate_version", gate.getResourceVersion())
+                .put("request_id", UUID.randomUUID().toString());
+        var answers = body.putObject("answers").put("answer", "\u00a0");
+
+        mockMvc.perform(post("/api/gates/{gateId}/answer-clarification", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content(body.toString()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("validation_error"));
+
+        var waiting = runRepository.findById(runId).orElseThrow();
+        assertEquals(RunStatus.WAITING_GATE, waiting.getStatus());
+        assertNull(waiting.getQueuedGateId());
+        var question = clarifications.read(gate.getId(), respondent);
+        assertEquals(GateStatus.AWAITING_INPUT, question.gate().getStatus());
+        assertEquals(gate.getResourceVersion(), question.gate().getResourceVersion());
+        assertTrue(question.canAnswer());
+        assertFalse(auditEventRepository.existsByRunIdAndEventType(runId, AuditEvent.GATE_INPUT_SUBMITTED));
+
+        answers.put("answer", "keep");
+        mockMvc.perform(post("/api/gates/{gateId}/answer-clarification", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content(body.toString()))
+                .andExpect(status().isOk());
+        assertQueued(runRepository, runId, gate.getId());
+        assertTrue(runtime.tryDispatchQueuedRunStep(runId));
+        assertEquals(RunStatus.COMPLETED, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals(List.of(1, 2), originalProbe.turns(runId));
+    }
+
+    @Test
+    void previouslyAcceptedBlankAnswerLeavesTheQueueWithoutCallingAcp() throws Exception {
+        UUID runId = startWithOptionalClarification("clarification-legacy-blank");
+        var gate = openGate(runId);
+        UUID requestId = UUID.randomUUID();
+        var decision = clarifications.answer(gate.getId(), gate.getResourceVersion(), requestId,
+                objectMapper.readTree("{\"answer\":\"keep\"}"), actor);
+        var submitted = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        var payload = (ObjectNode) objectMapper.readTree(submitted.getPayloadJson());
+        var legacyAnswers = payload.putObject("answers").putNull("answer");
+        ((ObjectNode) payload.at("/filled_form/fields/0")).putNull("value");
+        submitted.setPayloadJson(payload.toString());
+        gateInstanceRepository.save(submitted);
+
+        assertEquals(decision, clarifications.answer(gate.getId(), gate.getResourceVersion(), requestId, legacyAnswers, actor));
+        assertTrue(runtime.tryDispatchQueuedRunStep(runId));
+
+        var failed = runRepository.findById(runId).orElseThrow();
+        assertEquals(RunStatus.FAILED, failed.getStatus());
+        assertNull(failed.getQueuedGateId());
+        var attempt = executions.findById(gate.getNodeExecutionId()).orElseThrow();
+        assertEquals(NodeExecutionStatus.FAILED, attempt.getStatus());
+        assertEquals("AI_CLARIFICATION_INVALID", attempt.getErrorCode());
+        assertEquals(List.of(1), originalProbe.turns(runId));
+        assertTrue(Files.exists(attemptPath(runId, 1).resolve("step-summary.json")));
+        assertEquals(GateStatus.SUBMITTED, clarifications.read(gate.getId(), actor).gate().getStatus());
+    }
+
+    private UUID startWithOptionalClarification(String flowId) throws Exception {
+        var flow = createPublishedFlow(flowId, flowYaml(flowId, "result.txt", "done"), "work");
+        originalProbe.script = (request, summary) -> {
+            var turn = request.clarificationTurn();
+            if (turn.turnNo() == 1) {
+                Files.writeString(summary, clarificationSummary(1, "Who receives notification?")
+                        .replace("\"required\":true", "\"required\":false"));
+            } else {
+                Files.writeString(summary.resolveSibling("result.txt"), turn.reply());
+                Files.writeString(summary, doneSummary(1));
+            }
+            return "work recorded";
+        };
+        return start(flow.getCanonicalName(), RunStatus.WAITING_GATE);
     }
 
     private UUID start(String flow, RunStatus expectedStatus) {

@@ -1479,9 +1479,54 @@ public class RunStateTxService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity failRun(UUID runId, String errorCode, String message) {
         RunEntity run = getRun(runId);
-        if (run.getStatus() == RunStatus.CANCELLED) {
-            return run;
+        if (run.getStatus() != RunStatus.CANCELLED) {
+            recordRunFailure(run, null, null, errorCode, message, Map.of());
         }
+        return run;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean failClaimedClarification(UUID runId, UUID executionId, UUID gateId, long epoch) {
+        RunEntity run = runRepository.findByIdForUpdate(runId).orElse(null);
+        if (run == null || run.getStatus() != RunStatus.RUNNING || run.getDebugContinuationEpoch() != epoch) {
+            return false;
+        }
+        NodeExecutionEntity execution = nodeExecutionRepository
+                .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, run.getCurrentNodeId())
+                .filter(latest -> executionId.equals(latest.getId())).orElse(null);
+        if (execution == null) {
+            return false;
+        }
+
+        String errorCode = "CLARIFICATION_CONTINUATION_FAILED";
+        String message = "Could not continue the AI attempt after clarification";
+        if (execution.getStatus() == NodeExecutionStatus.RUNNING) {
+            execution.setStatus(NodeExecutionStatus.FAILED);
+            execution.setErrorCode(errorCode);
+            execution.setErrorMessage(message);
+            execution.setFinishedAt(clockPort.now());
+            nodeExecutionRepository.save(execution);
+            appendAuditInternal(runId, executionId, gateId, AuditEvent.NODE_EXECUTION_FAILED,
+                    ActorType.SYSTEM, "runtime", Map.of("error_code", errorCode, "error_message", message));
+        }
+        recordRunFailure(run, executionId, gateId, errorCode, message, Map.of());
+        return true;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean failNodeStart(UUID runId, String nodeId, long epoch) {
+        RunEntity run = runRepository.findByIdForUpdate(runId).orElse(null);
+        if (run == null || run.getStatus() != RunStatus.RUNNING || run.getDebugContinuationEpoch() != epoch
+                || !Objects.equals(run.getCurrentNodeId(), nodeId)) {
+            return false;
+        }
+        recordRunFailure(run, null, null, "NODE_EXECUTION_START_FAILED", "Could not create a node execution",
+                Map.of("node_id", nodeId));
+        return true;
+    }
+
+    private void recordRunFailure(RunEntity run, UUID executionId, UUID gateId, String errorCode, String message,
+                                  Map<String, Object> details) {
         run.setStatus(RunStatus.FAILED);
         run.setPublishStatus(RunPublishStatus.SKIPPED);
         run.setErrorCode(errorCode);
@@ -1489,19 +1534,17 @@ public class RunStateTxService {
         run.setFinishedAt(clockPort.now());
         runRepository.save(run);
         syncScheduleLastRunStatus(run);
+        Map<String, Object> payload = new java.util.LinkedHashMap<>(Map.of("error_code", errorCode, "error_message", message));
+        payload.putAll(details);
         appendAuditInternal(
-                runId,
-                null,
-                null,
+                run.getId(),
+                executionId,
+                gateId,
                 AuditEvent.RUN_FAILED,
                 ActorType.SYSTEM,
                 "runtime",
-                Map.of(
-                        "error_code", errorCode,
-                        "error_message", message
-                )
+                payload
         );
-        return run;
     }
 
     private AuditEventEntity appendAuditInternal(

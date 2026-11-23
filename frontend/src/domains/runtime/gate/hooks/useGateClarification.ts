@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { idempotencyHeader, isHumanForm, useRunPolling, validateHumanForm } from '@shared/index';
 import { answerGateClarification, loadGateClarification } from '../api/gateApi';
 import type { GateClarification } from '../model/types';
+
+function hasAnswerText(value: unknown): boolean {
+  return typeof value === 'string' && /\P{White_Space}/u.test(value);
+}
+
+function hasAnswerValue(value: unknown): boolean {
+  return Array.isArray(value) ? value.some(hasAnswerText) : hasAnswerText(value);
+}
 
 export function useGateClarification(
   gateId: string,
@@ -9,6 +18,7 @@ export function useGateClarification(
   active: boolean,
   onAnswered?: () => void,
 ) {
+  const { t } = useTranslation();
   const [gate, setGate] = useState<GateClarification | null>(null);
   const [readError, setReadError] = useState<Error | null>(null);
   const [submitError, setSubmitError] = useState<Error | string | null>(null);
@@ -49,12 +59,17 @@ export function useGateClarification(
 
   async function submit(): Promise<void> {
     if (!gate || !form || !canAnswer || busy.current) return;
-    const missing = validateHumanForm(form);
+    const missing = validateHumanForm(form, hasAnswerValue);
     if (missing) {
       setSubmitError(missing);
       return;
     }
-    const answers = Object.fromEntries((form.fields ?? []).map(({ id, value }) => [id, value ?? null]));
+    const fields = form.fields ?? [];
+    if (!fields.some(({ value }) => hasAnswerValue(value))) {
+      setSubmitError(t('clarification.answerRequired'));
+      return;
+    }
+    const answers = Object.fromEntries(fields.map(({ id, value }) => [id, value ?? null]));
     const signature = JSON.stringify([gate.gate_version, answers]);
     if (request.current?.signature !== signature) {
       request.current = { signature, id: idempotencyHeader() };

@@ -48,6 +48,64 @@ it('submits field values only and presents the queued answer read-only', async (
   });
 });
 
+it('rejects a blank optional form and allows a corrected answer', async () => {
+  vi.mocked(loadGateClarification).mockResolvedValue(gate('first', {
+    form: {
+      kind: 'human-form', title: 'Build options',
+      fields: [{ id: 'mode', type: 'text', required: false, value: null }],
+    },
+  }));
+  vi.mocked(answerGateClarification).mockResolvedValue({ gate_id: 'first', decision_id: 'answer', run_status: 'queued' });
+  render(<GateClarificationPanel runId="run" gateId="first" />);
+  const field = await screen.findByTestId('human-input-input-mode');
+  const submit = screen.getByTestId('ai-clarification-answer');
+
+  fireEvent.change(field, { target: { value: '\u00a0' } });
+  fireEvent.click(submit);
+
+  expect(screen.getByText('Answer at least one question.')).toBeVisible();
+  expect(field).toHaveValue('\u00a0');
+  expect(answerGateClarification).not.toHaveBeenCalled();
+
+  fireEvent.change(field, { target: { value: 'Fast mode' } });
+  fireEvent.click(submit);
+  await waitFor(() => {
+    expect(answerGateClarification).toHaveBeenCalledOnce();
+    expect(answerGateClarification).toHaveBeenCalledWith('first', {
+      expected_gate_version: 1, request_id: expect.any(String), answers: { mode: 'Fast mode' },
+    });
+  });
+});
+
+it('requires an answer to a mandatory question even if an optional field is filled', async () => {
+  vi.mocked(loadGateClarification).mockResolvedValue(gate('first', {
+    form: {
+      kind: 'human-form', title: 'Build options',
+      fields: [
+        { id: 'mode', label: 'Build mode', type: 'text', required: true, value: null },
+        { id: 'note', type: 'text', required: false, value: null },
+      ],
+    },
+  }));
+  vi.mocked(answerGateClarification).mockResolvedValue({ gate_id: 'first', decision_id: 'answer', run_status: 'queued' });
+  render(<GateClarificationPanel runId="run" gateId="first" />);
+  const mode = await screen.findByTestId('human-input-input-mode');
+  const note = screen.getByTestId('human-input-input-note');
+  const submit = screen.getByTestId('ai-clarification-answer');
+
+  fireEvent.change(mode, { target: { value: '\u00a0' } });
+  fireEvent.change(note, { target: { value: 'Keep the cache' } });
+  fireEvent.click(submit);
+  expect(screen.getByText('Required: Build mode')).toBeVisible();
+  expect(answerGateClarification).not.toHaveBeenCalled();
+
+  fireEvent.change(mode, { target: { value: 'Fast' } });
+  fireEvent.click(submit);
+  await waitFor(() => expect(answerGateClarification).toHaveBeenCalledWith('first', {
+    expected_gate_version: 1, request_id: expect.any(String), answers: { mode: 'Fast', note: 'Keep the cache' },
+  }));
+});
+
 it('discards the draft when the selected gate changes and honors server permissions', async () => {
   vi.mocked(loadGateClarification).mockImplementation(async (id) =>
     gate(id, { can_answer: id === 'first', workspace_cleared: id === 'second' }));

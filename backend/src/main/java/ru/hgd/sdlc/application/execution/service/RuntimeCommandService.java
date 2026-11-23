@@ -456,9 +456,23 @@ public class RuntimeCommandService implements
             return;
         }
         try {
-            workflowLocks.withLock(runId, () -> clarifications.claim(runId, gateId, epoch))
-                    .ifPresent(continuation -> runStepService.continueClarification(runId,
-                            continuation.executionId(), continuation.answeredTurnNo(), continuation.reply()));
+            var claimed = workflowLocks.withLock(runId, () -> clarifications.claim(runId, gateId, epoch));
+            if (claimed.isEmpty()) {
+                return;
+            }
+            var continuation = claimed.get();
+            try {
+                runStepService.continueClarification(runId, continuation.executionId(),
+                        continuation.answeredTurnNo(), continuation.reply());
+            } catch (RuntimeException ex) {
+                log.error("async_run_failed operation=continue_clarification run_id={} gate_id={} execution_id={}",
+                        runId, gateId, continuation.executionId(), ex);
+                workflowLocks.withLock(runId, () -> {
+                    if (runStateTxService.failClaimedClarification(runId, continuation.executionId(), gateId, epoch)) {
+                        acpProcesses.stop(runId, "clarification continuation failed");
+                    }
+                });
+            }
         } finally {
             acpProcesses.releaseRunSlot(runId);
         }

@@ -611,7 +611,7 @@ public class RunLifecycleService {
             throw new ConflictException("Run workspace was cleaned: run continuation is unavailable, restart the whole flow instead");
         }
         if (run.getStatus() == RunStatus.CREATED || run.getStatus() == RunStatus.RUNNING) {
-            return prepareStartLocked(run);
+            return workerEpochs.isQuiescent(runId) && prepareStartLocked(run);
         }
         if (run.getStatus() == RunStatus.WAITING_PUBLISH) {
             runPublishService.dispatchPublish(runId);
