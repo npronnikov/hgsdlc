@@ -495,6 +495,8 @@ it('offers draft publication inside Actions only for a completed selected run', 
   rerender(<MemoryRouter><FlowDebuggerHeader {...props} runCompleted hasPublicationRequest /></MemoryRouter>);
   fireEvent.click(screen.getByRole('button', { name: /Actions/i }));
   expect(await screen.findByRole('menuitem', { name: /Publication requested/i })).toHaveAttribute('aria-disabled', 'true');
+  rerender(<MemoryRouter><FlowDebuggerHeader {...props} draftPublishedEndState /></MemoryRouter>);
+  expect(screen.getByRole('link', { name: /Open.*editor/i })).toHaveAttribute('href', '/flows/my-flow');
 });
 
 describe('GraphCenterPanel.test', () => {

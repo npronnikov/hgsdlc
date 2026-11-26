@@ -1225,7 +1225,8 @@ body {
   overflow: hidden;
 }
 
-.hg-breadcrumbs button {
+.hg-breadcrumbs button,
+.hg-breadcrumbs a {
   border: none;
   background: transparent;
   color: var(--text-muted);
@@ -1239,7 +1240,8 @@ body {
   white-space: nowrap;
 }
 
-.hg-breadcrumbs button:hover {
+.hg-breadcrumbs button:hover,
+.hg-breadcrumbs a:hover {
   background: var(--surface-2);
   color: var(--text);
 }
@@ -11351,4 +11353,32 @@ button.gate-inline-thread-line:focus-visible { outline: 2px solid var(--primary)
   .gate-review-decision-drawer .human-gate-drawer-body { padding: 17px; }
   .gate-rework-drawer-content > .gate-rework-policy-panel { padding: 0 17px 17px; }
   .gate-review-decision-drawer .human-gate-drawer-footer { padding: 16px 17px; }
+}
+
+/* Navigation retains the surrounding UI's typography and visible keyboard focus. */
+.hg-object-link {
+  color: inherit;
+}
+.hg-object-link:hover {
+  color: var(--primary, #4f46e5);
+}
+a:focus-visible {
+  outline: 2px solid var(--primary, #4f46e5);
+  outline-offset: 2px;
+}
+
+/* Stretch navigation labels over Dropdown item icons and padding. */
+.ant-dropdown-menu-item:has(.hg-menu-link) {
+  position: relative;
+}
+.hg-menu-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+/* AntD hides the collapsed label, so draw its anchor focus on the visible item. */
+.hg-sider .ant-menu-item:has(a:focus-visible) {
+  outline: 2px solid var(--focus-ring-primary);
+  outline-offset: -2px;
 }

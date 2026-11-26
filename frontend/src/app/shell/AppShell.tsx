@@ -22,10 +22,11 @@ import {
   TeamOutlined,
   UserSwitchOutlined,
 } from '@ant-design/icons';
-import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Outlet, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   apiRequest,
+  followMenuLinkOnEnter,
   consumeJustLoggedIn,
   canManageUsers,
   canUseBenchmark,
@@ -51,6 +52,11 @@ interface NavItem {
   key: string;
   icon: ReactNode;
   label: string;
+}
+
+// AntD stretches anchor hit areas across each menu item, including its icon.
+function linkNavItem(item: NavItem) {
+  return { ...item, onClick: followMenuLinkOnEnter, label: <Link to={item.key}>{item.label}</Link> };
 }
 
 interface NavGroup {
@@ -121,7 +127,6 @@ function shortRunId(runId: string | null | undefined): string {
 
 export function AppShell(): JSX.Element {
   const location = useLocation();
-  const navigate = useNavigate();
   const { user, logout, refreshUser, permissionsLoading, permissionsError } = useAuth();
   const { isDark, toggleMode } = useThemeMode();
   const { t } = useTranslation();
@@ -334,10 +339,9 @@ export function AppShell(): JSX.Element {
           className="hg-sider"
         >
           <div className={`brand ${collapsed ? 'brand-collapsed' : ''}`}>
-            <button
+            <Link
               className="sider-brand-link"
-              type="button"
-              onClick={() => navigate('/overview')}
+              to="/overview"
             >
               <div className={`brand-mark ${logoAnimation ? `logo-anim-${logoAnimation}` : ''}`}>{t('brand.logoFallback')}</div>
               {!collapsed && (
@@ -346,20 +350,18 @@ export function AppShell(): JSX.Element {
                   <div className="muted">{t('brand.tagline')}</div>
                 </div>
               )}
-            </button>
+            </Link>
           </div>
           <Menu
             mode="inline"
             selectedKeys={[selectedKey]}
-            items={navItems as unknown as MenuProps['items']}
-            onClick={({ key }) => navigate(key)}
+            items={navItems.map((group) => ({ ...group, children: group.children.map(linkNavItem) }))}
             inlineCollapsed={collapsed}
           />
           <Menu
             mode="inline"
             selectedKeys={[selectedKey]}
-            items={bottomNavItems as unknown as MenuProps['items']}
-            onClick={({ key }) => navigate(key)}
+            items={bottomNavItems.map(linkNavItem)}
             inlineCollapsed={collapsed}
             className="hg-sider-bottom-menu"
           />
@@ -379,8 +381,6 @@ export function AppShell(): JSX.Element {
                     toggleMode();
                   } else if (key === 'version') {
                     setVersionModalOpen(true);
-                  } else {
-                    navigate(key);
                   }
                 },
               }}
@@ -404,88 +404,86 @@ export function AppShell(): JSX.Element {
                 {collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
               </button>
               <div className="hg-breadcrumbs">
-                <button type="button" onClick={() => navigate('/overview')}>{t('brand.name')}</button>
+                <Link to="/overview">{t('brand.name')}</Link>
                 <span>/</span>
                 {isFlowDebugRoute ? (
                   <>
-                    <button type="button" onClick={() => navigate('/flows')}>{t('route.flows')}</button>
+                    <Link to="/flows">{t('route.flows')}</Link>
                     <span>/</span>
                     {flowDebugId ? (
                       <>
-                        <button type="button" onClick={() => navigate(`/flows/${flowDebugId}`)}>
+                        <Link to={`/flows/${flowDebugId}`}>
                           {flowDebugId}
-                        </button>
+                        </Link>
                         <span>/</span>
                       </>
                     ) : null}
-                    <button type="button" onClick={() => navigate(location.pathname + location.search)}>{t('nav.debug')}</button>
+                    <Link to={location.pathname + location.search}>{t('nav.debug')}</Link>
                   </>
                 ) : isHumanGateRoute ? (
                   <>
-                    <button
-                      type="button"
-                      onClick={() => navigate(runIdFromQuery ? `/run-console?runId=${runIdFromQuery}` : '/run-console')}
+                    <Link to={runIdFromQuery ? `/run-console?runId=${runIdFromQuery}` : '/run-console'}
                     >
                       {t('route.runConsoleBreadcrumb')}
-                    </button>
+                    </Link>
                     <span>/</span>
-                    <button type="button" onClick={() => navigate(location.pathname + location.search)}>
+                    <Link to={location.pathname + location.search}>
                       {humanGateTitle}
-                    </button>
+                    </Link>
                   </>
                 ) : isProjectSettingsRoute ? (
                   <>
-                    <button type="button" onClick={() => navigate('/projects')}>
+                    <Link to="/projects">
                       {settingsProjectLabel || projectIdFromSettingsPath || t('route.projectFallback')}
-                    </button>
+                    </Link>
                     <span>/</span>
-                    <button type="button" onClick={() => navigate(location.pathname + location.search)}>
+                    <Link to={location.pathname + location.search}>
                       {t('nav.settings')}
-                    </button>
+                    </Link>
                   </>
                 ) : (
                   <>
-                    <button type="button" onClick={() => navigate(selectedKey)}>{title}</button>
+                    <Link to={selectedKey}>{title}</Link>
                     {showSkillIdCrumb && (
                       <>
                         <span>/</span>
-                        <button type="button" onClick={() => navigate(location.pathname)}>{skillIdFromPath}</button>
+                        <Link to={location.pathname}>{skillIdFromPath}</Link>
                       </>
                     )}
                     {showSubagentIdCrumb && (
                       <>
                         <span>/</span>
-                        <button type="button" onClick={() => navigate(location.pathname)}>{subagentIdFromPath}</button>
+                        <Link to={location.pathname}>{subagentIdFromPath}</Link>
                       </>
                     )}
                     {showFlowIdCrumb && (
                       <>
                         <span>/</span>
-                        <button type="button" onClick={() => navigate(location.pathname)}>{flowIdFromPath}</button>
+                        <Link to={location.pathname}>{flowIdFromPath}</Link>
                       </>
                     )}
                     {isRunConsoleRoute && runIdFromQuery && (
                       <>
                         <span>/</span>
-                        <button type="button" onClick={() => navigate(location.pathname + location.search)}>
+                        <Link to={location.pathname + location.search}>
                           {shortRunId(runIdFromQuery)}
-                        </button>
+                        </Link>
                       </>
                     )}
                     {isBenchmarkWizardRoute && (
                       <>
                         <span>/</span>
-                        <button type="button" onClick={() => navigate(location.pathname)}>
+                        <Link to={location.pathname}>
                           {t('route.benchmarkWizard')}
-                        </button>
+                        </Link>
                       </>
                     )}
                     {benchmarkDefinitionId && (
                       <>
                         <span>/</span>
-                        <button type="button" onClick={() => navigate(location.pathname)}>
+                        <Link to={location.pathname}>
                           BM-{benchmarkDefinitionId.slice(0, 8).toUpperCase()}
-                        </button>
+                        </Link>
                       </>
                     )}
                     {benchmarkRunId && (
@@ -493,23 +491,23 @@ export function AppShell(): JSX.Element {
                         {benchmarkRunContext?.runId === benchmarkRunId && benchmarkRunContext.benchmarkId && (
                           <>
                             <span>/</span>
-                            <button type="button" onClick={() => navigate(`/benchmark/${benchmarkRunContext.benchmarkId}`)}>
+                            <Link to={`/benchmark/${benchmarkRunContext.benchmarkId}`}>
                               BM-{benchmarkRunContext.benchmarkId.slice(0, 8).toUpperCase()}
-                            </button>
+                            </Link>
                           </>
                         )}
                         <span>/</span>
-                        <button type="button" onClick={() => navigate(`/benchmark/runs/${benchmarkRunId}`)}>
+                        <Link to={`/benchmark/runs/${benchmarkRunId}`}>
                           {t('benchRebuild.run')} BM-{benchmarkRunId.slice(0, 8).toUpperCase()}
-                        </button>
+                        </Link>
                         {benchmarkCaseId && (
                           <>
                             <span>/</span>
-                            <button type="button" onClick={() => navigate(location.pathname)}>
+                            <Link to={location.pathname}>
                               {t('benchRebuild.case')} {benchmarkRunContext?.runId === benchmarkRunId
                                 ? benchmarkRunContext.caseOrdinal ?? benchmarkCaseId.slice(0, 8)
                                 : benchmarkCaseId.slice(0, 8)}
-                            </button>
+                            </Link>
                           </>
                         )}
                       </>

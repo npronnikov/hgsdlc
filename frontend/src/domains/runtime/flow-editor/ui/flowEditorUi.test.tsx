@@ -2,8 +2,9 @@
 
 import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest';
 import { useState } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import type { ComponentType, ReactNode } from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render as renderWithTestingLibrary, screen, waitFor, within } from '@testing-library/react';
 import { ConfigProvider, Modal } from 'antd';
 import { i18n } from '@shared/i18n';
 import { PermissionVisibilityContext } from '@shared/rbac/PermissionVisibility';
@@ -17,6 +18,9 @@ import userEvent from '@testing-library/user-event';
 import { NodeLinkedResources } from './NodeLinkedResources';
 import { buildRetryErrorOptions } from './NodeRetryPolicy';
 import { NodeTransitions } from './NodeTransitions';
+
+// Router context is also needed by real navigation anchors inside the editor.
+const render = (ui: ReactNode) => renderWithTestingLibrary(ui, { wrapper: MemoryRouter });
 
 // Канонический мок-харнесс flow-editor/ui (рецепт gate): testState — hoisted-стенд
 // FlowEditorPage; '@shared/index' — importActual-spread с точечными override (message.info —
@@ -329,6 +333,16 @@ describe('FlowEditorPage graph canvas', () => {
     vi.useRealTimers();
     vi.clearAllMocks();
     document.body.innerHTML = '';
+  });
+
+  it('provides a real debug navigation link without publishing the draft', async () => {
+    const openPublishDialog = vi.fn();
+    testState.editor = buildEditor('TB', { canManageCatalog: true, isEditing: false,
+      currentStatus: 'draft', openPublishDialog });
+    render(<FlowEditorPage />);
+    fireEvent.click(screen.getByRole('button', { name: /Actions/ }));
+    expect(await screen.findByRole('link', { name: /Debug run/ })).toHaveAttribute('href', '/flow-debug?flowId=demo-flow%401.0');
+    expect(openPublishDialog).not.toHaveBeenCalled();
   });
 
   it('shows create-version for published flows only when there is no draft, without offering debug', () => {

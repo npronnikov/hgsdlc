@@ -34,3 +34,13 @@ describe('role review inbox', () => {
     expect(screen.getByTestId('location').textContent).toBe('/gate-approval?runId=r1&gateId=g2&gateKind=human_approval');
   });
 });
+
+it('exposes the gate link and opens the row background without losing inbox filters', () => {
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  render(<MemoryRouter initialEntries={['/gates-inbox?kind=human_input']}><GatesInboxPage /><Location /></MemoryRouter>);
+  expect(screen.getByRole('link', { name: /input/ })).toHaveAttribute('href', '/gate-input?runId=r1&gateId=g4&gateKind=human_input');
+  fireEvent.click(screen.getByTestId('gates-inbox-row'), { ctrlKey: true });
+  expect(open).toHaveBeenCalledWith('/gate-input?runId=r1&gateId=g4&gateKind=human_input', '_blank', 'noopener');
+  expect(screen.getByTestId('location').textContent).toBe('/gates-inbox?kind=human_input');
+  open.mockRestore();
+});

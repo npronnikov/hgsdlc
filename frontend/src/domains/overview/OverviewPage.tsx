@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Button, Card, Col, List, Row, Space, Typography } from 'antd';
+import { Card, Col, List, Row, Space, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import {
   CheckCircleOutlined,
@@ -8,10 +8,12 @@ import {
   ExclamationCircleOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { HeaderActionsPortal } from '@app/shell';
 import {
   StatusTag,
+  RouterButton,
+  usePageNavigation,
   useAuth,
   getRunDetailPath,
   getRunsListPath,
@@ -132,7 +134,7 @@ interface Metric {
   label: string;
   value: string;
   trend: string;
-  onClick: () => void;
+  to: string;
 }
 
 const initialOverview: OverviewData = {
@@ -158,7 +160,7 @@ const initialOverview: OverviewData = {
 
 export function OverviewPage(): JSX.Element {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  const navigation = usePageNavigation();
   const { user } = useAuth();
   const [loading, setLoading] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
@@ -216,7 +218,7 @@ export function OverviewPage(): JSX.Element {
         label: t('overview.metricActiveRuns'),
         value: formatNumber(overview.metrics.active_runs),
         trend: t('overview.trendActiveRuns'),
-        onClick: () => navigate(getRunsListPath({ status: 'active' })),
+        to: getRunsListPath({ status: 'active' }),
       },
       {
         key: 'waiting-gates',
@@ -224,7 +226,7 @@ export function OverviewPage(): JSX.Element {
         label: t('overview.metricWaitingGates'),
         value: formatNumber(overview.metrics.waiting_gates),
         trend: t('overview.awaitingDecision', { count: waitingDecision }),
-        onClick: () => navigate('/gates-inbox?kind=human_approval'),
+        to: '/gates-inbox?kind=human_approval',
       },
       {
         key: 'failed-runs',
@@ -232,7 +234,7 @@ export function OverviewPage(): JSX.Element {
         label: t('overview.metricFailedRuns'),
         value: formatNumber(overview.metrics.failed_runs_24h),
         trend: t('overview.trendFailedRuns'),
-        onClick: () => navigate(getRunsListPath({ status: 'failed_group' })),
+        to: getRunsListPath({ status: 'failed_group' }),
       },
       {
         key: 'median-gate-wait',
@@ -240,7 +242,7 @@ export function OverviewPage(): JSX.Element {
         label: t('overview.metricMedianGateWait'),
         value: formatMinutesCompact(Number(overview.metrics.median_gate_wait_minutes || 0)),
         trend: t('overview.oldestDecisionWaits', { duration: formatMinutesCompact(Number(overview.metrics.oldest_awaiting_decision_gate_minutes || 0)) }),
-        onClick: () => navigate('/gates-inbox?kind=human_approval'),
+        to: '/gates-inbox?kind=human_approval',
       },
       {
         key: 'published-flows',
@@ -248,7 +250,7 @@ export function OverviewPage(): JSX.Element {
         label: t('overview.metricPublishedFlows'),
         value: formatNumber(overview.metrics.published_flows),
         trend: t('overview.drafts', { count: Number(overview.metrics.draft_flows || 0) }),
-        onClick: () => navigate('/flows?status=published'),
+        to: '/flows?status=published',
       },
       {
         key: 'audit-events',
@@ -256,10 +258,10 @@ export function OverviewPage(): JSX.Element {
         label: t('overview.metricAuditEvents'),
         value: formatNumber(overview.metrics.audit_events_24h),
         trend: t('overview.trendAuditEvents'),
-        onClick: () => navigate(getRunsListPath()),
+        to: getRunsListPath(),
       },
     ];
-  }, [navigate, overview.metrics, t]);
+  }, [overview.metrics, t]);
 
   const healthUpdatedAt = overview.health?.observed_at || lastUpdatedAt;
 
@@ -291,10 +293,10 @@ export function OverviewPage(): JSX.Element {
               loading={loading}
               hoverable
               size="small"
-              onClick={metric.onClick}
+              {...navigation(metric.to)}
             >
               <div className="overview-metric-head">
-                <Text type="secondary" className="card-label">{metric.label}</Text>
+                <Link className="card-label hg-object-link" to={metric.to}>{metric.label}</Link>
                 <span className="overview-metric-icon">{metric.icon}</span>
               </div>
               <div className="metric-value">{metric.value}</div>
@@ -309,7 +311,7 @@ export function OverviewPage(): JSX.Element {
           <Card
             className="overview-detail-card"
             title={t('overview.urgentGates')}
-            extra={<Button size="small" type="default" onClick={() => navigate('/gates-inbox')}>{t('overview.openInbox')}</Button>}
+            extra={<RouterButton size="small" type="default" to="/gates-inbox">{t('overview.openInbox')}</RouterButton>}
             loading={loading}
             size="small"
           >
@@ -321,10 +323,10 @@ export function OverviewPage(): JSX.Element {
               renderItem={(gate) => (
                 <List.Item
                   className="overview-list-item"
-                  onClick={() => navigate(getGateDetailPath(gate))}
+                  {...navigation(getGateDetailPath(gate))}
                 >
                   <List.Item.Meta
-                    title={gate.title}
+                    title={<Link className="hg-object-link" to={getGateDetailPath(gate)}>{gate.title}</Link>}
                     description={`${shortId(gate.run_id)} · ${gate.role || '—'} · ${t('overview.openedAgo', { duration: formatMinutesCompact(minutesSinceNow(gate.opened_at)) })}`}
                   />
                   <Space>
@@ -340,7 +342,7 @@ export function OverviewPage(): JSX.Element {
           <Card
             className="overview-detail-card"
             title={t('overview.recentRuns')}
-            extra={<Button size="small" type="default" onClick={() => navigate(getRunsListPath())}>{t('overview.viewAll')}</Button>}
+            extra={<RouterButton size="small" type="default" to={getRunsListPath()}>{t('overview.viewAll')}</RouterButton>}
             loading={loading}
             size="small"
           >
@@ -350,9 +352,9 @@ export function OverviewPage(): JSX.Element {
               dataSource={overview.recent_runs}
               locale={{ emptyText: t('overview.noRunsYet') }}
               renderItem={(item) => (
-                <List.Item className="overview-list-item" onClick={() => navigate(getRunDetailPath(user, item.run_id))}>
+                <List.Item className="overview-list-item" {...navigation(getRunDetailPath(user, item.run_id))}>
                   <List.Item.Meta
-                    title={item.project}
+                    title={<Link className="hg-object-link" to={getRunDetailPath(user, item.run_id)}>{item.project}</Link>}
                     description={`${item.flow || '—'} · ${formatDateTime(item.created_at)}`}
                   />
                   <Space>

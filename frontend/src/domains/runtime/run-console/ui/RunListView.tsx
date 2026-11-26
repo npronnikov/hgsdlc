@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, NavigateFunction } from 'react-router-dom';
 import { Button, Card, Empty, Input, Select, Space, Table, Tooltip } from 'antd';
@@ -6,6 +6,7 @@ import { ClearOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons
 import { HeaderActionsPortal } from '@app/shell';
 import {
   StatusTag,
+  usePageNavigation,
   formatStatusLabel,
   canDebugFlow,
   getRunDetailPath,
@@ -61,6 +62,7 @@ export function RunListView({
 }: RunListViewProps): JSX.Element {
   const { t } = useTranslation();
   const { user } = useAuth();
+  const navigation = usePageNavigation(navigate);
   const {
     runs, projects, creators, loading, reload,
     page, pageSize, total, stats, filters, applyFilters, onPageChange,
@@ -204,11 +206,6 @@ export function RunListView({
     },
   ];
 
-  // Новая вкладка: HashRouter-адрес = текущий pathname + '#' + маршрут запуска.
-  const openRunInNewTab = (record: { run_id: string; debug_mode?: boolean; flow_canonical_name?: string | null }): void => {
-    window.open(`${window.location.pathname}#${getRunTargetPath(record, user)}`, '_blank');
-  };
-
   return (
     <div className="cards-page run-console-page">
       <HeaderActionsPortal>
@@ -301,23 +298,7 @@ export function RunListView({
             }}
             rowClassName={(record: any) => `run-console-row run-console-row-${record.status || 'unknown'}`}
             onRow={(record: any) => ({
-              onClick: (event: ReactMouseEvent) => {
-                // Cmd/Ctrl+клик — новая вкладка (на трекпаде/Magic Mouse среднего клика нет)
-                if (event.metaKey || event.ctrlKey) {
-                  event.preventDefault();
-                  openRunInNewTab(record);
-                  return;
-                }
-                navigate(getRunTargetPath(record, user));
-              },
-              // Средний клик по любой точке строки — новая вкладка (по ссылке в
-              // первой колонке браузер делает это сам; здесь покрываем остальное).
-              onAuxClick: (event: ReactMouseEvent) => {
-                if (event.button !== 1) return;
-                event.preventDefault();
-                event.stopPropagation();
-                openRunInNewTab(record);
-              },
+              ...navigation(getRunTargetPath(record, user)),
               style: { cursor: 'pointer' },
             })}
           />

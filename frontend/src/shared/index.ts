@@ -157,3 +157,6 @@ export { toRussianError } from '@shared/lib/errorMessages';
 export { ensureCryptoRandomUUID } from '@shared/lib/ensureCryptoRandomUUID';
 
 export { TESTIDS, type TestIds } from '@shared/testids';
+
+export { usePageNavigation, followMenuLinkOnEnter } from '@shared/lib/pageNavigation';
+export { RouterButton, type RouterButtonProps } from '@shared/ui/RouterButton';

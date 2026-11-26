@@ -664,7 +664,8 @@ describe('RunDetailView repeat run', () => {
     renderView(navigatedTo);
 
     await openRunActions();
-    fireEvent.click(await screen.findByRole('menuitem', { name: /repeat run/i }));
+    expect(await screen.findByRole('link', { name: /repeat run/i })).toHaveAttribute('href', '/run-launch?retryRunId=run-1');
+    fireEvent.click(await screen.findByRole('link', { name: /repeat run/i }));
 
     expect(navigatedTo.current).toBe('/run-launch?retryRunId=run-1');
   });
@@ -1218,11 +1219,22 @@ describe('RunListView row navigation', () => {
       new MouseEvent('auxclick', { bubbles: true, button: 1 }),
     );
     expect(openSpy).toHaveBeenCalledWith(
-      `${window.location.pathname}#/run-console?runId=run-1`,
-      '_blank',
+      '/run-console?runId=run-1',
+      '_blank', 'noopener',
     );
     expect(navigate).not.toHaveBeenCalled();
     openSpy.mockRestore();
+  });
+
+  it('middle-click on the nested link does not also open through the row', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    mockListApi([run]);
+    const navigate = renderListView();
+    const link = await screen.findByTestId('run-list-row-link');
+    fireEvent(link, new MouseEvent('auxclick', { bubbles: true, button: 1 }));
+    expect(open).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    open.mockRestore();
   });
 
   it('left-click on the link does not double-navigate through the row handler', async () => {
@@ -1241,8 +1253,8 @@ describe('RunListView row navigation', () => {
     const row = await screen.findByText('idea-to-dev@1.0');
     fireEvent.click(row.closest('tr') as HTMLElement, { metaKey: true });
     expect(openSpy).toHaveBeenCalledWith(
-      `${window.location.pathname}#/run-console?runId=run-1`,
-      '_blank',
+      '/run-console?runId=run-1',
+      '_blank', 'noopener',
     );
     expect(navigate).not.toHaveBeenCalled();
     openSpy.mockRestore();

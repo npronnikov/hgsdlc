@@ -34,14 +34,18 @@ it('shows benchmark, run, and case breadcrumbs with working parent links', async
     <Routes><Route path="*" element={<AppShell />} /></Routes>
   </MemoryRouter>);
 
-  expect(await screen.findByRole('button', { name: 'BM-96E94D56' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Benchmark Run BM-12519547' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Case 1' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Benchmark Run BM-12519547' }));
-  expect(screen.queryByRole('button', { name: 'Case 1' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'BM-96E94D56' }));
-  expect(screen.queryByRole('button', { name: 'Benchmark Run BM-12519547' })).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'BM-96E94D56' })).toBeInTheDocument();
+  expect(await screen.findByRole('link', { name: 'BM-96E94D56' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Benchmark Run BM-12519547' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Case 1' })).toHaveAttribute('href', '/benchmark/runs/12519547-a8f2-4de3-866c-25bce05bc17e/cases/2f111025-84ad-4cd6-a329-e3e89a7864a8');
+  // jsdom cannot create browser tabs; preserve routing while suppressing its native navigation stub.
+  document.addEventListener('click', (event) => event.preventDefault(), { once: true });
+  fireEvent.click(screen.getByRole('link', { name: 'Benchmark Run BM-12519547' }), { ctrlKey: true });
+  expect(screen.getByRole('link', { name: 'Case 1' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('link', { name: 'Benchmark Run BM-12519547' }));
+  expect(screen.queryByRole('link', { name: 'Case 1' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('link', { name: 'BM-96E94D56' }));
+  expect(screen.queryByRole('link', { name: 'Benchmark Run BM-12519547' })).not.toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'BM-96E94D56' })).toBeInTheDocument();
 });
 
 describe('AppShell.version.test', () => {

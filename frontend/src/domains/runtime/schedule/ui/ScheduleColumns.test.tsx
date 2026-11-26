@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { ConfigProvider, Table } from 'antd';
+import { MemoryRouter } from 'react-router-dom';
 import type { ScheduleRecord } from '../model';
 import { ScheduleColumns } from './ScheduleColumns';
 
@@ -13,10 +14,10 @@ describe('ScheduleColumns', () => {
       last_launch_error_code: 'SCHEDULE_RUN_PARALLELISM_BLOCKED',
       last_launch_error_message: "Cannot start run: blocking run run-123 is in status publish_failed",
     };
-    render(<ConfigProvider><Table rowKey="id" pagination={false} dataSource={[row]}
+    render(<MemoryRouter><ConfigProvider><Table rowKey="id" pagination={false} dataSource={[row]}
       columns={ScheduleColumns({ projectById: new Map(), navigate: vi.fn(), runAction: vi.fn(),
-        t: ((key: string) => key) as never })} /></ConfigProvider>);
-    expect(screen.getByRole('button', { name: 'completed' })).toBeInTheDocument();
+        t: ((key: string) => key) as never })} /></ConfigProvider></MemoryRouter>);
+    expect(screen.getByRole('link', { name: 'completed' })).toHaveAttribute('href', '/run-console?runId=previous-run');
     expect(screen.getByText('schedule.parallelismBlocked')).toBeInTheDocument();
     expect(screen.getByText(row.last_launch_error_message!)).toBeInTheDocument();
     expect(screen.getByText('schedule.waitingForOverlap')).toBeInTheDocument();
@@ -31,9 +32,9 @@ describe('ScheduleColumns', () => {
         cron_expr: '0 0 * * * *', last_run_id: lastRunId,
         last_run_status: 'failed_to_create', last_launch_error_code: 'EXTERNAL_GATE_FLOW_CHANGED',
       };
-      render(<ConfigProvider><Table rowKey="id" pagination={false} dataSource={[row]}
+      render(<MemoryRouter><ConfigProvider><Table rowKey="id" pagination={false} dataSource={[row]}
         columns={ScheduleColumns({ projectById: new Map([['project-1', { name: 'Project' }]]),
-          navigate: vi.fn(), runAction: vi.fn(), t: ((key: string) => key) as never })} /></ConfigProvider>);
+          navigate: vi.fn(), runAction: vi.fn(), t: ((key: string) => key) as never })} /></ConfigProvider></MemoryRouter>);
       expect(screen.getByText('EXTERNAL_GATE_FLOW_CHANGED')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'failed_to_create' })).not.toBeInTheDocument();
     },

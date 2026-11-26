@@ -31,12 +31,14 @@ import {
   PlusOutlined,
   UploadOutlined,
 } from '@ant-design/icons';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 
 import {
   useFullscreen,
+  RouterButton,
+  followMenuLinkOnEnter,
   configureMonacoThemes,
   message,
 } from '@shared/index';
@@ -208,7 +210,6 @@ export function FlowEditorPage(): JSX.Element {
   const permissionVisible = usePermissionVisibility();
   const { flowId } = useParams<{ flowId?: string }>();
   const location = useLocation();
-  const navigate = useNavigate();
   const isCreateMode = flowId === 'create' || location.pathname.endsWith('/flows/create');
   const [startedInCreateMode] = useState<boolean>(isCreateMode);
   const editor = useFlowEditor({ flowId, isCreateMode });
@@ -837,7 +838,6 @@ export function FlowEditorPage(): JSX.Element {
   const singleFlowAction = flowActions.length === 1 ? flowActions[0] : undefined;
   const onFlowAction = (key: string): void => {
     if (key === 'edit') beginEditDraft();
-    else if (key === 'debug') navigate(`/flow-debug?flowId=${encodeURIComponent(debugFlowTarget)}`);
     else if (key === 'publish') {
       if (flowMeta.scope === 'team') void publishTeamDraft();
       else openPublishDialog();
@@ -1138,7 +1138,12 @@ export function FlowEditorPage(): JSX.Element {
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
           <Space>
-            {singleFlowAction ? (
+            {singleFlowAction?.key === 'debug' ? (
+              <RouterButton type="primary" icon={singleFlowAction.icon} disabled={singleFlowAction.disabled}
+                to={`/flow-debug?flowId=${encodeURIComponent(debugFlowTarget)}`}>
+                {singleFlowAction.label}
+              </RouterButton>
+            ) : singleFlowAction ? (
               <Button
                 type="primary"
                 icon={singleFlowAction.icon}
@@ -1148,7 +1153,7 @@ export function FlowEditorPage(): JSX.Element {
                 {singleFlowAction.label}
               </Button>
             ) : flowActions.length > 1 && (
-              <Dropdown trigger={['click']} menu={{ items: flowActions, onClick: ({ key }) => onFlowAction(key) }}>
+              <Dropdown trigger={['click']} menu={{ items: flowActions.map((action) => action.key === 'debug' ? { ...action, onClick: followMenuLinkOnEnter, label: <Link className="hg-menu-link" to={`/flow-debug?flowId=${encodeURIComponent(debugFlowTarget)}`}>{action.label}</Link> } : action), onClick: ({ key }) => onFlowAction(key) }}>
                 <Button type="primary" icon={<HolderOutlined aria-hidden="true" />}>
                   {t('common.actions')} <DownOutlined />
                 </Button>

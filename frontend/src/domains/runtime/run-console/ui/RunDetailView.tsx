@@ -1,8 +1,9 @@
+import { followMenuLinkOnEnter } from '@shared/lib/pageNavigation';
 import React, {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { NavigateFunction, useNavigate } from 'react-router-dom';
+import { Link, NavigateFunction } from 'react-router-dom';
 import {
   Alert, Badge, Button, Card, Dropdown, Space, Switch, Tag, Tooltip, Typography,
 } from 'antd';
@@ -106,7 +107,6 @@ export interface RunDetailViewProps {
 
 export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const { run, nodes, runtimeSettings, auditEventsCount, loading, reload } = useRunDetail({ runId });
   const { projects } = useRunProjects();
   const {
@@ -525,8 +525,9 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     // У debug-прогонов свой повтор во flow-debug; repeat-run не переносит debug_mode.
     ...(isRunTerminal(run.status) && !run.debug_mode ? [{
       key: 'repeat-run',
+      onClick: followMenuLinkOnEnter,
       icon: <ReloadOutlined />,
-      label: <span data-testid="repeat-run">{t('runConsole.repeatRun')}</span>,
+      label: <Link className="hg-menu-link" to={`/run-launch?retryRunId=${runId}`} data-testid="repeat-run">{t('runConsole.repeatRun')}</Link>,
     }] : []),
     ...(canStopRun ? [{
       key: 'stop',
@@ -544,8 +545,6 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       void recoverRunAction();
     } else if (key === 'retry-node') {
       retryNodeAction();
-    } else if (key === 'repeat-run') {
-      navigate(`/run-launch?retryRunId=${runId}`);
     } else if (key === 'stop') {
       void cancelRunAction();
     }
