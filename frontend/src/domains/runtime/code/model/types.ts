@@ -39,6 +39,8 @@ export interface CodeRepositoryGroup {
 
 /** Результат диффа по одному файлу. */
 export interface CodeRevisionContext {
+  contextType?: 'CODE';
+  sourceKey?: string;
   repositoryAlias: string;
   filePath: string;
   baseSha: string;
@@ -49,6 +51,34 @@ export interface CodeSelectionContext extends CodeRevisionContext {
   range: { startLineNumber: number; startColumn: number; endLineNumber: number; endColumn: number };
   selectedText: string;
 }
+export interface ArtifactContext {
+  workspace_path: string;
+  content_sha256: string;
+  producer_node_id?: string | null;
+  producer_node_execution_id?: string | null;
+  producer_attempt_no?: number | null;
+}
+export interface ArtifactRevisionContext {
+  contextType: 'RUN_ARTIFACT';
+  artifactContext: ArtifactContext;
+  sourceKey?: string;
+  repositoryAlias?: never;
+  filePath?: never;
+  baseSha?: never;
+  headSha?: never;
+}
+export type FileRevisionContext = CodeRevisionContext | ArtifactRevisionContext;
+export type FileSelectionContext = CodeSelectionContext | (ArtifactRevisionContext & {
+  /** Editor side only; never serialized as a Git side. */
+  diffSide: 'BASE' | 'HEAD';
+  range: CodeSelectionContext['range'];
+  selectedText: string;
+});
+export type FileDiffContext = FileRevisionContext & {
+  originalContent: string;
+  modifiedContent: string;
+  visibleSides: Array<'BASE' | 'HEAD'>;
+};
 /** Only the currently displayed content can authorize a jump. Commit HEAD can have uncommitted text. */
 export interface CodeDiffContext extends CodeRevisionContext {
   originalContent: string;
@@ -56,6 +86,8 @@ export interface CodeDiffContext extends CodeRevisionContext {
   visibleSides: Array<'BASE' | 'HEAD'>;
 }
 export interface CodeRevisionMetadata {
+  artifact_context?: ArtifactContext | null;
+  sourceKey?: string;
   repository_alias?: string | null;
   file_path?: string | null;
   base_sha?: string | null;
@@ -132,7 +164,7 @@ export interface CodeTreeData {
 export interface CodeDecoration {
   startLineNumber?: number;
   message?: string;
-  context?: CodeSelectionContext;
+  context?: FileSelectionContext;
 }
 
 /** Контекст правого клика по редактору (для rework-меню). */
@@ -147,7 +179,7 @@ export interface CodeContextMenuContext {
   x: number;
   y: number;
   path?: string;
-  selectionContext?: CodeSelectionContext;
+  selectionContext?: FileSelectionContext;
 }
 
 /** Результат saveFile (run-адаптер). */

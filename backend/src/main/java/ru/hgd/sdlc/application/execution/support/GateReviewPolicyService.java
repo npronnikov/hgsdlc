@@ -84,7 +84,8 @@ public class GateReviewPolicyService {
         });
         return new ru.hgd.sdlc.application.execution.result.InputGatePermissionsResult(gate.getId(), run.getId(),
                 gate.getGateKind(), gate.getStatus(), gate.getResourceVersion(),
-                new ru.hgd.sdlc.application.execution.result.InputGatePermissionsResult.Permissions(view, submit, rework));
+                new ru.hgd.sdlc.application.execution.result.InputGatePermissionsResult.Permissions(view, submit, rework,
+                        allowed(() -> requireDiscussionAction(gate, run, java.util.List.of(), actor))));
     }
 
     public void requireInputAction(GateInstanceEntity gate, RunEntity run,
@@ -212,8 +213,32 @@ public class GateReviewPolicyService {
         throw new ForbiddenException("Actor does not have a configured discussion role or owned reviewer slot");
     }
 
+    /** History access does not require the input gate to remain current or writable. */
+    public void requireDiscussionRead(GateInstanceEntity gate, RunEntity run, User actor) {
+        requireReadAccess(run.getId(), actor);
+        if (!Objects.equals(gate.getRunId(), run.getId())) {
+            throw new NotFoundException("Gate does not belong to this run");
+        }
+        if (gate.getGateKind() == GateKind.HUMAN_INPUT) {
+            var node = decisions.requireNode(decisions.parseFlowSnapshot(run), gate.getNodeId());
+            if (!"human_input".equals(decisions.normalizeNodeKind(node))) {
+                throw new ru.hgd.sdlc.domain.shared.ValidationException("Input gate does not match its launch snapshot");
+            }
+            decisions.enforceGateReadRole(node, actor);
+        } else {
+            approvalContract.requireGate(gate);
+        }
+    }
+
     public void requireDiscussionAction(GateInstanceEntity gate, RunEntity run,
             java.util.List<GateReviewSlotEntity> slots, User actor) {
+        if (gate.getGateKind() == GateKind.HUMAN_INPUT) {
+            requireMutationAccess(run.getId(), actor);
+            var node = decisions.requireNode(decisions.parseFlowSnapshot(run), gate.getNodeId());
+            requireInputAction(gate, run, node, actor);
+            decisions.validateSubmitInputGateState(gate, gate.getResourceVersion());
+            return;
+        }
         approvalContract.requireRun(run);
         approvalContract.requireGate(gate);
         requireApprovalContext(gate, run);

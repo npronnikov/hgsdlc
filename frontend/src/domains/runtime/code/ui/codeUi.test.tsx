@@ -811,6 +811,24 @@ it('does not activate a cleared discussion request after the target finishes loa
   expect(screen.getByRole('radio', { name: 'Source' }).closest('label')).toHaveClass('ant-segmented-item-selected');
 });
 describe('concrete diff metadata across the workbench', () => {
+  it('opens artifact jumps in Artifacts Source without fabricating Changes entries', async () => {
+    const path = '.hgsdlc/nodes/report/attempt-1/report.md';
+    const artifactContext = { workspace_path: path, content_sha256: 'a'.repeat(64) };
+    vi.mocked(apiRequest).mockImplementation(async value => value.endsWith('/changes')
+      ? { git_changes: [], run_scope_changes: [{ path, status: 'present' }] }
+      : { artifact_context: artifactContext, modified_content: 'old' });
+    const context = { contextType: 'RUN_ARTIFACT' as const, artifactContext, sourceKey: 'gate:gate-1', diffSide: 'HEAD' as const,
+      range: selectionContext.range, selectedText: 'old' };
+    render(<CodeChangesWorkbench dataSource={createGateCodeDataSource('gate-1')} runScopeTab jumpTo={context}
+      inlineThreads={[{ id: 'artifact-thread', context, retainOnChange: true, content: 'artifact discussion' }]} />);
+    await screen.findByRole('button', { name: 'Select missing' });
+    expect(screen.getByRole('radio', { name: 'Artifacts' }).closest('label')).toHaveClass('ant-segmented-item-selected');
+    expect(screen.getByRole('radio', { name: 'Source' }).closest('label')).toHaveClass('ant-segmented-item-selected');
+    fireEvent.click(screen.getByRole('radio', { name: 'Changes' }));
+    expect(screen.queryByText(`undefined/undefined`)).toBeNull();
+    expect(within(screen.getByRole('region', { name: 'Files' })).queryByText(path)).toBeNull();
+  });
+
   it('keeps identical repository-relative paths separate and propagates current context and frozen selection', async () => {
     const contextMenu = vi.fn(); const onVisibleDiffContext = vi.fn();
     render(<CodeChangesWorkbench dataSource={createGateCodeDataSource('gate-1')} contextMenu={contextMenu}
@@ -1552,6 +1570,23 @@ function contextClick(side: 'base' | 'head') {
 }
 const metadata = { repositoryAlias: 'backend', filePath: 'src/a.ts', baseSha: 'a'.repeat(40), headSha: 'b'.repeat(40) };
 describe('Monaco exact review context', () => {
+  it('captures artifact Source without Git metadata and refuses jumps after gate or checksum changes', () => {
+    const artifactContext = { workspace_path: '.hgsdlc/nodes/report/attempt-1/report.md', content_sha256: 'a'.repeat(64) };
+    const revisionContext = { contextType: 'RUN_ARTIFACT' as const, artifactContext, sourceKey: 'gate:gate-1' };
+    const context = { ...revisionContext, diffSide: 'HEAD' as const, selectedText: 'new', range: selectionContext.range };
+    const onContextMenu = vi.fn();
+    const { rerender } = render(<DiffViewer mode="file" content="new" revisionContext={revisionContext} onContextMenu={onContextMenu} jumpTo={context} />);
+    contextClick('head');
+    expect(onContextMenu.mock.calls[0]?.[0].selectionContext).toEqual(context);
+    expect(onContextMenu.mock.calls[0]?.[0].selectionContext).not.toHaveProperty('repositoryAlias');
+    expect(editors.head.setSelection).toHaveBeenCalledWith(context.range);
+    editors.head.setSelection.mockClear();
+    rerender(<DiffViewer mode="file" content="new" revisionContext={{ ...revisionContext, sourceKey: 'gate:gate-2' }} jumpTo={{ ...context }} />);
+    expect(editors.head.setSelection).not.toHaveBeenCalled();
+    rerender(<DiffViewer mode="file" content="new" revisionContext={{ ...revisionContext, artifactContext: { ...artifactContext, content_sha256: 'b'.repeat(64) } }} jumpTo={{ ...context }} />);
+    expect(editors.head.setSelection).not.toHaveBeenCalled();
+  });
+
   it('captures BASE and HEAD from the actual originating Monaco model and selection', () => {
     const onContextMenu = vi.fn();
     render(<DiffViewer patch="p" originalContent="old" modifiedContent="new" revisionContext={metadata} onContextMenu={onContextMenu} />);
@@ -1773,7 +1808,7 @@ describe('DiffViewer file mode editing', () => {
     }
   });
 
-  it('keeps an existing draft visible when the workbench becomes readonly', async () => {
+  it('shows saved Source when readonly and restores the draft when editing returns', async () => {
     const source = {
       fullTree: false,
       loadChanges: vi.fn().mockResolvedValue({ changes: [] }),
@@ -1802,8 +1837,11 @@ describe('DiffViewer file mode editing', () => {
       />,
     );
 
-    expect(screen.getByTestId('editor')).toHaveValue('unsaved draft');
+    expect(screen.getByTestId('editor')).toHaveValue('before');
     expect(screen.getByTestId('editor')).toHaveAttribute('data-readonly', 'true');
+    rerender(<CodeChangesWorkbench dataSource={source} focusPath="main.ts" showFullTree={false}
+      editMode="direct-save" backgroundRefreshEnabled={false} />);
+    expect(screen.getByTestId('editor')).toHaveValue('unsaved draft');
   });
 
   it('редактируемый когда readOnly=false и зовёт onChange', () => {
@@ -1940,6 +1978,20 @@ const base = {
 };
 
 describe('FileEditorPane', () => {
+  it('keeps dirty input text and replies while disabling roots to the saved Source', () => {
+    const onComment = vi.fn();
+    const props: DiffViewerProps[] = [];
+    diffViewerMock.Component = (value) => { props.push(value); return <div>server editor with buffer</div>; };
+    render(<FileEditorPane {...base} editMode="buffered" isDirty editedContent="unsaved input" contextMenu={onComment}
+      contextMenuLabel="Add review comment" inlineThreads={[{ id: 'old-root', context: { ...selectionContext, diffSide: 'HEAD' }, content: 'reply draft remains' }]} />);
+    expect(screen.getByRole('note')).toHaveTextContent('Comments refer to the saved Source');
+    expect(props.at(-1)?.content).toBe('unsaved input');
+    act(() => props.at(-1)?.onContextMenu?.({ x: 0, y: 0, selectedText: 'unsaved', range: selectionContext.range, selectionContext }));
+    expect(screen.queryByRole('button', { name: 'Add review comment' })).not.toBeInTheDocument();
+    expect(props.at(-1)?.inlineThreads?.[0]?.id).toBe('old-root');
+    expect(onComment).not.toHaveBeenCalled(); expect(base.onSave).not.toHaveBeenCalled();
+  });
+
   it.each(['src/a.mmd', 'src/a.md'])('opens a discussion in Diff instead of Preview for %s', (filePath) => {
     const props = { ...base, selectedPath: `backend/${filePath}`, viewMode: 'diff' as const,
       viewData: { repository_alias: 'backend', file_path: filePath, base_sha: 'a'.repeat(40), head_sha: 'b'.repeat(40),

@@ -1,6 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type * as Monaco from 'monaco-editor';
-import type { CodeSelectionContext } from '../model/types';
+import { selectionPath } from '../model/selectionContext';
+import type { FileSelectionContext } from '../model/types';
 
 const ThreadNavigation = createContext<(() => void) | null>(null);
 
@@ -10,13 +11,13 @@ export function useInlineCodeThreadNavigation() {
 
 /** Keeps transient highlighting separate from the editor's selection and review markers. */
 export function InlineCodeThreadContent({ context, sourceEditor, targetEditor, afterLineNumber, showOriginalContext, outdated, anchorRange, children }: {
-  context: CodeSelectionContext;
+  context: FileSelectionContext;
   sourceEditor: Monaco.editor.IStandaloneCodeEditor;
   targetEditor: Monaco.editor.IStandaloneCodeEditor;
   afterLineNumber: number;
   showOriginalContext?: boolean;
   outdated?: boolean;
-  anchorRange?: CodeSelectionContext['range'];
+  anchorRange?: FileSelectionContext['range'];
   children: (originalContext: ReactNode) => ReactNode;
 }) {
   const [hovered, setHovered] = useState(false);
@@ -96,8 +97,8 @@ export function InlineCodeThreadContent({ context, sourceEditor, targetEditor, a
       onContextMenu={event => event.stopPropagation()}
       onMouseDown={event => event.stopPropagation()} onPointerDown={event => event.stopPropagation()}>
       {children((showOriginalContext || outdated) ? <figure className="code-inline-original-context"
-        aria-label={`${context.diffSide} · ${context.range.startLineNumber}–${context.range.endLineNumber}`}>
-        <figcaption>{context.diffSide} · {context.range.startLineNumber}–{context.range.endLineNumber}</figcaption>
+        aria-label={`${context.contextType === 'RUN_ARTIFACT' ? selectionPath(context) : context.diffSide} · ${context.range.startLineNumber}–${context.range.endLineNumber}`}>
+        <figcaption>{context.contextType === 'RUN_ARTIFACT' ? selectionPath(context) : context.diffSide} · {context.range.startLineNumber}–{context.range.endLineNumber}</figcaption>
         <pre ref={originalSnippet} tabIndex={-1}><code>{context.selectedText}</code></pre>
       </figure> : null)}
     </div>

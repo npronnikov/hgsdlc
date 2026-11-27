@@ -20,7 +20,9 @@ import { useGateReview } from './useGateReview';
 import { useGateActions } from './useGateActions';
 import { useGateReviewComments } from './useGateReviewComments';
 import { useReworkComments } from './useReworkComments';
+import { composeReworkInstruction } from '../model/gateUtils';
 import { composeCommentReworkInstruction } from '../model/reworkComments';
+import type { InputGatePermissions } from '../model/types';
 import type { UseGateReviewCommentsResult } from './useGateReviewComments';
 
 export interface UseGateArgs {
@@ -28,9 +30,10 @@ export interface UseGateArgs {
   gateId?: string | null;
   onResolved?: () => void | Promise<void>;
   onRefreshComments?: () => Promise<void>;
+  onSourceRefresh?: () => Promise<unknown>;
 }
 
-export function useGate({ runId, gateId, onResolved, onRefreshComments }: UseGateArgs) {
+export function useGate({ runId, gateId, onResolved, onRefreshComments, onSourceRefresh }: UseGateArgs) {
   const { user, token } = useAuth();
   const actorId = `${token || ''}:${typeof user?.id === 'string' ? user.id : user?.username || ''}`;
   const run = useGateRun({ runId, gateId, onResolved });
@@ -41,8 +44,19 @@ export function useGate({ runId, gateId, onResolved, onRefreshComments }: UseGat
     return updated ?? false;
   }, [onRefreshComments]);
   const review = useGateReview({ gateId, actorId, enabled: run.isApproval, onResolved, onRefreshComments: refreshComments });
-  const comments = useGateReviewComments({ gateId, actorId, enabled: run.isApproval, review: review.state,
-    canSend: review.canSend, onSaved: review.refresh, onRefresh: async () => !!(await review.refresh({ requireComments: true })), onConflict: review.handleConflict });
+  const inputDiscussionRef = useRef<{ identity: string; permissions: InputGatePermissions } | null>(null);
+  const discussionIdentity = JSON.stringify([gateId, actorId]);
+  if (inputDiscussionRef.current?.identity !== discussionIdentity) inputDiscussionRef.current = null;
+  if (run.isInput && run.inputPermissions) inputDiscussionRef.current = { identity: discussionIdentity, permissions: run.inputPermissions };
+  const retainedInput = !run.gate && inputDiscussionRef.current?.permissions;
+  const discussionInput = run.isInput ? run.inputPermissions ?? (inputDiscussionRef.current ? { ...inputDiscussionRef.current.permissions,
+    permissions: { ...inputDiscussionRef.current.permissions.permissions, can_comment: false } } : null) : retainedInput
+    ? { ...retainedInput, phase: 'closed', permissions: { ...retainedInput.permissions, can_comment: false, can_submit: false, can_rework: false } } : undefined;
+  const comments = useGateReviewComments({ gateId, actorId, enabled: run.isApproval || run.isInput || !!retainedInput, review: review.state, input: discussionInput,
+    canSend: discussionInput ? !run.loading : review.canSend, onSaved: run.isInput ? run.refresh : review.refresh,
+    onRefresh: run.isInput ? async () => { await run.refresh(); return refreshComments(true); } : async () => !!(await review.refresh({ requireComments: true })),
+    onSourceRefresh,
+    onConflict: run.isInput ? async () => { await run.refresh(); } : review.handleConflict });
   commentsRef.current = comments;
   const gate = run.isApproval && run.gate && review.state
     ? { ...run.gate, status: review.state.phase.toLowerCase(), resource_version: review.state.gate_version }
@@ -53,15 +67,17 @@ export function useGate({ runId, gateId, onResolved, onRefreshComments }: UseGat
     ? review.state?.phase === 'TAKEOVER_IN_PROGRESS'
     : run.isTakeoverInProgress;
 
+  const inputBufferKey = JSON.stringify([runId, gateId, user?.id ?? user?.username]);
   const buffer = useGateBuffer({
     gate,
+    bufferContext: inputBufferKey,
     run: run.run,
     changes: run.changes,
     runScopeChanges: run.runScopeChanges,
     isInput: run.isInput,
     isApproval: run.isApproval,
     persistedCommentCount: comments.comments.length,
-    hasFileComments: run.isApproval && comments.comments.some((comment) => !!comment.file_path),
+    hasFileComments: comments.comments.some((comment) => !!comment.file_path || comment.context_type === 'RUN_ARTIFACT'),
     canUseRework: run.canUseRework,
     editablePaths: run.editablePaths,
     requiredPaths: run.requiredPaths,
@@ -75,13 +91,11 @@ export function useGate({ runId, gateId, onResolved, onRefreshComments }: UseGat
   });
 
   const reworkComments = useReworkComments({ gateId, actorId, comments: comments.comments, reviewerSlots: review.state?.slots });
-  const reworkInstructionPreview = run.isApproval
-    ? composeCommentReworkInstruction(buffer.reworkInstruction, reworkComments.comments, reworkComments.selectedIds,
-      reworkComments.reasons, reworkComments.selectedReasonIds)
-    : buffer.reworkInstruction;
+  const reworkInstructionPreview = composeCommentReworkInstruction(run.isInput ? composeReworkInstruction(buffer.reworkInstruction, buffer.reworkRequests) : buffer.reworkInstruction, reworkComments.comments, reworkComments.selectedIds,
+      reworkComments.reasons, reworkComments.selectedReasonIds);
   const canSubmitRework = run.isApproval
     ? !!reworkInstructionPreview.trim()
-    : buffer.canSubmitRework && (!run.isInput || run.canUseRework);
+    : !!reworkInstructionPreview.trim() && (!run.isInput || run.canUseRework);
 
   const refresh = async () => { await review.refresh(); await run.refresh(); };
 
@@ -92,13 +106,13 @@ export function useGate({ runId, gateId, onResolved, onRefreshComments }: UseGat
     approveComment: buffer.approveComment,
     reworkComment: run.isApproval ? '' : buffer.reworkComment,
     reworkInstruction: reworkInstructionPreview,
-    reviewCommentsIncluded: run.isApproval ? true : undefined,
+    reviewCommentsIncluded: true,
     effectiveKeepChanges: buffer.effectiveKeepChanges,
     effectiveSessionPolicy: buffer.effectiveSessionPolicy,
     reworkDiscardBlocked: buffer.reworkDiscardBlocked,
     reworkDiscardBlockedReason: buffer.reworkDiscardBlockedReason,
     canSubmitRework,
-    inputReworkRequests: run.isInput ? buffer.reworkRequests : undefined,
+    inputReworkRequests: undefined,
     editableArtifacts: run.editableArtifacts,
     bufferContentForArtifact: buffer.bufferContentForArtifact,
     isArtifactChanged: buffer.isArtifactChanged,
@@ -147,6 +161,7 @@ export function useGate({ runId, gateId, onResolved, onRefreshComments }: UseGat
     loading: run.loading,
     // производные
     isInput: run.isInput,
+    discussionClosed: !!retainedInput,
     isApproval: run.isApproval,
     canUseRework: (run.isInput && run.canUseRework) || (!closed && run.isApproval && review.permissions?.can_rework === true),
     isTakeoverInProgress,
@@ -210,6 +225,8 @@ export function useGate({ runId, gateId, onResolved, onRefreshComments }: UseGat
     setSelectedPath: run.setSelectedPath,
     handleViewedChange: run.handleViewedChange,
     handleBufferChange: buffer.handleBufferChange,
+    gateBuffer: buffer.gateBuffer,
+    inputBufferKey,
     // действия
     refresh,
     approve: actions.approve,

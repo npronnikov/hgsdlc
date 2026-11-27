@@ -51,6 +51,52 @@ class GateReviewPolicyServiceTest {
                         mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)), new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())));
     }
 
+    @Test
+    void inputDiscussionUsesInputPolicyWithoutApprovalContextOrReviewerSlots() {
+        var authorization = mock(ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase.class);
+        var decisions = mock(GateDecisionPolicyService.class);
+        var benchmark = mock(ru.hgd.sdlc.application.benchmark.BenchGatePolicyService.class);
+        var contract = mock(HumanApprovalContract.class);
+        var inputPolicy = new GateReviewPolicyService(authorization, projects, teams, runs,
+                mock(ExecutionNodeExecutionRepository.class), benchmark, decisions, contract);
+        var gate = ru.hgd.sdlc.domain.execution.GateInstanceEntity.builder().id(UUID.randomUUID())
+                .runId(runId).nodeId("input").gateKind(ru.hgd.sdlc.domain.execution.GateKind.HUMAN_INPUT)
+                .status(ru.hgd.sdlc.domain.execution.GateStatus.FAILED_VALIDATION).build();
+        var node = mock(ru.hgd.sdlc.application.catalog.workflow.result.NodeModel.class);
+        var actor = actor(TeamRole.QA);
+        when(authorization.requireRunView(runId, actor)).thenReturn(run);
+        when(decisions.requireNode(null, "input")).thenReturn(node);
+        inputPolicy.requireDiscussionAction(gate, run, java.util.List.of(), actor);
+        verify(authorization).requireGateRespond(gate.getId(), actor);
+        verify(decisions).requireCurrentInput(run, gate, node);
+        verify(decisions).enforceGateRole(node, actor);
+        verify(decisions).validateSubmitInputGateState(gate, gate.getResourceVersion());
+        verify(benchmark).enforceHumanInputAllowed(run, actor);
+        verifyNoInteractions(contract);
+    }
+
+    @Test
+    void historicalInputDiscussionReadChecksRoleWithoutCurrentGateOrWritePolicy() {
+        var authorization = mock(ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase.class);
+        var decisions = mock(GateDecisionPolicyService.class);
+        var benchmark = mock(ru.hgd.sdlc.application.benchmark.BenchGatePolicyService.class);
+        var inputPolicy = new GateReviewPolicyService(authorization, projects, teams, runs,
+                mock(ExecutionNodeExecutionRepository.class), benchmark, decisions, mock(HumanApprovalContract.class));
+        var gate = ru.hgd.sdlc.domain.execution.GateInstanceEntity.builder().id(UUID.randomUUID())
+                .runId(runId).nodeId("input").gateKind(ru.hgd.sdlc.domain.execution.GateKind.HUMAN_INPUT)
+                .status(ru.hgd.sdlc.domain.execution.GateStatus.SUBMITTED).build();
+        var node = mock(ru.hgd.sdlc.application.catalog.workflow.result.NodeModel.class);
+        var actor = actor(TeamRole.QA);
+        when(authorization.requireRunView(runId, actor)).thenReturn(run);
+        when(decisions.requireNode(null, "input")).thenReturn(node);
+        when(decisions.normalizeNodeKind(node)).thenReturn("human_input");
+        inputPolicy.requireDiscussionRead(gate, run, actor);
+        verify(decisions).enforceGateReadRole(node, actor);
+        verify(decisions, never()).requireCurrentInput(any(), any(), any());
+        verify(authorization, never()).requireGateRespond(any(), any());
+        verifyNoInteractions(benchmark);
+    }
+
     private User actor(TeamRole role) {
         return User.builder().id(UUID.randomUUID()).username("reviewer").teamId(teamId).teamRole(role).enabled(true).build();
     }

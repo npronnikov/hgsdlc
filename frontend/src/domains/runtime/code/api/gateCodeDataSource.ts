@@ -5,6 +5,7 @@ import type {
   DataSourceAdapter,
   DiffResult,
   FileData,
+  ArtifactContext,
   SubmitBufferParams,
 } from '../model/types';
 import { buildSubmitInputPayload } from '@domains/runtime/lib';
@@ -120,6 +121,8 @@ export function createGateCodeDataSource(
         const data = (dataRaw ?? {}) as Record<string, unknown>;
         const modified = (data.modified_content as string) || '';
         return {
+          sourceKey: `gate:${gateId}`,
+          artifact_context: data.artifact_context as ArtifactContext | null | undefined,
           repository_alias: data.repository_alias as string | null | undefined,
           file_path: data.file_path as string | null | undefined,
           base_sha: data.base_sha as string | null | undefined,

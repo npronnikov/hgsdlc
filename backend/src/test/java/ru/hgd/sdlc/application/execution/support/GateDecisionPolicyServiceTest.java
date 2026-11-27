@@ -36,6 +36,23 @@ class GateDecisionPolicyServiceTest {
         service = new GateDecisionPolicyService(new ObjectMapper(), nodeExecutionRepository);
     }
 
+    @Test
+    void artifactCommentsRequireKeepChangesAndLateCommentsUpgradeEffectivePolicy() {
+        var artifact = ru.hgd.sdlc.domain.execution.GateReviewCommentEntity.builder()
+                .contextType("RUN_ARTIFACT").artifactPath(".hgsdlc/report.md")
+                .artifactContentSha256("a".repeat(64)).build();
+        var initial = new ReworkGateCommand(1L, "comment", "instruction", false,
+                "new_session", List.of(), true);
+        Assertions.assertThrows(ValidationException.class,
+                () -> service.requireKeepChangesForFileComments(initial, List.of(artifact)));
+        var effective = service.keepChangesForFileComments(initial, List.of(artifact));
+        Assertions.assertTrue(effective.keepChanges());
+        Assertions.assertFalse(initial.keepChanges());
+        Assertions.assertEquals(initial.instruction(), effective.instruction());
+        Assertions.assertEquals(initial.reviewCommentsIncluded(), effective.reviewCommentsIncluded());
+        Assertions.assertSame(initial, service.keepChangesForFileComments(initial, List.of()));
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.EnumSource(value = ru.hgd.sdlc.domain.execution.GateStatus.class,
             names = {"AWAITING_ASSIGNEE_DECISION", "AWAITING_FINAL_ASSIGNEE_DECISION"})

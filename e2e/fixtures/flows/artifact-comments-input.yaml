@@ -1,0 +1,72 @@
+id: artifact-comments-input
+version: "0.1"
+canonical_name: artifact-comments-input@0.1
+title: Run artifact comment acceptance
+start_node_id: produce
+failure_node_id: fail
+fail_on_missing_declared_output: true
+nodes:
+  - id: produce
+    title: Produce documents
+    type: command
+    checkpoint_before_run: false
+    execution_context: []
+    instruction: |
+      set -eu
+      current=$(ls -d .hgsdlc/nodes/produce/attempt-* | sort | tail -n 1)
+      cat > "$current/feedback.txt" <<'FEEDBACK'
+      ${(step["review"].rework_instruction)!""}
+      FEEDBACK
+      if grep -q INCLUDE_ARTIFACT "$current/feedback.txt"; then
+        echo 'revised document' > "$current/report.md"
+      else
+        echo 'original document' > "$current/report.md"
+      fi
+      echo 'secondary source' > "$current/second.md"
+    produced_artifacts:
+      - scope: run
+        path: report.md
+        required: true
+      - scope: run
+        path: second.md
+        required: true
+      - scope: run
+        path: feedback.txt
+        required: true
+    expected_mutations: []
+    on_success:
+      transition: review
+  - id: review
+    title: Review documents
+    type: human_input
+    execution_context:
+      - type: artifact_ref
+        node_id: produce
+        scope: run
+        path: report.md
+        required: true
+        modifiable: true
+        transfer_mode: by_ref
+    instruction: Review generated document Source
+    produced_artifacts:
+      - scope: run
+        path: report.md
+        required: true
+    expected_mutations: []
+    allowed_roles: [TEAM_MEMBER]
+    on_submit:
+      transition: done
+    on_rework:
+      transition: produce
+  - id: done
+    title: Done
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []
+  - id: fail
+    title: Fail
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

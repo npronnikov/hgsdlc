@@ -1478,7 +1478,13 @@
         "replyAction": "Reply",
         "replyPlaceholder": "Reply in thread…",
         "showThread": "Show comments",
-        "hideThread": "Hide comments"
+        "hideThread": "Hide comments",
+        "sourceConflict": "The saved Source changed. Your draft and original selection are preserved. Refresh Source and explicitly select the current text to reattach this draft.",
+        "rebindSource": "Refresh Source and reselect",
+        "reselectSource": "Select current Source text to reattach your saved draft. Its body is preserved.",
+        "history": "Discussion history",
+        "runSource": "Run",
+        "projectSource": "Project"
       },
       "actorTypes": {
         "SYSTEM": "System",
@@ -1522,10 +1528,11 @@
         "expand": "Show replies ({{count}})",
         "collapse": "Hide replies",
         "include": "Include in instruction: {{body}}",
-        "empty": "No code comments available.",
+        "empty": "No file comments available.",
         "selected": "Selected: {{count}}",
         "additionalInstruction": "Additional instruction",
-        "instructionPlaceholder": "Describe what else needs to be fixed"
+        "instructionPlaceholder": "Describe what else needs to be fixed",
+        "preview": "Preview"
       }
     },
     "gateNotFound": "Selected gate was not found",
@@ -2978,10 +2985,13 @@
     "previewUnavailable": "Preview unavailable",
     "noDataSource": "No data source available",
     "formTab": "Form",
+    "formDiscussions": "Comments: {{count}}",
+    "showFormDiscussions": "Show in JSON",
     "jsonKindRequired": "JSON must have \"kind\": \"human-form\"",
     "invalidJson": "Invalid JSON: {{message}}",
     "notHumanForm": "Content is not a valid human-form JSON.",
-    "files": "Files"
+    "files": "Files",
+    "commentUnsavedSource": "Comments refer to the saved Source. Revert local edits before selecting text for a new comment. Replies remain available."
   },
   "publishMode": {
     "noPublication": "No publication",

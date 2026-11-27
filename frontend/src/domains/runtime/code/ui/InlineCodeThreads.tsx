@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type * as Monaco from 'monaco-editor';
-import type { CodeSelectionContext } from '../model/types';
+import type { FileSelectionContext } from '../model/types';
 import { matchesRevision } from '../model/selectionContext';
 import { InlineCodeThreadContent } from './InlineCodeThreadContent';
 import './inlineCodeThreads.css';
@@ -9,13 +9,13 @@ import './inlineCodeThreads.css';
 /** Persisted discussions can retain their original line after the code changes. */
 export interface InlineCodeThread {
   id: string;
-  context: CodeSelectionContext;
+  context: FileSelectionContext;
   retainOnChange?: boolean;
   content: ReactNode | ((state: { outdated: boolean; originalContext: ReactNode }) => ReactNode);
 }
 
 export interface InlineCodeThreadAnchor {
-  context: CodeSelectionContext;
+  context: FileSelectionContext;
   outdated: boolean;
 }
 
@@ -33,7 +33,7 @@ interface ThreadZone {
   anchor: InlineCodeThreadAnchor;
 }
 
-function sameAnchor(first: CodeSelectionContext, second: CodeSelectionContext): boolean {
+function sameAnchor(first: FileSelectionContext, second: FileSelectionContext): boolean {
   return matchesRevision(first, second) && first.diffSide === second.diffSide && first.selectedText === second.selectedText
     && first.range.startLineNumber === second.range.startLineNumber && first.range.startColumn === second.range.startColumn
     && first.range.endLineNumber === second.range.endLineNumber && first.range.endColumn === second.range.endColumn;
@@ -45,7 +45,7 @@ export function useInlineCodeThreads(
   enabled: boolean,
   editors: React.MutableRefObject<Partial<Record<'BASE' | 'HEAD', Editor>>>,
   resolveAnchor: (thread: InlineCodeThread, side: 'BASE' | 'HEAD', editor: Editor) => InlineCodeThreadAnchor | null,
-  placement: (context: CodeSelectionContext, editor: Editor) => { editor: Editor; afterLineNumber: number; showOriginalContext?: boolean } | null,
+  placement: (context: FileSelectionContext, editor: Editor) => { editor: Editor; afterLineNumber: number; showOriginalContext?: boolean } | null,
 ) {
   const live = useRef({ threads, enabled, resolveAnchor, placement });
   live.current = { threads, enabled, resolveAnchor, placement };

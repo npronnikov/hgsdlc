@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { idempotencyHeader, useRunPolling } from '@shared/index';
-import type { CodeSelectionContext } from '@domains/runtime/code';
+import type { FileSelectionContext } from '@domains/runtime/code';
 import { createGateReviewComment, createGateReviewReply, loadGateReviewComments } from '../api/gateApi';
 import type { CreateGateReviewCommentRequest, GateReviewComment, GateReviewCommentDraft, GateReviewReply } from '../model/commentTypes';
 import { isReviewClosed } from '../model/reviewTypes';
@@ -11,9 +11,11 @@ export interface UseGateReviewCommentsArgs {
   enabled: boolean;
   actorId?: string;
   review: GateReview | null;
+  input?: { gate_id: string; phase: string; permissions: { can_comment?: boolean } } | null;
   canSend: boolean;
   onSaved?: () => Promise<unknown>;
   onRefresh?: () => Promise<boolean>;
+  onSourceRefresh?: () => Promise<unknown>;
   onConflict?: (error: Error) => Promise<unknown>;
 }
 interface PendingComment {
@@ -56,7 +58,7 @@ function orderedUnique(comments: GateReviewComment[]): GateReviewComment[] {
   return [...merged.values()]
     .sort(chronological);
 }
-export function useGateReviewComments({ gateId, actorId, enabled, review, canSend, onSaved, onRefresh, onConflict }: UseGateReviewCommentsArgs) {
+export function useGateReviewComments({ gateId, actorId, enabled, review, input, canSend, onSaved, onRefresh, onSourceRefresh, onConflict }: UseGateReviewCommentsArgs) {
   const [comments, setComments] = useState<GateReviewComment[]>([]);
   const currentComments = useRef<GateReviewComment[]>([]);
   const readVersion = useRef(0);
@@ -83,6 +85,8 @@ export function useGateReviewComments({ gateId, actorId, enabled, review, canSen
   const [loading, setLoading] = useState(enabled && !!gateId);
   const [submitting, setSubmitting] = useState(false);
   const [canRetry, setCanRetry] = useState(false);
+  const [rebinding, setRebinding] = useState(false);
+  const [sourceConflict, setSourceConflict] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
@@ -101,8 +105,8 @@ export function useGateReviewComments({ gateId, actorId, enabled, review, canSen
   const busy = useRef(false);
   const pending = useRef<PendingComment | null>(null);
   const accepted = useRef<GateReviewComment[]>([]);
-  const callbacks = useRef({ onSaved, onRefresh, onConflict });
-  callbacks.current = { onSaved, onRefresh, onConflict };
+  const callbacks = useRef({ onSaved, onRefresh, onSourceRefresh, onConflict });
+  callbacks.current = { onSaved, onRefresh, onSourceRefresh, onConflict };
   const valid = useCallback((selection: number, id: string) => epoch.current === selection && selected.current === id, []);
 
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -138,14 +142,14 @@ export function useGateReviewComments({ gateId, actorId, enabled, review, canSen
     busy.current = false; pending.current = null; generalPending.current = null; accepted.current = [];
     readVersion.current = 0; fetchedAuthors.current.clear();
     setGeneralBody(''); setGeneralError(null); setGeneralSubmitting(false); setGeneralCanRetry(false); setGeneralSavedVersion(0);
-    publishComments([]); setDraft(null); setError(null); setLoadError(null); setConflict(false); setCanRetry(false); setSubmitting(false);
+    publishComments([]); setDraft(null); setError(null); setLoadError(null); setConflict(false); setSourceConflict(false); setRebinding(false); setCanRetry(false); setSubmitting(false);
     setLoading(enabled && !!gateId);
     const controller = new AbortController();
     void load(controller.signal).catch(() => {});
     return () => { controller.abort(); ++epoch.current; ++sequence.current; };
   }, [enabled, gateId, actorId, load, publishComments]);
   useRunPolling(async (signal) => { await load(signal); }, [gateId, actorId], { intervalMs: 2000,
-    enabled: enabled && !!gateId && !!review && !isReviewClosed(review.phase) });
+    enabled: enabled && !!gateId && (input ? ['AWAITING_INPUT', 'FAILED_VALIDATION'].includes(input.phase.toUpperCase()) : !!review && !isReviewClosed(review.phase)) });
 
   /** Only an explicit successful refresh clears a rejected command, never polling. */
   const refresh = useCallback(async () => {
@@ -181,11 +185,12 @@ export function useGateReviewComments({ gateId, actorId, enabled, review, canSen
   useEffect(() => {
     setReplyDrafts({}); setReplyErrors({}); setReplyCanRetry({}); setReplySubmitting(null); replyPending.current = {};
   }, [enabled, gateId, actorId]);
-  const discussionAllowed = enabled && !!review && review.gate_id === gateId
-    && review.permissions?.can_comment === true && !isReviewClosed(review.phase);
+  const discussionAllowed = enabled && (input ? input.gate_id === gateId && input.permissions.can_comment === true
+    && ['AWAITING_INPUT', 'FAILED_VALIDATION'].includes(input.phase.toUpperCase()) : !!review && review.gate_id === gateId
+    && review.permissions?.can_comment === true && !isReviewClosed(review.phase));
   const canCreateMessage = discussionAllowed && canSend && !refreshing && !submitting && !generalSubmitting
     && !replySubmitting && !conflict;
-  const canCreate = canCreateMessage && !canRetry;
+  const canCreate = canCreateMessage && !canRetry && (!sourceConflict || rebinding);
   const canCreateGeneral = canCreateMessage && !generalCanRetry;
   const setReplyBody = (rootId: string, body: string) => setReplyDrafts((values) => ({ ...values, [rootId]: body }));
   const saveReply = async (rootId: string) => {
@@ -198,17 +203,42 @@ export function useGateReviewComments({ gateId, actorId, enabled, review, canSen
       body: { body, client_request_id: idempotencyHeader() } });
   };
   // A completed receipt can replay after closure, but only in the same readable actor context.
-  const replayAvailable = enabled && review?.gate_id === gateId && !loading && !loadError;
+  const replayAvailable = enabled && (input?.gate_id ?? review?.gate_id) === gateId && !loading && !loadError;
   const retryReply = async (rootId: string) => {
     const command = replyPending.current[rootId];
     return replayAvailable && replyCanRetry[rootId] && command ? execute(command) : false;
   };
-  const open = (context: CodeSelectionContext) => {
-    if (!canCreate || draft || !context.selectedText || !context.range) return;
+  const open = (context: FileSelectionContext) => {
+    if (context.contextType === 'RUN_ARTIFACT' && context.sourceKey !== `gate:${gateId}`) return;
+    if (!canCreate || (draft && !rebinding) || !context.selectedText || !context.range) return;
+    if (rebinding) {
+      setDraft((value) => value ? { ...value, context: { ...context, range: { ...context.range } } } : null);
+      setRebinding(false); setSourceConflict(false); setError(null); return;
+    }
     setDraft({ context: { ...context, range: { ...context.range } }, body: '' });
   };
   const setBody = (body: string) => setDraft((value) => value ? { ...value, body } : value);
-  const close = () => { if (!busy.current && !refreshBusy.current && !pending.current) setDraft(null); };
+  const close = () => { if (!busy.current && !refreshBusy.current && !pending.current) { setDraft(null); setSourceConflict(false); setRebinding(false); setError(null); } };
+
+  const rebindSource = async () => {
+    if (!sourceConflict || !draft || busy.current || refreshBusy.current || pending.current || !gateId) return false;
+    const selection = epoch.current;
+    setRefreshing(true); refreshBusy.current = true;
+    try {
+      if (!callbacks.current.onSourceRefresh) throw new Error('Source reload unavailable');
+      const refreshed = await callbacks.current.onSourceRefresh();
+      if (refreshed === false) throw new Error('Source reload failed');
+      if (!valid(selection, gateId)) return false;
+      setRebinding(true);
+      return true;
+    } catch (failure) {
+      if (valid(selection, gateId)) setError(failure as Error);
+      return false;
+    } finally {
+      if (valid(selection, gateId)) { setRefreshing(false); refreshBusy.current = false; }
+    }
+  };
+  const cancelRebind = () => setRebinding(false);
 
   const execute = async (command: PendingMessage): Promise<boolean> => {
     if (busy.current || refreshBusy.current || !valid(command.epoch, command.gateId)) return false;
@@ -241,7 +271,12 @@ export function useGateReviewComments({ gateId, actorId, enabled, review, canSen
         if (!valid(command.epoch, command.gateId)) return false;
         const issue = failure as Error & { status?: number };
         retainPending(issue.status === undefined || issue.status >= 500); updateError(issue);
-        if (issue.status === 409) {
+        const sourceFailure = command.origin === 'code' && command.body.artifact_context && (
+          (issue.status === 400 && /(?:^|: )(?:Selection does not match Source|Invalid selection range(?: or selected_text)?|Artifact Source is not commentable)$/.test(issue.message))
+          || (issue.status === 404 && /(?:^|: )File not found: /.test(issue.message)));
+        if (sourceFailure || (issue.status === 409 && /^(?:conflict: )?STALE_ARTIFACT_SOURCE:/.test(issue.message))) {
+          setSourceConflict(true);
+        } else if (issue.status === 409) {
           setConflict(true);
           try { await callbacks.current.onConflict?.(issue); }
           catch (refreshFailure) { if (valid(command.epoch, command.gateId)) updateError(refreshFailure as Error); }
@@ -287,11 +322,11 @@ export function useGateReviewComments({ gateId, actorId, enabled, review, canSen
     }
   };
   const save = async () => {
-    if (!canCreate || !gateId || !draft?.body.trim()) return false;
+    if (!canCreate || rebinding || !gateId || !draft?.body.trim()) return false;
     const { context } = draft;
     const body: CreateGateReviewCommentRequest = {
-      repository_alias: context.repositoryAlias, file_path: context.filePath, diff_side: context.diffSide,
-      base_sha: context.baseSha, head_sha: context.headSha,
+      ...(context.contextType === 'RUN_ARTIFACT' ? { artifact_context: { workspace_path: context.artifactContext.workspace_path, content_sha256: context.artifactContext.content_sha256 } }
+        : { repository_alias: context.repositoryAlias, file_path: context.filePath, diff_side: context.diffSide, base_sha: context.baseSha, head_sha: context.headSha }),
       range: { start_line: context.range.startLineNumber, start_column: context.range.startColumn,
         end_line: context.range.endLineNumber, end_column: context.range.endColumn },
       selected_text: context.selectedText, body: draft.body, client_request_id: idempotencyHeader(),
@@ -306,6 +341,6 @@ export function useGateReviewComments({ gateId, actorId, enabled, review, canSen
       body: { body: generalDraft.current, client_request_id: idempotencyHeader() } });
   };
   const retryGeneral = async () => replayAvailable && generalPending.current ? execute(generalPending.current) : false;
-  return { generalBody, setGeneralBody, generalError, generalSubmitting, generalCanRetry, generalSavedVersion, canCreateGeneral, saveGeneral, retryGeneral, replyCanRetry, retryReply, replyDrafts, replyErrors, replySubmitting, setReplyBody, saveReply, canCreateReply: canCreateMessage, canReply: discussionAllowed, comments, draft, loading, error, loadError, submitting, conflict, canRetry, canCreate, refreshing, refreshFailed, refreshReview, open, setBody, close, save, retry, refresh, reload: load };
+  return { generalBody, setGeneralBody, generalError, generalSubmitting, generalCanRetry, generalSavedVersion, canCreateGeneral, saveGeneral, retryGeneral, replyCanRetry, retryReply, replyDrafts, replyErrors, replySubmitting, setReplyBody, saveReply, canCreateReply: canCreateMessage, canReply: discussionAllowed, comments, draft, sourceConflict, rebinding, rebindSource, cancelRebind, loading, error, loadError, submitting, conflict, canRetry, canCreate, refreshing, refreshFailed, refreshReview, open, setBody, close, save, retry, refresh, reload: load };
 }
 export type UseGateReviewCommentsResult = ReturnType<typeof useGateReviewComments>;

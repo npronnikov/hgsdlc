@@ -28,7 +28,7 @@ import { ReworkRequestList, ReworkPolicyControls, ReviewerReworkComments } from 
 import { GateReworkComments } from './GateReworkComments';
 import { GateReviewIcon } from './GateReviewPrimitives';
 import type { ReworkCommentSelectionController } from '../hooks/useReworkComments';
-import type { CodeSelectionContext } from '@domains/runtime/code';
+import type { FileSelectionContext } from '@domains/runtime/code';
 
 const { Text } = Typography;
 
@@ -51,7 +51,7 @@ export interface GateActionRailProps {
   onReviewApproveOpen?: () => void;
   onReviewReworkOpen?: () => void;
   reworkComments?: ReworkCommentSelectionController;
-  onJumpToComment?: (context: CodeSelectionContext) => void;
+  onJumpToComment?: (context: FileSelectionContext) => void;
   summary: {
     files_changed?: number;
     added_lines?: number;
@@ -91,6 +91,7 @@ export interface GateActionRailProps {
   reworkComment: string;
   onReworkCommentChange: (value: string) => void;
   reworkInstruction: string;
+  reworkInstructionPreview?: string;
   onReworkInstructionChange: (value: string) => void;
   reworkRequests?: ReworkRequest[];
   onRemoveReworkRequest?: (id: string) => void;
@@ -145,6 +146,7 @@ export function GateActionRail({
   reworkComment,
   onReworkCommentChange,
   reworkInstruction,
+  reworkInstructionPreview,
   onReworkInstructionChange,
   reworkRequests,
   onRemoveReworkRequest,
@@ -456,7 +458,7 @@ export function GateActionRail({
                 )}
 
                 {isApproval && reworkComments && <ReviewerReworkComments selection={reworkComments} />}
-                {isApproval && reworkComments && <GateReworkComments selection={reworkComments} onJump={onJumpToComment} />}
+                {reworkComments && <GateReworkComments selection={reworkComments} onJump={onJumpToComment} />}
                 <Text className={isApproval ? 'gate-review-field-title' : 'muted'}>{t(isApproval ? 'gate.review.reworkComments.additionalInstruction' : 'gate.instruction')}</Text>
                 <Input.TextArea
                   className="instruction-textarea"
@@ -467,6 +469,9 @@ export function GateActionRail({
                   value={reworkInstruction}
                   onChange={(event) => onReworkInstructionChange(event.target.value)}
                 />
+
+                {reworkInstructionPreview !== undefined && <details><summary>{t('gate.review.reworkComments.preview')}</summary>
+                  <pre data-testid={TESTIDS.gate.reworkPreview} className="gate-discussion-code">{reworkInstructionPreview}</pre></details>}
 
                 {!isApproval && reworkPolicyControls}
 

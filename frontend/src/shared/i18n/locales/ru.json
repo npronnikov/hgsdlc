@@ -1482,7 +1482,13 @@
         "replyAction": "Ответить",
         "replyPlaceholder": "Ответить в ветке…",
         "showThread": "Показать комментарии",
-        "hideThread": "Скрыть комментарии"
+        "hideThread": "Скрыть комментарии",
+        "sourceConflict": "Сохранённый Source изменился. Черновик и исходное выделение сохранены. Обновите Source и явно выделите актуальный текст для новой привязки черновика.",
+        "rebindSource": "Обновить Source и выделить заново",
+        "reselectSource": "Выделите актуальный текст Source для привязки сохранённого черновика. Текст замечания сохранён.",
+        "history": "История обсуждений",
+        "runSource": "Run",
+        "projectSource": "Проект"
       },
       "actorTypes": {
         "SYSTEM": "Система",
@@ -1526,10 +1532,11 @@
         "expand": "Показать ответы ({{count}})",
         "collapse": "Скрыть ответы",
         "include": "Включить в инструкцию: {{body}}",
-        "empty": "Нет комментариев к коду.",
+        "empty": "Нет комментариев к файлам.",
         "selected": "Выбрано: {{count}}",
         "additionalInstruction": "Дополнительная инструкция",
-        "instructionPlaceholder": "Опишите, что ещё нужно исправить"
+        "instructionPlaceholder": "Опишите, что ещё нужно исправить",
+        "preview": "Предпросмотр"
       }
     },
     "gateNotFound": "Выбранный gate не найден",
@@ -2982,10 +2989,13 @@
     "previewUnavailable": "Предпросмотр недоступен",
     "noDataSource": "Нет доступного источника данных",
     "formTab": "Форма",
+    "formDiscussions": "Комментарии: {{count}}",
+    "showFormDiscussions": "Показать в JSON",
     "jsonKindRequired": "JSON должен содержать \"kind\": \"human-form\"",
     "invalidJson": "Некорректный JSON: {{message}}",
     "notHumanForm": "Содержимое — некорректный JSON human-form.",
-    "files": "Файлы"
+    "files": "Файлы",
+    "commentUnsavedSource": "Комментарии относятся к сохранённому Source. Отмените локальные изменения перед выделением текста для нового комментария. Ответы остаются доступны."
   },
   "publishMode": {
     "noPublication": "Без публикации",

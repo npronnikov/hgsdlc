@@ -31,6 +31,7 @@ class RevisitWorkspaceServiceTest {
     private RunWorkspacePaths runWorkspacePaths;
     private RunRepositoryWorkspaceService runRepositoryWorkspaceService;
     private RevisitWorkspaceService service;
+    private AuditTxService audit;
     private RunEntity run;
 
     @BeforeEach
@@ -38,12 +39,13 @@ class RevisitWorkspaceServiceTest {
         nodeExecutionRepository = mock(ExecutionNodeExecutionRepository.class);
         runWorkspacePaths = mock(RunWorkspacePaths.class);
         runRepositoryWorkspaceService = mock(RunRepositoryWorkspaceService.class);
+        audit = mock(AuditTxService.class);
         service = new RevisitWorkspaceService(
                 nodeExecutionRepository,
                 mock(RunGitCommandRunner.class),
                 runWorkspacePaths,
                 new JsonPayloads(new ObjectMapper()),
-                mock(AuditTxService.class),
+                audit,
                 runRepositoryWorkspaceService
         );
         run = RunEntity.builder().id(UUID.randomUUID()).build();
@@ -67,6 +69,24 @@ class RevisitWorkspaceServiceTest {
         when(nodeExecutionRepository.findById(execution.getId())).thenReturn(java.util.Optional.of(execution));
         when(nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(run.getId())).thenReturn(List.of(execution));
         return execution;
+    }
+
+    @Test
+    void inputReworkRestoreAuditJoinsCurrentTransactionWhileOtherRevisitKeepsIndependentAudit() {
+        NodeExecutionEntity target = failedExecution("command");
+        when(nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), "node-1"))
+                .thenReturn(java.util.Optional.of(target));
+        service.prepareInputGateRework(run, target.getId(), "node-1", false);
+        Mockito.verify(audit).appendAuditInCurrentTransaction(Mockito.eq(run.getId()), Mockito.eq(target.getId()),
+                Mockito.isNull(), Mockito.eq("revisit_workspace_restored"),
+                Mockito.eq(ru.hgd.sdlc.domain.execution.ActorType.SYSTEM), Mockito.eq("runtime"), any());
+        Mockito.verify(audit, Mockito.never()).appendAudit(any(), any(), any(), any(), any(), any(), any());
+        Mockito.reset(audit);
+        service.prepareRevisit(run, target.getId(), "node-1", false);
+        Mockito.verify(audit).appendAudit(Mockito.eq(run.getId()), Mockito.eq(target.getId()), Mockito.isNull(),
+                Mockito.eq("revisit_workspace_restored"), Mockito.eq(ru.hgd.sdlc.domain.execution.ActorType.SYSTEM),
+                Mockito.eq("runtime"), any());
+        Mockito.verify(audit, Mockito.never()).appendAuditInCurrentTransaction(any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test

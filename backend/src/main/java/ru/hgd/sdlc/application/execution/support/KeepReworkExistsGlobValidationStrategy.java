@@ -8,12 +8,13 @@ import java.util.List;
 
 @Component
 @Order(10)
-public class ProjectReworkKeepExistsGlobValidationStrategy implements ProducedArtifactValidationStrategy {
+public class KeepReworkExistsGlobValidationStrategy implements ProducedArtifactValidationStrategy {
     @Override
     public boolean supports(AttemptArtifactPolicy policy, PathRequirement requirement, boolean glob) {
-        return glob
-                && "project".equals(policyScopedRequirementScope(requirement))
-                && policy.projectProducedMode() == ProducedArtifactValidationMode.EXISTS_ONLY_FOR_PROJECT_KEEP_REWORK;
+        ProducedArtifactValidationMode mode = "project".equals(policyScopedRequirementScope(requirement))
+                ? policy.projectProducedMode() : policy.runProducedMode();
+        return glob && policy.reworkKeepChanges()
+                && mode == ProducedArtifactValidationMode.EXISTS_ONLY_FOR_KEEP_REWORK;
     }
 
     @Override

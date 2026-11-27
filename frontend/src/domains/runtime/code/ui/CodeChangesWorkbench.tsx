@@ -10,7 +10,7 @@ import FileEditorPane from './FileEditorPane';
 import type { InlineCodeThread } from './InlineCodeThreads';
 import { useCodeWorkbench } from '../hooks/useCodeWorkbench';
 import { diffBaseLabel, matchesAnyEditablePath } from '../model/codeReview';
-import type { CodeChange, CodeContextMenuContext, CodeDiffContext, CodeSelectionContext, CodeDecoration, DataSourceAdapter } from '../model/types';
+import type { CodeChange, CodeContextMenuContext, FileDiffContext, FileSelectionContext, CodeDecoration, DataSourceAdapter } from '../model/types';
 
 const { Text } = Typography;
 
@@ -24,7 +24,8 @@ interface ModalLike {
   destroy: () => void;
 }
 
-function matchesCommentFile(change: CodeChange, context: CodeSelectionContext, groupAlias = ''): boolean {
+function matchesCommentFile(change: CodeChange, context: FileSelectionContext, groupAlias = ''): boolean {
+  if (context.contextType === 'RUN_ARTIFACT') return change.path === context.artifactContext.workspace_path || change.workspace_path === context.artifactContext.workspace_path;
   const alias = change.repo_alias || (typeof change.repository_alias === 'string' ? change.repository_alias : '') || groupAlias;
   if (alias && alias !== context.repositoryAlias) return false;
   const paths = [change.repo_path, change.file_path, change.path, change.workspace_path].filter((path): path is string => typeof path === 'string');
@@ -67,16 +68,20 @@ export interface CodeChangesWorkbenchProps {
   onViewedChange?: (paths: string[], total: number) => void;
   decorations?: CodeDecoration[];
   inlineThreads?: InlineCodeThread[];
-  commentContexts?: CodeSelectionContext[];
+  commentContexts?: FileSelectionContext[];
   contextMenu?: (ctx: CodeContextMenuContext) => void;
   contextMenuLabel?: string;
-  onVisibleDiffContext?: (context: CodeDiffContext | null) => void;
-  jumpTo?: CodeSelectionContext | null;
+  fullFileContextMenuLabel?: string;
+  onSourceReloadReady?: (reload: (() => Promise<void>) | null) => void;
+  onVisibleDiffContext?: (context: FileDiffContext | null) => void;
+  jumpTo?: FileSelectionContext | null;
   filesVisible?: boolean;
   filesOverlay?: boolean;
   onFileOpened?: (path: string) => void;
   forms?: boolean;
   onSelectPath?: (path: string) => void;
+  /** Gate-owned drafts used to restore this surface after navigation. */
+  initialBuffer?: Record<string, string>;
   onBufferChange?: (buffer: Record<string, string>) => void;
   focusPath?: string;
   resolveChangeOpenMode?: (args: { path: string; change?: CodeChange | null; panel?: Panel }) => 'file' | 'diff' | undefined;
@@ -112,13 +117,16 @@ export function CodeChangesWorkbench({
   commentContexts,
   contextMenu,
   contextMenuLabel,
+  fullFileContextMenuLabel,
   onVisibleDiffContext,
+  onSourceReloadReady,
   jumpTo,
   filesVisible = true,
   filesOverlay = false,
   onFileOpened,
   forms = false,
   onSelectPath,
+  initialBuffer,
   onBufferChange,
   focusPath,
   resolveChangeOpenMode,
@@ -182,15 +190,22 @@ export function CodeChangesWorkbench({
     refreshKey,
     backgroundRefreshEnabled,
     editMode,
+    initialBuffer,
     focusPath,
     resolveFocusOpenMode: ({ path, change }: { path: string; change?: CodeChange | null }) =>
       resolveOpenMode({ path, change, panel: hasEditableTab ? 'editable' : 'changes' }),
   });
 
+  useEffect(() => {
+    onSourceReloadReady?.(wb.reloadSource);
+    return () => onSourceReloadReady?.(null);
+  }, [onSourceReloadReady, wb.reloadSource]);
+
   // Гейтовая фильтрация: без filterPaths — все файлы (обратная совместимость вкладки Code).
   const visibleChanges = useMemo(() => {
     const changes = [...wb.changes];
     for (const thread of inlineThreads ?? []) {
+      if (thread.context.contextType === 'RUN_ARTIFACT') continue;
       if (!thread.retainOnChange || changes.some(change => matchesCommentFile(change, thread.context))) continue;
       const { repositoryAlias, filePath } = thread.context;
       changes.push({ path: `${repositoryAlias}/${filePath}`, repo_alias: repositoryAlias, repo_path: filePath,
@@ -456,8 +471,9 @@ export function CodeChangesWorkbench({
     [listChanges, openSelectedPath, panel, resolveOpenMode, runChanges, visibleChanges, wb.changes, onFileOpened],
   );
 
-  const openedDiscussion = useRef<CodeSelectionContext | null>(null);
-  const [acceptedJump, setAcceptedJump] = useState<CodeSelectionContext | null>(null);
+  const openedDiscussion = useRef<FileSelectionContext | null>(null);
+  const openDiscussionFile = wb.openFile;
+  const [acceptedJump, setAcceptedJump] = useState<FileSelectionContext | null>(null);
   useEffect(() => {
     if (!jumpTo) {
       openedDiscussion.current = null;
@@ -466,6 +482,10 @@ export function CodeChangesWorkbench({
     }
     if (openedDiscussion.current === jumpTo) return;
     openedDiscussion.current = jumpTo;
+    if (jumpTo.contextType === 'RUN_ARTIFACT') {
+      guardedSelect(jumpTo.artifactContext.workspace_path, (path) => { handlePanelChange('run'); openDiscussionFile(path); setAcceptedJump(jumpTo); });
+      return;
+    }
     const target = wb.changes.find((change) => change.file_path === jumpTo.filePath && change.repository_alias === jumpTo.repositoryAlias)
       ?? wb.changes.find((change) => change.path === `${jumpTo.repositoryAlias}/${jumpTo.filePath}` || change.path === jumpTo.filePath);
     guardedSelect(target?.path ?? `${jumpTo.repositoryAlias}/${jumpTo.filePath}`, (path) => {
@@ -473,7 +493,7 @@ export function CodeChangesWorkbench({
       setDiffMode((mode) => mode === 'patch' ? 'side-by-side' : mode);
       setAcceptedJump(jumpTo);
     });
-  }, [jumpTo, guardedSelect, wb.openDiff]);
+  }, [jumpTo, guardedSelect, wb.openDiff, openDiscussionFile, handlePanelChange]);
 
   const baseLabel = diffBaseLabel(wb.summary.diffBase, t);
 
@@ -563,6 +583,7 @@ export function CodeChangesWorkbench({
         inlineThreads={inlineThreads}
         contextMenu={contextMenu}
         contextMenuLabel={contextMenuLabel}
+        fullFileContextMenuLabel={fullFileContextMenuLabel}
         onVisibleDiffContext={onVisibleDiffContext}
         jumpTo={acceptedJump}
         isActionFile={selectedIsActionFile}

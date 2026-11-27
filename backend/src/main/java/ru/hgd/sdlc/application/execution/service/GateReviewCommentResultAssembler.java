@@ -47,7 +47,10 @@ public class GateReviewCommentResultAssembler {
                 root.getRepositoryAlias(), root.getFilePath(), root.getDiffSide(), root.getBaseSha(), root.getHeadSha(),
                 root.getStartLine(), root.getStartColumn(), root.getEndLine(), root.getEndColumn(),
                 root.getSelectedText(), root.getBody(), root.getCreatedAt(), root.getClientRequestId(),
-                root.getReplies().stream().map(reply -> reply(reply, names)).toList());
+                root.getReplies().stream().map(reply -> reply(reply, names)).toList(),
+                root.getArtifactPath() == null ? null : new ru.hgd.sdlc.application.execution.result.RunArtifactContext(
+                        root.getArtifactPath(), root.getArtifactContentSha256(), root.getProducerNodeId(),
+                        root.getProducerNodeExecutionId(), root.getProducerAttemptNo()));
     }
 
     private GateReviewReplyResult reply(GateReviewReplyEntity reply, Map<UUID, String> names) {

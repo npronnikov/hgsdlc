@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
-import { Segmented, Typography } from 'antd';
+import { Alert, Button, Segmented, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import {
   configureMonacoThemes,
@@ -16,6 +17,11 @@ interface FormArtifactEditorProps {
   content?: string;
   onChange?: (nextString: string) => void;
   readOnly?: boolean;
+  tab?: 'form' | 'json';
+  onTabChange?: (tab: 'form' | 'json') => void;
+  discussionCount?: number;
+  /** Gate Source supplies its shared editor with persisted discussions. */
+  renderJsonEditor?: (onChange: (value: string | undefined) => void) => ReactNode;
 }
 
 /**
@@ -27,9 +33,14 @@ export default function FormArtifactEditor({
   content,
   onChange,
   readOnly = false,
+  tab: controlledTab,
+  onTabChange,
+  discussionCount = 0,
+  renderJsonEditor,
 }: FormArtifactEditorProps): JSX.Element {
   const { t } = useTranslation();
-  const [tab, setTab] = useState<'form' | 'json'>('form');
+  const [localTab, setTab] = useState<'form' | 'json'>('form');
+  const tab = controlledTab ?? localTab;
   const [jsonError, setJsonError] = useState('');
   const { isDark } = useThemeMode();
   const monacoTheme = getMonacoThemeName(isDark);
@@ -74,6 +85,7 @@ export default function FormArtifactEditor({
       return;
     }
     setTab(nextTab);
+    onTabChange?.(nextTab);
   };
 
   return (
@@ -98,6 +110,15 @@ export default function FormArtifactEditor({
         />
         {jsonError && <Text type="danger" style={{ fontSize: 12 }}>{jsonError}</Text>}
       </div>
+      {tab === 'form' && discussionCount > 0 && <Alert
+        type="info"
+        showIcon
+        style={{ margin: '8px 10px' }}
+        message={t('code.formDiscussions', { count: discussionCount })}
+        action={<Button size="small" onClick={() => handleTabChange('json')}>
+          {t('code.showFormDiscussions')}
+        </Button>}
+      />}
       <div style={{ flex: 1, minHeight: 0, overflow: 'auto' }}>
         {tab === 'form' ? (
           formJson ? (
@@ -109,6 +130,10 @@ export default function FormArtifactEditor({
               <Text type="warning">{t('code.notHumanForm')}</Text>
             </div>
           )
+        ) : renderJsonEditor ? (
+          <div style={{ height: '100%' }} onBlur={handleJsonBlur}>
+            {renderJsonEditor(handleJsonChange)}
+          </div>
         ) : (
           <Editor
             height="100%"

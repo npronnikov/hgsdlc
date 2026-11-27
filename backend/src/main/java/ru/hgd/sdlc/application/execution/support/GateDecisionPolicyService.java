@@ -194,7 +194,7 @@ public class GateDecisionPolicyService {
     }
 
     private boolean hasFileComments(List<GateReviewCommentEntity> comments) {
-        return comments.stream().anyMatch(comment -> TextUtil.trimToNull(comment.getFilePath()) != null);
+        return comments.stream().anyMatch(GateReviewCommentEntity::hasFileContext);
     }
 
     public void validateSubmitInputCommand(SubmitInputCommand command) {

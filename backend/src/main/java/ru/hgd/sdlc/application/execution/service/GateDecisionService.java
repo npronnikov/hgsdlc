@@ -267,6 +267,15 @@ public class GateDecisionService {
     }
 
     private GateActionResult requestReworkLocked(UUID gateId, ReworkGateCommand command, User user) {
+        var gate = getGateEntity(gateId);
+        if (gate.getGateKind() == GateKind.HUMAN_INPUT) {
+            return runStateTxService.withInputGateLock(gate.getRunId(), gateId,
+                    () -> executeDirectRework(gateId, command, user));
+        }
+        return executeDirectRework(gateId, command, user);
+    }
+
+    private GateActionResult executeDirectRework(UUID gateId, ReworkGateCommand command, User user) {
         GateContext ctx = loadGateContext(gateId, user,
                 gate -> gateDecisionPolicyService.validateReworkGateState(gate, command.expectedGateVersion()));
         return executeRework(ctx, command, directExecution(ctx.run(), user));

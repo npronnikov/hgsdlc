@@ -623,7 +623,7 @@ describe('useGate selected comment rework payloads', () => {
       result.current.reworkComments.toggleAll(false);
       result.current.reworkComments.toggleReason('reason-omit', false);
     });
-    expect(result.current.reworkInstructionPreview).toBe('• Иван Петров (QA): Fix reviewer validation');
+    expect(result.current.reworkInstructionPreview).toBe('• Иван Петров (QA):\n> Fix reviewer validation');
     expect(result.current.canSubmitRework).toBe(true);
     act(() => result.current.reworkComments.toggleReason('reason-keep', false));
     expect(result.current.canSubmitRework).toBe(false);
@@ -631,7 +631,7 @@ describe('useGate selected comment rework payloads', () => {
     await act(async () => { await result.current.requestRework(); });
     const post = vi.mocked(apiRequest).mock.calls.find(([, options]) => options?.method === 'POST');
     expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({
-      instruction: '• Иван Петров (QA): Fix reviewer validation', review_comments_included: true,
+      instruction: '• Иван Петров (QA):\n> Fix reviewer validation', review_comments_included: true,
     });
   });
 
@@ -1819,4 +1819,92 @@ describe('rework comment selection', () => {
     expect(composeCommentReworkInstruction('  ', [root], new Set())).toBe('');
   });
 });
+});
+
+describe('persisted artifact comments', () => {
+  const artifactContext = { workspace_path: '.hgsdlc/nodes/report/attempt-1/report.md', content_sha256: 'a'.repeat(64), producer_attempt_no: 1 };
+  const artifactSelection = { contextType: 'RUN_ARTIFACT' as const, artifactContext, sourceKey: 'gate:gate-1', diffSide: 'HEAD' as const,
+    range: selectionContext.range, selectedText: 'old' };
+  beforeEach(() => { vi.mocked(apiRequest).mockReset(); vi.mocked(apiRequest).mockImplementation(async (_path, opts) => opts?.method === 'POST' ? commentFixture() : []); });
+  it('sends only path and displayed checksum with common selection fields', async () => {
+    const { result } = renderHook(() => useGateReviewComments({ gateId: 'gate-1', enabled: true, review: activeReviewFixture(), canSend: true }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { result.current.open(artifactSelection); result.current.setBody('artifact feedback'); });
+    await act(async () => { await result.current.save(); });
+    const post = vi.mocked(apiRequest).mock.calls.find(([, options]) => options?.method === 'POST');
+    const body = JSON.parse(String(post?.[1]?.body));
+    expect(body.artifact_context).toEqual({ workspace_path: artifactContext.workspace_path, content_sha256: artifactContext.content_sha256 });
+    expect(body).not.toHaveProperty('repository_alias'); expect(body).not.toHaveProperty('diff_side');
+    expect(body.selected_text).toBe('old');
+  });
+  it('keeps a stale-source draft distinct from permission conflicts and leaves replies available', async () => {
+    const onConflict = vi.fn();
+    const { result } = renderHook(() => useGateReviewComments({ gateId: 'gate-1', enabled: true, review: activeReviewFixture(), canSend: true, onConflict, onSourceRefresh: async () => true }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { result.current.open(artifactSelection); result.current.setBody('keep draft'); });
+    vi.mocked(apiRequest).mockRejectedValueOnce(Object.assign(new Error('STALE_ARTIFACT_SOURCE: source changed'), { status: 409 }));
+    await act(async () => { await result.current.save(); });
+    expect(result.current.draft?.body).toBe('keep draft');
+    expect(result.current.sourceConflict).toBe(true); expect(result.current.conflict).toBe(false);
+    expect(result.current.canCreate).toBe(false); expect(result.current.canCreateReply).toBe(true);
+    expect(onConflict).not.toHaveBeenCalled();
+    await act(async () => { await result.current.rebindSource(); });
+    expect(result.current.rebinding).toBe(true);
+    expect(result.current.draft?.context).toEqual(artifactSelection);
+    act(() => result.current.open({ ...artifactSelection, artifactContext: { ...artifactContext, content_sha256: 'b'.repeat(64) }, selectedText: 'new' }));
+    expect(result.current.draft?.body).toBe('keep draft');
+    expect(result.current.draft?.context.selectedText).toBe('new');
+    expect(result.current.sourceConflict).toBe(false);
+  });
+  it('rejects a late selection emitted by a previous gate Source', async () => {
+    const { result } = renderHook(() => useGateReviewComments({ gateId: 'gate-2', enabled: true, review: activeReviewFixture({ gate_id: 'gate-2' }), canSend: true }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => result.current.open(artifactSelection));
+    expect(result.current.draft).toBeNull();
+  });
+  it('uses input permissions without loading an approval review', async () => {
+    const { result } = renderHook(() => useGateReviewComments({ gateId: 'gate-1', enabled: true, review: null,
+      input: { gate_id: 'gate-1', phase: 'AWAITING_INPUT', permissions: { can_comment: true } }, canSend: true }));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.canCreate).toBe(true);
+    act(() => { result.current.open(artifactSelection); result.current.setBody('input feedback'); });
+    await act(async () => { await result.current.save(); });
+    expect(vi.mocked(apiRequest).mock.calls.some(([, options]) => options?.method === 'POST')).toBe(true);
+  });
+});
+
+describe('input discussion refresh lifetime', () => {
+  it('preserves a frozen stale draft through permissions refresh and explicit rebind', async () => {
+    authState.user = { roles: ['ADMIN'] };
+    const inputGate = { gate_id: 'gate-1', gate_kind: 'human_input', status: 'awaiting_input', resource_version: 3, payload: {} };
+    let stale = true;
+    vi.mocked(apiRequest).mockReset();
+    vi.mocked(apiRequest).mockImplementation(async (path, options) => {
+      if (path === '/runs/run-1') return { run_id: 'run-1', status: 'waiting_gate', current_gate: inputGate };
+      if (path === '/runtime/gates/gate-1/permissions') return inputPermissionsFixture({ permissions: { can_view_code: true, can_submit: true, can_rework: true, can_comment: true } });
+      if (path.endsWith('/changes')) return {};
+      if (path.endsWith('/review-comments')) {
+        if (options?.method === 'POST' && stale) throw Object.assign(new Error('STALE_ARTIFACT_SOURCE: changed'), { status: 409 });
+        return options?.method === 'POST' ? commentFixture() : [];
+      }
+      throw new Error(path);
+    });
+    const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onSourceRefresh: async () => true }));
+    await waitFor(() => expect(result.current.comments.canCreate).toBe(true));
+    const context = { contextType: 'RUN_ARTIFACT' as const, sourceKey: 'gate:gate-1', artifactContext: { workspace_path: '.hgsdlc/report.md', content_sha256: 'a'.repeat(64) },
+      diffSide: 'HEAD' as const, range: selectionContext.range, selectedText: 'old' };
+    act(() => { result.current.comments.open(context); result.current.comments.setBody('preserved input draft'); });
+    await act(async () => { await result.current.comments.save(); });
+    expect(result.current.comments.sourceConflict).toBe(true);
+    await act(async () => { await result.current.comments.rebindSource(); });
+    expect(result.current.comments.rebinding).toBe(true);
+    expect(result.current.comments.draft?.body).toBe('preserved input draft');
+    expect(result.current.comments.draft?.context.selectedText).toBe('old');
+    act(() => result.current.comments.open({ ...context, selectedText: 'new', artifactContext: { ...context.artifactContext, content_sha256: 'b'.repeat(64) } }));
+    expect(result.current.comments.draft?.body).toBe('preserved input draft');
+    stale = false;
+    await act(async () => { await result.current.comments.save(); });
+    expect(result.current.comments.draft).toBeNull();
+    expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path.endsWith('/review'))).toBe(false);
+  });
 });

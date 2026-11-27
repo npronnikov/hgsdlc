@@ -103,8 +103,15 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     @org.springframework.beans.factory.annotation.Autowired
     private ru.hgd.sdlc.application.execution.port.out.GateReviewSlotRepository reviewSlots;
 
-    @org.springframework.beans.factory.annotation.Autowired
+    @org.springframework.boot.test.mock.mockito.SpyBean
     private ru.hgd.sdlc.application.execution.port.out.GateReviewCommentRepository reviewComments;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private ru.hgd.sdlc.application.execution.service.GateReviewCommentService discussions;
+
+    @org.springframework.boot.test.mock.mockito.SpyBean
+    private ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService inputRevisitWorkspace;
+
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings = {"direct", "automatic", "final"})
@@ -1163,6 +1170,214 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         Assertions.assertNotNull(secondSecondNodeExecution.getCheckpointRef(), "Checkpoint ref should be recreated");
         Assertions.assertNotEquals(firstCheckpointRef, secondSecondNodeExecution.getCheckpointRef(),
                 "Each downstream attempt must have its own checkpoint ref");
+    }
+
+    @org.springframework.boot.test.mock.mockito.SpyBean
+    private ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository inputAuditRows;
+
+    @org.springframework.boot.test.mock.mockito.SpyBean
+    private ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository inputGateRows;
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void inputDiscussionFirstCommitsRootOrReplyBeforeSubmitClosesGate(boolean reply) throws Exception {
+        var fixture = artifactInputGate("input-discussion-before-submit-" + reply);
+        var gate = fixture.gate();
+        var root = reply ? discussions.create(gate.getId(), fixture.comment(), flowConfigurator) : null;
+        var saved = new CountDownLatch(1);
+        var submitLockRequested = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        org.mockito.stubbing.Answer<Object> holdSavedMessage = invocation -> {
+            var result = invocation.callRealMethod();
+            saved.countDown();
+            Assertions.assertTrue(release.await(10, TimeUnit.SECONDS));
+            return result;
+        };
+        if (reply) doAnswer(holdSavedMessage).when(reviewComments).saveReply(any());
+        else doAnswer(holdSavedMessage).when(reviewComments).save(any());
+        var gateTarget = org.springframework.test.util.AopTestUtils
+                .<ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository>getUltimateTargetObject(inputGateRows);
+        doAnswer(invocation -> {
+            submitLockRequested.countDown();
+            return invocation.callRealMethod();
+        }).when(gateTarget).findByIdForUpdate(gate.getId());
+        var message = java.util.concurrent.CompletableFuture.supplyAsync(() -> reply
+                ? discussions.reply(gate.getId(), root.getId(),
+                        new ru.hgd.sdlc.application.execution.command.CreateGateReviewReplyCommand("reply before submit", UUID.randomUUID()),
+                        flowConfigurator).getId()
+                : discussions.create(gate.getId(), fixture.comment(), flowConfigurator).getId());
+        Assertions.assertTrue(saved.await(10, TimeUnit.SECONDS));
+        var submit = java.util.concurrent.CompletableFuture.supplyAsync(() ->
+                gateDecisionService.submitInput(gate.getId(), inputCommand(gate, "submitted answer"), flowConfigurator));
+        try {
+            Assertions.assertTrue(submitLockRequested.await(10, TimeUnit.SECONDS));
+            Assertions.assertFalse(submit.isDone(), "Submit must wait for the accepted discussion transaction");
+        } finally { release.countDown(); }
+        UUID acceptedId = message.get(20, TimeUnit.SECONDS);
+        Assertions.assertEquals(GateStatus.SUBMITTED, submit.get(20, TimeUnit.SECONDS).gate().getStatus());
+        var history = reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gate.getId());
+        Assertions.assertEquals(1, history.size());
+        if (reply) Assertions.assertTrue(history.getFirst().getReplies().stream().anyMatch(item -> acceptedId.equals(item.getId())));
+        else Assertions.assertEquals(acceptedId, history.getFirst().getId());
+        var summary = objectMapper.readTree(nodeExecutionRepository.findById(gate.getNodeExecutionId()).orElseThrow().getStepSummaryJson());
+        Assertions.assertFalse(summary.has("rework_instruction"));
+        Assertions.assertTrue(reviewCycles.findByGateId(gate.getId()).isEmpty());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void inputSubmitFirstMakesNewRootOrReplyWaitThenRejectsAfterClosure(boolean reply) throws Exception {
+        var fixture = artifactInputGate("input-submit-before-discussion-" + reply);
+        var gate = fixture.gate();
+        var root = reply ? discussions.create(gate.getId(), fixture.comment(), flowConfigurator) : null;
+        var closing = new CountDownLatch(1);
+        var discussionLockRequested = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            ru.hgd.sdlc.domain.execution.AuditEventEntity event = invocation.getArgument(0);
+            if ("gate_input_submitted".equals(event.getEventType()) && gate.getId().equals(event.getGateId())) {
+                closing.countDown();
+                Assertions.assertTrue(release.await(10, TimeUnit.SECONDS));
+            }
+            return invocation.callRealMethod();
+        }).when(inputAuditRows).save(any());
+        var gateTarget = org.springframework.test.util.AopTestUtils
+                .<ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository>getUltimateTargetObject(inputGateRows);
+        doAnswer(invocation -> {
+            discussionLockRequested.countDown();
+            return invocation.callRealMethod();
+        }).when(gateTarget).findByIdForShare(gate.getId());
+        var submit = java.util.concurrent.CompletableFuture.supplyAsync(() ->
+                gateDecisionService.submitInput(gate.getId(), inputCommand(gate, "submitted answer"), flowConfigurator));
+        Assertions.assertTrue(closing.await(10, TimeUnit.SECONDS));
+        var message = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                if (reply) discussions.reply(gate.getId(), root.getId(),
+                        new ru.hgd.sdlc.application.execution.command.CreateGateReviewReplyCommand("late reply", UUID.randomUUID()), flowConfigurator);
+                else discussions.create(gate.getId(), fixture.comment(), flowConfigurator);
+                return false;
+            } catch (ConflictException expected) { return true; }
+        });
+        try {
+            Assertions.assertTrue(discussionLockRequested.await(10, TimeUnit.SECONDS));
+            Assertions.assertFalse(message.isDone(), "Discussion must wait for the input closure transaction");
+        } finally { release.countDown(); }
+        Assertions.assertEquals(GateStatus.SUBMITTED, submit.get(20, TimeUnit.SECONDS).gate().getStatus());
+        Assertions.assertTrue(message.get(20, TimeUnit.SECONDS), "New discussion must conflict after successful Submit");
+        var history = reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gate.getId());
+        Assertions.assertEquals(reply ? 1 : 0, history.size());
+        if (reply) Assertions.assertTrue(history.getFirst().getReplies().isEmpty());
+        Assertions.assertTrue(reviewCycles.findByGateId(gate.getId()).isEmpty());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void inputArtifactReworkUsesLegacyOrExplicitInstructionWithoutReviewerCycle(boolean explicit) throws Exception {
+        var fixture = artifactInputGate("input-artifact-rework-" + explicit);
+        var gate = fixture.gate();
+        var root = discussions.create(gate.getId(), fixture.comment(), flowConfigurator);
+        discussions.reply(gate.getId(), root.getId(),
+                new ru.hgd.sdlc.application.execution.command.CreateGateReviewReplyCommand("artifact reply", UUID.randomUUID()), flowConfigurator);
+        String selected = "  selected feedback\n exact formatting  ";
+        gateDecisionService.requestRework(gate.getId(), new ReworkGateCommand(gate.getResourceVersion(),
+                null, selected, true, "new_session", List.of(), explicit), flowConfigurator);
+        var closed = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        String effective = objectMapper.readTree(closed.getPayloadJson()).path("instruction").asText();
+        if (explicit) Assertions.assertEquals(selected, effective);
+        else {
+            Assertions.assertTrue(effective.contains("artifact root"));
+            Assertions.assertTrue(effective.contains("artifact reply"));
+            Assertions.assertTrue(effective.contains(fixture.comment().artifactContext().workspacePath()));
+        }
+        Assertions.assertNull(root.getReviewCycleId());
+        Assertions.assertTrue(reviewCycles.findByGateId(gate.getId()).isEmpty());
+        var summary = objectMapper.readTree(nodeExecutionRepository.findById(gate.getNodeExecutionId()).orElseThrow().getStepSummaryJson());
+        Assertions.assertEquals(effective, summary.path("rework_instruction").asText());
+    }
+
+    @Test
+    void inputCommentFirstRejectsDiscardBeforeWorkspacePreparation() throws Exception {
+        var fixture = artifactInputGate("input-comment-before-discard");
+        var gate = fixture.gate();
+        var saved = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            var result = invocation.callRealMethod();
+            saved.countDown();
+            Assertions.assertTrue(release.await(10, TimeUnit.SECONDS));
+            return result;
+        }).when(reviewComments).save(any());
+        var comment = java.util.concurrent.CompletableFuture.supplyAsync(() ->
+                discussions.create(gate.getId(), fixture.comment(), flowConfigurator));
+        Assertions.assertTrue(saved.await(10, TimeUnit.SECONDS));
+        var rework = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            try {
+                gateDecisionService.requestRework(gate.getId(), new ReworkGateCommand(gate.getResourceVersion(),
+                        null, "discard", false, "new_session", List.of()), flowConfigurator);
+                return false;
+            } catch (ValidationException expected) { return true; }
+        });
+        try { Assertions.assertFalse(rework.isDone()); }
+        finally { release.countDown(); }
+        Assertions.assertNotNull(comment.get(20, TimeUnit.SECONDS).getId());
+        Assertions.assertTrue(rework.get(20, TimeUnit.SECONDS));
+        verify(inputRevisitWorkspace, never()).prepareInputGateRework(any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
+        Assertions.assertEquals(GateStatus.AWAITING_INPUT, gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus());
+    }
+
+    @Test
+    void inputReworkFirstBlocksNewDiscussionUntilClosureThenRejectsIt() throws Exception {
+        var fixture = artifactInputGate("input-rework-before-comment");
+        var gate = fixture.gate();
+        var preparing = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            preparing.countDown();
+            Assertions.assertTrue(release.await(10, TimeUnit.SECONDS));
+            return invocation.callRealMethod();
+        }).when(inputRevisitWorkspace).prepareInputGateRework(any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
+        var rework = java.util.concurrent.CompletableFuture.supplyAsync(() ->
+                gateDecisionService.requestRework(gate.getId(), new ReworkGateCommand(gate.getResourceVersion(),
+                        null, "discard", false, "new_session", List.of()), flowConfigurator));
+        Assertions.assertTrue(preparing.await(10, TimeUnit.SECONDS));
+        var started = new CountDownLatch(1);
+        var comment = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            started.countDown();
+            try { discussions.create(gate.getId(), fixture.comment(), flowConfigurator); return false; }
+            catch (ConflictException expected) { return true; }
+        });
+        try {
+            Assertions.assertTrue(started.await(10, TimeUnit.SECONDS));
+            Assertions.assertFalse(comment.isDone());
+        } finally { release.countDown(); }
+        Assertions.assertEquals(GateStatus.REWORK_REQUESTED, rework.get(20, TimeUnit.SECONDS).gate().getStatus());
+        Assertions.assertTrue(comment.get(20, TimeUnit.SECONDS));
+        Assertions.assertTrue(reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gate.getId()).isEmpty());
+    }
+
+    private record ArtifactInputFixture(GateInstanceEntity gate,
+            ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand comment) {}
+
+    private ArtifactInputFixture artifactInputGate(String name) throws Exception {
+        var flow = createPublishedFlow(name, humanInputReworkFlowYaml(name, "INPUT_ARTIFACT_MARKER"), "draft-questions");
+        UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Artifact feedback");
+        var run = waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
+        var gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_INPUT);
+        String path = ".hgsdlc/nodes/fixture/attempt-1/report.md";
+        var payload = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(gate.getPayloadJson());
+        payload.putArray("run_scope_changes").addObject().put("path", path).put("status", "added");
+        gate.setPayloadJson(payload.toString());
+        gate = gateInstanceRepository.save(gate);
+        Path source = Path.of(run.getWorkspaceRoot()).resolve(path);
+        Files.createDirectories(source.getParent());
+        Files.writeString(source, "artifact text\n");
+        var command = new ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand(null, null,
+                null, null, null, null, null,
+                new ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand.SelectionRange(1, 1, 1, 9),
+                "artifact", "artifact root", UUID.randomUUID(),
+                new ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand.ArtifactContext(path,
+                        ru.hgd.sdlc.domain.shared.util.ChecksumUtil.sha256("artifact text\n")));
+        return new ArtifactInputFixture(gate, command);
     }
 
     @Test

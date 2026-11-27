@@ -122,7 +122,7 @@ public class CommandNodeExecutionService {
             return false;
         }
         nodeExecutionSupportService.materializeDeclaredArtifacts(
-                run, node, execution, NodeKind.COMMAND, commandResult, beforeExplicitProduced);
+                run, node, execution, NodeKind.COMMAND, commandResult, beforeExplicitProduced, attemptArtifactPolicy);
         nodeExecutionSupportService.validateNodeOutputs(
                 run,
                 node,

@@ -51,10 +51,10 @@ vi.mock('@domains/runtime/code', async () => {
 
 // Дубль CodeChangesWorkbench для GatePanel.comments: захватывает decorations/contextMenu
 // и играет сценарий «заморозки контекста при переключении файла» (кнопки Select code / Switch file).
-const CapturingWorkbench = ({ contextMenu, decorations, inlineThreads }: CodeChangesWorkbenchProps) => {
+const CapturingWorkbench = ({ contextMenu, decorations, inlineThreads, jumpTo }: CodeChangesWorkbenchProps) => {
   captureDecorations(decorations);
   const [next, setNext] = useState(false);
-  return <div data-testid="workbench">
+  return <div data-testid="workbench" data-jump-path={jumpTo?.contextType === 'RUN_ARTIFACT' ? jumpTo.artifactContext.workspace_path : undefined}>
     <button disabled={!contextMenu} onClick={() => contextMenu?.({ x: 0, y: 0, selectedText: next ? 'different' : 'old',
       range: selectionContext.range, selectionContext: next ? { ...selectionContext, repositoryAlias: 'frontend', filePath: 'new.ts', selectedText: 'different' } : selectionContext })}>Select code</button>
     <button onClick={() => setNext(true)}>Switch file</button>
@@ -112,6 +112,18 @@ async function draft() {
   fireEvent.change(await screen.findByRole('textbox', { name: 'Review comment' }), { target: { value: 'saved inline body' } });
 }
 describe('selected gate persisted comments and10.3 integration', () => {
+  it('opens artifact Source when a saved discussion is selected from explicit history', async () => {
+    const path = '.hgsdlc/nodes/produce/attempt-1/report.md';
+    stored = [commentFixture({ context_type: 'RUN_ARTIFACT', artifact_context: { workspace_path: path, content_sha256: 'a'.repeat(64) },
+      repository_alias: null, file_path: null, diff_side: null, base_sha: null, head_sha: null })];
+    render(<GatePanel runId="run-1" gateId="gate-1" />);
+    await screen.findByText('fix this');
+    fireEvent.click(screen.getByRole('button', { name: 'Discussion history' }));
+    expect(screen.queryByTestId('workbench')).toBeNull();
+    fireEvent.click(screen.getByRole('link', { name: new RegExp(path.replaceAll('.', '\\.')) }));
+    expect(screen.getByTestId('workbench')).toHaveAttribute('data-jump-path', path);
+  });
+
   it('refreshes gate changes when its kept-alive tab becomes active again', async () => {
     workbenchMock.Component = ({ refreshKey }) => <div data-testid="workbench" data-refresh-key={refreshKey} />;
     let changedFiles = 1;
@@ -1559,4 +1571,78 @@ describe('GateTakeoverPanel', () => {
     expect(screen.getByText(/Pull Diff/i)).toBeInTheDocument();
   });
 });
+});
+
+describe('artifact discussions on both human gate kinds', () => {
+  const artifact = { workspace_path: '.hgsdlc/nodes/report/attempt-1/report.md', content_sha256: 'a'.repeat(64), producer_attempt_no: 1 };
+  const artifactSelection = { contextType: 'RUN_ARTIFACT' as const, artifactContext: artifact, sourceKey: 'gate:gate-1', diffSide: 'HEAD' as const,
+    range: selectionContext.range, selectedText: 'old' };
+  it.each(['human_approval', 'human_input'] as const)('persists Source roots on %s, retains mixed picker context and sends exact preview', async (kind) => {
+    authState.user = { roles: ['ADMIN'] }; await i18n.changeLanguage('en');
+    let stored: ReturnType<typeof commentFixture>[] = [];
+    const gate = { gate_id: 'gate-1', gate_kind: kind, status: kind === 'human_input' ? 'awaiting_input' : 'awaiting_assignee_decision', resource_version: 3,
+      assignee_role: 'PRODUCT_OWNER', payload: { rework_discard_available: true } };
+    workbenchMock.Component = ({ contextMenu, inlineThreads, runScopeTab }) => <div><span>{runScopeTab ? 'run artifacts enabled' : 'no artifacts'}</span>
+      <button disabled={!contextMenu} onClick={() => contextMenu?.({ x: 1, y: 1, selectedText: 'old', range: selectionContext.range, selectionContext: artifactSelection })}>Select artifact</button>
+      {inlineThreads?.map(thread => <div key={thread.id}>{typeof thread.content === 'function' ? thread.content({ outdated: false, originalContext: null }) : thread.content}</div>)}</div>;
+    vi.mocked(apiRequest).mockReset();
+    vi.mocked(apiRequest).mockImplementation(async (path, options) => {
+      if (path === '/runs/run-1') return { run_id: 'run-1', status: 'waiting_gate', current_gate: gate };
+      if (path === '/runtime/gates/gate-1/permissions') return { gate_id: 'gate-1', run_id: 'run-1', gate_kind: kind, phase: 'awaiting_input', gate_version: 3,
+        permissions: { can_view_code: true, can_submit: true, can_rework: true, can_comment: true } };
+      if (path === '/runtime/gates/gate-1/review') return reviewFixture();
+      if (path === '/gates/gate-1/changes') return {};
+      if (path.endsWith('/review-comments')) {
+        if (options?.method === 'POST') {
+          const body = JSON.parse(String(options.body));
+          const root = commentFixture({ ...body, context_type: 'RUN_ARTIFACT', artifact_context: artifact,
+            repository_alias: null, file_path: null, diff_side: null, base_sha: null, head_sha: null });
+          stored = [root]; return root;
+        }
+        return stored;
+      }
+      if (path.endsWith('/request-rework')) return { status: 'rework_requested' };
+      throw new Error(String(path));
+    });
+    render(<GatePanel runId="run-1" gateId="gate-1" />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Select artifact' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Select artifact' }));
+    fireEvent.change(await screen.findByTestId('gate-comment-body'), { target: { value: 'artifact saved immediately  ' } });
+    fireEvent.click(screen.getByTestId('gate-comment-save'));
+    await screen.findByText('artifact saved immediately');
+    expect(screen.getByText('run artifacts enabled')).toBeInTheDocument();
+    if (kind === 'human_input') expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path === '/runtime/gates/gate-1/review')).toBe(false);
+    if (kind === 'human_approval') fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
+    fireEvent.click(await screen.findByTestId('gate-rework-open'));
+    const preview = await screen.findByTestId('gate-rework-preview');
+    expect(preview.textContent).toContain(artifact.workspace_path);
+    expect(preview.textContent).toContain(artifact.content_sha256);
+    expect(preview.textContent).toContain('old');
+    fireEvent.click(screen.getByTestId('gate-rework-confirm'));
+    await waitFor(() => expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path.endsWith('/request-rework'))).toBe(true));
+    const post = vi.mocked(apiRequest).mock.calls.find(([path]) => path.endsWith('/request-rework'));
+    expect(JSON.parse(String(post?.[1]?.body))).toMatchObject({ instruction: preview.textContent, review_comments_included: true, keep_changes: true });
+  });
+});
+
+it.each(['human_approval', 'human_input'] as const)('shows %s artifact history after workspace deletion', async (kind) => {
+  authState.user = { roles: ['ADMIN'] }; await i18n.changeLanguage('en');
+  const path = '.hgsdlc/nodes/report/attempt-1/report.md';
+  const root = commentFixture({ context_type: 'RUN_ARTIFACT', artifact_context: { workspace_path: path, content_sha256: 'a'.repeat(64) },
+    repository_alias: null, file_path: null, diff_side: null, base_sha: null, head_sha: null });
+  vi.mocked(apiRequest).mockReset();
+  vi.mocked(apiRequest).mockImplementation(async value => {
+    if (value === '/runs/run-1') return { run_id: 'run-1', status: 'completed', current_gate: null };
+    if (value === '/runs/run-1/gates') return [{ gate_id: 'gate-1', gate_kind: kind, status: kind === 'human_input' ? 'completed' : 'approved', resource_version: 3, payload: {} }];
+    if (value.endsWith('/permissions')) return { gate_id: 'gate-1', run_id: 'run-1', gate_kind: kind, phase: 'completed', gate_version: 3,
+      permissions: { can_view_code: true, can_submit: false, can_rework: false, can_comment: false } };
+    if (value.endsWith('/review')) return reviewFixture({ phase: 'APPROVED' });
+    if (value.endsWith('/review-comments')) return [root];
+    throw new Error('workspace removed');
+  });
+  render(<GatePanel runId="run-1" gateId="gate-1" />);
+  await screen.findByText('fix this');
+  expect(screen.getByText('old')).toBeInTheDocument();
+  expect(screen.getByRole('link')).toHaveTextContent(path);
+  expect(vi.mocked(apiRequest).mock.calls.some(([value]) => value.endsWith('/changes') || value.includes('/diff'))).toBe(false);
 });
