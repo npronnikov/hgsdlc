@@ -124,7 +124,7 @@ public class RunStateTxService {
             Map<String, String> externalGateChoices,
             String debugFlowBaselineJson
     ) {
-        creationGuard.check(projectId, targetBranch, debugMode);
+        creationGuard.check(projectId, targetBranch, debugMode, launchSource);
         RunEntity entity = RunEntity.builder()
                 .id(runId)
                 .projectId(projectId)

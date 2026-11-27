@@ -163,6 +163,26 @@ class RunScheduleServiceTest {
     }
 
     @Test
+    void publishFailedRunOfScheduleIsNotAnOverlap() {
+        RunScheduleEntity schedule = dueSchedule(RunScheduleOverlapStrategy.SKIP);
+        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.CREATED).build();
+        Mockito.doReturn(run).when(executionStartUseCase).createRun(Mockito.any(), Mockito.isNull());
+
+        service.dispatchDueSchedule(schedule.getId(), Instant.parse("2026-05-29T10:15:30Z"));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<java.util.Collection<RunStatus>> overlaps = ArgumentCaptor.forClass(java.util.Collection.class);
+        Mockito.verify(runRepository, Mockito.atLeastOnce())
+                .existsActiveByScheduleIdAndStatuses(Mockito.eq(schedule.getId()), overlaps.capture());
+        Assertions.assertFalse(overlaps.getValue().contains(RunStatus.PUBLISH_FAILED));
+        Assertions.assertTrue(overlaps.getValue().containsAll(java.util.List.of(
+                RunStatus.RUNNING, RunStatus.QUEUED, RunStatus.WAITING_GATE, RunStatus.WAITING_PUBLISH,
+                RunStatus.AWAITING_MERGE, RunStatus.WAITING_EXTERNAL_GATE)));
+        Assertions.assertEquals(run.getId(), schedule.getLastRunId());
+        Assertions.assertNull(schedule.getLastLaunchErrorCode());
+    }
+
+    @Test
     void unrelatedConflictRemainsFailureAndLogsOriginalException() {
         RunScheduleEntity schedule = dueSchedule(RunScheduleOverlapStrategy.QUEUE_ONE);
         var failure = new ru.hgd.sdlc.domain.shared.ConflictException("unrelated conflict");

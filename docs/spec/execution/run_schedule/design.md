@@ -1,6 +1,6 @@
 ---
-version: "1.0"
-last_updated: 2026-10-31
+version: "1.1"
+last_updated: 2026-11-27
 ---
 
 # Дизайн: Run Schedule (Расписание запусков)
@@ -90,6 +90,21 @@ SELECT * FROM run_schedules WHERE status = 'ACTIVE' AND next_fire_at <= :now
 ```
 
 Для каждого найденного расписания: `dispatchDueSchedule(scheduleId, now)`.
+
+---
+
+## Какие запуски считаются перекрытием
+
+«Активный запуск» в алгоритмах ниже — запуск в статусе из
+`RunStatus.scheduleOverlapBlockingStatuses()`: `CREATED`, `RUNNING`, `QUEUED`,
+`WAITING_GATE`, `HUMAN_TAKEOVER`, `WAITING_PUBLISH`, `AWAITING_MERGE`,
+`WAITING_EXTERNAL_GATE`. `PUBLISH_FAILED` в это множество не входит: работа запуска
+завершена, публикация ждёт повтора, поэтому такой запуск не удерживает следующее окно.
+
+Та же таблица статусов применяется к проверке занятости целевой ветки для запусков с
+источником `SCHEDULE` (`RunStatus.parallelBlockingStatuses(launchSource)`). Запуски
+остальных источников по-прежнему считают `PUBLISH_FAILED` блокирующим: для них
+подсказка «повторите публикацию или отмените блокирующий запуск» сохраняется.
 
 ---
 

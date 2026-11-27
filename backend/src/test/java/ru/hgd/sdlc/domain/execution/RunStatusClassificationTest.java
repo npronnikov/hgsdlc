@@ -46,7 +46,14 @@ class RunStatusClassificationTest {
                 RunStatus.CRASHED
         ), terminal);
         Assertions.assertEquals(active, parallelBlocking);
-        Assertions.assertEquals(active, scheduleOverlapBlocking);
+        List<RunStatus> holdingSchedule = active.stream()
+                .filter(status -> status != RunStatus.PUBLISH_FAILED)
+                .toList();
+        Assertions.assertEquals(holdingSchedule, scheduleOverlapBlocking);
+        Assertions.assertEquals(holdingSchedule, RunStatus.parallelBlockingStatuses(RunLaunchSource.SCHEDULE));
+        Assertions.assertEquals(active, RunStatus.parallelBlockingStatuses(RunLaunchSource.PRODUCT_UI));
+        Assertions.assertEquals(active, RunStatus.parallelBlockingStatuses(RunLaunchSource.RUN_CONSOLE));
+        Assertions.assertEquals(active, RunStatus.parallelBlockingStatuses(RunLaunchSource.EXTERNAL_API));
         Assertions.assertEquals(List.of(
                 RunStatus.CREATED,
                 RunStatus.RUNNING,
@@ -62,6 +69,7 @@ class RunStatusClassificationTest {
         Assertions.assertTrue(Set.copyOf(active).containsAll(restartRecovery));
         Assertions.assertTrue(Set.copyOf(active).containsAll(gateWait));
         Assertions.assertTrue(Set.copyOf(active).containsAll(workspaceBusy));
+        Assertions.assertTrue(Set.copyOf(active).containsAll(scheduleOverlapBlocking));
         assertEveryStatusClassified(active, terminal);
     }
 

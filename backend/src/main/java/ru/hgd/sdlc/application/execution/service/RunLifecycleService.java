@@ -240,7 +240,7 @@ public class RunLifecycleService {
         }
         if (!debugMode && !settingsService.isAllowParallelRuns()) {
             Optional<ExecutionRunRepository.BlockingRun> blockingRun = runRepository.findLatestActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
-                    project.getId(), normalizedBranch, RunStatus.parallelBlockingStatuses()
+                    project.getId(), normalizedBranch, RunStatus.parallelBlockingStatuses(launchSource)
             );
             if (blockingRun.isPresent()) {
                 throw new RunParallelismConflictException(blockingRunMessage(blockingRun.get()));

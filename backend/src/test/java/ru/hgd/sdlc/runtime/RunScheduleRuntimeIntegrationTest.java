@@ -85,7 +85,7 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
         RunEntity blocker = activeRunForSchedule(schedule);
         blocker.setScheduleId(otherScheduleId);
         blocker.setTargetBranch("release/test");
-        blocker.setStatus(RunStatus.PUBLISH_FAILED);
+        blocker.setStatus(RunStatus.AWAITING_MERGE);
         runRepository.save(blocker);
 
         dispatchJob.dispatchDueSchedules();
@@ -96,7 +96,7 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
         if (strategy == RunScheduleOverlapStrategy.START_ANYWAY) {
             Assertions.assertEquals("SCHEDULE_RUN_PARALLELISM_BLOCKED", updated.getLastLaunchErrorCode());
             Assertions.assertTrue(updated.getLastLaunchErrorMessage().contains(blocker.getId().toString()));
-            Assertions.assertTrue(updated.getLastLaunchErrorMessage().contains("publish_failed"));
+            Assertions.assertTrue(updated.getLastLaunchErrorMessage().contains("awaiting_merge"));
             Assertions.assertTrue(updated.getLastLaunchErrorMessage().contains("release/test"));
         } else {
             Assertions.assertNull(updated.getLastLaunchErrorCode());
@@ -106,6 +106,41 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
         } else {
             Assertions.assertTrue(updated.getNextFireAt().isAfter(schedule.getNextFireAt()));
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "SKIP,false,false", "SKIP,false,true", "SKIP,true,false", "SKIP,true,true",
+            "QUEUE_ONE,false,false", "QUEUE_ONE,false,true", "QUEUE_ONE,true,false", "QUEUE_ONE,true,true",
+            "START_ANYWAY,false,false", "START_ANYWAY,false,true", "START_ANYWAY,true,false", "START_ANYWAY,true,true"
+    })
+    void publishFailedRunDoesNotKeepScheduleFromLaunching(
+            RunScheduleOverlapStrategy strategy, boolean allowParallel, boolean ownRun
+    ) {
+        settingsService.updateAllowParallelRuns(allowParallel, "test");
+        RunScheduleEntity schedule = createActiveDueSchedule(strategy);
+        RunEntity publishFailed = activeRunForSchedule(schedule);
+        if (!ownRun) {
+            publishFailed.setScheduleId(null);
+        }
+        publishFailed.setStatus(RunStatus.PUBLISH_FAILED);
+        runRepository.save(publishFailed);
+        // A schedule already held by the old rule keeps its pending window until the next dispatch.
+        schedule.setLastRunId(publishFailed.getId());
+        schedule.setLastRunStatus("publish_failed");
+        schedule.setQueueOnePending(strategy == RunScheduleOverlapStrategy.QUEUE_ONE);
+        runScheduleRepository.save(schedule);
+
+        dispatchJob.dispatchDueSchedules();
+
+        RunScheduleEntity updated = runScheduleRepository.findById(schedule.getId()).orElseThrow();
+        Assertions.assertNotNull(updated.getLastRunId());
+        Assertions.assertNotEquals(publishFailed.getId(), updated.getLastRunId());
+        Assertions.assertNull(updated.getLastLaunchErrorCode());
+        Assertions.assertFalse(updated.isQueueOnePending());
+        Assertions.assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM runs WHERE schedule_id = ? AND id <> ?",
+                Integer.class, schedule.getId(), publishFailed.getId()));
     }
 
     @Test
