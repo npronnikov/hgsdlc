@@ -179,9 +179,6 @@ async function verifyResize(page: Page, field: Locator) {
   await expect(field).toHaveValue(edited);
   expect(Math.abs((await field.boundingBox())!.height - enlarged.height)).toBeLessThan(2);
   expect(Math.abs((await field.boundingBox())!.width - initial!.width)).toBeLessThan(2);
-  const screenshot = test.info().outputPath('instruction-enlarged.png');
-  await field.screenshot({ path: screenshot });
-  await test.info().attach('instruction-enlarged', { path: screenshot, contentType: 'image/png' });
   await dragHeight(page, field, -150);
   await expect.poll(async () => (await field.boundingBox())!.height).toBeLessThan(enlarged.height - 100);
   expect(await field.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
@@ -249,8 +246,9 @@ test('instruction resize: rework comment', async ({ page }) => {
   await expect.poll(() => submitted.length).toBe(1);
   // Selected review comments compose into the rework instruction (manual instruction stays empty).
   const instruction = String(submitted[0]!.instruction);
-  expect(instruction).toContain(`repo/${filePath} · HEAD · L1:1–L4:1`);
-  expect(instruction).toContain(`• admin (TEAM_MEMBER): ${edited}`);
+  // Every line of the comment is quoted separately from the author's attribution.
+  expect(instruction).toBe(`repo/${filePath} · HEAD · L1:1–L4:1\n`
+    + `• admin (TEAM_MEMBER):\n> ${edited.replaceAll('\n', '\n> ')}`);
   expect(Object.keys(submitted[0]!).sort()).toEqual([
     'comment', 'expected_gate_version', 'instruction', 'keep_changes', 'review_comments_included',
     'reviewed_artifact_version_ids', 'session_policy',
@@ -316,8 +314,5 @@ for (const container of ['inspector', 'drawer', 'modal']) {
     await expect.poll(async () => (await field.boundingBox())!.height).toBeLessThan(enlarged.height - 250);
     await action.click({ trial: true });
     await expect(action).toBeInViewport();
-    const screenshot = test.info().outputPath(`short-viewport-${container}.png`);
-    await page.screenshot({ path: screenshot });
-    await test.info().attach(`short-viewport-${container}`, { path: screenshot, contentType: 'image/png' });
   });
 }
