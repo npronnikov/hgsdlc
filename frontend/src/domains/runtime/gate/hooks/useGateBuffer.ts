@@ -41,7 +41,7 @@ export interface UseGateBufferArgs {
   changes: GateChange[];
   runScopeChanges: GateChange[];
   isInput: boolean;
-  isApproval: boolean;
+  reworkResumeAvailable?: boolean;
   persistedCommentCount?: number;
   hasFileComments?: boolean;
   canUseRework: boolean;
@@ -80,7 +80,7 @@ export interface UseGateBufferResult {
   keepChanges: boolean;
   setKeepChanges: React.Dispatch<React.SetStateAction<boolean>>;
   reworkSessionPolicy: string;
-  setReworkSessionPolicy: React.Dispatch<React.SetStateAction<string>>;
+  setReworkSessionPolicy: (policy: string) => void;
   effectiveKeepChanges: boolean;
   reworkMode: 'keep' | 'discard';
   effectiveSessionPolicy: string;
@@ -121,6 +121,7 @@ export function useGateBuffer({
   changes,
   runScopeChanges,
   isInput,
+  reworkResumeAvailable,
   persistedCommentCount = 0,
   hasFileComments = false,
   canUseRework,
@@ -155,7 +156,9 @@ export function useGateBuffer({
     instruction: '',
   });
   const [keepChanges, setKeepChanges] = useState(true);
-  const [reworkSessionPolicy, setReworkSessionPolicy] = useState('new_session');
+  const [selectedSessionPolicy, setReworkSessionPolicy] = useState<string>();
+  const defaultSessionPolicy = reworkResumeAvailable ? 'resume_previous_session' : 'new_session';
+  const reworkSessionPolicy = reworkResumeAvailable === false ? 'new_session' : selectedSessionPolicy ?? defaultSessionPolicy;
 
   const [activeActionPanel, setActiveActionPanel] = useState<ActionPanelKind>(null);
 
@@ -176,7 +179,7 @@ export function useGateBuffer({
     ? 'gate.rollbackDisabledByFileCommentsReason'
     : resolveReworkDiscardBlockedReason(reworkDiscardUnavailableReason, discardBlockedByRequests);
   const reworkDiscardBlocked = isDiscardPolicy && !effectiveDiscardAvailable;
-  const showSessionPolicySelector = effectiveKeepChanges && isIsolatedAttemptSessionMode;
+  const showSessionPolicySelector = effectiveKeepChanges && isIsolatedAttemptSessionMode && reworkResumeAvailable !== false;
   const effectiveSessionPolicy = !effectiveKeepChanges
     ? 'new_session'
     : isIsolatedAttemptSessionMode
@@ -194,7 +197,7 @@ export function useGateBuffer({
   }, [gate?.gate_id]);
 
   useEffect(() => {
-    setReworkSessionPolicy('new_session');
+    setReworkSessionPolicy(undefined);
   }, [gate?.gate_id]);
 
   useEffect(() => {

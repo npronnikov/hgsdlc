@@ -59,7 +59,7 @@ export function useGate({ runId, gateId, onResolved, onRefreshComments }: UseGat
     changes: run.changes,
     runScopeChanges: run.runScopeChanges,
     isInput: run.isInput,
-    isApproval: run.isApproval,
+    reworkResumeAvailable: run.isApproval ? review.state?.rework_resume_available : undefined,
     persistedCommentCount: comments.comments.length,
     hasFileComments: run.isApproval && comments.comments.some((comment) => !!comment.file_path),
     canUseRework: run.canUseRework,

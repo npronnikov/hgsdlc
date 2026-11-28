@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.runtime;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -93,9 +94,43 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         assertTrue(assignee.path("permissions").path("can_start_review").asBoolean());
         assertTrue(assignee.path("permissions").path("can_approve").asBoolean());
         assertTrue(assignee.path("permissions").path("can_comment").asBoolean());
+        assertFalse(assignee.required("rework_resume_available").booleanValue());
         assertEquals(0, assignee.path("comment_summary").path("count").asInt());
         verify(runtime, never()).dispatchProcessRunStep(any());
         verify(runtime, never()).dispatchProcessRunStep(any(), anyLong());
+    }
+
+    @Test void reworkResumeUsesTheSessionOfTheActiveSuccessfulTargetAttempt() throws Exception {
+        var snapshot = objectMapper.readTree(FLOW);
+        ((ObjectNode) snapshot.path("nodes").get(2)).put("node_kind", "ai");
+        run.setFlowSnapshotJson(objectMapper.writeValueAsString(snapshot));
+        run.setCheckpointMode("PER_ATTEMPT");
+        run = runRepository.save(run);
+
+        executions.save(NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(run.getId())
+                .nodeId("work").nodeKind("ai").attemptNo(1).currentLine(false)
+                .status(NodeExecutionStatus.SUCCEEDED).startedAt(Instant.now()).agentSessionId("superseded").build());
+        var active = executions.save(NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(run.getId())
+                .nodeId("work").nodeKind("ai").attemptNo(2).currentLine(true)
+                .status(NodeExecutionStatus.SUCCEEDED).startedAt(Instant.now()).build());
+        assertFalse(data(read(poToken, "review")).required("rework_resume_available").booleanValue());
+
+        active.setAgentSessionId("active-session");
+        executions.save(active);
+        assertTrue(data(read(poToken, "review")).required("rework_resume_available").booleanValue());
+        assertFalse(data(read(qaToken, "review")).required("rework_resume_available").booleanValue());
+
+        run.setDebugNewSessionPending(true);
+        runRepository.save(run);
+        assertFalse(data(read(poToken, "review")).required("rework_resume_available").booleanValue());
+    }
+
+    @Test void reviewWithoutAReworkRouteHasNoSessionToResume() throws Exception {
+        var snapshot = objectMapper.readTree(FLOW);
+        ((ObjectNode) snapshot.path("nodes").get(0)).remove("on_rework");
+        run.setFlowSnapshotJson(objectMapper.writeValueAsString(snapshot));
+        runRepository.save(run);
+        assertFalse(data(read(poToken, "review")).required("rework_resume_available").booleanValue());
     }
 
     @Test void initialReadIncludesCurrentProjectTeamProfileNamesWithoutClaimingRoles() throws Exception {
