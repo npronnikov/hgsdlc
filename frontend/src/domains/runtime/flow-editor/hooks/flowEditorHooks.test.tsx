@@ -1601,7 +1601,9 @@ describe('useFlowPublication save result ownership', () => {
     expect(deps.setFlowVersion).toHaveBeenCalledWith('1.1');
     expect(deps.setBaseVersion).toHaveBeenCalledWith('1.1');
     expect(deps.setCurrentStatus).toHaveBeenCalledWith('draft');
-    expect(deps.setRawFlowYaml).toHaveBeenCalledWith('id: demo-flow\ntitle: Saved v1\n');
+    expect(deps.setRawFlowYaml).not.toHaveBeenCalled();
+    expect(deps.onSaved).toHaveBeenCalledWith('id: demo-flow\ntitle: Saved v1\n',
+      expect.objectContaining({ title: 'Saved v1' }), '1.1');
     expect(deps.setFlowMeta).not.toHaveBeenCalled();
     expect(messageSuccess).not.toHaveBeenCalled();
     expect(deps.loadFlowVersions).not.toHaveBeenCalled();
@@ -3258,6 +3260,23 @@ describe('useFlowEditor', () => {
     expect(result.current.hasUnsavedChanges(result.current.buildFlowYaml())).toBe(false);
     act(() => result.current.addNode('terminal'));
     expect(result.current.hasUnsavedChanges()).toBe(true);
+  });
+
+  it('clears the leave guard when an unfinished handler is removed', async () => {
+    const { result } = renderHook(() => useFlowEditor({ flowId: 'my-flow', isCreateMode: false }), { wrapper });
+    await waitFor(() => expect(result.current.selectedNode?.id).toBe('ai-1'));
+    act(() => result.current.setIsEditing(true));
+    const handlers = result.current.selectedNode!.data.customHandlers ?? [];
+    const yaml = result.current.buildFlowYaml();
+
+    act(() => result.current.updateSelectedNode({ customHandlers: [
+      ...handlers, { name: 'on_retry_later', transition: '', maxLoopCount: null, sessionPolicy: '' },
+    ] }));
+    expect(result.current.buildFlowYaml()).toBe(yaml);
+    expect(result.current.hasUnsavedChanges()).toBe(true);
+
+    act(() => result.current.updateSelectedNode({ customHandlers: handlers }));
+    expect(result.current.hasUnsavedChanges()).toBe(false);
   });
 
   it('waits for an existing flow before showing validation issues or validating its YAML', async () => {

@@ -3,7 +3,7 @@
  * Извлечено из useFlowEditor.js (emptyFlow константа, строки 77-98).
  */
 
-import type { FlowMetadata } from '../../lib/types';
+import type { FlowGraphNode, FlowMetadata } from '../../lib/types';
 
 /** Дефолтная мета нового flow (source: useFlowEditor.js:77). */
 export const emptyFlow: FlowMetadata = {
@@ -32,8 +32,11 @@ export const emptyFlow: FlowMetadata = {
 /** FlowModel = alias FlowMetadata (для семантики "редактируемая модель"). */
 export type FlowModel = FlowMetadata;
 
-// These catalog fields are persisted alongside the graph YAML.
-export function catalogFields(meta: FlowMetadata): string {
+// Catalog fields live outside the YAML. The inspector also retains handler rows
+// while their name or destination is incomplete and the serializer omits them.
+export function editorDraftFields(meta: FlowMetadata, nodes: FlowGraphNode[]): string {
+  const handlers = nodes.filter(node => node.data.customHandlers?.length)
+    .map(node => [node.id, node.data.customHandlers]);
   return JSON.stringify([meta.codingAgent, meta.teamCode, meta.platformCode, meta.tags,
-    meta.flowKind, meta.riskLevel, meta.scope, meta.lifecycleStatus, meta.forkedFrom]);
+    meta.flowKind, meta.riskLevel, meta.scope, meta.lifecycleStatus, meta.forkedFrom, handlers]);
 }

@@ -54,7 +54,7 @@ export interface UseFlowPublicationDeps {
   loadFlowVersions: (id: string, options?: { shouldApply?: () => boolean }) => Promise<void>;
   canDeleteDraft: boolean;
   navigateAfterEdit: (path: string, options?: NavigateOptions) => void;
-  onSaved: (yaml: string) => void;
+  onSaved: (yaml: string, meta: FlowMetadata, version: string) => void;
   validateBeforeSave?: (yaml: string) => Promise<boolean>;
 }
 
@@ -328,10 +328,12 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
         setCurrentStatus(responseStatus);
         setBaseVersion(hasResponseField('version') ? responseVersion : baseVersion);
         setResourceVersion(responseResourceVersion);
-        setRawFlowYaml(flowYaml);
-        onSaved(flowYaml);
+        const savedYaml = response.flow_yaml ?? flowYaml;
+        const savedMeta = flowResponseToMetaPatch(response, flowMeta);
+        onSaved(savedYaml, savedMeta, responseVersion);
         if (shouldFinalize) {
-          setFlowMeta((prev) => flowResponseToMetaPatch(response, prev));
+          setRawFlowYaml(savedYaml);
+          setFlowMeta(prev => prev === flowMeta ? savedMeta : flowResponseToMetaPatch(response, prev));
         }
       };
       if (applyResultState) {

@@ -21,7 +21,7 @@ import { fetchRuntimeSettings } from '@shared/api/lookups';
 
 import { loadFlow as loadFlowApi, withdrawFlowPublication } from '../api';
 import { flowResponseToMetaPatch } from '../api/flowApi';
-import { catalogFields, emptyFlow } from '../model/flowModel';
+import { editorDraftFields, emptyFlow } from '../model/flowModel';
 import { readYamlDiagnostics, serverValidationIssue } from '../model/validationDiagnostics';
 import { parseFlowYaml, validateFlowIssues } from '../../lib';
 import type {
@@ -174,7 +174,7 @@ import {
 const emptyDraft = {
   graph: buildFlowYamlFromGraph([], emptyFlow, '0.1'),
   yaml: '',
-  catalog: catalogFields(emptyFlow),
+  fields: editorDraftFields(emptyFlow, []),
 };
 
 export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseFlowEditorResult {
@@ -190,7 +190,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
   const [isEditing, setIsEditing] = useState<boolean>(false);
   const [savedDraft, setSavedDraft] = useState(emptyDraft);
   const rememberLoadedVersion = useCallback((meta: FlowMetadata, nodes: FlowGraphNode[], version: string, yaml: string) => {
-    setSavedDraft({ graph: buildFlowYamlFromGraph(nodes, meta, version), yaml, catalog: catalogFields(meta) });
+    setSavedDraft({ graph: buildFlowYamlFromGraph(nodes, meta, version), yaml, fields: editorDraftFields(meta, nodes) });
   }, []);
   const navigateAfterEdit = useCallback((path: string, options?: NavigateOptions) => {
     // Remove the guard before the redirect after a save or confirmed discard.
@@ -322,7 +322,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
   // ---- publication slice ----
   const publicationSlice = useFlowPublication({
     navigateAfterEdit,
-    onSaved: (yaml) => setSavedDraft({ graph: graphYaml, yaml, catalog: catalogFields(flowMeta) }),
+    onSaved: (yaml, meta, version) => rememberLoadedVersion(meta, nodesSlice.nodes, version, yaml),
     editorOwner,
     flowId,
     isCreateMode,
@@ -523,7 +523,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
   const hasUnsavedChanges = (pendingYaml?: string): boolean => {
     const yaml = pendingYaml ?? (rawFlowYaml || graphYaml);
     return !isReadOnly && (
-      graphYaml !== savedDraft.graph || catalogFields(flowMeta) !== savedDraft.catalog
+      graphYaml !== savedDraft.graph || editorDraftFields(flowMeta, nodesSlice.nodes) !== savedDraft.fields
       || (yaml !== savedDraft.graph && yaml !== (savedDraft.yaml || savedDraft.graph))
       || (canEditNodeId && !!nodesSlice.selectedNode && nodesSlice.nodeIdDraft !== nodesSlice.selectedNode.id)
     );

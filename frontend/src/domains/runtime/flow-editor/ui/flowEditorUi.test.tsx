@@ -425,6 +425,17 @@ describe('FlowEditorPage graph canvas', () => {
     expect(importFlowYaml).not.toHaveBeenCalled();
   });
 
+  it('keeps an unapplied YAML edit in the leave check when switching back to the graph', () => {
+    const hasUnsavedChanges = vi.fn(() => false);
+    testState.editor = buildEditor('TB', { showYaml: true, hasUnsavedChanges });
+    const { rerender } = render(<FlowEditorPage />);
+    const onChange = testState.monacoProps.at(-1)?.onChange as (value: string) => void;
+    act(() => onChange('nodes: ['));
+    testState.editor = { ...testState.editor, showYaml: false };
+    rerender(<FlowEditorPage />);
+    expect(hasUnsavedChanges).toHaveBeenLastCalledWith('nodes: [');
+  });
+
   it('cancels pending YAML auto-apply on a route change during editing', () => {
     vi.useFakeTimers();
     const importFlowYaml = vi.fn();
