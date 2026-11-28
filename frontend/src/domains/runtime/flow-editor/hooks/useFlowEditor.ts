@@ -10,7 +10,8 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { flushSync } from 'react-dom';
+import { useNavigate, type NavigateOptions } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 
 import { message } from '@shared/index';
@@ -20,7 +21,7 @@ import { fetchRuntimeSettings } from '@shared/api/lookups';
 
 import { loadFlow as loadFlowApi, withdrawFlowPublication } from '../api';
 import { flowResponseToMetaPatch } from '../api/flowApi';
-import { emptyFlow } from '../model';
+import { catalogFields, emptyFlow } from '../model/flowModel';
 import { readYamlDiagnostics, serverValidationIssue } from '../model/validationDiagnostics';
 import { parseFlowYaml, validateFlowIssues } from '../../lib';
 import type {
@@ -37,7 +38,7 @@ import type {
 import { useFlowCatalog } from './useFlowCatalog';
 import { useFlowVersions } from './useFlowVersions';
 import { useFlowNodes } from './useFlowNodes';
-import { useFlowYaml, type ImportFlowYamlOptions } from './useFlowYaml';
+import { buildFlowYamlFromGraph, useFlowYaml, type ImportFlowYamlOptions } from './useFlowYaml';
 import { useFlowValidation } from './useFlowValidation';
 import type { FlowValidationResponse } from '../api/flowApi';
 import { useFlowPublication } from './useFlowPublication';
@@ -50,6 +51,7 @@ export interface UseFlowEditorArgs {
 export interface UseFlowEditorResult {
   // core state
   draftIdentity: string;
+  hasUnsavedChanges: (pendingYaml?: string) => boolean;
   flowMeta: FlowMetadata;
   setFlowMeta: (updater: (prev: FlowMetadata) => FlowMetadata) => void;
   isEditing: boolean;
@@ -169,6 +171,12 @@ import {
   type CatalogScope,
 } from '@domains/catalog/lib';
 
+const emptyDraft = {
+  graph: buildFlowYamlFromGraph([], emptyFlow, '0.1'),
+  yaml: '',
+  catalog: catalogFields(emptyFlow),
+};
+
 export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseFlowEditorResult {
   const { user, token } = useAuth();
   const canManageCatalog = hasPermission(user, 'catalog_edit');
@@ -180,6 +188,15 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
   const [flowMeta, setFlowMetaState] = useState<FlowMetadata>(emptyFlow);
   const [rawFlowYaml, setRawFlowYaml] = useState('');
   const [isEditing, setIsEditing] = useState<boolean>(false);
+  const [savedDraft, setSavedDraft] = useState(emptyDraft);
+  const rememberLoadedVersion = useCallback((meta: FlowMetadata, nodes: FlowGraphNode[], version: string, yaml: string) => {
+    setSavedDraft({ graph: buildFlowYamlFromGraph(nodes, meta, version), yaml, catalog: catalogFields(meta) });
+  }, []);
+  const navigateAfterEdit = useCallback((path: string, options?: NavigateOptions) => {
+    // Remove the guard before the redirect after a save or confirmed discard.
+    flushSync(() => setIsEditing(false));
+    navigate(path, options);
+  }, [navigate]);
   const [graphDirection, setGraphDirection] = useState<EdgeDirection>('TB');
   const [retryableNodeErrorCodes, setRetryableNodeErrorCodes] = useState<string[]>([]);
   const [loadedEditorOwner, setLoadedEditorOwner] = useState<string | null>(null);
@@ -258,6 +275,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
 
   // ---- versions slice ----
   const versionsSlice = useFlowVersions({
+    rememberLoadedVersion,
     editorOwner,
     flowId,
     isCreateMode,
@@ -287,7 +305,8 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
     setSelectedNodeId: nodesSlice.setSelectedNodeId,
   });
 
-  const graphYaml = useMemo(() => yamlSlice.buildFlowYaml(), [nodesSlice.nodes, flowMeta, versionsSlice.flowVersion]);
+  const graphYaml = useMemo(() => buildFlowYamlFromGraph(nodesSlice.nodes, flowMeta, versionsSlice.flowVersion),
+    [nodesSlice.nodes, flowMeta, versionsSlice.flowVersion]);
   const sourceRef = useRef({ graph: graphYaml, raw: rawFlowYaml, yaml: rawFlowYaml || graphYaml });
   if (sourceRef.current.raw !== rawFlowYaml) {
     sourceRef.current = { graph: graphYaml, raw: rawFlowYaml, yaml: rawFlowYaml || graphYaml };
@@ -302,6 +321,8 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
 
   // ---- publication slice ----
   const publicationSlice = useFlowPublication({
+    navigateAfterEdit,
+    onSaved: (yaml) => setSavedDraft({ graph: graphYaml, yaml, catalog: catalogFields(flowMeta) }),
     editorOwner,
     flowId,
     isCreateMode,
@@ -380,9 +401,12 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
         return false;
       }
       setRawFlowYaml(data.flow_yaml ?? '');
-      setFlowMetaState(() => flowResponseToMetaPatch(data, emptyFlow));
-      if (Object.prototype.hasOwnProperty.call(data, 'version')) {
-        const responseVersion = String(data.version ?? '');
+      const meta = flowResponseToMetaPatch(data, emptyFlow);
+      setFlowMetaState(meta);
+      const hasVersion = Object.prototype.hasOwnProperty.call(data, 'version');
+      const responseVersion = hasVersion ? String(data.version ?? '') : versionsSlice.flowVersion;
+      rememberLoadedVersion(meta, parsedNodes, responseVersion, data.flow_yaml ?? '');
+      if (hasVersion) {
         versionsSlice.setFlowVersion(responseVersion);
         versionsSlice.setBaseVersion(responseVersion);
       }
@@ -399,7 +423,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
       message.errorFrom(err, t('flowEditor.toastFailedLoadFlow'));
       return false;
     }
-  }, [editorOwner, graphDirection, nodesSlice, versionsSlice, yamlSlice, t]);
+  }, [editorOwner, graphDirection, nodesSlice, versionsSlice, rememberLoadedVersion, t]);
 
   // ---- withdrawPublication: автор снимает собственную заявку ----
   const withdrawPublication = useCallback(async (): Promise<void> => {
@@ -419,6 +443,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
   useEffect(() => {
     loadRequestRef.current += 1;
     setLoadedEditorOwner(null);
+    setSavedDraft(emptyDraft);
     if (isCreateMode) {
       setFlowMetaState(emptyFlow);
       nodesSlice.setNodes(() => []);
@@ -454,7 +479,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
   // Порт 1:1 из frontend/src/hooks/useFlowEditor.js:701-725.
   const cancelEdit = useCallback(async (): Promise<boolean> => {
     if (isCreateMode) {
-      navigate('/flows');
+      navigateAfterEdit('/flows');
       return true;
     }
 
@@ -478,7 +503,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
 
     setIsEditing(false);
     return true;
-  }, [isCreateMode, flowMeta.flowId, flowId, versionsSlice, loadFlow, navigate]);
+  }, [isCreateMode, flowMeta.flowId, flowId, versionsSlice, loadFlow, navigateAfterEdit]);
 
   const handleStartNodeChange = (value: string): void => {
     updateFlowMeta({ startNodeId: value });
@@ -494,8 +519,19 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
     updateFlowMeta({ failureNodeId: value || '' });
   };
 
+  const canEditNodeId = !isReadOnly && versionsSlice.currentStatus === 'draft';
+  const hasUnsavedChanges = (pendingYaml?: string): boolean => {
+    const yaml = pendingYaml ?? (rawFlowYaml || graphYaml);
+    return !isReadOnly && (
+      graphYaml !== savedDraft.graph || catalogFields(flowMeta) !== savedDraft.catalog
+      || (yaml !== savedDraft.graph && yaml !== (savedDraft.yaml || savedDraft.graph))
+      || (canEditNodeId && !!nodesSlice.selectedNode && nodesSlice.nodeIdDraft !== nodesSlice.selectedNode.id)
+    );
+  };
+
   return {
     draftIdentity: editorOwner,
+    hasUnsavedChanges,
     flowMeta,
     setFlowMeta,
     isEditing,
@@ -548,7 +584,7 @@ export function useFlowEditor({ flowId, isCreateMode }: UseFlowEditorArgs): UseF
     showExecutionContextEditor: nodesSlice.showExecutionContextEditor,
     nodeIdDraft: nodesSlice.nodeIdDraft,
     setNodeIdDraft: nodesSlice.setNodeIdDraft,
-    canEditNodeId: canManageCatalog && versionsSlice.currentStatus === 'draft' && isEditing,
+    canEditNodeId,
     contextMenu: nodesSlice.contextMenu,
     setContextMenu: nodesSlice.setContextMenu,
     pendingConnection: nodesSlice.pendingConnection,

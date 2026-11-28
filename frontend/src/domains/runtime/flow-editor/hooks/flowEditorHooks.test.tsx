@@ -875,6 +875,7 @@ let messageErrorFrom: MockInstance | undefined;
 
 function useVersionsHarness(flowId = 'flow-a', overrides: Record<string, unknown> = {}) {
   return useFlowVersions({
+    rememberLoadedVersion: vi.fn(),
     flowId,
     isCreateMode: flowId === 'create',
     canManageCatalog: true,
@@ -1293,6 +1294,8 @@ function buildDeps(overrides: Partial<UseFlowPublicationDeps> = {}): UseFlowPubl
     scope: 'organization',
   } as FlowMetadata;
   return {
+    navigateAfterEdit: navigateState.navigate,
+    onSaved: vi.fn(),
     flowId: 'demo-flow',
     isCreateMode: false,
     canManageCatalog: true,
@@ -3236,6 +3239,25 @@ describe('useFlowEditor', () => {
       }
       throw new Error(`Unexpected API path: ${path}`);
     });
+  });
+
+  it('tracks changes to graph, catalog settings and unapplied YAML against the saved flow', async () => {
+    const { result } = renderHook(() => useFlowEditor({ flowId: 'my-flow', isCreateMode: false }), { wrapper });
+    await waitFor(() => expect(result.current.flowMeta.flowId).toBe('my-flow'));
+    act(() => result.current.setIsEditing(true));
+    expect(result.current.hasUnsavedChanges()).toBe(false);
+
+    const savedTeam = result.current.flowMeta.teamCode;
+    act(() => result.current.updateFlowMeta({ teamCode: 'another-team' }));
+    expect(result.current.hasUnsavedChanges()).toBe(true);
+    act(() => result.current.updateFlowMeta({ teamCode: savedTeam }));
+    expect(result.current.hasUnsavedChanges()).toBe(false);
+
+    expect(result.current.hasUnsavedChanges('nodes: [')).toBe(true);
+    expect(result.current.hasUnsavedChanges('')).toBe(true);
+    expect(result.current.hasUnsavedChanges(result.current.buildFlowYaml())).toBe(false);
+    act(() => result.current.addNode('terminal'));
+    expect(result.current.hasUnsavedChanges()).toBe(true);
   });
 
   it('waits for an existing flow before showing validation issues or validating its YAML', async () => {

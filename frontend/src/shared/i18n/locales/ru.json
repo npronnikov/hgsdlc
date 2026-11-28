@@ -817,6 +817,7 @@
     "btnDeleteNode": "Удалить узел",
     "btnFullscreen": "Полный экран",
     "btnExitFullscreen": "Выйти из полного экрана",
+    "modalLeaveTitle": "Выйти из редактора Flow?",
     "modalCancelEditTitle": "Отменить редактирование?",
     "modalCancelEditContentCreate": "Несохранённые изменения будут потеряны.",
     "modalCancelEditContentEdit": "Несохранённые изменения будут потеряны, а сохранённая версия сценария будет восстановлена.",

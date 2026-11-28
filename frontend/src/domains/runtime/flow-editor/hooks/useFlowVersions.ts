@@ -42,6 +42,7 @@ export interface UseFlowVersionsDeps {
   isCreateMode: boolean;
   canManageCatalog: boolean;
   graphDirection: EdgeDirection;
+  rememberLoadedVersion: (meta: FlowMetadata, nodes: FlowGraphNode[], version: string, yaml: string) => void;
   flowMeta: FlowMetadata;
   setFlowMeta: (updater: (prev: FlowMetadata) => FlowMetadata) => void;
   setRawFlowYaml: (value: string) => void;
@@ -102,6 +103,7 @@ export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResul
     setIsEditing,
   } = deps;
   const { t } = useTranslation();
+  const { rememberLoadedVersion } = deps;
 
   const [versionOptions, setVersionOptionsState] = useState<FlowVersionOption[]>([]);
   const [flowVersion, setFlowVersion] = useState<string>('0.1');
@@ -260,9 +262,12 @@ export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResul
         return false;
       }
       setRawFlowYaml(data.flow_yaml ?? '');
-      setFlowMeta(() => flowResponseToMetaPatch(data, emptyFlow));
-      if (Object.prototype.hasOwnProperty.call(data, 'version')) {
-        const responseVersion = String(data.version ?? '');
+      const meta = flowResponseToMetaPatch(data, emptyFlow);
+      setFlowMeta(() => meta);
+      const hasVersion = Object.prototype.hasOwnProperty.call(data, 'version');
+      const responseVersion = hasVersion ? String(data.version ?? '') : flowVersion;
+      rememberLoadedVersion(meta, parsedNodes, responseVersion, data.flow_yaml ?? '');
+      if (hasVersion) {
         setFlowVersion(responseVersion);
         setBaseVersion(responseVersion);
       }
@@ -281,7 +286,7 @@ export function useFlowVersions(deps: UseFlowVersionsDeps): UseFlowVersionsResul
     }
   }, [
     versionOptions, flowMeta.flowId, graphDirection, setFlowMeta, setRawFlowYaml, setNodes,
-    setSelectedNodeId, setIsEditing, t, versionSelectionOwner,
+    setSelectedNodeId, setIsEditing, t, versionSelectionOwner, rememberLoadedVersion, flowVersion,
   ]);
 
   const startDraftFromPublished = useCallback(async (): Promise<void> => {

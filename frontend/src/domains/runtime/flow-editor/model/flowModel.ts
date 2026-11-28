@@ -31,3 +31,9 @@ export const emptyFlow: FlowMetadata = {
 
 /** FlowModel = alias FlowMetadata (для семантики "редактируемая модель"). */
 export type FlowModel = FlowMetadata;
+
+// These catalog fields are persisted alongside the graph YAML.
+export function catalogFields(meta: FlowMetadata): string {
+  return JSON.stringify([meta.codingAgent, meta.teamCode, meta.platformCode, meta.tags,
+    meta.flowKind, meta.riskLevel, meta.scope, meta.lifecycleStatus, meta.forkedFrom]);
+}

@@ -815,6 +815,7 @@
     "btnDeleteNode": "Delete node",
     "btnFullscreen": "Fullscreen",
     "btnExitFullscreen": "Exit fullscreen",
+    "modalLeaveTitle": "Leave the flow editor?",
     "modalCancelEditTitle": "Cancel editing?",
     "modalCancelEditContentCreate": "Unsaved changes will be discarded.",
     "modalCancelEditContentEdit": "Unsaved changes will be discarded and the saved flow version will be restored.",

@@ -41,6 +41,7 @@ test('configurator creates and publishes a Flow in graph UI, then starts its nex
       && response.request().method() === 'POST', { timeout: 20_000 });
     await page.locator('.page-header-controls').getByRole('button', { name: 'Save' }).click();
     expect((await saved).ok()).toBe(true);
+    await expect(page).toHaveURL((url) => url.hash === `#/flows/${flowId}`);
     await expect.poll(async () => {
       const result = await request.get(`/api/flows/${flowId}`, { headers: world.authHeaders() });
       if (!result.ok()) return null;
@@ -65,4 +66,35 @@ test('configurator creates and publishes a Flow in graph UI, then starts its nex
   } finally {
     await context.close();
   }
+});
+
+test('flow editor keeps unsaved changes until the author confirms navigation', async ({ page }) => {
+  const catalogHash = '#/flows?codingAgent=claude';
+  await page.goto('/' + catalogHash);
+  const create = page.getByRole('link', { name: 'New Flow' });
+  await create.click();
+  const id = page.getByRole('textbox', { name: 'Flow ID' });
+  await id.fill('unsaved-flow');
+  const unloadWarning = page.waitForEvent('dialog').then(async (dialog) => {
+    await dialog.dismiss();
+    return dialog.type();
+  });
+  await page.evaluate(() => window.location.reload());
+  expect(await unloadWarning).toBe('beforeunload');
+  const warning = page.getByRole('dialog', { name: 'Leave the flow editor?' });
+  const catalog = page.locator('.hg-breadcrumbs').getByRole('link', { name: 'Flows', exact: true });
+  await catalog.click();
+  await expect(warning).toBeVisible();
+  await expect(page).toHaveURL(/#\/flows\/create$/);
+  await warning.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(id).toHaveValue('unsaved-flow');
+
+  await page.goBack();
+  await expect(warning).toBeVisible();
+  await warning.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(page).toHaveURL((url) => url.hash === catalogHash);
+  await page.goForward();
+  await expect(id).toHaveValue('');
+  await catalog.click();
+  await expect(page).toHaveURL((url) => url.hash === catalogHash);
 });

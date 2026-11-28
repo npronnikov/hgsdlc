@@ -54,9 +54,11 @@ import { NODE_KIND_META, nodeTypes } from '../../flow-graph/FlowNode';
 import { FlowMetaPanel, FlowVersionPanel } from './FlowMetaPanel';
 import { NodeEditPanel } from './NodeEditPanel';
 import { FlowOutline } from './FlowOutline';
+import { FlowEditorLeaveDialog } from './FlowEditorLeaveDialog';
 import { FlowValidationStatus } from './FlowValidationStatus';
 import { useFlowEditor } from '../hooks/useFlowEditor';
 import { useFlowEditProposal } from '../hooks/useFlowEditProposal';
+import { catalogFields } from '../model/flowModel';
 import { canOpenDebugRun } from '../model/canOpenDebugRun';
 import { getExistingRouteKeys, getRouteTarget } from '../model/connectionUx';
 import { findFlowYamlNodeIdAtOffset, type FlowGraphNode, type ValidationIssue } from '../../lib';
@@ -145,6 +147,7 @@ interface DraftSaveCoordinator {
   token: SaveContextToken;
   routeToken: SaveContextToken;
   latestContent: string;
+  latestCatalog: string;
   queuedContent: string | null;
   completion: Promise<boolean>;
 }
@@ -325,7 +328,9 @@ export function FlowEditorPage(): JSX.Element {
     isEditing,
     token: {},
   });
+  const catalog = catalogFields(flowMeta);
   const saveRuntimeRef = useRef({
+    catalog,
     showYaml,
     isEditing,
     isReadOnly,
@@ -367,6 +372,7 @@ export function FlowEditorPage(): JSX.Element {
       };
     }
     saveRuntimeRef.current = {
+      catalog,
       showYaml,
       isEditing,
       isReadOnly,
@@ -377,6 +383,7 @@ export function FlowEditorPage(): JSX.Element {
       contextToken: saveContextRef.current.token,
     };
   }, [
+    catalog,
     buildFlowYaml,
     importFlowYaml,
     isEditing,
@@ -523,7 +530,8 @@ export function FlowEditorPage(): JSX.Element {
   ): Promise<boolean> => {
     const existing = saveCoordinatorRef.current;
     if (existing?.token === token) {
-      if (existing.latestContent !== content) {
+      if (existing.latestContent !== content || existing.latestCatalog !== saveRuntimeRef.current.catalog) {
+        existing.latestCatalog = saveRuntimeRef.current.catalog;
         existing.latestContent = content;
         existing.queuedContent = content;
       }
@@ -534,6 +542,7 @@ export function FlowEditorPage(): JSX.Element {
       token,
       routeToken: saveRouteContextRef.current.token,
       latestContent: content,
+      latestCatalog: saveRuntimeRef.current.catalog,
       queuedContent: null,
       completion: Promise.resolve(false),
     };
@@ -545,6 +554,7 @@ export function FlowEditorPage(): JSX.Element {
           return false;
         }
         const executingContent = nextContent;
+        const executingCatalog = saveRuntimeRef.current.catalog;
         let ok = false;
         let didFail = false;
         let failure: unknown;
@@ -567,7 +577,7 @@ export function FlowEditorPage(): JSX.Element {
               const currentContent = runtime.showYaml
                 ? (yamlEditorRef.current?.getValue() ?? yamlEditorValueRef.current)
                 : runtime.buildFlowYaml();
-              return currentContent === executingContent && runtime.contextToken === token;
+              return currentContent === executingContent && runtime.catalog === executingCatalog && runtime.contextToken === token;
             },
             applyResultState: (apply) => {
               flushSync(apply);
@@ -584,7 +594,7 @@ export function FlowEditorPage(): JSX.Element {
         }
         const queuedContent = coordinator.queuedContent;
         coordinator.queuedContent = null;
-        if (queuedContent !== null && queuedContent !== nextContent) {
+        if (queuedContent !== null && (queuedContent !== nextContent || coordinator.latestCatalog !== executingCatalog)) {
           nextContent = queuedContent;
           continue;
         }
@@ -596,6 +606,7 @@ export function FlowEditorPage(): JSX.Element {
             : runtime.buildFlowYaml();
           if (
             currentContent === nextContent
+            && runtime.catalog === executingCatalog
             && runtime.contextToken === token
             && runtime.isEditing
             && !runtime.isReadOnly
@@ -623,7 +634,7 @@ export function FlowEditorPage(): JSX.Element {
       ? (yamlEditorRef.current?.getValue() ?? yamlEditorValueRef.current)
       : runtime.buildFlowYaml();
     const existing = saveCoordinatorRef.current;
-    if (existing?.token === runtime.contextToken && existing.latestContent === content) {
+    if (existing?.token === runtime.contextToken && existing.latestContent === content && existing.latestCatalog === runtime.catalog) {
       return existing.completion;
     }
 
@@ -646,6 +657,7 @@ export function FlowEditorPage(): JSX.Element {
         const coordinator = saveCoordinatorRef.current;
         if (coordinator?.token === runtime.contextToken) {
           coordinator.latestContent = content;
+          coordinator.latestCatalog = runtime.catalog;
           coordinator.queuedContent = null;
         }
         return false;
@@ -1135,6 +1147,7 @@ export function FlowEditorPage(): JSX.Element {
 
   return (
     <div className={`flow-editor-page${flowMeta.scope === 'team' ? ' team-scope-page' : ''}`}>
+      {permissionVisible && editor.hasUnsavedChanges(yamlDirtyRef.current ? yamlEditorValue : undefined) && <FlowEditorLeaveDialog />}
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
           <Space>
