@@ -14,7 +14,7 @@ HG SDLC запускает coding agents как ACP server processes. CLI или
 
 ## Настройка
 
-1. Установите CLI/adapter выбранного агента на runtime host.
+1. Установите CLI/adapter выбранного агента на runtime host. Для локальной установки HGSDLC используйте `hgsdlc setup` или `hgsdlc setup --agent <id>` ([подробности и ограничения](cli-installation.md#подготовить-runtime)). Команда не меняет Runtime и сохраняет ранее установленных агентов.
 2. Выполните авторизацию способом, поддерживаемым поставщиком агента: локальный credential file, API key через environment либо корпоративная конфигурация.
 3. Проверьте, что команда доступна тому же OS-пользователю, который запускает backend.
 4. В HG SDLC откройте `Settings → Runtime`.

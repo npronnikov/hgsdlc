@@ -34,7 +34,8 @@ const { resolveBackendJar } = require('./backend-jar');
 const { confirmUpdate } = require('./update-prompt');
 const { installCli, uninstallCli } = require('./self-install');
 const { distributionBaseUrl } = require('./urls');
-const { runGigacodeVersion, setupGigacode } = require('./gigacode');
+const { setupAgent, reportAgents } = require('./agents');
+const { withAgentPath } = require('./agent-tools');
 
 async function cmdConfigure(args) {
   const current = readConfig();
@@ -214,13 +215,13 @@ async function cmdRun(embeddedBaseUrl, args) {
   const out = fs.openSync(logFile(), 'a');
   const runId = newRunId();
   const postgresConfigured = hasPostgresConfig(config);
-  const env = {
+  const env = withAgentPath({
     ...process.env,
     ...config,
     HGSDLC_RUN_ID: runId,
     SERVER_PORT: appPort,
     SPRING_PROFILES_ACTIVE: runtimeProfiles(postgresConfigured),
-  };
+  });
   const childState = { error: null, exited: false };
   const child = spawn('java', ['-jar', resolved.jar], {
     cwd: configHome(),
@@ -354,7 +355,7 @@ async function cmdDoctor(embeddedBaseUrl = '') {
     failed = 1;
   }
 
-  runGigacodeVersion();
+  reportAgents();
   const config = readConfig();
   if (hasPostgresConfig(config)) {
     report('OK', `PostgreSQL config: configured (${config.DB_URL}, user ${config.DB_USERNAME})`);
@@ -396,9 +397,8 @@ async function updateCli(embeddedBaseUrl, packageJson) {
   await installCli(embeddedBaseUrl, manifest);
 }
 
-async function cmdSetup(embeddedBaseUrl) {
-  await setupGigacode(embeddedBaseUrl);
-  process.exitCode = await cmdDoctor(embeddedBaseUrl);
+async function cmdSetup(embeddedBaseUrl, args = []) {
+  await setupAgent(args, embeddedBaseUrl);
 }
 
 module.exports = {

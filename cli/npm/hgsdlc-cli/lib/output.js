@@ -23,7 +23,7 @@ Commands:
   hgsdlc logs                Show logs for the running application
   hgsdlc stop                Stop the application started by run
   hgsdlc configure [options] Configure application environment (PostgreSQL, encryption key, callback URL)
-  hgsdlc setup              Install required managed tools
+  hgsdlc setup [--agent id] Choose and install a coding agent (setup --help for details)
   hgsdlc doctor             Check local prerequisites
   hgsdlc update             Update hgsdlc CLI from the hgsdlc distribution server
   hgsdlc version, -v, --version    Show CLI version

@@ -500,7 +500,7 @@ PATH="$external_bin:$PATH" npm install -g "$base_url/cli/hgsdlc-cli-latest.tgz" 
 external_setup_output="$(
   PATH="$external_bin:$external_npm_prefix/bin:$PATH" \
   HOME="$external_home" \
-  hgsdlc setup
+  hgsdlc setup --agent gigacode
 )"
 assert_contains "$external_setup_output" "gigacode 9.9.9 is already installed on PATH"
 [[ ! -e "$external_home/.gigacode/bin/cli.js" ]] || fail "setup must not install managed gigacode when external gigacode exists"
@@ -729,7 +729,7 @@ set -e
 assert_contains "$removed_gigacode_install_output" "unknown command: gigacode"
 assert_contains "$removed_gigacode_update_output" "unknown command: gigacode"
 
-install_output="$(hgsdlc setup)"
+install_output="$(hgsdlc setup --agent gigacode)"
 assert_contains "$install_output" "Installed gigacode to"
 assert_contains "$install_output" "$home_dir/.gigacode/bin"
 assert_contains "$install_output" "Added gigacode PATH entry to $home_dir/$bash_profile_name"
@@ -745,8 +745,8 @@ export PATH="$home_dir/.gigacode/bin:$PATH"
 proxy_version="$(gigacode --version)"
 assert_contains "$proxy_version" "gigacode 0.0.1"
 
-same_setup_output="$(hgsdlc setup)"
-assert_contains "$same_setup_output" "Installed gigacode to"
+same_setup_output="$(hgsdlc setup --agent gigacode)"
+assert_contains "$same_setup_output" "gigacode 0.0.1 is already installed"
 [[ "$(grep -Fc '$HOME/.gigacode/bin' "$home_dir/$bash_profile_name")" == "1" ]] || fail "setup must not duplicate gigacode PATH entry"
 
 cat > "$home_dir/.gigacode/bin/cli.js" <<'EOF'
@@ -754,13 +754,13 @@ cat > "$home_dir/.gigacode/bin/cli.js" <<'EOF'
 console.log('gigacode 0.0.0');
 EOF
 chmod +x "$home_dir/.gigacode/bin/cli.js"
-update_setup_output="$(hgsdlc setup)"
-assert_contains "$update_setup_output" "Installed gigacode to"
+update_setup_output="$(hgsdlc setup --agent gigacode)"
+assert_contains "$update_setup_output" "gigacode 0.0.0 is already installed"
 updated_version="$(gigacode --version)"
-assert_contains "$updated_version" "gigacode 0.0.1"
+assert_contains "$updated_version" "gigacode 0.0.0"
 
 doctor_output="$(hgsdlc doctor)"
-assert_contains "$doctor_output" "gigacode: ok (gigacode 0.0.1)"
+assert_contains "$doctor_output" "gigacode: ok (gigacode 0.0.0)"
 
 encryption_key="$(node -e "process.stdout.write(Buffer.alloc(32, 7).toString('base64'))")"
 interactive_configure_output="$(
@@ -970,6 +970,6 @@ hash -r
 [[ ! -e "$npm_prefix/bin/hgsdlc" ]] || fail "npm uninstall must remove hgsdlc"
 [[ ! -e "$npm_prefix/bin/gigacode" ]] || fail "npm uninstall must not leave npm gigacode shim"
 post_uninstall_gigacode_version="$(gigacode --version)"
-assert_contains "$post_uninstall_gigacode_version" "gigacode 0.0.1"
+assert_contains "$post_uninstall_gigacode_version" "gigacode 0.0.0"
 
 echo "hgsdlc npm CLI tests passed"

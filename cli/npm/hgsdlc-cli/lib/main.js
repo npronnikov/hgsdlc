@@ -55,7 +55,7 @@ async function main(argv, options = {}) {
     die('unknown command: gigacode');
   }
   if (command === 'setup') {
-    await cmdSetup(embeddedBaseUrl);
+    await cmdSetup(embeddedBaseUrl, args.slice(1));
     return;
   }
   if (command === 'doctor') {

@@ -2,11 +2,10 @@
 
 const fs = require('fs');
 const path = require('path');
-const readline = require('readline');
 const { spawnSync } = require('child_process');
 
 const { extractTarGz } = require('./archive');
-const { compareVersions, sha256 } = require('./backend-jar');
+const { sha256 } = require('./backend-jar');
 const { die, formatStatus } = require('./output');
 const {
   gigacodeCliPath,
@@ -20,6 +19,7 @@ const {
 } = require('./paths');
 const { distributionBaseUrl } = require('./urls');
 const { requestBuffer, requestJson } = require('./net');
+const { findCommand, runCommand } = require('./agent-tools');
 
 function platformKey() {
   return `${process.platform}-${process.arch}`;
@@ -36,7 +36,7 @@ function installedGigacodeVersion() {
   if (!fs.existsSync(cli)) {
     return '';
   }
-  const check = spawnSync(process.execPath, [cli, '--version'], { encoding: 'utf8' });
+  const check = spawnSync(process.execPath, [cli, '--version'], { encoding: 'utf8', timeout: 15000 });
   if (check.status !== 0) {
     return '';
   }
@@ -44,7 +44,9 @@ function installedGigacodeVersion() {
 }
 
 function pathGigacodeVersion() {
-  const check = spawnSync('gigacode', ['-v'], { encoding: 'utf8' });
+  const executable = findCommand('gigacode');
+  if (!executable) return '';
+  const check = runCommand(executable, ['-v']);
   if (check.status !== 0) {
     return '';
   }
@@ -124,9 +126,9 @@ function cleanupHgsdlcGigacodeShimsOnPath() {
   }
 }
 
-function writeUnixGigacodeLauncher() {
+function writeUnixGigacodeLauncher(exclusive = false) {
   const body = '#!/bin/sh\nexec node "$HOME/.gigacode/bin/cli.js" "$@"\n';
-  fs.writeFileSync(gigacodeExecutablePath(), body, { mode: 0o755 });
+  fs.writeFileSync(gigacodeExecutablePath(), body, { mode: 0o755, flag: exclusive ? 'wx' : 'w' });
   fs.chmodSync(gigacodeExecutablePath(), 0o755);
 }
 
@@ -265,7 +267,7 @@ async function installGigacodeFromManifest(manifest, asset) {
   if (!fs.existsSync(cli)) {
     die(`installed gigacode archive did not contain cli.js at ${cli}`);
   }
-  const check = spawnSync(process.execPath, [cli, '--version'], { encoding: 'utf8' });
+  const check = spawnSync(process.execPath, [cli, '--version'], { encoding: 'utf8', timeout: 15000 });
   if (check.status !== 0) {
     die(`installed gigacode did not pass --version: ${(check.stderr || check.stdout || '').trim()}`);
   }
@@ -277,74 +279,41 @@ async function installGigacodeFromManifest(manifest, asset) {
   prependGigacodeInstallDirForCurrentProcess();
 }
 
-async function confirmGigacodeUpdate(localVersion, remoteVersion) {
-  console.log(`gigacode ${localVersion} is installed; update to ${remoteVersion} is available`);
-  if (!process.stdin.isTTY || !process.stdout.isTTY) {
-    console.log(`Updating gigacode to ${remoteVersion}`);
-    return true;
-  }
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-  const answer = await new Promise((resolve) => {
-    rl.question(`Update gigacode to ${remoteVersion}? [y/N] `, resolve);
-  });
-  rl.close();
-  if (/^(y|yes)$/i.test(String(answer).trim())) {
-    console.log(`Updating gigacode to ${remoteVersion}`);
-    return true;
-  }
-  console.log('Skipped gigacode update');
-  return false;
-}
-
 async function setupGigacode(embeddedBaseUrl) {
   cleanupHgsdlcGigacodeShimsOnPath();
   const localVersion = installedGigacodeVersion();
-  if (!localVersion) {
-    const existingVersion = pathGigacodeVersion();
-    if (existingVersion) {
-      console.log(`gigacode ${existingVersion} is already installed on PATH; managed gigacode setup skipped`);
-      return;
+  if (localVersion) {
+    const launcher = process.platform === 'win32' ? windowsGigacodeCmdPath() : gigacodeExecutablePath();
+    if (!fs.existsSync(launcher)) {
+      if (process.platform === 'win32') {
+        fs.writeFileSync(windowsGigacodeCmdPath(), '@ECHO off\r\nnode "%USERPROFILE%\\.gigacode\\bin\\cli.js" %*\r\n', { flag: 'wx' });
+      } else {
+        writeUnixGigacodeLauncher(true);
+      }
     }
+    const check = runCommand(launcher, ['--version']);
+    if (check.status !== 0 || !parseGigacodeVersion(check.stdout || check.stderr)) {
+      throw new Error(`Existing gigacode launcher failed --version: ${launcher}. Repair it manually; it was not replaced.`);
+    }
+    console.log(`gigacode ${localVersion} is already installed at ${gigacodeInstallDir()}`);
+    ensureGigacodePathConfigured();
+    printGigacodePathHint();
+    prependGigacodeInstallDirForCurrentProcess();
+    return;
   }
-
+  const existingVersion = pathGigacodeVersion();
+  if (existingVersion) {
+    console.log(`gigacode ${existingVersion} is already installed on PATH; managed gigacode setup skipped`);
+    return;
+  }
+  if (findCommand('gigacode') || (fs.existsSync(gigacodeInstallDir()) && fs.readdirSync(gigacodeInstallDir()).length)) {
+    throw new Error('Existing gigacode installation is unavailable or its directory is nonempty. Repair it manually; setup will not replace existing files.');
+  }
   const baseUrl = distributionBaseUrl(embeddedBaseUrl);
   const manifest = await requestJson(`${baseUrl}/cli/gigacode/manifest.json`);
   const asset = manifest.assets?.[platformKey()] || manifest.assets?.universal;
-  if (!asset) {
-    die(`gigacode is not available for ${platformKey()}`);
-  }
-
-  if (!localVersion) {
-    await installGigacodeFromManifest(manifest, asset);
-    return;
-  }
-
-  if (!manifest.version) {
-    await installGigacodeFromManifest(manifest, asset);
-    return;
-  }
-
-  const comparison = compareVersions(localVersion, manifest.version);
-  if (comparison === 0) {
-    console.log(`gigacode ${localVersion} is already installed at ${gigacodeInstallDir()}`);
-    writeGigacodeLaunchers();
-    ensureGigacodePathConfigured();
-    printGigacodePathHint();
-    prependGigacodeInstallDirForCurrentProcess();
-    return;
-  }
-  if (comparison > 0) {
-    console.log(`gigacode ${localVersion} is already installed and newer than bundled ${manifest.version}`);
-    writeGigacodeLaunchers();
-    ensureGigacodePathConfigured();
-    printGigacodePathHint();
-    prependGigacodeInstallDirForCurrentProcess();
-    return;
-  }
-
-  if (await confirmGigacodeUpdate(localVersion, manifest.version)) {
-    await installGigacodeFromManifest(manifest, asset);
-  }
+  if (!asset) die(`gigacode is not available for ${platformKey()}`);
+  await installGigacodeFromManifest(manifest, asset);
 }
 
 function runGigacodeVersion() {
