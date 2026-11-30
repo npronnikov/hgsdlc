@@ -129,6 +129,14 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      - name: Prepare backend classes
+        working-directory: backend
+        run: |
+          # Параллельным раннерам на общем томе нужны отдельные журналы Gradle.
+          export GRADLE_USER_HOME="/root/.gradle/e2e/${RUNNER_NAME:?}"
+          echo "GRADLE_USER_HOME=$GRADLE_USER_HOME" >> "$GITHUB_ENV"
+          ./gradlew classes --no-daemon --build-cache
+
       # Backend на H2, профиль e2e активирует стаб claude-агента (для ai-stub-agent теста).
       - name: Start backend (H2, e2e profile)
         working-directory: backend
