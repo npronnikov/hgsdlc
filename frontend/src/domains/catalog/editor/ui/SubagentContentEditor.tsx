@@ -14,6 +14,7 @@ import { Card, Input, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { MarkdownTable } from '@shared/index';
 import { splitMarkdownFrontmatter } from '../../lib/frontmatter';
 import { wrapFrontmatterBlock } from '../model/skillFrontmatter';
 
@@ -69,7 +70,7 @@ export function SubagentContentEditor(props: SubagentContentEditorProps): JSX.El
             {frontmatterBlock && (
               <pre className="frontmatter-block">{frontmatterBlock}</pre>
             )}
-            <ReactMarkdown remarkPlugins={[remarkGfm]}>
+            <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ table: MarkdownTable }}>
               {previewContent.body || ''}
             </ReactMarkdown>
           </>
@@ -96,7 +97,7 @@ export function SubagentContentEditor(props: SubagentContentEditorProps): JSX.El
                 {frontmatterBlock && (
                   <pre className="frontmatter-block">{frontmatterBlock}</pre>
                 )}
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ table: MarkdownTable }}>
                   {previewContent.body || ''}
                 </ReactMarkdown>
               </>

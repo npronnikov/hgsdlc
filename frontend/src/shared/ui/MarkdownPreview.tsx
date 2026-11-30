@@ -2,6 +2,7 @@ import { useMemo, type ComponentPropsWithoutRef, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { MermaidBlock } from './MermaidBlock';
+import { MarkdownTable } from './MarkdownTable';
 
 /**
  * Перенос frontend/src/components/MarkdownPreview.jsx. MermaidBlock подключается
@@ -58,6 +59,7 @@ export function MarkdownPreview({ markdown = '', className = '' }: MarkdownPrevi
               </code>
             );
           },
+          table: MarkdownTable,
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           a({ href, children, ...props }: any) {
             return (
