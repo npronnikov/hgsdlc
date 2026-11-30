@@ -132,8 +132,8 @@ jobs:
       - name: Prepare backend classes
         working-directory: backend
         run: |
-          # Параллельным раннерам на общем томе нужны отдельные журналы Gradle.
-          export GRADLE_USER_HOME="/root/.gradle/e2e/${RUNNER_NAME:?}"
+          # GitVerse изолирует workspace задания, а /root/.gradle делит между раннерами.
+          export GRADLE_USER_HOME="$GITHUB_WORKSPACE/.gradle-e2e"
           echo "GRADLE_USER_HOME=$GRADLE_USER_HOME" >> "$GITHUB_ENV"
           ./gradlew classes --no-daemon --build-cache
 
