@@ -88,7 +88,8 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       - name: Test
-        run: npx vitest run
+        # Оставляем ресурс для jsdom и рендеринга тяжёлых форм на общем UI-раннере.
+        run: npx vitest run --maxWorkers=2 --minWorkers=1
 
   # Сборка фронта едет на java-профиле: пик RSS vite build ≈ 3.75G
   # (NODE_OPTIONS=--max-old-space-size=4096 зашит в script "build") — ui-слот не выдержит.
