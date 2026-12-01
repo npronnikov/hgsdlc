@@ -1,0 +1,71 @@
+name: Mirror to GitHub
+
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - '**'
+  delete:
+  release:
+    types: [published, edited]
+  workflow_dispatch:
+  schedule:
+    - cron: '0 * * * *'
+
+# One destination is shared by every branch, tag and scheduled run.
+# Finish the current sync before starting another; cancellation can interrupt an asset replacement.
+concurrency:
+  group: mirror-to-github
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      GH_TOKEN: ${{ secrets.GH_MIRROR_TOKEN }}
+      GH_REPO: ${{ secrets.GH_MIRROR_ACTOR }}/${{ secrets.GH_MIRROR_REPO }}
+      GV_TOKEN: ${{ secrets.GV_MIRROR_TOKEN }}
+      GV_REPO: ${{ gitverse.repository }}
+
+    steps:
+      - name: Checkout mirror scripts from the default branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # Old tags and release branches need not contain the mirror scripts.
+          ref: master
+          fetch-depth: 0
+
+      - name: Install mirror dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gh jq python3
+
+      - name: Check mirror scripts
+        shell: bash
+        run: python3 -B -m unittest discover -s .gitverse/scripts/tests -v
+
+      - name: Validate mirror configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${GH_TOKEN:?Set GH_MIRROR_TOKEN}"
+          : "${GV_TOKEN:?Set GV_MIRROR_TOKEN}"
+          [[ "$GH_REPO" =~ ^[^/]+/[^/]+$ ]] || { echo 'Set GH_MIRROR_ACTOR and GH_MIRROR_REPO' >&2; exit 1; }
+          gh api "repos/$GH_REPO" --jq '.full_name'
+
+      - name: Mirror branches and tags
+        shell: bash
+        run: |
+          bash .gitverse/scripts/mirror-refs.sh
+
+      - name: Sync releases and assets
+        shell: bash
+        run: bash .gitverse/scripts/mirror-releases.sh
