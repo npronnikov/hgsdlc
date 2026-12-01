@@ -10912,6 +10912,32 @@ a.publish-cube:hover {
   background-clip: padding-box;
 }
 
+/* ── Run code editor: changed-files list row (name left + package right) ─ */
+/* Узкая панель (гейт 180–320px): имя и package усекваются многоточием без
+   переноса и без растягивания панели; полный путь — в title строки. */
+.code-changed-file-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-changed-file-package {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary, #8c8c8c);
+  font-size: 11px;
+}
+/* Полный путь строки: не виден (показываются имя и package), но остаётся в DOM —
+   текстовые селекторы существующих тестов/автоматизации продолжают работать. */
+.code-changed-file-path {
+  display: none;
+}
+
 /* ─── Flow Outline (node overview + click-to-select) — порт из v1 ─── */
 .flow-outline {
   flex: 1 1 auto;

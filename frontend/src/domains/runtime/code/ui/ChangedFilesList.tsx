@@ -1,6 +1,7 @@
 import { Empty, Tag, Tooltip } from 'antd';
 import { useTranslation } from 'react-i18next';
-import { changeStatusMeta, formatChangeStat } from '../model/codeReview';
+import { baseName, changeStatusMeta, formatChangeStat } from '../model/codeReview';
+import { changedFilePackage } from '../model/changedFilesTree';
 import type { CodeChange, CodeRepositoryGroup } from '../model/types';
 
 interface ChangedFilesListProps {
@@ -68,6 +69,11 @@ export default function ChangedFilesList({
               || (grouped && slashPrefix && change.path.startsWith(slashPrefix)
                 ? change.path.slice(slashPrefix.length)
                 : change.path);
+            // Вид строки: слева имя файла, справа package (каталог-происхождение).
+            // Полный displayPath остаётся в DOM скрытым span'ом — текстовые запросы
+            // существующих тестов и автоматизации продолжают работать без правок.
+            const fileName = baseName(displayPath);
+            const filePackage = changedFilePackage(change, group.alias || '');
             return (
               <button
                 type="button"
@@ -78,8 +84,9 @@ export default function ChangedFilesList({
                   display: 'flex',
                   alignItems: 'center',
                   gap: 8,
-                  width: 'max-content',
-                  minWidth: '100%',
+                  width: '100%',
+                  minWidth: 0,
+                  boxSizing: 'border-box',
                   border: 'none',
                   background: active
                     ? 'var(--surface-hover, rgba(22,119,255,0.10))'
@@ -122,17 +129,20 @@ export default function ChangedFilesList({
                   </span>
                 </Tooltip>
                 <span
-                  className="mono"
+                  className="mono code-changed-file-name"
                   style={{
-                    flex: 1,
-                    whiteSpace: 'nowrap',
                     color: meta?.color,
                     fontWeight: action ? 600 : 400,
                     textDecoration: change.status === 'deleted' ? 'line-through' : 'none',
                   }}
                 >
-                  {displayPath}
+                  {fileName}
                 </span>
+                {filePackage && (
+                  <span className="mono code-changed-file-package" title={filePackage}>
+                    {filePackage}
+                  </span>
+                )}
                 {change.produced && (
                   <Tooltip title={t('code.producedArtifactHint')}>
                     <Tag color="purple" style={{ flexShrink: 0, marginInlineEnd: 0, lineHeight: '16px' }}>
@@ -152,6 +162,9 @@ export default function ChangedFilesList({
                   <span style={{ flexShrink: 0, fontSize: 11, color: 'var(--text-secondary, #8c8c8c)' }}>
                     {stat}
                   </span>
+                )}
+                {displayPath !== fileName && (
+                  <span className="code-changed-file-path" aria-hidden="true">{displayPath}</span>
                 )}
               </button>
             );

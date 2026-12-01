@@ -8,6 +8,8 @@ import type { DiffViewerProps } from './DiffViewer';
 import { dbmlToMermaid } from '../model/dbmlToMermaid';
 import { render, screen, fireEvent, within, waitFor, act } from '@testing-library/react';
 import ChangedFilesList from './ChangedFilesList';
+import ChangedFilesTree from './ChangedFilesTree';
+import { CHANGED_FILES_VIEW_STORAGE_KEY } from '@domains/runtime/lib';
 import type { CodeChange, CodeRepositoryGroup, CodeTreeData, DataSourceAdapter, CodeSelectionContext, DiffResult, FileData } from '../model/types';
 import CodeFileTree from './CodeFileTree';
 import { CodeChangesWorkbench } from './CodeChangesWorkbench';
@@ -2607,4 +2609,233 @@ describe('FormArtifactEditor', () => {
     expect(typeof onChange.mock.calls.at(-1)?.[0]).toBe('string');
   });
 });
+});
+
+describe('CodeChangesWorkbench.viewToggle.test', () => {
+  function makeSource(changes: CodeChange[], repositories?: Array<{ alias: string; changes: CodeChange[] }>): DataSourceAdapter {
+    return {
+      fullTree: false,
+      loadChanges: async () => ({ changes, repositories, files_changed: changes.length, added: 0, removed: 0 }),
+      loadTree: async () => ({ nodes: [] }),
+      loadDiff: async () => ({ original_content: 'old', modified_content: 'new', patch: 'p' }),
+      loadFile: async () => ({ content: 'new' }),
+    } as DataSourceAdapter;
+  }
+
+  beforeEach(() => {
+    window.localStorage.removeItem(CHANGED_FILES_VIEW_STORAGE_KEY);
+  });
+
+  describe('changed files tree regressions', () => {
+    it('preserves expansion in other repositories when a directory is toggled', async () => {
+      const backend: CodeChange = {
+        path: 'backend/src/a.ts', repo_alias: 'backend', repo_path: 'src/a.ts', status: 'modified',
+      };
+      const frontend: CodeChange = {
+        path: 'frontend/app/b.ts', repo_alias: 'frontend', repo_path: 'app/b.ts', status: 'modified',
+      };
+      render(<ChangedFilesTree changes={[backend, frontend]} repositoryGroups={[
+        { alias: 'backend', changes: [backend] },
+        { alias: 'frontend', changes: [frontend] },
+      ]} />);
+      const backendSwitcher = screen.getByTitle('src').closest('.ant-tree-treenode')!
+        .querySelector('.ant-tree-switcher')!;
+      const frontendSwitcher = screen.getByTitle('app').closest('.ant-tree-treenode')!
+        .querySelector('.ant-tree-switcher')!;
+
+      fireEvent.click(backendSwitcher);
+      await waitFor(() => expect(screen.queryByTitle(backend.path)).not.toBeInTheDocument());
+      expect(screen.getByTitle(frontend.path)).toBeInTheDocument();
+
+      fireEvent.click(backendSwitcher);
+      await screen.findByTitle(backend.path);
+      expect(screen.getByTitle(frontend.path)).toBeInTheDocument();
+
+      fireEvent.click(frontendSwitcher);
+      await waitFor(() => expect(screen.queryByTitle(frontend.path)).not.toBeInTheDocument());
+      expect(screen.getByTitle(backend.path)).toBeInTheDocument();
+    });
+
+    const replacedFile: CodeChange[] = [
+      { path: 'src', status: 'deleted' },
+      { path: 'src/a.ts', status: 'added' },
+    ];
+
+    it('can collapse a directory that replaces a deleted file at the same path', async () => {
+      render(<ChangedFilesTree changes={replacedFile} />);
+      const directory = screen.getByText('src', { selector: '.code-tree-node-title' });
+      const switcher = directory.closest('.ant-tree-treenode')!.querySelector('.ant-tree-switcher')!;
+      expect(switcher).not.toHaveClass('ant-tree-switcher-noop');
+
+      fireEvent.click(switcher);
+      await waitFor(() => expect(screen.queryByTitle('src/a.ts')).not.toBeInTheDocument());
+      expect(screen.getByText('src', { selector: '.mono' })).toBeInTheDocument();
+
+      fireEvent.click(switcher);
+      await screen.findByTitle('src/a.ts');
+    });
+
+    it('selects only the deleted file when a directory exists at the same path', () => {
+      const onSelect = vi.fn();
+      render(<ChangedFilesTree changes={replacedFile} selectedPath="src" onSelect={onSelect} />);
+      const file = screen.getByText('src', { selector: '.mono' });
+      const selected = document.querySelectorAll('.ant-tree-node-selected');
+      expect(selected).toHaveLength(1);
+      expect(selected[0]).toContainElement(file);
+
+      fireEvent.click(screen.getByTitle('src/a.ts'));
+      expect(onSelect).toHaveBeenLastCalledWith('src/a.ts');
+      fireEvent.click(file);
+      expect(onSelect).toHaveBeenLastCalledWith('src');
+    });
+  });
+
+  describe('вид «список» с package', () => {
+    it('строка: имя файла слева, package справа, подсказка строки = полный путь', () => {
+      const change: CodeChange = {
+        path: 'backend/src/main/java/ru/hgd/sdlc/App.java',
+        repo_alias: 'backend',
+        repo_path: 'src/main/java/ru/hgd/sdlc/App.java',
+        status: 'modified',
+      };
+      render(
+        <ChangedFilesList
+          changes={[change]}
+          repositoryGroups={[{ alias: 'backend', changes: [change] }]}
+          selectedPath={null}
+          onSelect={() => {}}
+        />,
+      );
+      const row = document.querySelector('.code-changed-files button[title="backend/src/main/java/ru/hgd/sdlc/App.java"]');
+      expect(row).not.toBeNull();
+      expect(within(row as HTMLElement).getByText('App.java')).toBeInTheDocument();
+      expect(within(row as HTMLElement).getByText('src/main/java/ru/hgd/sdlc/')).toBeInTheDocument();
+    });
+
+    it('файл в корне репозитория: справа нет package', () => {
+      render(<ChangedFilesList changes={[{ path: 'README.md', status: 'modified' }]} selectedPath={null} onSelect={() => {}} />);
+      const row = document.querySelector('.code-changed-files button[title="README.md"]');
+      expect(row).not.toBeNull();
+      expect(within(row as HTMLElement).getByText('README.md')).toBeInTheDocument();
+      expect(row!.querySelector('.code-changed-file-package')).toBeNull();
+    });
+  });
+
+  describe('переключатель видов', () => {
+    it('дефолт — список: прежние селекторы .code-changed-files / button[title=path] работают', async () => {
+      const ds = makeSource([{ path: 'src/main/App.java', status: 'modified' }]);
+      render(<CodeChangesWorkbench dataSource={ds} />);
+      await screen.findByText('src/main/App.java');
+      expect(document.querySelector('.code-changed-files button[title="src/main/App.java"]')).not.toBeNull();
+    });
+
+    it('переключение дерево↔список меняет презентацию того же набора файлов', async () => {
+      const ds = makeSource([
+        { path: 'src/a.ts', status: 'modified' },
+        { path: 'docs/b.md', status: 'added' },
+      ]);
+      render(<CodeChangesWorkbench dataSource={ds} />);
+      await screen.findByText('src/a.ts');
+      expect(document.querySelector('.code-changed-files button[title="src/a.ts"]')).not.toBeNull();
+      fireEvent.click(screen.getByText('Tree'));
+      await waitFor(() => expect(document.querySelector('.code-changed-files button[title="src/a.ts"]')).toBeNull());
+      // В дереве оба файла видны листьями (подсказка листа = workspace-путь).
+      expect(screen.getByTitle('src/a.ts')).toBeInTheDocument();
+      expect(screen.getByTitle('docs/b.md')).toBeInTheDocument();
+      fireEvent.click(screen.getByText('List'));
+      await waitFor(() => expect(document.querySelector('.code-changed-files button[title="src/a.ts"]')).not.toBeNull());
+    });
+
+    it('выбор листа в дереве открывает тот же diff, что выбор в списке', async () => {
+      const ds = makeSource([{ path: 'src/nested/deep.ts', status: 'modified' }]);
+      const loadDiff = vi.spyOn(ds, 'loadDiff');
+      render(<CodeChangesWorkbench dataSource={ds} />);
+      await screen.findByText('src/nested/deep.ts');
+      fireEvent.click(screen.getByText('Tree'));
+      fireEvent.click(await screen.findByTitle('src/nested/deep.ts'));
+      await waitFor(() => expect(loadDiff).toHaveBeenCalledWith('src/nested/deep.ts'));
+    });
+  });
+
+  describe('паритет маркировок и фильтра', () => {
+    const markedChanges: CodeChange[] = [
+      { path: 'src/artifact.md', status: 'modified', produced: true },
+      { path: 'src/action.ts', status: 'modified' },
+      { path: 'src/plain.ts', status: 'modified' },
+    ];
+    const dirty = new Set(['src/artifact.md']);
+    const action = new Set(['src/action.ts']);
+
+    it('маркировки dirty/action/артефакта одинаковы в обоих видах', () => {
+      const { unmount } = render(
+        <ChangedFilesList
+          changes={markedChanges}
+          selectedPath={null}
+          onSelect={() => {}}
+          dirtyPaths={dirty}
+          actionPaths={action}
+        />,
+      );
+      expect(screen.getAllByTestId('dirty-badge')).toHaveLength(1);
+      expect(screen.getAllByTestId('action-badge')).toHaveLength(1);
+      expect(screen.getByText('artifact')).toBeInTheDocument();
+      unmount();
+      render(
+        <ChangedFilesTree
+          changes={markedChanges}
+          selectedPath={null}
+          onSelect={() => {}}
+          dirtyPaths={dirty}
+          actionPaths={action}
+        />,
+      );
+      expect(screen.getAllByTestId('dirty-badge')).toHaveLength(1);
+      expect(screen.getAllByTestId('action-badge')).toHaveLength(1);
+      expect(screen.getByText('artifact')).toBeInTheDocument();
+    });
+
+    const context: CodeSelectionContext = {
+      repositoryAlias: 'backend', filePath: 'src/a.ts', baseSha: 'a', headSha: 'b', diffSide: 'HEAD', selectedText: 'new',
+      range: { startLineNumber: 1, startColumn: 1, endLineNumber: 1, endColumn: 4 },
+    };
+    const filterName = /files with comments|gate.review.comments.filesWithComments/i;
+
+    it('фильтр «файлы с комментариями» не сбрасывается при переключении вида', async () => {
+      const ds = makeSource([
+        { path: 'backend/src/a.ts', status: 'modified' },
+        { path: 'frontend/src/b.ts', status: 'modified' },
+      ]);
+      render(<CodeChangesWorkbench dataSource={ds} commentContexts={[context]} />);
+      await screen.findByText('backend/src/a.ts');
+      fireEvent.click(screen.getByRole('checkbox', { name: filterName }));
+      expect(screen.queryByText('frontend/src/b.ts')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByText('Tree'));
+      await waitFor(() => expect(screen.getByTitle('backend/src/a.ts')).toBeInTheDocument());
+      expect(screen.queryByText('frontend/src/b.ts')).not.toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: filterName })).toBeChecked();
+    });
+  });
+
+  describe('дефолт и запоминание вида', () => {
+    it('без сохранённого значения — вид «список» и localStorage пуст', async () => {
+      const ds = makeSource([{ path: 'a.js', status: 'modified' }]);
+      render(<CodeChangesWorkbench dataSource={ds} />);
+      await screen.findByText('a.js');
+      expect(document.querySelector('.code-changed-files button[title="a.js"]')).not.toBeNull();
+      expect(window.localStorage.getItem(CHANGED_FILES_VIEW_STORAGE_KEY)).toBeNull();
+    });
+
+    it('после выбора «дерево» значение пишется в localStorage и читается при следующем монтировании', async () => {
+      const ds = makeSource([{ path: 'src/deep/file.ts', status: 'modified' }]);
+      const { unmount } = render(<CodeChangesWorkbench dataSource={ds} />);
+      await screen.findByText('src/deep/file.ts');
+      fireEvent.click(screen.getByText('Tree'));
+      expect(window.localStorage.getItem(CHANGED_FILES_VIEW_STORAGE_KEY)).toBe('tree');
+      unmount();
+      render(<CodeChangesWorkbench dataSource={ds} />);
+      await screen.findByTitle('src/deep/file.ts');
+      // Дерево активно: кнопок списка нет, лист дерева виден.
+      expect(document.querySelector('.code-changed-files button[title="src/deep/file.ts"]')).toBeNull();
+    });
+  });
 });

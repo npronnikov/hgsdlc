@@ -5,10 +5,12 @@ import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { filePaneWidth } from '../model/paneWidths';
 import ChangedFilesList from './ChangedFilesList';
+import ChangedFilesTree from './ChangedFilesTree';
 import CodeFileTree from './CodeFileTree';
 import FileEditorPane from './FileEditorPane';
 import type { InlineCodeThread } from './InlineCodeThreads';
 import { useCodeWorkbench } from '../hooks/useCodeWorkbench';
+import { readChangedFilesView, storeChangedFilesView, type ChangedFilesView } from '@domains/runtime/lib';
 import { diffBaseLabel, matchesAnyEditablePath } from '../model/codeReview';
 import type { CodeChange, CodeContextMenuContext, FileDiffContext, FileSelectionContext, CodeDecoration, DataSourceAdapter } from '../model/types';
 
@@ -160,6 +162,13 @@ export function CodeChangesWorkbench({
     }
   }, [hasEditableTab]);
   const [commentsOnly, setCommentsOnly] = useState(false);
+  // Вид панели изменённых файлов: «дерево» / «список» (дефолт «список»),
+  // инициализация из localStorage и сохранение выбора при смене.
+  const [changedView, setChangedView] = useState<ChangedFilesView>(() => readChangedFilesView());
+  const handleChangedViewChange = useCallback((value: ChangedFilesView) => {
+    setChangedView(value);
+    storeChangedFilesView(value);
+  }, []);
   const [diffMode, setDiffMode] = useState<DiffMode>('side-by-side');
   const surfaceRef = useRef<HTMLDivElement>(null);
   const [surfaceWidth, setSurfaceWidth] = useState(1440);
@@ -521,10 +530,24 @@ export function CodeChangesWorkbench({
           }}
         >
           <Segmented size="small" options={panelOptions} value={panel} onChange={handlePanelChange} block />
-          {panel === 'changes' && commentContexts !== undefined && (
-            <Checkbox checked={commentsOnly} onChange={event => setCommentsOnly(event.target.checked)}>
-              {t('gate.review.comments.filesWithComments')}
-            </Checkbox>
+          {panel !== 'tree' && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <Segmented
+                size="small"
+                data-testid="changed-files-view-toggle"
+                options={[
+                  { value: 'tree', label: t('code.viewTree') },
+                  { value: 'list', label: t('code.viewList') },
+                ]}
+                value={changedView}
+                onChange={(value) => handleChangedViewChange(value as ChangedFilesView)}
+              />
+              {panel === 'changes' && commentContexts !== undefined && (
+                <Checkbox checked={commentsOnly} onChange={event => setCommentsOnly(event.target.checked)}>
+                  {t('gate.review.comments.filesWithComments')}
+                </Checkbox>
+              )}
+            </div>
           )}
           <Space size={6} wrap>
             {baseLabel && <Tag color="blue" style={{ marginInlineEnd: 0 }}>{baseLabel}</Tag>}
@@ -537,6 +560,15 @@ export function CodeChangesWorkbench({
         <div style={{ flex: 1, minHeight: 0 }}>
           {panel === 'tree' ? (
             <CodeFileTree dataSource={dataSource} onSelectFile={handleTreeSelect} />
+          ) : changedView === 'tree' ? (
+            <ChangedFilesTree
+              changes={listChanges}
+              repositoryGroups={listRepositoryGroups}
+              selectedPath={wb.selectedPath}
+              onSelect={onSelectChange}
+              dirtyPaths={dirtyPaths}
+              actionPaths={actionPathSet}
+            />
           ) : (
             <ChangedFilesList
               changes={listChanges}

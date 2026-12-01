@@ -2991,7 +2991,9 @@
     "invalidJson": "Invalid JSON: {{message}}",
     "notHumanForm": "Content is not a valid human-form JSON.",
     "files": "Files",
-    "commentUnsavedSource": "Comments refer to the saved Source. Revert local edits before selecting text for a new comment. Replies remain available."
+    "commentUnsavedSource": "Comments refer to the saved Source. Revert local edits before selecting text for a new comment. Replies remain available.",
+    "viewTree": "Tree",
+    "viewList": "List"
   },
   "publishMode": {
     "noPublication": "No publication",
