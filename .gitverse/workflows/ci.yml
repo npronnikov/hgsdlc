@@ -88,8 +88,7 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       - name: Test
-        # Оставляем ресурс для jsdom и рендеринга тяжёлых форм на общем UI-раннере.
-        run: npx vitest run --maxWorkers=2 --minWorkers=1
+        run: npx vitest run
 
   # Сборка фронта едет на java-профиле: пик RSS vite build ≈ 3.75G
   # (NODE_OPTIONS=--max-old-space-size=4096 зашит в script "build") — ui-слот не выдержит.
@@ -129,14 +128,6 @@ jobs:
     needs: [backend-build, frontend-checks, frontend-build]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-
-      - name: Prepare backend classes
-        working-directory: backend
-        run: |
-          # GitVerse изолирует workspace задания, а /root/.gradle делит между раннерами.
-          export GRADLE_USER_HOME="$GITHUB_WORKSPACE/.gradle-e2e"
-          echo "GRADLE_USER_HOME=$GRADLE_USER_HOME" >> "$GITHUB_ENV"
-          ./gradlew classes --no-daemon --build-cache
 
       # Backend на H2, профиль e2e активирует стаб claude-агента (для ai-stub-agent теста).
       - name: Start backend (H2, e2e profile)
