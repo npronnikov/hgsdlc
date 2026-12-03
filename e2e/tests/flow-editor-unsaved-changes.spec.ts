@@ -43,6 +43,64 @@ test('a native hash change can be cancelled and retried without losing the draft
   await expect(page).toHaveURL(/#\/flows(?:\?|$)/);
 });
 
+test('cancelling a native hash replacement preserves the editor entry and confirming replaces it', async ({ page }) => {
+  await page.goto('/#/flows?codingAgent=claude');
+  const create = page.getByRole('link', { name: 'New Flow' });
+  await expect(create).toBeVisible();
+  const catalogUrl = page.url();
+  await create.click();
+  const id = page.getByRole('textbox', { name: 'Flow ID' });
+  await id.fill('unsaved-replace');
+  const editorUrl = page.url();
+  await page.evaluate(() => location.replace('#/projects'));
+  const dialog = leaveDialog(page);
+  await dialog.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(page).toHaveURL(editorUrl);
+  await expect(id).toHaveValue('unsaved-replace');
+
+  await page.evaluate(() => location.replace('#/projects'));
+  await dialog.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(page.getByRole('button', { name: /New project/ })).toBeVisible();
+  await expect(page).toHaveURL(/#\/projects$/);
+  await page.goBack();
+  await expect(page).toHaveURL(catalogUrl);
+  await expect(create).toBeVisible();
+});
+
+test.describe('logout with an unsaved draft', () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test('keeps the session on cancel and logs out once on discard', async ({ page }) => {
+    await page.goto('/#/login');
+    await page.getByLabel('Username').fill(process.env.E2E_USER || 'admin');
+    await page.getByLabel('Password').fill(process.env.E2E_PASSWORD || 'admin');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page).toHaveURL(/#\/overview$/);
+    await page.goto('/#/flows/create');
+    const id = page.getByRole('textbox', { name: 'Flow ID' });
+    await id.fill('unsaved-logout');
+    let logoutRequests = 0;
+    page.on('request', req => {
+      if (new URL(req.url()).pathname === '/api/auth/logout') logoutRequests++;
+    });
+    const chooseLogout = async () => {
+      await page.locator('.profile-menu-trigger').hover();
+      await page.getByRole('menuitem', { name: /\bLogout$/ }).click();
+    };
+    await chooseLogout();
+    const dialog = leaveDialog(page);
+    await dialog.getByRole('button', { name: 'Keep editing' }).click();
+    await expect(page).toHaveURL(/#\/flows\/create$/);
+    await expect(id).toHaveValue('unsaved-logout');
+    expect(logoutRequests).toBe(0);
+    await chooseLogout();
+    await dialog.getByRole('button', { name: 'Discard changes' }).click();
+    await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible();
+    await expect(page).toHaveURL(/#\/login$/);
+    expect(logoutRequests).toBe(1);
+  });
+});
+
 test('an unfinished custom handler survives cancelled navigation', async ({ page, request }) => {
   await openDraft(page, request, 'smoke');
   await page.getByRole('button', { name: /Add handler$/ }).click();

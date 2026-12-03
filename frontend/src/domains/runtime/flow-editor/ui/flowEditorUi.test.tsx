@@ -138,6 +138,7 @@ vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
   return {
     ...actual,
+    useBlocker: () => ({ state: 'unblocked' }),
     useLocation: () => ({ pathname: `/flows/${testState.flowId}` }),
     useNavigate: () => vi.fn(),
     useParams: () => ({ flowId: testState.flowId }),

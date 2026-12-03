@@ -1155,7 +1155,9 @@ export function FlowEditorPage(): JSX.Element {
 
   return (
     <div className={`flow-editor-page${flowMeta.scope === 'team' ? ' team-scope-page' : ''}`}>
-      {permissionVisible && editor.hasUnsavedChanges(showYaml || yamlDirtyRef.current ? yamlEditorValue : undefined) && <FlowEditorLeaveDialog />}
+      {permissionVisible && (
+        <FlowEditorLeaveDialog dirty={editor.hasUnsavedChanges(showYaml || yamlDirtyRef.current ? yamlEditorValue : undefined)} />
+      )}
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
           <Space>

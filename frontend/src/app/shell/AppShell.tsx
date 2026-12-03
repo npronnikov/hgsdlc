@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState, type ReactNode } from 'react';
+import { Suspense, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { Alert, Button, Layout, Menu, Space, Avatar, Typography, Dropdown, Spin, type MenuProps } from 'antd';
 import {
   ApartmentOutlined,
@@ -47,6 +47,10 @@ import { VersionModal } from './versionModal';
 
 const { Header, Sider, Content } = Layout;
 const { Text } = Typography;
+
+export interface ShellOutletContext {
+  confirmLogout: MutableRefObject<((logout: () => Promise<void>) => void) | null>;
+}
 
 interface NavItem {
   key: string;
@@ -127,6 +131,7 @@ function shortRunId(runId: string | null | undefined): string {
 
 export function AppShell(): JSX.Element {
   const location = useLocation();
+  const confirmLogout: ShellOutletContext['confirmLogout'] = useRef(null);
   const { user, logout, refreshUser, permissionsLoading, permissionsError } = useAuth();
   const { isDark, toggleMode } = useThemeMode();
   const { t } = useTranslation();
@@ -376,7 +381,8 @@ export function AppShell(): JSX.Element {
                   if (key === 'language-ru' || key === 'language-en') {
                     void setLocale(key === 'language-ru' ? 'ru' : 'en');
                   } else if (key === 'logout') {
-                    void logout();
+                    if (confirmLogout.current) confirmLogout.current(logout);
+                    else void logout();
                   } else if (key === 'toggle-theme') {
                     toggleMode();
                   } else if (key === 'version') {
@@ -535,7 +541,7 @@ export function AppShell(): JSX.Element {
                 </div>
               )}
             >
-              <Outlet />
+              <Outlet context={{ confirmLogout } satisfies ShellOutletContext} />
             </Suspense>
           </Content>
         </Layout>
