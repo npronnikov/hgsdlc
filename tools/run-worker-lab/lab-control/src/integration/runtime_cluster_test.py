@@ -37,8 +37,9 @@ class Panel:
             ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO lab_observer
         """)
         test_worker_env = {
-            "LAB_WORKER_TEST_CONTROLS": "true", "LAB_WORKER_POLL_MS": "250",
-            "LAB_WORKER_STALE_MS": "2500", "LAB_OBSERVER_USER": "lab_observer",
+            "LAB_WORKER_TEST_CONTROLS": "true", "RUNTIME_WORKER_HEARTBEAT_INTERVAL": "250ms",
+            "RUNTIME_WORKER_QUEUE_POLL_INTERVAL": "350ms", "RUNTIME_WORKER_HEARTBEAT_STALE_AFTER": "2500ms",
+            "LAB_OBSERVER_USER": "lab_observer",
             "LAB_OBSERVER_PASSWORD": observer_password, "LAB_DB_USER": "worker_lab",
             "LAB_JDBC_URL": self.db.url("worker_cluster"), "LAB_ROOT": str(root / "panel"),
             "LAB_WORKER_JAR": str(CLUSTER_JAR), "LAB_WORKERS": "2",

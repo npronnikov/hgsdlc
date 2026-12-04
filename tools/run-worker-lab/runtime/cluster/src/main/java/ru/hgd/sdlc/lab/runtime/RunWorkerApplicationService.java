@@ -8,8 +8,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.scheduling.annotation.SchedulingConfigurer;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import org.springframework.scheduling.config.ScheduledTaskRegistrar;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
@@ -37,7 +38,7 @@ import java.util.function.Supplier;
 
 @Service
 @Slf4j
-public class RunWorkerApplicationService {
+public class RunWorkerApplicationService implements SchedulingConfigurer {
     private static final String REQUEST_STOP = """
             UPDATE runs SET status='STOPPING', stop_requested_by=?, stop_requested_at=clock_timestamp(),
                             resource_version=resource_version+1
@@ -65,6 +66,8 @@ public class RunWorkerApplicationService {
     private final RunLockTrace locks;
     private final ThreadPoolTaskExecutor pool;
     private final String secret;
+    private final Duration heartbeatInterval;
+    private final Duration queuePollInterval;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(500)).build();
     private final ConcurrentHashMap<UUID, LocalTask> inFlight = new ConcurrentHashMap<>();
     private final ExecutorService control = Executors.newSingleThreadExecutor();
@@ -76,7 +79,9 @@ public class RunWorkerApplicationService {
                                        AcpProcessGroups processGroups,
                                        ExecutionRunRepository runs, JdbcTemplate db, TransactionTemplate transactions, RunLockTrace locks,
                                        @Qualifier("applicationTaskExecutor") ThreadPoolTaskExecutor pool,
-                                       @Value("${lab.worker.secret}") String secret) {
+                                       @Value("${lab.worker.secret}") String secret,
+                                       @Value("${runtime.worker.heartbeat-interval:${lab.worker.poll-ms:60s}}") Duration heartbeatInterval,
+                                       @Value("${runtime.worker.queue-poll-interval:${lab.worker.poll-ms:30s}}") Duration queuePollInterval) {
         this.registry = registry;
         this.workspace = workspace;
         this.gates = gates;
@@ -93,6 +98,8 @@ public class RunWorkerApplicationService {
         this.locks = locks;
         this.pool = pool;
         this.secret = secret;
+        this.heartbeatInterval = heartbeatInterval;
+        this.queuePollInterval = queuePollInterval;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -103,12 +110,23 @@ public class RunWorkerApplicationService {
             reconcile(get(id));
         }
         registry.ready();
+        discover();
     }
 
-    @Scheduled(fixedDelayString = "${lab.worker.poll-ms:350}")
+    @Override
+    public void configureTasks(ScheduledTaskRegistrar registrar) {
+        registrar.addFixedDelayTask(this::refreshHeartbeat, heartbeatInterval);
+        registrar.addFixedDelayTask(this::discover, queuePollInterval);
+    }
+
+    private void refreshHeartbeat() {
+        if (registry.isReady() && !controls.disabled(WorkerTestControls.Point.HEARTBEAT, registry.incarnation())) {
+            registry.heartbeat();
+        }
+    }
+
     void discover() {
-        if (!registry.isReady()) return;
-        if (!controls.disabled(WorkerTestControls.Point.HEARTBEAT, registry.incarnation()) && !registry.heartbeat()) return;
+        if (!registry.isRegisteredReady()) return;
         for (UUID id : registry.expiredAssignments()) {
             if (registry.reassignCreated(id)) wake(id);
         }

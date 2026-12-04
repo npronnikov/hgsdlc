@@ -18,6 +18,7 @@ import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 
@@ -45,13 +46,14 @@ public class WorkerRegistryService {
                                  @Qualifier("applicationTaskExecutor") ThreadPoolTaskExecutor executor,
                                  @Value("${lab.worker.id}") String workerId,
                                  @Value("${lab.worker.workspace}") Path workspace,
-                                 @Value("${lab.worker.stale-ms:4000}") long staleMs) throws IOException {
+                                 @Value("${runtime.worker.heartbeat-stale-after:${lab.worker.stale-ms:120s}}")
+                                 Duration heartbeatStaleAfter) throws IOException {
         this.db = db;
         this.transactions = transactions;
         this.locks = locks;
         this.workerId = workerId;
         this.workspace = Files.createDirectories(workspace).toRealPath();
-        this.staleMs = staleMs;
+        this.staleMs = heartbeatStaleAfter.toMillis();
         this.executor = executor;
         this.externalGates = externalGates;
         lease = FileChannel.open(this.workspace.resolve(".worker-lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
@@ -110,6 +112,12 @@ public class WorkerRegistryService {
     public String workerId() { return workerId; }
     public UUID incarnation() { return incarnation; }
     public boolean isReady() { return ready; }
+
+    boolean isRegisteredReady() {
+        return ready && Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM run_workers WHERE worker_id=? AND incarnation_id=? AND ready)
+                """, Boolean.class, workerId, incarnation));
+    }
 
     public boolean hasReadyWorkers() {
         return Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM run_workers w WHERE " + FRESH + ")",

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,10 +21,12 @@ public class ObservationReaderAdapter {
     private final ObjectMapper json;
     private final long staleMs;
 
-    public ObservationReaderAdapter(JdbcTemplate jdbc, ObjectMapper json, @Value("${LAB_WORKER_STALE_MS:4000}") long staleMs) {
+    public ObservationReaderAdapter(JdbcTemplate jdbc, ObjectMapper json,
+                                    @Value("${runtime.worker.heartbeat-stale-after:${lab.worker.stale-ms:120s}}")
+                                    Duration heartbeatStaleAfter) {
         this.jdbc = jdbc;
         this.json = json;
-        this.staleMs = staleMs;
+        this.staleMs = heartbeatStaleAfter.toMillis();
     }
 
     public List<Map<String, Object>> workers() {
