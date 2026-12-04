@@ -292,16 +292,16 @@ export function validateFlowIssues(
         errors.push(t('flowEditor.valExternalGateHandlerRequired', { nodeId: node.id, handler: 'on_timeout' }));
       }
     }
-    if (data.skillRefs && data.skillRefs.length > 0 && kind !== 'ai') {
+    if (Array.isArray(data.skillRefs) && data.skillRefs.length > 0 && kind !== 'ai') {
       errors.push(t('flowEditor.valSkillRefsAiOnly', { nodeId: node.id }));
     }
-    if (data.subagentRefs && data.subagentRefs.length > 0 && kind !== 'ai') {
+    if (Array.isArray(data.subagentRefs) && data.subagentRefs.length > 0 && kind !== 'ai') {
       errors.push(t('flowEditor.valSubagentRefsAiOnly', { nodeId: node.id }));
     }
-    if (data.mcpRefs && data.mcpRefs.length > 0 && kind !== 'ai') {
+    if (Array.isArray(data.mcpRefs) && data.mcpRefs.length > 0 && kind !== 'ai') {
       errors.push(t('flowEditor.valMcpRefsAiOnly', { nodeId: node.id }));
     }
-    if (data.skillRefs && skillsByCanonical.size > 0) {
+    if (Array.isArray(data.skillRefs) && skillsByCanonical.size > 0) {
       data.skillRefs.forEach((ref) => {
         const skill = skillsByCanonical.get(ref);
         if (!skill) {
@@ -316,7 +316,7 @@ export function validateFlowIssues(
         }
       });
     }
-    if (data.subagentRefs && subagentsByCanonical.size > 0) {
+    if (Array.isArray(data.subagentRefs) && subagentsByCanonical.size > 0) {
       data.subagentRefs.forEach((ref) => {
         const subagent = subagentsByCanonical.get(ref);
         if (!subagent) {

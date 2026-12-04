@@ -2586,6 +2586,23 @@ describe('flowValidator mcp refs', () => {
 });
 
 describe('flowValidator structured issues', () => {
+  it.each(['skillRefs', 'subagentRefs'])('continues local validation for scalar %s', field => {
+    const node = nodeWithMutation('src/App.java');
+    const invalidNode = { ...node, data: { ...node.data, [field]: 'github' } };
+    const meta = baseMeta({ failureNodeId: 'ai' });
+    const catalog = [{
+      key: 'github', name: 'GitHub', description: '', scope: 'global', version: '1.0',
+      canonical: 'github', status: 'published', codingAgent: 'codex',
+    }];
+
+    const issues = validateFlowIssues([invalidNode, terminalNode()], meta, catalog, catalog);
+
+    expect(issues).toContainEqual({
+      message: 'failure_node_id must reference terminal node: ai',
+      nodeId: 'ai',
+    });
+  });
+
   it('associates a node validation issue with the node that caused it', () => {
     const issues = validateFlowIssues(
       [
