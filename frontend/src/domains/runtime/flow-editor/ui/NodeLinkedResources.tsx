@@ -38,6 +38,11 @@ function renderItemRow(ref: string, catalog: ReadonlyArray<CatalogItem>): JSX.El
   );
 }
 
+function getResourceRefs(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((ref): ref is string => typeof ref === 'string');
+}
+
 export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.Element | null {
   const { t } = useTranslation();
   const {
@@ -57,6 +62,9 @@ export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.E
   }
 
   const data = (selectedNode?.data ?? {}) as Record<string, unknown>;
+  const skillRefs = getResourceRefs(data.skillRefs);
+  const subagentRefs = getResourceRefs(data.subagentRefs);
+  const mcpRefs = getResourceRefs(data.mcpRefs);
 
   return (
     <>
@@ -68,13 +76,13 @@ export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.E
         <Select
           mode="multiple"
           options={skillOptions}
-          value={(data.skillRefs as string[]) || []}
+          value={skillRefs}
           disabled={isReadOnly}
           onChange={(value: string[]) => updateSelectedNode({ skillRefs: value })}
           placeholder={t('flowEditor.phSelectSkills')}
         />
         <List
-          dataSource={(data.skillRefs as string[]) || []}
+          dataSource={skillRefs}
           locale={{ emptyText: t('flowEditor.emptyNoLinkedSkills') }}
           renderItem={(ref: string) => renderItemRow(ref, skillsCatalog)}
         />
@@ -87,13 +95,13 @@ export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.E
         <Select
           mode="multiple"
           options={subagentOptions}
-          value={(data.subagentRefs as string[]) || []}
+          value={subagentRefs}
           disabled={isReadOnly}
           onChange={(value: string[]) => updateSelectedNode({ subagentRefs: value })}
           placeholder={t('flowEditor.phSelectSubagents')}
         />
         <List
-          dataSource={(data.subagentRefs as string[]) || []}
+          dataSource={subagentRefs}
           locale={{ emptyText: t('flowEditor.emptyNoLinkedSubagents') }}
           renderItem={(ref: string) => renderItemRow(ref, subagentsCatalog)}
         />
@@ -108,13 +116,13 @@ export function NodeLinkedResources({ editor }: NodeLinkedResourcesProps): JSX.E
           showSearch
           optionFilterProp="label"
           options={mcpServerOptions}
-          value={(data.mcpRefs as string[]) || []}
+          value={mcpRefs}
           disabled={isReadOnly}
           onChange={(value: string[]) => updateSelectedNode({ mcpRefs: value })}
           placeholder={t('flowEditor.phSelectMcp')}
         />
         <List
-          dataSource={(data.mcpRefs as string[]) || []}
+          dataSource={mcpRefs}
           locale={{ emptyText: t('flowEditor.emptyNoMcpRefs') }}
           renderItem={(ref: string) => renderItemRow(ref, mcpServersCatalog)}
         />

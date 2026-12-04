@@ -2449,7 +2449,9 @@ describe('server assignment controls', () => {
 });
 
 describe('NodeLinkedResources.test', () => {
-function createEditor(): UseFlowEditorResult {
+function createEditor(
+  refs: Partial<Record<'skillRefs' | 'subagentRefs' | 'mcpRefs', unknown>> = {},
+): UseFlowEditorResult {
   return {
     selectedNode: {
       id: 'ai-1',
@@ -2460,6 +2462,7 @@ function createEditor(): UseFlowEditorResult {
         skillRefs: [],
         subagentRefs: [],
         mcpRefs: [],
+        ...refs,
       },
     },
     selectedNodeKind: 'ai',
@@ -2500,6 +2503,20 @@ describe('NodeLinkedResources', () => {
     await user.click(screen.getByRole('option', { name: 'qwe' }));
     expect(editor.updateSelectedNode).toHaveBeenCalledWith({ mcpRefs: ['qwe'] });
   });
+
+  it('keeps valid MCP refs visible when a YAML list item is empty', () => {
+  render(<NodeLinkedResources editor={createEditor({ mcpRefs: [null, 'github'] })} />);
+
+  it.each(['', false, 0, 'github'])('shows empty resource lists for scalar refs (%j)', scalar => {
+    const editor = createEditor({ skillRefs: scalar, subagentRefs: scalar, mcpRefs: scalar });
+    render(<NodeLinkedResources editor={editor} />);
+
+    expect(screen.getAllByRole('combobox')).toHaveLength(3);
+    expect(screen.queryByText('Repository context')).not.toBeInTheDocument();
+  });
+
+  expect(screen.getByText('Repository context')).toBeInTheDocument();
+});
 });
 });
 

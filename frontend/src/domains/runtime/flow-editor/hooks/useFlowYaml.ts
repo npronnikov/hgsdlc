@@ -266,15 +266,15 @@ export function buildFlowYamlFromGraph(
         lines.push(`      attempts: ${attempts}`);
       }
     }
-    if (data.skillRefs && data.skillRefs.length > 0) {
+    if (Array.isArray(data.skillRefs) && data.skillRefs.length > 0) {
       lines.push('    skill_refs:');
       data.skillRefs.forEach((ref) => lines.push(`      - ${yamlScalar(ref)}`));
     }
-    if (data.subagentRefs && data.subagentRefs.length > 0) {
+    if (Array.isArray(data.subagentRefs) && data.subagentRefs.length > 0) {
       lines.push('    subagent_refs:');
       data.subagentRefs.forEach((ref) => lines.push(`      - ${yamlScalar(ref)}`));
     }
-    if (data.mcpRefs && data.mcpRefs.length > 0) {
+    if (Array.isArray(data.mcpRefs) && data.mcpRefs.length > 0) {
       lines.push('    mcp_refs:');
       data.mcpRefs.forEach((ref) => lines.push(`      - ${yamlScalar(ref)}`));
     }
