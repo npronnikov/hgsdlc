@@ -249,47 +249,82 @@ public class RunPublishService {
 
     private void publishRunAfterWorkspaceCheck(UUID runId, RunEntity run,
             List<RunRepositoryWorkspace> repositories) {
-            Map<String, String> publishCommitShas = new LinkedHashMap<>();
-            ensureOnWorkBranch(run, repositories);
-            configureLocalGitIdentity(run, repositories);
+        List<RunRepositoryWorkspace> changed = new ArrayList<>();
+        PrResult primaryPr = null;
+        ensureOnWorkBranch(run, repositories);
+        configureLocalGitIdentity(run, repositories);
 
-            ProjectPublicationTemplatesResult templates = projectPublicationTemplateService.resolveEffectiveTemplates(run.getProjectId());
-            publishCommitShas = createFinalCommits(run, repositories, templates);
-            publishPipelineTxService.markPublishCommitSucceeded(runId, publishCommitShas.values().stream().findFirst().orElse(null));
+        ProjectPublicationTemplatesResult templates = projectPublicationTemplateService.resolveEffectiveTemplates(run.getProjectId());
+        Map<String, String> publishCommitShas = createFinalCommits(run, repositories, templates);
+        publishPipelineTxService.markPublishCommitSucceeded(runId, publishCommitShas.values().stream().findFirst().orElse(null));
 
-            if (run.getPublishMode() == RunPublishMode.DIRECT_PUSH) {
-                run = getRun(runId);
-                pushTargetBranchDirect(run, repositoriesForRun(run));
-                markRepositoryPushSucceeded(run.getId(), repositories, publishCommitShas, RunPublishStatus.SKIPPED, null);
-                publishPipelineTxService.markPublishPushSucceeded(runId);
-            } else if (run.getPublishMode() == RunPublishMode.PR || run.getPublishMode() == RunPublishMode.BRANCH) {
-                run = getRun(runId);
-                pushWorkBranch(run, repositoriesForRun(run));
-                markRepositoryPushSucceeded(run.getId(), repositories, publishCommitShas, RunPublishStatus.PENDING, null);
-                publishPipelineTxService.markPublishPushSucceeded(runId);
-            }
-
-            if (run.getPublishMode() == RunPublishMode.PR) {
-                run = getRun(runId);
-                List<RunRepositoryWorkspace> prRepositories = repositoriesForRun(run);
-                PrResult primaryPr = null;
-                for (RunRepositoryWorkspace repository : prRepositories) {
-                    PrResult pr = createOrFindPullRequest(run, repository, templates);
-                    markRepositoryPushSucceeded(run.getId(), List.of(repository), publishCommitShas, RunPublishStatus.SUCCEEDED, pr);
-                    if (primaryPr == null) {
-                        primaryPr = pr;
-                    }
-                }
-                publishPipelineTxService.markPublishPrSucceeded(runId, primaryPr.url(), primaryPr.number());
-                // PR-группа (1 или N репозиториев) открыта: мёрдж выполняют люди в SCM-хосте —
-                // ран ждёт в AWAITING_MERGE, RunPrStateService завершит его (COMPLETED),
-                // когда все PR группы будут смёрджены
-                publishPipelineTxService.markPublishAwaitingMerge(runId);
-                stopProcessQuietly(runId, "run published");
-                return;
-            }
-
+        if (run.getPublishMode() == RunPublishMode.LOCAL) {
             markPublishCompletedAndStop(runId);
+            return;
+        }
+        for (RunRepositoryWorkspace repository : repositories) {
+            String sha = publishCommitShas.get(repository.alias());
+            boolean publishChanges;
+            try {
+                publishChanges = hasPublishChanges(run, repository, sha);
+            } catch (PublishException ex) {
+                var existing = runRepositoryRepository.findByRunIdAndAlias(runId, repository.alias());
+                runRepositoryRepository.updatePublishState(runId, repository.alias(), RunPublishStatus.FAILED,
+                        RunPublishStatus.SKIPPED, RunPublishStatus.SKIPPED, sha,
+                        existing.map(RunRepositoryEntity::getPrUrl).orElse(null),
+                        existing.map(RunRepositoryEntity::getPrNumber).orElse(null));
+                throw ex;
+            }
+            if (publishChanges) {
+                changed.add(repository);
+                continue;
+            }
+            Optional<RunRepositoryEntity> stored = runRepositoryRepository.findByRunIdAndAlias(runId, repository.alias());
+            String url = stored.map(RunRepositoryEntity::getPrUrl).orElse(null);
+            Integer number = stored.map(RunRepositoryEntity::getPrNumber).orElse(null);
+            boolean trackPr = run.getPublishMode() == RunPublishMode.PR && url != null && !isExistingPrClosed(run, url);
+            runRepositoryRepository.updatePublishState(runId, repository.alias(), RunPublishStatus.SUCCEEDED,
+                    RunPublishStatus.SKIPPED, trackPr ? RunPublishStatus.SUCCEEDED : RunPublishStatus.SKIPPED,
+                    sha, trackPr ? url : null, trackPr ? number : null);
+            if (trackPr && primaryPr == null) {
+                primaryPr = new PrResult(url, number);
+            }
+        }
+        if (changed.isEmpty() && primaryPr == null) {
+            markPublishCompletedAndStop(runId);
+            return;
+        }
+        if (run.getPublishMode() == RunPublishMode.DIRECT_PUSH) {
+            run = getRun(runId);
+            pushTargetBranchDirect(run, changed);
+            markRepositoryPushSucceeded(run.getId(), changed, publishCommitShas, RunPublishStatus.SKIPPED, null);
+            publishPipelineTxService.markPublishPushSucceeded(runId);
+        } else if (!changed.isEmpty()) {
+            run = getRun(runId);
+            pushWorkBranch(run, changed);
+            markRepositoryPushSucceeded(run.getId(), changed, publishCommitShas, RunPublishStatus.PENDING, null);
+            publishPipelineTxService.markPublishPushSucceeded(runId);
+        }
+
+        if (run.getPublishMode() == RunPublishMode.PR) {
+            run = getRun(runId);
+            for (RunRepositoryWorkspace repository : changed) {
+                PrResult pr = createOrFindPullRequest(run, repository, templates);
+                markRepositoryPushSucceeded(run.getId(), List.of(repository), publishCommitShas, RunPublishStatus.SUCCEEDED, pr);
+                if (primaryPr == null) {
+                    primaryPr = pr;
+                }
+            }
+            publishPipelineTxService.markPublishPrSucceeded(runId, primaryPr.url(), primaryPr.number());
+            // PR-группа (1 или N репозиториев) открыта: мёрдж выполняют люди в SCM-хосте —
+            // ран ждёт в AWAITING_MERGE, RunPrStateService завершит его (COMPLETED),
+            // когда все PR группы будут смёрджены
+            publishPipelineTxService.markPublishAwaitingMerge(runId);
+            stopProcessQuietly(runId, "run published");
+            return;
+        }
+
+        markPublishCompletedAndStop(runId);
     }
 
     private void markPublishCompletedAndStop(UUID runId) {
@@ -368,8 +403,8 @@ public class RunPublishService {
                         RunPublishStatus.PENDING,
                         RunPublishStatus.PENDING,
                         commitSha,
-                        null,
-                        null
+                        existingRepository.map(RunRepositoryEntity::getPrUrl).orElse(null),
+                        existingRepository.map(RunRepositoryEntity::getPrNumber).orElse(null)
                 );
             }
         }
@@ -407,40 +442,25 @@ public class RunPublishService {
         if (commitSha == null) {
             throw new PublishException("commit", "FINAL_COMMIT_SHA_MISSING", "Failed to resolve final commit sha");
         }
-        commitSha = normalizeSha(commitSha);
-        if (run.getPublishMode() == RunPublishMode.PR && !hasChanges) {
-            ensurePrHasCommitsToPublish(run, repository, commitSha);
-        }
-        return commitSha;
+        return normalizeSha(commitSha);
     }
 
-    /**
-     * Пустой PR ловим сами, а не ошибкой SCM-хоста. «Нечего публиковать» — это не равенство SHA,
-     * а достижимость HEAD из целевой ветки: если работу уже влили мёрдж-коммитом, SHA различаются,
-     * но коммитов между base и head нет и хост откажет. Target читаем с remote — локальный ref
-     * заморожен на момент клона (--single-branch), по нему свежий мёрдж не виден.
-     */
-    private void ensurePrHasCommitsToPublish(RunEntity run, RunRepositoryWorkspace repository, String headSha) {
+    private boolean hasPublishChanges(RunEntity run, RunRepositoryWorkspace repository, String headSha) {
         String targetSha = resolvePublishTargetSha(run, repository);
         if (targetSha == null) {
-            return;
+            throw new PublishException("commit", "PUBLISH_TARGET_UNKNOWN", "Cannot resolve target for " + repository.alias());
         }
-        CommandResult contained = runGit(
-                run,
-                repository.root(),
-                "final_target_ancestor",
-                List.of("git", "-C", repository.root().toString(), "merge-base", "--is-ancestor", headSha, targetSha)
-        );
-        if (contained.exitCode() == 0) {
-            throw new PublishException("commit", "NO_CHANGES_TO_PUBLISH", "Work branch has no commits to publish");
-        }
+        CommandResult diff = runGit(run, repository.root(), "final_publish_diff",
+                List.of("git", "-C", repository.root().toString(), "diff", "--quiet", "--no-ext-diff",
+                        targetSha + "..." + headSha, "--"));
+        return switch (diff.exitCode()) {
+            case 0 -> false;
+            case 1 -> true;
+            default -> throw new PublishException("commit", "PUBLISH_DIFF_FAILED",
+                    "Cannot compare work branch with target for " + repository.alias());
+        };
     }
 
-    /**
-     * Сначала состояние целевой ветки на remote (fetch отдаёт FETCH_HEAD), при недоступности remote —
-     * локальные ref'ы. Деградация до прежней локальной проверки лучше, чем падение публикации из-за
-     * сети: не распознав «нечего публиковать», мы лишь вернёмся к ошибке хоста, а не сломаем рабочий PR.
-     */
     private String resolvePublishTargetSha(RunEntity run, RunRepositoryWorkspace repository) {
         try {
             String fetched = TextUtil.trimToNull(
@@ -472,13 +492,6 @@ public class RunPublishService {
         return rawSha.split("\\R", 2)[0].trim().toLowerCase(Locale.ROOT);
     }
 
-    /**
-     * Повтор публикации после сбоя push/PR: коммит прошлой попытки зафиксирован как SUCCEEDED,
-     * поэтому стадию commit мы не переигрываем — но сохранённый SHA мог перестать быть головой
-     * ветки (в воркспейс добавили коммит), а push отправляет именно HEAD. Синхронизируем
-     * сохранённое значение с фактическим HEAD; если HEAD не читается, оставляем прежний SHA —
-     * retry не должен падать из-за уточнения диагностики.
-     */
     private String refreshPublishedHead(
             RunEntity run, RunRepositoryWorkspace repository, RunRepositoryEntity stored, String storedCommitSha
     ) {
@@ -490,7 +503,7 @@ public class RunPublishService {
         );
         String headSha = TextUtil.trimToNull(head.stdout());
         if (head.exitCode() != 0 || headSha == null) {
-            return storedCommitSha;
+            throw new PublishException("commit", "FINAL_COMMIT_SHA_MISSING", "Cannot resolve HEAD for " + repository.alias());
         }
         headSha = normalizeSha(headSha);
         if (headSha.equalsIgnoreCase(storedCommitSha)) {
@@ -653,6 +666,9 @@ public class RunPublishService {
             RunPublishStatus prStatus = existing
                     .map(RunRepositoryEntity::getPrStatus)
                     .orElse(RunPublishStatus.PENDING);
+            if (pushStatus == RunPublishStatus.SKIPPED && publishStatus == RunPublishStatus.SUCCEEDED) {
+                continue;
+            }
             if (failureReached) {
                 if ("commit".equals(step)) {
                     publishStatus = RunPublishStatus.SKIPPED;
@@ -778,8 +794,12 @@ public class RunPublishService {
                 .map(RunRepositoryEntity::getPrUrl)
                 .map(TextUtil::trimToNull)
                 .orElse(null);
-        if (existingPrUrl != null && !isExistingPrRejected(run, existingPrUrl)) {
-            return new PrResult(existingPrUrl, existingRepository.map(RunRepositoryEntity::getPrNumber).orElse(null));
+        if (existingPrUrl != null) {
+            if (!isExistingPrClosed(run, existingPrUrl)) {
+                return new PrResult(existingPrUrl, existingRepository.map(RunRepositoryEntity::getPrNumber).orElse(null));
+            }
+            publishPipelineTxService.appendPublishAuditEvent(run.getId(), "publish_stale_pr_recreated",
+                    Map.of("stale_pr_url", existingPrUrl));
         }
 
         ScmProviderConfig providerConfig = resolveRunScmProvider(run);
@@ -825,7 +845,7 @@ public class RunPublishService {
      * конфига провайдера, SCM молчит) означает «не устарел»: без проверки retry остаётся
      * рабочим, как раньше.
      */
-    private boolean isExistingPrRejected(RunEntity run, String prUrl) {
+    private boolean isExistingPrClosed(RunEntity run, String prUrl) {
         try {
             PrCoordinates coordinates = scmPrService.parsePrUrl(prUrl);
             ScmProviderConfig providerConfig = resolveRunScmProvider(run);
@@ -839,15 +859,7 @@ public class RunPublishService {
                 return false;
             }
             PrState state = scmPrService.fetchPrState(coordinates, token, provider, apiBaseUrl, providerConfig.getUsername());
-            boolean rejected = state != null && state.closed() && !state.merged();
-            if (rejected) {
-                publishPipelineTxService.appendPublishAuditEvent(
-                        run.getId(),
-                        "publish_stale_pr_recreated",
-                        Map.of("stale_pr_url", prUrl)
-                );
-            }
-            return rejected;
+            return state != null && (state.closed() || state.merged());
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             return false;

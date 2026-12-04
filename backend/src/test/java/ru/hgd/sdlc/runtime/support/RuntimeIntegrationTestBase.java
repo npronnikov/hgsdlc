@@ -581,6 +581,48 @@ public abstract class RuntimeIntegrationTestBase {
         return null;
     }
 
+    protected String publicationGateFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Publication gate
+                status: published
+                start_node_id: review
+                failure_node_id: complete
+                nodes:
+                  - id: review
+                    title: Review
+                    type: human_approval
+                    execution_context: []
+                    instruction: Review changes.
+                    produced_artifacts: []
+                    expected_mutations: []
+                    assignee: TEAM_MEMBER
+                    on_approve:
+                      transition: complete
+                    on_rework:
+                      transition: review
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+
+    protected void approvePublicationGate(UUID runId, String token) throws Exception {
+        var gate = waitForGateStatus(runId, Duration.ofSeconds(30), GateStatus.AWAITING_ASSIGNEE_DECISION);
+        mockMvc.perform(post("/api/gates/{gateId}/approve", gate.getId())
+                        .header("Authorization", "Bearer " + token)
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("expected_gate_version", gate.getResourceVersion(),
+                                "comment", "Approved", "reviewed_artifact_version_ids", List.of()))))
+                .andExpect(status().isOk());
+    }
+
     protected GateInstanceEntity waitForGateStatus(UUID runId, Duration timeout, GateStatus... statuses) {
         List<GateStatus> expected = List.of(statuses);
         long deadline = System.currentTimeMillis() + timeout.toMillis();

@@ -63,12 +63,17 @@ class RunPublishServiceGitHistoryIntegrationTest {
         Mockito.verify(fixture.pipeline, Mockito.times(2)).markPublishCommitSucceeded(fixture.run.getId(), fixture.commitC);
     }
 
-    @Test
-    void noChangesToPublishFailsBeforeCreatingPr() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = RunPublishMode.class, names = {"PR", "BRANCH", "DIRECT_PUSH"})
+    void emptyResultSkipsRemotePublication(RunPublishMode mode) throws Exception {
         Fixture fixture = fixture(false);
+        fixture.run.setPublishMode(mode);
         fixture.service.publishRun(fixture.run.getId());
-        Mockito.verify(fixture.pipeline).markPublishFailed(Mockito.eq(fixture.run.getId()), Mockito.eq("commit"),
-                Mockito.eq("NO_CHANGES_TO_PUBLISH"), Mockito.anyString());
+        Mockito.verify(fixture.pipeline).markPublishCompleted(fixture.run.getId());
+        Mockito.verify(fixture.repositoryStates).updatePublishState(fixture.run.getId(), "main",
+                RunPublishStatus.SUCCEEDED, RunPublishStatus.SKIPPED, RunPublishStatus.SKIPPED,
+                git(fixture.root, "rev-parse", "HEAD").trim(), null, null);
+        Mockito.verify(fixture.sync, Mockito.never()).pushWorkBranch(Mockito.any(), Mockito.any(), Mockito.any());
         Mockito.verifyNoInteractions(fixture.prService);
     }
 
@@ -108,7 +113,7 @@ class RunPublishServiceGitHistoryIntegrationTest {
      * и хост откажется открывать PR. Проверка на равенство SHA такой случай пропускала.
      */
     @Test
-    void targetContainingHeadViaMergeCommitFailsAsNoChanges() throws Exception {
+    void targetContainingHeadViaMergeCommitSkipsPublication() throws Exception {
         Fixture fixture = fixture(true);
         git(fixture.root, "checkout", "main");
         git(fixture.root, "merge", "--no-ff", "-m", "merge work", "work/test");
@@ -117,8 +122,10 @@ class RunPublishServiceGitHistoryIntegrationTest {
 
         fixture.service.publishRun(fixture.run.getId());
 
-        Mockito.verify(fixture.pipeline).markPublishFailed(Mockito.eq(fixture.run.getId()), Mockito.eq("commit"),
-                Mockito.eq("NO_CHANGES_TO_PUBLISH"), Mockito.anyString());
+        Mockito.verify(fixture.pipeline).markPublishCompleted(fixture.run.getId());
+        Mockito.verify(fixture.repositoryStates).updatePublishState(fixture.run.getId(), "main",
+                RunPublishStatus.SUCCEEDED, RunPublishStatus.SKIPPED, RunPublishStatus.SKIPPED,
+                git(fixture.root, "rev-parse", "HEAD").trim(), null, null);
         Mockito.verifyNoInteractions(fixture.prService);
     }
 
@@ -151,6 +158,68 @@ class RunPublishServiceGitHistoryIntegrationTest {
                 RunPublishStatus.SUCCEEDED, RunPublishStatus.FAILED, RunPublishStatus.SKIPPED,
                 fixture.commitC, null, null);
         Mockito.verify(fixture.pipeline).markPublishCommitSucceeded(fixture.run.getId(), fixture.commitC);
+    }
+
+    @Test
+    void revertedWorkSkipsPublication() throws Exception {
+        Fixture fixture = fixture(true);
+        git(fixture.root, "revert", "--no-edit", "main..HEAD");
+        fixture.service.publishRun(fixture.run.getId());
+        Mockito.verify(fixture.pipeline).markPublishCompleted(fixture.run.getId());
+        Mockito.verifyNoInteractions(fixture.prService);
+    }
+
+    @Test
+    void unresolvedTargetFailsPublication() throws Exception {
+        Fixture fixture = fixture(false);
+        git(fixture.root, "branch", "-d", "main");
+        fixture.service.publishRun(fixture.run.getId());
+        Mockito.verify(fixture.pipeline).markPublishFailed(Mockito.eq(fixture.run.getId()), Mockito.eq("commit"),
+                Mockito.eq("PUBLISH_TARGET_UNKNOWN"), Mockito.anyString());
+        Mockito.verifyNoInteractions(fixture.prService);
+    }
+
+    @Test
+    void mixedRunReusesPreviouslyPublishedPrAfterHeadAdvances() throws Exception {
+        Fixture changed = fixture(true);
+        Fixture empty = fixture(false);
+        UUID runId = changed.run.getId();
+        RunRepositoryWorkspace skipped = new RunRepositoryWorkspace(runId, "docs", empty.root,
+                "https://example.com/docs.git", "main", "work/test", git(empty.root, "rev-parse", "HEAD").trim());
+        Mockito.when(changed.workspaces.repositoriesForRun(changed.run)).thenReturn(List.of(skipped, changed.repository));
+        String url = "https://example.com/pr/7";
+        RunRepositoryEntity stored = RunRepositoryEntity.builder().runId(runId).alias("main")
+                .publishStatus(RunPublishStatus.SUCCEEDED).pushStatus(RunPublishStatus.SUCCEEDED)
+                .prStatus(RunPublishStatus.SUCCEEDED).publishCommitSha(changed.commitB).prUrl(url).prNumber(7).build();
+        Mockito.when(changed.repositoryStates.findByRunIdAndAlias(runId, "main")).thenReturn(Optional.of(stored));
+
+        changed.service.publishRun(runId);
+
+        Mockito.verify(changed.sync).pushWorkBranch(changed.run, changed.repository, "origin");
+        Mockito.verify(changed.sync, Mockito.never()).pushWorkBranch(changed.run, skipped, "origin");
+        Mockito.verify(changed.prService, Mockito.never()).createOrFindPullRequest(Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(changed.pipeline).markPublishPrSucceeded(runId, url, 7);
+        Mockito.verify(changed.pipeline).markPublishAwaitingMerge(runId);
+    }
+
+    @Test
+    void emptyResultOnRetryKeepsTrackingExistingPr() throws Exception {
+        Fixture fixture = fixture(false);
+        UUID runId = fixture.run.getId();
+        String url = "https://example.com/pr/7";
+        String head = git(fixture.root, "rev-parse", "HEAD").trim();
+        RunRepositoryEntity stored = RunRepositoryEntity.builder().runId(runId).alias("main")
+                .publishStatus(RunPublishStatus.SUCCEEDED).publishCommitSha(head).prUrl(url).prNumber(7).build();
+        Mockito.when(fixture.repositoryStates.findByRunIdAndAlias(runId, "main")).thenReturn(Optional.of(stored));
+
+        fixture.service.publishRun(runId);
+
+        Mockito.verify(fixture.repositoryStates).updatePublishState(runId, "main", RunPublishStatus.SUCCEEDED,
+                RunPublishStatus.SKIPPED, RunPublishStatus.SUCCEEDED, head, url, 7);
+        Mockito.verify(fixture.sync, Mockito.never()).pushWorkBranch(Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(fixture.pipeline).markPublishPrSucceeded(runId, url, 7);
+        Mockito.verify(fixture.pipeline).markPublishAwaitingMerge(runId);
     }
 
     private Fixture fixture(boolean addWorkCommits) throws Exception {
@@ -210,14 +279,15 @@ class RunPublishServiceGitHistoryIntegrationTest {
         Mockito.when(context.resolve(Mockito.any(), Mockito.any())).thenReturn(Map.of("run", Map.of("id", runId.toString())));
         PublishPipelineTxService pipeline = Mockito.mock(PublishPipelineTxService.class);
         RunRepositoryRepository repositoryStates = Mockito.mock(RunRepositoryRepository.class);
+        RunBranchSyncService sync = Mockito.mock(RunBranchSyncService.class);
         RunPublishService service = new RunPublishService(runs, projects, pipeline,
                 new DefaultProcessExecutionAdapter(runs), gitProperties(30), Runnable::run,
-                registry, prService, paths, Mockito.mock(RunBranchSyncService.class), workspaces,
+                registry, prService, paths, sync, workspaces,
                 repositoryStates, new WorkspaceFs(new DefaultWorkspaceAdapter()),
                 templates, context, new ObjectMapper(), new InstructionTemplateRenderer(),
                 Mockito.mock(ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort.class),
                 configs, new RunWorkflowLockService());
-        return new Fixture(root, run, service, pipeline, prService, repositoryStates, b, c);
+        return new Fixture(root, run, service, pipeline, prService, repositoryStates, sync, workspaces, repository, b, c);
     }
 
     private String git(Path root, String... args) throws Exception {
@@ -232,7 +302,8 @@ class RunPublishServiceGitHistoryIntegrationTest {
     private record Fixture(Path root, RunEntity run, RunPublishService service,
                            PublishPipelineTxService pipeline, ScmPrService prService,
                            RunRepositoryRepository repositoryStates,
-                           String commitB, String commitC) {}
+                           RunBranchSyncService sync, RunRepositoryWorkspaceService workspaces,
+                           RunRepositoryWorkspace repository, String commitB, String commitC) {}
 
     private static GitOperationProperties gitProperties(int timeoutSeconds) {
         GitOperationProperties properties = new GitOperationProperties();

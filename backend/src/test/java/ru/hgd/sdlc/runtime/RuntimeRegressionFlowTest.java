@@ -742,14 +742,14 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void prRunWithoutChangesFailsBeforePushWithDiagnostics() throws Exception {
+    void prRunWithoutChangesCompletesWithoutPublication() throws Exception {
         var flow = createPublishedFlow("terminal-pr-fail-flow", terminalOnlyFlowYaml("terminal-pr-fail-flow"), "complete");
 
         UUID runId = createPrRunViaApi(token, project.getId(), flow.getCanonicalName(), "Publish via PR");
-        RunEntity failed = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.PUBLISH_FAILED);
+        RunEntity completed = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.COMPLETED);
 
-        Assertions.assertEquals(RunStatus.PUBLISH_FAILED, failed.getStatus());
-        Assertions.assertEquals(RunPublishStatus.FAILED, failed.getPublishStatus());
+        Assertions.assertEquals(RunStatus.COMPLETED, completed.getStatus());
+        Assertions.assertEquals(RunPublishStatus.SUCCEEDED, completed.getPublishStatus());
         Assertions.assertEquals(
                 RunPublishStatus.SKIPPED.name(),
                 runRepositoryValue(runId, "main", "push_status")
@@ -758,8 +758,8 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
                 RunPublishStatus.SKIPPED.name(),
                 runRepositoryValue(runId, "main", "pr_status")
         );
-        Assertions.assertEquals("commit", failed.getPublishErrorStep());
-        Assertions.assertEquals("NO_CHANGES_TO_PUBLISH", failed.getErrorCode());
+        Assertions.assertNull(completed.getPublishErrorStep());
+        Assertions.assertNull(completed.getErrorCode());
 
         MvcResult auditResult = mockMvc.perform(get("/api/runs/{runId}/audit", runId)
                         .header("Authorization", "Bearer " + token))
@@ -776,27 +776,20 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         Assertions.assertTrue(hasWaitingPublishAudit, "Expected run_waiting_publish event");
     }
 
-    /**
-     * Диагностика падения на шаге create_pr: коммит и push прошли, PR не открылся.
-     * Изменения в воркспейсе обязательны — без них publish упал бы раньше, на шаге commit
-     * с `NO_CHANGES_TO_PUBLISH` (см. prRunWithoutChangesFailsBeforePushWithDiagnostics).
-     */
     @Test
     void prRunFailsAtCreatePrWithDiagnostics() throws Exception {
         var flow = createPublishedFlow("terminal-pr-create-fail-flow",
-                terminalOnlyFlowYaml("terminal-pr-create-fail-flow"), "complete");
+                publicationGateFlowYaml("terminal-pr-create-fail-flow"), "review");
 
         UUID runId = createPrRunViaApi(token, project.getId(), flow.getCanonicalName(), "Publish via PR");
-        RunEntity failed = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.PUBLISH_FAILED);
+        RunEntity waiting = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.WAITING_GATE);
 
-        Files.writeString(Path.of(failed.getWorkspaceRoot()).resolve("main/create-pr-change.txt"),
+        Files.writeString(Path.of(waiting.getWorkspaceRoot()).resolve("main/create-pr-change.txt"),
                 "publish this change\n");
 
         stubRejectedPullRequest();
 
-        mockMvc.perform(post("/api/runs/{runId}/publish/retry", runId)
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk());
+        approvePublicationGate(runId, token);
 
         RunEntity prFailed = waitForPublishErrorStep(runId, "create_pr", Duration.ofSeconds(15));
         Assertions.assertEquals(RunStatus.PUBLISH_FAILED, prFailed.getStatus());
@@ -825,13 +818,12 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
     @Test
     void retryAfterPushFailureStoresActualWorkBranchHead() throws Exception {
         var flow = createPublishedFlow("terminal-pr-push-retry-flow",
-                terminalOnlyFlowYaml("terminal-pr-push-retry-flow"), "complete");
+                publicationGateFlowYaml("terminal-pr-push-retry-flow"), "review");
 
         UUID runId = createPrRunViaApi(token, project.getId(), flow.getCanonicalName(), "Publish push retry");
-        RunEntity failed = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.PUBLISH_FAILED);
-        Assertions.assertEquals("NO_CHANGES_TO_PUBLISH", failed.getErrorCode());
-        Path repositoryRoot = Path.of(failed.getWorkspaceRoot()).resolve("main");
-        String workBranch = failed.getWorkBranch();
+        RunEntity waiting = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.WAITING_GATE);
+        Path repositoryRoot = Path.of(waiting.getWorkspaceRoot()).resolve("main");
+        String workBranch = waiting.getWorkBranch();
 
         // Чужая ветка с тем же именем на remote → push work-ветки отвергается как non-fast-forward
         Path diverged = tempDir.resolve("diverged-" + UUID.randomUUID());
@@ -845,9 +837,7 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
         gitOutput(diverged, "git", "push", "origin", workBranch);
 
         Files.writeString(repositoryRoot.resolve("push-retry-change.txt"), "publish this change\n");
-        mockMvc.perform(post("/api/runs/{runId}/publish/retry", runId)
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk());
+        approvePublicationGate(runId, token);
 
         RunEntity pushFailed = waitForPublishErrorStep(runId, "push", Duration.ofSeconds(15));
         Assertions.assertEquals("WORK_BRANCH_REJECTED", pushFailed.getErrorCode());
@@ -880,15 +870,17 @@ class RuntimeRegressionFlowTest extends RuntimeIntegrationTestBase {
 
     @Test
     void retryPublishMovesRunToAwaitingMergeAfterTransientFailure() throws Exception {
-        var flow = createPublishedFlow("terminal-pr-retry-flow", terminalOnlyFlowYaml("terminal-pr-retry-flow"), "complete");
+        var flow = createPublishedFlow("terminal-pr-retry-flow", publicationGateFlowYaml("terminal-pr-retry-flow"), "review");
 
         UUID runId = createPrRunViaApi(token, project.getId(), flow.getCanonicalName(), "Publish retry");
-        RunEntity failed = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.PUBLISH_FAILED);
-        Assertions.assertEquals(RunStatus.PUBLISH_FAILED, failed.getStatus());
+        RunEntity waiting = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.WAITING_GATE);
 
-        Files.writeString(Path.of(failed.getWorkspaceRoot()).resolve("main/retry-publish-change.txt"),
+        Files.writeString(Path.of(waiting.getWorkspaceRoot()).resolve("main/retry-publish-change.txt"),
                 "publish this change\n");
 
+        stubRejectedPullRequest();
+        approvePublicationGate(runId, token);
+        waitForPublishErrorStep(runId, "create_pr", Duration.ofSeconds(15));
         stubCreatedPullRequest();
 
         mockMvc.perform(post("/api/runs/{runId}/publish/retry", runId)

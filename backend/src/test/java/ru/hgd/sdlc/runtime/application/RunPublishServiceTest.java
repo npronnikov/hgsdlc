@@ -81,7 +81,7 @@ class RunPublishServiceTest {
             if (command.contains("merge-base")) {
                 return fail("target moved");
             }
-            return ok();
+            return gitResult(request.command());
         });
 
         RunPublishService service = newService(
@@ -136,7 +136,7 @@ class RunPublishServiceTest {
             if (command.contains("merge-base")) {
                 return fail("target moved");
             }
-            return ok();
+            return gitResult(request.command());
         });
 
         RunPublishService service = newService(
@@ -250,7 +250,7 @@ class RunPublishServiceTest {
             if (command.stream().anyMatch(part -> part.contains("HEAD:main"))) {
                 return fail("non-fast-forward");
             }
-            return ok();
+            return gitResult(request.command());
         });
 
         RunPublishService service = newService(
@@ -296,7 +296,8 @@ class RunPublishServiceTest {
 
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(baseProject(projectId)));
-        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenReturn(ok());
+        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation ->
+                gitResult(invocation.<ProcessExecutionPort.ProcessExecutionRequest>getArgument(0).command()));
 
         RunPublishService service = newService(
                 runRepository,
@@ -345,7 +346,8 @@ class RunPublishServiceTest {
 
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(baseProject(projectId)));
-        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenReturn(ok());
+        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation ->
+                gitResult(invocation.<ProcessExecutionPort.ProcessExecutionRequest>getArgument(0).command()));
 
         RunPublishService service = newService(
                 runRepository,
@@ -391,7 +393,8 @@ class RunPublishServiceTest {
 
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(baseProject(projectId)));
-        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenReturn(ok());
+        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation ->
+                gitResult(invocation.<ProcessExecutionPort.ProcessExecutionRequest>getArgument(0).command()));
 
         RunPublishService service = newService(
                 runRepository,
@@ -433,7 +436,8 @@ class RunPublishServiceTest {
         Mockito.when(providerService.getRequired(providerId)).thenReturn(provider);
         Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
-        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenReturn(ok());
+        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation ->
+                gitResult(invocation.<ProcessExecutionPort.ProcessExecutionRequest>getArgument(0).command()));
 
         RunPublishService service = newService(
                 runRepository,
@@ -519,7 +523,7 @@ class RunPublishServiceTest {
             if (request.command().contains("rev-parse")) {
                 return new ProcessExecutionPort.ProcessExecutionResult(0, "abc123\n", "", "stdout", "stderr");
             }
-            return ok();
+            return gitResult(request.command());
         });
 
         RunPublishService service = newService(
@@ -613,7 +617,7 @@ class RunPublishServiceTest {
                 String sha = request.workingDirectory().equals(backRoot) ? "back-publish-sha" : "front-publish-sha";
                 return new ProcessExecutionPort.ProcessExecutionResult(0, sha + "\n", "", "stdout", "stderr");
             }
-            return ok();
+            return gitResult(request.command());
         });
 
         RunPublishService service = newService(
@@ -705,6 +709,9 @@ class RunPublishServiceTest {
                 .thenReturn(new PrResult("https://example.com/pr/1", 1));
         Mockito.when(process.execute(Mockito.any())).thenAnswer(invocation -> {
             ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
+            if (request.command().contains("--quiet")) {
+                return gitResult(request.command());
+            }
             if (request.command().contains("--cached")) {
                 return new ProcessExecutionPort.ProcessExecutionResult(0, " M file\n", "", "stdout", "stderr");
             }
@@ -774,7 +781,7 @@ class RunPublishServiceTest {
             if (request.command().contains("rev-parse") && request.command().contains("--is-inside-work-tree")) {
                 return request.workingDirectory().equals(backRoot) ? ok() : fail("not a git repository");
             }
-            return ok();
+            return gitResult(request.command());
         });
 
         RunPublishService service = newService(
@@ -842,13 +849,16 @@ class RunPublishServiceTest {
         ));
         Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation -> {
             ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
+            if (request.command().contains("--quiet")) {
+                return gitResult(request.command());
+            }
             if (request.command().contains("--cached")) {
                 return new ProcessExecutionPort.ProcessExecutionResult(0, " M file\n", "", "stdout", "stderr");
             }
             if (request.command().contains("rev-parse")) {
                 return new ProcessExecutionPort.ProcessExecutionResult(0, "abc123\n", "", "stdout", "stderr");
             }
-            return ok();
+            return gitResult(request.command());
         });
 
         RunPublishService service = newService(
@@ -912,13 +922,16 @@ class RunPublishServiceTest {
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(baseProject(projectId)));
         Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation -> {
             ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
+            if (request.command().contains("--quiet")) {
+                return gitResult(request.command());
+            }
             if (request.command().contains("--cached")) {
                 return new ProcessExecutionPort.ProcessExecutionResult(0, " M file\n", "", "stdout", "stderr");
             }
             if (request.command().contains("rev-parse")) {
                 return new ProcessExecutionPort.ProcessExecutionResult(0, "abc123\n", "", "stdout", "stderr");
             }
-            return ok();
+            return gitResult(request.command());
         });
 
         RunPublishService service = newService(
@@ -987,7 +1000,8 @@ class RunPublishServiceTest {
                 "env", Map.of(),
                 "step", Map.of()
         ));
-        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenReturn(ok());
+        Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation ->
+                gitResult(invocation.<ProcessExecutionPort.ProcessExecutionRequest>getArgument(0).command()));
 
         RunPublishService service = newService(
                 runRepository,
@@ -1355,6 +1369,10 @@ class RunPublishServiceTest {
             return runRoot;
         }
         return runRoot.resolve(RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG).toAbsolutePath().normalize();
+    }
+
+    private ProcessExecutionPort.ProcessExecutionResult gitResult(List<String> command) {
+        return command.contains("--quiet") && command.contains("diff") ? fail("") : ok();
     }
 
     private ProcessExecutionPort.ProcessExecutionResult ok() {

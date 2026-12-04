@@ -86,20 +86,15 @@ class GitVersePrLifecycleLiveTest extends RuntimeIntegrationTestBase {
 
     @Test
     void closedPrMovesRunToPublishFailedAndRetryOpensFreshPr() throws Exception {
-        var flow = createPublishedFlow("gitverse-live-pr-flow", terminalOnlyFlowYaml("gitverse-live-pr-flow"), "complete");
+        var flow = createPublishedFlow("gitverse-live-pr-flow", publicationGateFlowYaml("gitverse-live-pr-flow"), "review");
 
-        // 1. Ран уходит в PUBLISH_FAILED (NO_CHANGES_TO_PUBLISH): terminal-only флоу не меняет файлы
         UUID runId = createPrRunViaApi(token, project.getId(), flow.getCanonicalName(),
                 "live gitverse e2e: awaiting-merge rejection " + UUID.randomUUID());
-        RunEntity failed = waitForRunStatus(runId, Duration.ofSeconds(90), RunStatus.PUBLISH_FAILED);
-        Assertions.assertEquals("NO_CHANGES_TO_PUBLISH", failed.getErrorCode(), failed.getErrorMessage());
+        RunEntity waiting = waitForRunStatus(runId, Duration.ofSeconds(90), RunStatus.WAITING_GATE);
 
-        // 2. Кладём изменение в воркспейс рана и ретраим publish: коммит → push work-ветки → настоящий PR в GitVerse
-        Path repositoryRoot = Path.of(failed.getWorkspaceRoot()).resolve("main");
+        Path repositoryRoot = Path.of(waiting.getWorkspaceRoot()).resolve("main");
         Files.writeString(repositoryRoot.resolve("live-e2e-" + System.currentTimeMillis() + ".md"), "live gitverse e2e\n");
-        mockMvc.perform(post("/api/runs/{runId}/publish/retry", runId)
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk());
+        approvePublicationGate(runId, token);
 
         RunEntity awaiting = waitForRunStatus(runId, Duration.ofSeconds(120),
                 RunStatus.AWAITING_MERGE, RunStatus.PUBLISH_FAILED);
@@ -149,14 +144,12 @@ class GitVersePrLifecycleLiveTest extends RuntimeIntegrationTestBase {
     @Test
     void prStatesEndpointReportsLiveGitVerseState() throws Exception {
         var flow = createPublishedFlow("gitverse-live-pr-states-flow",
-                terminalOnlyFlowYaml("gitverse-live-pr-states-flow"), "complete");
+                publicationGateFlowYaml("gitverse-live-pr-states-flow"), "review");
         UUID runId = createPrRunViaApi(token, project.getId(), flow.getCanonicalName(),
                 "live gitverse e2e: pr-states " + UUID.randomUUID());
-        RunEntity failed = waitForRunStatus(runId, Duration.ofSeconds(90), RunStatus.PUBLISH_FAILED);
-        Files.writeString(Path.of(failed.getWorkspaceRoot()).resolve("main/pr-states-probe.md"), "probe\n");
-        mockMvc.perform(post("/api/runs/{runId}/publish/retry", runId)
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk());
+        RunEntity waiting = waitForRunStatus(runId, Duration.ofSeconds(90), RunStatus.WAITING_GATE);
+        Files.writeString(Path.of(waiting.getWorkspaceRoot()).resolve("main/pr-states-probe.md"), "probe\n");
+        approvePublicationGate(runId, token);
         waitForRunStatus(runId, Duration.ofSeconds(120), RunStatus.AWAITING_MERGE, RunStatus.PUBLISH_FAILED);
 
         String body = mockMvc.perform(get("/api/runs/{runId}/pr-states", runId)
