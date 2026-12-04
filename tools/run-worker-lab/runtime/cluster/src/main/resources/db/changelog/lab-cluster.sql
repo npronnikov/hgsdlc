@@ -144,3 +144,36 @@ CREATE UNIQUE INDEX uq_run_workers_schedule_leader ON run_workers(schedule_leade
 
 -- changeset run-worker-lab:remove-repository-source
 DROP TABLE run_repository_source;
+
+-- changeset run-worker-lab:trace-transactions
+ALTER TABLE run_worker_trace ADD COLUMN transaction_id text;
+ALTER TABLE run_worker_trace ALTER COLUMN transaction_id SET DEFAULT pg_current_xact_id()::text;
+CREATE INDEX idx_run_worker_trace_transaction ON run_worker_trace(transaction_id);
+
+CREATE TABLE run_worker_trace_lock (
+    transaction_id text NOT NULL DEFAULT pg_current_xact_id()::text,
+    target text NOT NULL,
+    mode text NOT NULL,
+    acquired_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    held_ms bigint,
+    PRIMARY KEY (transaction_id, target, mode)
+);
+
+-- changeset run-worker-lab:trace-lock-duration splitStatements:false
+CREATE FUNCTION finish_run_worker_lock_trace() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM run_worker_trace WHERE transaction_id=NEW.transaction_id AND after_row IS NOT NULL) THEN
+        UPDATE run_worker_trace_lock
+        SET held_ms=greatest(0, floor(extract(epoch FROM clock_timestamp()-NEW.acquired_at)*1000))
+        WHERE transaction_id=NEW.transaction_id AND target=NEW.target AND mode=NEW.mode;
+    ELSE
+        DELETE FROM run_worker_trace_lock
+        WHERE transaction_id=NEW.transaction_id AND target=NEW.target AND mode=NEW.mode;
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+CREATE CONSTRAINT TRIGGER finish_run_worker_lock_trace
+    AFTER INSERT ON run_worker_trace_lock DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION finish_run_worker_lock_trace();

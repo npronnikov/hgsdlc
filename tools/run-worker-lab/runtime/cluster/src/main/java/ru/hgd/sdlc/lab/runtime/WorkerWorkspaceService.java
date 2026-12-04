@@ -30,6 +30,7 @@ public class WorkerWorkspaceService {
     private final RunUserFileService userFiles;
     private final ObjectMapper json;
     private final WorkerTestControls controls;
+    private final RunLockTrace locks;
 
     public void saveLaunchFiles(UUID runId, List<UserFilePayload> files) {
         if (!files.isEmpty()) db.update("INSERT INTO run_launch_input(run_id,files_json) VALUES (?,?)", runId, encode(files));
@@ -91,9 +92,12 @@ public class WorkerWorkspaceService {
     }
 
     private boolean lockCreated(RunEntity run) {
-        return !db.queryForList("""
+        var ids = db.queryForList("""
                 SELECT id FROM runs WHERE id=? AND worker_id=? AND assignment_version=? AND status='CREATED' FOR UPDATE
-                """, UUID.class, run.getId(), registry.workerId(), run.getAssignmentVersion()).isEmpty();
+                """, UUID.class, run.getId(), registry.workerId(), run.getAssignmentVersion());
+        if (ids.isEmpty()) return false;
+        locks.acquired("FOR UPDATE", "runs", run.getId());
+        return true;
     }
 
     private boolean finishReady(RunEntity run, Map<String, String> heads, String hash) {

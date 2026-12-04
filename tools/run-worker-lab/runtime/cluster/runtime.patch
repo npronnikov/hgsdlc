@@ -889,17 +889,18 @@
          if (causeEventType != null) {
 --- a/src/main/java/ru/hgd/sdlc/application/execution/RunStateTxService.java
 +++ b/src/main/java/ru/hgd/sdlc/application/execution/RunStateTxService.java
-@@ -87,6 +87,9 @@
+@@ -87,6 +87,10 @@
      private final HumanApprovalContract approvalContract;
      private final ExternalGateBindingService externalGateBindingService;
      private final RunExternalGateBindingRepository externalGateBindingRepository;
 +    private final org.springframework.jdbc.core.JdbcTemplate database;
++    private final ru.hgd.sdlc.lab.runtime.RunLockTrace lockTrace;
 +    @org.springframework.beans.factory.annotation.Autowired
 +    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
  
      @Transactional(propagation = Propagation.REQUIRED,
              noRollbackFor = ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException.class)
-@@ -157,11 +160,13 @@
+@@ -157,11 +161,13 @@
                  .skipGates(skipGates)
                  .debugMode(debugMode)
                  .build();
@@ -913,7 +914,7 @@
          appendAuditInternal(
                  runId,
                  null,
-@@ -282,14 +287,15 @@
+@@ -282,14 +288,15 @@
  
      @Transactional(propagation = Propagation.REQUIRES_NEW)
      public RunEntity cancelRun(UUID runId, String actorId) {
@@ -930,7 +931,7 @@
          Instant now = clockPort.now();
          run.setFinishedAt(now);
          run.setPublishStatus(RunPublishStatus.SKIPPED);
-@@ -312,6 +318,18 @@
+@@ -312,6 +319,18 @@
              nodeExecutionRepository.save(execution);
          }
  
@@ -949,7 +950,7 @@
          appendAuditInternal(runId, null, null, AuditEvent.RUN_CANCELLED, ActorType.HUMAN, actorId,
                  jsonPayloads.mapOf("from_status", fromStatus.name().toLowerCase(Locale.ROOT)));
          return run;
-@@ -324,7 +342,7 @@
+@@ -324,7 +343,7 @@
  
      @Transactional(propagation = Propagation.REQUIRES_NEW)
      public GateActionResult approveGateDecision(GateApprovalTransitionCommand command, GateDecisionExecution actor) {
@@ -958,7 +959,7 @@
          GateInstanceEntity gate = gateInstanceRepository.findByIdForUpdate(command.gateId())
                  .orElseThrow(() -> new NotFoundException("Gate not found"));
          reviewOutcomeTxService.validateExecution(gate, run, actor, ru.hgd.sdlc.domain.execution.GateReviewVerdict.APPROVE);
-@@ -407,8 +425,9 @@
+@@ -407,8 +426,9 @@
  
      @Transactional(propagation = Propagation.REQUIRES_NEW)
      public GateActionResult submitGateInputDecision(GateInputTransitionCommand command) {
@@ -970,7 +971,7 @@
          NodeExecutionEntity execution = getNodeExecution(command.runId(), command.nodeExecutionId());
          if (command.expectedGateStatus() != GateStatus.AWAITING_INPUT
                  && command.expectedGateStatus() != GateStatus.FAILED_VALIDATION) {
-@@ -475,7 +494,7 @@
+@@ -475,7 +495,7 @@
              Map<String, Object> payloadDetails
      ) {
          RunEntity run = getRun(runId);
@@ -979,7 +980,7 @@
              return run;
          }
          if (TransitionName.IMPLICIT_FAILURE.equals(transitionLabel)) {
-@@ -485,6 +504,7 @@
+@@ -485,6 +505,7 @@
              run.setErrorMessage(errorMessage);
          }
          run.setCurrentNodeId(targetNodeId);
@@ -987,7 +988,7 @@
          run.setStatus(RunStatus.RUNNING);
          runRepository.save(run);
          syncScheduleLastRunStatus(run);
-@@ -669,11 +689,8 @@
+@@ -669,11 +690,8 @@
  
      @Transactional(propagation = Propagation.REQUIRES_NEW)
      public RunEntity commitGateReworkTransition(GateReworkTransitionCommand command, GateDecisionExecution actor) {
@@ -1001,7 +1002,7 @@
          GateInstanceEntity gate = gateInstanceRepository.findByIdForUpdate(command.gateId())
                  .orElseThrow(() -> new NotFoundException("Gate not found"));
          reviewOutcomeTxService.validateExecution(gate, run, actor, ru.hgd.sdlc.domain.execution.GateReviewVerdict.REWORK);
-@@ -874,7 +891,8 @@
+@@ -874,7 +892,8 @@
              String decision
      ) {
          if (run.getClearedAt() != null) throw new ConflictException("Run workspace was cleaned");
@@ -1011,7 +1012,7 @@
              throw new ConflictException("Gate " + decision + " is allowed only for waiting-gate runs");
          }
          if (run.getResourceVersion() != expectedRunVersion) {
-@@ -917,7 +935,7 @@
+@@ -917,7 +936,7 @@
      @Transactional(propagation = Propagation.REQUIRES_NEW)
      public RunEntity completeRun(UUID runId, UUID executionId, String nodeId, RunStatus terminalStatus) {
          RunEntity run = getRun(runId);
@@ -1020,7 +1021,7 @@
              return run;
          }
          NodeExecutionEntity execution = getNodeExecution(runId, executionId);
-@@ -1355,7 +1373,7 @@
+@@ -1355,7 +1374,7 @@
  
      @Transactional(propagation = Propagation.REQUIRES_NEW)
      public RunEntity markRunCrashed(UUID runId, String reason) {
@@ -1029,7 +1030,7 @@
          if (run.getStatus() != RunStatus.RUNNING) {
              return run;
          }
-@@ -1372,6 +1390,8 @@
+@@ -1372,6 +1391,8 @@
                          runId,
                          List.of(NodeExecutionStatus.CREATED, NodeExecutionStatus.RUNNING)
                  ).stream()
@@ -1038,7 +1039,7 @@
                  .findFirst()
                  .map(execution -> {
                      execution.setStatus(NodeExecutionStatus.CRASHED);
-@@ -1428,41 +1448,50 @@
+@@ -1428,41 +1449,51 @@
          return run;
      }
  
@@ -1074,6 +1075,7 @@
 +                """, UUID.class, source, runId, run.getCurrentNodeId(), attemptVersion).isEmpty()) {
 +            throw new ConflictException("Crashed attempt changed during recovery");
          }
++        if (source != null) lockTrace.acquired("FOR UPDATE", "node_executions", source);
          externalGateBindingRepository.assertRunAdaptersAvailable(runId);
 -        run.setStatus(RunStatus.RUNNING);
 +        run.setPendingGateId(null);
@@ -2578,7 +2580,7 @@
              throw new ru.hgd.sdlc.domain.shared.ValidationException(
 --- a/src/main/java/ru/hgd/sdlc/application/idempotency/IdempotencyService.java
 +++ b/src/main/java/ru/hgd/sdlc/application/idempotency/IdempotencyService.java
-@@ -19,6 +19,11 @@
+@@ -19,6 +19,13 @@
  public class IdempotencyService {
      private final IdempotencyRepository repository;
      private final ObjectMapper objectMapper;
@@ -2586,17 +2588,22 @@
 +    private org.springframework.jdbc.core.JdbcTemplate database;
 +    @org.springframework.beans.factory.annotation.Autowired
 +    private org.springframework.transaction.support.TransactionTemplate transactions;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.RunLockTrace lockTrace;
 +
  
      public IdempotencyService(IdempotencyRepository repository, ObjectMapper objectMapper) {
          this.repository = repository;
-@@ -42,7 +47,17 @@
+@@ -42,7 +49,20 @@
              Supplier<T> supplier
      ) {
          validateInput(idempotencyKey, scope, requestHash);
 +        if (scope.equals("runs.create") || scope.equals("runs.project.create")) {
 +            return transactions.execute(status -> {
-+                database.queryForList("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", scope + ":" + idempotencyKey);
++                long lockKey = database.query("""
++                        SELECT k, pg_advisory_xact_lock(k) FROM (SELECT hashtextextended(?,0) AS k) AS target
++                        """, (row, index) -> row.getLong(1), scope + ":" + idempotencyKey).getFirst();
++                lockTrace.acquired("ADVISORY XACT LOCK", scope, lockKey);
 +                return executeReserved(idempotencyKey, scope, requestHash, responseType, supplier);
 +            });
 +        }

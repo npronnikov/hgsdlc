@@ -221,6 +221,13 @@
   .badge.error { @apply bg-danger-tint text-danger; }
   .badge.pending { @apply bg-warning-tint text-warning; }
   .badge.neutral { @apply bg-wash text-muted; }
+  .db-transaction { @apply my-1.5 rounded-lg border border-control bg-wash p-1; }
+  .db-transaction > ol { @apply m-0 list-none p-0; }
+  .db-transaction-heading { @apply flex flex-wrap items-baseline gap-x-2 gap-y-1 px-2 py-1 text-xs text-muted; }
+  .db-lock-badge { @apply rounded-sm bg-warning-tint px-1.5 py-0.5 text-xs font-medium text-warning; }
+  .db-lock-badge[data-long="true"] { @apply bg-warning text-surface; }
+  .db-locks { @apply my-2 list-none space-y-1 bg-wash p-2 text-sm; }
+  .db-locks li { @apply flex flex-wrap items-baseline gap-x-2 gap-y-1 wrap-anywhere; }
   .stages { @apply my-3; }
   .stages li { @apply relative ms-1 border-s-2 border-line py-1 ps-4; }
   .stages li::before {
@@ -244,6 +251,11 @@
   .record-table details summary { @apply m-0 font-medium; }
   .record-table pre { @apply max-h-64; }
   .record-table .missing { @apply text-muted; }
+  #details[data-new-table="true"] { @apply rounded-lg border border-accent bg-tint; }
+  #details[data-new-table="true"] > p { @apply px-3; }
+  #details[data-new-table="true"] th, #details [data-new-column="true"] { @apply bg-tint; }
+  #details[data-new-table="true"] th, #details th[data-new-column="true"], .schema-plus { @apply text-accent-strong; }
+  .schema-plus { @apply me-1.5 font-mono font-bold; }
   #rowDiff tr[data-change="changed"] [data-side="before"],
   #rowDiff tr[data-change="removed"] [data-side="before"] { @apply bg-danger-tint text-danger; }
   #rowDiff tr[data-change="changed"] [data-side="after"],

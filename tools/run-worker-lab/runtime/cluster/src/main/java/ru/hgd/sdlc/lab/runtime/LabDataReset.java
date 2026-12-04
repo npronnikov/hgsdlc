@@ -52,6 +52,7 @@ public class LabDataReset {
             cleanup.purgeRunData(runs, gates, Instant.now(), true, "lab-reset");
         }
         db.update("DELETE FROM run_worker_trace");
+        db.update("DELETE FROM run_worker_trace_lock");
         db.update("DELETE FROM run_workspace_cleanup_log");
         db.update("DELETE FROM run_purge_audit");
         db.update("DELETE FROM idempotency_keys");

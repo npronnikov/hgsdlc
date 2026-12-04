@@ -260,6 +260,8 @@
         <h3>Изменение строки</h3>
         <label>Событие Run <select id="events"></select></label>
         <output id="condition"></output>
+        <p id="dbTransaction" class="technical muted" hidden></p>
+        <ul id="dbLocks" class="db-locks" aria-label="Пессимистические блокировки транзакции" hidden></ul>
         <label id="diffFilter" class="checkbox-label" hidden><input id="showUnchanged" type="checkbox"> Все поля</label>
         <div class="record-table" id="rowDiff"></div>
       </section>

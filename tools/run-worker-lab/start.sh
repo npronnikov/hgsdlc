@@ -95,6 +95,7 @@ printf 'Порты JDWP             строки Listening for transport в %s/w
 debug_options='-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:0'
 loopback_options='-DsocksNonProxyHosts=127.0.0.1|localhost'
 export JDK_JAVA_OPTIONS="${JDK_JAVA_OPTIONS:+$JDK_JAVA_OPTIONS }$debug_options $loopback_options"
+export LAB_ACP_COMMAND="${LAB_ACP_COMMAND:-env NODE_TLS_REJECT_UNAUTHORIZED=0 qwen --acp --approval-mode=yolo}"
 panel_command=("$java" -jar lab-control/build/libs/lab-control.jar)
 if [[ -n "$wsl_scope" ]]; then
   exec systemd-run --user --scope --collect --slice=app.slice --unit="$wsl_scope" \

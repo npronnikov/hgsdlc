@@ -29,6 +29,7 @@ public class WorkerRegistryService {
 
     private final JdbcTemplate db;
     private final TransactionTemplate transactions;
+    private final RunLockTrace locks;
     private final String workerId;
     private final Path workspace;
     private final long staleMs;
@@ -39,13 +40,15 @@ public class WorkerRegistryService {
     private volatile String endpoint;
     private volatile boolean ready;
 
-    public WorkerRegistryService(JdbcTemplate db, TransactionTemplate transactions, ExternalGateProperties externalGates,
+    public WorkerRegistryService(JdbcTemplate db, TransactionTemplate transactions, RunLockTrace locks,
+                                 ExternalGateProperties externalGates,
                                  @Qualifier("applicationTaskExecutor") ThreadPoolTaskExecutor executor,
                                  @Value("${lab.worker.id}") String workerId,
                                  @Value("${lab.worker.workspace}") Path workspace,
                                  @Value("${lab.worker.stale-ms:4000}") long staleMs) throws IOException {
         this.db = db;
         this.transactions = transactions;
+        this.locks = locks;
         this.workerId = workerId;
         this.workspace = Files.createDirectories(workspace).toRealPath();
         this.staleMs = staleMs;
@@ -130,6 +133,7 @@ public class WorkerRegistryService {
     /** Holds the election lock until the calling calendar transaction ends. */
     public boolean lockScheduleLeadership() {
         db.execute(LOCK_SCHEDULE_LEADERSHIP);
+        locks.acquired("ADVISORY XACT LOCK", "schedule_leader", "386540, 2");
         return isScheduleLeader();
     }
 
@@ -142,7 +146,7 @@ public class WorkerRegistryService {
 
     /** Called after the project's creation guard acquired the project row. */
     public void assign(RunEntity run) {
-        db.queryForList(LOCK_WORKERS, String.class);
+        lockWorkers();
         Candidate owner = choose();
         run.setWorkerId(owner.id());
         run.setAssignmentVersion(1);
@@ -172,14 +176,17 @@ public class WorkerRegistryService {
 
     boolean reassignCreated(UUID id) {
         return Boolean.TRUE.equals(transactions.execute(status -> {
-            db.queryForList("SELECT p.id FROM projects p JOIN runs r ON r.project_id=p.id WHERE r.id=? FOR UPDATE OF p",
+            var projects = db.queryForList("SELECT p.id FROM projects p JOIN runs r ON r.project_id=p.id WHERE r.id=? FOR UPDATE OF p",
                     UUID.class, id);
-            db.queryForList(LOCK_WORKERS, String.class);
+            if (!projects.isEmpty()) locks.acquired("FOR UPDATE", "projects", projects.getFirst());
+            lockWorkers();
             var stale = db.query("""
                     SELECT r.assignment_version FROM runs r JOIN run_workers w ON w.worker_id=r.worker_id
                     WHERE r.id=? AND r.status='CREATED' AND NOT (%s) FOR UPDATE OF r
                     """.formatted(FRESH), (rs, row) -> rs.getLong(1), id, staleMs);
-            if (stale.isEmpty() || !hasReadyWorkers()) return false;
+            if (stale.isEmpty()) return false;
+            locks.acquired("FOR UPDATE", "runs", id);
+            if (!hasReadyWorkers()) return false;
             long nextVersion = stale.getFirst() + 1;
             Candidate owner = choose();
             int changed = db.update("""
@@ -189,6 +196,11 @@ public class WorkerRegistryService {
             if (changed == 1) trace(id, "reassigned", "CREATED and stale owner; assignment_version advanced to " + nextVersion);
             return changed == 1;
         }));
+    }
+
+    private void lockWorkers() {
+        var workers = db.queryForList(LOCK_WORKERS, String.class);
+        if (!workers.isEmpty()) locks.acquired("FOR UPDATE", "run_workers", String.join(", ", workers));
     }
 
     public void trace(UUID runId, String event, String condition) {

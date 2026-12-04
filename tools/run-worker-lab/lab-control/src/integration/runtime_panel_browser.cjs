@@ -137,6 +137,18 @@ async function openFile(page, path) {
     await page.locator("#inputFile").setInputFiles({name: "requirements.md", mimeType: "text/markdown", buffer: input});
     await page.locator("#answer").click();
     const firstApproval = await waitGate(page, "Одобрить");
+    // Check the acceptance before later row changes push it out of the recent feed.
+    await tab(page, "PostgreSQL").click();
+    await page.locator("#dbScope").selectOption("run");
+    const acceptance = page.locator("#dbFeed .db-transaction").filter({hasText: "run_input_blob"});
+    await acceptance.waitFor({state: "visible"});
+    assert.deepEqual(new Set(await acceptance.locator(".feed-title").allTextContents()),
+      new Set(["run_gate_request", "run_input_blob", "runs"]));
+    assert.match(await acceptance.locator(".db-transaction-heading").textContent(), /Транзакция \d+.*Пессимистическая блокировка/);
+    await acceptance.getByRole("button", {name: /run_input_blob/}).click();
+    await waitFor(page, "#dbLocks", "gate_instances");
+    assert.equal(await page.locator("#dbTransaction").textContent(), `Транзакция ${await acceptance.getAttribute("data-transaction")}`);
+    await tab(page, "Run").click();
     await page.locator("#fileIngress").selectOption({label: "worker2"});
     await waitFor(page, "#fileOwner", "Владелец worker1 / назначение");
     await openFile(page, "app/README.md");
@@ -169,8 +181,17 @@ async function openFile(page, path) {
     await waitFor(page, "#dbFeed", "run_gate_request");
     await page.locator("#dbFeed button").filter({hasText: "run_effect"}).first().click();
     await waitFor(page, "#rowDiff", "После записи");
+    await page.locator("#table").selectOption("runs");
+    await waitFor(page, '#details th[data-new-column="true"]', "+worker_id");
+    const columnColors = await page.locator("#details thead th").evaluateAll(columns =>
+      [columns[0], columns.find(column => column.getAttribute("aria-label") === "worker_id, новая колонка")]
+        .map(column => getComputedStyle(column).backgroundColor));
+    assert.notEqual(columnColors[0], columnColors[1]);
+    const existingTableColor = await page.locator("#details").evaluate(table => getComputedStyle(table).backgroundColor);
     await page.locator("#table").selectOption("run_input_blob");
     await waitFor(page, "#details tbody", digest);
+    assert.equal(await page.locator("#table option:checked").textContent(), "+ run_input_blob");
+    assert.notEqual(await page.locator("#details").evaluate(table => getComputedStyle(table).backgroundColor), existingTableColor);
     await page.locator("#table").selectOption("run_effect");
     await waitFor(page, "#details", "observed_sha");
     await page.locator("#table").selectOption("run_gate_request");

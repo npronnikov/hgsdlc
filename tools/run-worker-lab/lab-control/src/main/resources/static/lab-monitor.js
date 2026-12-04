@@ -1,3 +1,4 @@
+import {lockDuration} from "./lab-records.js";
 import {workerName} from "./lab-workers.js";
 
 const byId = id => document.getElementById(id);
@@ -218,6 +219,49 @@ export function databaseView({request, selected, selectRun, notify}) {
   let freshSince;
   const scope = byId("dbScope");
 
+  function changeItem(change) {
+    const [table, operation] = change.event.split(".");
+    return feedItem({
+      key: String(change.seq), title: table,
+      detail: `${time(change.at)} / ${workerName(change.worker_id)} / ${change.value || change.run_id.slice(0, 8)}`,
+      badge: operation === "insert" ? "Вставка" : "Обновление",
+      active: focused === change.seq, fresh: freshSince !== null && change.seq > freshSince,
+      select: () => {
+        focused = change.seq;
+        selectRun(change.run_id, change.seq);
+        refresh();
+      },
+    });
+  }
+
+  function transactionItems(changes) {
+    const transactions = new Map();
+    for (const change of changes) {
+      const key = change.transaction_id ?? `seq-${change.seq}`;
+      if (!transactions.has(key)) transactions.set(key, []);
+      transactions.get(key).push(change);
+    }
+    return [...transactions.values()].map(group => {
+      const items = group.map(changeItem);
+      const {transaction_id: id, locks} = group[0];
+      if (!id || (items.length === 1 && !locks.length)) return items[0];
+      const frame = element("li", undefined, "db-transaction");
+      frame.dataset.transaction = id;
+      const heading = element("div", undefined, "db-transaction-heading");
+      heading.append(element("span", `Транзакция ${id}`, "technical"));
+      if (locks.length) {
+        const longest = Math.max(...locks.map(lock => lock.held_ms));
+        const badge = element("span", `Пессимистическая блокировка ${lockDuration(longest)}`, "db-lock-badge");
+        badge.dataset.long = longest >= 1000;
+        heading.append(badge);
+      }
+      const list = element("ol");
+      list.append(...items);
+      frame.append(heading, list);
+      return frame;
+    });
+  }
+
   async function refresh() {
     if (refreshing) return;
     refreshing = true;
@@ -239,20 +283,7 @@ export function databaseView({request, selected, selectRun, notify}) {
       byId("dbUpdated").textContent = `${changes.length} записей / опрос в ${time()}`;
       byId("dbEmpty").hidden = changes.length > 0;
       byId("dbEmpty").textContent = scope.value === "run" && !run ? "Выберите Run на вкладке Run." : "В ленте пока нет записей.";
-      replaceFeed("dbFeed", changes.map(change => {
-        const [table, operation] = change.event.split(".");
-        return feedItem({
-          key: String(change.seq), title: table,
-          detail: `${time(change.at)} / ${workerName(change.worker_id)} / ${change.value || change.run_id.slice(0, 8)}`,
-          badge: operation === "insert" ? "Вставка" : "Обновление",
-          active: focused === change.seq, fresh: freshSince !== null && change.seq > freshSince,
-          select: () => {
-            focused = change.seq;
-            selectRun(change.run_id, change.seq);
-            refresh();
-          },
-        });
-      }));
+      replaceFeed("dbFeed", transactionItems(changes));
     } catch (error) { notify(error.message, {error: true}); }
     finally { refreshing = false; }
   }

@@ -1,6 +1,6 @@
 import {createEditor} from "./lab-editor.js";
 import {databaseView, renderAttempts, renderNodes, requestView} from "./lab-monitor.js";
-import {renderRecords, renderSnapshot} from "./lab-records.js";
+import {renderRecords, renderSnapshot, tableLabel} from "./lab-records.js";
 import {workerName} from "./lab-workers.js";
 import {workspaceView} from "./lab-workspace.js";
 
@@ -337,7 +337,7 @@ async function refresh() {
 
 function showTable() {
   if (!lastObservation) return;
-  if (byId("table").options.length === 0) options("table", Object.keys(lastObservation).map(name => [name, name]));
+  if (byId("table").options.length === 0) options("table", Object.keys(lastObservation).map(name => [name, tableLabel(name)]));
   const name = byId("table").value;
   const rows = lastObservation[name] || [];
   renderRecords(name, rows);

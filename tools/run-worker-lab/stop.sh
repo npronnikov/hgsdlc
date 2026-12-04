@@ -4,6 +4,10 @@ set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 source runtime/wsl-scope.sh
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-run-worker-lab-runtime}"
+if [[ ! "$COMPOSE_PROJECT_NAME" =~ ^[a-z0-9][a-z0-9_-]*$ ]]; then
+  printf 'Некорректное имя проекта Docker Compose.\n' >&2
+  exit 1
+fi
 
 if lab_is_wsl; then
   lab_wsl_stop_scope
@@ -81,4 +85,14 @@ done
 
 # Compose requires these values for interpolation when removing a container.
 LAB_DB_PASSWORD=unused LAB_OBSERVER_PASSWORD=unused \
-  exec docker compose rm --stop --force postgres
+  docker compose rm --stop --force postgres
+
+# The named data volume can outlive the container, including after a partial stop.
+volumes=$(docker volume ls --quiet \
+  --filter "label=com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
+  --filter 'label=com.docker.compose.volume=lab-db')
+if [[ -n "$volumes" ]]; then
+  while IFS= read -r volume; do
+    docker volume rm -- "$volume"
+  done <<< "$volumes"
+fi

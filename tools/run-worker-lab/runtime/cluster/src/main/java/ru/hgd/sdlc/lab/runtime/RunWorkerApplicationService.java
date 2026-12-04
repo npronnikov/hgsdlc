@@ -62,6 +62,7 @@ public class RunWorkerApplicationService {
     private final ExecutionRunRepository runs;
     private final JdbcTemplate db;
     private final TransactionTemplate transactions;
+    private final RunLockTrace locks;
     private final ThreadPoolTaskExecutor pool;
     private final String secret;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofMillis(500)).build();
@@ -73,7 +74,7 @@ public class RunWorkerApplicationService {
                                        WorkerTestControls controls, RunStateTxService transitions,
                                        RunStepService steps, RunPublishService publish, AcpProcessLifecyclePort acp,
                                        AcpProcessGroups processGroups,
-                                       ExecutionRunRepository runs, JdbcTemplate db, TransactionTemplate transactions,
+                                       ExecutionRunRepository runs, JdbcTemplate db, TransactionTemplate transactions, RunLockTrace locks,
                                        @Qualifier("applicationTaskExecutor") ThreadPoolTaskExecutor pool,
                                        @Value("${lab.worker.secret}") String secret) {
         this.registry = registry;
@@ -89,6 +90,7 @@ public class RunWorkerApplicationService {
         this.runs = runs;
         this.db = db;
         this.transactions = transactions;
+        this.locks = locks;
         this.pool = pool;
         this.secret = secret;
     }
@@ -238,7 +240,8 @@ public class RunWorkerApplicationService {
 
     public RunEntity requestStop(UUID id, String actor) {
         transactions.executeWithoutResult(status -> {
-            db.queryForList("SELECT id FROM runs WHERE id=? FOR UPDATE", UUID.class, id);
+            var locked = db.queryForList("SELECT id FROM runs WHERE id=? FOR UPDATE", UUID.class, id);
+            if (!locked.isEmpty()) locks.acquired("FOR UPDATE", "runs", id);
             db.update(REQUEST_STOP + """
                     WHERE id=? AND status IN ('CREATED','QUEUED','RUNNING','WAITING_GATE','HUMAN_TAKEOVER',
                                               'WAITING_EXTERNAL_GATE','WAITING_PUBLISH','CRASHED','PUBLISH_FAILED')

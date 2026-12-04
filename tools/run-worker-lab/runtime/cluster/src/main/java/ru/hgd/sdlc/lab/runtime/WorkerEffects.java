@@ -32,6 +32,7 @@ public class WorkerEffects {
     private final WorkerTestControls controls;
     private final RunBranchSyncService git;
     private final AuditTxService audit;
+    private final RunLockTrace locks;
 
     public void beforePrompt(RunEntity run, NodeExecutionEntity attempt, String sessionId) {
         controls.hit(WorkerTestControls.Point.BEFORE_ATTEMPT, run.getId());
@@ -134,7 +135,11 @@ public class WorkerEffects {
         });
     }
 
-    private void lock(RunEntity run, String status) { verify(run, status, " FOR UPDATE"); }
+    private void lock(RunEntity run, String status) {
+        verify(run, status, " FOR UPDATE");
+        locks.acquired("FOR UPDATE", "runs", run.getId());
+    }
+
     private void requireCurrent(RunEntity run, String status) { verify(run, status, ""); }
 
     private void verify(RunEntity run, String status, String lock) {

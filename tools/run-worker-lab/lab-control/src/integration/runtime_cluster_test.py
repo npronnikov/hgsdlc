@@ -206,6 +206,12 @@ class ClusterRuntimeTest(PanelTestCase):
         run_id = created["run_id"]
         self.assertEqual(created, panel.create(mode="branch", key=key, worker=FIRST))
         question = panel.gate(run_id, "ai_clarification")
+        changes = panel.api.get(f"/lab/db/activity?run={run_id}")
+        created_row, = [row for row in changes if row["event"] == "runs.insert"]
+        create_tx = [row for row in changes if row["transaction_id"] == created_row["transaction_id"]]
+        self.assertIn("run_repositories.insert", {row["event"] for row in create_tx})
+        self.assertIn(f"projects [{panel.project}]", {lock["target"] for lock in created_row["locks"]})
+        self.assertIn(f"run_workers [{FIRST}, {SECOND}]", {lock["target"] for lock in created_row["locks"]})
         initial = panel.observe(run_id)
         self.assertEqual(FIRST, initial["runs"][0]["worker_id"])
         self.assertEqual(1, initial["runs"][0]["assignment_version"])
@@ -234,6 +240,17 @@ class ClusterRuntimeTest(PanelTestCase):
         self.assertEqual([202, 409], sorted(status for status, _ in submitted))
         content = candidates[0 if submitted[0][0] == 202 else 1][1]
         digest = hashlib.sha256(content).hexdigest()
+
+        changes = panel.api.get(f"/lab/db/activity?run={run_id}")
+        blob, = [row for row in changes if row["event"] == "run_input_blob.insert"]
+        self.assertTrue(blob["transaction_id"])
+        self.assertEqual({"run_input_blob.insert", "run_gate_request.insert", "runs.update"},
+                         {row["event"] for row in changes if row["transaction_id"] == blob["transaction_id"]})
+        self.assertEqual({f"runs [{run_id}]", f"gate_instances [{input_gate['gate_id']}]"},
+                         {lock["target"] for lock in blob["locks"]})
+        self.assertTrue(all(lock["mode"] == "PESSIMISTIC_WRITE" and lock["held_ms"] >= 0 for lock in blob["locks"]))
+        snapshot = panel.api.get(f"/lab/runs/{run_id}/trace/{blob['seq']}")
+        self.assertEqual((blob["transaction_id"], blob["locks"]), (snapshot["transaction_id"], snapshot["locks"]))
 
         gate = panel.gate(run_id, "human_approval")
         workspace = Path(panel.observe(run_id)["runs"][0]["workspace_root"])
@@ -559,7 +576,7 @@ class ClusterRuntimeTest(PanelTestCase):
             self.assertEqual([], panel.api.get("/lab/trace/runs"))
             tables = ("runs", "node_executions", "gate_instances", "artifact_versions", "audit_events",
                       "run_repositories", "run_gate_request", "run_input_blob",
-                      "run_effect", "run_launch_input", "run_worker_trace", "idempotency_keys",
+                      "run_effect", "run_launch_input", "run_worker_trace", "run_worker_trace_lock", "idempotency_keys",
                       "run_workspace_cleanup_log", "run_purge_audit")
             counts = panel.db.rows("worker_cluster", " UNION ALL ".join(
                 f"SELECT '{table}' AS name, count(*) AS total FROM {table}" for table in tables))
@@ -713,6 +730,41 @@ class ClusterRuntimeTest(PanelTestCase):
             panel.api.post("/lab/nodes/start", {"worker": leader})
             panel.wait_worker(leader, incarnation)
         self.assertEqual([standby], leaders())
+
+    def test_12_journal_keeps_a_transaction_intact_at_feed_limit(self):
+        panel = self.panel
+        run_id, other_run, legacy_run = (uuid.uuid4() for _ in range(3))
+        target = f"projects [{panel.project}]"
+        panel.db.sql("worker_cluster", f"""
+            INSERT INTO run_worker_trace(run_id,worker_id,event,after_row,transaction_id)
+            VALUES ('{legacy_run}','fixture','runs.insert','{{}}',NULL);
+            BEGIN;
+            SELECT id FROM projects WHERE id='{panel.project}' FOR UPDATE;
+            INSERT INTO run_worker_trace_lock(target,mode) VALUES ('{target}','FOR UPDATE');
+            INSERT INTO run_worker_trace(run_id,worker_id,event,after_row)
+            SELECT '{run_id}','fixture','runs.update','{{}}' FROM generate_series(1,42);
+            INSERT INTO run_worker_trace(run_id,worker_id,event,after_row)
+            VALUES ('{other_run}','fixture','runs.update','{{}}');
+            SELECT pg_sleep(1.05);
+            COMMIT;
+            BEGIN;
+            INSERT INTO run_worker_trace(run_id,worker_id,event,after_row)
+            VALUES ('{run_id}','fixture','runs.insert','{{}}');
+            ROLLBACK;
+        """)
+        changes = panel.api.get(f"/lab/db/activity?run={run_id}")
+        self.assertEqual(42, len(changes))
+        transaction = changes[0]["transaction_id"]
+        self.assertTrue(transaction)
+        self.assertEqual({(str(run_id), transaction, "runs.update")},
+                         {(row["run_id"], row["transaction_id"], row["event"]) for row in changes})
+        lock, = changes[-1]["locks"]
+        self.assertEqual((target, "FOR UPDATE"), (lock["target"], lock["mode"]))
+        self.assertGreaterEqual(lock["held_ms"], 1000)
+        self.assertEqual(43, sum(row["transaction_id"] == transaction for row in panel.api.get("/lab/db/activity")))
+        legacy, = panel.api.get(f"/lab/db/activity?run={legacy_run}")
+        self.assertIsNone(legacy["transaction_id"])
+        self.assertEqual([], legacy["locks"])
 
 
 class AcpStartupTest(PanelTestCase):
