@@ -75,6 +75,9 @@ async function openFile(page, path) {
     await page.locator("#ingress").selectOption("dc1/run-1");
 
     await page.locator('[data-preset="command"]').click();
+    const [selectedPresetBackground, otherPresetBackground] = await page.locator("[data-preset]").evaluateAll(presets =>
+      presets.map(preset => getComputedStyle(preset).backgroundColor));
+    assert.notEqual(selectedPresetBackground, otherPresetBackground, "The selected preset stays highlighted under the pointer");
     await page.locator("#create").click();
     await waitFor(page, "#runState", "COMPLETED / terminal");
     assert.equal(await tab(page, "Run").getAttribute("aria-selected"), "true");

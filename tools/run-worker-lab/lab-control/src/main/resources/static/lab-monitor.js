@@ -33,12 +33,16 @@ export function renderNodes(processes, registry) {
     const worker = registry.find(candidate => candidate.worker_id === process.workerId);
     const ready = alive.has(process.workerId);
     const state = process.alive ? (ready ? "READY" : worker?.ready ? "Heartbeat просрочен" : "Стартует") : "Остановлен";
-    const values = [poolPodName(process.workerId, processes.length), state, worker ? `${Number(worker.heartbeat_age).toFixed(1)} с` : null,
+    const stateClass = ready ? "badge" : process.alive ? "badge pending" : "badge neutral";
+    const pod = row.insertCell();
+    pod.textContent = poolPodName(process.workerId, processes.length);
+    pod.title = process.workerId;
+    row.insertCell().append(element("span", state, stateClass));
+    const values = [worker ? `${Number(worker.heartbeat_age).toFixed(1)} с` : null,
       ready ? `${worker.executor_active} / ${worker.executor_threads} / ${worker.capacity}` : null,
       ready ? worker.executor_queued : null, worker?.queued, ready ? worker.executor_completed : null,
       process.alive ? process.pid : null];
     for (const value of values) row.insertCell().textContent = value ?? "—";
-    row.cells[0].title = process.workerId;
     return row;
   }));
 

@@ -28,6 +28,25 @@ tasks.register<Exec>("integrationTest") {
 
 val clarification = rootProject.file("fixtures/ai-clarification.txt")
 val monaco = rootProject.file("../../frontend/node_modules/monaco-editor")
+val npm = if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) "npm.cmd" else "npm"
+val lockfile = layout.projectDirectory.file("package-lock.json")
+val installTailwind = tasks.register<Exec>("installTailwind") {
+    workingDir = projectDir
+    inputs.files("package.json", lockfile)
+    outputs.dir("node_modules")
+    commandLine(npm, "ci", "--include=dev", "--ignore-scripts", "--no-audit", "--no-fund")
+}
+val compileLabStyles = tasks.register<Exec>("compileLabStyles") {
+    val input = layout.projectDirectory.file("src/main/styles/lab.css").asFile
+    val output = layout.buildDirectory.file("generated/lab-styles/lab.css")
+    workingDir = projectDir
+    dependsOn(installTailwind)
+    inputs.files(input, "src/main/resources/static/index.html", lockfile)
+    outputs.file(output)
+    commandLine(npm, "exec", "--offline", "--", "tailwindcss",
+        "--input", input.absolutePath, "--output", output.get().asFile.absolutePath, "--minify")
+}
+
 tasks.named<ProcessResources>("processResources") {
     inputs.file(clarification)
     doFirst {
@@ -37,6 +56,7 @@ tasks.named<ProcessResources>("processResources") {
     }
     from(monaco.resolve("min")) { into("static/monaco") }
     from(files(monaco.resolve("LICENSE"), monaco.resolve("ThirdPartyNotices.txt"))) { into("static/monaco") }
+    from(compileLabStyles) { into("static") }
     from(rootProject.file("fixtures/command-flow.yaml")) { into("static") }
     from(rootProject.file("fixtures/runtime-flow.yaml")) {
         into("static")
