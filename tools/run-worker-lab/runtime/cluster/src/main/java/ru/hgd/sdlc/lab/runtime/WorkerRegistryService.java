@@ -9,6 +9,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 
@@ -24,6 +25,7 @@ import java.util.UUID;
 public class WorkerRegistryService {
     private static final String FRESH = "w.ready AND w.heartbeat_at > clock_timestamp() - (? * interval '1 millisecond')";
     private static final String LOCK_WORKERS = "SELECT worker_id FROM run_workers ORDER BY worker_id FOR UPDATE";
+    private static final String LOCK_SCHEDULE_LEADERSHIP = "SELECT pg_advisory_xact_lock(386540, 2)";
 
     private final JdbcTemplate db;
     private final TransactionTemplate transactions;
@@ -31,12 +33,13 @@ public class WorkerRegistryService {
     private final Path workspace;
     private final long staleMs;
     private final ThreadPoolTaskExecutor executor;
+    private final ExternalGateProperties externalGates;
     private final UUID incarnation = UUID.randomUUID();
     private final FileChannel lease;
     private volatile String endpoint;
     private volatile boolean ready;
 
-    public WorkerRegistryService(JdbcTemplate db, TransactionTemplate transactions,
+    public WorkerRegistryService(JdbcTemplate db, TransactionTemplate transactions, ExternalGateProperties externalGates,
                                  @Qualifier("applicationTaskExecutor") ThreadPoolTaskExecutor executor,
                                  @Value("${lab.worker.id}") String workerId,
                                  @Value("${lab.worker.workspace}") Path workspace,
@@ -47,6 +50,7 @@ public class WorkerRegistryService {
         this.workspace = Files.createDirectories(workspace).toRealPath();
         this.staleMs = staleMs;
         this.executor = executor;
+        this.externalGates = externalGates;
         lease = FileChannel.open(this.workspace.resolve(".worker-lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
         if (lease.tryLock() == null) {
             lease.close();
@@ -57,6 +61,7 @@ public class WorkerRegistryService {
     @EventListener
     public void rememberAddress(WebServerInitializedEvent event) {
         endpoint = "http://127.0.0.1:" + event.getWebServer().getPort();
+        if (externalGates.getPublicBaseUrl().isBlank()) externalGates.setPublicBaseUrl(endpoint);
     }
 
     void register() {
@@ -66,7 +71,7 @@ public class WorkerRegistryService {
                 ON CONFLICT(worker_id) DO UPDATE SET incarnation_id=excluded.incarnation_id,
                     endpoint=excluded.endpoint, workspace_root=excluded.workspace_root, capacity=excluded.capacity,
                     executor_active=0, executor_threads=0, executor_queued=0, executor_completed=0,
-                    ready=false, registered_at=clock_timestamp(), heartbeat_at=clock_timestamp()
+                    ready=false, schedule_leader=false, registered_at=clock_timestamp(), heartbeat_at=clock_timestamp()
                 WHERE run_workers.workspace_root=excluded.workspace_root
                 """, workerId, incarnation, endpoint, workspace.toString(), executor.getMaxPoolSize());
         if (registered != 1) throw new ConflictException("Worker identity is already registered for another workspace");
@@ -74,17 +79,19 @@ public class WorkerRegistryService {
 
     void ready() {
         ready = true;
-        heartbeat();
+        if (heartbeat()) claimScheduleLeadership();
     }
 
     boolean heartbeat() {
+        boolean available = ready;
         var pool = executor.getThreadPoolExecutor();
         return db.update("""
                 UPDATE run_workers SET heartbeat_at=clock_timestamp(), ready=?, capacity=?,
-                    executor_active=?, executor_threads=?, executor_queued=?, executor_completed=?
+                    executor_active=?, executor_threads=?, executor_queued=?, executor_completed=?,
+                    schedule_leader=schedule_leader AND ?
                 WHERE worker_id=? AND incarnation_id=?
-                """, ready, pool.getMaximumPoolSize(), pool.getActiveCount(), pool.getPoolSize(),
-                pool.getQueue().size(), pool.getCompletedTaskCount(), workerId, incarnation) == 1 && ready;
+                """, available, pool.getMaximumPoolSize(), pool.getActiveCount(), pool.getPoolSize(),
+                pool.getQueue().size(), pool.getCompletedTaskCount(), available, workerId, incarnation) == 1 && available;
     }
 
     @PreDestroy
@@ -104,6 +111,33 @@ public class WorkerRegistryService {
     public boolean hasReadyWorkers() {
         return Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM run_workers w WHERE " + FRESH + ")",
                 Boolean.class, staleMs));
+    }
+
+    public boolean claimScheduleLeadership() {
+        if (!ready) return false;
+        return Boolean.TRUE.equals(transactions.execute(status -> {
+            db.execute(LOCK_SCHEDULE_LEADERSHIP);
+            db.update("UPDATE run_workers w SET schedule_leader=false WHERE schedule_leader AND NOT (" + FRESH + ")", staleMs);
+            db.update("""
+                    UPDATE run_workers w SET schedule_leader=true
+                    WHERE worker_id=? AND incarnation_id=? AND %s
+                        AND NOT EXISTS (SELECT 1 FROM run_workers WHERE schedule_leader)
+                    """.formatted(FRESH), workerId, incarnation, staleMs);
+            return isScheduleLeader();
+        }));
+    }
+
+    /** Holds the election lock until the calling calendar transaction ends. */
+    public boolean lockScheduleLeadership() {
+        db.execute(LOCK_SCHEDULE_LEADERSHIP);
+        return isScheduleLeader();
+    }
+
+    private boolean isScheduleLeader() {
+        return Boolean.TRUE.equals(db.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM run_workers w
+                    WHERE worker_id=? AND incarnation_id=? AND schedule_leader AND %s)
+                """.formatted(FRESH), Boolean.class, workerId, incarnation, staleMs));
     }
 
     /** Called after the project's creation guard acquired the project row. */
@@ -157,9 +191,17 @@ public class WorkerRegistryService {
         }));
     }
 
-    void trace(UUID runId, String event, String condition) {
+    public void trace(UUID runId, String event, String condition) {
         db.update("INSERT INTO run_worker_trace(run_id,worker_id,event,condition) VALUES (?,?,?,?)",
                 runId, workerId, event, condition);
+    }
+
+    void traceExistingRun(UUID runId, String event, String condition) {
+        // A delayed wake can outlast the Run. Hold the Run row until the trace is written.
+        db.update("""
+                INSERT INTO run_worker_trace(run_id,worker_id,event,condition)
+                SELECT id, ?, ?, ? FROM runs WHERE id=? FOR KEY SHARE
+                """, workerId, event, condition, runId);
     }
 
     private String assignmentPath(Candidate owner, UUID runId, long version) {

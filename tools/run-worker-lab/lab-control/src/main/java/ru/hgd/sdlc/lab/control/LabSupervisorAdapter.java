@@ -132,9 +132,11 @@ public class LabSupervisorAdapter {
         Path volume = root.resolve("workers").resolve(id);
         Files.createDirectories(volume);
         Path java = Path.of(System.getProperty("java.home"), "bin", "java");
+        String threadNamePrefix = "w" + (workerIds.indexOf(id) + 1) + "-thread";
         var builder = new ProcessBuilder(java.toString(), "-DsocksNonProxyHosts=127.0.0.1|localhost", "-Xmx512m", "-XX:ActiveProcessorCount=2",
                 "-jar", workerJar.toString(), "--server.port=0", "--server.address=127.0.0.1",
                 "--spring.profiles.active=local", "--catalog.seed.repo-url=", "--spring.h2.console.enabled=false",
+                "--lab.worker.thread-name-prefix=" + threadNamePrefix,
                 "--logging.file.name=" + volume.resolve("app.log"));
         Map<String, String> env = builder.environment();
         env.remove("LAB_OBSERVER_PASSWORD");

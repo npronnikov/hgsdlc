@@ -1,4 +1,5 @@
 import {createEditor} from "./lab-editor.js";
+import {workerName} from "./lab-workers.js";
 
 const byId = id => document.getElementById(id);
 const readOnlyStatuses = new Set(["CREATED", "RUNNING", "QUEUED", "STOPPING", "WAITING_PUBLISH",
@@ -161,7 +162,7 @@ export function workspaceView(ingress) {
       byId("fileView").hidden = false;
       byId("file").hidden = data.is_binary || data.too_large;
       text("fileName", path);
-      text("fileInfo", [`Вход ${reply.worker}`, `Ответил ${reply.executor || reply.worker}`, `${data.size_bytes} Б`,
+      text("fileInfo", [`Вход ${workerName(reply.worker)}`, `Ответил ${workerName(reply.executor || reply.worker)}`, `${data.size_bytes} Б`,
         data.hash ? `SHA-256 ${data.hash}` : ""].filter(Boolean).join(" / "));
       if (!byId("file").hidden) {
         applying = true;
@@ -198,7 +199,7 @@ export function workspaceView(ingress) {
       if (current.text === current.original) drafts.delete(key);
       else drafts.set(key, current);
       if (file === current) {
-        text("fileInfo", `Вход ${reply.worker} / Записал ${reply.executor || reply.worker} / SHA-256 ${current.hash}`);
+        text("fileInfo", `Вход ${workerName(reply.worker)} / Записал ${workerName(reply.executor || reply.worker)} / SHA-256 ${current.hash}`);
         text("fileStatus", current.text === content ? "Файл сохранён." : "Версия сохранена. Есть новые несохранённые правки.");
       }
     } catch (error) {
@@ -223,7 +224,7 @@ export function workspaceView(ingress) {
       text("fileMessage", "Выберите файл в дереве.");
     }
     run = next;
-    text("fileOwner", run?.worker_id ? `Владелец ${run.worker_id} / назначение ${run.assignment_version}` : "");
+    text("fileOwner", run?.worker_id ? `Владелец ${workerName(run.worker_id)} / назначение ${run.assignment_version}` : "");
     byId("refreshTree").disabled = !run?.workspace_ready_hash;
     updateButtons();
     if (!run?.workspace_ready_hash) {

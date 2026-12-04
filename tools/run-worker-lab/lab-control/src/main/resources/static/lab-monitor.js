@@ -1,11 +1,8 @@
+import {workerName} from "./lab-workers.js";
+
 const byId = id => document.getElementById(id);
 const clock = new Intl.DateTimeFormat("ru-RU", {hour: "2-digit", minute: "2-digit", second: "2-digit"});
 const samples = new Map();
-const labPods = {"dc1/run-0": "dc1", "dc1/run-1": "dc2"};
-
-export function poolPodName(workerId, workerCount) {
-  return workerCount === 2 ? labPods[workerId] || workerId : workerId;
-}
 
 function time(value = Date.now()) {
   const date = new Date(value);
@@ -34,9 +31,7 @@ export function renderNodes(processes, registry) {
     const ready = alive.has(process.workerId);
     const state = process.alive ? (ready ? "READY" : worker?.ready ? "Heartbeat просрочен" : "Стартует") : "Остановлен";
     const stateClass = ready ? "badge" : process.alive ? "badge pending" : "badge neutral";
-    const pod = row.insertCell();
-    pod.textContent = poolPodName(process.workerId, processes.length);
-    pod.title = process.workerId;
+    row.insertCell().textContent = workerName(process.workerId);
     row.insertCell().append(element("span", state, stateClass));
     const values = [worker ? `${Number(worker.heartbeat_age).toFixed(1)} с` : null,
       ready ? `${worker.executor_active} / ${worker.executor_threads} / ${worker.capacity}` : null,
@@ -53,10 +48,8 @@ export function renderNodes(processes, registry) {
     card.dataset.workerMeter = process.workerId;
     const title = element("div", undefined, "meter-head");
     const strength = live && worker.capacity ? Math.min(1, worker.executor_active / worker.capacity) : 0;
-    const name = poolPodName(process.workerId, processes.length);
-    const label = element("span", name, "meter-worker");
-    label.title = process.workerId;
-    title.append(label,
+    const name = workerName(process.workerId);
+    title.append(element("span", name, "meter-worker"),
       element("span", live ? `${worker.executor_active} из ${worker.capacity} занято` : "Ожидаем heartbeat", "meter-label"));
     card.append(title);
     if (!live) {
@@ -146,20 +139,20 @@ export function requestView({request, selected, observation, openRun, notify}) {
     const result = entry.result;
     if (entry.dispatchedAt) {
       const answer = !result ? "Ожидаем HTTP-ответ" : result.workerReplied ? `HTTP ${result.status}` : "Worker не ответил";
-      details.push(stage(`Вход ${entry.ingressWorker}`, `${time(entry.dispatchedAt)} / ${answer}`));
+      details.push(stage(`Вход ${workerName(entry.ingressWorker)}`, `${time(entry.dispatchedAt)} / ${answer}`));
       if (result?.executedBy && result.executedBy !== entry.ingressWorker) {
-        details.push(stage(`HTTP выполнил ${result.executedBy}`, "Запрос доставлен на JVM владельца"));
+        details.push(stage(`HTTP выполнил ${workerName(result.executedBy)}`, "Запрос доставлен на JVM владельца"));
       }
     } else if (result) {
       details.push(stage("Отправка недоступна", `Панель вернула HTTP ${result.status}`));
     }
     if (receipt) {
-      details.push(stage("Квитанция Gate", `${receipt.state} / принял ${receipt.ingress_worker} в ${time(receipt.accepted_at)}`));
+      details.push(stage("Квитанция Gate", `${receipt.state} / принял ${workerName(receipt.ingress_worker)} в ${time(receipt.accepted_at)}`));
       if (receipt.applied_at) {
-        details.push(stage("Решение записано", `${receipt.applied_by || "PostgreSQL"} / ${time(receipt.applied_at)}`));
+        details.push(stage("Решение записано", `${workerName(receipt.applied_by) || "PostgreSQL"} / ${time(receipt.applied_at)}`));
       }
     }
-    if (run) details.push(stage(`Владелец Run ${run.worker_id || "—"}`, `${run.status} / назначение ${run.assignment_version}`));
+    if (run) details.push(stage(`Владелец Run ${workerName(run.worker_id) || "—"}`, `${run.status} / назначение ${run.assignment_version}`));
     byId("requestTitle").textContent = `${entry.method} ${entry.path}`;
     byId("requestMeta").textContent = [entry.id, result ? `HTTP ${result.status} / ${result.durationMs} мс` : "Выполняется"].join(" / ");
     byId("requestStages").replaceChildren(...details);
@@ -189,7 +182,7 @@ export function requestView({request, selected, observation, openRun, notify}) {
       byId("requestEmpty").textContent = entries.length ? "По этому фильтру запросов нет." : "После команды здесь появится её трасса.";
       replaceFeed("requestFeed", visible.map(entry => feedItem({
         key: entry.id, title: `${entry.method} ${entry.path}`,
-        detail: `${time(entry.startedAt)} / ${entry.ingressWorker}`,
+        detail: `${time(entry.startedAt)} / ${workerName(entry.ingressWorker)}`,
         badge: entry.result ? `${entry.result.status} / ${entry.result.durationMs} мс` : "Ожидаем",
         tone: entry.result ? (entry.result.status >= 400 ? "error" : "") : "pending",
         active: focused === entry.id, select: () => { focused = entry.id; refresh(); },
@@ -250,7 +243,7 @@ export function databaseView({request, selected, selectRun, notify}) {
         const [table, operation] = change.event.split(".");
         return feedItem({
           key: String(change.seq), title: table,
-          detail: `${time(change.at)} / ${change.worker_id} / ${change.value || change.run_id.slice(0, 8)}`,
+          detail: `${time(change.at)} / ${workerName(change.worker_id)} / ${change.value || change.run_id.slice(0, 8)}`,
           badge: operation === "insert" ? "Вставка" : "Обновление",
           active: focused === change.seq, fresh: freshSince !== null && change.seq > freshSince,
           select: () => {

@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Assigned Run Execution</title>
+<link rel="stylesheet" href="/Users/nick/.codex/skills/html-plan/runtime/htmlplan.css">
+<script src="/Users/nick/.codex/skills/html-plan/runtime/htmlplan.js" defer></script>
+<style data-mock-shared>
+  .ui { font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#222b32;background:#fff;border:1px solid #d6dce0;border-radius:10px;overflow:hidden; }
+  .hd { padding:12px 15px;background:#edf3f4;font-weight:650;border-bottom:1px solid #d6dce0; }
+  .body { padding:14px 15px; }
+  .row { padding:9px 15px;border-top:1px solid #e8ecef; }
+  .muted { color:#64717b;font-size:12px; }
+  .alert { padding:12px 15px;background:#fff2d6;color:#755012; }
+  .tag { display:inline-block;padding:2px 7px;background:#e3f2eb;border-radius:4px;font:12px/1.6 monospace; }
+  .tag.warn { background:#ffedce;color:#755012; }
+  .draft { border:1px solid #cad4db;border-radius:5px;padding:9px;background:#fafcfd;white-space:pre-wrap; }
+  .actions { padding:12px 15px;border-top:1px solid #d6dce0; }
+  .button { display:inline-block;border-radius:5px;background:#164d59;color:white;padding:6px 12px; }
+  .button.dim { background:#e5e9ed;color:#6b737b; }
+</style>
+<body>
+<header>
+  <h1>Assigned Run Execution in HGSDLC</h1>
+  <details class="thread"><summary>Why · 4 requirements</summary>
+    <doc-quote via="prompt" from="the user">При создании Run получает конкретный worker_id, который сохраняется весь срок жизни Run. Только этот worker подбирает и исполняет Run.</doc-quote>
+    <doc-quote via="prompt" from="the user">До готовности сессии Run остаётся QUEUED. Затем сохраняются ACP ID и начало исполнения ноды, Run переходит в RUNNING. Только после сохранения отправляется промпт.</doc-quote>
+    <doc-quote via="prompt" from="the user">Ответ должен сохраниться. Новый ход того же Run начинается после завершения прежнего исполнения.</doc-quote>
+    <doc-quote via="prompt" from="the user">Основной код и миграции пока не меняй.</doc-quote>
+  </details>
+</header>
+<main>
+<doc-plan>
+
+<doc-claim id="owner">
+  <p>Only the assigned worker prepares and executes each Run.</p>
+  <doc-machine name="run" caption="Preparation ends before execution starts.">
+<script type="text/plain">
+machine run initial created
+state created # The worker prepares the workspace.
+state queued # The worker waits for the session.
+state running # The node executes after the commit.
+state waiting # The Run waits for a person.
+state completed final # The Flow and publication finish.
+
+| created | queued | running |
+| .       | waiting | completed |
+
+created -ready-> queued : TX ready
+queued -session-> running : TX start
+running -question-> waiting : TX Gate
+waiting -answer-> queued : TX answer
+running -finish-> completed : terminal
+</script>
+    <div data-state="created"><doc-mock frame="none" w="440"><template><div class="ui"><div class="hd">Run · <span class="tag">CREATED</span></div><div class="body">Подготовка workspace<div class="muted">Checkout, ветки, skills и контекст</div></div><div class="row">AI ещё не выполняется</div></div></template></doc-mock></div>
+    <div data-state="queued"><doc-mock frame="none" w="440"><template><div class="ui"><div class="hd">Run · <span class="tag">QUEUED</span></div><div class="body">Ожидание агента<div class="muted">Сессия ещё не готова</div></div></div></template></doc-mock></div>
+    <div data-state="running"><doc-mock frame="none" w="440"><template><div class="ui"><div class="hd">Run · <span class="tag">RUNNING</span></div><div class="body">ИИ1 выполняется<div class="muted">Попытка и ACP ID сохранены</div></div></div></template></doc-mock></div>
+    <div data-state="waiting"><doc-mock frame="none" w="440"><template><div class="ui"><div class="hd">Run · <span class="tag">WAITING_GATE</span></div><div class="body">ИИ2 задаёт вопрос<div class="muted">Вопрос принадлежит попытке ИИ2</div></div></div></template></doc-mock></div>
+    <div data-state="completed"><doc-mock frame="none" w="440"><template><div class="ui"><div class="hd">Run · <span class="tag">COMPLETED</span></div><div class="body">Flow завершён<div class="muted">Критерий публикации выполнен</div></div></div></template></doc-mock></div>
+  </doc-machine>
+  <doc-claim>
+    <p>The timer and each wakeup use the same dispatcher.</p>
+    <doc-calls title="One dispatch path" caption="The current entrypoints must use the assigned owner.">
+<script type="text/plain">
+~ create()                         @ backend/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/RunCreationFacade.java:23
+~   dispatchStartRun()              @ backend/src/main/java/ru/hgd/sdlc/application/execution/service/RuntimeCommandService.java:294
+~ promote()                        @ backend/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpCapacityScheduler.java:58
+~   tryDispatchQueuedRunStep()      @ backend/src/main/java/ru/hgd/sdlc/application/execution/service/RuntimeCommandService.java:399
+~ submitInput()                    @ backend/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/RuntimeController.java:592
+-   dispatchProcessRunStep()        @ backend/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/RuntimeController.java:604
++   **wakeAssignedWorker**()        @ backend/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/RuntimeController.java:604
+</script>
+    </doc-calls>
+    <doc-claim at="backend/src/main/java/ru/hgd/sdlc/application/execution/service/RuntimeCommandService.java:294">
+      <p><b>RuntimeCommandService.java:294</b> · dispatchStartRun()</p>
+      <doc-code src="backend/src/main/java/ru/hgd/sdlc/application/execution/service/RuntimeCommandService.java" lines="294-310" caption="The current registry belongs to one JVM."></doc-code>
+    </doc-claim>
+  </doc-claim>
+  <doc-claim>
+    <p>The API stores commands before the worker changes files.</p>
+    <doc-flow caption="The database connects all API pods to one assigned worker.">
+<script type="text/plain">
+api = API pods
+db = Database [db]
+worker = Assigned worker [green]
+pvc = PVC [db]
+acp = ACP process
+
+| api | db |
+| worker | pvc |
+| acp | . |
+
+api -> db : commit command
+worker -> db : read own work
+worker -> pvc : prepare files
+worker -> acp : start span
+</script>
+    </doc-flow>
+  </doc-claim>
+</doc-claim>
+
+<doc-claim id="sessions">
+  <p>Clarification resumes the same attempt in a new process.</p>
+  <doc-code lang="text" title="Main Flow · proposed process boundaries" caption="A session can outlive its process.">
+<script type="text/plain">
+Span 1 / P1: AI1 E1 -> AI2 E2 -> Question Q
+  isolated: S1        S2
+  shared:   S         S
+  commit: E2 WAITING_GATE, Q saved
+  close P1, confirm no writers
+
+Answer Q: save in DB, queue E2
+Span 2 / P2: load S2 / S -> resume E2 -> Gate G1
+  close P2, confirm no writers
+
+G1 approve -> queue AI3
+G1 rework  -> queue AI2 E2' -> new Gate G2
+Span 3 / P3: AI3 E3, new S3 / load S
+  close P3 -> command -> terminal -> publish
+</script>
+  </doc-code>
+  <doc-claim>
+    <p>The worker commits the session ID before each prompt.</p>
+    <doc-code title="Session boundary · sketch" lang="java" caption="The current API combines session setup and prompt execution.">
+<script type="text/plain">
+var process = acp.openOwnedProcess(work.token());
+var session = acp.openOrLoadSession(process, exactAttempt);
+// QUEUED until this transaction commits.
+var permit = tx.beginInvocation(work.token(), exactAttempt, session);
+if (permit.accepted()) {
+    acp.promptAndAwaitCompletion(process, permit);
+}
+// Close the process before the next span.
+</script>
+    </doc-code>
+    <doc-claim at="backend/src/main/java/ru/hgd/sdlc/application/execution/service/AiNodeExecutionService.java:316">
+      <p><b>AiNodeExecutionService.java:316</b> · assignAgentSessionAndModel()</p>
+      <doc-code src="backend/src/main/java/ru/hgd/sdlc/application/execution/service/AiNodeExecutionService.java" lines="316-333" caption="The current code saves the session after the prompt returns."></doc-code>
+    </doc-claim>
+  </doc-claim>
+  <doc-claim>
+    <p>A completed question result permits portable session resume.</p>
+    <doc-schema id="clarification" title="Clarification outcome · sketch" lang="java">
+<script type="text/plain">
+record ClarificationOutcome(
+    UUID questionId,
+    UUID nodeExecutionId,
+    String sessionId,
+    String question,
+    String continuationContext
+) {}
+// The prompt and all child work must finish first.
+// session/load does not resume an unknown tool RPC.
+</script>
+    </doc-schema>
+  </doc-claim>
+  <doc-claim>
+    <p>The process configuration stays compatible throughout an AI span.</p>
+    <doc-code title="Process compatibility · proposed rules" lang="text">
+<script type="text/plain">
+AI1 -> AI2 must use one compatible launch envelope.
+Per-node model and skills need provider support.
+MCP fingerprint changes cannot silently replace P1.
+Compaction cannot silently replace P1 or replay unknown work.
+Session history must load from the same PVC and CWD.
+</script>
+    </doc-code>
+  </doc-claim>
+</doc-claim>
+
+<doc-claim id="stop">
+  <p>Stop completes only after the executor and its processes stop.</p>
+  <doc-machine name="stop" caption="An unconfirmed stop keeps the Run blocked.">
+<script type="text/plain">
+machine stop initial active
+state active # The worker can execute work.
+state stopping # Stop is saved in the database.
+state unconfirmed # The worker cannot confirm process exit.
+state cancelled final # No local executor or process can write.
+
+| active | stopping | cancelled |
+| . | unconfirmed | . |
+
+active -stop-> stopping : TX Stop
+stopping -empty-> cancelled : confirm exit
+stopping -failure-> unconfirmed : cleanup error
+unconfirmed -retry-> stopping : cleanup
+</script>
+    <div data-state="active"><doc-mock frame="none" w="440"><template><div class="ui"><div class="hd">Run · CREATED / RUNNING</div><div class="body">Checkout или исполнение</div><div class="actions"><span class="button">Остановить</span></div></div></template></doc-mock></div>
+    <div data-state="stopping"><doc-mock frame="none" w="440"><template><div class="ui"><div class="hd">Run · <span class="tag warn">STOPPING</span></div><div class="body">Останавливается<div class="muted">Запрос сохранён. Завершение ещё не подтверждено.</div></div></div></template></doc-mock></div>
+    <div data-state="unconfirmed"><doc-mock frame="none" w="440"><template><div class="ui"><div class="hd">Run · <span class="tag warn">STOPPING</span></div><div class="alert">Остановка процесса не подтверждена</div><div class="body">Новый ход пока заблокирован</div></div></template></doc-mock></div>
+    <div data-state="cancelled"><doc-mock frame="none" w="440"><template><div class="ui"><div class="hd">Run · CANCELLED</div><div class="body">Исполнение остановлено<div class="muted">Файлы могут содержать частично выполненные изменения.</div></div></div></template></doc-mock></div>
+  </doc-machine>
+  <doc-claim>
+    <p>The Run slot stays held after a failed process stop.</p>
+    <doc-code title="Slot lifetime · sketch" lang="java">
+<script type="text/plain">
+try {
+    execute(work);
+} finally {
+    registry.markJavaBodyDone(slot);
+    supervisor.stopOwnedProcesses(slot.token());
+    if (supervisor.confirmEmpty(slot.token())) {
+        registry.releaseConfirmed(slot);
+    } else {
+        registry.retainCleanupRequired(slot);
+    }
+}
+</script>
+    </doc-code>
+  </doc-claim>
+  <doc-claim>
+    <p>The supervisor finds processes before any ACP ID exists.</p>
+    <doc-schema id="identity" title="Process identity · sketch" lang="java">
+<script type="text/plain">
+record ProcessIdentity(
+    String workerId, UUID workerBootId,
+    UUID runId, UUID tickId, UUID launchToken,
+    String hostBootId, String pidNamespace,
+    long pid, Instant osStartedAt,
+    String containmentId
+) {}
+// Persist the launch intent before spawn.
+// Enter containment before exec.
+// Match the current local tick before orphan cleanup.
+</script>
+    </doc-schema>
+  </doc-claim>
+  <doc-claim>
+    <p>Restart recovery reads only Runs assigned to this worker.</p>
+    <doc-code title="Restart outcomes · proposed rules" lang="text">
+<script type="text/plain">
+Before admission: fence old boot, stop old processes.
+RUNNING       -> CRASHED; no automatic prompt replay.
+STOPPING      -> finish stop -> CANCELLED.
+CREATED       -> reconcile the preparation manifest.
+QUEUED        -> retain the queue, clear confirmed residue.
+WAITING_GATE  -> retain the question, decision and messages.
+UNKNOWN effect -> block execution until reconciliation.
+</script>
+    </doc-code>
+  </doc-claim>
+</doc-claim>
+
+<doc-claim id="gate">
+  <p>A decision uses the exact context that the person confirmed.</p>
+  <doc-mock frame="none" w="470" caption="The draft survives the conflict."><template>
+    <div class="ui">
+      <div class="hd">Доработка · Gate G1</div>
+      <div class="alert" data-ref="conflict">Обсуждение изменилось. Подтвердите решение заново.</div>
+      <div class="body"><div class="muted">Ваш черновик сохранён</div><div class="draft">Исправить обработку отмены во время checkout.</div></div>
+      <div class="row">☑ M1 · Проверить позднюю запись готовности</div>
+      <div class="row" data-ref="new">☐ M2 · Новый ответ: процесс ещё останавливается</div>
+      <div class="row">Сохранить изменения · Прежняя ACP-сессия</div>
+      <div class="actions"><span class="button">Подтвердить обновлённое решение</span></div>
+    </div>
+  </template><doc-pin ref="new" title="New messages stay unselected">The reader must select the new message.</doc-pin></doc-mock>
+  <doc-claim>
+    <p>Independent messages save without a decision version check.</p>
+    <doc-code title="Append and decision · proposed transactions" lang="text">
+<script type="text/plain">
+Message A: TX { lock Run/Gate; insert A; Gate version++; receipt }
+Message B: TX { lock Run/Gate; insert B; Gate version++; receipt }
+Exact replay A: return A; no insert; no version change.
+
+Rework: TX { compare confirmed Gate version; freeze selected IDs }
+Stale version: 409; no workspace write and no next-node input.
+Close first: reject a new message; retain its draft.
+Message first: a stale decision must refresh and confirm again.
+</script>
+    </doc-code>
+    <doc-claim at="backend/src/main/java/ru/hgd/sdlc/application/execution/service/GateReviewCommentService.java:72">
+      <p><b>GateReviewCommentService.java:72</b> · createGuarded()</p>
+      <doc-code src="backend/src/main/java/ru/hgd/sdlc/application/execution/service/GateReviewCommentService.java" lines="72-89" caption="The current append saves a message without a Gate version change."></doc-code>
+    </doc-claim>
+  </doc-claim>
+  <doc-claim>
+    <p>A saved operation keeps one immutable rework or HUMAN_INPUT payload.</p>
+    <doc-code title="Command race · proposed sequence" lang="text">
+<script type="text/plain">
+API A -> DB: TX accept key K, body H, operation O.
+API B -> DB: same K/H returns O; no workspace call.
+API B -> DB: same K with changed H returns 409.
+Worker -> PVC: apply only the accepted bytes and frozen plan.
+Worker -> DB: TX close Gate, queue target, save result and audit.
+
+Two different reworks: one reservation; loser changes no files.
+Two input contents A/B: one accepted set; next node reads that set.
+Old Gate G1 cannot write to new Gate G2 at the same node.
+</script>
+    </doc-code>
+  </doc-claim>
+  <doc-claim>
+    <p>A changed file keeps its old comment as historical context.</p>
+    <doc-code title="Source snapshot · proposed rule" lang="text">
+<script type="text/plain">
+The comment editor starts from immutable snapshot S0.
+The live file changes to S1, even with unchanged Git HEAD.
+An open Gate can accept a comment tied to valid S0.
+The UI shows the saved snippet as historical context.
+The UI must not highlight unrelated lines in S1.
+A decision against an obsolete review snapshot must conflict.
+</script>
+    </doc-code>
+    <doc-ask id="historical-comment">
+      <p>Can an open Gate accept a comment on an old source snapshot?</p>
+      <label><input type="radio" name="historical-comment" value="retain" checked> Yes, retain historical context <small>Keep the current history contract.</small></label>
+      <label><input type="radio" name="historical-comment" value="reject"> No, require the current snapshot <small>Return a conflict and retain the draft.</small></label>
+    </doc-ask>
+  </doc-claim>
+</doc-claim>
+
+<doc-claim id="effects">
+  <p>An unknown external result blocks automatic execution of that effect.</p>
+  <doc-code title="Three outcome classes · proposed rules" lang="text" caption="A database intent cannot make an external send atomic.">
+<script type="text/plain">
+COMMITTED TRANSITION
+  Gate, Run target, result and audit commit together.
+  Replay returns the same operation; it does no work.
+
+REPEATABLE STAGE
+  Fixed bytes, fixed checkpoint, fixed manifest.
+  Reconcile the saved plan before a new stage.
+
+UNKNOWN EXTERNAL EFFECT
+  Prompt, shell command or push can finish before result commit.
+  Read authoritative evidence or request an explicit recovery decision.
+  Do not infer no effect from an absent PID or an SQL exception.
+</script>
+  </doc-code>
+  <doc-claim>
+    <p>A lost workspace commit response permits a safe database read.</p>
+    <doc-code title="Lost readiness acknowledgment · proposed sequence" lang="text">
+<script type="text/plain">
+Worker -> PVC: complete the pinned preparation manifest.
+Worker -> DB: TX save ready, all SHA, QUEUED, operation DONE.
+Response lost.
+
+DB says QUEUED / DONE: use it; do not repeat checkout.
+DB says CREATED: validate the manifest; repeat the readiness commit.
+DB unavailable: wait; do not send a prompt.
+Stop already saved: do not replace STOPPING with QUEUED.
+</script>
+    </doc-code>
+  </doc-claim>
+  <doc-claim>
+    <p>A push retry first reads the remote ref.</p>
+    <doc-code title="Remote reconciliation · proposed rules" lang="text">
+<script type="text/plain">
+Persist remote, ref, expected-old SHA and new SHA before push.
+Remote ref == new: record the confirmed result.
+Remote ref == old: retry a conditional push if still safe.
+Remote ref advanced: read ancestry or SCM audit.
+Unknown or unrelated ref: keep conflict / UNKNOWN; no force push.
+For several repositories, retain each confirmed result separately.
+</script>
+    </doc-code>
+  </doc-claim>
+  <doc-claim>
+    <p>PR publication keeps the current merge completion criterion.</p>
+    <doc-code title="Terminal and publication · proposed default" lang="text">
+<script type="text/plain">
+LOCAL: terminal success -> COMPLETED.
+BRANCH / DIRECT_PUSH: WAITING_PUBLISH -> confirmed push -> COMPLETED.
+PR: WAITING_PUBLISH -> push and PR -> AWAITING_MERGE.
+PR: all required merges confirmed -> COMPLETED.
+User Stop is a separate STOPPING -> CANCELLED path.
+</script>
+    </doc-code>
+    <doc-ask id="pr-completion">
+      <p>When does a PR Run become COMPLETED?</p>
+      <label><input type="radio" name="pr-completion" value="merge" checked> After all PRs merge <small>Keep the current Run contract.</small></label>
+      <label><input type="radio" name="pr-completion" value="created"> After push and PR creation <small>Change the completion criterion.</small></label>
+    </doc-ask>
+  </doc-claim>
+</doc-claim>
+
+<doc-claim aux="shared">
+  <p>One durable operation record serves the execution paths.</p>
+  <doc-schema id="operation" title="Run operation · sketch" lang="java">
+<script type="text/plain">
+class RunOperation {
+    UUID id, runId, parentId, gateId, nodeExecutionId;
+    Integer invocationNo; // unique within the AI attempt
+    OperationKind kind;
+    OperationStatus status;
+    String inputJson; // immutable accepted data
+    String resultJson;
+    UUID workerBootId, tickId;
+    Instant startedAt, deadlineAt, appliedAt, finishedAt;
+    @Version long resourceVersion;
+}
+// Reuse Run/attempt session IDs and existing request receipts.
+</script>
+  </doc-schema>
+</doc-claim>
+
+<doc-claim aux="scope">
+  <p>This review changes documentation only.</p>
+  <doc-mock frame="none" w="470"><template><div class="ui"><div class="hd">Результат исследования</div><div class="body">Основной код и миграции не изменены.<br>Все последовательности S1–S8 и H1–H9, транзакции и Java-псевдокод находятся в полном проекте.</div><div class="row">78 backend + 270 frontend tests passed</div></div></template></doc-mock>
+  <ul>
+    <li><a href="/Users/nick/IdeaProjects/hgsdlc/docs/superpowers/specs/2026-11-28-run-worker-execution-design.md">Full design in Russian: all scenarios, transactions and code evidence</a></li>
+    <li><a href="/Users/nick/IdeaProjects/hgsdlc/docs/superpowers/plans/2026-11-28-run-worker-execution.md">Implementation tasks and validation results</a></li>
+    <li>The two selected defaults keep the current product contract.</li>
+    <li>Implementation requires a separate user request.</li>
+  </ul>
+</doc-claim>
+
+</doc-plan>
+</main>
+</body>
+</html>

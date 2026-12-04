@@ -1,6 +1,6 @@
 --- a/src/main/java/ru/hgd/sdlc/adapters/persistence/externalgate/ExternalGateExecutionJpaRepository.java
 +++ b/src/main/java/ru/hgd/sdlc/adapters/persistence/externalgate/ExternalGateExecutionJpaRepository.java
-@@ -14,30 +14,31 @@
+@@ -14,30 +14,32 @@
  
  public interface ExternalGateExecutionJpaRepository extends JpaRepository<ExternalGateExecutionEntity, UUID> {
  
@@ -11,6 +11,7 @@
 +
 +    @Query(OWNED
 +            + " and e.status = ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus.DISPATCH_PENDING"
++            + " and e.callbackResultJson is null"
              + " and (e.nextDispatchAt is null or e.nextDispatchAt <= :now)"
              + " order by e.startedAt asc")
 -    List<ExternalGateExecutionEntity> findClaimableDispatch(@Param("now") Instant now);
@@ -46,7 +47,7 @@
  
      /**
       * P0/P1-целостность: терминальный гейт (RESOLVED/TIMED_OUT/FAILED), чей ран
-@@ -61,7 +62,7 @@
+@@ -61,7 +63,7 @@
                and e.finishedAt <= :finishedBefore
                and exists (
                  select r.id from ru.hgd.sdlc.domain.execution.RunEntity r
@@ -55,7 +56,7 @@
                    and r.status = ru.hgd.sdlc.domain.execution.RunStatus.WAITING_EXTERNAL_GATE
                )
                and not exists (
-@@ -70,5 +71,5 @@
+@@ -70,5 +72,5 @@
                    and later.startedAt > e.startedAt
                )
              """)
@@ -2222,18 +2223,266 @@
              return cloneResult;
          } catch (IOException ex) {
              checkoutStdout = relocateCheckoutLog(run, checkoutStdout, "checkout.stdout.log");
+--- a/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGateCallbackService.java
++++ b/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGateCallbackService.java
+@@ -1,7 +1,5 @@
+ package ru.hgd.sdlc.application.externalgate.service;
+
+-import org.slf4j.Logger;
+-import org.slf4j.LoggerFactory;
+ import org.springframework.stereotype.Service;
+ import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
+ import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
+@@ -10,6 +8,7 @@
+ import ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeDirection;
+ import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionEntity;
+ import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus;
++import ru.hgd.sdlc.lab.runtime.ExternalGateCallbackResult;
+ import ru.hgd.sdlc.domain.shared.ValidationException;
+
+ import java.time.Instant;
+@@ -25,8 +24,6 @@
+ @Service
+ public class ExternalGateCallbackService {
+
+-    private static final Logger log = LoggerFactory.getLogger(ExternalGateCallbackService.class);
+-
+     public enum AcceptResult {
+         ACCEPTED,
+         DUPLICATE,
+@@ -50,7 +47,10 @@
+     private final RunExternalGateBindingRepository bindingRepository;
+     private final ExternalGateProviderRegistry providerRegistry;
+     private final ExternalGateTxService txService;
+-    private final ExternalGateResolutionService resolutionService;
++    @org.springframework.beans.factory.annotation.Autowired
++    private org.springframework.beans.factory.ObjectProvider<ru.hgd.sdlc.lab.runtime.RunWorkerApplicationService> workers;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
+     private final ExternalGateProperties properties;
+     private final ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository runRepository;
+     private final ru.hgd.sdlc.application.externalgate.port.out.ExternalGateCallbackRepository callbackRepository;
+@@ -65,7 +65,6 @@
+             RunExternalGateBindingRepository bindingRepository,
+             ExternalGateProviderRegistry providerRegistry,
+             ExternalGateTxService txService,
+-            ExternalGateResolutionService resolutionService,
+             ExternalGateProperties properties,
+             ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository runRepository,
+             ru.hgd.sdlc.application.externalgate.port.out.ExternalGateCallbackRepository callbackRepository,
+@@ -81,7 +80,6 @@
+         this.bindingRepository = bindingRepository;
+         this.providerRegistry = providerRegistry;
+         this.txService = txService;
+-        this.resolutionService = resolutionService;
+         this.properties = properties;
+         this.callbackRepository = callbackRepository;
+         this.exchangeRepository = exchangeRepository;
+@@ -138,15 +136,13 @@
+             if (ex.isRetryable()) {
+                 return new Accepted(AcceptResult.NON_TERMINAL, execution.getId(), null);
+             }
+-            journalCallbackProtocolError(execution, body, ex);
+-            try {
+-                resolutionService.technicalFailure(execution.getId(), ex.code(), ex.getMessage());
+-            } catch (RuntimeException failureEx) {
+-                // claim мог остаться висеть в RESOLVING — его вернёт sweepStuckResolving;
+-                // внешней системе уже отдан успешный приём: событие потреблено
+-                log.error("external_gate_callback_technical_failure_failed gateId={}", gateId, failureEx);
+-            }
+-            return new Accepted(AcceptResult.ACCEPTED, execution.getId(), "technical_failure");
++            var receipt = recordDelivery(authorizationHeader, null, null, new ExternalGateTxService.AppendExchangeRequest(
++                    execution.getId(), ExternalGateExchangeDirection.INBOUND, "CALLBACK", dedupeKey,
++                    "POST", "/api/external-gates/callback/" + execution.getProviderType(),
++                    Map.of("Authorization", "<redacted>"), body,
++                    202, Map.of(), "{\"accepted\":true}", "TERMINAL", ex.code(), null),
++                    new ExternalGateCallbackResult(null, ex.code(), ex.getMessage()));
++            return acceptedTerminal(receipt);
+         }
+
+         if (outcome instanceof ExternalGateProviderPort.CallbackIgnored ignored) {
+@@ -168,26 +164,9 @@
+                 execution.getId(), ExternalGateExchangeDirection.INBOUND, "CALLBACK", dedupeKey,
+                 "POST", "/api/external-gates/callback/" + providerType,
+                 Map.of("Authorization", "<redacted>"), body,
+-                202, Map.of(), "{\"accepted\":true}", "TERMINAL", null, null));
+-        if (receipt.terminalDuplicate()) return new Accepted(AcceptResult.DUPLICATE, gateId, receipt.execution().getRoute());
+-        var exchange = receipt.exchange();
+-        boolean duplicate = exchange.getDuplicateCount() > 0;
+-        if (duplicate) {
+-            // Первая доставка зафиксировала exchange, но могла не доехать до
+-            // разрешения (сбой/рестарт между транзакциями). Гейт ещё не
+-            // терминальный — повторяем разрешение; идемпотентность даёт claim-CAS.
+-            ExternalGateExecutionEntity fresh = executionRepository.findById(gateId).orElse(execution);
+-            if (fresh.getStatus() == ExternalGateExecutionStatus.WAITING
+-                    || fresh.getStatus() == ExternalGateExecutionStatus.DISPATCH_PENDING
+-                    || fresh.getStatus() == ExternalGateExecutionStatus.DISPATCHING
+-                    || fresh.getStatus() == ExternalGateExecutionStatus.RESOLVING) {
+-                resolutionService.resolveTerminal(fresh.getId(), terminal.terminal(), "CALLBACK", exchange.getId());
+-                return new Accepted(AcceptResult.ACCEPTED, fresh.getId(), "terminal");
+-            }
+-            return new Accepted(AcceptResult.DUPLICATE, execution.getId(), execution.getRoute());
+-        }
+-        resolutionService.resolveTerminal(execution.getId(), terminal.terminal(), "CALLBACK", exchange.getId());
+-        return new Accepted(AcceptResult.ACCEPTED, execution.getId(), "terminal");
++                202, Map.of(), "{\"accepted\":true}", "TERMINAL", null, null),
++                new ExternalGateCallbackResult(terminal.terminal(), null, null));
++        return acceptedTerminal(receipt);
+     }
+
+     /**
+@@ -230,35 +209,21 @@
+             default -> null;
+         };
+
++        var terminal = outcome == null ? null : new ExternalGateCallbackResult(
++                new ExternalGateProviderPort.TerminalResult(outcome, normalized, null, null), null, null);
+         var receipt = recordDelivery(authorizationHeader, normalized, details,
+                 new ExternalGateTxService.AppendExchangeRequest(
+                 gateId, ExternalGateExchangeDirection.INBOUND, "CALLBACK", dedupeKey,
+                 "POST", route, Map.of("Authorization", "<redacted>"), rawBody,
+-                202, Map.of(), "{\"accepted\":true}", outcome == null ? "PENDING" : "TERMINAL", null, null));
+-        if (receipt.terminalDuplicate()) return new Accepted(AcceptResult.DUPLICATE, gateId, receipt.execution().getRoute());
+-        var exchange = receipt.exchange();
+-        boolean duplicate = exchange.getDuplicateCount() > 0;
+-        if (outcome == null) {
+-            return new Accepted(duplicate ? AcceptResult.DUPLICATE : AcceptResult.NON_TERMINAL, gateId, null);
+-        }
+-        if (duplicate) {
+-            // как в provider-пути: первая доставка могла не доехать до разрешения
+-            ExternalGateExecutionEntity fresh = executionRepository.findById(gateId).orElse(execution);
+-            if (fresh.getStatus() == ExternalGateExecutionStatus.WAITING
+-                    || fresh.getStatus() == ExternalGateExecutionStatus.DISPATCH_PENDING
+-                    || fresh.getStatus() == ExternalGateExecutionStatus.DISPATCHING
+-                    || fresh.getStatus() == ExternalGateExecutionStatus.RESOLVING) {
+-                resolutionService.resolveTerminal(fresh.getId(),
+-                        new ExternalGateProviderPort.TerminalResult(outcome, normalized, null, null),
+-                        "CALLBACK", exchange.getId());
+-                return new Accepted(AcceptResult.ACCEPTED, fresh.getId(), "terminal");
+-            }
+-            return new Accepted(AcceptResult.DUPLICATE, gateId, execution.getRoute());
+-        }
+-        resolutionService.resolveTerminal(gateId,
+-                new ExternalGateProviderPort.TerminalResult(outcome, normalized, null, null),
+-                "CALLBACK", exchange.getId());
+-        return new Accepted(AcceptResult.ACCEPTED, gateId, "terminal");
++                202, Map.of(), "{\"accepted\":true}", outcome == null ? "PENDING" : "TERMINAL", null, null), terminal);
++        if (terminal != null) return acceptedTerminal(receipt);
++        boolean duplicate = receipt.terminalDuplicate() || receipt.exchange().getDuplicateCount() > 0;
++        return new Accepted(duplicate ? AcceptResult.DUPLICATE : AcceptResult.NON_TERMINAL, gateId, null);
++    }
++
++    private Accepted acceptedTerminal(Receipt receipt) {
++        return new Accepted(receipt.enqueued() ? AcceptResult.ACCEPTED : AcceptResult.DUPLICATE,
++                receipt.execution().getId(), receipt.execution().getRoute());
+     }
+
+     private ExternalGateTxService.AppendExchangeRequest duplicateRequest(UUID executionId, String key, String route) {
+@@ -268,11 +233,16 @@
+
+     private record Receipt(ExternalGateExecutionEntity execution,
+             ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeEntity exchange,
+-            boolean terminalDuplicate, CallbackRejectedException rejection) {}
++            boolean terminalDuplicate, boolean enqueued, CallbackRejectedException rejection) {}
+
+     /** Only DB admission and journal writes run under this lock; parsing, I/O and resolution stay outside. */
+     private Receipt recordDelivery(String authorizationHeader, String genericStatus, Object details,
+             ExternalGateTxService.AppendExchangeRequest request) {
++        return recordDelivery(authorizationHeader, genericStatus, details, request, null);
++    }
++
++    private Receipt recordDelivery(String authorizationHeader, String genericStatus, Object details,
++            ExternalGateTxService.AppendExchangeRequest request, ExternalGateCallbackResult result) {
+         Receipt receipt = recording.execute(transaction -> {
+             var execution = executionRepository.findByIdForUpdate(request.executionId())
+                     .orElseThrow(() -> new CallbackRejectedException(404, "unknown gate"));
+@@ -287,17 +257,37 @@
+                     var existing = exchangeRepository.findDuplicate(execution.getId(), ExternalGateExchangeDirection.INBOUND,
+                             request.dedupeKey());
+                     var exchange = existing.isPresent() ? txService.appendExchange(request) : null;
+-                    return new Receipt(execution, exchange, true, null);
++                    return new Receipt(execution, exchange, true, false, null);
+                 }
+             } catch (CallbackRejectedException rejection) {
+                 // Commit the late-event diagnostic, then return the existing HTTP rejection outside the transaction.
+-                return new Receipt(execution, null, false, rejection);
++                return new Receipt(execution, null, false, false, rejection);
+             }
+             if (genericStatus != null) recordCallback(execution, request.dedupeKey(), genericStatus, details);
+-            return new Receipt(execution, txService.appendExchange(request), false, null);
++            var exchange = txService.appendExchange(request);
++            boolean enqueued = result != null && !duplicate && execution.getCallbackResultJson() == null
++                    && execution.getStatus() != ExternalGateExecutionStatus.RESOLVING;
++            if (enqueued) {
++                execution.setCallbackResultJson(encodeResult(result));
++                execution.setCallbackReceivedBy(workerRegistry.workerId());
++                execution.setTerminalExchangeId(exchange.getId());
++                executionRepository.save(execution);
++                workerRegistry.trace(execution.getRunId(), "external_gate_callback_accepted",
++                        "execution_id=" + execution.getId() + " exchange_id=" + exchange.getId());
++            }
++            return new Receipt(execution, exchange, false, enqueued, null);
+         });
+         if (receipt.rejection() != null) throw receipt.rejection();
++        if (receipt.enqueued()) workers.getObject().wake(receipt.execution().getRunId());
+         return receipt;
++    }
++
++    private String encodeResult(ExternalGateCallbackResult result) {
++        try {
++            return objectMapper.writeValueAsString(result);
++        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
++            throw new IllegalStateException("Cannot save accepted External Gate callback", ex);
++        }
+     }
+
+     /** Авторизация токеном адаптера перед проверкой режима и состояния. */
+@@ -321,6 +311,7 @@
+     /** After authentication and path checks, repeat delivery stays idempotent. */
+     private boolean checkTerminalOrDeadline(ExternalGateExecutionEntity execution, String dedupeKey,
+             String route, boolean knownDuplicate) {
++        if (knownDuplicate && execution.getCallbackResultJson() != null) return true;
+         if (execution.getStatus() == ExternalGateExecutionStatus.RESOLVED
+                 || execution.getStatus() == ExternalGateExecutionStatus.TIMED_OUT
+                 || execution.getStatus() == ExternalGateExecutionStatus.FAILED
+@@ -407,23 +398,6 @@
+      * ERROR в poll-пути). Без dedupe-ключа: если и сама резолюция упадёт, повторная
+      * доставка события должна снова дойти до technicalFailure, а не уйти в дубль.
+      */
+-    private void journalCallbackProtocolError(
+-            ExternalGateExecutionEntity execution,
+-            String body,
+-            ExternalGateProviderPort.ProtocolException ex
+-    ) {
+-        try {
+-            txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
+-                    execution.getId(), ExternalGateExchangeDirection.INBOUND, "CALLBACK", null,
+-                    "POST", "/api/external-gates/callback/" + execution.getProviderType(),
+-                    Map.of("Authorization", "<redacted>"), body,
+-                    202, Map.of(), "{\"accepted\":true}", "ERROR", ex.code(), null));
+-        } catch (RuntimeException journalEx) {
+-            // журнал — best-effort: отказ журнала не меняет обработку события
+-        }
+-    }
+-
+-
+     private static UUID parseGateId(String body) {
+         try {
+             String raw = new com.fasterxml.jackson.databind.ObjectMapper()
 --- a/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGateDispatchWorker.java
 +++ b/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGateDispatchWorker.java
-@@ -42,6 +42,8 @@
+@@ -42,6 +42,10 @@
      private volatile boolean recoveredInterruptedDispatches;
  
      private final ExternalGateExecutionRepository executionRepository;
 +    @org.springframework.beans.factory.annotation.Autowired
 +    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerTestControls workerControls;
      private final RunExternalGateBindingRepository bindingRepository;
      private final ExternalAdapterRuntimeAccess runtimeAccess;
      private final ExternalGateProviderRegistry providerRegistry;
-@@ -78,6 +80,7 @@
+@@ -78,6 +82,7 @@
  
      @Scheduled(fixedDelayString = "${runtime.external-gate.dispatch-interval-ms:5000}")
      public void dispatchPending() {
@@ -2241,6 +2490,14 @@
          if (!recoverInterruptedDispatches()) {
              return;
          }
+@@ -197,6 +202,7 @@
+             ExternalGateProviderPort.TriggerOutcome outcome =
+                     provider.parseTriggerResponse(config, response);
+             if (outcome.accepted()) {
++                workerControls.hit(ru.hgd.sdlc.lab.runtime.WorkerTestControls.Point.AFTER_EXTERNAL_TRIGGER, execution.getRunId());
+                 // Сначала фиксируем принятие: сбой журнала не должен оставлять execution
+                 // в DISPATCHING с неизвестной доставкой.
+                 Instant nextPollAt = completionMode == ExternalGateCompletionMode.POLLING
 --- a/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGatePollingWorker.java
 +++ b/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGatePollingWorker.java
 @@ -44,6 +44,8 @@
@@ -2260,6 +2517,46 @@
          if (!startupRecovered) return;
          // deadline-свип до опроса: в пределах тика просроченный гейт должен
          // уйти в on_timeout раньше, чем опрос увидит опоздавший результат
+--- a/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGateResolutionService.java
++++ b/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGateResolutionService.java
+@@ -126,6 +126,18 @@
+         this.properties = properties;
+     }
+
++    public void resolveAcceptedCallback(UUID executionId) {
++        var execution = executionRepository.findById(executionId).orElse(null);
++        if (execution == null || execution.getCallbackResultJson() == null) return;
++        var result = jsonPayloads.parse(execution.getCallbackResultJson(), ru.hgd.sdlc.lab.runtime.ExternalGateCallbackResult.class);
++        UUID exchangeId = execution.getTerminalExchangeId();
++        if (result.terminal() != null) {
++            resolveTerminal(executionId, result.terminal(), "CALLBACK", exchangeId);
++        } else {
++            withCallback(executionId, () -> technicalFailureActive(executionId, result.errorCode(), result.errorMessage(), exchangeId));
++        }
++    }
++
+     /**
+      * Терминальный результат внешней системы. Идемпотентен: конкурирующий
+      * завершитель получает пустой claim и выходит (позднее событие — только аудит).
+@@ -346,11 +358,13 @@
+
+     /** Техническая ошибка (auth/секрет/битый ответ): implicit failure в failure_node_id. */
+     public void technicalFailure(UUID executionId, String errorCode, String message) {
+-        withCallback(executionId, () -> technicalFailureActive(executionId, errorCode, message));
+-    }
+-
+-    private void technicalFailureActive(UUID executionId, String errorCode, String message) {
+-        Optional<ExternalGateExecutionEntity> claimed = txService.claimForResolving(executionId);
++        withCallback(executionId, () -> technicalFailureActive(executionId, errorCode, message, null));
++    }
++
++    private void technicalFailureActive(UUID executionId, String errorCode, String message, UUID exchangeId) {
++        Optional<ExternalGateExecutionEntity> claimed = exchangeId == null
++                ? txService.claimForResolving(executionId)
++                : txService.claimForTerminal(executionId, exchangeId);
+         if (claimed.isEmpty()) {
+             return;
+         }
 --- a/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGateTxService.java
 +++ b/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGateTxService.java
 @@ -39,6 +39,8 @@
@@ -2271,7 +2568,16 @@
      private final ExternalGateExchangeRepository exchangeRepository;
      private final ExecutionRunRepository runRepository;
      private final ExecutionNodeExecutionRepository nodeExecutionRepository;
-@@ -268,9 +270,13 @@
+@@ -228,7 +230,7 @@
+     @Transactional(propagation = Propagation.REQUIRES_NEW)
+     public boolean beginDispatch(UUID executionId) {
+         ExternalGateExecutionEntity execution = requireExecution(executionId);
+-        if (execution.getStatus() != ExternalGateExecutionStatus.DISPATCH_PENDING) {
++        if (execution.getStatus() != ExternalGateExecutionStatus.DISPATCH_PENDING || execution.getCallbackResultJson() != null) {
+             return false;
+         }
+         execution.setStatus(ExternalGateExecutionStatus.DISPATCHING);
+@@ -268,9 +270,14 @@
  
      @Transactional(propagation = Propagation.REQUIRES_NEW)
      public void recoverDispatchAfterRestart(UUID executionId) {
@@ -2283,11 +2589,58 @@
 +        var run = runRepository.findByIdForUpdate(candidate.getRunId()).orElse(null);
 +        if (run == null || !workerRegistry.workerId().equals(run.getWorkerId())) return;
 +        var execution = executionRepository.findByIdForUpdate(executionId).orElse(null);
-+        if (execution != null && execution.getStatus() == ExternalGateExecutionStatus.DISPATCHING) {
++        if (execution != null && execution.getStatus() == ExternalGateExecutionStatus.DISPATCHING
++                && execution.getCallbackResultJson() == null) {
 +            markDeliveryUnknown(executionId, "owner restarted during trigger request");
          }
      }
  
+@@ -280,9 +287,13 @@
+     @Transactional(propagation = Propagation.REQUIRES_NEW)
+     public Optional<ExternalGateExecutionEntity> claimForResolving(UUID executionId) {
+         ExternalGateExecutionEntity execution = executionRepository.findByIdForUpdate(executionId).orElse(null);
+-        if (execution == null) {
++        if (execution == null || execution.getCallbackResultJson() != null) {
+             return Optional.empty();
+         }
++        return claimForResolving(execution);
++    }
++
++    private Optional<ExternalGateExecutionEntity> claimForResolving(ExternalGateExecutionEntity execution) {
+         if (execution.getStatus() != ExternalGateExecutionStatus.WAITING
+                 && execution.getStatus() != ExternalGateExecutionStatus.DELIVERY_UNKNOWN
+                 && execution.getStatus() != ExternalGateExecutionStatus.DISPATCHING
+@@ -296,9 +307,17 @@
+     @Transactional(propagation = Propagation.REQUIRES_NEW)
+     public Optional<ExternalGateExecutionEntity> claimForTerminal(UUID executionId, UUID terminalExchangeId) {
+         var execution = executionRepository.findByIdForUpdate(executionId).orElse(null);
+-        if (execution == null || (execution.getDeadlineAt() != null
+-                && !Instant.now().isBefore(execution.getDeadlineAt()))) return Optional.empty();
+-        var claimed = claimForResolving(executionId);
++        if (execution == null) return Optional.empty();
++        if (execution.getCallbackResultJson() != null) {
++            if (!java.util.Objects.equals(execution.getTerminalExchangeId(), terminalExchangeId)) return Optional.empty();
++            var run = runRepository.findById(execution.getRunId()).orElse(null);
++            if (run == null || run.getStatus() != RunStatus.WAITING_EXTERNAL_GATE
++                    || !workerRegistry.workerId().equals(run.getWorkerId())
++                    || !execution.getNodeId().equals(run.getCurrentNodeId())) return Optional.empty();
++        } else if (execution.getDeadlineAt() != null && !Instant.now().isBefore(execution.getDeadlineAt())) {
++            return Optional.empty();
++        }
++        var claimed = claimForResolving(execution);
+         claimed.ifPresent(value -> value.setTerminalExchangeId(terminalExchangeId));
+         return claimed;
+     }
+@@ -353,6 +372,9 @@
+     @Transactional(propagation = Propagation.REQUIRES_NEW)
+     public ExternalGateExecutionEntity retryDispatch(UUID executionId, String actorId) {
+         ExternalGateExecutionEntity execution = requireExecution(executionId);
++        if (execution.getCallbackResultJson() != null) {
++            throw new ru.hgd.sdlc.domain.shared.ConflictException("External Gate has already received a result");
++        }
+         if (execution.getStatus() != ExternalGateExecutionStatus.DELIVERY_UNKNOWN
+                 && execution.getStatus() != ExternalGateExecutionStatus.DISPATCH_PENDING) {
+             throw new ru.hgd.sdlc.domain.shared.ValidationException(
 --- a/src/main/java/ru/hgd/sdlc/application/idempotency/IdempotencyService.java
 +++ b/src/main/java/ru/hgd/sdlc/application/idempotency/IdempotencyService.java
 @@ -19,6 +19,11 @@
@@ -2320,6 +2673,29 @@
          IdempotencyRecord existing = repository.findByIdempotencyKeyAndScope(idempotencyKey, scope).orElse(null);
          if (existing != null) {
              return resolveExisting(existing, requestHash, responseType);
+--- a/src/main/java/ru/hgd/sdlc/bootstrap/RuntimeExecutorConfig.java
++++ b/src/main/java/ru/hgd/sdlc/bootstrap/RuntimeExecutorConfig.java
+@@ -3,2 +3,3 @@
+ import org.springframework.boot.task.ThreadPoolTaskExecutorCustomizer;
++import org.springframework.beans.factory.annotation.Value;
+ import org.springframework.context.annotation.Bean;
+@@ -9,13 +10,14 @@
+ public class RuntimeExecutorConfig {
+     /** Customize Boot's shared applicationTaskExecutor, preserving its MVC wiring and aliases. */
+     @Bean
+-    public ThreadPoolTaskExecutorCustomizer runtimeExecutorCustomizer() {
++    public ThreadPoolTaskExecutorCustomizer runtimeExecutorCustomizer(
++            @Value("${lab.worker.thread-name-prefix:runtime-}") String threadNamePrefix) {
+         return executor -> {
+             executor.setCorePoolSize(8);
+             executor.setMaxPoolSize(8);
+             executor.setQueueCapacity(500);
+-            executor.setThreadNamePrefix("runtime-");
++            executor.setThreadNamePrefix(threadNamePrefix);
+             executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
+         };
+     }
+ }
 --- a/src/main/java/ru/hgd/sdlc/bootstrap/SecurityConfig.java
 +++ b/src/main/java/ru/hgd/sdlc/bootstrap/SecurityConfig.java
 @@ -70,7 +70,7 @@
@@ -2402,6 +2778,21 @@
      public boolean blocksWorkspaceEdit() {
          return WORKSPACE_BUSY_STATUSES.contains(this);
      }
+--- a/src/main/java/ru/hgd/sdlc/domain/externalgate/ExternalGateExecutionEntity.java
++++ b/src/main/java/ru/hgd/sdlc/domain/externalgate/ExternalGateExecutionEntity.java
+@@ -31,6 +31,12 @@
+ @Entity
+ @Table(name = "external_gate_execution")
+ public class ExternalGateExecutionEntity {
++    @Column(name = "callback_result_json", columnDefinition = "TEXT")
++    private String callbackResultJson;
++
++    @Column(name = "callback_received_by", length = 64)
++    private String callbackReceivedBy;
++
+     @Id
+     @Column(nullable = false, updatable = false)
+     private UUID id;
 --- a/src/main/resources/db/changelog/db.changelog-master.yaml
 +++ b/src/main/resources/db/changelog/db.changelog-master.yaml
 @@ -261,3 +261,5 @@
@@ -2410,3 +2801,42 @@
        file: db/changelog/135-identity-links.sql
 +  - include:
 +      file: db/changelog/lab-cluster.sql
+--- a/src/main/java/ru/hgd/sdlc/application/execution/service/RunScheduleDispatchJob.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/service/RunScheduleDispatchJob.java
+@@ -24,4 +24,6 @@
+     @org.springframework.beans.factory.annotation.Autowired
+     private ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission startupAdmission;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
+     private static final int PAGE_SIZE = 50;
+     private static final int MAX_PER_TICK = 200;
+@@ -43,4 +45,8 @@
+     public synchronized void dispatchDueSchedules() {
+         if (startupAdmission != null && !startupAdmission.isReady()) return;
++        if (!workerRegistry.claimScheduleLeadership()) {
++            cursor = null;
++            return;
++        }
+         Instant now = clockPort.now();
+         for (int processed = 0; processed < MAX_PER_TICK; processed += PAGE_SIZE) {
+--- a/src/main/java/ru/hgd/sdlc/application/execution/service/RunScheduleService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/service/RunScheduleService.java
+@@ -71,4 +71,6 @@
+     private final ExternalGateScheduleBindingService externalGateBindings;
+     private final org.springframework.transaction.support.TransactionTemplate finalization;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
+     @org.springframework.beans.factory.annotation.Autowired
+     private ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission startupAdmission;
+@@ -292,4 +294,5 @@
+                 if (schedule.getResourceVersion() != snapshot.getResourceVersion()
+                         || schedule.getStatus() != RunScheduleStatus.ACTIVE) { return schedule; }
++                if (!trigger && !workerRegistry.lockScheduleLeadership()) { return schedule; }
+                 if (trigger) {
+                     launchAndMark(schedule, creation, failure, true);
+@@ -324,4 +327,5 @@
+                 if (current == null || current.getResourceVersion() != snapshot.getResourceVersion()
+                         || current.getStatus() != RunScheduleStatus.ACTIVE) { return current; }
++                if (!trigger && !workerRegistry.lockScheduleLeadership()) { return current; }
+                 markCreationFailed(current, ex);
+                 if (!trigger) {

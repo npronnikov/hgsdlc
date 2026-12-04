@@ -50,6 +50,14 @@ public class ObservationReaderAdapter {
                 (rs, row) -> URI.create(rs.getString(1)), name).stream().findFirst().orElse(null);
     }
 
+    ExternalGate externalGate(UUID executionId) {
+        return jdbc.query("SELECT run_id, adapter_id FROM external_gate_execution WHERE id=?",
+                (rs, row) -> new ExternalGate(rs.getObject("run_id", UUID.class), rs.getString("adapter_id")), executionId)
+                .stream().findFirst().orElseThrow(() -> new IllegalArgumentException("Внешний Gate не найден."));
+    }
+
+    record ExternalGate(UUID runId, String adapterId) {}
+
     boolean schemaReady() {
         return Boolean.TRUE.equals(jdbc.queryForObject("SELECT to_regclass('run_workers') IS NOT NULL", Boolean.class));
     }
@@ -122,6 +130,11 @@ public class ObservationReaderAdapter {
                 FROM run_input_blob WHERE run_id=? ORDER BY request_id,path
                 """, id));
         tables.put("run_effect", rows("SELECT * FROM run_effect WHERE run_id=? ORDER BY created_at,id", id));
+        tables.put("external_gate_execution", rows("SELECT * FROM external_gate_execution WHERE run_id=? ORDER BY started_at,id", id));
+        tables.put("external_gate_exchange", rows("""
+                SELECT x.* FROM external_gate_exchange x JOIN external_gate_execution e ON e.id=x.execution_id
+                WHERE e.run_id=? ORDER BY e.started_at,x.sequence_no
+                """, id));
         tables.put("audit_events", rows("SELECT * FROM audit_events WHERE run_id=? ORDER BY sequence_no", id));
         return tables;
     }

@@ -28,16 +28,18 @@ public class WorkerEndpoint {
     private final ClusterGateService gates;
     private final WorkerTestControls controls;
     private final AuthorizationService authorization;
+    private final LabDataReset reset;
     private final byte[] secret;
 
     public WorkerEndpoint(WorkerRegistryService registry, RunWorkerApplicationService workers, ClusterGateService gates,
-                          WorkerTestControls controls, AuthorizationService authorization,
+                          WorkerTestControls controls, AuthorizationService authorization, LabDataReset reset,
                           @Value("${lab.worker.secret}") String secret) {
         this.registry = registry;
         this.workers = workers;
         this.gates = gates;
         this.controls = controls;
         this.authorization = authorization;
+        this.reset = reset;
         this.secret = secret.getBytes(StandardCharsets.UTF_8);
     }
 
@@ -51,6 +53,12 @@ public class WorkerEndpoint {
     void wake(@PathVariable UUID runId, @RequestHeader("X-Lab-Worker-Secret") String presented) {
         requireSecret(presented);
         workers.localWake(runId);
+    }
+
+    @PostMapping("/api/lab/internal/reset")
+    Map<String, Integer> reset(@RequestHeader("X-Lab-Worker-Secret") String presented) throws InterruptedException {
+        requireSecret(presented);
+        return Map.of("deleted_runs", reset.clear());
     }
 
     @PostMapping("/api/runs/{runId}/wake")

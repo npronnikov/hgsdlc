@@ -56,6 +56,13 @@
             <span>Rework</span><b aria-hidden="true">→</b><span>Git</span>
           </span>
         </button>
+        <button type="button" class="preset" data-preset="jenkins" aria-pressed="false">
+          <span class="preset-title">Jenkins и внешний Gate</span>
+          <span class="preset-description">Отправьте результат через другой worker. FAILURE запускает доработку с откатом файлов.</span>
+          <span class="preset-route">
+            <span>Команда</span><b aria-hidden="true">→</b><span>Jenkins</span><b aria-hidden="true">→</b><span>Rework или Git</span>
+          </span>
+        </button>
       </div>
       <section class="surface grid gap-3.5" aria-labelledby="launchSettingsTitle">
         <h3 id="launchSettingsTitle" class="surface-title">Параметры запуска</h3>
@@ -110,6 +117,15 @@
             <label>Вход для Gate <select id="gateIngress"></select></label>
           </div>
           <p id="gateIdle" class="muted">Run продолжится автоматически, когда текущая нода завершится.</p>
+          <fieldset id="jenkinsBox" hidden>
+            <legend>Callback Jenkins</legend>
+            <p id="jenkinsState" class="technical muted"></p>
+            <p>Выберите вход для Gate. Отправьте FAILURE для доработки и SUCCESS для завершения проверки.</p>
+            <div class="line">
+              <button id="jenkinsFAILURE" type="button">Отправить FAILURE</button>
+              <button id="jenkinsSUCCESS" type="button" class="primary">Отправить SUCCESS</button>
+            </div>
+          </fieldset>
           <fieldset id="gateBox" hidden>
             <legend>Решение Gate</legend>
             <p id="prompt"></p>
@@ -232,6 +248,7 @@
     <div class="heading panel-heading">
       <div><h2>PostgreSQL</h2><p>Последние вставки и обновления строк.</p></div>
       <label>Лента <select id="dbScope"><option value="all">Все Run</option><option value="run">Выбранный Run</option></select></label>
+      <button id="resetLab" type="button" class="danger">Очистить Run и запросы</button>
     </div>
     <div class="grid items-start gap-4 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
       <section class="surface feed">

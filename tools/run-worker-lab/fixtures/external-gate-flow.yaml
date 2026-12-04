@@ -1,0 +1,53 @@
+id: run-worker-lab-jenkins
+version: "1.0"
+canonical_name: run-worker-lab-jenkins@1.0
+title: Jenkins и внешний Gate
+description: Ошибка Jenkins возвращает Run к команде с откатом workspace. Успешная проверка завершает Run.
+start_node_id: prepare
+failure_node_id: terminal
+multirepository: true
+fail_on_missing_declared_output: true
+fail_on_missing_expected_mutation: true
+
+nodes:
+  - id: prepare
+    title: Подготовить файл для Jenkins
+    type: command
+    routing_type: static
+    execution_context: []
+    idempotent: true
+    instruction: |
+      set -eu
+      test ! -e app/src/jenkins-input.txt
+      mkdir -p app/src
+      printf 'jenkins-check\n' > app/src/jenkins-input.txt
+    produced_artifacts:
+      - { scope: project, path: 'app:src/jenkins-input.txt', required: true }
+    expected_mutations: []
+    on_success:
+      transition: jenkins
+
+  - id: jenkins
+    title: Проверить через Jenkins
+    type: external_gate
+    execution_context:
+      - { type: artifact_ref, required: true, scope: project, transfer_mode: by_ref,
+          node_id: prepare, path: 'app:src/jenkins-input.txt' }
+    adapter:
+      type: jenkins
+    on_success:
+      transition: terminal
+    on_rework:
+      transition: prepare
+      max_loop_count: 2
+      keep_changes: false
+      session_policy: new_session
+    on_timeout:
+      transition: terminal
+
+  - id: terminal
+    title: Завершить Run
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

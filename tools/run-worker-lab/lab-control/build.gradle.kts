@@ -58,6 +58,12 @@ tasks.named<ProcessResources>("processResources") {
     from(files(monaco.resolve("LICENSE"), monaco.resolve("ThirdPartyNotices.txt"))) { into("static/monaco") }
     from(compileLabStyles) { into("static") }
     from(rootProject.file("fixtures/command-flow.yaml")) { into("static") }
+    from(rootProject.file("fixtures/external-gate-flow.yaml")) { into("static") }
+    from(rootProject.file("../jenkins-emulator/server.js")) {
+        into("jenkins/jenkins-emulator")
+        rename { "emulator.mjs" }
+    }
+    from(rootProject.file("../lib/request-parameters.mjs")) { into("jenkins/lib") }
     from(rootProject.file("fixtures/runtime-flow.yaml")) {
         into("static")
         rename { "fixture-flow.yaml" }

@@ -14,7 +14,10 @@ import java.util.concurrent.atomic.AtomicReference;
 
 @Component
 public class WorkerTestControls {
-    public enum Point { WAKE, HEARTBEAT, BEFORE_READY, AFTER_ACP_SPAWN, BEFORE_ATTEMPT, BEFORE_PROMPT, AFTER_PROMPT, AFTER_INPUT_WRITE, AFTER_PUSH }
+    public enum Point {
+        WAKE, HEARTBEAT, BEFORE_READY, AFTER_ACP_SPAWN, BEFORE_ATTEMPT, BEFORE_PROMPT, AFTER_PROMPT,
+        AFTER_INPUT_WRITE, AFTER_PUSH, AFTER_EXTERNAL_TRIGGER, BEFORE_EXTERNAL_CALLBACK
+    }
 
     private record Barrier(CountDownLatch release, AtomicReference<UUID> runId) {
         Barrier() { this(new CountDownLatch(1), new AtomicReference<>()); }

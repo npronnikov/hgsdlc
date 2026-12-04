@@ -64,9 +64,11 @@ class Panel:
             return
         _, content = self.api.request("GET", "/fixture-flow.yaml")
         self.yaml = content.decode()
-        flow_id = "run-worker-lab-runtime"
-        self.flow = self.expect(self.ingress("POST", f"/api/flows/{flow_id}/save", {
-            "flow_id": flow_id, "flow_yaml": self.yaml, "scope": "team", "coding_agent": "qwen",
+        self.flow = self.import_flow("run-worker-lab-runtime", self.yaml)
+
+    def import_flow(self, flow_id, yaml):
+        return self.expect(self.ingress("POST", f"/api/flows/{flow_id}/save", {
+            "flow_id": flow_id, "flow_yaml": yaml, "scope": "team", "coding_agent": "qwen",
             "platform_code": "BACK", "lifecycle_status": "active", "publish": True, "release": False,
             "resource_version": 0,
         }, key=str(uuid.uuid4())), 200)["canonical_name"]
@@ -115,12 +117,17 @@ class Panel:
             return data if data["status"] == "REACHED" else None
         return until(reached, 20)
 
-    def create(self, *, mode="local", key=None, worker=SECOND, feature="Verify the bytes of requirements.md"):
-        return self.expect(self.ingress("POST", f"/api/projects/{self.project}/runs", {
-            "flow_canonical_name": self.flow, "feature_request": feature,
+    def create(self, *, mode="local", key=None, worker=SECOND, feature="Verify the bytes of requirements.md",
+               flow=None, external_gate_bindings=None):
+        body = {
+            "flow_canonical_name": flow or self.flow, "feature_request": feature,
             "debug_mode": False, "publish_mode": mode, "repository_aliases": ["app", "lib"],
             "ai_session_mode": "isolated_attempt_sessions",
-        }, key=key or str(uuid.uuid4()), worker=worker), 201)
+        }
+        if external_gate_bindings is not None:
+            body["external_gate_bindings"] = external_gate_bindings
+        return self.expect(self.ingress("POST", f"/api/projects/{self.project}/runs", body,
+                                        key=key or str(uuid.uuid4()), worker=worker), 201)
 
     def observe(self, run_id):
         return self.api.get(f"/lab/runs/{run_id}/observations")
@@ -506,6 +513,186 @@ class ClusterRuntimeTest(PanelTestCase):
         panel.expect(panel.ingress("POST", f"/api/runs/{run_id}/cancel"), 202)
         panel.state(run_id, "cancelled")
 
+    def test_09_clear_runs_and_requests_preserves_workers(self):
+        panel = self.panel
+        key = str(uuid.uuid4())
+        panel.arm("BEFORE_READY", FIRST)
+        try:
+            checkout = panel.create(key=key)["run_id"]
+            self.assertEqual(checkout, panel.reached("BEFORE_READY", FIRST)["run_id"])
+            run = panel.create(worker=FIRST)["run_id"]
+            panel.answer(panel.gate(run, "ai_clarification"))
+            panel.expect(panel.upload(panel.gate(run, "human_input")), 202)
+            panel.gate(run, "human_approval")
+            observation = panel.observe(run)
+            self.assertEqual(SECOND, observation["runs"][0]["worker_id"])
+            self.assertTrue(observation["run_input_blob"])
+            self.assertTrue(panel.api.get("/lab/requests"))
+            self.assertTrue(panel.api.get("/lab/db/activity"))
+
+            nodes = panel.api.get("/lab/nodes")
+            runs_before = int(panel.db.sql("worker_cluster", "SELECT count(*) FROM runs"))
+            self.assertEqual({"deleted_runs": runs_before}, panel.api.post("/lab/reset", {}))
+            self.assertEqual([], panel.api.get("/lab/requests"))
+            self.assertEqual([], panel.api.get("/lab/db/activity"))
+            self.assertEqual([], panel.api.get("/lab/trace/runs"))
+            tables = ("runs", "node_executions", "gate_instances", "artifact_versions", "audit_events",
+                      "run_repositories", "run_repository_source", "run_gate_request", "run_input_blob",
+                      "run_effect", "run_launch_input", "run_worker_trace", "idempotency_keys",
+                      "run_workspace_cleanup_log", "run_purge_audit")
+            counts = panel.db.rows("worker_cluster", " UNION ALL ".join(
+                f"SELECT '{table}' AS name, count(*) AS total FROM {table}" for table in tables))
+            self.assertEqual({table: 0 for table in tables}, {row["name"]: row["total"] for row in counts})
+            after = panel.api.get("/lab/nodes")
+            self.assertEqual(nodes["processes"], after["processes"])
+            self.assertEqual([(row["worker_id"], row["incarnation_id"]) for row in nodes["registry"]],
+                             [(row["worker_id"], row["incarnation_id"]) for row in after["registry"]])
+            self.assertTrue(all(row["ready"] and row["available"] for row in after["registry"]))
+        finally:
+            panel.release("BEFORE_READY", FIRST)
+
+        self.assertEqual({"deleted_runs": 0}, panel.api.post("/lab/reset", {}))
+        fresh_run = panel.create(key=key)["run_id"]
+        self.assertNotEqual(checkout, fresh_run)
+        panel.gate(fresh_run, "ai_clarification")
+        panel.expect(panel.ingress("POST", f"/api/runs/{fresh_run}/cancel"), 202)
+        panel.state(fresh_run, "cancelled")
+
+    def test_10_jenkins_callback_waits_for_owner_and_applies_rework_once(self):
+        panel = self.panel
+        adapter = panel.api.post("/lab/jenkins/adapter", {"projectId": panel.project, "worker": SECOND})["adapter_id"]
+        yaml = (LAB / "fixtures/external-gate-flow.yaml").read_text()
+        flow = panel.import_flow("run-worker-lab-jenkins", yaml)
+
+        def result(execution_id, status):
+            return panel.expect(panel.api.request("POST", "/lab/jenkins/callback", {
+                "worker": SECOND, "executionId": execution_id, "result": status,
+            }), 202)
+
+        panel.arm("AFTER_EXTERNAL_TRIGGER")
+        try:
+            run_id = panel.create(flow=flow, external_gate_bindings={"jenkins": adapter})["run_id"]
+            self.assertEqual(run_id, panel.reached("AFTER_EXTERNAL_TRIGGER")["run_id"])
+            before = panel.observe(run_id)
+            self.assertEqual(FIRST, before["runs"][0]["worker_id"])
+            first, = before["external_gate_execution"]
+            self.assertEqual("DISPATCHING", first["status"])
+            panel.restart(SECOND)
+            still_dispatching, = panel.observe(run_id)["external_gate_execution"]
+            self.assertEqual(("DISPATCHING", first["resource_version"]),
+                             (still_dispatching["status"], still_dispatching["resource_version"]))
+            panel.restart(FIRST)
+
+            def delivery_unknown():
+                gate, = panel.observe(run_id)["external_gate_execution"]
+                return gate if gate["status"] == "DELIVERY_UNKNOWN" else None
+
+            unknown = until(delivery_unknown, 20)
+            self.assertEqual(first["dispatch_attempts"], unknown["dispatch_attempts"])
+        finally:
+            panel.release("AFTER_EXTERNAL_TRIGGER")
+
+        panel.api.post("/lab/nodes/stop", {"worker": FIRST, "crash": True})
+        try:
+            self.assertEqual("accepted", result(first["id"], "FAILURE")["result"])
+            pending = panel.observe(run_id)
+            saved, = pending["external_gate_execution"]
+            self.assertEqual("WAITING_EXTERNAL_GATE", pending["runs"][0]["status"])
+            self.assertEqual(("DELIVERY_UNKNOWN", SECOND), (saved["status"], saved["callback_received_by"]))
+            self.assertEqual("FAILURE", json.loads(saved["callback_result_json"])["terminal"]["providerResult"])
+            before_rework = Path(pending["runs"][0]["workspace_root"]) / "app/src/jenkins-input.txt"
+            self.assertEqual("jenkins-check\n", before_rework.read_text())
+            self.assertEqual([("prepare", 1), ("jenkins", 1)],
+                             [(row["node_id"], row["attempt_no"]) for row in pending["node_executions"]])
+            # Simulate the deadline passing while the owner is offline after accepting the callback.
+            panel.db.sql("worker_cluster", f"""
+                UPDATE external_gate_execution SET deadline_at=clock_timestamp()-interval '1 second'
+                WHERE id='{first['id']}'
+            """)
+            self.assertEqual("duplicate", result(first["id"], "FAILURE")["result"])
+        finally:
+            panel.api.post("/lab/nodes/start", {"worker": FIRST})
+            panel.wait_worker(FIRST)
+
+        def second_build():
+            gates = panel.observe(run_id)["external_gate_execution"]
+            return gates[1] if len(gates) == 2 and gates[1]["status"] == "WAITING" else None
+
+        second = until(second_build, 50)
+        self.assertEqual("accepted", result(second["id"], "SUCCESS")["result"])
+        panel.state(run_id, "completed")
+        observed = panel.observe(run_id)
+        self.assertEqual(["on_rework", "on_success"], [gate["route"] for gate in observed["external_gate_execution"]])
+        self.assertEqual([1, 2], [row["attempt_no"] for row in observed["node_executions"] if row["node_id"] == "prepare"])
+        callback, = [row for row in observed["external_gate_exchange"]
+                     if row["execution_id"] == first["id"] and row["exchange_type"] == "CALLBACK"]
+        self.assertEqual(1, callback["duplicate_count"])
+        self.assertEqual(saved["terminal_exchange_id"], callback["id"])
+        traces = panel.api.get(f"/lab/runs/{run_id}/trace")
+        self.assertEqual([SECOND, SECOND], [row["worker_id"] for row in traces if row["event"] == "external_gate_callback_accepted"])
+        self.assertEqual([FIRST, FIRST], [row["worker_id"] for row in traces if row["event"] == "external_gate_callback_applying"])
+        self.assertEqual("jenkins-check\n", before_rework.read_text())
+
+    def test_11_calendar_dispatch_leader_failover(self):
+        panel = self.panel
+
+        def registry():
+            return panel.api.get("/lab/nodes")["registry"]
+
+        def leaders():
+            elected = [row["worker_id"] for row in registry() if row["schedule_leader"]]
+            self.assertLessEqual(len(elected), 1)
+            return elected
+
+        leader, = until(leaders, 30)
+        standby, = {FIRST, SECOND} - {leader}
+        incarnation = panel.wait_worker(leader)["incarnation"]
+        flow = panel.import_flow("run-worker-lab-command", (LAB / "fixtures/command-flow.yaml").read_text())
+        api = Api(next(row["endpoint"] for row in registry() if row["worker_id"] == standby))
+        api.login()
+        schedule = api.post("/api/run-schedules", {
+            "project_id": panel.project, "flow_canonical_name": flow, "target_branch": "main",
+            "feature_request": "Verify scheduled worker election", "publish_mode": "local",
+            "ai_session_mode": "isolated_attempt_sessions",
+            "repository_aliases": ["app", "lib"], "cron_expr": "0 0 0 1 1 *",
+            "timezone": "UTC", "overlap_strategy": "START_ANYWAY",
+        }, expected=201)["id"]
+
+        def dispatch(expected_count, expected_leader):
+            panel.db.sql("worker_cluster", f"""
+                UPDATE run_schedules SET next_fire_at=(clock_timestamp() AT TIME ZONE 'UTC')-interval '1 minute'
+                WHERE id='{schedule}'
+            """)
+
+            def dispatched():
+                rows = panel.db.rows("worker_cluster", f"""
+                    SELECT r.id,t.worker_id FROM runs r JOIN run_worker_trace t ON t.run_id=r.id AND t.event='assigned'
+                    WHERE r.schedule_id='{schedule}' ORDER BY r.created_at,r.id
+                """)
+                return rows if len(rows) >= expected_count else None
+
+            try:
+                runs = until(dispatched, 40)
+            except AssertionError as error:
+                state = panel.db.rows("worker_cluster", f"""
+                    SELECT next_fire_at,last_run_id,last_launch_error_code,last_launch_error_message
+                    FROM run_schedules WHERE id='{schedule}'
+                """)
+                self.fail(f"{error}. Schedule state: {state}")
+            self.assertEqual(expected_count, len(runs))
+            self.assertEqual(expected_leader, runs[-1]["worker_id"])
+            panel.state(runs[-1]["id"], "completed")
+
+        dispatch(1, leader)
+        panel.api.post("/lab/nodes/stop", {"worker": leader, "crash": True})
+        try:
+            until(lambda: leaders() == [standby], 35)
+            dispatch(2, standby)
+        finally:
+            panel.api.post("/lab/nodes/start", {"worker": leader})
+            panel.wait_worker(leader, incarnation)
+        self.assertEqual([standby], leaders())
+
 
 class AcpStartupTest(PanelTestCase):
     @classmethod
@@ -647,5 +834,12 @@ if __name__ == "__main__":
             assert all(not path.endswith("/step-summary.json") for path in published.splitlines())
             print(f"AI2 attempt 2 prompt verified, summary file={summary_path.is_file()}, DB summary={bool(attempt['step_summary_json'])}")
             print(f"Panel run COMPLETED, requirements {observed['sha256']}, Git {ref} {actual}")
+            jenkins_id = observed["jenkins_run_id"]
+            jenkins_state = panel.observe(jenkins_id)
+            assert [row["route"] for row in jenkins_state["external_gate_execution"]] == ["on_rework", "on_success"]
+            assert {row["callback_received_by"] for row in jenkins_state["external_gate_execution"]} == {SECOND}
+            jenkins_ref = "refs/heads/run/" + str(uuid.UUID(jenkins_id))
+            assert command("git", "--git-dir", str(panel.origin()), "show", jenkins_ref + ":src/jenkins-input.txt") == "jenkins-check"
+            print(f"Jenkins preset COMPLETED after rework, callbacks via {SECOND}, Git {jenkins_ref}")
     else:
         unittest.main(verbosity=2)

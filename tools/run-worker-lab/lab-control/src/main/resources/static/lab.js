@@ -1,6 +1,7 @@
 import {createEditor} from "./lab-editor.js";
-import {databaseView, poolPodName, renderAttempts, renderNodes, requestView} from "./lab-monitor.js";
+import {databaseView, renderAttempts, renderNodes, requestView} from "./lab-monitor.js";
 import {renderRecords, renderSnapshot} from "./lab-records.js";
+import {workerName} from "./lab-workers.js";
 import {workspaceView} from "./lab-workspace.js";
 
 const byId = id => document.getElementById(id);
@@ -17,12 +18,15 @@ const points = {
   AFTER_PROMPT: "Остановиться после ответа модели и до продолжения ноды.",
   AFTER_INPUT_WRITE: "Остановиться после записи файла Gate и до подтверждения применения.",
   AFTER_PUSH: "Остановиться после Git push и до подтверждения опубликованного ref.",
+  AFTER_EXTERNAL_TRIGGER: "Остановиться после ответа Jenkins на запуск сборки и до записи готовности внешнего Gate.",
+  BEFORE_EXTERNAL_CALLBACK: "Остановиться у владельца после приёма callback и до применения результата.",
 };
 const keys = new Map();
 const drafts = new Map();
 const presets = {
   command: {file: "/command-flow.yaml", feature: "Проверить публикацию результата"},
   qwen: {file: "/fixture-flow.yaml", feature: "Проверить поведение при пустой строке"},
+  jenkins: {file: "/external-gate-flow.yaml", feature: "Проверить callback Jenkins через другой worker"},
 };
 const presetCache = new Map();
 const tabs = [...document.querySelectorAll("[role=tab]")];
@@ -30,6 +34,7 @@ const presetButtons = [...document.querySelectorAll("[data-preset]")];
 let busy = false;
 let refreshing = false;
 let currentGate;
+let externalGate;
 let review;
 let lastObservation;
 let currentRun;
@@ -80,8 +85,8 @@ async function ingress(path, method = "GET", body, {worker = byId("ingress").val
   try {
     const reply = await request("/lab/request", "POST", input);
     keys.delete(fingerprint);
-    if (method !== "GET") notify(`Команду принял ${reply.worker}`, {trace: reply.traceId});
-    else if (trace) notify(`Ответил ${reply.executor || reply.worker}`, {trace: reply.traceId});
+    if (method !== "GET") notify(`Команду принял ${workerName(reply.worker)}`, {trace: reply.traceId});
+    else if (trace) notify(`Ответил ${workerName(reply.executor || reply.worker)}`, {trace: reply.traceId});
     return withReply ? reply : reply.data;
   } catch (error) {
     if (error.status && error.status < 500) keys.delete(fingerprint);
@@ -210,6 +215,18 @@ function displayGate(gate) {
   byId("reviewBox").hidden = !waitingReview;
 }
 
+function displayExternalGate(execution) {
+  externalGate = execution;
+  byId("jenkinsBox").hidden = !execution;
+  byId("jenkinsBox").dataset.executionId = execution?.id ?? "";
+  if (!execution) return;
+  byId("gateIdle").hidden = true;
+  const ingress = execution.callback_received_by ? `Callback принял ${workerName(execution.callback_received_by)}` : "";
+  byId("jenkinsState").textContent = [execution.node_id, execution.status, ingress].filter(Boolean).join(" / ");
+  const available = ["DISPATCHING", "WAITING", "DELIVERY_UNKNOWN", "RESOLVING"].includes(execution.status);
+  for (const result of ["FAILURE", "SUCCESS"]) byId("jenkins" + result).disabled = !available;
+}
+
 async function loadGate(runId, currentRevision, trace = false) {
   const worker = gateWorker();
   const gate = await ingress(`/api/runs/${runId}/gates/current`, "GET", undefined, {worker, trace});
@@ -259,11 +276,8 @@ async function refresh() {
     ]);
     if (currentRevision !== revision) return;
     const {processes, registry} = nodes.data;
-    const names = processes.map(worker => [worker.workerId, worker.workerId]);
-    options("ingress", names);
-    options("gateIngress", names);
-    options("fileIngress", names);
-    options("target", names.map(([id]) => [id, poolPodName(id, processes.length)]));
+    const names = processes.map(({workerId}) => [workerId, workerName(workerId)]);
+    for (const id of ["ingress", "gateIngress", "fileIngress", "target"]) options(id, names);
     options("project", projects.data.map(project => [project.id, project.name]));
     const runs = listed.data.map(run => [run.id, `${run.status} ${run.current_node_id} / ${run.id}`]);
     if (selected() && !runs.some(([id]) => id === selected())) runs.push([selected(), selected()]);
@@ -282,19 +296,23 @@ async function refresh() {
     showTable();
     if (trace) {
       options("events", trace.data.slice().reverse().map(event => [event.seq,
-        [event.seq, event.worker_id, event.event, event.gate_id, event.acp_session_id].filter(Boolean).join(" / ")]),
+        [event.seq, workerName(event.worker_id), event.event, event.gate_id, event.acp_session_id].filter(Boolean).join(" / ")]),
       "Выберите запись");
       if (currentEvent) byId("events").value = currentEvent;
     }
     const run = observed.data.runs[0];
-    byId("runEmpty").hidden = Boolean(run);
-    byId("runDetails").hidden = !run;
-    if (!run) return;
+    if (!run) {
+      selectRun("");
+      return;
+    }
+    byId("runEmpty").hidden = true;
+    byId("runDetails").hidden = false;
     currentRun = runId;
-    byId("gateOwner").textContent = `Владелец ${run.worker_id || "—"} / назначение ${run.assignment_version}`;
+    const owner = workerName(run.worker_id) || "—";
+    byId("gateOwner").textContent = `Владелец ${owner} / назначение ${run.assignment_version}`;
     workspace.update(run, tab === "run");
     renderAttempts(observed.data);
-    byId("runState").textContent = [run.status, run.current_node_id, `владелец ${run.worker_id}`,
+    byId("runState").textContent = [run.status, run.current_node_id, `владелец ${owner}`,
       `назначение ${run.assignment_version}`, run.error_code, run.error_message].filter(Boolean).join(" / ");
     byId("runState").dataset.tone = retries[run.status] ? "error" : "working";
     const retry = retries[run.status];
@@ -308,6 +326,9 @@ async function refresh() {
       ? "Run завершён." : "Действий оператора пока нет.";
     if (run.status === "WAITING_GATE") await loadGate(runId, currentRevision);
     else displayGate(null);
+    displayExternalGate(run.status === "WAITING_EXTERNAL_GATE"
+      ? observed.data.external_gate_execution.findLast(execution => execution.node_id === run.current_node_id)
+      : null);
   } catch (error) {
     byId("runState").textContent = error.message;
     if (tab === "launch" && !byId("project").value) notify(error.message, {error: true});
@@ -360,16 +381,30 @@ bind("loadYaml", saveFlow);
 
 bind("create", async () => {
   const flow = await saveFlow();
-  const run = await ingress(`/api/projects/${byId("project").value}/runs`, "POST", {
+  const projectId = byId("project").value;
+  let externalGateBindings;
+  if (flow.startsWith("run-worker-lab-jenkins@")) {
+    const adapter = await request("/lab/jenkins/adapter", "POST", {worker: byId("ingress").value, projectId});
+    externalGateBindings = {jenkins: adapter.data.adapter_id};
+  }
+  const run = await ingress(`/api/projects/${projectId}/runs`, "POST", {
     flow_canonical_name: flow, feature_request: byId("feature").value,
     ai_session_mode: byId("session").value, publish_mode: byId("publish").value,
     debug_mode: false, repository_aliases: ["app", "lib"], flow_repository_alias: "app",
+    external_gate_bindings: externalGateBindings,
   }, {keyField: "header"});
   selectRun(run.run_id);
   setTab("run");
 });
 
 for (const action of ["cancel", "wake"]) bind(action, () => selected() && ingress(`/api/runs/${selected()}/${action}`, "POST"));
+
+for (const result of ["FAILURE", "SUCCESS"]) bind("jenkins" + result, async () => {
+  if (!externalGate || externalGate.run_id !== selected()) return;
+  const worker = gateWorker();
+  const reply = await request("/lab/jenkins/callback", "POST", {worker, executionId: externalGate.id, result});
+  notify(`Callback ${result} принял ${workerName(worker)}`, {trace: reply.traceId});
+});
 
 bind("retry", async () => {
   const runId = selected();
@@ -448,6 +483,24 @@ for (const action of ["start", "stop", "restart"]) bind(action, () => request("/
   {worker: byId("target").value, crash: false}));
 for (const [action, method] of [["arm", "POST"], ["release", "DELETE"]]) bind(action,
   () => ingress(`/api/lab/internal/barriers/${byId("point").value}`, method, undefined, {worker: byId("target").value}));
+bind("resetLab", async () => {
+  if (!window.confirm("Удалить все Run, их данные в PostgreSQL и журнал запросов? Активные Run будут остановлены.")) return;
+  const button = byId("resetLab");
+  button.disabled = true;
+  notify("Останавливаем активные Run и очищаем данные…");
+  try {
+    const {data} = await request("/lab/reset", "POST", {});
+    keys.clear();
+    drafts.clear();
+    options("selected", [], "Выберите Run");
+    selectRun("");
+    byId("traceFilter").value = "all";
+    byId("dbScope").value = "all";
+    notify(`Очистка завершена. Удалено Run — ${data.deleted_runs}.`);
+  } finally {
+    button.disabled = false;
+  }
+});
 
 byId("draft").oninput = () => currentGate && drafts.set(currentGate.gate_id, byId("draft").value);
 byId("yamlFile").onchange = async () => {
@@ -487,6 +540,7 @@ function selectRun(id, seq) {
     currentEvent = null;
     lastObservation = null;
     displayGate(null);
+    displayExternalGate(null);
     byId("runEmpty").hidden = Boolean(id);
     byId("runDetails").hidden = !id;
     options("events", [], "Выберите запись");

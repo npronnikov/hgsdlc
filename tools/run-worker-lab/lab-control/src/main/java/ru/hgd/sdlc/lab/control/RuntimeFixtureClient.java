@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.Supplier;
 
 @Component
@@ -72,6 +73,47 @@ public class RuntimeFixtureClient {
                 "default_branch", "main")).toList();
         post(address, "/api/projects", Map.of("name", PROJECT, "scm_provider_id", provider.path("id").asText(), "repositories", repos));
     }
+
+    JenkinsAdapter configureJenkins(URI worker, UUID projectId, URI jenkins, String secret) {
+        String base = "/api/projects/" + projectId + "/external-gates/adapters";
+        String name = "Run Worker Lab Jenkins";
+        String yaml = """
+                connection:
+                  baseUrl: %s
+                  username: lab
+                job:
+                  path: e2e/gate-job
+                request:
+                  parameters:
+                    - name: HGSDLC_CALLBACK_URL
+                      value: '${gate.callback_url}'
+                      in: body
+                """.formatted(jenkins);
+        for (JsonNode candidate : get(worker, base)) {
+            if (!name.equals(candidate.path("display_name").asText())
+                    || !"jenkins".equals(candidate.path("provider_type").asText())) continue;
+            String adapter = base + "/" + candidate.path("id").asText();
+            client.put().uri(worker.resolve(adapter)).header(HttpHeaders.AUTHORIZATION, "Bearer " + token(worker))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(Map.of("configYaml", yaml, "secretInput", secret, "status", "ACTIVE", "completion_mode", "callback"))
+                    .retrieve().toBodilessEntity();
+            return jenkinsAdapter(post(worker, adapter + "/callback-token/rotate", Map.of()));
+        }
+        return jenkinsAdapter(post(worker, base, Map.of(
+                "providerType", "jenkins", "displayName", name, "configYaml", yaml, "secretInput", secret,
+                "activate", true, "completion_mode", "callback", "completion_timeout_seconds", 300)));
+    }
+
+    private JenkinsAdapter jenkinsAdapter(JsonNode response) {
+        String id = response.path("id").asText();
+        String callbackToken = response.path("callback_token").asText();
+        if (id.isBlank() || callbackToken.isBlank()) {
+            throw new IllegalStateException("Lab Jenkins adapter did not return a callback token");
+        }
+        return new JenkinsAdapter(id, callbackToken);
+    }
+
+    record JenkinsAdapter(String id, String callbackToken) {}
 
     private JsonNode get(URI address, String path) {
         return data(client.get().uri(address.resolve(path)).header(HttpHeaders.AUTHORIZATION, "Bearer " + token(address))

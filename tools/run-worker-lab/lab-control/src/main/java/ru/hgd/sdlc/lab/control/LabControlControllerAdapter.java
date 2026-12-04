@@ -9,8 +9,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.regex.Pattern;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -42,20 +44,28 @@ public class LabControlControllerAdapter {
     private final ObservationReaderAdapter observations;
     private final RunTraceReaderAdapter trace;
     private final LabRequestHistory requests;
+    private final LabJenkinsFixture jenkins;
     private final RestClient client;
+    private final RestClient resetClient;
     private final ObjectMapper json;
+    private final ReentrantReadWriteLock traffic = new ReentrantReadWriteLock(true);
 
     public LabControlControllerAdapter(LabSupervisorAdapter supervisor, ObservationReaderAdapter observations,
-                                       RunTraceReaderAdapter trace, LabRequestHistory requests, ObjectMapper json) {
+                                       RunTraceReaderAdapter trace, LabRequestHistory requests,
+                                       LabJenkinsFixture jenkins, ObjectMapper json) {
         this.supervisor = supervisor;
         this.observations = observations;
         this.trace = trace;
         this.requests = requests;
+        this.jenkins = jenkins;
         this.json = json;
-        var backend = new JdkClientHttpRequestFactory(java.net.http.HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(1)).build());
+        var transport = java.net.http.HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build();
+        var backend = new JdkClientHttpRequestFactory(transport);
         backend.setReadTimeout(Duration.ofSeconds(3));
         client = RestClient.builder().requestFactory(backend).build();
+        var resetBackend = new JdkClientHttpRequestFactory(transport);
+        resetBackend.setReadTimeout(Duration.ofSeconds(40));
+        resetClient = RestClient.builder().requestFactory(resetBackend).build();
     }
 
     /** Database failures reach Spring Boot as HTTP 500. Process inspection does not change worker state. */
@@ -69,6 +79,40 @@ public class LabControlControllerAdapter {
     /** Before schema creation this returns an empty list. Database errors become HTTP 500. */
     @GetMapping("/projects")
     List<Map<String, Object>> projects() { return observations.projects(); }
+
+    @PostMapping("/jenkins/adapter")
+    ResponseEntity<?> jenkinsAdapter(@RequestBody JenkinsAdapterRequest input) throws IOException, InterruptedException {
+        URI worker = supervisor.address(input.worker());
+        if (worker == null) return ResponseEntity.status(503).body(new ErrorResponse("Worker is unavailable"));
+        return ResponseEntity.ok(Map.of("adapter_id", jenkins.adapterFor(worker, input.projectId())));
+    }
+
+    @PostMapping("/jenkins/callback")
+    ResponseEntity<?> jenkinsCallback(@RequestBody JenkinsCallbackRequest input) {
+        if (!traffic.readLock().tryLock()) return busy();
+        try {
+            URI worker = supervisor.address(input.worker());
+            if (worker == null) return ResponseEntity.status(503).body(new ErrorResponse("Worker is unavailable"));
+            var execution = observations.externalGate(input.executionId());
+            UUID traceId = requests.begin(input.worker(), "POST", LabJenkinsFixture.CALLBACK_PATH, null);
+            long start = System.nanoTime();
+            try {
+                requests.dispatched(traceId);
+                var reply = jenkins.deliver(worker, input.executionId(), execution.adapterId(), input.result());
+                requests.finish(traceId, elapsed(start), reply.getStatusCode().value(), true, input.worker(), execution.runId());
+                return ResponseEntity.status(reply.getStatusCode()).headers(reply.getHeaders())
+                        .header(LabRequestHistory.HEADER, traceId.toString()).body(reply.getBody());
+            } catch (IllegalArgumentException invalid) {
+                requests.finish(traceId, elapsed(start), 400, false, null, execution.runId());
+                throw invalid;
+            } catch (RestClientException unavailable) {
+                requests.finish(traceId, elapsed(start), 503, false, null, execution.runId());
+                return ResponseEntity.status(503).body(new ErrorResponse("Jenkins или воркер недоступен."));
+            }
+        } finally {
+            traffic.readLock().unlock();
+        }
+    }
 
     /** A missing Run has empty row lists. Failure rolls back the read transaction and becomes HTTP 500. */
     @GetMapping("/runs/{id}/observations")
@@ -101,6 +145,27 @@ public class LabControlControllerAdapter {
         return trace.recentChanges(run);
     }
 
+    @PostMapping(value = "/reset", consumes = MediaType.APPLICATION_JSON_VALUE)
+    ResponseEntity<?> reset() throws InterruptedException {
+        var access = traffic.writeLock();
+        if (!access.tryLock(5, TimeUnit.SECONDS)) return busy();
+        try {
+            var worker = supervisor.workerIds().stream()
+                    .map(supervisor::address).filter(Objects::nonNull).findFirst();
+            if (worker.isEmpty()) return ResponseEntity.status(503).body(new ErrorResponse("Нет доступной JVM для очистки."));
+            return resetClient.post().uri(worker.get().resolve("/api/lab/internal/reset"))
+                    .header("X-Lab-Worker-Secret", supervisor.internalToken()).exchange((sent, reply) -> {
+                        byte[] body = reply.getBody().readAllBytes();
+                        if (reply.getStatusCode().is2xxSuccessful()) requests.clear();
+                        return ResponseEntity.status(reply.getStatusCode()).contentType(MediaType.APPLICATION_JSON).body(body);
+                    });
+        } catch (RestClientException unavailable) {
+            return ResponseEntity.status(503).body(new ErrorResponse("Воркер не подтвердил очистку."));
+        } finally {
+            access.unlock();
+        }
+    }
+
     @PostMapping(value = "/nodes/start", consumes = MediaType.APPLICATION_JSON_VALUE)
     WorkerProcessResponse start(@RequestBody NodeRequest input) throws IOException {
         supervisor.start(input.worker());
@@ -130,7 +195,21 @@ public class LabControlControllerAdapter {
      * The response may be lost after a command committed, so clients retry with the same idempotency key.
      */
     @PostMapping(value = "/request", consumes = MediaType.APPLICATION_JSON_VALUE)
-    ResponseEntity<?> request(@RequestBody Ingress input) {
+    ResponseEntity<?> request(@RequestBody Ingress input) throws InterruptedException {
+        var access = traffic.readLock();
+        if (!access.tryLock(0, TimeUnit.MILLISECONDS)) return busy();
+        try {
+            return route(input);
+        } finally {
+            access.unlock();
+        }
+    }
+
+    private ResponseEntity<?> busy() {
+        return ResponseEntity.status(409).body(new ErrorResponse("Панель занята. Повторите после завершения текущей операции."));
+    }
+
+    private ResponseEntity<?> route(Ingress input) {
         boolean internal = BARRIER.matcher(input.path()).matches();
         if (!internal && !API.matcher(input.path()).matches()) throw new IllegalArgumentException("Unknown API route");
         String verb = input.method();
@@ -219,6 +298,8 @@ public class LabControlControllerAdapter {
     }
 
     public record NodeRequest(String worker, boolean crash) {}
+    public record JenkinsAdapterRequest(String worker, UUID projectId) {}
+    public record JenkinsCallbackRequest(String worker, UUID executionId, LabJenkinsFixture.Result result) {}
     public record Ingress(String worker, String method, String path, String file, String actor, UUID key, JsonNode body,
                           Map<String, String> query, boolean trace) {}
     public record LabNodesResponse(List<WorkerProcessResponse> processes, List<Map<String, Object>> registry) {}

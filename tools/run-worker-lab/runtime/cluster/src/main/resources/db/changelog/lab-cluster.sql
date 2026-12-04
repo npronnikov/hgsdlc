@@ -131,3 +131,13 @@ CREATE TRIGGER trace_run_repository_source AFTER INSERT OR UPDATE ON run_reposit
 ALTER TABLE runs ADD COLUMN retry_source_execution_id uuid REFERENCES node_executions(id) ON DELETE SET NULL;
 ALTER TABLE node_executions ADD COLUMN retry_of_execution_id uuid REFERENCES node_executions(id) ON DELETE SET NULL;
 ALTER TABLE run_effect ADD COLUMN last_delivery_decision_id uuid;
+
+-- changeset run-worker-lab:external-gate-callback
+ALTER TABLE external_gate_execution ADD COLUMN callback_result_json text;
+ALTER TABLE external_gate_execution ADD COLUMN callback_received_by varchar(64);
+CREATE TRIGGER trace_external_gate_execution AFTER INSERT OR UPDATE ON external_gate_execution
+    FOR EACH ROW EXECUTE FUNCTION capture_run_worker_change();
+
+-- changeset run-worker-lab:schedule-leader
+ALTER TABLE run_workers ADD COLUMN schedule_leader boolean NOT NULL DEFAULT false;
+CREATE UNIQUE INDEX uq_run_workers_schedule_leader ON run_workers(schedule_leader) WHERE schedule_leader;

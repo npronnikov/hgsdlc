@@ -2,6 +2,7 @@ package ru.hgd.sdlc.lab.runtime;
 
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateResolutionService;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -37,9 +38,21 @@ import java.util.function.Supplier;
 @Service
 @Slf4j
 public class RunWorkerApplicationService {
+    private static final String REQUEST_STOP = """
+            UPDATE runs SET status='STOPPING', stop_requested_by=?, stop_requested_at=clock_timestamp(),
+                            resource_version=resource_version+1
+            """;
+    private static final String RUNS_TO_STOP = "(status NOT IN ('COMPLETED','FAILED','CANCELLED') OR acp_process_pid IS NOT NULL)";
+    private static final String PENDING_EXTERNAL_CALLBACK = """
+            FROM external_gate_execution e
+            WHERE e.run_id=r.id AND e.node_id=r.current_node_id AND e.callback_result_json IS NOT NULL
+                AND e.status IN ('DISPATCH_PENDING','DISPATCHING','WAITING','DELIVERY_UNKNOWN')
+            """;
+
     private final WorkerRegistryService registry;
     private final WorkerWorkspaceService workspace;
     private final ClusterGateService gates;
+    private final ExternalGateResolutionService externalGates;
     private final WorkerTestControls controls;
     private final RunStateTxService transitions;
     private final RunStepService steps;
@@ -56,7 +69,8 @@ public class RunWorkerApplicationService {
     private final ExecutorService control = Executors.newSingleThreadExecutor();
 
     public RunWorkerApplicationService(WorkerRegistryService registry, WorkerWorkspaceService workspace,
-                                       ClusterGateService gates, WorkerTestControls controls, RunStateTxService transitions,
+                                       ClusterGateService gates, ExternalGateResolutionService externalGates,
+                                       WorkerTestControls controls, RunStateTxService transitions,
                                        RunStepService steps, RunPublishService publish, AcpProcessLifecyclePort acp,
                                        AcpProcessGroups processGroups,
                                        ExecutionRunRepository runs, JdbcTemplate db, TransactionTemplate transactions,
@@ -65,6 +79,7 @@ public class RunWorkerApplicationService {
         this.registry = registry;
         this.workspace = workspace;
         this.gates = gates;
+        this.externalGates = externalGates;
         this.controls = controls;
         this.transitions = transitions;
         this.steps = steps;
@@ -96,10 +111,11 @@ public class RunWorkerApplicationService {
             if (registry.reassignCreated(id)) wake(id);
         }
         for (UUID id : db.queryForList("""
-                SELECT id FROM runs WHERE worker_id=? AND (status IN ('STOPPING','CREATED','QUEUED','RUNNING')
-                    OR (status='WAITING_PUBLISH' AND publish_status IN ('PENDING','RUNNING')))
+                SELECT r.id FROM runs r WHERE worker_id=? AND (status IN ('STOPPING','CREATED','QUEUED','RUNNING')
+                    OR (status='WAITING_PUBLISH' AND publish_status IN ('PENDING','RUNNING'))
+                    OR (status='WAITING_EXTERNAL_GATE' AND EXISTS (SELECT 1 %s)))
                 ORDER BY CASE status WHEN 'STOPPING' THEN 0 ELSE 1 END, created_at LIMIT 100
-                """, UUID.class, registry.workerId())) {
+                """.formatted(PENDING_EXTERNAL_CALLBACK), UUID.class, registry.workerId())) {
             localWake(id);
         }
     }
@@ -107,7 +123,7 @@ public class RunWorkerApplicationService {
     /** Called after the admitting transaction commits. The timer also reads the durable queue. */
     public void wake(UUID id) {
         if (controls.disabled(WorkerTestControls.Point.WAKE, id)) {
-            registry.trace(id, "wake_dropped", "Test barrier discarded the post-commit wake; timer remains active");
+            registry.traceExistingRun(id, "wake_dropped", "Test barrier discarded the post-commit wake; timer remains active");
             return;
         }
         RunEntity run = runs.findById(id).orElse(null);
@@ -122,7 +138,7 @@ public class RunWorkerApplicationService {
                 .header("X-Lab-Worker-Secret", secret).timeout(Duration.ofSeconds(2))
                 .POST(HttpRequest.BodyPublishers.noBody()).build();
         http.sendAsync(request, HttpResponse.BodyHandlers.discarding()).whenComplete((reply, failure) ->
-                registry.trace(id, failure == null && reply.statusCode() == 202 ? "wake_delivered" : "wake_unavailable",
+                registry.traceExistingRun(id, failure == null && reply.statusCode() == 202 ? "wake_delivered" : "wake_unavailable",
                         "worker_id=" + run.getWorkerId() + " assignment_version=" + run.getAssignmentVersion()));
     }
 
@@ -142,7 +158,7 @@ public class RunWorkerApplicationService {
             return;
         }
         if (!switch (run.getStatus()) {
-            case CREATED, QUEUED, RUNNING, WAITING_PUBLISH -> true;
+            case CREATED, QUEUED, RUNNING, WAITING_PUBLISH, WAITING_EXTERNAL_GATE -> true;
             default -> false;
         }) return;
         if (pool.getActiveCount() >= pool.getMaxPoolSize()) return;
@@ -184,6 +200,8 @@ public class RunWorkerApplicationService {
             } else if (run.getStatus() == RunStatus.WAITING_PUBLISH) {
                 workspace.requireReady(run);
                 publish.publishRun(id);
+            } else if (run.getStatus() == RunStatus.WAITING_EXTERNAL_GATE) {
+                applyExternalCallback(run);
             }
         } catch (RuntimeException failure) {
             RunEntity current = get(id);
@@ -203,12 +221,25 @@ public class RunWorkerApplicationService {
         }
     }
 
+    private void applyExternalCallback(RunEntity run) {
+        UUID id = run.getId();
+        var executions = db.queryForList("""
+                SELECT callback.id FROM runs r
+                CROSS JOIN LATERAL (SELECT e.id %s ORDER BY e.started_at DESC LIMIT 1) callback
+                WHERE r.id=? AND r.worker_id=? AND r.status='WAITING_EXTERNAL_GATE'
+                """.formatted(PENDING_EXTERNAL_CALLBACK), UUID.class, id, registry.workerId());
+        if (executions.isEmpty()) return;
+        UUID executionId = executions.getFirst();
+        workspace.requireReady(run);
+        controls.hit(WorkerTestControls.Point.BEFORE_EXTERNAL_CALLBACK, id);
+        registry.trace(id, "external_gate_callback_applying", "execution_id=" + executionId);
+        externalGates.resolveAcceptedCallback(executionId);
+    }
+
     public RunEntity requestStop(UUID id, String actor) {
         transactions.executeWithoutResult(status -> {
             db.queryForList("SELECT id FROM runs WHERE id=? FOR UPDATE", UUID.class, id);
-            db.update("""
-                    UPDATE runs SET status='STOPPING', stop_requested_by=?, stop_requested_at=clock_timestamp(),
-                                    resource_version=resource_version+1
+            db.update(REQUEST_STOP + """
                     WHERE id=? AND status IN ('CREATED','QUEUED','RUNNING','WAITING_GATE','HUMAN_TAKEOVER',
                                               'WAITING_EXTERNAL_GATE','WAITING_PUBLISH','CRASHED','PUBLISH_FAILED')
                     """, actor, id);
@@ -216,6 +247,14 @@ public class RunWorkerApplicationService {
         RunEntity accepted = get(id);
         wake(id);
         return accepted;
+    }
+
+    void requestStopsForReset() {
+        db.update(REQUEST_STOP + "WHERE status<>'STOPPING' AND " + RUNS_TO_STOP, "lab-reset");
+    }
+
+    boolean hasRunsToStop() {
+        return Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM runs WHERE " + RUNS_TO_STOP + ")", Boolean.class));
     }
 
     public RunEntity recover(UUID id, Supplier<RunEntity> restore) {

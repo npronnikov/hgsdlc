@@ -39,6 +39,10 @@ public class LabRequestHistory {
         return List.copyOf(entries.reversed().values());
     }
 
+    synchronized void clear() {
+        entries.clear();
+    }
+
     synchronized Optional<Entry> find(UUID id) {
         return Optional.ofNullable(entries.get(id));
     }

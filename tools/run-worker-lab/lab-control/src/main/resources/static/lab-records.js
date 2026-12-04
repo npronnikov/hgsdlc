@@ -1,3 +1,5 @@
+import {workerName} from "./lab-workers.js";
+
 const details = document.getElementById("details");
 const diff = document.getElementById("rowDiff");
 const showUnchanged = document.getElementById("showUnchanged");
@@ -29,7 +31,9 @@ function valueCell(cell, row, field) {
     cell.className = "missing";
     return;
   }
-  const text = typeof value === "object" ? JSON.stringify(value, null, 2) : String(value);
+  const label = field === "worker_id" || field === "ingress_worker" ? workerName(value) : value;
+  if (label !== value) cell.title = value;
+  const text = typeof label === "object" ? JSON.stringify(label, null, 2) : String(label);
   cell.className = "record-value";
   if (text.length <= 100 && !text.includes("\n")) {
     cell.textContent = typeof value === "string" && !value.length ? '""' : text;

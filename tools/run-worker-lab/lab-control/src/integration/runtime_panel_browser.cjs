@@ -72,7 +72,28 @@ async function openFile(page, path) {
     await page.keyboard.press("ArrowRight");
     assert.equal(await tab(page, "Run").getAttribute("aria-selected"), "true");
     await page.keyboard.press("ArrowLeft");
-    await page.locator("#ingress").selectOption("dc1/run-1");
+    for (const id of ["ingress", "gateIngress", "fileIngress", "target"]) {
+      assert.deepEqual(await page.locator(`#${id} option`).allTextContents(), ["worker1", "worker2"]);
+    }
+    await page.locator('[data-preset="command"]').click();
+    await page.locator("#create").click();
+    await waitFor(page, "#runState", "COMPLETED / terminal");
+    const previousRun = await page.locator("#selected").inputValue();
+    await tab(page, "PostgreSQL").click();
+    await page.locator("#dbFeed button").first().waitFor();
+    page.once("dialog", dialog => dialog.dismiss());
+    await page.locator("#resetLab").click();
+    assert.equal(await page.locator("#selected").inputValue(), previousRun);
+    page.once("dialog", dialog => dialog.accept());
+    await page.locator("#resetLab").click();
+    await waitFor(page, "#notice", "Очистка завершена. Удалено Run — 1.");
+    await waitFor(page, "#dbEmpty", "В ленте пока нет записей.");
+    assert.equal(await page.locator("#selected").inputValue(), "");
+    assert.ok(!new URL(page.url()).searchParams.has("run"));
+    await tab(page, "Запросы").click();
+    await waitFor(page, "#requestEmpty", "После команды здесь появится её трасса.");
+    await tab(page, "Запуск").click();
+    await page.locator("#ingress").selectOption({label: "worker2"});
 
     await page.locator('[data-preset="command"]').click();
     const [selectedPresetBackground, otherPresetBackground] = await page.locator("[data-preset]").evaluateAll(presets =>
@@ -86,16 +107,16 @@ async function openFile(page, path) {
     await waitEditor(page, "file", `verified ${smokeDigest}`);
     assert.ok(await page.locator("#saveFile").isDisabled());
     await page.locator("#noticeTrace").click();
-    await waitFor(page, "#requestStages", "HTTP выполнил dc1/run-0");
+    await waitFor(page, "#requestStages", "Вход worker2");
+    await waitFor(page, "#requestStages", "HTTP выполнил worker1");
     await tab(page, "Пул").click();
     await waitFor(page, "#poolMeters", "занято");
     assert.equal(await page.getByRole("meter").count(), 2);
-    assert.deepEqual(await page.locator("#poolMeters .meter-worker").allTextContents(), ["dc1", "dc2"]);
-    assert.deepEqual(await page.locator("#workers tr td:first-child").allTextContents(), ["dc1", "dc2"]);
-    assert.deepEqual(await page.locator("#target option").allTextContents(), ["dc1", "dc2"]);
+    assert.deepEqual(await page.locator("#poolMeters .meter-worker").allTextContents(), ["worker1", "worker2"]);
+    assert.deepEqual(await page.locator("#workers tr td:first-child").allTextContents(), ["worker1", "worker2"]);
 
     await page.getByRole("tab", {name: "Запуск"}).click();
-    await page.locator("#ingress").selectOption("dc1/run-0");
+    await page.locator("#ingress").selectOption({label: "worker1"});
     await page.locator('[data-preset="qwen"]').click();
     await page.locator("#yamlBox summary").click();
     await waitEditor(page, "yaml", "needs_clarification");
@@ -106,24 +127,24 @@ async function openFile(page, path) {
     await page.locator("#create").click();
 
     await waitGate(page, "Ответить");
-    await waitFor(page, "#runState", "владелец dc1/run-0");
-    await waitFor(page, "#gateOwner", "dc1/run-0");
-    await page.locator("#gateIngress").selectOption("dc1/run-1");
+    await waitFor(page, "#runState", "владелец worker1");
+    await waitFor(page, "#gateOwner", "Владелец worker1 / назначение");
+    await page.locator("#gateIngress").selectOption({label: "worker2"});
     await page.locator("#draft").fill("Проверь пустую строку и точные UTF-8 байты.");
     await page.locator("#answer").click();
-    await waitFor(page, "#notice", "dc1/run-1");
+    await waitFor(page, "#notice", "Команду принял worker2");
     await waitGate(page, "Передать файл");
     await page.locator("#inputFile").setInputFiles({name: "requirements.md", mimeType: "text/markdown", buffer: input});
     await page.locator("#answer").click();
     const firstApproval = await waitGate(page, "Одобрить");
-    await page.locator("#fileIngress").selectOption("dc1/run-1");
-    await waitFor(page, "#fileOwner", "dc1/run-0");
+    await page.locator("#fileIngress").selectOption({label: "worker2"});
+    await waitFor(page, "#fileOwner", "Владелец worker1 / назначение");
     await openFile(page, "app/README.md");
     await waitEditor(page, "file", "Base fixture for app");
     await appendEditor(page, "file", workspaceEdit + "\n");
     await page.locator("#saveFile").click();
     await waitFor(page, "#fileStatus", "Файл сохранён.");
-    await waitFor(page, "#fileInfo", "Вход dc1/run-1 / Записал dc1/run-0");
+    await waitFor(page, "#fileInfo", "Вход worker2 / Записал worker1");
     await page.locator("#reloadFile").click();
     await waitEditor(page, "file", workspaceEdit);
     await page.locator("#draft").fill("Set the second line to revision=2.");
@@ -140,8 +161,8 @@ async function openFile(page, path) {
     await tab(page, "Запросы").click();
     await page.locator("#traceFilter").selectOption("run");
     await page.locator("#requestFeed button").filter({hasText: "/submit-input"}).click();
-    await waitFor(page, "#requestStages", "APPLIED");
-    await waitFor(page, "#requestStages", "dc1/run-0");
+    await waitFor(page, "#requestStages", "APPLIED / принял worker2");
+    await waitFor(page, "#requestStages", "Владелец Run worker1");
     await page.locator("#requestRun").click();
     assert.equal(await tab(page, "PostgreSQL").getAttribute("aria-selected"), "true");
     await page.locator("#dbScope").selectOption("run");
@@ -153,7 +174,7 @@ async function openFile(page, path) {
     await page.locator("#table").selectOption("run_effect");
     await waitFor(page, "#details", "observed_sha");
     await page.locator("#table").selectOption("run_gate_request");
-    await waitFor(page, "#details", "dc1/run-1");
+    await waitFor(page, "#details", "worker2");
     const ready = await page.locator("#events option").evaluateAll(options =>
       options.find(option => option.textContent.includes("workspace_ready") && !option.textContent.includes("rejected"))?.value);
     assert.ok(ready, "Workspace readiness trace is available");
@@ -171,7 +192,7 @@ async function openFile(page, path) {
 
     await tab(page, "Пул").click();
     await page.getByText("Управление процессом и барьерами", {exact: true}).click();
-    await page.locator("#target").selectOption("dc1/run-1");
+    await page.locator("#target").selectOption({label: "worker2"});
     await waitFor(page, ".barrier-help", "чтобы продолжить исполнение");
     await page.locator("#point").selectOption("BEFORE_READY");
     await waitFor(page, "#barrierPointHelp", "готовности workspace");
@@ -184,6 +205,29 @@ async function openFile(page, path) {
     await page.locator("#start").click();
     await page.waitForFunction(() => [...document.querySelectorAll("#workers tr")].every(row => row.textContent.includes("READY")));
 
+    await tab(page, "Запуск").click();
+    await page.locator("#ingress").selectOption({label: "worker2"});
+    await page.locator('[data-preset="jenkins"]').click();
+    await page.locator("#create").click();
+    await waitFor(page, "#runState", "владелец worker1");
+    await waitFor(page, "#jenkinsState", "WAITING");
+    await page.locator("#gateIngress").selectOption({label: "worker2"});
+    const firstExecution = await page.locator("#jenkinsBox").getAttribute("data-execution-id");
+    assert.ok(firstExecution);
+    await page.getByRole("button", {name: "Отправить FAILURE"}).click();
+    await waitFor(page, "#notice", "Callback FAILURE принял worker2");
+    await page.waitForFunction(previous => {
+      const box = document.querySelector("#jenkinsBox");
+      return !box.hidden && box.dataset.executionId !== previous
+        && document.querySelector("#jenkinsState").textContent.includes("WAITING");
+    }, firstExecution);
+    await page.getByRole("button", {name: "Отправить SUCCESS"}).click();
+    await waitFor(page, "#runState", "COMPLETED / terminal");
+    const jenkinsRun = await page.locator("#selected").inputValue();
+    await page.locator("#noticeTrace").click();
+    await waitFor(page, "#requestStages", "Вход worker2");
+    await waitFor(page, "#requestStages", "Владелец Run worker1");
+
     await page.setViewportSize({width: 390, height: 844});
     for (const name of ["Запуск", "Run", "Пул", "Запросы", "PostgreSQL"]) {
       await tab(page, name).click();
@@ -191,7 +235,7 @@ async function openFile(page, path) {
     }
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({run_id: qwenRun, sha256: digest, workspace_edit: workspaceEdit,
-      command_run_id: commandRun, command_sha256: smokeDigest}));
+      command_run_id: commandRun, command_sha256: smokeDigest, jenkins_run_id: jenkinsRun}));
   } finally {
     await browser.close();
   }
