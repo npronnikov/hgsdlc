@@ -2449,7 +2449,7 @@ describe('server assignment controls', () => {
 });
 
 describe('NodeLinkedResources.test', () => {
-function createEditor(): UseFlowEditorResult {
+function createEditor(mcpRefs: Array<string | null> = []): UseFlowEditorResult {
   return {
     selectedNode: {
       id: 'ai-1',
@@ -2459,7 +2459,7 @@ function createEditor(): UseFlowEditorResult {
         nodeKind: 'ai',
         skillRefs: [],
         subagentRefs: [],
-        mcpRefs: [],
+        mcpRefs,
       },
     },
     selectedNodeKind: 'ai',
@@ -2500,6 +2500,12 @@ describe('NodeLinkedResources', () => {
     await user.click(screen.getByRole('option', { name: 'qwe' }));
     expect(editor.updateSelectedNode).toHaveBeenCalledWith({ mcpRefs: ['qwe'] });
   });
+
+  it('keeps valid MCP refs visible when a YAML list item is empty', () => {
+  render(<NodeLinkedResources editor={createEditor([null, 'github'])} />);
+
+  expect(screen.getByText('Repository context')).toBeInTheDocument();
+});
 });
 });
 
