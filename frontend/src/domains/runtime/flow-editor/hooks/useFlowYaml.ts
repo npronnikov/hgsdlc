@@ -266,18 +266,23 @@ export function buildFlowYamlFromGraph(
         lines.push(`      attempts: ${attempts}`);
       }
     }
-    if (data.skillRefs && data.skillRefs.length > 0) {
-      lines.push('    skill_refs:');
-      data.skillRefs.forEach((ref) => lines.push(`      - ${yamlScalar(ref)}`));
-    }
-    if (data.subagentRefs && data.subagentRefs.length > 0) {
-      lines.push('    subagent_refs:');
-      data.subagentRefs.forEach((ref) => lines.push(`      - ${yamlScalar(ref)}`));
-    }
-    if (data.mcpRefs && data.mcpRefs.length > 0) {
-      lines.push('    mcp_refs:');
-      data.mcpRefs.forEach((ref) => lines.push(`      - ${yamlScalar(ref)}`));
-    }
+    const resourceRefs = {
+      skill_refs: data.skillRefs,
+      subagent_refs: data.subagentRefs,
+      mcp_refs: data.mcpRefs,
+    };
+    Object.entries(resourceRefs).forEach(([key, refs]) => {
+      if (Array.isArray(refs)) {
+        const items = key === 'mcp_refs' ? refs.filter((ref) => ref !== null) : refs;
+        if (items.length === 0) return;
+        lines.push(`    ${key}:`);
+        items.forEach((ref) => lines.push(`      - ${yamlScalar(ref)}`));
+      } else if (refs !== undefined) {
+        // Keep malformed values in the payload so server validation can report them.
+        const yaml = stringifyYaml({ [key]: refs }, { lineWidth: 0, version: '1.1' }).trimEnd();
+        yaml.split('\n').forEach((line) => lines.push(`    ${line}`));
+      }
+    });
     if (data.responseSchema && data.responseSchema.trim()) {
       lines.push('    response_schema:');
       data.responseSchema.trim().split('\n').forEach((line) => lines.push(`      ${line}`));
