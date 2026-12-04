@@ -1,0 +1,15 @@
+server:
+  address: 127.0.0.1
+  port: 18100
+spring:
+  datasource:
+    url: ${LAB_JDBC_URL}
+    username: ${LAB_OBSERVER_USER:lab_observer}
+    password: ${LAB_OBSERVER_PASSWORD}
+    hikari:
+      read-only: true
+laboratory:
+  root: ${LAB_ROOT:./build/runtime-data}
+  worker-jar: ${LAB_WORKER_JAR:./build/runtime/cluster/build/libs/human-guided-sdlc-0.0.1-SNAPSHOT.jar}
+  agent: ${LAB_ACP_COMMAND:qwen --acp --yolo}
+  workers: ${LAB_WORKERS:2}

@@ -1,0 +1,16 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: hgsdlc_worker_lab
+      POSTGRES_USER: worker_lab
+      POSTGRES_PASSWORD: ${LAB_DB_PASSWORD:?set LAB_DB_PASSWORD}
+      LAB_OBSERVER_PASSWORD: ${LAB_OBSERVER_PASSWORD:?set LAB_OBSERVER_PASSWORD}
+    ports:
+      - "127.0.0.1:${LAB_PG_PORT:-18110}:5432"
+    volumes:
+      - lab-db:/var/lib/postgresql/data
+      - ./db/init-observer.sh:/docker-entrypoint-initdb.d/10-observer.sh:ro
+
+volumes:
+  lab-db:

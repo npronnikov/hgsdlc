@@ -1,0 +1,2524 @@
+--- a/src/main/java/ru/hgd/sdlc/adapters/persistence/externalgate/ExternalGateExecutionJpaRepository.java
++++ b/src/main/java/ru/hgd/sdlc/adapters/persistence/externalgate/ExternalGateExecutionJpaRepository.java
+@@ -14,30 +14,31 @@
+ 
+ public interface ExternalGateExecutionJpaRepository extends JpaRepository<ExternalGateExecutionEntity, UUID> {
+ 
+-    @Query("select e from ExternalGateExecutionEntity e"
+-            + " where e.status = ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus.DISPATCH_PENDING"
++    String OWNED = "select e from ExternalGateExecutionEntity e join RunEntity r on r.id = e.runId"
++            + " where r.workerId = :workerId";
++
++    @Query(OWNED
++            + " and e.status = ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus.DISPATCH_PENDING"
+             + " and (e.nextDispatchAt is null or e.nextDispatchAt <= :now)"
+             + " order by e.startedAt asc")
+-    List<ExternalGateExecutionEntity> findClaimableDispatch(@Param("now") Instant now);
++    List<ExternalGateExecutionEntity> findClaimableDispatch(@Param("workerId") String workerId, @Param("now") Instant now);
+ 
+-    List<ExternalGateExecutionEntity> findByStatusAndCompletionModeAndNextPollAtLessThanEqual(
+-            ExternalGateExecutionStatus status,
+-            ExternalGateCompletionMode completionMode,
+-            Instant now);
++    @Query(OWNED + " and e.status = :status and e.completionMode = :completionMode and e.nextPollAt <= :now")
++    List<ExternalGateExecutionEntity> findDuePolls(String workerId, ExternalGateExecutionStatus status,
++            ExternalGateCompletionMode completionMode, Instant now);
+ 
+-    List<ExternalGateExecutionEntity> findByStatusInAndDeadlineAtLessThanEqual(
+-            List<ExternalGateExecutionStatus> statuses,
+-            Instant now);
++    @Query(OWNED + " and e.status in :statuses and e.deadlineAt <= :now")
++    List<ExternalGateExecutionEntity> findExpired(String workerId, List<ExternalGateExecutionStatus> statuses, Instant now);
+ 
+     List<ExternalGateExecutionEntity> findByRunIdOrderByStartedAtDesc(UUID runId);
+ 
+     Optional<ExternalGateExecutionEntity> findByNodeExecutionId(UUID nodeExecutionId);
+ 
+-    List<ExternalGateExecutionEntity> findByStatusIn(List<ExternalGateExecutionStatus> statuses);
++    @Query(OWNED + " and e.status in :statuses")
++    List<ExternalGateExecutionEntity> findByStatusIn(String workerId, List<ExternalGateExecutionStatus> statuses);
+ 
+-    List<ExternalGateExecutionEntity> findByStatusAndUpdatedAtBefore(
+-            ExternalGateExecutionStatus status,
+-            Instant cutoff);
++    @Query(OWNED + " and e.status = :status and e.updatedAt < :cutoff")
++    List<ExternalGateExecutionEntity> findStuckResolving(String workerId, ExternalGateExecutionStatus status, Instant cutoff);
+ 
+     /**
+      * P0/P1-целостность: терминальный гейт (RESOLVED/TIMED_OUT/FAILED), чей ран
+@@ -61,7 +62,7 @@
+               and e.finishedAt <= :finishedBefore
+               and exists (
+                 select r.id from ru.hgd.sdlc.domain.execution.RunEntity r
+-                where r.id = e.runId
++                where r.id = e.runId and r.workerId = :workerId
+                   and r.status = ru.hgd.sdlc.domain.execution.RunStatus.WAITING_EXTERNAL_GATE
+               )
+               and not exists (
+@@ -70,5 +71,5 @@
+                   and later.startedAt > e.startedAt
+               )
+             """)
+-    List<ExternalGateExecutionEntity> findTerminalGatesWithRunStillWaiting(java.time.Instant finishedBefore);
++    List<ExternalGateExecutionEntity> findTerminalGatesWithRunStillWaiting(String workerId, Instant finishedBefore);
+ }
+--- a/src/main/java/ru/hgd/sdlc/adapters/persistence/externalgate/ExternalGateExecutionRepositoryImpl.java
++++ b/src/main/java/ru/hgd/sdlc/adapters/persistence/externalgate/ExternalGateExecutionRepositoryImpl.java
+@@ -16,6 +16,8 @@
+ @Transactional
+ public class ExternalGateExecutionRepositoryImpl implements ExternalGateExecutionRepository {
+     private final ExternalGateExecutionJpaRepository repository;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
+     @jakarta.persistence.PersistenceContext
+     private jakarta.persistence.EntityManager entityManager;
+ 
+@@ -47,12 +49,12 @@
+ 
+     @Override
+     public List<ExternalGateExecutionEntity> findClaimableDispatch(Instant now) {
+-        return repository.findClaimableDispatch(now);
++        return repository.findClaimableDispatch(workerRegistry.workerId(), now);
+     }
+ 
+     @Override
+     public List<ExternalGateExecutionEntity> findDuePolls(Instant now) {
+-        return repository.findByStatusAndCompletionModeAndNextPollAtLessThanEqual(
++        return repository.findDuePolls(workerRegistry.workerId(),
+                 ExternalGateExecutionStatus.WAITING,
+                 ExternalGateCompletionMode.POLLING,
+                 now);
+@@ -60,24 +62,24 @@
+ 
+     @Override
+     public List<ExternalGateExecutionEntity> findExpired(List<ExternalGateExecutionStatus> statuses, Instant now) {
+-        return repository.findByStatusInAndDeadlineAtLessThanEqual(statuses, now);
++        return repository.findExpired(workerRegistry.workerId(), statuses, now);
+     }
+ 
+     @Override
+     public List<ExternalGateExecutionEntity> findByStatusIn(List<ExternalGateExecutionStatus> statuses) {
+-        return repository.findByStatusIn(statuses);
++        return repository.findByStatusIn(workerRegistry.workerId(), statuses);
+     }
+ 
+     @Override
+     public List<ExternalGateExecutionEntity> findStuckResolving(Instant cutoff) {
+-        return repository.findByStatusAndUpdatedAtBefore(ExternalGateExecutionStatus.RESOLVING, cutoff);
++        return repository.findStuckResolving(workerRegistry.workerId(), ExternalGateExecutionStatus.RESOLVING, cutoff);
+     }
+ 
+     @Override
+     public List<ExternalGateExecutionEntity> findResolvedWithoutTransition(Instant finishedBefore) {
+         // Семантика расширена с RESOLVED на RESOLVED/TIMED_OUT/FAILED: все три статуса
+         // фиксируются отдельной транзакцией до перехода рана и могут осиротеть
+-        return repository.findTerminalGatesWithRunStillWaiting(finishedBefore);
++        return repository.findTerminalGatesWithRunStillWaiting(workerRegistry.workerId(), finishedBefore);
+     }
+ 
+     @Override
+--- a/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpCapacityScheduler.java
++++ b/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpCapacityScheduler.java
+@@ -13,6 +13,7 @@
+ import java.util.UUID;
+ 
+ @Component
++@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "lab.worker.legacy-dispatch", havingValue = "true")
+ public class AcpCapacityScheduler {
+     private final SettingsService settingsService;
+     private final AcpProcessManager processManager;
+--- a/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpProcessLauncher.java
++++ b/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpProcessLauncher.java
+@@ -6,6 +6,7 @@
+ import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+ import ru.hgd.sdlc.application.settings.SettingsService;
+ import ru.hgd.sdlc.domain.shared.util.TextUtil;
++import ru.hgd.sdlc.lab.runtime.AcpProcessGroups;
+ 
+ import java.io.IOException;
+ import java.nio.file.Files;
+@@ -27,6 +28,9 @@
+ 
+     private final SettingsService settingsService;
+     private final ObjectMapper objectMapper;
++    private final Map<Process, AcpProcessGroups.Launch> managed = new java.util.concurrent.ConcurrentHashMap<>();
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.AcpProcessGroups groups;
+ 
+     public AcpProcessLauncher(SettingsService settingsService, ObjectMapper objectMapper) {
+         this.settingsService = settingsService;
+@@ -64,6 +68,26 @@
+             Path stderrDumpPath,
+             Duration initializationTimeout
+     ) {
++        return start(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, stderrDumpPath,
++                initializationTimeout, groups == null ? null : groups.reserve(contextId, false));
++    }
++
++    AcpProcessGroups.Launch reserveLaunch(UUID contextId) {
++        return groups == null ? null : groups.reserve(contextId, true);
++    }
++
++    void stopLaunch(AcpProcessGroups.Launch launch) {
++        if (launch != null) groups.stop(launch);
++    }
++
++    StartedAcpProcess startManaged(String codingAgent, Path workspaceRoot, UUID contextId, List<String> additionalCliArgs,
++            Map<String, String> environment, Path stderrDumpPath, AcpProcessGroups.Launch launch) {
++        return start(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, stderrDumpPath,
++                DEFAULT_HANDSHAKE_TIMEOUT, launch);
++    }
++
++    private StartedAcpProcess start(String codingAgent, Path workspaceRoot, UUID contextId, List<String> additionalCliArgs,
++            Map<String, String> environment, Path stderrDumpPath, Duration initializationTimeout, AcpProcessGroups.Launch launch) {
+         String command = appendCliArgs(settingsService.getRuntimeAgentLaunchCommand(codingAgent), additionalCliArgs);
+         Process process = null;
+         AcpClientSideConnection connection = null;
+@@ -76,15 +100,19 @@
+                 builder.environment().putAll(environment);
+             }
+             ProcessShells.configureBashEnvironment(builder);
+-            process = builder.start();
++            process = launch == null ? builder.start() : groups.spawn(launch, builder);
++            if (launch != null) {
++                managed.put(process, launch);
++                groups.prepareToInitialize(launch, process);
++            }
+             connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper, codingAgent);
+             connection.initialize(initializationTimeout);
+             return new StartedAcpProcess(command, process, connection);
+         } catch (IOException ex) {
+-            cleanupFailedSpawn(process, connection, stderrDumpPath);
++            cleanupFailedSpawn(process, connection, stderrDumpPath, launch);
+             throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to start ACP process: " + ex.getMessage());
+         } catch (RuntimeException ex) {
+-            cleanupFailedSpawn(process, connection, stderrDumpPath);
++            cleanupFailedSpawn(process, connection, stderrDumpPath, launch);
+             throw ex instanceof AcpRuntimeException
+                     ? ex
+                     : new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to initialize ACP process: " + ex.getMessage());
+@@ -112,6 +140,12 @@
+         if (process == null) {
+             return;
+         }
++        var launch = managed.get(process);
++        if (launch != null) {
++            stopLaunch(launch);
++            managed.remove(process, launch);
++            return;
++        }
+         terminateCapturedProcessTree(captureProcessTree(process.toHandle()));
+     }
+ 
+@@ -119,32 +153,30 @@
+     // dump the tail, then kill the whole tree so the agent can't outlive the failure.
+     // The tree must be terminated before close(): close()'s Process.destroy() slams the
+     // pipes first and the agent would die of SIGPIPE before its TERM handler runs.
+-    private void cleanupFailedSpawn(Process process, AcpClientSideConnection connection, Path stderrDumpPath) {
+-        List<ProcessHandle> processTree = process == null
+-                ? List.of()
+-                : captureProcessTree(process.toHandle());
+-        try {
+-            if (connection != null) {
+-                AcpStderrLogWriter.write(stderrDumpPath, connection.takeStderrTail());
+-            }
++    private void cleanupFailedSpawn(Process process, AcpClientSideConnection connection, Path stderrDumpPath,
++            AcpProcessGroups.Launch launch) {
++        try {
++            if (connection != null) AcpStderrLogWriter.write(stderrDumpPath, connection.takeStderrTail());
+         } finally {
+-            terminateCapturedProcessTree(processTree);
++            if (process == null) stopLaunch(launch);
++            closeAndStop(process, connection);
++        }
++    }
++
++    private void closeAndStop(Process process, AcpClientSideConnection connection) {
++        try {
++            stopProcessTree(process);
++        } finally {
+             if (connection != null) {
+                 connection.close();
+-            }
+-        }
+-    }
+-
+-    private void closeAndStop(Process process, AcpClientSideConnection connection) {
+-        List<ProcessHandle> processTree = process == null
+-                ? List.of()
+-                : captureProcessTree(process.toHandle());
+-        try {
+-            if (connection != null) {
+-                connection.close();
+-            }
+-        } finally {
+-            terminateCapturedProcessTree(processTree);
++            } else if (process != null) {
++                try (var stdin = process.getOutputStream(); var stdout = process.getInputStream();
++                     var stderr = process.getErrorStream()) {
++                    // Closing a failed spawn also releases its native pipes.
++                } catch (IOException ignored) {
++                    // The process group has already been stopped.
++                }
++            }
+         }
+     }
+ 
+--- a/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpProcessManager.java
++++ b/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpProcessManager.java
+@@ -21,6 +21,7 @@
+ import ru.hgd.sdlc.domain.execution.RunEntity;
+ import ru.hgd.sdlc.domain.execution.RunStatus;
+ import ru.hgd.sdlc.domain.shared.util.TextUtil;
++import ru.hgd.sdlc.lab.runtime.AcpProcessGroups;
+ 
+ import java.io.IOException;
+ import java.nio.file.Files;
+@@ -56,6 +57,17 @@
+     // Reservations include starting processes. Assistant/probe owners retain their reservation
+     // until their external process is stopped; Runs transfer it into the process registry.
+     private final Map<UUID, Consumer> reservations = new java.util.HashMap<>();
++    private final Map<UUID, StartingProcess> starting = new java.util.HashMap<>();
++
++    private static final class StartingProcess {
++        private final AcpProcessGroups.Launch launch;
++        private final java.util.concurrent.CompletableFuture<AcpRunProcess> ready = new java.util.concurrent.CompletableFuture<>();
++        private boolean stopped;
++
++        private StartingProcess(AcpProcessGroups.Launch launch) {
++            this.launch = launch;
++        }
++    }
+     private final java.util.Set<UUID> benchmarkProcesses = new java.util.HashSet<>();
+     private final java.util.Set<UUID> judgeOwners = new java.util.HashSet<>();
+     private boolean benchmarkJudgePending;
+@@ -121,14 +133,14 @@
+         });
+     }
+ 
+-    public synchronized AcpRunProcess ensureRunProcess(RunEntity run, String codingAgent) {
++    public AcpRunProcess ensureRunProcess(RunEntity run, String codingAgent) {
+         return ensureRunProcess(run, codingAgent, List.of(), Map.of(), "", null);
+     }
+ 
+     // stderrDumpPath: when a fresh spawn fails, the process's stderr tail is written
+     // there before rethrowing — the connection dies with the failure, so the caller
+     // can no longer reach the buffer.
+-    public synchronized AcpRunProcess ensureRunProcess(
++    public AcpRunProcess ensureRunProcess(
+             RunEntity run,
+             String codingAgent,
+             List<String> additionalCliArgs,
+@@ -136,82 +148,103 @@
+             String mcpConfigFingerprint,
+             Path stderrDumpPath
+     ) {
+-        // This check shares the process monitor with stop(), including when
+-        // a worker retries an ACP call after cancellation closed the connection.
+-        if (runRepository.findById(run.getId()).map(RunEntity::getStatus).orElse(null) == RunStatus.CANCELLED) {
+-            throw new AcpRuntimeException("RUN_CANCELLED", "Run cancelled by user");
+-        }
+-        if (unconfirmedStops.containsKey(run.getId())) throw unconfirmedStops.get(run.getId());
+-        String normalizedFingerprint = TextUtil.trimToNull(mcpConfigFingerprint) == null ? "" : mcpConfigFingerprint;
+-        AcpRunProcess existing = processes.get(run.getId());
+-        if (existing != null && existing.process().isAlive()) {
+-            if (!existing.mcpConfigFingerprint().equals(normalizedFingerprint)) {
+-                removeAndDestroy(run.getId(), AcpProcessStatus.STOPPED, "MCP configuration changed");
+-            } else {
+-                existing.mark(AcpProcessStatus.IDLE, Instant.now());
+-                persistProcessState(run.getId(), existing, AcpProcessStatus.IDLE, existing.process().pid());
+-                return existing;
+-            }
+-        }
+-        processes.remove(run.getId());
+-        if (judgeOwners.contains(run.getId())) reservations.put(run.getId(), Consumer.BENCHMARK);
++        UUID runId = run.getId();
++        String fingerprint = java.util.Objects.toString(TextUtil.trimToNull(mcpConfigFingerprint), "");
+         Consumer consumer = run.getLaunchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK
+                 ? Consumer.BENCHMARK : Consumer.RUN;
+-        try {
+-            reserveSlot(run.getId(), consumer);
+-        } catch (AcpProcessLimitReachedException ex) {
+-            Map<String, Object> details = new java.util.HashMap<>(ex.getDetails());
+-            details.put("run_id", run.getId().toString());
+-            details.put("coding_agent", codingAgent);
+-            throw new AcpProcessLimitReachedException(ex.getMessage(), details);
++        StartingProcess launch;
++        boolean launches;
++        synchronized (this) {
++            requireMayStart(runId);
++            launch = starting.get(runId);
++            launches = launch == null;
++            if (launches) {
++                var existing = processes.get(runId);
++                if (existing != null && existing.process().isAlive() && existing.mcpConfigFingerprint().equals(fingerprint)) {
++                    existing.mark(AcpProcessStatus.IDLE, Instant.now());
++                    persistProcessState(runId, existing, AcpProcessStatus.IDLE, existing.process().pid());
++                    return existing;
++                }
++                if (existing != null) removeAndDestroy(runId, AcpProcessStatus.STOPPED, "Replace ACP process");
++                try {
++                    reserveSlot(runId, consumer);
++                } catch (AcpProcessLimitReachedException ex) {
++                    Map<String, Object> details = new java.util.HashMap<>(ex.getDetails());
++                    details.put("run_id", runId.toString());
++                    details.put("coding_agent", codingAgent);
++                    throw new AcpProcessLimitReachedException(ex.getMessage(), details);
++                }
++                launch = new StartingProcess(processLauncher.reserveLaunch(runId));
++                starting.put(runId, launch);
++            }
++        }
++        if (!launches) {
++            var ready = awaitStart(launch);
++            if (ready.mcpConfigFingerprint().equals(fingerprint)) return ready;
++            return ensureRunProcess(run, codingAgent, additionalCliArgs, environment, mcpConfigFingerprint, stderrDumpPath);
+         }
+ 
+         AcpProcessLauncher.StartedAcpProcess started = null;
+         try {
+             Path workspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
+-            started = processLauncher.start(
+-                    codingAgent,
+-                    workspaceRoot,
+-                    run.getId(),
+-                    additionalCliArgs,
+-                    environment,
+-                    stderrDumpPath
+-            );
++            started = launch.launch == null
++                    ? processLauncher.start(codingAgent, workspaceRoot, runId, additionalCliArgs, environment, stderrDumpPath)
++                    : processLauncher.startManaged(codingAgent, workspaceRoot, runId, additionalCliArgs, environment,
++                            stderrDumpPath, launch.launch);
+             Instant now = Instant.now();
+-            AcpRunProcess runProcess = new AcpRunProcess(
+-                    run.getId(),
+-                    TextUtil.normalize(codingAgent),
+-                    started.command(),
+-                    started.process(),
+-                    started.connection(),
+-                    workspaceRoot,
+-                    now,
+-                    normalizedFingerprint,
+-                    new AcpRunProcess.State(AcpProcessStatus.IDLE, now)
+-            );
+-            processes.put(run.getId(), runProcess);
+-            reservations.remove(run.getId());
+-            if (consumer == Consumer.BENCHMARK) benchmarkProcesses.add(run.getId());
+-            else benchmarkProcesses.remove(run.getId());
+-            writeProcessMarker(runProcess);
+-            persistProcessState(run.getId(), runProcess, AcpProcessStatus.IDLE, started.process().pid());
+-            return runProcess;
+-        } catch (IOException ex) {
+-            processes.remove(run.getId());
+-            benchmarkProcesses.remove(run.getId());
+-            if (judgeOwners.contains(run.getId())) reservations.put(run.getId(), Consumer.BENCHMARK);
+-            else reservations.remove(run.getId());
+-            cleanupFailedSpawn(started, stderrDumpPath);
+-            throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to persist ACP process state: " + ex.getMessage());
+-        } catch (RuntimeException ex) {
+-            processes.remove(run.getId());
+-            benchmarkProcesses.remove(run.getId());
+-            if (judgeOwners.contains(run.getId())) reservations.put(run.getId(), Consumer.BENCHMARK);
+-            else reservations.remove(run.getId());
+-            cleanupFailedSpawn(started, stderrDumpPath);
+-            throw ex instanceof AcpRuntimeException
+-                    ? ex
+-                    : new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to initialize ACP process: " + ex.getMessage());
++            var process = new AcpRunProcess(runId, TextUtil.normalize(codingAgent), started.command(), started.process(),
++                    started.connection(), workspaceRoot, started.process().info().startInstant().orElse(now),
++                    fingerprint, new AcpRunProcess.State(AcpProcessStatus.IDLE, now));
++            synchronized (this) {
++                if (launch.stopped) throw new AcpRuntimeException("RUN_CANCELLED", "ACP launch was stopped");
++                requireMayStart(runId);
++                writeProcessMarker(process);
++                persistProcessState(runId, process, AcpProcessStatus.IDLE, started.process().pid());
++                processes.put(runId, process);
++                reservations.remove(runId);
++                if (consumer == Consumer.BENCHMARK) benchmarkProcesses.add(runId);
++                else benchmarkProcesses.remove(runId);
++                starting.remove(runId);
++                launch.ready.complete(process);
++            }
++            return process;
++        } catch (IOException | RuntimeException failure) {
++            RuntimeException outcome = failure instanceof AcpRuntimeException acpFailure ? acpFailure
++                    : new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to start ACP process: " + failure.getMessage());
++            try {
++                cleanupFailedSpawn(started, stderrDumpPath);
++                processLauncher.stopLaunch(launch.launch);
++                synchronized (this) {
++                    if (judgeOwners.contains(runId)) reservations.put(runId, Consumer.BENCHMARK);
++                    else reservations.remove(runId);
++                    starting.remove(runId);
++                }
++            } catch (RuntimeException unconfirmed) {
++                unconfirmed.addSuppressed(outcome);
++                outcome = unconfirmed;
++                synchronized (this) {
++                    unconfirmedStops.put(runId, unconfirmed);
++                }
++            }
++            launch.ready.completeExceptionally(outcome);
++            throw outcome;
++        }
++    }
++
++    private void requireMayStart(UUID runId) {
++        if (shuttingDown || runRepository.findById(runId).map(RunEntity::getStatus)
++                .map(RunStatus::isStoppingOrCancelled).orElse(true)) {
++            throw new AcpRuntimeException("RUN_CANCELLED", "Run cancelled or worker stopping");
++        }
++        if (unconfirmedStops.containsKey(runId)) throw unconfirmedStops.get(runId);
++    }
++
++    private AcpRunProcess awaitStart(StartingProcess launch) {
++        try {
++            return launch.ready.join();
++        } catch (java.util.concurrent.CompletionException failure) {
++            if (failure.getCause() instanceof RuntimeException runtime) throw runtime;
++            throw failure;
+         }
+     }
+ 
+@@ -231,12 +264,7 @@
+     @Override
+     public synchronized boolean hasCapacity(UUID runId) {
+         AcpRunProcess existing = processes.get(runId);
+-        if (existing != null && existing.process().isAlive()) {
+-            return true;
+-        }
+-        if (existing != null) {
+-            processes.remove(runId);
+-        }
++        if (existing != null) return true;
+         Consumer consumer = runRepository.findById(runId)
+                 .map(run -> run.getLaunchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK
+                         ? Consumer.BENCHMARK : Consumer.RUN).orElse(Consumer.RUN);
+@@ -274,6 +302,21 @@
+ 
+     @Override
+     public void stop(UUID runId, String reason) {
++        StartingProcess launch;
++        synchronized (this) {
++            launch = starting.get(runId);
++            if (launch != null) launch.stopped = true;
++        }
++        if (launch != null) {
++            processLauncher.stopLaunch(launch.launch);
++            synchronized (this) {
++                if (launch.ready.isCompletedExceptionally() && starting.remove(runId, launch)) {
++                    unconfirmedStops.remove(runId);
++                    if (!judgeOwners.contains(runId)) reservations.remove(runId);
++                }
++            }
++            return;
++        }
+         AcpRunProcess process = removeAndDestroy(runId, AcpProcessStatus.STOPPED, reason);
+         if (process != null) {
+             publishSlotFreed();
+@@ -417,8 +460,7 @@
+ 
+     public synchronized int liveCount() {
+         return (int) processes.values().stream()
+-                .filter(p -> (p.process().isAlive() || unconfirmedStops.containsKey(p.runId()))
+-                        && !judgeOwners.contains(p.runId())).count()
++                .filter(p -> !judgeOwners.contains(p.runId())).count()
+                 + (int) reservations.keySet().stream().filter(id -> !judgeOwners.contains(id)).count()
+                 + judgeOwners.size();
+     }
+@@ -460,8 +502,7 @@
+                 .filter(entry -> entry.getValue() == consumer && !judgeOwners.contains(entry.getKey())).count();
+         if (consumer == Consumer.BENCHMARK) {
+             reserved += judgeOwners.size() + (int) processes.values().stream()
+-                    .filter(p -> benchmarkProcesses.contains(p.runId()) && !judgeOwners.contains(p.runId())
+-                            && (p.process().isAlive() || unconfirmedStops.containsKey(p.runId()))).count();
++                    .filter(p -> benchmarkProcesses.contains(p.runId()) && !judgeOwners.contains(p.runId())).count();
+         }
+         return reserved;
+     }
+@@ -650,6 +691,9 @@
+                 handle.destroyForcibly();
+             }
+         }
++        if (!waitForExit(processTree, processTerminationWait)) {
++            throw new AcpRuntimeException("ACP_COMPLETION_STOP_UNCONFIRMED", "Recorded ACP process tree did not exit");
++        }
+     }
+ 
+     private boolean waitForExit(List<ProcessHandle> processTree, Duration timeout) {
+@@ -672,7 +716,11 @@
+     @PreDestroy
+     void shutdown() {
+         shuttingDown = true;
+-        List<UUID> runIds = List.copyOf(processes.keySet());
++        java.util.Set<UUID> runIds;
++        synchronized (this) {
++            runIds = new java.util.HashSet<>(processes.keySet());
++            runIds.addAll(starting.keySet());
++        }
+         for (UUID runId : runIds) {
+             try {
+                 stop(runId, "backend shutdown");
+--- a/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpRuntimeAdapter.java
++++ b/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpRuntimeAdapter.java
+@@ -33,6 +33,8 @@
+     private final AcpProcessManager processManager;
+     private final SettingsService settingsService;
+     private final ObjectMapper objectMapper;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerEffects effects;
+     private final AcpSessionResumeProperties sessionResumeProperties;
+     private final AcpContextCompactionProperties contextCompactionProperties;
+ 
+@@ -80,7 +82,7 @@
+                 return executeNodeTurnOnce(request, operation, sessionIdRef);
+             } catch (AcpRuntimeException ex) {
+                 boolean lastAttempt = attempt >= maxAttempts;
+-                if (lastAttempt || !sessionResumeProperties.isRetryable(ex.getErrorCode())) {
++                if (effects != null || lastAttempt || !sessionResumeProperties.isRetryable(ex.getErrorCode())) {
+                     throw ex;
+                 }
+                 // Сессия уже создана — продолжаем ЕЁ (session/load по сохранённому id,
+@@ -219,29 +221,18 @@
+             AcpClientSideConnection.PromptTurnResult promptResult = null;
+             AcpRuntimeException failure = null;
+             try {
+-                promptResult = request.readOnlyRoots().isEmpty() ? connection.prompt(
+-                        sessionId,
+-                        prompt,
+-                        AcpTurnPolicy.AI_NODE,
+-                        effectiveListener,
+-                        promptTimeout
+-                ) : connection.prompt(sessionId, prompt, AcpTurnPolicy.AI_NODE, effectiveListener,
+-                        promptTimeout, request.readOnlyRoots());
++                promptResult = sendPermittedPrompt(connection, request, sessionId, prompt, effectiveListener, promptTimeout);
+             } catch (AcpRuntimeException ex) {
+                 failure = ex;
+             }
+             int maxCompactions = contextCompactionProperties.getMaxCompactionsPerTurn();
+             boolean taskFinished = promptResult != null && "end_turn".equalsIgnoreCase(promptResult.stopReason());
+             boolean thresholdReached = watch != null && watch.compactionTriggered();
+-            // восстановление: агентская ошибка промпта лечится компрессией + перезагрузкой
+-            boolean recoverable = failure != null && watch != null
+-                    && agentRequestFailed(failure)
+-                    && compactions < maxCompactions;
+             // профилактика: порог окна достигнут, turn не завершён — компрессим заранее
+             boolean preventive = promptResult != null && thresholdReached && !taskFinished
+                     && compactions < maxCompactions;
+ 
+-            if (!recoverable && !preventive) {
++            if (!preventive) {
+                 if (promptResult != null) {
+                     if (thresholdReached && !taskFinished) {
+                         log.warn("acp_context_compaction_limit runId={} sessionId={} compactions={} contextTokens={} thresholdTokens={}: лимит на turn, продолжаю без компактизации",
+@@ -253,17 +244,10 @@
+             }
+ 
+             compactions++;
+-            if (failure != null) {
+-                log.warn("acp_context_compaction_recovery runId={} sessionId={} attempt={} contextTokens={}: промпт упал ({}), выполняю '{}' и повторяю задачу",
+-                        request.run().getId(), sessionId, compactions, watch.contextTokens(),
+-                        failure.getMessage(), compressCommand);
+-            } else {
+-                log.warn("acp_context_compaction runId={} sessionId={} attempt={} contextTokens={} windowTokens={} thresholdPercent={}: выполняю '{}' и перезагружаю сессию",
+-                        request.run().getId(), sessionId, compactions, watch.contextTokens(), windowTokens,
+-                        contextCompactionProperties.getThresholdPercent(), compressCommand);
+-            }
+-            // компактизация — полноценный turn агента: его события идут в тот же listener
+-            connection.prompt(sessionId, compressCommand, AcpTurnPolicy.AI_NODE, listener, promptTimeout);
++            log.warn("acp_context_compaction runId={} sessionId={} attempt={} contextTokens={} windowTokens={} thresholdPercent={}",
++                    request.run().getId(), sessionId, compactions, watch.contextTokens(), windowTokens,
++                    contextCompactionProperties.getThresholdPercent());
++            sendPermittedPrompt(connection, request, sessionId, compressCommand, listener, promptTimeout);
+             String replacedStderrTail = connection.takeStderrTail();
+             if (replacedStderrTail != null && !replacedStderrTail.isBlank()) {
+                 replacedStderrTails.append(replacedStderrTail).append('\n');
+@@ -273,6 +257,22 @@
+             liveConnection.set(connection);
+             processManager.markStatus(request.run().getId(), AcpProcessStatus.ACTIVE);
+         }
++    }
++
++    private AcpClientSideConnection.PromptTurnResult sendPermittedPrompt(
++            AcpClientSideConnection connection, NodeTurnRequest request, String sessionId, String text,
++            AcpTurnListener listener, Duration timeout
++    ) {
++        java.util.UUID effect = effects.permitPrompt(request.run(), request.execution(), sessionId, text);
++        AcpClientSideConnection.PromptTurnResult result;
++        try {
++            result = connection.prompt(sessionId, text, AcpTurnPolicy.AI_NODE, listener, timeout, request.readOnlyRoots());
++        } catch (AcpRuntimeException failure) {
++            effects.markPromptUnconfirmed(effect, failure.getErrorCode());
++            throw failure;
++        }
++        effects.confirmPrompt(request.run(), effect, result.stopReason());
++        return result;
+     }
+ 
+     /**
+--- a/src/main/java/ru/hgd/sdlc/adapters/plugin/shared/DefaultProcessExecutionAdapter.java
++++ b/src/main/java/ru/hgd/sdlc/adapters/plugin/shared/DefaultProcessExecutionAdapter.java
+@@ -69,15 +69,20 @@
+                         RunStatus currentStatus = runRepository.findById(request.runId())
+                                 .map(RunEntity::getStatus)
+                                 .orElse(null);
+-                        if (currentStatus == RunStatus.CANCELLED) {
++                        if (currentStatus != null && currentStatus.isStoppingOrCancelled()) {
+                             destroyForciblyAndWait(process);
+                             throw new ProcessCancelledException("Run cancelled by user");
+                         }
+                     }
+                 }
+             } catch (InterruptedException ex) {
+-                Thread.currentThread().interrupt();
+-                process.destroyForcibly();
++                try {
++                    destroyForciblyAndWait(process);
++                } catch (InterruptedException interruptedAgain) {
++                    ex.addSuppressed(interruptedAgain);
++                } finally {
++                    Thread.currentThread().interrupt();
++                }
+                 throw new IOException("Process interrupted", ex);
+             }
+             return new ProcessExecutionResult(
+--- a/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/RuntimeController.java
++++ b/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/RuntimeController.java
+@@ -56,6 +56,8 @@
+     private final RunCreationFacade runCreationFacade;
+     private final ExecutionDebugContinuationUseCase debugContinuations;
+     private final ExecutionDebugContinuationQueryUseCase debugContinuationQueries;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.ClusterGateService clusterGates;
+ 
+     @GetMapping("/runtime/gates/{gateId}/permissions")
+     public InputGatePermissionsResponse getInputGatePermissions(@PathVariable UUID gateId,
+@@ -409,6 +411,7 @@
+     }
+ 
+     @PostMapping("/runs/{runId}/cancel")
++    @ResponseStatus(HttpStatus.ACCEPTED)
+     public RunResponse cancelRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+         authorizationService.requireRunOperate(runId, user);
+         RunEntity run = executionCommandUseCase.cancelRun(runId, user);
+@@ -430,9 +433,10 @@
+     }
+ 
+     @PostMapping("/runs/{runId}/recover")
+-    public RunResponse recoverRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
++    public RunResponse recoverRun(@PathVariable UUID runId, @AuthenticationPrincipal User user,
++            @RequestBody(required = false) ru.hgd.sdlc.lab.runtime.CrashRecoveryRequest request) {
+         authorizationService.requireRunOperate(runId, user);
+-        RunEntity run = executionCommandUseCase.recoverCrashedRun(runId, user);
++        RunEntity run = executionCommandUseCase.recoverCrashedRun(runId, user, request);
+         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
+         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
+         List<RunRepositoryEntity> repositories = executionQueryUseCase.findRunRepositories(runId);
+@@ -590,49 +594,39 @@
+     }
+ 
+     @PostMapping("/gates/{gateId}/submit-input")
++    @ResponseStatus(HttpStatus.ACCEPTED)
+     public GateActionResponse submitInput(
+             @PathVariable UUID gateId,
+             @RequestBody GateSubmitInputRequest request,
+-            @AuthenticationPrincipal User user
+-    ) {
+-        authorizationService.requireGateRespond(gateId, user);
+-        GateActionResult result = executionCommandUseCase.submitInput(
+-                gateId,
+-                mapper.toSubmitInputCommand(request),
+-                user
+-        );
+-        executionCommandUseCase.dispatchProcessRunStep(result.run().getId(), result.run().getDebugContinuationEpoch());
+-        return mapper.toGateActionResponse(result, "on_submit");
++            @RequestHeader(name = "Idempotency-Key", required = false) String key,
++            @AuthenticationPrincipal User user
++    ) {
++        return clusterGates.accept(gateId, GateReviewController.requireUuid(key),
++                ru.hgd.sdlc.lab.runtime.ClusterGateService.Action.INPUT, request.expectedGateVersion(), request, user);
+     }
+ 
+     @PostMapping({"/gates/{gateId}/approve", "/runtime/gates/{gateId}/approve"})
++    @ResponseStatus(HttpStatus.ACCEPTED)
+     public GateActionResponse approveGate(
+             @PathVariable UUID gateId,
+             @RequestBody GateApproveRequest request,
+             @RequestHeader(name = "Idempotency-Key", required = false) String key,
+             @AuthenticationPrincipal User user
+     ) {
+-        boolean approval = requireDecisionAccess(gateId, user);
+-        GateActionResult result = approval
+-                ? executionCommandUseCase.approveGate(gateId, mapper.toApproveGateCommand(request), GateReviewController.requireUuid(key), user)
+-                : executionCommandUseCase.approveGate(gateId, mapper.toApproveGateCommand(request), user);
+-        if (!approval) executionCommandUseCase.dispatchProcessRunStep(result.run().getId(), result.run().getDebugContinuationEpoch());
+-        return mapper.toGateActionResponse(result, "on_approve");
++        return clusterGates.accept(gateId, GateReviewController.requireUuid(key),
++                ru.hgd.sdlc.lab.runtime.ClusterGateService.Action.APPROVE, request.expectedGateVersion(), request, user);
+     }
+ 
+     @PostMapping({"/gates/{gateId}/request-rework", "/runtime/gates/{gateId}/request-rework"})
++    @ResponseStatus(HttpStatus.ACCEPTED)
+     public GateActionResponse requestRework(
+             @PathVariable UUID gateId,
+             @RequestBody GateReworkRequest request,
+             @RequestHeader(name = "Idempotency-Key", required = false) String key,
+             @AuthenticationPrincipal User user
+     ) {
+-        boolean approval = requireDecisionAccess(gateId, user);
+-        GateActionResult result = approval
+-                ? executionCommandUseCase.requestRework(gateId, mapper.toReworkGateCommand(request), GateReviewController.requireUuid(key), user)
+-                : executionCommandUseCase.requestRework(gateId, mapper.toReworkGateCommand(request), user);
+-        if (!approval) executionCommandUseCase.dispatchProcessRunStep(result.run().getId(), result.run().getDebugContinuationEpoch());
+-        return mapper.toGateActionResponse(result, "on_rework");
++        return clusterGates.accept(gateId, GateReviewController.requireUuid(key),
++                ru.hgd.sdlc.lab.runtime.ClusterGateService.Action.REWORK, request.expectedGateVersion(), request, user);
+     }
+ 
+     private boolean requireDecisionAccess(UUID gateId, User user) {
+@@ -1512,7 +1506,8 @@
+             @JsonProperty("closed_at") Instant closedAt,
+             @JsonProperty("resource_version") long resourceVersion,
+             @JsonProperty("chat_conversation_id") UUID chatConversationId,
+-            @JsonProperty("chat_title") String chatTitle
++            @JsonProperty("chat_title") String chatTitle,
++            @JsonProperty("discussion_version") Long discussionVersion
+     ) {}
+ 
+     public record ArtifactResponse(
+@@ -1594,11 +1589,12 @@
+             @JsonProperty("keep_changes") Boolean keepChanges,
+             @JsonProperty("session_policy") String sessionPolicy,
+             @JsonProperty("reviewed_artifact_version_ids") List<UUID> reviewedArtifactVersionIds,
+-            @JsonProperty("review_comments_included") Boolean reviewCommentsIncluded
++            @JsonProperty("review_comments_included") Boolean reviewCommentsIncluded,
++            @JsonProperty("expected_discussion_version") Long expectedDiscussionVersion
+     ) {
+         public GateReworkRequest(Long expectedGateVersion, String comment, String instruction, Boolean keepChanges,
+                 String sessionPolicy, List<UUID> reviewedArtifactVersionIds) {
+-            this(expectedGateVersion, comment, instruction, keepChanges, sessionPolicy, reviewedArtifactVersionIds, null);
++            this(expectedGateVersion, comment, instruction, keepChanges, sessionPolicy, reviewedArtifactVersionIds, null, null);
+         }
+     }
+ 
+--- a/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/RuntimeRestMapper.java
++++ b/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/RuntimeRestMapper.java
+@@ -15,6 +15,8 @@
+ @Component
+ public class RuntimeRestMapper {
+     private final ObjectMapper objectMapper;
++    @org.springframework.beans.factory.annotation.Autowired
++    private org.springframework.beans.factory.ObjectProvider<ru.hgd.sdlc.lab.runtime.ClusterGateService> clusterGates;
+ 
+     public RuntimeRestMapper(ObjectMapper objectMapper) {
+         this.objectMapper = objectMapper;
+@@ -233,7 +235,8 @@
+                 gate.getClosedAt(),
+                 gate.getResourceVersion(),
+                 chatConversationId,
+-                chatTitle
++                chatTitle,
++                gate.getGateKind() == GateKind.HUMAN_APPROVAL ? clusterGates.getObject().discussionVersion(gate.getId()) : null
+         );
+     }
+ 
+--- a/src/main/java/ru/hgd/sdlc/application/execution/NodeExecutionTxService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/NodeExecutionTxService.java
+@@ -48,10 +48,10 @@
+ 
+     @Transactional(propagation = Propagation.REQUIRES_NEW)
+     public NodeExecutionEntity createNodeExecution(UUID runId, String nodeId, String nodeKind, int attemptNo) {
+-        RunEntity run = getRun(runId);
+-        if (run.usesPerAttemptCheckpoints()) {
+-            run = runRepository.findByIdForUpdate(runId)
+-                    .orElseThrow(() -> new ru.hgd.sdlc.domain.shared.NotFoundException("Run not found"));
++        RunEntity run = runRepository.findByIdForUpdate(runId)
++                .orElseThrow(() -> new ru.hgd.sdlc.domain.shared.NotFoundException("Run not found"));
++        if (run.getStatus() != RunStatus.RUNNING || !java.util.Objects.equals(nodeId, run.getCurrentNodeId())) {
++            throw new ru.hgd.sdlc.domain.shared.ConflictException("Run position changed before the attempt started");
+         }
+         NodeExecutionEntity execution = NodeExecutionEntity.builder()
+                 .id(UUID.randomUUID())
+@@ -59,11 +59,16 @@
+                 .nodeId(nodeId)
+                 .nodeKind(nodeKind)
+                 .attemptNo(attemptNo)
++                .retryOfExecutionId(run.getRetrySourceExecutionId())
+                 .currentLine(run.usesPerAttemptCheckpoints() ? Boolean.TRUE : null)
+                 .status(NodeExecutionStatus.RUNNING)
+                 .startedAt(Instant.now())
+                 .build();
+         nodeExecutionRepository.save(execution);
++        if (run.getRetrySourceExecutionId() != null) {
++            run.setRetrySourceExecutionId(null);
++            runRepository.save(run);
++        }
+         if ("ai".equals(nodeKind) && run.isDebugNewSessionPending()) {
+             run.setDebugNewSessionPending(false);
+             runRepository.save(run);
+@@ -106,7 +111,7 @@
+     ) {
+         RunEntity run = getRun(runId);
+         NodeExecutionEntity execution = getNodeExecution(runId, executionId);
+-        if (run.getStatus() == RunStatus.CANCELLED || execution.getStatus() == NodeExecutionStatus.CANCELLED) {
++        if (run.getStatus().isStoppingOrCancelled() || execution.getStatus() == NodeExecutionStatus.CANCELLED) {
+             if (execution.getStatus() != NodeExecutionStatus.CANCELLED) {
+                 execution.setStatus(NodeExecutionStatus.CANCELLED);
+                 execution.setFinishedAt(Instant.now());
+@@ -146,7 +151,7 @@
+     ) {
+         RunEntity run = getRun(runId);
+         NodeExecutionEntity execution = getNodeExecution(runId, executionId);
+-        if (run.getStatus() == RunStatus.CANCELLED || execution.getStatus() == NodeExecutionStatus.CANCELLED) {
++        if (run.getStatus().isStoppingOrCancelled() || execution.getStatus() == NodeExecutionStatus.CANCELLED) {
+             if (execution.getStatus() != NodeExecutionStatus.CANCELLED) {
+                 execution.setStatus(NodeExecutionStatus.CANCELLED);
+                 execution.setFinishedAt(Instant.now());
+--- a/src/main/java/ru/hgd/sdlc/application/execution/PublishPipelineTxService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/PublishPipelineTxService.java
+@@ -64,7 +64,7 @@
+     @Transactional(propagation = Propagation.REQUIRES_NEW)
+     public RunEntity markRunWaitingPublish(UUID runId, UUID executionId, String nodeId) {
+         RunEntity run = getRun(runId);
+-        if (run.getStatus() == RunStatus.CANCELLED) {
++        if (run.getStatus().isStoppingOrCancelled()) {
+             return run;
+         }
+         NodeExecutionEntity execution = getNodeExecution(runId, executionId);
+@@ -106,7 +106,7 @@
+     @Transactional(propagation = Propagation.REQUIRES_NEW)
+     public RunEntity markPublishRunning(UUID runId) {
+         RunEntity run = getRun(runId);
+-        if (run.getStatus() == RunStatus.CANCELLED || run.getStatus() == RunStatus.COMPLETED) {
++        if (run.getStatus().isStoppingOrCancelled() || run.getStatus() == RunStatus.COMPLETED) {
+             return run;
+         }
+         run.setStatus(RunStatus.WAITING_PUBLISH);
+@@ -193,7 +193,7 @@
+     @Transactional(propagation = Propagation.REQUIRES_NEW)
+     public RunEntity markPublishAwaitingMerge(UUID runId) {
+         RunEntity run = getRun(runId);
+-        if (run.getStatus() == RunStatus.CANCELLED) {
++        if (run.getStatus().isStoppingOrCancelled()) {
+             return run;
+         }
+         run.setStatus(RunStatus.AWAITING_MERGE);
+@@ -215,7 +215,7 @@
+     @Transactional(propagation = Propagation.REQUIRES_NEW)
+     public RunEntity markPublishFailed(UUID runId, String step, String errorCode, String errorMessage) {
+         RunEntity run = getRun(runId);
+-        if (run.getStatus() == RunStatus.CANCELLED) {
++        if (run.getStatus().isStoppingOrCancelled()) {
+             return run;
+         }
+         run.setStatus(RunStatus.PUBLISH_FAILED);
+@@ -331,7 +331,7 @@
+     @Transactional(propagation = Propagation.REQUIRES_NEW)
+     public RunEntity markPublishCompleted(UUID runId, String causeEventType, Object causePayload) {
+         RunEntity run = getRun(runId);
+-        if (run.getStatus() == RunStatus.CANCELLED) {
++        if (run.getStatus().isStoppingOrCancelled()) {
+             return run;
+         }
+         if (causeEventType != null) {
+--- a/src/main/java/ru/hgd/sdlc/application/execution/RunStateTxService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/RunStateTxService.java
+@@ -87,6 +87,11 @@
+     private final HumanApprovalContract approvalContract;
+     private final ExternalGateBindingService externalGateBindingService;
+     private final RunExternalGateBindingRepository externalGateBindingRepository;
++    private final org.springframework.jdbc.core.JdbcTemplate database;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerEffects effects;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
+ 
+     @Transactional(propagation = Propagation.REQUIRED,
+             noRollbackFor = ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException.class)
+@@ -157,11 +162,13 @@
+                 .skipGates(skipGates)
+                 .debugMode(debugMode)
+                 .build();
++        workerRegistry.assign(entity);
+         runRepository.save(entity);
+         if (repositories != null && !repositories.isEmpty()) {
+             runRepositoryRepository.saveAll(repositories);
+         }
+         externalGateBindingService.bindForRun(runId, flowModel, externalGateChoices);
++        runRepository.flush();
+         appendAuditInternal(
+                 runId,
+                 null,
+@@ -282,14 +289,16 @@
+ 
+     @Transactional(propagation = Propagation.REQUIRES_NEW)
+     public RunEntity cancelRun(UUID runId, String actorId) {
++        RunEntity run = runRepository.findByIdForUpdate(runId).orElseThrow();
+         var currentGate = gateInstanceRepository.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, OPEN_GATE_STATUSES)
+                 .flatMap(candidate -> gateInstanceRepository.findByIdForUpdate(candidate.getId()));
+-        RunEntity run = getRun(runId);
+         if (run.getStatus() == RunStatus.COMPLETED || run.getStatus() == RunStatus.FAILED || run.getStatus() == RunStatus.CANCELLED) {
+             return run;
+         }
+         RunStatus fromStatus = run.getStatus();
+         run.setStatus(RunStatus.CANCELLED);
++        run.setPendingGateId(null);
++        run.setRetrySourceExecutionId(null);
+         Instant now = clockPort.now();
+         run.setFinishedAt(now);
+         run.setPublishStatus(RunPublishStatus.SKIPPED);
+@@ -312,6 +321,15 @@
+             nodeExecutionRepository.save(execution);
+         }
+ 
++        database.update("""
++                UPDATE run_gate_request q SET state=CASE
++                    WHEN (q.action='INPUT' AND g.status='SUBMITTED')
++                      OR (q.action='APPROVE' AND g.status='APPROVED')
++                      OR (q.action='REWORK' AND g.status='REWORK_REQUESTED')
++                    THEN 'APPLIED' ELSE 'CANCELLED' END, applied_at=clock_timestamp()
++                FROM gate_instances g WHERE q.gate_id=g.id AND q.run_id=? AND q.state='ACCEPTED'
++                """, runId);
++        markPermittedEffectsUnknown(runId);
+         appendAuditInternal(runId, null, null, AuditEvent.RUN_CANCELLED, ActorType.HUMAN, actorId,
+                 jsonPayloads.mapOf("from_status", fromStatus.name().toLowerCase(Locale.ROOT)));
+         return run;
+@@ -324,7 +342,7 @@
+ 
+     @Transactional(propagation = Propagation.REQUIRES_NEW)
+     public GateActionResult approveGateDecision(GateApprovalTransitionCommand command, GateDecisionExecution actor) {
+-        RunEntity run = getRun(command.runId());
++        RunEntity run = runRepository.findByIdForUpdate(command.runId()).orElseThrow();
+         GateInstanceEntity gate = gateInstanceRepository.findByIdForUpdate(command.gateId())
+                 .orElseThrow(() -> new NotFoundException("Gate not found"));
+         reviewOutcomeTxService.validateExecution(gate, run, actor, ru.hgd.sdlc.domain.execution.GateReviewVerdict.APPROVE);
+@@ -407,8 +425,9 @@
+ 
+     @Transactional(propagation = Propagation.REQUIRES_NEW)
+     public GateActionResult submitGateInputDecision(GateInputTransitionCommand command) {
+-        RunEntity run = getRun(command.runId());
+-        GateInstanceEntity gate = getGate(command.gateId());
++        RunEntity run = runRepository.findByIdForUpdate(command.runId()).orElseThrow();
++        GateInstanceEntity gate = gateInstanceRepository.findByIdForUpdate(command.gateId())
++                .orElseThrow(() -> new NotFoundException("Gate not found"));
+         NodeExecutionEntity execution = getNodeExecution(command.runId(), command.nodeExecutionId());
+         if (command.expectedGateStatus() != GateStatus.AWAITING_INPUT
+                 && command.expectedGateStatus() != GateStatus.FAILED_VALIDATION) {
+@@ -475,7 +494,7 @@
+             Map<String, Object> payloadDetails
+     ) {
+         RunEntity run = getRun(runId);
+-        if (run.getStatus() == RunStatus.CANCELLED) {
++        if (run.getStatus().isStoppingOrCancelled()) {
+             return run;
+         }
+         if (TransitionName.IMPLICIT_FAILURE.equals(transitionLabel)) {
+@@ -485,6 +504,7 @@
+             run.setErrorMessage(errorMessage);
+         }
+         run.setCurrentNodeId(targetNodeId);
++        run.setPendingGateId(null);
+         run.setStatus(RunStatus.RUNNING);
+         runRepository.save(run);
+         syncScheduleLastRunStatus(run);
+@@ -669,11 +689,8 @@
+ 
+     @Transactional(propagation = Propagation.REQUIRES_NEW)
+     public RunEntity commitGateReworkTransition(GateReworkTransitionCommand command, GateDecisionExecution actor) {
+-        RunEntity run = getRun(command.runId());
+-        if (run.usesPerAttemptCheckpoints()) {
+-            run = runRepository.findByIdForUpdate(command.runId())
+-                    .orElseThrow(() -> new NotFoundException("Run not found"));
+-        }
++        RunEntity run = runRepository.findByIdForUpdate(command.runId())
++                .orElseThrow(() -> new NotFoundException("Run not found"));
+         GateInstanceEntity gate = gateInstanceRepository.findByIdForUpdate(command.gateId())
+                 .orElseThrow(() -> new NotFoundException("Gate not found"));
+         reviewOutcomeTxService.validateExecution(gate, run, actor, ru.hgd.sdlc.domain.execution.GateReviewVerdict.REWORK);
+@@ -874,7 +891,8 @@
+             String decision
+     ) {
+         if (run.getClearedAt() != null) throw new ConflictException("Run workspace was cleaned");
+-        if (run.getStatus() != RunStatus.WAITING_GATE) {
++        if (run.getStatus() != RunStatus.WAITING_GATE
++                && !ru.hgd.sdlc.lab.runtime.ClusterGateService.canApply(run, gateId)) {
+             throw new ConflictException("Gate " + decision + " is allowed only for waiting-gate runs");
+         }
+         if (run.getResourceVersion() != expectedRunVersion) {
+@@ -917,7 +935,7 @@
+     @Transactional(propagation = Propagation.REQUIRES_NEW)
+     public RunEntity completeRun(UUID runId, UUID executionId, String nodeId, RunStatus terminalStatus) {
+         RunEntity run = getRun(runId);
+-        if (run.getStatus() == RunStatus.CANCELLED) {
++        if (run.getStatus().isStoppingOrCancelled()) {
+             return run;
+         }
+         NodeExecutionEntity execution = getNodeExecution(runId, executionId);
+@@ -1353,13 +1371,21 @@
+         runRepository.save(run);
+     }
+ 
++    private void markPermittedEffectsUnknown(UUID runId) {
++        database.update("""
++                UPDATE run_effect SET state='UNKNOWN', updated_at=clock_timestamp()
++                WHERE run_id=? AND state='PERMITTED'
++                """, runId);
++    }
++
+     @Transactional(propagation = Propagation.REQUIRES_NEW)
+     public RunEntity markRunCrashed(UUID runId, String reason) {
+-        RunEntity run = getRun(runId);
++        RunEntity run = runRepository.findByIdForUpdate(runId).orElseThrow();
+         if (run.getStatus() != RunStatus.RUNNING) {
+             return run;
+         }
+ 
++        markPermittedEffectsUnknown(runId);
+         Instant now = clockPort.now();
+         run.setStatus(RunStatus.CRASHED);
+         run.setErrorCode("RUNTIME_CRASHED");
+@@ -1372,6 +1398,8 @@
+                         runId,
+                         List.of(NodeExecutionStatus.CREATED, NodeExecutionStatus.RUNNING)
+                 ).stream()
++                .filter(execution -> java.util.Objects.equals(run.getCurrentNodeId(), execution.getNodeId())
++                        && !Boolean.FALSE.equals(execution.getCurrentLine()))
+                 .findFirst()
+                 .map(execution -> {
+                     execution.setStatus(NodeExecutionStatus.CRASHED);
+@@ -1384,7 +1412,7 @@
+ 
+         appendAuditInternal(
+                 runId,
+-                crashedExecution == null ? null : crashedExecution.getId(),
++                crashedExecution == null ? run.getRetrySourceExecutionId() : crashedExecution.getId(),
+                 null,
+                 AuditEvent.RUN_CRASHED,
+                 ActorType.SYSTEM,
+@@ -1392,7 +1420,7 @@
+                 jsonPayloads.mapOf(
+                         "previous_run_status", RunStatus.RUNNING.name().toLowerCase(Locale.ROOT),
+                         "current_node_id", run.getCurrentNodeId(),
+-                        "crashed_node_execution_id", crashedExecution == null ? null : crashedExecution.getId(),
++                        "crashed_node_execution_id", crashedExecution == null ? run.getRetrySourceExecutionId() : crashedExecution.getId(),
+                         "reason", TextUtil.trimToNull(reason) == null ? "backend_restart_reconciliation" : TextUtil.trimToNull(reason)
+                 )
+         );
+@@ -1429,40 +1457,48 @@
+     }
+ 
+     @Transactional(propagation = Propagation.REQUIRES_NEW)
+-    public RunEntity resetCrashedRunForRecovery(UUID runId, String actorId) {
+-        RunEntity run = getRun(runId);
+-        if (run.getStatus() != RunStatus.CRASHED) {
+-            throw new ConflictException("Crash recovery is allowed only for crashed runs");
+-        }
+-        if (RunStartFailure.isNonRecoverable(run.getErrorCode())) {
+-            throw new ConflictException("Run start failed; create a new Run instead of recovery");
+-        }
++    public RunEntity resetCrashedRunForRecovery(RunEntity observed, String actorId, UUID source, Long attemptVersion,
++            ru.hgd.sdlc.lab.runtime.CrashRecoveryRequest request) {
++        UUID runId = observed.getId();
++        creationGuard.check(observed.getProjectId(), observed.getTargetBranch(),
++                observed.isDebugMode() || observed.getLaunchSource() == RunLaunchSource.BENCHMARK);
++        RunEntity run = runRepository.findByIdForUpdate(runId).orElseThrow();
++        if (run.getStatus() != RunStatus.CRASHED || run.getResourceVersion() != observed.getResourceVersion()
++                || !workerRegistry.workerId().equals(run.getWorkerId()) || run.getAssignmentVersion() != observed.getAssignmentVersion()
++                || !java.util.Objects.equals(run.getCurrentNodeId(), observed.getCurrentNodeId())
++                || !java.util.Objects.equals(source, effects.recoverySource(run))) {
++            throw new ConflictException("Crashed Run changed during recovery");
++        }
++        if (source != null && database.queryForList("""
++                SELECT id FROM node_executions WHERE id=? AND run_id=? AND node_id=? AND status='CRASHED'
++                AND current_line IS DISTINCT FROM false AND resource_version=? FOR UPDATE
++                """, UUID.class, source, runId, run.getCurrentNodeId(), attemptVersion).isEmpty()) {
++            throw new ConflictException("Crashed attempt changed during recovery");
++        }
++        effects.validateRecovery(run, source, request);
+         externalGateBindingRepository.assertRunAdaptersAvailable(runId);
+-        run.setStatus(RunStatus.RUNNING);
++        UUID decisionId = UUID.randomUUID();
++        run.setRetrySourceExecutionId(source);
++        run.setPendingGateId(null);
++        run.setStatus(RunStatus.QUEUED);
++        run.setQueuedReason("crash_recovery");
++        run.setQueuedAt(clockPort.now());
+         run.setFinishedAt(null);
+         run.setErrorCode(null);
+         run.setErrorMessage(null);
+         runRepository.save(run);
+         syncScheduleLastRunStatus(run);
+-        appendAuditInternal(
+-                runId,
+-                null,
+-                null,
+-                AuditEvent.RUN_CRASH_RECOVERY_REQUESTED,
+-                ActorType.HUMAN,
+-                TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
+-                jsonPayloads.mapOf(
+-                        "previous_status", RunStatus.CRASHED.name().toLowerCase(Locale.ROOT),
+-                        "resumed_node_id", run.getCurrentNodeId()
+-                )
+-        );
++        appendAuditInternal(runId, source, null, AuditEvent.RUN_CRASH_RECOVERY_REQUESTED, ActorType.HUMAN, actorId,
++                jsonPayloads.mapOf("previous_status", "crashed", "resumed_node_id", run.getCurrentNodeId(),
++                        "crashed_run_version", observed.getResourceVersion(), "decision_id", decisionId,
++                        "allow_uncertain_replay", request != null, "reason", request == null ? null : request.reason().strip()));
+         return run;
+     }
+ 
+     @Transactional(propagation = Propagation.REQUIRES_NEW)
+     public RunEntity failRun(UUID runId, String errorCode, String message) {
+         RunEntity run = getRun(runId);
+-        if (run.getStatus() == RunStatus.CANCELLED) {
++        if (run.getStatus().isStoppingOrCancelled()) {
+             return run;
+         }
+         run.setStatus(RunStatus.FAILED);
+--- a/src/main/java/ru/hgd/sdlc/application/execution/port/in/ExecutionCommandUseCase.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/port/in/ExecutionCommandUseCase.java
+@@ -29,7 +29,7 @@
+ 
+     GateActionResult completeTakeover(UUID gateId, CompleteTakeoverCommand command, User user);
+ 
+-    RunEntity recoverCrashedRun(UUID runId, User user);
++    RunEntity recoverCrashedRun(UUID runId, User user, ru.hgd.sdlc.lab.runtime.CrashRecoveryRequest request);
+ 
+     PurgeRunsBeforeResult purgeRunsBefore(PurgeRunsBeforeCommand command);
+ 
+--- a/src/main/java/ru/hgd/sdlc/application/execution/service/AiNodeExecutionService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/service/AiNodeExecutionService.java
+@@ -73,6 +73,8 @@
+     private final ExecutionRunRepository runRepository;
+     private final JsonPayloads jsonPayloads;
+     private final ObjectMapper objectMapper;
++    @org.springframework.beans.factory.annotation.Autowired
++    private org.springframework.beans.factory.ObjectProvider<ru.hgd.sdlc.lab.runtime.ClusterGateService> clusterGates;
+     private final RevisitOrchestrationService revisitOrchestrationService;
+     private final TokenUsageCaptureService tokenUsageCaptureService;
+     private final RunWorkspaceBootstrap runWorkspaceBootstrap;
+@@ -186,7 +188,13 @@
+         List<Map<String, Object>> resolvedContext = nodeExecutionSupportService.resolveExecutionContext(run, node);
+         List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress = loadWorkflowProgress(run);
+         CodingAgentPort strategy = resolveCodingAgentStrategy(flowModel);
++        String answer = clusterGates.getObject().clarificationAnswer(run, execution);
+         AgentSessionSelection agentSessionSelection = selectAgentSession(run, node, strategy.codingAgent(), reworkContext);
++        if (answer != null) {
++            agentSessionSelection = new AgentSessionSelection(agentSessionSelection.sessionMode(), AcpSessionOperation.LOAD_SESSION,
++                    execution.getAgentSessionId(), "clarification", "same_attempt");
++            node.setInstruction(node.getInstruction() + "\n\nLAB_CLARIFICATION_ANSWER\nOperator answer:\n" + answer);
++        }
+         AgentInvocationContext agentInvocationContext;
+         Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
+         Path workingRoot = runWorkspacePaths.resolveAgentWorkingDirectory(run);
+@@ -273,6 +281,9 @@
+         } catch (AcpProcessLimitReachedException ex) {
+             throw new CapacityUnavailableException(ex.getMessage(), ex.getDetails());
+         } catch (AcpRuntimeException ex) {
++            if (execution.getStatus() == NodeExecutionStatus.CREATED) {
++                throw new RunStepService.NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
++            }
+             tokenUsageCaptureService.captureAfterAiInvocation(
+                     run,
+                     execution,
+@@ -334,6 +345,7 @@
+             nodeExecutionTxService.markNodeExecutionCancelled(run.getId(), execution.getId(), "Run cancelled by user");
+             return false;
+         }
++        if (clusterGates.getObject().openQuestion(run, execution, agentResult.text())) return false;
+         nodeExecutionSupportService.validateNodeOutputs(
+                 run,
+                 node,
+@@ -753,7 +765,7 @@
+ 
+     private boolean isRunCancelled(UUID runId) {
+         return runRepository.findById(runId)
+-                .map(runEntity -> runEntity.getStatus() == RunStatus.CANCELLED)
++                .map(runEntity -> runEntity.getStatus().isStoppingOrCancelled())
+                 .orElse(false);
+     }
+ 
+--- a/src/main/java/ru/hgd/sdlc/application/execution/service/CommandNodeExecutionService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/service/CommandNodeExecutionService.java
+@@ -51,6 +51,8 @@
+     private final WorkspaceFs workspaceFs;
+     private final RevisitOrchestrationService revisitOrchestrationService;
+     private final ObjectMapper objectMapper;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerEffects effects;
+ 
+     public CommandNodeExecutionService(
+             InstructionTemplateRenderer instructionTemplateRenderer,
+@@ -112,7 +114,9 @@
+         List<String> command = resolveCommandArgs(node);
+         CommandResult commandResult;
+         try {
++            java.util.UUID effect = effects.permitCommand(run, execution, Boolean.TRUE.equals(node.getIdempotent()));
+             commandResult = executeCommand(run, flowModel, node, command, stdoutPath, stderrPath);
++            effects.confirmCommand(run, effect, commandResult.exitCode());
+         } catch (RunCancelledException ex) {
+             nodeExecutionTxService.markNodeExecutionCancelled(run.getId(), execution.getId(), ex.getMessage());
+             return false;
+--- a/src/main/java/ru/hgd/sdlc/application/execution/service/GateReviewCommentService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/service/GateReviewCommentService.java
+@@ -27,6 +27,8 @@
+ public class GateReviewCommentService {
+     private final HumanApprovalContract approvalContract;
+     private final ExecutionGateInstanceRepository gates;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository runs;
+     private final GateReviewCycleRepository cycles;
+     private final GateReviewSlotRepository slots;
+     private final GateReviewCommentRepository comments;
+@@ -70,6 +72,7 @@
+     }
+ 
+     private GateReviewCommentEntity createGuarded(UUID gateId, CreateGateReviewCommentCommand command, User actor) {
++        runs.findByIdForUpdate(getGate(gateId).getRunId()).orElseThrow();
+         var gate = gates.findByIdForShare(gateId).orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
+         var run = policy.requireMutationAccess(gate.getRunId(), actor);
+         policy.requireDiscussionAction(gate, run, discussionSlots(gateId), actor);
+@@ -99,6 +102,7 @@
+         // Root id is part of the receipt payload, so a key cannot be replayed into another thread.
+         return receipts.executeInTransaction(gateId, "reply", actor.getId(), command.clientRequestId(),
+                 new ReplyReceipt(rootId, command), GateReviewReplyEntity.class, () -> {
++                    runs.findByIdForUpdate(gate.getRunId()).orElseThrow();
+                     var current = gates.findByIdForShare(gateId).orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
+                     var currentRun = policy.requireMutationAccess(current.getRunId(), actor);
+                     policy.requireDiscussionAction(current, currentRun, discussionSlots(gateId), actor);
+--- a/src/main/java/ru/hgd/sdlc/application/execution/service/GateReviewService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/service/GateReviewService.java
+@@ -38,6 +38,8 @@
+ public class GateReviewService {
+     private final HumanApprovalContract approvalContract;
+     private final ExecutionGateInstanceRepository gates;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository runs;
+     private final GateReviewCycleRepository cycles;
+     private final GateReviewSlotRepository slots;
+     private final GateReviewCommentRepository reviewComments;
+@@ -86,6 +88,8 @@
+     }
+ 
+     private GateReviewStateResult startGuarded(UUID gateId, StartGateReviewCommand command, User actor, Runnable flush) {
++        var runId = gates.findById(gateId).orElseThrow(() -> new NotFoundException("Gate not found")).getRunId();
++        runs.findByIdForUpdate(runId).orElseThrow();
+         var gate = gates.findByIdForUpdate(gateId).orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
+         var run = policy.requireMutationAccess(gate.getRunId(), actor);
+         policy.requireAssigneeAction(gate, run, actor);
+@@ -167,6 +171,8 @@
+ 
+     private GateReviewStateResult decideGuarded(UUID gateId, SubmitGateReviewDecisionCommand command,
+             User actor, Runnable flush) {
++        var runId = gates.findById(gateId).orElseThrow(() -> new NotFoundException("Gate not found")).getRunId();
++        runs.findByIdForUpdate(runId).orElseThrow();
+         var gate = gates.findByIdForUpdate(gateId).orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
+         var run = policy.requireMutationAccess(gate.getRunId(), actor);
+         policy.requireHumanWriteAccess(run, actor);
+--- a/src/main/java/ru/hgd/sdlc/application/execution/service/RunLifecycleService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/service/RunLifecycleService.java
+@@ -101,6 +101,10 @@
+     @org.springframework.beans.factory.annotation.Autowired
+     private RuntimeStartupAdmission startupAdmission;
+     private final Set<UUID> activeStarts = ConcurrentHashMap.newKeySet();
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerEffects effects;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerWorkspaceService assignedWorkspace;
+     private ExecutionAuditEventRepository continuationAudits;
+     private RunRepositoryRepository continuationRepositories;
+     private DebugContinuationTxService continuationTx;
+@@ -113,7 +117,7 @@
+         this.continuationTx = continuationTx;
+     }
+ 
+-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
++    @Transactional(propagation = Propagation.SUPPORTS)
+     public RunEntity createRun(CreateRunCommand command, User user) {
+         try (PreparedRunCreation prepared = prepareRun(command, user)) {
+             return prepared.persist();
+@@ -287,151 +291,109 @@
+                         .toList());
+ 
+         var runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), runId);
+-        List<RunUserFileService.StoredUserFile> storedUserFiles = List.of();
++
+         McpRunSnapshot mcpSnapshot;
+         Instant createdAt;
+-        try {
+-            storedUserFiles = runUserFileService.storeUserFiles(runWorkspaceRoot, command.userFiles());
+-            workspaceFs.createDirectories(runWorkspaceRoot);
+-
+-            String launchParamsJson = jsonPayloads.toJson(new RunLaunchSnapshot(
++        String launchParamsJson = jsonPayloads.toJson(new RunLaunchSnapshot(
++                command.featureRequest().trim(),
++                aiSessionMode.apiValue(),
++                publishMode.apiValue(),
++                gateMode.name().toLowerCase(Locale.ROOT),
++                debugMode,
++                command.env() == null ? Map.of() : command.env(),
++                command.outboundHooks().stream().map(RunOutboundHookEntry::hookId).toList(),
++                command.repositoryAliases(),
++                flowRepositoryAlias,
++                command.repositoryAliasMapping(),
++                command.repositoryBranchOverrides(),
++                command.runModel(),
++                HumanApprovalContract.VERSION,
++                command.externalGateBindings()
++        ));
++        List<String> manifestEntries = List.of();
++        if (flowModel.isMultirepositoryEnabled()) {
++            flowSnapshotPathNormalizer.normalize(flowModel);
++        } else {
++            flowSnapshotPathNormalizer.normalize(flowModel, flowRepositoryAlias);
++        }
++        mcpSnapshot = mcpRunSnapshotService == null
++                ? null
++                : mcpRunSnapshotService.createSnapshot(
++                        command.projectId(),
++                        flowModel,
++                        flowVersion.getCodingAgent(),
++                        stringifyEnv(command.env())
++                );
++        applyResolvedMcpRefs(flowModel, mcpSnapshot);
++        // M1 (tx audit): сериализация снапшота и построение repo-биндингов — до TX;
++        // канонический createRun коммитит run + биндинги + снапшот + аудит одной транзакцией.
++        // All-or-nothing: сбой сериализации здесь абортирует создание рана целиком (с
++        // удалением воркспейса в catch) — ран с null-снапшотом больше не создаётся;
++        // это сознательная семантика M1, единая с сбоем сериализации flowSnapshotJson.
++        String mcpSnapshotJson = mcpRunSnapshotService == null || mcpSnapshot == null
++                ? null
++                : mcpRunSnapshotService.serialize(mcpSnapshot);
++        createdAt = clockPort.now();
++        String flowSnapshotJson = jsonPayloads.toJson(flowModel);
++        String manifestJson = jsonPayloads.toJson(manifestEntries);
++        java.util.concurrent.atomic.AtomicInteger selectionOrder = new java.util.concurrent.atomic.AtomicInteger();
++        List<RunRepositoryEntity> runRepositories = selectedRepositories.stream()
++                .<RunRepositoryEntity>map(projectRepo -> RunRepositoryEntity.builder()
++                        .id(UUID.randomUUID())
++                        .runId(runId)
++                        .projectRepositoryId(projectRepo.getId())
++                        .alias(projectRepo.getAlias())
++                        .repoUrl(projectRepo.getRepoUrl())
++                        .targetBranch(effectiveBranches.get(projectRepo.getAlias()))
++                        .workBranch(workBranch)
++                        .selectionOrder(selectionOrder.getAndIncrement())
++                        .publishStatus(initialPublishStatus)
++                        .pushStatus(initialPushStatus)
++                        .prStatus(initialPrStatus)
++                        .createdAt(createdAt)
++                        .updatedAt(createdAt)
++                        .build())
++                .toList();
++        FlowModel preparedFlow = flowModel;
++        String preparedModelResolution = modelResolutionJson;
++        return new PreparedRunCreation(runId, () -> {
++            RunEntity run = runStateTxService.createRun(
++                    runId,
++                    project.getId(),
++                    normalizedBranch,
++                    flowVersion.getCanonicalName(),
++                    flowSnapshotJson,
++                    preparedModelResolution,
++                    launchSource,
++                    aiSessionMode,
++                    runSessionId,
++                    publishMode,
++                    workBranch,
++                    initialPublishStatus,
++                    initialPushStatus,
++                    initialPrStatus,
++                    preparedFlow.getStartNodeId(),
+                     command.featureRequest().trim(),
+-                    aiSessionMode.apiValue(),
+-                    publishMode.apiValue(),
+-                    gateMode.name().toLowerCase(Locale.ROOT),
++                    environmentJson,
++                    launchParamsJson,
++                    manifestJson,
++                    runWorkspaceRoot.toString(),
++                    createdBy,
++                    createdAt,
++                    gateMode,
++                    gateMode == RunGateMode.SKIP_ALL_GATES,
+                     debugMode,
+-                    command.env() == null ? Map.of() : command.env(),
+-                    command.outboundHooks().stream().map(RunOutboundHookEntry::hookId).toList(),
+-                    command.repositoryAliases(),
+-                    flowRepositoryAlias,
+-                    command.repositoryAliasMapping(),
+-                    command.repositoryBranchOverrides(),
+-                    command.runModel(),
+-                    HumanApprovalContract.VERSION,
+-                    command.externalGateBindings()
+-            ));
+-            List<String> manifestEntries = storedUserFiles.stream()
+-                    .flatMap(file -> file.entries().stream())
+-                    .toList();
+-            if (flowModel.isMultirepositoryEnabled()) {
+-                flowSnapshotPathNormalizer.normalize(flowModel);
+-            } else {
+-                flowSnapshotPathNormalizer.normalize(flowModel, flowRepositoryAlias);
+-            }
+-            mcpSnapshot = mcpRunSnapshotService == null
+-                    ? null
+-                    : mcpRunSnapshotService.createSnapshot(
+-                            command.projectId(),
+-                            flowModel,
+-                            flowVersion.getCodingAgent(),
+-                            stringifyEnv(command.env())
+-                    );
+-            applyResolvedMcpRefs(flowModel, mcpSnapshot);
+-            // M1 (tx audit): сериализация снапшота и построение repo-биндингов — до TX;
+-            // канонический createRun коммитит run + биндинги + снапшот + аудит одной транзакцией.
+-            // All-or-nothing: сбой сериализации здесь абортирует создание рана целиком (с
+-            // удалением воркспейса в catch) — ран с null-снапшотом больше не создаётся;
+-            // это сознательная семантика M1, единая с сбоем сериализации flowSnapshotJson.
+-            String mcpSnapshotJson = mcpRunSnapshotService == null || mcpSnapshot == null
+-                    ? null
+-                    : mcpRunSnapshotService.serialize(mcpSnapshot);
+-            createdAt = clockPort.now();
+-            String flowSnapshotJson = jsonPayloads.toJson(flowModel);
+-            String manifestJson = jsonPayloads.toJson(manifestEntries);
+-            java.util.concurrent.atomic.AtomicInteger selectionOrder = new java.util.concurrent.atomic.AtomicInteger();
+-            List<RunRepositoryEntity> runRepositories = selectedRepositories.stream()
+-                    .<RunRepositoryEntity>map(projectRepo -> RunRepositoryEntity.builder()
+-                            .id(UUID.randomUUID())
+-                            .runId(runId)
+-                            .projectRepositoryId(projectRepo.getId())
+-                            .alias(projectRepo.getAlias())
+-                            .repoUrl(projectRepo.getRepoUrl())
+-                            .targetBranch(effectiveBranches.get(projectRepo.getAlias()))
+-                            .workBranch(workBranch)
+-                            .selectionOrder(selectionOrder.getAndIncrement())
+-                            .publishStatus(initialPublishStatus)
+-                            .pushStatus(initialPushStatus)
+-                            .prStatus(initialPrStatus)
+-                            .createdAt(createdAt)
+-                            .updatedAt(createdAt)
+-                            .build())
+-                    .toList();
+-            FlowModel preparedFlow = flowModel;
+-            String preparedModelResolution = modelResolutionJson;
+-            List<RunUserFileService.StoredUserFile> preparedUserFiles = storedUserFiles;
+-            return new PreparedRunCreation(runId, () -> {
+-                RunEntity run = runStateTxService.createRun(
+-                        runId,
+-                        project.getId(),
+-                        normalizedBranch,
+-                        flowVersion.getCanonicalName(),
+-                        flowSnapshotJson,
+-                        preparedModelResolution,
+-                        launchSource,
+-                        aiSessionMode,
+-                        runSessionId,
+-                        publishMode,
+-                        workBranch,
+-                        initialPublishStatus,
+-                        initialPushStatus,
+-                        initialPrStatus,
+-                        preparedFlow.getStartNodeId(),
+-                        command.featureRequest().trim(),
+-                        environmentJson,
+-                        launchParamsJson,
+-                        manifestJson,
+-                        runWorkspaceRoot.toString(),
+-                        createdBy,
+-                        createdAt,
+-                        gateMode,
+-                        gateMode == RunGateMode.SKIP_ALL_GATES,
+-                        debugMode,
+-                        command.scheduleId(),
+-                        command.scheduledFor(),
+-                        runRepositories,
+-                        mcpSnapshotJson,
+-                        preparedFlow,
+-                        command.externalGateBindings(),
+-                        debugFlowBaselineJson
+-                );
+-                if (!preparedUserFiles.isEmpty()) {
+-                    // Optional audit runs only after the transaction that owns creation commits.
+-                    Runnable audit = () -> auditUserFiles(runId, createdBy, preparedUserFiles);
+-                    if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+-                        org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+-                                new org.springframework.transaction.support.TransactionSynchronization() {
+-                                    @Override
+-                                    public void afterCommit() { audit.run(); }
+-                                });
+-                    } else {
+-                        audit.run();
+-                    }
+-                }
+-                return run;
+-            }, () -> {
+-                // A commit/afterCommit failure may have left a durable Run. Never remove its files.
+-                try {
+-                    if (runStateTxService.isRunAbsentAfterCreation(project.getId(), runId)) {
+-                        bestEffortDeleteRunWorkspace(runWorkspaceRoot);
+-                    }
+-                } catch (RuntimeException ex) {
+-                    log.warn("Cannot establish creation outcome for run_id={}; keeping workspace", runId, ex);
+-                }
+-            });
+-        } catch (RuntimeException e) {
+-            bestEffortDeleteRunWorkspace(runWorkspaceRoot);
+-            throw e;
+-        }
+-    }
+-
+-    private void auditUserFiles(UUID runId, String createdBy, List<RunUserFileService.StoredUserFile> files) {
+-        try {
+-            auditTxService.appendAudit(runId, null, null, "user_files_attached", ActorType.HUMAN, createdBy,
+-                    files.stream().map(file -> jsonPayloads.mapOf("name", file.name(),
+-                            "size_bytes", file.sizeBytes(), "sha256", file.sha256())).toList());
+-        } catch (RuntimeException ex) {
+-            log.warn("user_files_attached audit failed for run_id={}", runId, ex);
+-        }
++                    command.scheduleId(),
++                    command.scheduledFor(),
++                    runRepositories,
++                    mcpSnapshotJson,
++                    preparedFlow,
++                    command.externalGateBindings(),
++                    debugFlowBaselineJson
++            );
++            assignedWorkspace.saveLaunchFiles(runId, command.userFiles());
++            return run;
++        }, () -> {});
+     }
+ 
+     private boolean hasAiNodes(FlowModel flowModel) {
+@@ -776,17 +738,14 @@
+     }
+ 
+     @Transactional(propagation = Propagation.NOT_SUPPORTED)
+-    public RunEntity recoverCrashedRun(UUID runId, User user) {
++    public RunEntity recoverCrashedRun(UUID runId, User user, ru.hgd.sdlc.lab.runtime.CrashRecoveryRequest request) {
+         // per-run лок сериализует recovery с зачисткой воркспейса
+-        return runWorkflowLockService.withLock(runId, () -> recoverCrashedRunLocked(runId, user));
+-    }
+-
+-    private RunEntity recoverCrashedRunLocked(UUID runId, User user) {
++        return runWorkflowLockService.withLock(runId, () -> recoverCrashedRunLocked(runId, user, request));
++    }
++
++    private RunEntity recoverCrashedRunLocked(UUID runId, User user, ru.hgd.sdlc.lab.runtime.CrashRecoveryRequest request) {
+         RunEntity run = getRunEntity(runId);
+         requireRecoverableStart(run);
+-        if (run.isDebugMode()) {
+-            throw new ConflictException("DEBUG_CONTINUATION_REQUIRED");
+-        }
+         if (run.getStatus() != RunStatus.CRASHED) {
+             throw new ConflictException("Recovery is allowed only for crashed runs");
+         }
+@@ -795,8 +754,18 @@
+         }
+         externalGateBindingService.validateRunAdaptersAvailable(runId);
+         String actorId = identityPort.resolveActorId(user);
+-        runStateTxService.resetCrashedRunForRecovery(runId, actorId);
+-        return getRunEntity(runId);
++        UUID source = effects.recoverySource(run);
++        effects.validateRecovery(run, source, request);
++        if (source != null) {
++            effects.verifyRecoveryInputs(run);
++            var frozen = revisitWorkspaceService.verifyCheckpoint(run, source);
++            var restored = revisitWorkspaceService.restoreCheckpoint(run, frozen);
++            auditTxService.appendAudit(runId, source, null, "worker_recovery_reconciled",
++                    ActorType.HUMAN, actorId, jsonPayloads.mapOf("assignment_version", run.getAssignmentVersion(),
++                            "attempt_version", frozen.version(), "repositories", restored));
++            return runStateTxService.resetCrashedRunForRecovery(run, actorId, source, frozen.version(), request);
++        }
++        return runStateTxService.resetCrashedRunForRecovery(run, actorId, null, null, request);
+     }
+ 
+     private String blockingRunMessage(ExecutionRunRepository.BlockingRun run) {
+--- a/src/main/java/ru/hgd/sdlc/application/execution/service/RunPublishService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/service/RunPublishService.java
+@@ -57,6 +57,10 @@
+     private final ProcessExecutionPort processExecutionPort;
+     private final GitOperationProperties gitOperationProperties;
+     private final TaskExecutor taskExecutor;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerEffects effects;
++    @org.springframework.beans.factory.annotation.Autowired
++    private org.springframework.beans.factory.ObjectProvider<ru.hgd.sdlc.lab.runtime.RunWorkerApplicationService> workers;
+     private final ScmProviderRegistry scmProviderRegistry;
+     private final ScmPrService scmPrService;
+     private final RunWorkspacePaths runWorkspacePaths;
+@@ -124,26 +128,7 @@
+     }
+ 
+     public void dispatchPublish(UUID runId) {
+-        if (workerEpochs == null) {
+-            taskExecutor.execute(() -> publishRun(runId));
+-            return;
+-        }
+-        runWorkflowLockService.withLock(runId, () -> {
+-            long epoch = workerEpochs.currentEpoch(runId);
+-            workerEpochs.register(runId);
+-            try {
+-                taskExecutor.execute(() -> {
+-                    try {
+-                        if (workerEpochs.isCurrent(runId, epoch)) publishRun(runId);
+-                    } finally {
+-                        workerEpochs.complete(runId);
+-                    }
+-                });
+-            } catch (RuntimeException ex) {
+-                workerEpochs.complete(runId);
+-                throw ex;
+-            }
+-        });
++        workers.getObject().wake(runId);
+     }
+ 
+     @Transactional(propagation = Propagation.NOT_SUPPORTED)
+@@ -231,7 +216,7 @@
+         if (run.isBenchmarkProtected() && run.getLaunchSource() != ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK) {
+             return null;
+         }
+-        if (run.getStatus() == RunStatus.COMPLETED || run.getStatus() == RunStatus.CANCELLED || run.getStatus() == RunStatus.FAILED) {
++        if (run.getStatus() == RunStatus.COMPLETED || run.getStatus().isStoppingOrCancelled() || run.getStatus() == RunStatus.FAILED) {
+             return null;
+         }
+         if (run.getStatus() != RunStatus.WAITING_PUBLISH && run.getStatus() != RunStatus.PUBLISH_FAILED) {
+@@ -539,7 +524,7 @@
+         try {
+             for (RunRepositoryWorkspace repository : repositories) {
+                 markRepositoryPushAttempt(run.getId(), repository);
+-                runBranchSyncService.pushWorkBranch(run, repository, "origin");
++                effects.pushWorkBranch(run, repository);
+                 markRepositoryPushProgress(run.getId(), repository);
+             }
+         } catch (RunBranchSyncService.BranchSyncException ex) {
+--- a/src/main/java/ru/hgd/sdlc/application/execution/service/RunStepService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/service/RunStepService.java
+@@ -55,6 +55,10 @@
+     private final NodeExecutionTxService nodeExecutionTxService;
+     private final AuditTxService auditTxService;
+     private final ObjectMapper objectMapper;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
++    @org.springframework.beans.factory.annotation.Autowired
++    private org.springframework.beans.factory.ObjectProvider<ru.hgd.sdlc.lab.runtime.ClusterGateService> clusterGates;
+     private final NodeExecutionRouter nodeExecutionRouter;
+     private final JsonPayloads jsonPayloads;
+     private final CheckpointService checkpointService;
+@@ -126,7 +130,8 @@
+             if (epoch != null && !workerEpochs.isCurrent(runId, epoch)) return;
+             iterations++;
+             RunEntity run = getRunEntity(runId);
+-            if (run.getStatus() != RunStatus.RUNNING) {
++            if ((run.getStatus() != RunStatus.RUNNING && run.getStatus() != RunStatus.QUEUED)
++                    || !workerRegistry.workerId().equals(run.getWorkerId())) {
+                 return;
+             }
+             boolean continueLoop = executeCurrentNode(run);
+@@ -152,16 +157,26 @@
+             return false;
+         }
+         String nodeKind = normalizeNodeKind(node);
++        if (NodeKind.AI.equals(nodeKind) && run.getStatus() == RunStatus.RUNNING) {
++            runStateTxService.markRunQueued(run.getId(), "ai_admission");
++            return false;
++        }
++        if (!NodeKind.AI.equals(nodeKind) && run.getStatus() != RunStatus.RUNNING) return false;
+         if (NodeKind.AI.equals(nodeKind) && !acpProcessLifecyclePort.hasCapacity(run.getId())) {
+             runStateTxService.markRunQueued(run.getId(), "acp_capacity");
+             return false;
+         }
+-        NodeExecutionEntity execution = createNodeExecution(run, node, nodeKind);
++        NodeExecutionEntity resumed = clusterGates.getObject().resumedAttempt(run);
++        NodeExecutionEntity execution = resumed == null ? createNodeExecution(run, node, nodeKind) : resumed;
+ 
+         try {
+-            createCheckpointBeforeExecution(run, execution);
++            if (resumed == null) createCheckpointBeforeExecution(run, execution);
+             return nodeExecutionRouter.execute(this, run, node, execution, nodeKind);
+         } catch (ValidationException ex) {
++            if (execution.getStatus() == NodeExecutionStatus.CREATED) {
++                failRun(run, "ACP_PREPARATION_FAILED", ex.getMessage());
++                return false;
++            }
+             NodeFailureException checkpointFailure = new NodeFailureException(
+                     "CHECKPOINT_CREATION_FAILED",
+                     ex.getMessage(),
+@@ -180,10 +195,16 @@
+             failRun(run, checkpointFailure.errorCode, checkpointFailure.getMessage());
+             return false;
+         } catch (CapacityUnavailableException ex) {
+-            nodeExecutionTxService.markNodeExecutionCancelled(run.getId(), execution.getId(), "capacity_requeue");
++            if (execution.getStatus() != NodeExecutionStatus.CREATED) {
++                nodeExecutionTxService.markNodeExecutionCancelled(run.getId(), execution.getId(), "capacity_requeue");
++            }
+             runStateTxService.markRunQueued(run.getId(), "acp_capacity");
+             return false;
+         } catch (NodeFailureException ex) {
++            if (execution.getStatus() == NodeExecutionStatus.CREATED) {
++                if (!isRunCancelled(run.getId())) failRun(run, ex.errorCode, ex.getMessage());
++                return false;
++            }
+             nodeExecutionTxService.markNodeExecutionFailed(run.getId(), execution.getId(), ex.errorCode, ex.getMessage(),
+                     ex.auditEventType, ex.getDetails());
+             if (isRunCancelled(run.getId())) {
+@@ -396,7 +417,7 @@
+ 
+     boolean isRunCancelled(UUID runId) {
+         return runRepository.findById(runId)
+-                .map(runEntity -> runEntity.getStatus() == RunStatus.CANCELLED)
++                .map(runEntity -> runEntity.getStatus().isStoppingOrCancelled())
+                 .orElse(false);
+     }
+ 
+@@ -431,7 +452,17 @@
+         int attempt = nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), node.getId())
+                 .map(NodeExecutionEntity::getAttemptNo)
+                 .orElse(0) + 1;
++        if (NodeKind.AI.equals(nodeKind)) {
++            UUID id = UUID.nameUUIDFromBytes((run.getId() + ":" + node.getId() + ":" + attempt)
++                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
++            return NodeExecutionEntity.builder().id(id).runId(run.getId()).nodeId(node.getId()).nodeKind(nodeKind)
++                    .attemptNo(attempt).currentLine(true).status(NodeExecutionStatus.CREATED).startedAt(java.time.Instant.now()).build();
++        }
+         return nodeExecutionTxService.createNodeExecution(run.getId(), node.getId(), nodeKind, attempt);
++    }
++
++    public boolean isAiPosition(RunEntity run) {
++        return NodeKind.AI.equals(normalizeNodeKind(requireNode(parseFlowSnapshot(run), run.getCurrentNodeId())));
+     }
+ 
+     private void createCheckpointBeforeExecution(RunEntity run, NodeExecutionEntity execution) {
+--- a/src/main/java/ru/hgd/sdlc/application/execution/service/RuntimeCommandService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/service/RuntimeCommandService.java
+@@ -86,6 +86,10 @@
+     private RunWorkflowLockService workflowLocks;
+     private ExecutionRunRepository runs;
+     private RunStateTxService runStateTxService;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
++    @org.springframework.beans.factory.annotation.Autowired
++    private org.springframework.beans.factory.ObjectProvider<ru.hgd.sdlc.lab.runtime.RunWorkerApplicationService> workers;
+ 
+     public RuntimeCommandService(
+             RunLifecycleService runLifecycleService,
+@@ -205,7 +209,7 @@
+     }
+ 
+     public void startRun(UUID runId) {
+-        runLifecycleService.startRun(runId);
++        workers.getObject().wake(runId);
+     }
+ 
+     public RunEntity resumeRun(UUID runId) {
+@@ -213,7 +217,7 @@
+     }
+ 
+     public RunEntity cancelRun(UUID runId, User user) {
+-        return runLifecycleService.cancelRun(runId, user);
++        return workers.getObject().requestStop(runId, user == null ? "system" : user.getUsername());
+     }
+ 
+     public GateActionResult submitInput(UUID gateId, SubmitInputCommand command, User user) {
+@@ -245,12 +249,11 @@
+     }
+ 
+     public void recoverActiveRuns() {
+-        runLifecycleService.recoverActiveRuns();
+-        gateFinalizationService.recoverPendingOutcomes();
+-    }
+-
+-    public RunEntity recoverCrashedRun(UUID runId, User user) {
+-        RunEntity run = runLifecycleService.recoverCrashedRun(runId, user);
++        // The worker registry reconciles this JVM's owned Runs before declaring it ready.
++    }
++
++    public RunEntity recoverCrashedRun(UUID runId, User user, ru.hgd.sdlc.lab.runtime.CrashRecoveryRequest request) {
++        RunEntity run = workers.getObject().recover(runId, () -> runLifecycleService.recoverCrashedRun(runId, user, request));
+         dispatchProcessRunStep(runId);
+         return run;
+     }
+@@ -283,177 +286,31 @@
+ 
+     @Override
+     public boolean canAcceptStart() {
+-        if (taskExecutor instanceof org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor pool) {
+-            var executor = pool.getThreadPoolExecutor();
+-            return !executor.isShutdown() && (executor.getQueue().remainingCapacity() > 0
+-                    || executor.getPoolSize() < executor.getMaximumPoolSize());
+-        }
+-        return true;
++        return workerRegistry.hasReadyWorkers();
+     }
+ 
+     public void dispatchStartRun(UUID runId) {
+-        if (workflowLocks != null && workerEpochs != null) {
+-            workflowLocks.withLock(runId, () -> {
+-                if (!workerEpochs.isQuiescent(runId)) return;
+-                if (runs != null && runs.findById(runId).map(run -> run.getStatus() != RunStatus.CREATED).orElse(true)) return;
+-                long epoch = workerEpochs.currentEpoch(runId);
+-                workerEpochs.register(runId);
+-                try {
+-                    executeRunTask(runId, () -> {
+-                        try {
+-                            if (workerEpochs.isCurrent(runId, epoch)) startRun(runId);
+-                        } catch (Exception ex) {
+-                            log.error("async_run_failed operation=start_run run_id={}", runId, ex);
+-                        } finally {
+-                            workerEpochs.complete(runId);
+-                        }
+-                    });
+-                } catch (RuntimeException ex) {
+-                    workerEpochs.complete(runId);
+-                    runLifecycleService.recordRejectedStart(runId, ex);
+-                    throw ex;
+-                }
+-            });
+-            return;
+-        }
+-        try {
+-            executeRunTask(runId, () -> {
+-                try {
+-                    startRun(runId);
+-                } catch (Exception ex) {
+-                    log.error("async_run_failed operation=start_run run_id={}", runId, ex);
+-                }
+-            });
+-        } catch (RuntimeException ex) {
+-            runLifecycleService.recordRejectedStart(runId, ex);
+-            throw ex;
+-        }
++        workers.getObject().wake(runId);
+     }
+ 
+     public void dispatchProcessRunStep(UUID runId) {
+-        if (workflowLocks == null || workerEpochs == null) {
+-            dispatchProcessRunStepLegacy(runId);
+-            return;
+-        }
+-        workflowLocks.withLock(runId, () -> dispatchProcessRunStepLocked(runId, workerEpochs.currentEpoch(runId)));
++        workers.getObject().wake(runId);
+     }
+ 
+     public void dispatchProcessRunStep(UUID runId, long capturedEpoch) {
+-        if (workflowLocks == null || workerEpochs == null) {
+-            dispatchProcessRunStepLegacy(runId);
+-            return;
+-        }
+-        workflowLocks.withLock(runId, () -> {
+-            if (runs == null) {
+-                dispatchProcessRunStepLocked(runId, capturedEpoch);
+-                return;
+-            }
+-            RunEntity run = runs.findById(runId).orElse(null);
+-            // A scheduler may already have started this continuation before its gate callback arrives.
+-            if (run != null) dispatchQueuedRunStepLocked(run, capturedEpoch);
+-        });
++        workers.getObject().wake(runId);
+     }
+ 
+     /** Reports executor acceptance for a committed continuation without scheduling a second live worker. */
+     public boolean tryDispatchContinuationStep(UUID runId, long capturedEpoch) {
+-        return workflowLocks.withLock(runId, () -> {
+-            if (!workerEpochs.isCurrent(runId, capturedEpoch) || !workerEpochs.isQuiescent(runId)) return false;
+-            return dispatchProcessRunStepLocked(runId, capturedEpoch);
+-        });
+-    }
+-
+-    private boolean dispatchProcessRunStepLocked(UUID runId, long capturedEpoch) {
+-        if (!workerEpochs.isCurrent(runId, capturedEpoch)) return false;
+-        if (runs != null) {
+-            RunEntity run = runs.findById(runId).orElse(null);
+-            if (run == null) return false;
+-            if (run.getStatus() == RunStatus.QUEUED) return dispatchQueuedRunStepLocked(run, capturedEpoch);
+-        }
+-        workerEpochs.register(runId);
+-        try {
+-            executeRunTask(runId, () -> {
+-                try {
+-                    if (workerEpochs.isCurrent(runId, capturedEpoch)) processRunStep(runId);
+-                } catch (Exception ex) {
+-                    log.error("async_run_failed operation=process_run_step run_id={}", runId, ex);
+-                } finally {
+-                    workerEpochs.complete(runId);
+-                }
+-            });
+-            return true;
+-        } catch (RejectedExecutionException ex) {
+-            workerEpochs.complete(runId);
+-            if (runs != null && runStateTxService != null && runs.findById(runId)
+-                    .map(run -> run.getLaunchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK).orElse(false)) {
+-                runStateTxService.markRunQueued(runId, "executor_capacity");
+-            }
+-            log.warn("async_run_dispatch_rejected operation=process_run_step run_id={} "
+-                    + "error_code=task_submission_rejected error_category={}", runId, ex.getClass().getSimpleName());
+-            return false;
+-        } catch (RuntimeException ex) {
+-            workerEpochs.complete(runId);
+-            throw ex;
+-        }
++        workers.getObject().wake(runId);
++        return true;
+     }
+ 
+     /** Enqueue without changing durable state; only the worker may claim QUEUED -> RUNNING. */
+     public boolean tryDispatchQueuedRunStep(UUID runId) {
+-        return workflowLocks.withLock(runId, () -> {
+-            RunEntity run = runs.findById(runId).orElse(null);
+-            return run != null && dispatchQueuedRunStepLocked(run, run.getDebugContinuationEpoch());
+-        });
+-    }
+-
+-    private boolean dispatchQueuedRunStepLocked(RunEntity run, long capturedEpoch) {
+-        UUID runId = run.getId();
+-        if (run.getStatus() != RunStatus.QUEUED || run.getClearedAt() != null
+-                || run.getDebugContinuationEpoch() != capturedEpoch || !workerEpochs.isQuiescent(runId)) return false;
+-        long version = run.getResourceVersion();
+-        String nodeId = run.getCurrentNodeId();
+-        // Count executor-queued tasks too, so timer/event wakeups cannot submit the same run twice.
+-        workerEpochs.register(runId);
+-        try {
+-            executeRunTask(runId, () -> {
+-                try {
+-                    boolean claimed = workflowLocks.withLock(runId,
+-                            () -> runStateTxService.markRunResumed(runId, capturedEpoch, version, nodeId));
+-                    // The REQUIRES_NEW transaction has committed before the first step can run.
+-                    if (claimed) processRunStep(runId);
+-                } catch (Exception ex) {
+-                    log.error("async_run_failed operation=resume_queued_run run_id={}", runId, ex);
+-                } finally {
+-                    workerEpochs.complete(runId);
+-                }
+-            });
+-            return true;
+-        } catch (RejectedExecutionException ex) {
+-            workerEpochs.complete(runId);
+-            log.warn("async_run_dispatch_rejected operation=resume_queued_run run_id={} "
+-                    + "error_code=task_submission_rejected error_category={}", runId, ex.getClass().getSimpleName());
+-            return false;
+-        } catch (RuntimeException ex) {
+-            workerEpochs.complete(runId);
+-            throw ex;
+-        }
+-    }
+-
+-    private void dispatchProcessRunStepLegacy(UUID runId) {
+-        try {
+-            executeRunTask(runId, () -> {
+-                try {
+-                    processRunStep(runId);
+-                } catch (Exception ex) {
+-                    log.error("async_run_failed operation=process_run_step run_id={}", runId, ex);
+-                }
+-            });
+-        } catch (RejectedExecutionException ex) {
+-            log.warn(
+-                    "async_run_dispatch_rejected operation=process_run_step run_id={} "
+-                            + "error_code=task_submission_rejected error_category={}",
+-                    runId,
+-                    ex.getClass().getSimpleName()
+-            );
+-        }
++        workers.getObject().wake(runId);
++        return true;
+     }
+ 
+     @Override
+--- a/src/main/java/ru/hgd/sdlc/application/execution/support/CheckpointService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/support/CheckpointService.java
+@@ -122,13 +122,14 @@
+                 ));
+             }
+ 
+-            nodeExecutionTxService.markNodeExecutionPreAttempt(
+-                    run.getId(),
+-                    execution.getId(),
+-                    primaryCheckpointSha,
+-                    primaryCheckpointRef,
+-                    clockPort.now()
+-            );
++            if (execution.getStatus() == ru.hgd.sdlc.domain.execution.NodeExecutionStatus.CREATED) {
++                execution.setPreAttemptSha(primaryCheckpointSha);
++                execution.setCheckpointRef(primaryCheckpointRef);
++                execution.setPreAttemptCreatedAt(clockPort.now());
++            } else {
++                nodeExecutionTxService.markNodeExecutionPreAttempt(
++                        run.getId(), execution.getId(), primaryCheckpointSha, primaryCheckpointRef, clockPort.now());
++            }
+             auditTxService.appendAudit(
+                     run.getId(),
+                     execution.getId(),
+--- a/src/main/java/ru/hgd/sdlc/application/execution/support/GateDecisionPolicyService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/support/GateDecisionPolicyService.java
+@@ -97,7 +97,8 @@
+                 || !NodeKind.HUMAN_INPUT.equals(normalizeNodeKind(node))) {
+             throw new ValidationException("Current gate node is not human_input");
+         }
+-        if (run.getStatus() != ru.hgd.sdlc.domain.execution.RunStatus.WAITING_GATE
++        if ((run.getStatus() != ru.hgd.sdlc.domain.execution.RunStatus.WAITING_GATE
++                && !ru.hgd.sdlc.lab.runtime.ClusterGateService.canApply(run, gate.getId()))
+                 || !java.util.Objects.equals(run.getId(), gate.getRunId())
+                 || !java.util.Objects.equals(run.getCurrentNodeId(), gate.getNodeId())
+                 || gate.getClosedAt() != null || run.getClearedAt() != null) {
+@@ -106,7 +107,8 @@
+     }
+ 
+     public void requireCurrentExecution(RunEntity run, GateInstanceEntity gate, NodeExecutionEntity execution) {
+-        if (run.getStatus() != RunStatus.WAITING_GATE
++        if ((run.getStatus() != RunStatus.WAITING_GATE
++                && !ru.hgd.sdlc.lab.runtime.ClusterGateService.canApply(run, gate.getId()))
+                 || !java.util.Objects.equals(run.getId(), gate.getRunId())
+                 || !java.util.Objects.equals(run.getCurrentNodeId(), gate.getNodeId())
+                 || !java.util.Objects.equals(execution.getRunId(), run.getId())
+--- a/src/main/java/ru/hgd/sdlc/application/execution/support/GatePayloadBuilder.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/support/GatePayloadBuilder.java
+@@ -271,6 +271,7 @@
+                     "artifact_key", artifact.artifactKey(),
+                     "path", artifact.path(),
+                     "workspace_path", workspacePath,
++                    "sha256", java.util.Objects.toString(workspaceFs.fileChecksumOrNull(outputPath), ""),
+                     "scope", artifact.scope(),
+                     "required", artifact.required(),
+                     "source_node_id", artifact.sourceNodeId(),
+--- a/src/main/java/ru/hgd/sdlc/application/execution/support/GateReviewPolicyService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/support/GateReviewPolicyService.java
+@@ -236,7 +236,8 @@
+                 || !Objects.equals(gate.getRunId(), run.getId())
+                 || !Objects.equals(gate.getNodeId(), run.getCurrentNodeId())
+                 || (run.getStatus() != RunStatus.WAITING_GATE
+-                    && run.getStatus() != RunStatus.HUMAN_TAKEOVER)
++                    && run.getStatus() != RunStatus.HUMAN_TAKEOVER
++                    && !ru.hgd.sdlc.lab.runtime.ClusterGateService.canApply(run, gate.getId()))
+                 || run.getClearedAt() != null) {
+             throw new ConflictException("Approval gate is not the current available run gate");
+         }
+--- a/src/main/java/ru/hgd/sdlc/application/execution/support/GateSubmissionValidator.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/support/GateSubmissionValidator.java
+@@ -30,6 +30,10 @@
+     private final ArtifactPathResolver artifactPathResolver;
+     private final HumanInputArtifactResolver humanInputArtifactResolver;
+     private final AuditTxService auditTxService;
++    @org.springframework.beans.factory.annotation.Autowired
++    private org.springframework.beans.factory.ObjectProvider<ru.hgd.sdlc.lab.runtime.ClusterGateService> clusterGates;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerTestControls workerControls;
+ 
+     public GateSubmissionValidator(
+             WorkspacePort workspacePort,
+@@ -80,7 +84,16 @@
+             }
+             byte[] content = decodeBase64(artifact.contentBase64());
+             Path path = resolveEditablePath(run, execution, expected.path(), expected.scope());
+-            workspaceFs.writeFile(path, content);
++            if (ru.hgd.sdlc.lab.runtime.ClusterGateService.applyingInput()) {
++                var inputs = clusterGates.getObject();
++                String acceptedSha = inputs.requireInputPrecondition(run, artifact, workspaceFs.fileChecksumOrNull(path));
++                writeAcceptedInput(path, content);
++                checksumBeforeEdit.remove(artifactCompositeKey(expected.artifactKey(), expected.path(), expected.scope()));
++                workerControls.hit(ru.hgd.sdlc.lab.runtime.WorkerTestControls.Point.AFTER_INPUT_WRITE, run.getId());
++                if (inputs.hasRecordedInput(execution, acceptedSha, path.toString())) continue;
++            } else {
++                workspaceFs.writeFile(path, content);
++            }
+             recordArtifactVersion(
+                     run,
+                     execution,
+@@ -95,6 +108,23 @@
+         return validateHumanInputOutputs(run, execution, allowedArtifacts, checksumBeforeEdit);
+     }
+ 
++    private void writeAcceptedInput(Path path, byte[] content) {
++        try {
++            if (java.nio.file.Files.isRegularFile(path) && java.util.Arrays.equals(java.nio.file.Files.readAllBytes(path), content)) return;
++            workspaceFs.createDirectories(path.getParent());
++            Path temporary = java.nio.file.Files.createTempFile(path.getParent(), ".gate-input-", ".tmp");
++            try {
++                java.nio.file.Files.write(temporary, content);
++                java.nio.file.Files.move(temporary, path, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
++                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
++            } finally {
++                java.nio.file.Files.deleteIfExists(temporary);
++            }
++        } catch (IOException failure) {
++            throw new ValidationException("Cannot materialize accepted Gate input");
++        }
++    }
++
+     public List<String> validateHumanInputOutputs(
+             RunEntity run,
+             NodeExecutionEntity execution,
+--- a/src/main/java/ru/hgd/sdlc/application/execution/support/ReworkAuditSourceResolver.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/support/ReworkAuditSourceResolver.java
+@@ -44,7 +44,8 @@
+                 return attemptId.equals(event.getNodeExecutionId()) ? source : Optional.empty();
+             }
+         }
+-        return Optional.empty();
++        // An ACP attempt under preparation acquires its durable row and start event with prompt permission.
++        return source;
+     }
+ 
+     public record Source(UUID targetExecutionId, boolean keepChanges, String sessionPolicy) {}
+--- a/src/main/java/ru/hgd/sdlc/application/execution/support/RunBranchSyncService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/support/RunBranchSyncService.java
+@@ -132,6 +132,19 @@
+         return args;
+     }
+ 
++    public String readAssignedRemoteRef(RunEntity run, RunRepositoryWorkspace repository, String ref) {
++        CommandResult result = runGitOrThrow(run, repository.root(), "observe_remote_ref",
++                buildRemoteCommand(run, repository, List.of("ls-remote", "--refs", "origin", ref)));
++        String stdout = TextUtil.trimToNull(result.stdout());
++        return stdout == null ? "" : stdout.split("\\s+", 2)[0];
++    }
++
++    public void pushAssignedWorkBranch(RunEntity run, RunRepositoryWorkspace repository, String ref, String wanted, String previous) {
++        runGitOrThrow(run, repository.root(), "push_assigned_work_branch",
++                buildRemoteCommand(run, repository, List.of("push", "--force-with-lease=" + ref + ":" + previous,
++                        "origin", wanted + ":" + ref)));
++    }
++
+     public String resolveHead(RunEntity run, RunRepositoryWorkspace repository) {
+         return resolveRevision(run, repository, "HEAD");
+     }
+--- a/src/main/java/ru/hgd/sdlc/application/execution/support/RunWorkspaceBootstrap.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/support/RunWorkspaceBootstrap.java
+@@ -78,6 +78,15 @@
+     }
+ 
+     public void ensureWorkspacePrepared(RunEntity run) {
++        prepareWorkspace(run, null);
++    }
++
++    public Map<String, String> prepareAssignedWorkspace(RunEntity run, Map<String, String> sources) {
++        return prepareWorkspace(run, sources);
++    }
++
++    private Map<String, String> prepareWorkspace(RunEntity run, Map<String, String> sources) {
++        Map<String, String> heads = new LinkedHashMap<>();
+         Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
+         Path runScopeRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspaceRoot);
+         workspaceFs.createDirectories(runWorkspaceRoot);
+@@ -108,7 +117,7 @@
+             );
+         }
+         for (RunRepositoryWorkspace repository : repositories) {
+-            if (workspacePort.exists(repository.root().resolve(".git"))) {
++            if (sources == null && workspacePort.exists(repository.root().resolve(".git"))) {
+                 checkoutDetails.add(jsonPayloads.mapOf(
+                         "alias", repository.alias(),
+                         "project_root", repository.root().toString(),
+@@ -117,13 +126,20 @@
+                 continue;
+             }
+             try {
+-                CommandResult checkoutResult = workBranchService.runGitCheckout(run, repository);
++                CommandResult checkoutResult = sources == null
++                        ? workBranchService.runGitCheckout(run, repository)
++                        : workBranchService.runGitCheckout(run, repository, sources.get(repository.alias()));
+                 String baseHeadSha = workBranchService.readGitHead(run, repository.root());
+-                runRepositoryRepository.recordBaseHeadSha(run.getId(), repository.alias(), baseHeadSha);
+-                // Capture the run diff baseline: HEAD right after the work branch is prepared,
+-                // before any node runs. Idempotent in RunStateTxService; used by the run code editor.
+-                if (repository.alias().equals(repositories.getFirst().alias())) {
+-                    runStateTxService.recordBaseHeadSha(run.getId(), baseHeadSha);
++                if (sources == null) {
++                    runRepositoryRepository.recordBaseHeadSha(run.getId(), repository.alias(), baseHeadSha);
++                    if (repository.alias().equals(repositories.getFirst().alias())) {
++                        runStateTxService.recordBaseHeadSha(run.getId(), baseHeadSha);
++                    }
++                } else {
++                    if (!java.util.Objects.equals(baseHeadSha, sources.get(repository.alias()))) {
++                        throw new NodeFailureException("CHECKOUT_FAILED", "Checkout HEAD differs from pinned source");
++                    }
++                    heads.put(repository.alias(), baseHeadSha);
+                 }
+                 checkoutDetails.add(jsonPayloads.mapOf(
+                         "alias", repository.alias(),
+@@ -174,10 +190,15 @@
+                         "run_scope_root", runScopeRoot.toString()
+                 )
+         );
++        return heads;
+     }
+ 
+     /** Readiness is more than a .git directory: all selected repositories and mandatory outputs must exist. */
+     public void requireWorkspaceReady(RunEntity run) {
++        requireWorkspaceReady(run, null);
++    }
++
++    public void requireWorkspaceReady(RunEntity run, Map<String, String> prepared) {
+         Path root = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
+         Path scope = runWorkspacePaths.resolveRunScopeRoot(root);
+         var repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
+@@ -191,7 +212,7 @@
+             Path path = repository.root().toAbsolutePath().normalize();
+             if (!path.startsWith(root) || path.equals(root) || !workspacePort.isDirectory(path)
+                     || !workspacePort.exists(path.resolve(".git"))
+-                    || TextUtil.trimToNull(repository.baseHeadSha()) == null
++                    || TextUtil.trimToNull(prepared == null ? repository.baseHeadSha() : prepared.get(repository.alias())) == null
+                     || TextUtil.trimToNull(workBranchService.readGitHead(run, path)) == null) {
+                 throw new ru.hgd.sdlc.domain.shared.ValidationException("Run repository is not ready: " + repository.alias());
+             }
+--- a/src/main/java/ru/hgd/sdlc/application/execution/support/WorkBranchService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/support/WorkBranchService.java
+@@ -49,7 +49,29 @@
+     }
+ 
+     public CommandResult runGitCheckout(RunEntity run, RunRepositoryWorkspace repository) {
+-        return runGitCheckout(run, repository.root(), repository.repoUrl(), repository.targetBranch(), repository.workBranch());
++        return runGitCheckout(run, repository, null);
++    }
++
++    public CommandResult runGitCheckout(RunEntity run, RunRepositoryWorkspace repository, String pinnedSource) {
++        return runGitCheckout(run, repository.root(), repository.repoUrl(), repository.targetBranch(), repository.workBranch(), pinnedSource);
++    }
++
++    public String resolveAssignedSource(RunEntity run, RunRepositoryWorkspace repository) {
++        Path logs = runWorkspacePaths.resolveRuntimeLogsRoot(run);
++        List<String> command = List.of("git", "ls-remote", "--exit-code", "--refs", repository.repoUrl(),
++                "refs/heads/" + repository.targetBranch());
++        ScmProviderConfig provider = resolveRunScmProvider(run);
++        if (provider != null) command = scmGitAuthService.applyHttpAuth(command, repository.repoUrl(), provider);
++        try {
++            CommandResult result = executeGitCommand(run.getId(), command, logs,
++                    gitOperationProperties.getTimeoutSeconds(), logs.resolve(repository.alias() + "-pin.stdout"),
++                    logs.resolve(repository.alias() + "-pin.stderr"));
++            String sha = result.stdout().strip().split("\\s+", 2)[0];
++            if (result.exitCode() == 0 && sha.matches("[0-9a-f]{40}|[0-9a-f]{64}")) return sha;
++        } catch (IOException failure) {
++            throw new NodeFailureException("CHECKOUT_FAILED", "Could not resolve source branch: " + repository.alias());
++        }
++        throw new NodeFailureException("CHECKOUT_FAILED", "Source branch not found: " + repository.alias());
+     }
+ 
+     private CommandResult runGitCheckout(
+@@ -57,7 +79,8 @@
+             Path projectRoot,
+             String repositoryUrl,
+             String targetBranch,
+-            String workBranch
++            String workBranch,
++            String pinnedSource
+     ) {
+         Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
+         Path workspaceParent = runWorkspaceRoot.getParent() == null ? runWorkspaceRoot : runWorkspaceRoot.getParent();
+@@ -122,7 +145,14 @@
+                         )
+                 );
+             }
+-            prepareWorkBranch(run, projectRoot, targetBranch, workBranch);
++
++            if (pinnedSource == null) {
++                prepareWorkBranch(run, projectRoot, targetBranch, workBranch);
++            } else {
++                runGitOrThrow(run, projectRoot, List.of("git", "-C", projectRoot.toString(), "checkout", "-b", workBranch, pinnedSource),
++                        "checkout_pinned_source", targetBranch, workBranch, cloneResult.stdoutPath() == null ? checkoutStdout : Path.of(cloneResult.stdoutPath()),
++                        cloneResult.stderrPath() == null ? checkoutStderr : Path.of(cloneResult.stderrPath()));
++            }
+             return cloneResult;
+         } catch (IOException ex) {
+             checkoutStdout = relocateCheckoutLog(run, checkoutStdout, "checkout.stdout.log");
+--- a/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGateDispatchWorker.java
++++ b/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGateDispatchWorker.java
+@@ -42,6 +42,8 @@
+     private volatile boolean recoveredInterruptedDispatches;
+ 
+     private final ExternalGateExecutionRepository executionRepository;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
+     private final RunExternalGateBindingRepository bindingRepository;
+     private final ExternalAdapterRuntimeAccess runtimeAccess;
+     private final ExternalGateProviderRegistry providerRegistry;
+@@ -78,6 +80,7 @@
+ 
+     @Scheduled(fixedDelayString = "${runtime.external-gate.dispatch-interval-ms:5000}")
+     public void dispatchPending() {
++        if (!workerRegistry.isReady()) return;
+         if (!recoverInterruptedDispatches()) {
+             return;
+         }
+--- a/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGatePollingWorker.java
++++ b/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGatePollingWorker.java
+@@ -44,6 +44,8 @@
+     private volatile boolean startupRecovered;
+ 
+     private final ExternalGateExecutionRepository executionRepository;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
+     private final RunExternalGateBindingRepository bindingRepository;
+     private final ExternalAdapterRuntimeAccess runtimeAccess;
+     private final ExecutionRunRepository runRepository;
+@@ -77,6 +79,7 @@
+ 
+     @Scheduled(fixedDelayString = "${runtime.external-gate.poll-interval-ms:5000}")
+     public void tick() {
++        if (!workerRegistry.isReady()) return;
+         if (!startupRecovered) return;
+         // deadline-свип до опроса: в пределах тика просроченный гейт должен
+         // уйти в on_timeout раньше, чем опрос увидит опоздавший результат
+--- a/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGateTxService.java
++++ b/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGateTxService.java
+@@ -39,6 +39,8 @@
+ public class ExternalGateTxService {
+ 
+     private final ExternalGateExecutionRepository executionRepository;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
+     private final ExternalGateExchangeRepository exchangeRepository;
+     private final ExecutionRunRepository runRepository;
+     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
+@@ -268,9 +270,13 @@
+ 
+     @Transactional(propagation = Propagation.REQUIRES_NEW)
+     public void recoverDispatchAfterRestart(UUID executionId) {
+-        ExternalGateExecutionEntity execution = requireExecution(executionId);
+-        if (execution.getStatus() == ExternalGateExecutionStatus.DISPATCHING) {
+-            markDeliveryUnknown(executionId, "backend restarted during trigger request");
++        var candidate = executionRepository.findById(executionId).orElse(null);
++        if (candidate == null) return;
++        var run = runRepository.findByIdForUpdate(candidate.getRunId()).orElse(null);
++        if (run == null || !workerRegistry.workerId().equals(run.getWorkerId())) return;
++        var execution = executionRepository.findByIdForUpdate(executionId).orElse(null);
++        if (execution != null && execution.getStatus() == ExternalGateExecutionStatus.DISPATCHING) {
++            markDeliveryUnknown(executionId, "owner restarted during trigger request");
+         }
+     }
+ 
+--- a/src/main/java/ru/hgd/sdlc/application/idempotency/IdempotencyService.java
++++ b/src/main/java/ru/hgd/sdlc/application/idempotency/IdempotencyService.java
+@@ -19,6 +19,11 @@
+ public class IdempotencyService {
+     private final IdempotencyRepository repository;
+     private final ObjectMapper objectMapper;
++    @org.springframework.beans.factory.annotation.Autowired
++    private org.springframework.jdbc.core.JdbcTemplate database;
++    @org.springframework.beans.factory.annotation.Autowired
++    private org.springframework.transaction.support.TransactionTemplate transactions;
++
+ 
+     public IdempotencyService(IdempotencyRepository repository, ObjectMapper objectMapper) {
+         this.repository = repository;
+@@ -42,7 +47,17 @@
+             Supplier<T> supplier
+     ) {
+         validateInput(idempotencyKey, scope, requestHash);
++        if (scope.equals("runs.create") || scope.equals("runs.project.create")) {
++            return transactions.execute(status -> {
++                database.queryForList("SELECT pg_advisory_xact_lock(hashtextextended(?,0))", scope + ":" + idempotencyKey);
++                return executeReserved(idempotencyKey, scope, requestHash, responseType, supplier);
++            });
++        }
++        return executeReserved(idempotencyKey, scope, requestHash, responseType, supplier);
++    }
+ 
++    private <T> T executeReserved(String idempotencyKey, String scope, String requestHash,
++                                  Class<T> responseType, Supplier<T> supplier) {
+         IdempotencyRecord existing = repository.findByIdempotencyKeyAndScope(idempotencyKey, scope).orElse(null);
+         if (existing != null) {
+             return resolveExisting(existing, requestHash, responseType);
+--- a/src/main/java/ru/hgd/sdlc/bootstrap/SecurityConfig.java
++++ b/src/main/java/ru/hgd/sdlc/bootstrap/SecurityConfig.java
+@@ -70,7 +70,7 @@
+                         // is already committed» с ERROR-стектрейсом в лог.
+                         .requestMatchers(new DispatcherTypeRequestMatcher(DispatcherType.ASYNC)).permitAll()
+                         .requestMatchers("/", "/index.html", "/assets/**", "/favicon.ico", "/favicon.svg", "/manifest.webmanifest").permitAll()
+-                        .requestMatchers("/api/auth/login").permitAll()
++                        .requestMatchers("/api/auth/login", "/api/lab/internal/**").permitAll()
+                         // Публичный конфиг способов входа (local/oidc capability-флаги):
+                         // фронтенд строит по нему экран логина до всякой аутентификации
+                         .requestMatchers("/api/auth/config").permitAll()
+--- a/src/main/java/ru/hgd/sdlc/domain/execution/GateKind.java
++++ b/src/main/java/ru/hgd/sdlc/domain/execution/GateKind.java
+@@ -1,6 +1,7 @@
+ package ru.hgd.sdlc.domain.execution;
+ 
+ public enum GateKind {
++    AI_CLARIFICATION,
+     HUMAN_INPUT,
+     HUMAN_APPROVAL
+ }
+--- a/src/main/java/ru/hgd/sdlc/domain/execution/NodeExecutionEntity.java
++++ b/src/main/java/ru/hgd/sdlc/domain/execution/NodeExecutionEntity.java
+@@ -14,6 +14,9 @@
+ @Entity
+ @Table(name = "node_executions")
+ public class NodeExecutionEntity {
++    @Column(name = "retry_of_execution_id")
++    private UUID retryOfExecutionId;
++
+     @Id
+     @Column(nullable = false, updatable = false)
+     private UUID id;
+--- a/src/main/java/ru/hgd/sdlc/domain/execution/RunEntity.java
++++ b/src/main/java/ru/hgd/sdlc/domain/execution/RunEntity.java
+@@ -14,6 +14,24 @@
+ @Entity
+ @Table(name = "runs")
+ public class RunEntity {
++    @Column(name = "worker_id", length = 64)
++    private String workerId;
++
++    @Column(name = "assignment_version", nullable = false)
++    private long assignmentVersion;
++
++    @Column(name = "workspace_ready_hash", length = 64)
++    private String workspaceReadyHash;
++
++    @Column(name = "retry_source_execution_id")
++    private UUID retrySourceExecutionId;
++
++    @Column(name = "pending_gate_id")
++    private UUID pendingGateId;
++
++    @Column(name = "stop_requested_by", length = 128)
++    private String stopRequestedBy;
++
+     @Id
+     @Column(nullable = false, updatable = false)
+     private UUID id;
+--- a/src/main/java/ru/hgd/sdlc/domain/execution/RunStatus.java
++++ b/src/main/java/ru/hgd/sdlc/domain/execution/RunStatus.java
+@@ -5,6 +5,7 @@
+ public enum RunStatus {
+     CREATED,
+     RUNNING,
++    STOPPING,
+     QUEUED,
+     WAITING_GATE,
+     HUMAN_TAKEOVER,
+@@ -21,6 +22,7 @@
+ 
+     private static final List<RunStatus> ACTIVE_STATUSES = List.of(
+             CREATED,
++            STOPPING,
+             RUNNING,
+             QUEUED,
+             WAITING_GATE,
+@@ -54,6 +56,7 @@
+             WAITING_EXTERNAL_GATE
+     );
+     private static final List<RunStatus> WORKSPACE_BUSY_STATUSES = List.of(
++            STOPPING,
+             RUNNING,
+             QUEUED
+     );
+@@ -102,6 +105,10 @@
+         return TERMINAL_STATUSES.contains(this);
+     }
+ 
++    public boolean isStoppingOrCancelled() {
++        return this == STOPPING || this == CANCELLED;
++    }
++
+     public boolean blocksWorkspaceEdit() {
+         return WORKSPACE_BUSY_STATUSES.contains(this);
+     }
+--- a/src/main/resources/db/changelog/db.changelog-master.yaml
++++ b/src/main/resources/db/changelog/db.changelog-master.yaml
+@@ -261,3 +261,5 @@
+       file: db/changelog/134-external-gate-settings-snapshot.sql
+   - include:
+       file: db/changelog/135-identity-links.sql
++  - include:
++      file: db/changelog/lab-cluster.sql

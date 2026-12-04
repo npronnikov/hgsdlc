@@ -1,0 +1,26 @@
+server:
+  address: ${LAB_BIND:127.0.0.1}
+spring:
+  datasource:
+    url: ${LAB_JDBC_URL}
+    username: ${LAB_DB_USER}
+    password: ${LAB_DB_PASSWORD}
+    hikari:
+      connection-timeout: 4000
+      connection-init-sql: SET lock_timeout TO '5s'
+      data-source-properties:
+        connectTimeout: 3
+        socketTimeout: 12
+lab:
+  worker-id: ${LAB_WORKER_ID}
+  volume: ${LAB_VOLUME}
+  fixtures: ${LAB_FIXTURES}
+  agent: ${LAB_AGENT}
+  internal-token: ${LAB_INTERNAL_TOKEN}
+  advertised-host: ${LAB_ADVERTISED_HOST:127.0.0.1}
+  capacity: ${LAB_CAPACITY:2}
+  heartbeat-ms: ${LAB_HEARTBEAT_MS:30000}
+  stale-ms: ${LAB_STALE_MS:90000}
+  queue-ms: ${LAB_QUEUE_MS:30000}
+  public-token: ${LAB_PUBLIC_TOKEN}
+  stop-ms: ${LAB_STOP_MS:500}

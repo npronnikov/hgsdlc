@@ -1,0 +1,198 @@
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const crypto = require("node:crypto");
+
+const e2e = path.resolve(__dirname, "../../../../../e2e");
+const { chromium } = require(require.resolve("playwright", {paths: [e2e]}));
+const root = process.argv[2];
+const input = Buffer.from("# Проверка\nПустая строка и UTF-8.\n\n");
+const digest = crypto.createHash("sha256").update(input).digest("hex");
+const smokeDigest = crypto.createHash("sha256").update("run-worker-lab\n").digest("hex");
+const workspaceEdit = "Edited through the second worker.";
+
+async function waitFor(page, selector, text) {
+  await page.waitForFunction(({selector, text}) => {
+    const target = document.querySelector(selector);
+    return target && !target.closest("[hidden]") && target.textContent.includes(text);
+  }, {selector, text});
+}
+
+async function waitGate(page, kind, previous = "") {
+  const match = await page.waitForFunction(({kind, previous}) => {
+    const gate = document.querySelector("#gateBox");
+    const info = document.querySelector("#version").textContent;
+    const value = document.querySelector("#answer").textContent;
+    const state = document.querySelector("#runState").textContent;
+    if (/^(FAILED|CRASHED|PUBLISH_FAILED|CANCELLED)/.test(state)) return {error: state};
+    if (!gate.hidden && value === kind && info !== previous) return {info};
+  }, {kind, previous}, {timeout: 200000});
+  const result = await match.jsonValue();
+  assert.ok(!result.error, result.error);
+  return result.info;
+}
+
+function tab(page, name) {
+  return page.getByRole("tab", {name, exact: true});
+}
+
+async function waitEditor(page, host, text) {
+  await page.waitForFunction(({host, text}) => {
+    const editor = globalThis.monaco?.editor.getEditors().find(candidate => candidate.getContainerDomNode().id === host);
+    return editor?.getValue().includes(text) && document.getElementById(host).getClientRects().length;
+  }, {host, text});
+}
+
+async function appendEditor(page, host, text) {
+  await page.evaluate(({host, text}) => {
+    const editor = globalThis.monaco.editor.getEditors().find(candidate => candidate.getContainerDomNode().id === host);
+    const model = editor.getModel();
+    model.applyEdits([{range: model.getFullModelRange(), text: model.getValue() + text}]);
+  }, {host, text});
+}
+
+async function openFile(page, path) {
+  const parts = path.split("/");
+  for (let index = 1; index < parts.length; index++) {
+    const folder = page.locator(`#fileTree [data-tree-path="${parts.slice(0, index).join("/")}"]`);
+    if (await folder.getAttribute("aria-expanded") !== "true") await folder.click();
+  }
+  await page.locator(`#fileTree [data-tree-path="${path}"]`).click();
+}
+
+(async () => {
+  const browser = await chromium.launch({headless: true});
+  try {
+    const page = await browser.newPage({viewport: {width: 1280, height: 900}});
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.setDefaultTimeout(15000);
+    await page.goto(root);
+    await page.waitForFunction(() => document.querySelector("#ingress").options.length === 2);
+    await tab(page, "Запуск").focus();
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await tab(page, "Run").getAttribute("aria-selected"), "true");
+    await page.keyboard.press("ArrowLeft");
+    await page.locator("#ingress").selectOption("dc1/run-1");
+
+    await page.locator('[data-preset="command"]').click();
+    await page.locator("#create").click();
+    await waitFor(page, "#runState", "COMPLETED / terminal");
+    assert.equal(await tab(page, "Run").getAttribute("aria-selected"), "true");
+    const commandRun = await page.locator("#selected").inputValue();
+    await openFile(page, "app/src/smoke-check.txt");
+    await waitEditor(page, "file", `verified ${smokeDigest}`);
+    assert.ok(await page.locator("#saveFile").isDisabled());
+    await page.locator("#noticeTrace").click();
+    await waitFor(page, "#requestStages", "HTTP выполнил dc1/run-0");
+    await tab(page, "Пул").click();
+    await waitFor(page, "#poolMeters", "занято");
+    assert.equal(await page.getByRole("meter").count(), 2);
+    assert.deepEqual(await page.locator("#poolMeters .meter-worker").allTextContents(), ["dc1", "dc2"]);
+    assert.deepEqual(await page.locator("#workers tr td:first-child").allTextContents(), ["dc1", "dc2"]);
+    assert.deepEqual(await page.locator("#target option").allTextContents(), ["dc1", "dc2"]);
+
+    await page.getByRole("tab", {name: "Запуск"}).click();
+    await page.locator("#ingress").selectOption("dc1/run-0");
+    await page.locator('[data-preset="qwen"]').click();
+    await page.locator("#yamlBox summary").click();
+    await waitEditor(page, "yaml", "needs_clarification");
+    await appendEditor(page, "yaml", "\n# Saved through Monaco\n");
+    await page.locator("#loadYaml").click();
+    await page.waitForFunction(() => document.getElementById("flow").value.startsWith("run-worker-lab-runtime@"));
+    await page.locator("#publish").selectOption("branch");
+    await page.locator("#create").click();
+
+    await waitGate(page, "Ответить");
+    await waitFor(page, "#runState", "владелец dc1/run-0");
+    await waitFor(page, "#gateOwner", "dc1/run-0");
+    await page.locator("#gateIngress").selectOption("dc1/run-1");
+    await page.locator("#draft").fill("Проверь пустую строку и точные UTF-8 байты.");
+    await page.locator("#answer").click();
+    await waitFor(page, "#notice", "dc1/run-1");
+    await waitGate(page, "Передать файл");
+    await page.locator("#inputFile").setInputFiles({name: "requirements.md", mimeType: "text/markdown", buffer: input});
+    await page.locator("#answer").click();
+    const firstApproval = await waitGate(page, "Одобрить");
+    await page.locator("#fileIngress").selectOption("dc1/run-1");
+    await waitFor(page, "#fileOwner", "dc1/run-0");
+    await openFile(page, "app/README.md");
+    await waitEditor(page, "file", "Base fixture for app");
+    await appendEditor(page, "file", workspaceEdit + "\n");
+    await page.locator("#saveFile").click();
+    await waitFor(page, "#fileStatus", "Файл сохранён.");
+    await waitFor(page, "#fileInfo", "Вход dc1/run-1 / Записал dc1/run-0");
+    await page.locator("#reloadFile").click();
+    await waitEditor(page, "file", workspaceEdit);
+    await page.locator("#draft").fill("Set the second line to revision=2.");
+    await page.locator("#rework").click();
+    await waitGate(page, "Одобрить", firstApproval);
+    await page.locator("#draft").fill("Digest confirmed.");
+    await page.locator("#answer").click();
+    await waitFor(page, "#runState", "COMPLETED / terminal");
+
+    await page.locator("#refreshTree").click();
+    await openFile(page, "app/src/result.txt");
+    await waitEditor(page, "file", `requirements-sha256=${digest}\nrevision=2`);
+    const qwenRun = await page.locator("#selected").inputValue();
+    await tab(page, "Запросы").click();
+    await page.locator("#traceFilter").selectOption("run");
+    await page.locator("#requestFeed button").filter({hasText: "/submit-input"}).click();
+    await waitFor(page, "#requestStages", "APPLIED");
+    await waitFor(page, "#requestStages", "dc1/run-0");
+    await page.locator("#requestRun").click();
+    assert.equal(await tab(page, "PostgreSQL").getAttribute("aria-selected"), "true");
+    await page.locator("#dbScope").selectOption("run");
+    await waitFor(page, "#dbFeed", "run_gate_request");
+    await page.locator("#dbFeed button").filter({hasText: "run_effect"}).first().click();
+    await waitFor(page, "#rowDiff", "После записи");
+    await page.locator("#table").selectOption("run_input_blob");
+    await waitFor(page, "#details tbody", digest);
+    await page.locator("#table").selectOption("run_effect");
+    await waitFor(page, "#details", "observed_sha");
+    await page.locator("#table").selectOption("run_gate_request");
+    await waitFor(page, "#details", "dc1/run-1");
+    const ready = await page.locator("#events option").evaluateAll(options =>
+      options.find(option => option.textContent.includes("workspace_ready") && !option.textContent.includes("rejected"))?.value);
+    assert.ok(ready, "Workspace readiness trace is available");
+    await page.locator("#events").selectOption(ready);
+    await waitFor(page, "#condition", "assignment_version=1");
+    const changed = await page.locator("#events option").evaluateAll(options =>
+      options.find(option => option.textContent.includes("runs.update"))?.value);
+    assert.ok(changed, "Run before-and-after trace is available");
+    await page.locator("#events").selectOption(changed);
+    const changedRow = page.locator('#rowDiff tr[data-change="changed"]').first();
+    await changedRow.waitFor({state: "visible"});
+    const backgrounds = await changedRow.locator("td").evaluateAll(cells => cells.map(cell => getComputedStyle(cell).backgroundColor));
+    assert.equal(backgrounds.length, 2);
+    assert.notEqual(backgrounds[0], backgrounds[1]);
+
+    await tab(page, "Пул").click();
+    await page.getByText("Управление процессом и барьерами", {exact: true}).click();
+    await page.locator("#target").selectOption("dc1/run-1");
+    await waitFor(page, ".barrier-help", "чтобы продолжить исполнение");
+    await page.locator("#point").selectOption("BEFORE_READY");
+    await waitFor(page, "#barrierPointHelp", "готовности workspace");
+    await page.locator("#arm").click();
+    await waitFor(page, "#barrierStatus", "Поставлен");
+    await page.locator("#release").click();
+    await waitFor(page, "#barrierStatus", "Снят");
+    await page.locator("#stop").click();
+    await waitFor(page, "#workers", "Остановлен");
+    await page.locator("#start").click();
+    await page.waitForFunction(() => [...document.querySelectorAll("#workers tr")].every(row => row.textContent.includes("READY")));
+
+    await page.setViewportSize({width: 390, height: 844});
+    for (const name of ["Запуск", "Run", "Пул", "Запросы", "PostgreSQL"]) {
+      await tab(page, name).click();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Overflow in ${name}`);
+    }
+    assert.deepEqual(errors, []);
+    console.log(JSON.stringify({run_id: qwenRun, sha256: digest, workspace_edit: workspaceEdit,
+      command_run_id: commandRun, command_sha256: smokeDigest}));
+  } finally {
+    await browser.close();
+  }
+})().catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

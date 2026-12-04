@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Run Worker Lab</title>
+  <link rel="stylesheet" href="lab.css">
+  <script type="module" src="lab.js"></script>
+</head>
+<body>
+<header class="shell-head">
+  <div class="frame mast">
+    <div>
+      <p class="product">HGSDLC</p>
+      <h1>Run Worker Lab</h1>
+    </div>
+    <div class="mast-aside">
+      <span class="cluster-state" id="clusterState">Подключение к стенду</span>
+      <label>Входной worker <select id="ingress"></select></label>
+    </div>
+  </div>
+  <nav class="frame tabs" role="tablist" aria-label="Разделы лаборатории">
+    <button id="tab-launch" type="button" role="tab" data-tab="launch" aria-selected="true" aria-controls="launch">Запуск</button>
+    <button id="tab-run" type="button" role="tab" data-tab="run" aria-selected="false" aria-controls="run" tabindex="-1">Run</button>
+    <button id="tab-pool" type="button" role="tab" data-tab="pool" aria-selected="false" aria-controls="pool" tabindex="-1">Пул</button>
+    <button id="tab-requests" type="button" role="tab" data-tab="requests" aria-selected="false" aria-controls="requests" tabindex="-1">Запросы</button>
+    <button id="tab-journal" type="button" role="tab" data-tab="journal" aria-selected="false" aria-controls="journal" tabindex="-1">PostgreSQL</button>
+  </nav>
+</header>
+
+<main class="frame">
+  <div class="notice-line" id="noticeLine" hidden>
+    <output id="notice" role="status" aria-live="polite"></output>
+    <button id="noticeTrace" type="button" class="text-button" hidden>Трасса запроса</button>
+  </div>
+
+  <section id="launch" role="tabpanel" aria-labelledby="tab-launch" tabindex="0">
+    <div class="heading">
+      <h2>Запустить workflow</h2>
+      <p>Выберите готовый сценарий или загрузите свой YAML.</p>
+    </div>
+    <div class="launch-grid">
+      <div class="presets" aria-label="Готовые workflow">
+        <button type="button" class="preset" data-preset="command" aria-pressed="true">
+          <span class="preset-title">Команды и Git</span>
+          <span class="preset-description">Записывает файл, проверяет SHA-256 и публикует ветку. Модель не требуется.</span>
+          <span class="preset-route">Запись <b>→</b> Проверка <b>→</b> Git</span>
+        </button>
+        <button type="button" class="preset" data-preset="qwen" aria-pressed="false">
+          <span class="preset-title">Qwen, уточнение и Rework</span>
+          <span class="preset-description">Ответьте на уточнение, передайте requirements.md, запросите доработку и одобрите результат.</span>
+          <span class="preset-route">Уточнение <b>→</b> Файл <b>→</b> Rework <b>→</b> Git</span>
+        </button>
+      </div>
+      <section class="surface launch-settings" aria-label="Параметры запуска">
+        <label>Проект <select id="project"></select></label>
+        <label>Задача <input id="feature" value="Проверить публикацию результата"></label>
+        <div class="form-pair">
+          <label>Публикация <select id="publish"><option value="branch">Git-ветка</option><option value="local">Локально</option></select></label>
+          <label>ACP-сессии <select id="session">
+            <option value="shared_run_session">Общая на Run</option>
+            <option value="isolated_attempt_sessions">Отдельные на попытку</option>
+          </select></label>
+        </div>
+        <button id="create" type="button" class="primary" disabled>Запустить Run</button>
+      </section>
+    </div>
+    <details class="surface yaml-box" id="yamlBox">
+      <summary>Редактор YAML</summary>
+      <div class="line">
+        <label>Файл Flow <input id="yamlFile" type="file" accept=".yaml,.yml,text/yaml"></label>
+        <label class="flow-field">Сохранённый Flow <input id="flow" readonly placeholder="Сохранится при запуске"></label>
+        <button id="loadYaml" type="button" disabled>Сохранить Flow</button>
+      </div>
+      <div id="yaml" class="monaco-host yaml-editor" aria-label="Редактор YAML"></div>
+      <output id="yamlStatus" class="muted" role="status"></output>
+    </details>
+  </section>
+
+  <section id="run" role="tabpanel" aria-labelledby="tab-run" tabindex="0" hidden>
+    <div class="heading panel-heading">
+      <h2>Исполнение Run</h2>
+      <label class="run-picker">Выбранный Run <select id="selected"><option value="">Выберите Run</option></select></label>
+    </div>
+    <p class="empty" id="runEmpty">Запустите workflow или выберите существующий Run.</p>
+    <div id="runDetails" hidden>
+      <section class="surface run-overview">
+        <div class="run-toolbar">
+          <output id="runState"></output>
+          <div class="line compact">
+            <button type="button" id="wake">Разбудить</button>
+            <button type="button" id="cancel" class="danger">Остановить Run</button>
+            <button type="button" id="retry" hidden>Повторить</button>
+            <button type="button" data-go="journal">Строки БД</button>
+          </div>
+        </div>
+        <label id="recoveryReason" hidden>
+          Причина повтора
+          <input id="recoveryReasonText" maxlength="2000" aria-describedby="recoveryRisk">
+          <span id="recoveryRisk" class="muted">Предыдущий вызов мог дойти до получателя. Повтор может вызвать второй внешний эффект.</span>
+        </label>
+        <ol class="attempts" id="attempts" aria-label="Ход исполнения"></ol>
+      </section>
+      <div class="run-grid">
+        <section class="surface">
+          <h3>Действие оператора</h3>
+          <div class="workspace-routing">
+            <p id="gateOwner" class="technical muted"></p>
+            <label>Вход для Gate <select id="gateIngress"></select></label>
+          </div>
+          <p id="gateIdle" class="muted">Run продолжится автоматически, когда текущая нода завершится.</p>
+          <fieldset id="gateBox" hidden>
+            <legend>Решение Gate</legend>
+            <p id="prompt"></p>
+            <p id="version" class="technical muted"></p>
+            <label><span id="draftLabel">Текст решения</span><textarea id="draft" rows="3"></textarea></label>
+            <label id="inputUpload" hidden>Файл <input id="inputFile" type="file"></label>
+            <div class="line">
+              <button id="answer" type="button" class="primary"></button>
+              <button id="rework" type="button">Вернуть на доработку</button>
+              <label id="initialReviewChoice">Исходный вердикт <select id="initialReviewVerdict">
+                <option value="APPROVE">Одобрить</option><option value="REWORK">Доработать</option>
+              </select></label>
+              <button id="startReview" type="button">Начать review</button>
+              <button id="refreshGate" type="button">Перечитать Gate</button>
+            </div>
+            <div id="reviewBox" hidden>
+              <pre id="votes"></pre>
+              <div class="line">
+                <label>Роль <select id="reviewRole"><option>PRODUCT_OWNER</option><option>QA</option></select></label>
+                <label>Вердикт <select id="reviewDecision"><option value="APPROVE">Одобрить</option><option value="REWORK">Доработать</option></select></label>
+                <button id="vote" type="button">Записать вердикт</button>
+              </div>
+            </div>
+            <pre id="comments"></pre>
+            <div class="line"><label>Комментарий <input id="commentText"></label><button id="comment" type="button">Сохранить комментарий</button></div>
+          </fieldset>
+        </section>
+        <section class="surface workspace">
+          <div class="panel-heading">
+            <div><h3>Файлы Run</h3><p id="fileOwner" class="technical muted"></p></div>
+            <label>Вход для файлов <select id="fileIngress"></select></label>
+          </div>
+          <div class="workspace-layout">
+            <aside aria-label="Дерево файлов">
+              <button id="refreshTree" type="button" class="text-button">Обновить дерево</button>
+              <output id="treeStatus" class="muted"></output>
+              <div id="fileTree" class="file-tree"></div>
+            </aside>
+            <div class="workspace-editor">
+              <p id="fileMessage" class="muted">Выберите файл в дереве.</p>
+              <div id="fileView" hidden>
+                <h4 id="fileName" class="technical"></h4>
+                <output id="fileInfo" class="technical muted"></output>
+                <div id="file" class="monaco-host file-editor" aria-label="Редактор файла"></div>
+                <div class="line">
+                  <button id="saveFile" type="button" class="primary" disabled>Сохранить файл</button>
+                  <button id="reloadFile" type="button">Перечитать</button>
+                  <button id="discardFile" type="button" hidden>Отменить правки</button>
+                </div>
+                <output id="fileStatus" role="status"></output>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <section id="pool" role="tabpanel" aria-labelledby="tab-pool" tabindex="0" hidden>
+    <div class="heading panel-heading">
+      <div><h2>Пулы воркеров</h2><p>Загрузка потоков и очереди по последнему heartbeat.</p></div>
+      <output id="poolUpdated" class="muted"></output>
+    </div>
+    <div id="poolMeters" class="pool-meters"></div>
+    <div class="surface overflow">
+      <table>
+        <thead><tr><th>Pod</th><th>Состояние</th><th>Heartbeat</th><th>Занято / создано / лимит</th><th>Очередь пула</th><th>Очередь Run</th><th>Выполнено задач</th><th>PID</th></tr></thead>
+        <tbody id="workers"></tbody>
+      </table>
+    </div>
+    <details class="surface worker-controls">
+      <summary>Управление процессом и барьерами</summary>
+      <div class="line">
+        <label>Pod <select id="target"></select></label>
+        <button id="start" type="button">Запустить JVM</button>
+        <button id="stop" type="button" class="danger">Остановить JVM</button>
+        <button id="restart" type="button">Перезапустить JVM</button>
+      </div>
+      <div class="barrier-help">
+        <h3>Как работают барьеры</h3>
+        <p>Поставьте барьер на выбранном worker перед запуском. Он задержит исполнение на указанной границе, чтобы можно было сверить БД, отправить Stop или проверить восстановление. Снимите его, чтобы продолжить исполнение. Ожидание ограничено 60 секундами.</p>
+        <p>WAKE и HEARTBEAT пропускают сигнал до снятия барьера. Они помогают проверить подбор Run таймером и перенос при просроченном heartbeat.</p>
+      </div>
+      <div class="line">
+        <label>Граница <select id="point"></select></label>
+        <button id="arm" type="button">Поставить барьер</button>
+        <button id="release" type="button">Снять барьер</button>
+        <output id="barrierStatus"></output>
+      </div>
+      <p id="barrierPointHelp" class="muted"></p>
+    </details>
+  </section>
+
+  <section id="requests" role="tabpanel" aria-labelledby="tab-requests" tabindex="0" hidden>
+    <div class="heading panel-heading">
+      <div><h2>Трассировка запросов</h2><p>HTTP-ответ и применение принятого решения на владельце.</p></div>
+      <label>Показать <select id="traceFilter">
+        <option value="all">Все запросы</option><option value="run">Выбранный Run</option><option value="errors">С ошибками</option>
+      </select></label>
+    </div>
+    <div class="split-view">
+      <section class="surface feed">
+        <p id="requestEmpty" class="muted">После команды здесь появится её трасса.</p>
+        <ol id="requestFeed" class="feed-list" aria-label="Последние запросы"></ol>
+      </section>
+      <section class="surface inspector" aria-label="Детали запроса">
+        <h3 id="requestTitle">Выберите запрос</h3>
+        <p id="requestMeta" class="technical muted"></p>
+        <ol id="requestStages" class="stages"></ol>
+        <button id="requestRun" type="button" hidden>Открыть записи Run</button>
+      </section>
+    </div>
+  </section>
+
+  <section id="journal" role="tabpanel" aria-labelledby="tab-journal" tabindex="0" hidden>
+    <div class="heading panel-heading">
+      <div><h2>PostgreSQL</h2><p>Последние вставки и обновления строк.</p></div>
+      <label>Лента <select id="dbScope"><option value="all">Все Run</option><option value="run">Выбранный Run</option></select></label>
+    </div>
+    <div class="split-view db-view">
+      <section class="surface feed">
+        <output id="dbUpdated" class="muted"></output>
+        <p id="dbEmpty" class="muted">После запуска Run здесь появятся записи.</p>
+        <ol id="dbFeed" class="feed-list" aria-label="Последние изменения PostgreSQL"></ol>
+      </section>
+      <section class="surface inspector">
+        <h3>Изменение строки</h3>
+        <label>Событие Run <select id="events"></select></label>
+        <output id="condition"></output>
+        <label id="diffFilter" class="checkbox-label" hidden><input id="showUnchanged" type="checkbox"> Все поля</label>
+        <div class="record-table" id="rowDiff"></div>
+      </section>
+    </div>
+    <section class="surface current-rows">
+      <div class="panel-heading">
+        <div><h3>Текущие строки</h3><output id="dbSelection" class="technical muted"></output></div>
+        <label>Таблица <select id="table"></select></label>
+      </div>
+      <div class="record-table" id="details"></div>
+    </section>
+  </section>
+</main>
+</body>
+</html>

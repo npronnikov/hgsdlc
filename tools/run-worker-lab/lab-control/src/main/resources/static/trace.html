@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Трассировка Run</title>
+  <link rel="stylesheet" href="trace.css">
+  <script src="trace-catalog.js" defer></script>
+  <script src="trace-methods.js" defer></script>
+  <script src="trace-columns.js" defer></script>
+  <script src="trace.js" defer></script>
+</head>
+<body>
+<main class="shell">
+  <header class="masthead">
+    <div>
+      <a id="back" class="back" href="./">← Панель стенда</a>
+      <h1>Трассировка Run</h1>
+    </div>
+    <div class="toolbar">
+      <label class="run-picker">Run <select id="runPicker"><option value="">Выберите Run</option></select></label>
+      <button id="exportTrace" type="button" disabled>Сохранить HTML</button>
+    </div>
+    <p id="notice" class="notice" role="status" hidden></p>
+  </header>
+
+  <div class="dashboard">
+    <section class="panel flow">
+      <header class="panel-head"><h2>Workflow</h2><span id="flowState" class="tag" hidden></span></header>
+      <div id="workflowScroll" class="scroll-x">
+        <ol id="workflow" aria-label="Этапы Flow"></ol>
+      </div>
+    </section>
+
+    <section class="panel sequence">
+      <header class="panel-head">
+        <h2>Последовательность</h2>
+        <div class="heading-actions">
+          <span id="eventCount" class="quiet">0 событий</span>
+          <label id="followLabel" class="check"><input type="checkbox" id="follow"> Следить за Run</label>
+        </div>
+      </header>
+      <div id="sequenceScroll" class="sequence-scroll" tabindex="0" aria-label="Прокрутка последовательности">
+        <div id="sequenceBody" class="sequence-body">
+          <div id="sequenceLanes" class="lanes" aria-hidden="true"></div>
+          <ol id="sequence" aria-label="Записанные шаги"></ol>
+          <p id="sequenceEmpty" class="empty">Выберите Run, чтобы увидеть записанные шаги.</p>
+        </div>
+      </div>
+      <section id="workerPool" class="worker-pool" aria-labelledby="workerPoolTitle" hidden>
+        <header>
+          <h3 id="workerPoolTitle">Пул на момент выбора</h3>
+          <p id="workerPoolDecision" class="quiet"></p>
+        </header>
+        <div class="table-scroll" tabindex="0" aria-label="Прокрутка пула воркеров">
+          <table aria-labelledby="workerPoolTitle">
+            <thead><tr>
+              <th scope="col">Воркер</th><th scope="col">Статус</th><th scope="col">Heartbeat</th>
+              <th scope="col">Лимит слотов</th><th scope="col">В очереди</th><th scope="col">Результат</th>
+            </tr></thead>
+            <tbody id="workerPoolRows"></tbody>
+          </table>
+        </div>
+        <p class="quiet pool-rule">В очередь входят CREATED, QUEUED и WAITING_PUBLISH. При равной длине очереди побеждает первое имя по порядку.</p>
+      </section>
+    </section>
+
+    <section class="panel database">
+      <header class="panel-head">
+        <h2>Изменения в PostgreSQL</h2>
+        <span id="changeCount" class="quiet"></span>
+      </header>
+      <p id="snapshotLabel" class="snapshot-label quiet" role="status">Выберите событие на последовательности.</p>
+      <div id="changedTables" class="changed-tables"></div>
+    </section>
+
+    <section class="panel debugger">
+      <header class="panel-head">
+        <h2 id="stepTitle">Код шага</h2>
+        <div class="step-navigation" role="group" aria-label="События последовательности">
+          <button id="previousStep" type="button" aria-label="Предыдущее событие" title="Предыдущее событие" disabled>←</button>
+          <span id="stepNumber" class="tag" aria-live="polite" hidden></span>
+          <button id="nextStep" type="button" aria-label="Следующее событие" title="Следующее событие" disabled>→</button>
+        </div>
+      </header>
+      <div class="debug-toolbar">
+        <div class="debug-actions" role="group" aria-label="Навигация по исходнику">
+          <button id="previousLine" type="button" aria-label="Предыдущая строка" disabled>↑ Строка</button>
+          <button id="nextLine" type="button" aria-label="Следующая строка" disabled>↓ Строка</button>
+          <button id="stepInto" type="button" disabled>Шаг внутрь</button>
+          <button id="stepOut" type="button" disabled>Шаг наружу</button>
+          <button id="returnToEvent" type="button" class="primary" disabled>К событию</button>
+        </div>
+        <label id="sourceSelection" hidden>
+          <span>Исходники</span>
+          <select id="sourceMode">
+            <option value="lab">Код стенда</option>
+            <option value="backend">Код основного backend</option>
+          </select>
+        </label>
+      </div>
+      <div id="frameNavigation" class="frame-navigation" hidden>
+        <nav aria-label="Цепочка вызовов"><ol id="framePath"></ol></nav>
+        <details id="framePicker">
+          <summary>Методы <span id="frameCount" class="quiet"></span></summary>
+          <ol id="frames" aria-label="Методы выбранного события"></ol>
+        </details>
+      </div>
+      <p id="backendContext" class="quiet backend-context" hidden>Код для сравнения. Событие и снимок БД записаны стендом.</p>
+      <div id="codeMeta" class="code-meta" hidden>
+        <p id="codeHeader" class="code-header quiet"></p>
+        <div class="code-location">
+          <span id="codeRange" class="code-range"></span>
+          <span id="codePosition" class="code-position" aria-live="polite"></span>
+        </div>
+      </div>
+      <pre id="sourceCode" tabindex="0" aria-label="Исходник метода" aria-describedby="codeRange">Выберите шаг, чтобы открыть исходный метод.</pre>
+      <section id="callStack" class="call-stack" aria-labelledby="callStackTitle" hidden>
+        <header class="stack-heading">
+          <div>
+            <h3 id="callStackTitle">Стек вызовов <span id="stackStep" class="tag"></span></h3>
+            <p id="stackContext" class="stack-context" hidden></p>
+          </div>
+          <span class="quiet">Начало в трассе</span>
+        </header>
+        <ol id="stackFrames"></ol>
+      </section>
+      <div id="methodHint" class="method-hint" hidden>
+        <strong id="hintMethod"></strong>
+        <p id="hintText"></p>
+      </div>
+    </section>
+  </div>
+</main>
+<div id="columnHint" class="column-hint" role="tooltip" hidden>
+  <strong id="columnName"></strong>
+  <p id="columnPurpose"></p>
+  <span id="columnState" class="column-state"></span>
+  <code id="columnSource" class="column-source" hidden></code>
+  <p id="columnNote" class="quiet" hidden></p>
+  <div id="columnCluster" class="column-cluster" hidden>
+    <strong id="columnClusterLevel"></strong>
+    <p id="columnClusterReason"></p>
+  </div>
+</div>
+</body>
+</html>

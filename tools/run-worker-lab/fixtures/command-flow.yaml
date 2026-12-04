@@ -1,0 +1,53 @@
+id: run-worker-lab-command
+version: "1.0"
+canonical_name: run-worker-lab-command@1.0
+title: Команды и Git
+description: Две команды записывают и проверяют файл перед публикацией ветки.
+start_node_id: prepare
+failure_node_id: terminal
+multirepository: true
+fail_on_missing_declared_output: true
+fail_on_missing_expected_mutation: true
+
+nodes:
+  - id: prepare
+    title: Записать файл
+    type: command
+    routing_type: static
+    execution_context: []
+    idempotent: true
+    instruction: |
+      set -eu
+      mkdir -p app/src
+      printf 'run-worker-lab\n' > app/src/smoke.txt
+    produced_artifacts:
+      - { scope: project, path: 'app:src/smoke.txt', required: true }
+    expected_mutations: []
+    on_success:
+      transition: verify
+
+  - id: verify
+    title: Проверить содержимое
+    type: command
+    routing_type: static
+    execution_context:
+      - { type: artifact_ref, required: true, scope: project, transfer_mode: by_ref,
+          node_id: prepare, path: 'app:src/smoke.txt' }
+    idempotent: true
+    instruction: |
+      set -eu
+      test "$(cat app/src/smoke.txt)" = run-worker-lab
+      digest=$(shasum -a 256 app/src/smoke.txt | cut -d ' ' -f1)
+      printf 'verified %s\n' "$digest" > app/src/smoke-check.txt
+    produced_artifacts:
+      - { scope: project, path: 'app:src/smoke-check.txt', required: true }
+    expected_mutations: []
+    on_success:
+      transition: terminal
+
+  - id: terminal
+    title: Завершить Run
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []

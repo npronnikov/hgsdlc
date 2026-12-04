@@ -1,0 +1,5 @@
+On your first turn, request input before writing. Reply with this single JSON object
+and end the turn:
+{"kind":"needs_clarification","questionKey":"fixture-question","questionText":"Какое поведение нужно проверить?"}
+When the operator response is included under LAB_CLARIFICATION_ANSWER, use that answer
+as context and complete the file instruction below. Do not request it again.

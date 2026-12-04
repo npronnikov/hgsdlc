@@ -1,0 +1,666 @@
+"""Exercise the panel, two copied HGSDLC JVMs, real files/Git, and an independent PostgreSQL observer."""
+
+import base64
+import concurrent.futures
+import contextlib
+import hashlib
+import json
+import os
+import secrets
+import shlex
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "runtime"))
+from verify import Api, JAR, LAB, LOOPBACK, Postgres, REQUIREMENTS, command, port, stop_process, until
+
+FIRST = "dc1/run-0"
+SECOND = "dc1/run-1"
+CLUSTER_JAR = Path(os.getenv("LAB_CLUSTER_TEST_JAR", str(LAB / "build/runtime/cluster/build/libs" / JAR)))
+PANEL_JAR = Path(os.getenv("LAB_PANEL_TEST_JAR", str(LAB / "lab-control/build/libs/lab-control.jar")))
+
+
+class Panel:
+    def __init__(self, resources, root, qwen=False, load_flow=True, acp_command=None):
+        self.root = root
+        self.java = os.getenv("LAB_TEST_JAVA") or str(Path(os.environ["JAVA_HOME"]) / "bin/java")
+        self.db = Postgres(resources, root, self.java, CLUSTER_JAR)
+        self.db.sql("postgres", "CREATE DATABASE worker_cluster")
+        observer_password = secrets.token_hex(24)
+        self.db.sql("worker_cluster", f"""
+            CREATE ROLE lab_observer LOGIN PASSWORD '{observer_password}';
+            ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO lab_observer
+        """)
+        test_worker_env = {
+            "LAB_WORKER_TEST_CONTROLS": "true", "LAB_WORKER_POLL_MS": "250",
+            "LAB_WORKER_STALE_MS": "2500", "LAB_OBSERVER_USER": "lab_observer",
+            "LAB_OBSERVER_PASSWORD": observer_password, "LAB_DB_USER": "worker_lab",
+            "LAB_JDBC_URL": self.db.url("worker_cluster"), "LAB_ROOT": str(root / "panel"),
+            "LAB_WORKER_JAR": str(CLUSTER_JAR), "LAB_WORKERS": "2",
+            "LAB_ACP_COMMAND": acp_command or (os.getenv("LAB_QWEN_COMMAND", "qwen --acp --yolo") if qwen
+                else shlex.join([sys.executable, str(LAB / "runtime/acp_fixture.py")])),
+        }
+        address = port()
+        with (root / "panel.log").open("w") as log:
+            self.process = subprocess.Popen([self.java, LOOPBACK, "-Xmx384m", "-XX:ActiveProcessorCount=2",
+                                             "-jar", str(PANEL_JAR), f"--server.port={address}"],
+                                            cwd=LAB, env={**self.db.env, **test_worker_env},
+                                            stdout=log, stderr=subprocess.STDOUT)
+        resources.callback(stop_process, self.process)
+        self.api = Api(f"http://127.0.0.1:{address}")
+        try:
+            for worker in (FIRST, SECOND):
+                self.wait_worker(worker)
+        except (RuntimeError, AssertionError):
+            self.log_tail()
+            raise
+        self.project = self.api.get("/lab/projects")[0]["id"]
+        if not load_flow:
+            return
+        _, content = self.api.request("GET", "/fixture-flow.yaml")
+        self.yaml = content.decode()
+        flow_id = "run-worker-lab-runtime"
+        self.flow = self.expect(self.ingress("POST", f"/api/flows/{flow_id}/save", {
+            "flow_id": flow_id, "flow_yaml": self.yaml, "scope": "team", "coding_agent": "qwen",
+            "platform_code": "BACK", "lifecycle_status": "active", "publish": True, "release": False,
+            "resource_version": 0,
+        }, key=str(uuid.uuid4())), 200)["canonical_name"]
+
+    @staticmethod
+    def expect(reply, code):
+        status, body = reply
+        assert status == code, (status, body)
+        return body.get("data", body) if isinstance(body, dict) else body
+
+    def ingress(self, method, path, body=None, *, worker=SECOND, key=None, file=None):
+        return self.api.request("POST", "/lab/request", {"worker": worker, "method": method,
+                                                       "path": path, "body": body, "key": key, "file": file})
+
+    def wait_worker(self, worker, previous=None):
+        def ready():
+            if self.process.poll() is not None:
+                raise RuntimeError("Panel JVM stopped during startup")
+            try:
+                status, body = self.ingress("GET", "/api/worker", worker=worker)
+                if status != 200:
+                    return None
+                data = self.expect((status, body), 200)
+                return data if data.get("ready") and data.get("incarnation") != previous else None
+            except (OSError, ValueError):
+                return None
+        return until(ready, 65)
+
+    def restart(self, worker=FIRST):
+        incarnation = self.wait_worker(worker)["incarnation"]
+        self.api.post("/lab/nodes/restart", {"worker": worker, "crash": True})
+        return self.wait_worker(worker, incarnation)
+
+    def arm(self, point, worker=FIRST):
+        return self.barrier(point, "POST", worker)
+
+    def release(self, point, worker=FIRST):
+        return self.barrier(point, "DELETE", worker)
+
+    def barrier(self, point, method="GET", worker=FIRST):
+        return self.expect(self.ingress(method, "/api/lab/internal/barriers/" + point, worker=worker), 200)
+
+    def reached(self, point, worker=FIRST):
+        def reached():
+            data = self.barrier(point, worker=worker)
+            return data if data["status"] == "REACHED" else None
+        return until(reached, 20)
+
+    def create(self, *, mode="local", key=None, worker=SECOND, feature="Verify the bytes of requirements.md"):
+        return self.expect(self.ingress("POST", f"/api/projects/{self.project}/runs", {
+            "flow_canonical_name": self.flow, "feature_request": feature,
+            "debug_mode": False, "publish_mode": mode, "repository_aliases": ["app", "lib"],
+            "ai_session_mode": "isolated_attempt_sessions",
+        }, key=key or str(uuid.uuid4()), worker=worker), 201)
+
+    def observe(self, run_id):
+        return self.api.get(f"/lab/runs/{run_id}/observations")
+
+    def state(self, run_id, status, seconds=100):
+        def lookup():
+            view = self.expect(self.ingress("GET", f"/api/runs/{run_id}"), 200)
+            if view["status"] == status:
+                return view
+            if view["status"] in {"failed", "publish_failed", "cancelled", "crashed"}:
+                raise AssertionError(f"Run reached {view['status']}: {view.get('error_code')} {view.get('error_message')}")
+            return None
+        return until(lookup, seconds)
+
+    def gate(self, run_id, kind, previous=None):
+        def read():
+            state = self.state(run_id, "waiting_gate", 220)
+            gate = state["current_gate"]
+            return gate if gate["gate_kind"] == kind and gate["gate_id"] != previous else None
+        return until(read, 220)
+
+    def act(self, gate, action, fields, *, key=None, worker=SECOND):
+        return self.ingress("POST", f"/api/gates/{gate['gate_id']}/{action}",
+                            {"expected_gate_version": gate["resource_version"], **fields},
+                            key=key or str(uuid.uuid4()), worker=worker)
+
+    def answer(self, gate):
+        return self.expect(self.act(gate, "answer", {"text": "Test an empty line and UTF-8 bytes."}), 202)
+
+    def upload(self, gate, content=REQUIREMENTS, *, worker=SECOND):
+        return self.act(gate, "submit-input", {"artifacts": [{
+            "artifact_key": "requirements", "path": "requirements.md", "scope": "run",
+            "content_base64": base64.b64encode(content).decode(),
+        }]}, worker=worker)
+
+    def origin(self, alias="app"):
+        return self.root / "panel/fixtures" / (alias + ".git")
+
+    def log_tail(self):
+        for log in [self.root / "panel.log", *self.root.glob("panel/workers/*/*/worker.log")]:
+            if log.exists():
+                lines = [line for line in log.read_text(errors="replace").splitlines()
+                         if "rendered_prompt" not in line and "password=" not in line]
+                diagnostics = [line for line in lines if "Caused by:" in line or "APPLICATION FAILED" in line]
+                print(f"{log}\n" + "\n".join(diagnostics[-8:] + lines[-15:]), file=sys.stderr)
+
+
+class PanelTestCase(unittest.TestCase):
+    def tearDown(self):
+        outcome = self._outcome.result
+        failures = outcome.failures + outcome.errors
+        failures.extend(getattr(self._outcome, "errors", ()))
+        if any(test is self and failure for test, failure in failures):
+            self.panel.log_tail()
+
+
+class ClusterRuntimeTest(PanelTestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.resources = contextlib.ExitStack()
+        cls.addClassCleanup(cls.resources.close)
+        directory = cls.resources.enter_context(tempfile.TemporaryDirectory(prefix="worker-cluster-", dir="/tmp"))
+        cls.root = Path(directory).resolve()
+        cls.panel = Panel(cls.resources, cls.root, qwen=os.getenv("LAB_TEST_REAL_QWEN") == "1")
+
+    def setUp(self):
+        def healthy():
+            rows = self.panel.api.get("/lab/nodes")["registry"]
+            return len(rows) == 2 and all(row["ready"] and row["heartbeat_age"] < 0.9 for row in rows)
+        until(healthy, 10)
+
+    def test_01_flow_sessions_versions_and_git(self):
+        panel = self.panel
+        key = str(uuid.uuid4())
+        created = panel.create(mode="branch", key=key)
+        run_id = created["run_id"]
+        self.assertEqual(created, panel.create(mode="branch", key=key, worker=FIRST))
+        question = panel.gate(run_id, "ai_clarification")
+        initial = panel.observe(run_id)
+        self.assertEqual(FIRST, initial["runs"][0]["worker_id"])
+        self.assertEqual(1, initial["runs"][0]["assignment_version"])
+        self.assertEqual(2, len(initial["run_repository_source"]))
+        attempt = initial["node_executions"][0]
+        self.assertEqual("WAITING_GATE", attempt["status"])
+        self.assertTrue(attempt["agent_session_id"])
+        self.assertEqual(attempt["id"], question["node_execution_id"])
+
+        key = str(uuid.uuid4())
+        answer = {"text": "Проверить пустую строку."}
+        accepted = panel.expect(panel.act(question, "answer", answer, key=key), 202)
+        self.assertEqual(accepted, panel.expect(panel.act(question, "answer", answer, key=key, worker=FIRST), 202))
+        self.assertEqual(409, panel.act(question, "answer", {"text": "Другое"}, key=key, worker=FIRST)[0])
+        input_gate = panel.gate(run_id, "human_input")
+        self.assertNotEqual(attempt["id"], input_gate["node_execution_id"])
+        with concurrent.futures.ThreadPoolExecutor() as threads:
+            candidates = [(SECOND, REQUIREMENTS), (FIRST, REQUIREMENTS + b"\n")]
+            submitted = list(threads.map(lambda pair: panel.upload(input_gate, pair[1], worker=pair[0]), candidates))
+        self.assertEqual([202, 409], sorted(status for status, _ in submitted))
+        content = candidates[0 if submitted[0][0] == 202 else 1][1]
+        digest = hashlib.sha256(content).hexdigest()
+
+        gate = panel.gate(run_id, "human_approval")
+        workspace = Path(panel.observe(run_id)["runs"][0]["workspace_root"])
+        self.assertEqual(content, (workspace / ".hgsdlc/nodes/requirements/attempt-1/requirements.md").read_bytes())
+        self.assertEqual(f"requirements-sha256={digest}\nrevision=1\n", (workspace / "app/src/result.txt").read_text())
+        file_route = f"/api/runs/{run_id}/file"
+        file_path = "app/README.md"
+        old_file = panel.expect(panel.ingress("GET", file_route, file=file_path), 200)
+        edit = {"content": old_file["content"] + "Edited by the operator.\n", "base_hash": old_file["hash"]}
+        saved = panel.expect(panel.ingress("PUT", file_route, edit, file=file_path), 200)
+        self.assertEqual(hashlib.sha256(edit["content"].encode()).hexdigest(), saved["hash"])
+        panel.expect(panel.ingress("PUT", file_route, edit, file=file_path), 409)
+        fresh = panel.expect(panel.ingress("GET", file_route, file=file_path, worker=FIRST), 200)
+        self.assertEqual(edit["content"], fresh["content"])
+        panel.restart()
+        resumed_gate = panel.gate(run_id, "human_approval")
+        self.assertEqual((gate["gate_id"], gate["resource_version"]),
+                         (resumed_gate["gate_id"], resumed_gate["resource_version"]))
+        self.assertEqual(edit["content"], (workspace / "app/README.md").read_text())
+        comment_key = str(uuid.uuid4())
+        discussion = f"/api/runtime/gates/{gate['gate_id']}/review-comments"
+        comment = {"body": "Review the format of the second line", "client_request_id": comment_key}
+        original = panel.expect(panel.ingress("POST", discussion, comment, key=comment_key), 200)
+        self.assertEqual(original, panel.expect(panel.ingress("POST", discussion, comment, key=comment_key, worker=FIRST), 200))
+        rework = {"instruction": "Set the second line to revision=2.", "keep_changes": True, "session_policy": "new_session"}
+        panel.expect(panel.act(gate, "request-rework", {**rework, "expected_discussion_version": gate["discussion_version"]}), 409)
+        refreshed = panel.gate(run_id, "human_approval")
+        self.assertEqual(gate["discussion_version"] + 1, refreshed["discussion_version"])
+        candidates = [(SECOND, "Review A"), (FIRST, "Review B")]
+
+        def rework_from(candidate):
+            worker, comment = candidate
+            return panel.act(refreshed, "request-rework", {
+                **rework, "comment": comment, "expected_discussion_version": refreshed["discussion_version"],
+            }, worker=worker)
+        with concurrent.futures.ThreadPoolExecutor() as threads:
+            decisions = list(threads.map(rework_from, candidates))
+        self.assertEqual([202, 409], sorted(status for status, _ in decisions))
+        winner, winning_comment = candidates[0 if decisions[0][0] == 202 else 1]
+        self.assertEqual(409, panel.act(gate, "approve", {"comment": "Old gate"}, worker=FIRST)[0])
+        new_gate = panel.gate(run_id, "human_approval", gate["gate_id"])
+
+        origin = str(panel.origin())
+        ref = f"refs/heads/run/{run_id}"
+        original_sha = command("git", "--git-dir", origin, "rev-parse", "refs/heads/main")
+        command("git", "--git-dir", origin, "update-ref", ref, original_sha)
+        panel.arm("AFTER_PUSH")
+        panel.expect(panel.act(new_gate, "approve", {"comment": "Digest confirmed"}), 202)
+        panel.reached("AFTER_PUSH")
+        pending = panel.observe(run_id)
+        effect = next(item for item in pending["run_effect"] if item["effect_kind"] == "GIT_PUSH" and item["effect_key"] == "app")
+        self.assertEqual("PERMITTED", effect["state"])
+        published_sha = command("git", "--git-dir", origin, "rev-parse", ref)
+        self.assertEqual((ref, original_sha, published_sha),
+                         tuple(effect["evidence"][key] for key in ("ref", "remote_before", "wanted_sha")))
+        command("git", "--git-dir", origin, "update-ref", ref, original_sha, published_sha)
+
+        panel.restart()
+        run_path = f"/api/runs/{run_id}"
+        interrupted = panel.expect(panel.ingress("GET", run_path), 200)
+        self.assertEqual(("publish_failed", "PUBLISH_INTERRUPTED"), (interrupted["status"], interrupted.get("error_code")))
+        self.assertEqual(original_sha, command("git", "--git-dir", origin, "rev-parse", ref))
+        receive_log = panel.origin() / "lab-receive.log"
+        delivery = f"{original_sha} {published_sha} {ref}"
+        self.assertEqual(1, receive_log.read_text().splitlines().count(delivery))
+
+        panel.expect(panel.ingress("POST", run_path + "/publish/retry"), 200)
+        panel.state(run_id, "completed")
+
+        result = panel.observe(run_id)
+        expected = ["ai1", "requirements", "ai2", "approval", "ai2", "approval", "verify-a", "terminal"]
+        self.assertEqual(expected, [node["node_id"] for node in result["node_executions"]])
+        self.assertEqual([1, 2], [node["attempt_no"] for node in result["node_executions"] if node["node_id"] == "ai2"])
+        self.assertEqual(["SUBMITTED", "SUBMITTED", "REWORK_REQUESTED", "APPROVED"], [item["status"] for item in result["gate_instances"]])
+        review_request, = [item for item in result["run_gate_request"] if item["action"] == "REWORK"]
+        self.assertEqual((winner, "APPLIED"), (review_request["ingress_worker"], review_request["state"]))
+        self.assertEqual(winning_comment, json.loads(result["gate_instances"][2]["payload_json"])["comment"])
+        self.assertEqual(digest, result["run_input_blob"][0]["sha256"])
+        prompts = [effect for effect in result["run_effect"] if effect["effect_kind"] == "ACP_PROMPT" and effect["node_execution_id"] == attempt["id"]]
+        self.assertEqual([attempt["agent_session_id"]] * 2, [item["evidence"]["session_id"] for item in prompts])
+        self.assertTrue(all(effect["state"] == "CONFIRMED" for effect in result["run_effect"]))
+        self.assertEqual("terminal", result["runs"][0]["current_node_id"])
+        self.assertEqual(2, receive_log.read_text().splitlines().count(delivery))
+        self.assertEqual(f"verified-a {digest}", command("git", "--git-dir", origin, "show", ref + ":src/command-a.txt"))
+        self.assertEqual(f"requirements-sha256={digest}\nrevision=2",
+                         command("git", "--git-dir", origin, "show", ref + ":src/result.txt"))
+        traced = panel.api.get("/lab/requests")
+        input_traces = [item for item in traced if item["gateId"] == input_gate["gate_id"]
+                        and item["path"].endswith("/submit-input")]
+        self.assertEqual([202, 409], sorted(item["result"]["status"] for item in input_traces))
+        accepted_trace = next(item for item in input_traces if item["result"]["status"] == 202)
+        details = panel.api.get(f"/lab/requests/{accepted_trace['id']}")
+        self.assertEqual(FIRST, details["run"]["worker_id"])
+        self.assertEqual(("APPLIED", FIRST), (details["receipt"]["state"], details["receipt"]["applied_by"]))
+        changes = panel.api.get(f"/lab/db/activity?run={run_id}")
+        self.assertTrue(any(row["event"] == "run_effect.update" and row["value"] == "CONFIRMED" for row in changes))
+        print(f"YAML run {run_id} finished as COMPLETED, requirements {digest}, Git {ref} {published_sha}", flush=True)
+
+    def test_02_timer_picks_up_lost_wake(self):
+        panel = self.panel
+        panel.arm("WAKE", SECOND)
+        try:
+            run_id = panel.create()["run_id"]
+            panel.reached("WAKE", SECOND)
+            panel.gate(run_id, "ai_clarification")
+            trace = panel.api.get(f"/lab/runs/{run_id}/trace")
+            self.assertTrue(any(event["event"] == "wake_dropped" for event in trace))
+            self.assertTrue(any(event["event"] == "workspace_ready" and event["worker_id"] == FIRST for event in trace))
+            panel.expect(panel.ingress("POST", f"/api/runs/{run_id}/cancel"), 202)
+            panel.state(run_id, "cancelled")
+        finally:
+            panel.release("WAKE", SECOND)
+
+    def test_03_created_transfer_rejects_late_workspace(self):
+        panel = self.panel
+        panel.arm("BEFORE_READY")
+        run_id = panel.create()["run_id"]
+        self.assertEqual(run_id, panel.reached("BEFORE_READY")["run_id"])
+        previous = panel.observe(run_id)["runs"][0]
+        self.assertEqual(("CREATED", FIRST, 1), (previous["status"], previous["worker_id"], previous["assignment_version"]))
+        panel.arm("HEARTBEAT")
+        try:
+            gate = panel.gate(run_id, "ai_clarification")
+            current = panel.observe(run_id)["runs"][0]
+            self.assertEqual((SECOND, 2), (current["worker_id"], current["assignment_version"]))
+            self.assertNotEqual(previous["workspace_root"], current["workspace_root"])
+            self.assertTrue((Path(current["workspace_root"]) / ".hgsdlc/ready.json").is_file())
+            panel.release("BEFORE_READY")
+            trace = until(lambda: [entry for entry in panel.api.get(f"/lab/runs/{run_id}/trace")
+                                   if entry["event"] == "workspace_ready_rejected"], 15)
+            self.assertEqual(FIRST, trace[0]["worker_id"])
+            self.assertIn("assignment_version=1", trace[0]["condition"])
+            self.assertEqual(gate["node_execution_id"], panel.observe(run_id)["node_executions"][0]["id"])
+            self.assertEqual(2, panel.observe(run_id)["runs"][0]["assignment_version"])
+            panel.expect(panel.ingress("POST", f"/api/runs/{run_id}/cancel", worker=FIRST), 202)
+            panel.state(run_id, "cancelled")
+        finally:
+            panel.release("BEFORE_READY")
+            panel.release("HEARTBEAT")
+
+    def test_04_stop_during_checkout(self):
+        panel = self.panel
+        panel.arm("BEFORE_READY")
+        run_id = panel.create()["run_id"]
+        try:
+            self.assertEqual(run_id, panel.reached("BEFORE_READY")["run_id"])
+            def busy_worker():
+                rows = panel.api.get("/lab/nodes")["registry"]
+                return next((row for row in rows if row["worker_id"] == FIRST and row["executor_active"] > 0), None)
+            pool = until(busy_worker, 8)
+            self.assertLessEqual(pool["executor_active"], pool["executor_threads"])
+            self.assertLessEqual(pool["executor_threads"], pool["capacity"])
+            reply = panel.expect(panel.ingress("POST", f"/api/runs/{run_id}/cancel"), 202)
+            self.assertEqual("stopping", reply["status"])
+            panel.state(run_id, "cancelled")
+            rows = panel.observe(run_id)
+            self.assertFalse(rows["node_executions"])
+            self.assertIsNone(rows["runs"][0]["workspace_ready_hash"])
+            self.assertEqual("admin", rows["runs"][0]["stop_requested_by"])
+        finally:
+            panel.release("BEFORE_READY")
+
+    def test_05_recovery_after_sent_prompt(self):
+        panel = self.panel
+        panel.arm("AFTER_PROMPT")
+        run_id = panel.create()["run_id"]
+        self.assertEqual(run_id, panel.reached("AFTER_PROMPT")["run_id"])
+        before = panel.observe(run_id)
+        self.assertTrue(before["node_executions"][0]["agent_session_id"])
+        self.assertEqual("PERMITTED", before["run_effect"][0]["state"])
+        panel.restart()
+        panel.state(run_id, "crashed")
+        crashed = panel.observe(run_id)
+        self.assertEqual("UNKNOWN", crashed["run_effect"][0]["state"])
+        self.assertEqual("CRASHED", crashed["node_executions"][0]["status"])
+        previous = crashed["node_executions"][0]
+        path = f"/api/runs/{run_id}/recover"
+        decision = {
+            "expected_run_version": crashed["runs"][0]["resource_version"],
+            "expected_execution_id": previous["id"],
+            "allow_uncertain_replay": True,
+            "reason": "The fixture may have received the first prompt. Allow one new attempt.",
+        }
+        panel.expect(panel.ingress("POST", path), 409)
+        panel.expect(panel.ingress("POST", path, {**decision, "expected_run_version": decision["expected_run_version"] - 1}), 409)
+        panel.arm("BEFORE_ATTEMPT")
+        try:
+            receipt = panel.expect(panel.ingress("POST", path, decision), 200)
+            self.assertEqual("queued", receipt["status"])
+            self.assertEqual(run_id, panel.reached("BEFORE_ATTEMPT")["run_id"])
+            queued = panel.observe(run_id)
+            self.assertEqual("QUEUED", queued["runs"][0]["status"])
+            self.assertEqual(previous["id"], queued["runs"][0]["retry_source_execution_id"])
+            self.assertEqual(1, len(queued["node_executions"]))
+            panel.expect(panel.ingress("POST", path, decision), 409)
+        finally:
+            panel.release("BEFORE_ATTEMPT")
+        panel.gate(run_id, "ai_clarification")
+        after = panel.observe(run_id)
+        self.assertEqual(["CRASHED", "WAITING_GATE"], [row["status"] for row in after["node_executions"]])
+        self.assertEqual([1, 2], [row["attempt_no"] for row in after["node_executions"]])
+        self.assertEqual(previous["id"], after["node_executions"][1]["retry_of_execution_id"])
+        self.assertIsNone(after["runs"][0]["retry_source_execution_id"])
+        self.assertNotEqual(before["node_executions"][0]["agent_session_id"], after["node_executions"][1]["agent_session_id"])
+        admission, = [event for event in after["audit_events"] if event["event_type"] == "run_crash_recovery_requested"]
+        effect, = after["run_effect"]
+        self.assertEqual(before["run_effect"][0]["id"], effect["id"])
+        self.assertEqual(before["run_effect"][0]["effect_key"], effect["effect_key"])
+        self.assertEqual("CONFIRMED", effect["state"])
+        self.assertEqual(after["node_executions"][1]["id"], effect["node_execution_id"])
+        self.assertEqual("admin", admission["actor_id"])
+        details = json.loads(admission["payload_json"])
+        self.assertEqual(details["decision_id"], effect["last_delivery_decision_id"])
+        self.assertEqual(decision["reason"], details["reason"])
+        panel.expect(panel.ingress("POST", f"/api/runs/{run_id}/cancel"), 202)
+        panel.state(run_id, "cancelled")
+
+    def test_06_input_survives_owner_restart_after_file_write(self):
+        panel = self.panel
+        run_id = panel.create()["run_id"]
+        panel.answer(panel.gate(run_id, "ai_clarification"))
+        gate = panel.gate(run_id, "human_input")
+        panel.arm("AFTER_INPUT_WRITE")
+        panel.expect(panel.upload(gate), 202)
+        self.assertEqual(run_id, panel.reached("AFTER_INPUT_WRITE")["run_id"])
+        before = panel.observe(run_id)
+        self.assertEqual("ACCEPTED", before["run_gate_request"][-1]["state"])
+        root = Path(before["runs"][0]["workspace_root"])
+        self.assertEqual(REQUIREMENTS, (root / ".hgsdlc/nodes/requirements/attempt-1/requirements.md").read_bytes())
+        panel.restart()
+        panel.gate(run_id, "human_approval")
+        after = panel.observe(run_id)
+        self.assertEqual("APPLIED", after["run_gate_request"][-1]["state"])
+        self.assertEqual(1, sum(row["kind"] == "HUMAN_INPUT" for row in after["artifact_versions"]))
+        panel.expect(panel.ingress("POST", f"/api/runs/{run_id}/cancel"), 202)
+        panel.state(run_id, "cancelled")
+
+    def test_07_restart_before_attempt_permission(self):
+        panel = self.panel
+        panel.arm("BEFORE_ATTEMPT")
+        run_id = panel.create()["run_id"]
+        self.assertEqual(run_id, panel.reached("BEFORE_ATTEMPT")["run_id"])
+        before = panel.observe(run_id)
+        self.assertEqual("QUEUED", before["runs"][0]["status"])
+        self.assertEqual([], before["node_executions"])
+        self.assertEqual([], before["run_effect"])
+        panel.restart()
+        panel.gate(run_id, "ai_clarification")
+        self.assertEqual([1], [row["attempt_no"] for row in panel.observe(run_id)["node_executions"]])
+        panel.expect(panel.ingress("POST", f"/api/runs/{run_id}/cancel"), 202)
+        panel.state(run_id, "cancelled")
+
+    def test_08_external_dispatch_recovery_belongs_to_owner(self):
+        panel = self.panel
+        run_id = panel.create()["run_id"]
+        panel.gate(run_id, "ai_clarification")
+        observed = panel.observe(run_id)
+        owner = observed["runs"][0]["worker_id"]
+        foreign = SECOND if owner == FIRST else FIRST
+        attempt = observed["node_executions"][0]["id"]
+        execution, binding = uuid.uuid4(), uuid.uuid4()
+        panel.db.sql("worker_cluster", f"""
+            UPDATE runs SET status='WAITING_EXTERNAL_GATE' WHERE id='{run_id}';
+            INSERT INTO external_adapter_config(id, project_id, provider_type, display_name, active_display_name,
+                    config_yaml, config_sha256, secret_ref, status, created_at, updated_at)
+                VALUES ('jenkins@dispatch-probe', '{panel.project}', 'jenkins', 'Dispatch probe', 'Dispatch probe',
+                    '', repeat('0', 64), 'test-only', 'ACTIVE', now(), now());
+            INSERT INTO run_external_gate_binding(id, run_id, node_id, adapter_id, config_yaml,
+                    config_sha256, binding_source, bound_at)
+                VALUES ('{binding}', '{run_id}', 'external', 'jenkins@dispatch-probe', '', repeat('0', 64), 'AUTO_SINGLE', now());
+            INSERT INTO external_gate_execution(id, run_id, node_execution_id, node_id, binding_id, adapter_id,
+                    provider_type, completion_mode, status, deadline_at, started_at, updated_at, dispatch_attempts)
+                VALUES ('{execution}', '{run_id}', '{attempt}', 'external', '{binding}', 'jenkins@dispatch-probe',
+                    'jenkins', 'POLLING', 'DISPATCHING', now() + interval '10 minute', now(), now(), 1);
+        """)
+
+        def dispatch():
+            return panel.db.rows("worker_cluster", f"""
+                SELECT status, resource_version, dispatch_attempts FROM external_gate_execution WHERE id='{execution}'
+            """)[0]
+
+        panel.restart(owner)
+        until(lambda: dispatch()["status"] == "DELIVERY_UNKNOWN", 20)
+        # Model a new in-flight dispatch once the owner's startup scan has finished.
+        panel.db.sql("worker_cluster", f"""
+            UPDATE external_gate_execution SET status='DISPATCHING', error_code=null, resource_version=resource_version+1
+                WHERE id='{execution}'
+        """)
+        before = dispatch()
+        panel.restart(foreign)
+        # Allow the foreign JVM's scheduled startup recovery to run.
+        time.sleep(6)
+        self.assertEqual(before, dispatch())
+        panel.restart(owner)
+        recovered = until(lambda: (row if (row := dispatch())["status"] == "DELIVERY_UNKNOWN" else None), 20)
+        self.assertEqual(1, recovered["dispatch_attempts"])
+        self.assertEqual(before["resource_version"] + 1, recovered["resource_version"])
+        panel.expect(panel.ingress("POST", f"/api/runs/{run_id}/cancel"), 202)
+        panel.state(run_id, "cancelled")
+
+
+class AcpStartupTest(PanelTestCase):
+    @classmethod
+    def setUpClass(cls):
+        resources = contextlib.ExitStack()
+        cls.addClassCleanup(resources.close)
+        cls.root = Path(resources.enter_context(tempfile.TemporaryDirectory(prefix="acp-startup-", dir="/tmp")))
+        command = shlex.join([sys.executable, str(Path(__file__).with_name("slow_acp_initialize.py").resolve()),
+                              str(cls.root), str(LAB / "runtime/acp_fixture.py")])
+        cls.panel = Panel(resources, cls.root, acp_command=command)
+        # Leave one READY worker so both Runs compete for ACP slots in the same JVM.
+        cls.panel.api.post("/lab/nodes/stop", {"worker": SECOND, "crash": False})
+
+    def hold_initialize(self):
+        (self.root / "held.json").unlink(missing_ok=True)
+        (self.root / "hold-next-initialize").touch()
+        run_id = self.panel.create(worker=FIRST)["run_id"]
+        marker = self.root / "held.json"
+        held = until(lambda: json.loads(marker.read_text()) if marker.is_file() else None, 20)
+        self.assertEqual(run_id, held["run_id"])
+        self.assertEqual(held["group"], held["child_group"])
+        observation = self.panel.observe(run_id)
+        self.assertEqual("QUEUED", observation["runs"][0]["status"])
+        self.assertIsNone(observation["runs"][0]["acp_process_pid"])
+        self.assertEqual([], observation["node_executions"])
+        return held
+
+    @staticmethod
+    def alive(pid):
+        result = subprocess.run(["ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True, check=False)
+        return result.returncode == 0 and not result.stdout.strip().startswith("Z")
+
+    def state(self, run_id, status):
+        def find():
+            row = self.panel.observe(run_id)["runs"][0]
+            if row["status"] in {"FAILED", "CRASHED"}:
+                self.fail(f"{row['status']}: {row['error_code']} {row['error_message']}")
+            return row if row["status"] == status else None
+        return until(find, 20)
+
+    def cancel(self, run_id):
+        self.panel.expect(self.panel.ingress("POST", f"/api/runs/{run_id}/cancel", worker=FIRST), 202)
+        self.state(run_id, "CANCELLED")
+
+    def suspend_before_pid(self):
+        self.panel.arm("AFTER_ACP_SPAWN")
+        run_id = self.panel.create(worker=FIRST)["run_id"]
+        self.assertEqual(run_id, self.panel.reached("AFTER_ACP_SPAWN")["run_id"])
+        observed = self.panel.observe(run_id)
+        self.assertEqual("QUEUED", observed["runs"][0]["status"])
+        self.assertIsNone(observed["runs"][0]["acp_process_pid"])
+        self.assertEqual([], observed["node_executions"])
+        listing = subprocess.check_output(["ps", "-ax", "-o", "pid=", "-o", "stat=", "-o", "command="], text=True)
+        matches = [row.split(maxsplit=2) for row in listing.splitlines() if f"hgsdlc-acp-{run_id}_" in row]
+        self.assertEqual(1, len(matches))
+        pid, state, _ = matches[0]
+        self.assertTrue(state.startswith("T"), state)
+        return run_id, int(pid)
+
+    def test_parallel_initialize_and_independent_stop(self):
+        held = self.hold_initialize()
+        second = self.panel.create(worker=FIRST)["run_id"]
+        self.assertEqual(FIRST, self.state(second, "WAITING_GATE")["worker_id"])
+        self.assertTrue(self.alive(held["pid"]))
+        self.assertTrue(self.alive(held["child_pid"]))
+        self.cancel(held["run_id"])
+        self.assertFalse(self.alive(held["pid"]))
+        self.assertFalse(self.alive(held["child_pid"]))
+        self.state(second, "WAITING_GATE")
+        self.cancel(second)
+
+    def test_restart_reaps_unregistered_attempt_and_descendant(self):
+        held = self.hold_initialize()
+        self.panel.api.post("/lab/nodes/start", {"worker": SECOND, "crash": False})
+        self.panel.wait_worker(SECOND)
+        self.assertTrue(self.alive(held["pid"]))
+        self.panel.restart(FIRST)
+        self.assertFalse(self.alive(held["pid"]))
+        self.assertFalse(self.alive(held["child_pid"]))
+        self.state(held["run_id"], "WAITING_GATE")
+        observed = self.panel.observe(held["run_id"])
+        self.assertEqual([1], [attempt["attempt_no"] for attempt in observed["node_executions"]])
+        self.cancel(held["run_id"])
+
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin spawns ACP suspended until the PID is saved")
+    def test_restart_reaps_suspended_launch_before_pid_is_saved(self):
+        run_id, old_pid = self.suspend_before_pid()
+        self.panel.restart(FIRST)
+        self.assertFalse(self.alive(old_pid))
+        self.state(run_id, "WAITING_GATE")
+        attempts = self.panel.observe(run_id)["node_executions"]
+        self.assertEqual([1], [attempt["attempt_no"] for attempt in attempts])
+        self.cancel(run_id)
+
+    @unittest.skipUnless(sys.platform == "darwin", "Darwin spawns ACP suspended until the PID is saved")
+    def test_stop_revokes_suspended_launch(self):
+        run_id, pid = self.suspend_before_pid()
+        try:
+            self.cancel(run_id)
+            self.assertFalse(self.alive(pid))
+            self.assertEqual([], self.panel.observe(run_id)["node_executions"])
+        finally:
+            self.panel.release("AFTER_ACP_SPAWN")
+
+
+if __name__ == "__main__":
+    if "--browser" in sys.argv:
+        with contextlib.ExitStack() as resources:
+            folder = resources.enter_context(tempfile.TemporaryDirectory(prefix="worker-cluster-ui-", dir="/tmp"))
+            panel = Panel(resources, Path(folder).resolve(), qwen="--qwen" in sys.argv, load_flow=False)
+            result = subprocess.run(["node", str(Path(__file__).with_name("runtime_panel_browser.cjs")), panel.api.address],
+                                    capture_output=True, text=True, timeout=240, check=False)
+            if result.returncode:
+                print(result.stderr, file=sys.stderr, end="")
+                panel.log_tail()
+                raise SystemExit(result.returncode)
+            observed = json.loads(result.stdout)
+            command_state = panel.observe(observed["command_run_id"])
+            assert [row["node_id"] for row in command_state["node_executions"]] == ["prepare", "verify", "terminal"]
+            assert {row["effect_kind"] for row in command_state["run_effect"]} == {"COMMAND", "GIT_PUSH"}
+            command_ref = "refs/heads/run/" + str(uuid.UUID(observed["command_run_id"]))
+            command_commit = command("git", "--git-dir", str(panel.origin()), "rev-parse", command_ref)
+            assert command("git", "--git-dir", str(panel.origin()), "show", command_ref + ":src/smoke-check.txt") == "verified " + observed["command_sha256"]
+            print(f"Command preset COMPLETED, Git {command_ref} {command_commit}")
+            ref = "refs/heads/run/" + str(uuid.UUID(observed["run_id"]))
+            actual = command("git", "--git-dir", str(panel.origin()), "rev-parse", ref)
+            assert command("git", "--git-dir", str(panel.origin()), "show", ref + ":src/command-a.txt") == "verified-a " + observed["sha256"]
+            assert command("git", "--git-dir", str(panel.origin()), "show", ref + ":README.md").endswith(observed["workspace_edit"])
+            qwen_state = panel.observe(observed["run_id"])
+            attempt_dir = Path(qwen_state["runs"][0]["workspace_root"]) / ".hgsdlc/nodes/ai2/attempt-2"
+            rework_prompt = (attempt_dir / "prompt.md").read_text()
+            assert "Set the second line to revision=2." in rework_prompt
+            assert ".hgsdlc/nodes/ai2/attempt-2/step-summary.json" in rework_prompt
+            summary_path = attempt_dir / "step-summary.json"
+            attempt, = [row for row in qwen_state["node_executions"] if row["node_id"] == "ai2" and row["attempt_no"] == 2]
+            if summary_path.is_file():
+                assert json.loads(summary_path.read_text()) == json.loads(attempt["step_summary_json"])
+            published = command("git", "--git-dir", str(panel.origin()), "ls-tree", "-r", "--name-only", ref)
+            assert all(not path.endswith("/step-summary.json") for path in published.splitlines())
+            print(f"AI2 attempt 2 prompt verified, summary file={summary_path.is_file()}, DB summary={bool(attempt['step_summary_json'])}")
+            print(f"Panel run COMPLETED, requirements {observed['sha256']}, Git {ref} {actual}")
+    else:
+        unittest.main(verbosity=2)

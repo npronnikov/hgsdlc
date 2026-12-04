@@ -1,0 +1,105 @@
+id: run-worker-lab-runtime
+version: "1.0"
+canonical_name: run-worker-lab-runtime@1.0
+title: Run Worker Lab
+description: Проверка входного артефакта, повторной попытки AI и перехода после одобрения.
+start_node_id: ai1
+failure_node_id: terminal
+multirepository: true
+fail_on_missing_declared_output: true
+fail_on_missing_expected_mutation: true
+
+nodes:
+  - id: ai1
+    title: Подготовить файл требований
+    type: ai
+    routing_type: static
+    execution_context: []
+    instruction: |
+      LAB_ACTION=seed_requirements
+      Write exactly `# Requirements` followed by a newline to the requirements.md
+      path listed under Output files, relative to the run workspace.
+      Leave both repositories untouched. Finish when the file is written.
+    produced_artifacts:
+      - { scope: run, path: requirements.md, required: true }
+    expected_mutations: []
+    on_success:
+      transition: requirements
+
+  - id: requirements
+    title: Загрузить requirements.md
+    type: human_input
+    execution_context:
+      - { type: artifact_ref, required: true, scope: run, transfer_mode: by_ref,
+          node_id: ai1, path: requirements.md, modifiable: true }
+    instruction: Загрузите содержимое requirements.md.
+    produced_artifacts:
+      - { scope: run, path: requirements.md, required: true, modifiable: true }
+    expected_mutations: []
+    on_submit:
+      transition: ai2
+    on_rework:
+      transition: ai2
+
+  - id: ai2
+    title: Вычислить SHA-256 принятых требований
+    type: ai
+    routing_type: static
+    execution_context:
+      - { type: artifact_ref, required: true, scope: run, transfer_mode: by_ref,
+          node_id: requirements, path: requirements.md }
+    instruction: |
+      LAB_ACTION=hash_requirements
+      Compute the lowercase SHA-256 of the exact bytes in the accepted run artifact
+      `.hgsdlc/nodes/requirements/attempt-1/requirements.md` using `shasum -a 256`.
+      Write `requirements-sha256=` followed by the digest as the first line of
+      `app/src/result.txt`. Create the parent directory if necessary.
+      <#assign review = step["approval"]!{} />
+      <#if review.rework_instruction?has_content>
+      Keep the digest on the first line and apply the review to the second line.
+      Review: ${review.rework_instruction}
+      <#else>
+      Write `revision=1` as the second line.
+      </#if>
+      End both lines with newlines. Change no other project files.
+    produced_artifacts:
+      - { scope: project, path: 'app:src/result.txt', required: true }
+    expected_mutations: []
+    on_success:
+      transition: approval
+
+  - id: approval
+    title: Проверить SHA-256
+    type: human_approval
+    execution_context:
+      - { type: artifact_ref, required: true, scope: project, transfer_mode: by_ref,
+          node_id: ai2, path: 'app:src/result.txt' }
+    review_artifacts: []
+    allowed_actions: [approve, rework]
+    on_approve:
+      transition: verify-a
+    on_rework:
+      transition: ai2
+
+  - id: verify-a
+    title: Проверить результат командой A
+    type: command
+    routing_type: static
+    execution_context: []
+    instruction: |
+      set -eu
+      digest=$(shasum -a 256 .hgsdlc/nodes/requirements/attempt-1/requirements.md | cut -d ' ' -f1)
+      test "$(head -n 1 app/src/result.txt)" = "requirements-sha256=$digest"
+      printf 'verified-a %s\n' "$digest" > app/src/command-a.txt
+    produced_artifacts:
+      - { scope: project, path: 'app:src/command-a.txt', required: true }
+    expected_mutations: []
+    on_success:
+      transition: terminal
+
+  - id: terminal
+    title: Завершить Run
+    type: terminal
+    execution_context: []
+    produced_artifacts: []
+    expected_mutations: []
