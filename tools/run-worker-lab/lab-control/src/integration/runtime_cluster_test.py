@@ -299,8 +299,12 @@ class ClusterRuntimeTest(PanelTestCase):
         self.assertEqual((winner, "APPLIED"), (review_request["ingress_worker"], review_request["state"]))
         self.assertEqual(winning_comment, json.loads(result["gate_instances"][2]["payload_json"])["comment"])
         self.assertEqual(digest, result["run_input_blob"][0]["sha256"])
-        prompts = [effect for effect in result["run_effect"] if effect["effect_kind"] == "ACP_PROMPT" and effect["node_execution_id"] == attempt["id"]]
-        self.assertEqual([attempt["agent_session_id"]] * 2, [item["evidence"]["session_id"] for item in prompts])
+        turns = [json.loads(event["payload_json"]) for event in result["audit_events"]
+                 if event["event_type"] == "agent_invocation_started" and event["node_execution_id"] == attempt["id"]]
+        self.assertEqual(2, len(turns))
+        self.assertEqual(attempt["agent_session_id"], turns[1]["session_id"])
+        self.assertEqual("clarification", turns[1]["resume_strategy"])
+        self.assertEqual({"GIT_PUSH"}, {effect["effect_kind"] for effect in result["run_effect"]})
         self.assertTrue(all(effect["state"] == "CONFIRMED" for effect in result["run_effect"]))
         self.assertEqual("terminal", result["runs"][0]["current_node_id"])
         self.assertEqual(2, receive_log.read_text().splitlines().count(delivery))
@@ -390,51 +394,32 @@ class ClusterRuntimeTest(PanelTestCase):
         self.assertEqual(run_id, panel.reached("AFTER_PROMPT")["run_id"])
         before = panel.observe(run_id)
         self.assertTrue(before["node_executions"][0]["agent_session_id"])
-        self.assertEqual("PERMITTED", before["run_effect"][0]["state"])
         panel.restart()
         panel.state(run_id, "crashed")
         crashed = panel.observe(run_id)
-        self.assertEqual("UNKNOWN", crashed["run_effect"][0]["state"])
-        self.assertEqual("CRASHED", crashed["node_executions"][0]["status"])
-        previous = crashed["node_executions"][0]
+        previous, = crashed["node_executions"]
+        self.assertEqual("CRASHED", previous["status"])
         path = f"/api/runs/{run_id}/recover"
-        decision = {
-            "expected_run_version": crashed["runs"][0]["resource_version"],
-            "expected_execution_id": previous["id"],
-            "allow_uncertain_replay": True,
-            "reason": "The fixture may have received the first prompt. Allow one new attempt.",
-        }
-        panel.expect(panel.ingress("POST", path), 409)
-        panel.expect(panel.ingress("POST", path, {**decision, "expected_run_version": decision["expected_run_version"] - 1}), 409)
         panel.arm("BEFORE_ATTEMPT")
         try:
-            receipt = panel.expect(panel.ingress("POST", path, decision), 200)
+            receipt = panel.expect(panel.ingress("POST", path, worker=SECOND), 200)
             self.assertEqual("queued", receipt["status"])
             self.assertEqual(run_id, panel.reached("BEFORE_ATTEMPT")["run_id"])
             queued = panel.observe(run_id)
             self.assertEqual("QUEUED", queued["runs"][0]["status"])
-            self.assertEqual(previous["id"], queued["runs"][0]["retry_source_execution_id"])
-            self.assertEqual(1, len(queued["node_executions"]))
-            panel.expect(panel.ingress("POST", path, decision), 409)
+            self.assertEqual([previous["id"]], [row["id"] for row in queued["node_executions"]])
+            panel.expect(panel.ingress("POST", path, worker=FIRST), 409)
         finally:
             panel.release("BEFORE_ATTEMPT")
         panel.gate(run_id, "ai_clarification")
         after = panel.observe(run_id)
         self.assertEqual(["CRASHED", "WAITING_GATE"], [row["status"] for row in after["node_executions"]])
         self.assertEqual([1, 2], [row["attempt_no"] for row in after["node_executions"]])
-        self.assertEqual(previous["id"], after["node_executions"][1]["retry_of_execution_id"])
-        self.assertIsNone(after["runs"][0]["retry_source_execution_id"])
         self.assertNotEqual(before["node_executions"][0]["agent_session_id"], after["node_executions"][1]["agent_session_id"])
+        self.assertEqual([], after["run_effect"])
         admission, = [event for event in after["audit_events"] if event["event_type"] == "run_crash_recovery_requested"]
-        effect, = after["run_effect"]
-        self.assertEqual(before["run_effect"][0]["id"], effect["id"])
-        self.assertEqual(before["run_effect"][0]["effect_key"], effect["effect_key"])
-        self.assertEqual("CONFIRMED", effect["state"])
-        self.assertEqual(after["node_executions"][1]["id"], effect["node_execution_id"])
         self.assertEqual("admin", admission["actor_id"])
-        details = json.loads(admission["payload_json"])
-        self.assertEqual(details["decision_id"], effect["last_delivery_decision_id"])
-        self.assertEqual(decision["reason"], details["reason"])
+        self.assertEqual("ai1", json.loads(admission["payload_json"])["resumed_node_id"])
         panel.expect(panel.ingress("POST", f"/api/runs/{run_id}/cancel"), 202)
         panel.state(run_id, "cancelled")
 
@@ -640,7 +625,7 @@ if __name__ == "__main__":
             observed = json.loads(result.stdout)
             command_state = panel.observe(observed["command_run_id"])
             assert [row["node_id"] for row in command_state["node_executions"]] == ["prepare", "verify", "terminal"]
-            assert {row["effect_kind"] for row in command_state["run_effect"]} == {"COMMAND", "GIT_PUSH"}
+            assert {row["effect_kind"] for row in command_state["run_effect"]} == {"GIT_PUSH"}
             command_ref = "refs/heads/run/" + str(uuid.UUID(observed["command_run_id"]))
             command_commit = command("git", "--git-dir", str(panel.origin()), "rev-parse", command_ref)
             assert command("git", "--git-dir", str(panel.origin()), "show", command_ref + ":src/smoke-check.txt") == "verified " + observed["command_sha256"]

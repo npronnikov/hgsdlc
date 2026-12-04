@@ -12,9 +12,9 @@ const points = {
   HEARTBEAT: "Приостановить heartbeat и проверить, как другой worker подберёт Run в CREATED.",
   BEFORE_READY: "Задержать запись готовности workspace. Здесь можно остановить Run или проверить перенос.",
   AFTER_ACP_SPAWN: "Остановиться после системного запуска агента, до регистрации PID и initialize.",
-  BEFORE_ATTEMPT: "Остановиться перед записью попытки и разрешением на ACP prompt.",
-  BEFORE_PROMPT: "Остановиться после записи разрешения и до отправки ACP prompt.",
-  AFTER_PROMPT: "Остановиться после ответа модели и до подтверждения эффекта в БД.",
+  BEFORE_ATTEMPT: "Остановиться перед записью попытки и ACP-сессии.",
+  BEFORE_PROMPT: "Остановиться после записи попытки и до отправки ACP prompt.",
+  AFTER_PROMPT: "Остановиться после ответа модели и до продолжения ноды.",
   AFTER_INPUT_WRITE: "Остановиться после записи файла Gate и до подтверждения применения.",
   AFTER_PUSH: "Остановиться после Git push и до подтверждения опубликованного ref.",
 };
@@ -298,12 +298,10 @@ async function refresh() {
       `назначение ${run.assignment_version}`, run.error_code, run.error_message].filter(Boolean).join(" / ");
     byId("runState").dataset.tone = retries[run.status] ? "error" : "working";
     const retry = retries[run.status];
-    const riskyRecovery = run.status === "CRASHED" && crashRecovery(observed.data).risky;
-    byId("recoveryReason").hidden = !riskyRecovery;
     byId("retry").hidden = !retry;
     if (retry) {
       byId("retry").dataset.command = retry[0];
-      byId("retry").textContent = riskyRecovery ? "Разрешить повтор" : retry[1];
+      byId("retry").textContent = retry[1];
     }
     byId("cancel").disabled = ["STOPPING", "COMPLETED", "FAILED", "CANCELLED"].includes(run.status);
     byId("gateIdle").textContent = ["COMPLETED", "FAILED", "CANCELLED"].includes(run.status)
@@ -373,37 +371,11 @@ bind("create", async () => {
 
 for (const action of ["cancel", "wake"]) bind(action, () => selected() && ingress(`/api/runs/${selected()}/${action}`, "POST"));
 
-function crashRecovery(observation) {
-  const run = observation.runs[0];
-  const crash = observation.audit_events.findLast(event => event.event_type === "run_crashed");
-  const source = run.retry_source_execution_id ?? crash?.node_execution_id;
-  const attempts = new Map(observation.node_executions.map(attempt => [attempt.id, attempt]));
-  const lineage = new Set();
-  for (let id = source; id && !lineage.has(id); id = attempts.get(id)?.retry_of_execution_id) lineage.add(id);
-  const risky = observation.run_effect.some(effect => lineage.has(effect.node_execution_id)
-    && ["ACP_PROMPT", "COMMAND"].includes(effect.effect_kind) && effect.state !== "CANCELLED");
-  return {source, risky};
-}
-
 bind("retry", async () => {
   const runId = selected();
   if (!runId || lastObservation?.runs[0]?.id !== runId) return;
   const action = byId("retry").dataset.command;
-  let body;
-  if (action === "recover") {
-    const {source, risky} = crashRecovery(lastObservation);
-    if (risky) {
-      const reason = byId("recoveryReasonText").value.trim();
-      if (!reason) {
-        byId("recoveryReasonText").focus();
-        throw new Error("Укажите причину, по которой разрешаете повторный вызов.");
-      }
-      body = {expected_run_version: lastObservation.runs[0].resource_version,
-        expected_execution_id: source, allow_uncertain_replay: true, reason};
-    }
-  }
-  await ingress(`/api/runs/${runId}/${action}`, "POST", body);
-  byId("recoveryReasonText").value = "";
+  await ingress(`/api/runs/${runId}/${action}`, "POST");
 });
 
 async function decide(action, fields) {
@@ -514,8 +486,6 @@ function selectRun(id, seq) {
     revision++;
     currentEvent = null;
     lastObservation = null;
-    byId("recoveryReasonText").value = "";
-    byId("recoveryReason").hidden = true;
     displayGate(null);
     byId("runEmpty").hidden = Boolean(id);
     byId("runDetails").hidden = !id;

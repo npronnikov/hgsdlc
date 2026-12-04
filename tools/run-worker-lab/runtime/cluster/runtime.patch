@@ -592,7 +592,7 @@
 -                        promptTimeout
 -                ) : connection.prompt(sessionId, prompt, AcpTurnPolicy.AI_NODE, effectiveListener,
 -                        promptTimeout, request.readOnlyRoots());
-+                promptResult = sendPermittedPrompt(connection, request, sessionId, prompt, effectiveListener, promptTimeout);
++                promptResult = sendPrompt(connection, request, sessionId, prompt, effectiveListener, promptTimeout);
              } catch (AcpRuntimeException ex) {
                  failure = ex;
              }
@@ -630,29 +630,23 @@
 +            log.warn("acp_context_compaction runId={} sessionId={} attempt={} contextTokens={} windowTokens={} thresholdPercent={}",
 +                    request.run().getId(), sessionId, compactions, watch.contextTokens(), windowTokens,
 +                    contextCompactionProperties.getThresholdPercent());
-+            sendPermittedPrompt(connection, request, sessionId, compressCommand, listener, promptTimeout);
++            sendPrompt(connection, request, sessionId, compressCommand, listener, promptTimeout);
              String replacedStderrTail = connection.takeStderrTail();
              if (replacedStderrTail != null && !replacedStderrTail.isBlank()) {
                  replacedStderrTails.append(replacedStderrTail).append('\n');
-@@ -273,6 +257,22 @@
+@@ -273,6 +257,16 @@
              liveConnection.set(connection);
              processManager.markStatus(request.run().getId(), AcpProcessStatus.ACTIVE);
          }
 +    }
 +
-+    private AcpClientSideConnection.PromptTurnResult sendPermittedPrompt(
++    private AcpClientSideConnection.PromptTurnResult sendPrompt(
 +            AcpClientSideConnection connection, NodeTurnRequest request, String sessionId, String text,
 +            AcpTurnListener listener, Duration timeout
 +    ) {
-+        java.util.UUID effect = effects.permitPrompt(request.run(), request.execution(), sessionId, text);
-+        AcpClientSideConnection.PromptTurnResult result;
-+        try {
-+            result = connection.prompt(sessionId, text, AcpTurnPolicy.AI_NODE, listener, timeout, request.readOnlyRoots());
-+        } catch (AcpRuntimeException failure) {
-+            effects.markPromptUnconfirmed(effect, failure.getErrorCode());
-+            throw failure;
-+        }
-+        effects.confirmPrompt(request.run(), effect, result.stopReason());
++        effects.beforePrompt(request.run(), request.execution(), sessionId);
++        var result = connection.prompt(sessionId, text, AcpTurnPolicy.AI_NODE, listener, timeout, request.readOnlyRoots());
++        effects.afterPrompt(request.run());
 +        return result;
      }
  
@@ -702,20 +696,7 @@
      public RunResponse cancelRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
          authorizationService.requireRunOperate(runId, user);
          RunEntity run = executionCommandUseCase.cancelRun(runId, user);
-@@ -430,9 +433,10 @@
-     }
- 
-     @PostMapping("/runs/{runId}/recover")
--    public RunResponse recoverRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
-+    public RunResponse recoverRun(@PathVariable UUID runId, @AuthenticationPrincipal User user,
-+            @RequestBody(required = false) ru.hgd.sdlc.lab.runtime.CrashRecoveryRequest request) {
-         authorizationService.requireRunOperate(runId, user);
--        RunEntity run = executionCommandUseCase.recoverCrashedRun(runId, user);
-+        RunEntity run = executionCommandUseCase.recoverCrashedRun(runId, user, request);
-         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
-         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-         List<RunRepositoryEntity> repositories = executionQueryUseCase.findRunRepositories(runId);
-@@ -590,49 +594,39 @@
+@@ -590,49 +593,39 @@
      }
  
      @PostMapping("/gates/{gateId}/submit-input")
@@ -777,7 +758,7 @@
      }
  
      private boolean requireDecisionAccess(UUID gateId, User user) {
-@@ -1512,7 +1506,8 @@
+@@ -1512,7 +1505,8 @@
              @JsonProperty("closed_at") Instant closedAt,
              @JsonProperty("resource_version") long resourceVersion,
              @JsonProperty("chat_conversation_id") UUID chatConversationId,
@@ -787,7 +768,7 @@
      ) {}
  
      public record ArtifactResponse(
-@@ -1594,11 +1589,12 @@
+@@ -1594,11 +1588,12 @@
              @JsonProperty("keep_changes") Boolean keepChanges,
              @JsonProperty("session_policy") String sessionPolicy,
              @JsonProperty("reviewed_artifact_version_ids") List<UUID> reviewedArtifactVersionIds,
@@ -840,24 +821,7 @@
          }
          NodeExecutionEntity execution = NodeExecutionEntity.builder()
                  .id(UUID.randomUUID())
-@@ -59,11 +59,16 @@
-                 .nodeId(nodeId)
-                 .nodeKind(nodeKind)
-                 .attemptNo(attemptNo)
-+                .retryOfExecutionId(run.getRetrySourceExecutionId())
-                 .currentLine(run.usesPerAttemptCheckpoints() ? Boolean.TRUE : null)
-                 .status(NodeExecutionStatus.RUNNING)
-                 .startedAt(Instant.now())
-                 .build();
-         nodeExecutionRepository.save(execution);
-+        if (run.getRetrySourceExecutionId() != null) {
-+            run.setRetrySourceExecutionId(null);
-+            runRepository.save(run);
-+        }
-         if ("ai".equals(nodeKind) && run.isDebugNewSessionPending()) {
-             run.setDebugNewSessionPending(false);
-             runRepository.save(run);
-@@ -106,7 +111,7 @@
+@@ -106,7 +106,7 @@
      ) {
          RunEntity run = getRun(runId);
          NodeExecutionEntity execution = getNodeExecution(runId, executionId);
@@ -866,7 +830,7 @@
              if (execution.getStatus() != NodeExecutionStatus.CANCELLED) {
                  execution.setStatus(NodeExecutionStatus.CANCELLED);
                  execution.setFinishedAt(Instant.now());
-@@ -146,7 +151,7 @@
+@@ -146,7 +146,7 @@
      ) {
          RunEntity run = getRun(runId);
          NodeExecutionEntity execution = getNodeExecution(runId, executionId);
@@ -924,19 +888,17 @@
          if (causeEventType != null) {
 --- a/src/main/java/ru/hgd/sdlc/application/execution/RunStateTxService.java
 +++ b/src/main/java/ru/hgd/sdlc/application/execution/RunStateTxService.java
-@@ -87,6 +87,11 @@
+@@ -87,6 +87,9 @@
      private final HumanApprovalContract approvalContract;
      private final ExternalGateBindingService externalGateBindingService;
      private final RunExternalGateBindingRepository externalGateBindingRepository;
 +    private final org.springframework.jdbc.core.JdbcTemplate database;
 +    @org.springframework.beans.factory.annotation.Autowired
-+    private ru.hgd.sdlc.lab.runtime.WorkerEffects effects;
-+    @org.springframework.beans.factory.annotation.Autowired
 +    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
  
      @Transactional(propagation = Propagation.REQUIRED,
              noRollbackFor = ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException.class)
-@@ -157,11 +162,13 @@
+@@ -157,11 +160,13 @@
                  .skipGates(skipGates)
                  .debugMode(debugMode)
                  .build();
@@ -950,7 +912,7 @@
          appendAuditInternal(
                  runId,
                  null,
-@@ -282,14 +289,16 @@
+@@ -282,14 +287,15 @@
  
      @Transactional(propagation = Propagation.REQUIRES_NEW)
      public RunEntity cancelRun(UUID runId, String actorId) {
@@ -964,11 +926,10 @@
          RunStatus fromStatus = run.getStatus();
          run.setStatus(RunStatus.CANCELLED);
 +        run.setPendingGateId(null);
-+        run.setRetrySourceExecutionId(null);
          Instant now = clockPort.now();
          run.setFinishedAt(now);
          run.setPublishStatus(RunPublishStatus.SKIPPED);
-@@ -312,6 +321,15 @@
+@@ -312,6 +318,18 @@
              nodeExecutionRepository.save(execution);
          }
  
@@ -980,7 +941,10 @@
 +                    THEN 'APPLIED' ELSE 'CANCELLED' END, applied_at=clock_timestamp()
 +                FROM gate_instances g WHERE q.gate_id=g.id AND q.run_id=? AND q.state='ACCEPTED'
 +                """, runId);
-+        markPermittedEffectsUnknown(runId);
++        database.update("""
++                UPDATE run_effect SET state='UNKNOWN', updated_at=clock_timestamp()
++                WHERE run_id=? AND effect_kind='GIT_PUSH' AND state='PERMITTED'
++                """, runId);
          appendAuditInternal(runId, null, null, AuditEvent.RUN_CANCELLED, ActorType.HUMAN, actorId,
                  jsonPayloads.mapOf("from_status", fromStatus.name().toLowerCase(Locale.ROOT)));
          return run;
@@ -1055,17 +1019,8 @@
              return run;
          }
          NodeExecutionEntity execution = getNodeExecution(runId, executionId);
-@@ -1353,13 +1371,21 @@
-         runRepository.save(run);
-     }
+@@ -1355,7 +1373,7 @@
  
-+    private void markPermittedEffectsUnknown(UUID runId) {
-+        database.update("""
-+                UPDATE run_effect SET state='UNKNOWN', updated_at=clock_timestamp()
-+                WHERE run_id=? AND state='PERMITTED'
-+                """, runId);
-+    }
-+
      @Transactional(propagation = Propagation.REQUIRES_NEW)
      public RunEntity markRunCrashed(UUID runId, String reason) {
 -        RunEntity run = getRun(runId);
@@ -1073,12 +1028,7 @@
          if (run.getStatus() != RunStatus.RUNNING) {
              return run;
          }
- 
-+        markPermittedEffectsUnknown(runId);
-         Instant now = clockPort.now();
-         run.setStatus(RunStatus.CRASHED);
-         run.setErrorCode("RUNTIME_CRASHED");
-@@ -1372,6 +1398,8 @@
+@@ -1372,6 +1390,8 @@
                          runId,
                          List.of(NodeExecutionStatus.CREATED, NodeExecutionStatus.RUNNING)
                  ).stream()
@@ -1087,28 +1037,11 @@
                  .findFirst()
                  .map(execution -> {
                      execution.setStatus(NodeExecutionStatus.CRASHED);
-@@ -1384,7 +1412,7 @@
- 
-         appendAuditInternal(
-                 runId,
--                crashedExecution == null ? null : crashedExecution.getId(),
-+                crashedExecution == null ? run.getRetrySourceExecutionId() : crashedExecution.getId(),
-                 null,
-                 AuditEvent.RUN_CRASHED,
-                 ActorType.SYSTEM,
-@@ -1392,7 +1420,7 @@
-                 jsonPayloads.mapOf(
-                         "previous_run_status", RunStatus.RUNNING.name().toLowerCase(Locale.ROOT),
-                         "current_node_id", run.getCurrentNodeId(),
--                        "crashed_node_execution_id", crashedExecution == null ? null : crashedExecution.getId(),
-+                        "crashed_node_execution_id", crashedExecution == null ? run.getRetrySourceExecutionId() : crashedExecution.getId(),
-                         "reason", TextUtil.trimToNull(reason) == null ? "backend_restart_reconciliation" : TextUtil.trimToNull(reason)
-                 )
-         );
-@@ -1429,40 +1457,48 @@
+@@ -1428,41 +1448,50 @@
+         return run;
      }
  
-     @Transactional(propagation = Propagation.REQUIRES_NEW)
+-    @Transactional(propagation = Propagation.REQUIRES_NEW)
 -    public RunEntity resetCrashedRunForRecovery(UUID runId, String actorId) {
 -        RunEntity run = getRun(runId);
 -        if (run.getStatus() != RunStatus.CRASHED) {
@@ -1116,9 +1049,14 @@
 -        }
 -        if (RunStartFailure.isNonRecoverable(run.getErrorCode())) {
 -            throw new ConflictException("Run start failed; create a new Run instead of recovery");
--        }
-+    public RunEntity resetCrashedRunForRecovery(RunEntity observed, String actorId, UUID source, Long attemptVersion,
-+            ru.hgd.sdlc.lab.runtime.CrashRecoveryRequest request) {
++    public UUID findCrashedAttempt(UUID runId) {
++        return auditEventRepository.findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(runId, AuditEvent.RUN_CRASHED)
++                .map(AuditEventEntity::getNodeExecutionId)
++                .orElse(null);
++    }
++
++    @Transactional(propagation = Propagation.REQUIRES_NEW)
++    public RunEntity resetCrashedRunForRecovery(RunEntity observed, String actorId, UUID source, Long attemptVersion) {
 +        UUID runId = observed.getId();
 +        creationGuard.check(observed.getProjectId(), observed.getTargetBranch(),
 +                observed.isDebugMode() || observed.getLaunchSource() == RunLaunchSource.BENCHMARK);
@@ -1126,7 +1064,7 @@
 +        if (run.getStatus() != RunStatus.CRASHED || run.getResourceVersion() != observed.getResourceVersion()
 +                || !workerRegistry.workerId().equals(run.getWorkerId()) || run.getAssignmentVersion() != observed.getAssignmentVersion()
 +                || !java.util.Objects.equals(run.getCurrentNodeId(), observed.getCurrentNodeId())
-+                || !java.util.Objects.equals(source, effects.recoverySource(run))) {
++                || !java.util.Objects.equals(source, findCrashedAttempt(runId))) {
 +            throw new ConflictException("Crashed Run changed during recovery");
 +        }
 +        if (source != null && database.queryForList("""
@@ -1134,12 +1072,9 @@
 +                AND current_line IS DISTINCT FROM false AND resource_version=? FOR UPDATE
 +                """, UUID.class, source, runId, run.getCurrentNodeId(), attemptVersion).isEmpty()) {
 +            throw new ConflictException("Crashed attempt changed during recovery");
-+        }
-+        effects.validateRecovery(run, source, request);
+         }
          externalGateBindingRepository.assertRunAdaptersAvailable(runId);
 -        run.setStatus(RunStatus.RUNNING);
-+        UUID decisionId = UUID.randomUUID();
-+        run.setRetrySourceExecutionId(source);
 +        run.setPendingGateId(null);
 +        run.setStatus(RunStatus.QUEUED);
 +        run.setQueuedReason("crash_recovery");
@@ -1155,16 +1090,14 @@
 -                null,
 -                AuditEvent.RUN_CRASH_RECOVERY_REQUESTED,
 -                ActorType.HUMAN,
--                TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
++        appendAuditInternal(runId, null, null, AuditEvent.RUN_CRASH_RECOVERY_REQUESTED, ActorType.HUMAN,
+                 TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
 -                jsonPayloads.mapOf(
 -                        "previous_status", RunStatus.CRASHED.name().toLowerCase(Locale.ROOT),
 -                        "resumed_node_id", run.getCurrentNodeId()
 -                )
 -        );
-+        appendAuditInternal(runId, source, null, AuditEvent.RUN_CRASH_RECOVERY_REQUESTED, ActorType.HUMAN, actorId,
-+                jsonPayloads.mapOf("previous_status", "crashed", "resumed_node_id", run.getCurrentNodeId(),
-+                        "crashed_run_version", observed.getResourceVersion(), "decision_id", decisionId,
-+                        "allow_uncertain_replay", request != null, "reason", request == null ? null : request.reason().strip()));
++                jsonPayloads.mapOf("previous_status", "crashed", "resumed_node_id", run.getCurrentNodeId()));
          return run;
      }
  
@@ -1176,17 +1109,6 @@
              return run;
          }
          run.setStatus(RunStatus.FAILED);
---- a/src/main/java/ru/hgd/sdlc/application/execution/port/in/ExecutionCommandUseCase.java
-+++ b/src/main/java/ru/hgd/sdlc/application/execution/port/in/ExecutionCommandUseCase.java
-@@ -29,7 +29,7 @@
- 
-     GateActionResult completeTakeover(UUID gateId, CompleteTakeoverCommand command, User user);
- 
--    RunEntity recoverCrashedRun(UUID runId, User user);
-+    RunEntity recoverCrashedRun(UUID runId, User user, ru.hgd.sdlc.lab.runtime.CrashRecoveryRequest request);
- 
-     PurgeRunsBeforeResult purgeRunsBefore(PurgeRunsBeforeCommand command);
- 
 --- a/src/main/java/ru/hgd/sdlc/application/execution/service/AiNodeExecutionService.java
 +++ b/src/main/java/ru/hgd/sdlc/application/execution/service/AiNodeExecutionService.java
 @@ -73,6 +73,8 @@
@@ -1254,9 +1176,9 @@
          List<String> command = resolveCommandArgs(node);
          CommandResult commandResult;
          try {
-+            java.util.UUID effect = effects.permitCommand(run, execution, Boolean.TRUE.equals(node.getIdempotent()));
++            effects.requireRunning(run);
              commandResult = executeCommand(run, flowModel, node, command, stdoutPath, stderrPath);
-+            effects.confirmCommand(run, effect, commandResult.exitCode());
++            effects.requireRunning(run);
          } catch (RunCancelledException ex) {
              nodeExecutionTxService.markNodeExecutionCancelled(run.getId(), execution.getId(), ex.getMessage());
              return false;
@@ -1318,18 +1240,16 @@
          policy.requireHumanWriteAccess(run, actor);
 --- a/src/main/java/ru/hgd/sdlc/application/execution/service/RunLifecycleService.java
 +++ b/src/main/java/ru/hgd/sdlc/application/execution/service/RunLifecycleService.java
-@@ -101,6 +101,10 @@
+@@ -101,6 +101,8 @@
      @org.springframework.beans.factory.annotation.Autowired
      private RuntimeStartupAdmission startupAdmission;
      private final Set<UUID> activeStarts = ConcurrentHashMap.newKeySet();
-+    @org.springframework.beans.factory.annotation.Autowired
-+    private ru.hgd.sdlc.lab.runtime.WorkerEffects effects;
 +    @org.springframework.beans.factory.annotation.Autowired
 +    private ru.hgd.sdlc.lab.runtime.WorkerWorkspaceService assignedWorkspace;
      private ExecutionAuditEventRepository continuationAudits;
      private RunRepositoryRepository continuationRepositories;
      private DebugContinuationTxService continuationTx;
-@@ -113,7 +117,7 @@
+@@ -113,7 +115,7 @@
          this.continuationTx = continuationTx;
      }
  
@@ -1338,7 +1258,7 @@
      public RunEntity createRun(CreateRunCommand command, User user) {
          try (PreparedRunCreation prepared = prepareRun(command, user)) {
              return prepared.persist();
-@@ -287,151 +291,109 @@
+@@ -287,151 +289,109 @@
                          .toList());
  
          var runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), runId);
@@ -1589,21 +1509,8 @@
      }
  
      private boolean hasAiNodes(FlowModel flowModel) {
-@@ -776,17 +738,14 @@
-     }
- 
-     @Transactional(propagation = Propagation.NOT_SUPPORTED)
--    public RunEntity recoverCrashedRun(UUID runId, User user) {
-+    public RunEntity recoverCrashedRun(UUID runId, User user, ru.hgd.sdlc.lab.runtime.CrashRecoveryRequest request) {
-         // per-run лок сериализует recovery с зачисткой воркспейса
--        return runWorkflowLockService.withLock(runId, () -> recoverCrashedRunLocked(runId, user));
--    }
--
--    private RunEntity recoverCrashedRunLocked(UUID runId, User user) {
-+        return runWorkflowLockService.withLock(runId, () -> recoverCrashedRunLocked(runId, user, request));
-+    }
-+
-+    private RunEntity recoverCrashedRunLocked(UUID runId, User user, ru.hgd.sdlc.lab.runtime.CrashRecoveryRequest request) {
+@@ -784,9 +744,6 @@
+     private RunEntity recoverCrashedRunLocked(UUID runId, User user) {
          RunEntity run = getRunEntity(runId);
          requireRecoverableStart(run);
 -        if (run.isDebugMode()) {
@@ -1612,24 +1519,23 @@
          if (run.getStatus() != RunStatus.CRASHED) {
              throw new ConflictException("Recovery is allowed only for crashed runs");
          }
-@@ -795,8 +754,18 @@
+@@ -795,8 +752,17 @@
          }
          externalGateBindingService.validateRunAdaptersAvailable(runId);
          String actorId = identityPort.resolveActorId(user);
 -        runStateTxService.resetCrashedRunForRecovery(runId, actorId);
 -        return getRunEntity(runId);
-+        UUID source = effects.recoverySource(run);
-+        effects.validateRecovery(run, source, request);
++        UUID source = runStateTxService.findCrashedAttempt(runId);
 +        if (source != null) {
-+            effects.verifyRecoveryInputs(run);
++            assignedWorkspace.verifyRecoveryInputs(run);
 +            var frozen = revisitWorkspaceService.verifyCheckpoint(run, source);
 +            var restored = revisitWorkspaceService.restoreCheckpoint(run, frozen);
 +            auditTxService.appendAudit(runId, source, null, "worker_recovery_reconciled",
 +                    ActorType.HUMAN, actorId, jsonPayloads.mapOf("assignment_version", run.getAssignmentVersion(),
 +                            "attempt_version", frozen.version(), "repositories", restored));
-+            return runStateTxService.resetCrashedRunForRecovery(run, actorId, source, frozen.version(), request);
++            return runStateTxService.resetCrashedRunForRecovery(run, actorId, source, frozen.version());
 +        }
-+        return runStateTxService.resetCrashedRunForRecovery(run, actorId, null, null, request);
++        return runStateTxService.resetCrashedRunForRecovery(run, actorId, null, null);
      }
  
      private String blockingRunMessage(ExecutionRunRepository.BlockingRun run) {
@@ -1826,15 +1732,12 @@
      public void recoverActiveRuns() {
 -        runLifecycleService.recoverActiveRuns();
 -        gateFinalizationService.recoverPendingOutcomes();
--    }
--
--    public RunEntity recoverCrashedRun(UUID runId, User user) {
--        RunEntity run = runLifecycleService.recoverCrashedRun(runId, user);
 +        // The worker registry reconciles this JVM's owned Runs before declaring it ready.
-+    }
-+
-+    public RunEntity recoverCrashedRun(UUID runId, User user, ru.hgd.sdlc.lab.runtime.CrashRecoveryRequest request) {
-+        RunEntity run = workers.getObject().recover(runId, () -> runLifecycleService.recoverCrashedRun(runId, user, request));
+     }
+
+     public RunEntity recoverCrashedRun(UUID runId, User user) {
+-        RunEntity run = runLifecycleService.recoverCrashedRun(runId, user);
++        RunEntity run = workers.getObject().recover(runId, () -> runLifecycleService.recoverCrashedRun(runId, user));
          dispatchProcessRunStep(runId);
          return run;
      }
@@ -2438,21 +2341,9 @@
      HUMAN_INPUT,
      HUMAN_APPROVAL
  }
---- a/src/main/java/ru/hgd/sdlc/domain/execution/NodeExecutionEntity.java
-+++ b/src/main/java/ru/hgd/sdlc/domain/execution/NodeExecutionEntity.java
-@@ -14,6 +14,9 @@
- @Entity
- @Table(name = "node_executions")
- public class NodeExecutionEntity {
-+    @Column(name = "retry_of_execution_id")
-+    private UUID retryOfExecutionId;
-+
-     @Id
-     @Column(nullable = false, updatable = false)
-     private UUID id;
 --- a/src/main/java/ru/hgd/sdlc/domain/execution/RunEntity.java
 +++ b/src/main/java/ru/hgd/sdlc/domain/execution/RunEntity.java
-@@ -14,6 +14,24 @@
+@@ -14,6 +14,21 @@
  @Entity
  @Table(name = "runs")
  public class RunEntity {
@@ -2464,9 +2355,6 @@
 +
 +    @Column(name = "workspace_ready_hash", length = 64)
 +    private String workspaceReadyHash;
-+
-+    @Column(name = "retry_source_execution_id")
-+    private UUID retrySourceExecutionId;
 +
 +    @Column(name = "pending_gate_id")
 +    private UUID pendingGateId;

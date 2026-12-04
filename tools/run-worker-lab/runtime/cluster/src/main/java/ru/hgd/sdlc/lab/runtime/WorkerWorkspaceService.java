@@ -77,6 +77,27 @@ public class WorkerWorkspaceService {
         }
     }
 
+    public void verifyRecoveryInputs(RunEntity run) {
+        var inputs = db.queryForList("""
+                SELECT DISTINCT a.path, b.sha256 FROM run_input_blob b JOIN run_gate_request q ON q.id=b.request_id
+                JOIN gate_instances g ON q.gate_id=g.id JOIN artifact_versions a ON a.node_execution_id=g.node_execution_id
+                JOIN node_executions n ON n.id=a.node_execution_id
+                WHERE n.current_line AND q.state='APPLIED' AND b.run_id=?
+                  AND a.kind='HUMAN_INPUT' AND a.artifact_key=b.artifact_key AND a.checksum=b.sha256
+                """, run.getId());
+        try {
+            Path root = Path.of(run.getWorkspaceRoot()).toRealPath();
+            for (var input : inputs) {
+                Path path = Path.of((String) input.get("path")).toRealPath();
+                if (!path.startsWith(root) || !ChecksumUtil.sha256(Files.readAllBytes(path)).equals(input.get("sha256"))) {
+                    throw new ConflictException("Recovery input differs from the accepted Gate artifact");
+                }
+            }
+        } catch (IOException missing) {
+            throw new ConflictException("Recovery input or workspace is unavailable");
+        }
+    }
+
     private Map<String, String> pinSources(RunEntity run) {
         Map<String, String> pinned = sources(run.getId());
         if (!pinned.isEmpty()) return pinned;
