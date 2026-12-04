@@ -141,3 +141,6 @@ CREATE TRIGGER trace_external_gate_execution AFTER INSERT OR UPDATE ON external_
 -- changeset run-worker-lab:schedule-leader
 ALTER TABLE run_workers ADD COLUMN schedule_leader boolean NOT NULL DEFAULT false;
 CREATE UNIQUE INDEX uq_run_workers_schedule_leader ON run_workers(schedule_leader) WHERE schedule_leader;
+
+-- changeset run-worker-lab:remove-repository-source
+DROP TABLE run_repository_source;

@@ -2091,14 +2091,14 @@
      }
  
      public void ensureWorkspacePrepared(RunEntity run) {
-+        prepareWorkspace(run, null);
++        prepareWorkspace(run, false);
 +    }
 +
-+    public Map<String, String> prepareAssignedWorkspace(RunEntity run, Map<String, String> sources) {
-+        return prepareWorkspace(run, sources);
++    public Map<String, String> prepareAssignedWorkspace(RunEntity run) {
++        return prepareWorkspace(run, true);
 +    }
 +
-+    private Map<String, String> prepareWorkspace(RunEntity run, Map<String, String> sources) {
++    private Map<String, String> prepareWorkspace(RunEntity run, boolean assigned) {
 +        Map<String, String> heads = new LinkedHashMap<>();
          Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
          Path runScopeRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspaceRoot);
@@ -2108,38 +2108,32 @@
          }
          for (RunRepositoryWorkspace repository : repositories) {
 -            if (workspacePort.exists(repository.root().resolve(".git"))) {
-+            if (sources == null && workspacePort.exists(repository.root().resolve(".git"))) {
++            if (!assigned && workspacePort.exists(repository.root().resolve(".git"))) {
                  checkoutDetails.add(jsonPayloads.mapOf(
                          "alias", repository.alias(),
                          "project_root", repository.root().toString(),
-@@ -117,13 +126,20 @@
+@@ -117,13 +126,15 @@
                  continue;
              }
              try {
--                CommandResult checkoutResult = workBranchService.runGitCheckout(run, repository);
-+                CommandResult checkoutResult = sources == null
-+                        ? workBranchService.runGitCheckout(run, repository)
-+                        : workBranchService.runGitCheckout(run, repository, sources.get(repository.alias()));
+                 CommandResult checkoutResult = workBranchService.runGitCheckout(run, repository);
                  String baseHeadSha = workBranchService.readGitHead(run, repository.root());
 -                runRepositoryRepository.recordBaseHeadSha(run.getId(), repository.alias(), baseHeadSha);
 -                // Capture the run diff baseline: HEAD right after the work branch is prepared,
 -                // before any node runs. Idempotent in RunStateTxService; used by the run code editor.
 -                if (repository.alias().equals(repositories.getFirst().alias())) {
 -                    runStateTxService.recordBaseHeadSha(run.getId(), baseHeadSha);
-+                if (sources == null) {
++                if (!assigned) {
 +                    runRepositoryRepository.recordBaseHeadSha(run.getId(), repository.alias(), baseHeadSha);
 +                    if (repository.alias().equals(repositories.getFirst().alias())) {
 +                        runStateTxService.recordBaseHeadSha(run.getId(), baseHeadSha);
 +                    }
 +                } else {
-+                    if (!java.util.Objects.equals(baseHeadSha, sources.get(repository.alias()))) {
-+                        throw new NodeFailureException("CHECKOUT_FAILED", "Checkout HEAD differs from pinned source");
-+                    }
 +                    heads.put(repository.alias(), baseHeadSha);
                  }
                  checkoutDetails.add(jsonPayloads.mapOf(
                          "alias", repository.alias(),
-@@ -174,10 +190,15 @@
+@@ -174,10 +185,15 @@
                          "run_scope_root", runScopeRoot.toString()
                  )
          );
@@ -2155,7 +2149,7 @@
          Path root = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
          Path scope = runWorkspacePaths.resolveRunScopeRoot(root);
          var repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
-@@ -191,7 +212,7 @@
+@@ -191,7 +207,7 @@
              Path path = repository.root().toAbsolutePath().normalize();
              if (!path.startsWith(root) || path.equals(root) || !workspacePort.isDirectory(path)
                      || !workspacePort.exists(path.resolve(".git"))
@@ -2164,65 +2158,6 @@
                      || TextUtil.trimToNull(workBranchService.readGitHead(run, path)) == null) {
                  throw new ru.hgd.sdlc.domain.shared.ValidationException("Run repository is not ready: " + repository.alias());
              }
---- a/src/main/java/ru/hgd/sdlc/application/execution/support/WorkBranchService.java
-+++ b/src/main/java/ru/hgd/sdlc/application/execution/support/WorkBranchService.java
-@@ -49,7 +49,29 @@
-     }
- 
-     public CommandResult runGitCheckout(RunEntity run, RunRepositoryWorkspace repository) {
--        return runGitCheckout(run, repository.root(), repository.repoUrl(), repository.targetBranch(), repository.workBranch());
-+        return runGitCheckout(run, repository, null);
-+    }
-+
-+    public CommandResult runGitCheckout(RunEntity run, RunRepositoryWorkspace repository, String pinnedSource) {
-+        return runGitCheckout(run, repository.root(), repository.repoUrl(), repository.targetBranch(), repository.workBranch(), pinnedSource);
-+    }
-+
-+    public String resolveAssignedSource(RunEntity run, RunRepositoryWorkspace repository) {
-+        Path logs = runWorkspacePaths.resolveRuntimeLogsRoot(run);
-+        List<String> command = List.of("git", "ls-remote", "--exit-code", "--refs", repository.repoUrl(),
-+                "refs/heads/" + repository.targetBranch());
-+        ScmProviderConfig provider = resolveRunScmProvider(run);
-+        if (provider != null) command = scmGitAuthService.applyHttpAuth(command, repository.repoUrl(), provider);
-+        try {
-+            CommandResult result = executeGitCommand(run.getId(), command, logs,
-+                    gitOperationProperties.getTimeoutSeconds(), logs.resolve(repository.alias() + "-pin.stdout"),
-+                    logs.resolve(repository.alias() + "-pin.stderr"));
-+            String sha = result.stdout().strip().split("\\s+", 2)[0];
-+            if (result.exitCode() == 0 && sha.matches("[0-9a-f]{40}|[0-9a-f]{64}")) return sha;
-+        } catch (IOException failure) {
-+            throw new NodeFailureException("CHECKOUT_FAILED", "Could not resolve source branch: " + repository.alias());
-+        }
-+        throw new NodeFailureException("CHECKOUT_FAILED", "Source branch not found: " + repository.alias());
-     }
- 
-     private CommandResult runGitCheckout(
-@@ -57,7 +79,8 @@
-             Path projectRoot,
-             String repositoryUrl,
-             String targetBranch,
--            String workBranch
-+            String workBranch,
-+            String pinnedSource
-     ) {
-         Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
-         Path workspaceParent = runWorkspaceRoot.getParent() == null ? runWorkspaceRoot : runWorkspaceRoot.getParent();
-@@ -122,7 +145,14 @@
-                         )
-                 );
-             }
--            prepareWorkBranch(run, projectRoot, targetBranch, workBranch);
-+
-+            if (pinnedSource == null) {
-+                prepareWorkBranch(run, projectRoot, targetBranch, workBranch);
-+            } else {
-+                runGitOrThrow(run, projectRoot, List.of("git", "-C", projectRoot.toString(), "checkout", "-b", workBranch, pinnedSource),
-+                        "checkout_pinned_source", targetBranch, workBranch, cloneResult.stdoutPath() == null ? checkoutStdout : Path.of(cloneResult.stdoutPath()),
-+                        cloneResult.stderrPath() == null ? checkoutStderr : Path.of(cloneResult.stderrPath()));
-+            }
-             return cloneResult;
-         } catch (IOException ex) {
-             checkoutStdout = relocateCheckoutLog(run, checkoutStdout, "checkout.stdout.log");
 --- a/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGateCallbackService.java
 +++ b/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGateCallbackService.java
 @@ -1,7 +1,5 @@

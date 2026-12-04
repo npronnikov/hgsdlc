@@ -8,10 +8,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.execution.command.UserFilePayload;
 import ru.hgd.sdlc.application.execution.service.RunUserFileService;
-import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
-import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
-import ru.hgd.sdlc.application.execution.support.WorkBranchService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
@@ -19,7 +16,6 @@ import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -30,9 +26,7 @@ public class WorkerWorkspaceService {
     private final JdbcTemplate db;
     private final TransactionTemplate transactions;
     private final WorkerRegistryService registry;
-    private final RunRepositoryWorkspaceService repositories;
     private final RunWorkspaceBootstrap bootstrap;
-    private final WorkBranchService git;
     private final RunUserFileService userFiles;
     private final ObjectMapper json;
     private final WorkerTestControls controls;
@@ -46,15 +40,13 @@ public class WorkerWorkspaceService {
         Path root = Path.of(run.getWorkspaceRoot());
         try {
             Files.createDirectories(root);
-            Map<String, String> source = pinSources(run);
-            if (source == null) return false;
             var storedFiles = db.queryForList("SELECT files_json FROM run_launch_input WHERE run_id=?", String.class, id);
             if (!storedFiles.isEmpty()) {
                 List<UserFilePayload> files = json.readValue(storedFiles.getFirst(), new TypeReference<>() {});
                 List<String> manifest = userFiles.storeUserFiles(root, files).stream().flatMap(file -> file.entries().stream()).toList();
                 run.setContextFileManifestJson(encode(manifest));
             }
-            Map<String, String> heads = bootstrap.prepareAssignedWorkspace(run, source);
+            Map<String, String> heads = bootstrap.prepareAssignedWorkspace(run);
             bootstrap.requireWorkspaceReady(run, heads);
             String manifest = encode(Map.of("assignment_version", run.getAssignmentVersion(), "repositories", heads,
                     "context_sha256", ChecksumUtil.sha256(Files.readAllBytes(root.resolve(".hgsdlc/context/context-manifest.json")))));
@@ -96,30 +88,6 @@ public class WorkerWorkspaceService {
         } catch (IOException missing) {
             throw new ConflictException("Recovery input or workspace is unavailable");
         }
-    }
-
-    private Map<String, String> pinSources(RunEntity run) {
-        Map<String, String> pinned = sources(run.getId());
-        if (!pinned.isEmpty()) return pinned;
-        Map<String, String> resolved = new LinkedHashMap<>();
-        for (RunRepositoryWorkspace repository : repositories.repositoriesForRun(run)) {
-            resolved.put(repository.alias(), git.resolveAssignedSource(run, repository));
-        }
-        return transactions.execute(status -> {
-            if (!lockCreated(run)) return null;
-            resolved.forEach((alias, sha) -> db.update("""
-                    INSERT INTO run_repository_source(run_id,alias,source_sha) VALUES (?,?,?) ON CONFLICT DO NOTHING
-                    """, run.getId(), alias, sha));
-            return sources(run.getId());
-        });
-    }
-
-    private Map<String, String> sources(UUID id) {
-        return db.query("SELECT alias,source_sha FROM run_repository_source WHERE run_id=? ORDER BY alias", rs -> {
-            Map<String, String> result = new LinkedHashMap<>();
-            while (rs.next()) result.put(rs.getString(1), rs.getString(2));
-            return result;
-        }, id);
     }
 
     private boolean lockCreated(RunEntity run) {

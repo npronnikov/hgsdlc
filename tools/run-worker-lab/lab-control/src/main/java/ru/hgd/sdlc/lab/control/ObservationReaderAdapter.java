@@ -118,7 +118,6 @@ public class ObservationReaderAdapter {
         tables.put("gate_instances", rows("SELECT * FROM gate_instances WHERE run_id=? ORDER BY opened_at,id", id));
         tables.put("artifact_versions", rows("SELECT * FROM artifact_versions WHERE run_id=? ORDER BY created_at,id", id));
         tables.put("run_repositories", rows("SELECT * FROM run_repositories WHERE run_id=? ORDER BY selection_order", id));
-        tables.put("run_repository_source", rows("SELECT * FROM run_repository_source WHERE run_id=? ORDER BY alias", id));
         tables.put("run_workers", rows("SELECT * FROM run_workers ORDER BY worker_id"));
         tables.put("run_gate_request", rows("""
                 SELECT id, run_id, gate_id, request_key, actor_id, ingress_worker, action, expected_gate_version,
