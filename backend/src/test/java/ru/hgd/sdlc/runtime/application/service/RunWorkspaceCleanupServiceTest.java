@@ -596,7 +596,147 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
         );
     }
 
+    // Создаёт внутри корня рана каталоги данных агента (RUN_ROOT-скоуп из CodingAgents):
+    // .qwen/projects/... и .codex-home/sessions/... — они должны удаляться при зачистке рана.
+    private void materializeAgentData(Path runRoot) throws Exception {
+        Path qwenProjects = runRoot.resolve(".qwen").resolve("projects");
+        Files.createDirectories(qwenProjects);
+        Files.writeString(qwenProjects.resolve("session.jsonl"), "qwen-session", StandardCharsets.UTF_8);
+        Path codexSessions = runRoot.resolve(".codex-home").resolve("sessions");
+        Files.createDirectories(codexSessions);
+        Files.writeString(codexSessions.resolve("rollout.jsonl"), "codex-session", StandardCharsets.UTF_8);
+    }
+
+    private long agentDataBytes(Path runRoot) throws Exception {
+        return Files.size(runRoot.resolve("main").resolve("README.md"))
+                + Files.size(runRoot.resolve(".qwen").resolve("projects").resolve("session.jsonl"))
+                + Files.size(runRoot.resolve(".codex-home").resolve("sessions").resolve("rollout.jsonl"));
+    }
+
+    @Test
+    void terminalRunOlderRetention_clearsAgentDataDirs() throws Exception {
+        RunEntity oldRun = persistRun(RunStatus.COMPLETED, Instant.now().minus(4, ChronoUnit.DAYS));
+        Path root = materializeWorkspace(oldRun, "code");
+        materializeAgentData(root);
+        assertTrue(Files.exists(root.resolve(".qwen")));
+        assertTrue(Files.exists(root.resolve(".codex-home")));
+
+        CleanupWorkspaceResult result = cleanupService.cleanupWorkspaces(new CleanupWorkspacesCommand("admin"));
+
+        assertEquals(1, result.deletedRunCount());
+        assertFalse(Files.exists(root.resolve(".qwen")));
+        assertFalse(Files.exists(root.resolve(".codex-home")));
+        assertFalse(Files.exists(root.resolve("main")));
+        assertTrue(Files.exists(root.resolve(".hgsdlc").resolve("logs").resolve("agent.log")));
+    }
+
+    @Test
+    void missingAgentDirs_cleanupSucceeds() throws Exception {
+        RunEntity oldRun = persistRun(RunStatus.COMPLETED, Instant.now().minus(4, ChronoUnit.DAYS));
+        Path root = materializeWorkspace(oldRun, "code");
+
+        CleanupWorkspaceResult result = cleanupService.cleanupWorkspaces(new CleanupWorkspacesCommand("admin"));
+
+        assertEquals(1, result.deletedRunCount());
+        assertFalse(Files.exists(root.resolve("main")));
+        assertTrue(Files.exists(root.resolve(".hgsdlc").resolve("logs").resolve("agent.log")));
+    }
+
+    @Test
+    void hgsdlcDir_preservedAfterAgentDataCleanup() throws Exception {
+        RunEntity oldRun = persistRun(RunStatus.COMPLETED, Instant.now().minus(4, ChronoUnit.DAYS));
+        Path root = materializeWorkspace(oldRun, "code");
+        materializeAgentData(root);
+
+        cleanupService.cleanupWorkspaces(new CleanupWorkspacesCommand("admin"));
+
+        assertTrue(Files.exists(root.resolve(".hgsdlc").resolve("logs").resolve("agent.log")));
+        assertFalse(Files.exists(root.resolve(".qwen")));
+    }
+
+    @Test
+    void runningRun_agentDataNotTouched() throws Exception {
+        RunEntity runningRun = persistRun(RunStatus.RUNNING, Instant.now().minus(11, ChronoUnit.DAYS));
+        Path root = materializeWorkspace(runningRun, "live");
+        materializeAgentData(root);
+
+        CleanupWorkspaceResult result = cleanupService.cleanupWorkspaces(new CleanupWorkspacesCommand("admin"));
+
+        assertEquals(0, result.deletedRunCount());
+        assertTrue(Files.exists(root.resolve(".qwen")));
+        assertTrue(Files.exists(root.resolve(".codex-home")));
+        assertTrue(Files.exists(root.resolve("main").resolve("README.md")));
+    }
+
+    @Test
+    void youngRun_agentDataNotTouched() throws Exception {
+        RunEntity freshRun = persistRun(RunStatus.COMPLETED, Instant.now().minus(1, ChronoUnit.HOURS));
+        Path root = materializeWorkspace(freshRun, "fresh");
+        materializeAgentData(root);
+
+        CleanupWorkspaceResult result = cleanupService.cleanupWorkspaces(new CleanupWorkspacesCommand("admin"));
+
+        assertEquals(0, result.deletedRunCount());
+        assertTrue(Files.exists(root.resolve(".qwen")));
+        assertTrue(Files.exists(root.resolve(".codex-home")));
+        assertTrue(Files.exists(root.resolve("main").resolve("README.md")));
+    }
+
+    @Test
+    void benchmarkRun_agentDataNotTouched() throws Exception {
+        RunEntity benchmarkRun = persistRun(RunStatus.COMPLETED, Instant.now().minus(30, ChronoUnit.DAYS), true);
+        Path root = materializeWorkspace(benchmarkRun, "bench");
+        materializeAgentData(root);
+
+        CleanupWorkspaceResult result = cleanupService.cleanupWorkspaces(new CleanupWorkspacesCommand("admin"));
+
+        assertEquals(0, result.deletedRunCount());
+        assertTrue(Files.exists(root.resolve(".qwen")));
+        assertTrue(Files.exists(root.resolve(".codex-home")));
+        assertTrue(Files.exists(root.resolve("main").resolve("README.md")));
+    }
+
+    @Test
+    void clearedRun_logSizeIncludesAgentDataBytes() throws Exception {
+        RunEntity oldRun = persistRun(RunStatus.COMPLETED, Instant.now().minus(4, ChronoUnit.DAYS));
+        Path root = materializeWorkspace(oldRun, "AAAA");
+        materializeAgentData(root);
+        long expected = agentDataBytes(root);
+
+        CleanupWorkspaceResult result = cleanupService.cleanupWorkspaces(new CleanupWorkspacesCommand("admin"));
+
+        assertEquals(1, result.deletedRunCount());
+        assertEquals(expected, result.bytesFreed());
+        List<RunWorkspaceCleanupLogEntity> logRows = cleanupLogRepository.findTop100ByOrderByCleanedAtDescIdDesc();
+        assertEquals(1, logRows.size());
+        assertEquals(expected, logRows.get(0).getSizeBytes());
+    }
+
+    @Test
+    void lowSpaceRun_agentDataClearedAndBytesCounted() throws Exception {
+        setSetting("runtime.disk_min_free_gb", "1");
+        RunEntity run = persistRun(RunStatus.COMPLETED, Instant.now().minus(30, ChronoUnit.MINUTES));
+        Path root = materializeWorkspace(run, "AAAA");
+        materializeAgentData(root);
+        long expected = agentDataBytes(root);
+        FAKE_DISK_SPACE.enqueueUsable(0L, 0L, 0L, 0L);
+
+        CleanupWorkspaceResult result = cleanupService.cleanupWorkspaces(new CleanupWorkspacesCommand("admin"));
+
+        assertEquals(1, result.deletedRunCount());
+        assertFalse(Files.exists(root.resolve(".qwen")));
+        assertFalse(Files.exists(root.resolve(".codex-home")));
+        assertEquals(expected, result.bytesFreed());
+        List<RunWorkspaceCleanupLogEntity> logRows = cleanupLogRepository.findTop100ByOrderByCleanedAtDescIdDesc();
+        assertEquals(1, logRows.size());
+        assertEquals(WorkspaceCleanupReason.LOW_SPACE, logRows.get(0).getReason());
+    }
+
     private RunEntity persistRun(RunStatus status, Instant createdAt) {
+        return persistRun(status, createdAt, false);
+    }
+
+    private RunEntity persistRun(RunStatus status, Instant createdAt, boolean benchmarkProtected) {
         UUID runId = UUID.randomUUID();
         Instant finishedAt = status.isTerminal() ? createdAt.plusSeconds(60) : null;
         RunEntity run = RunEntity.builder()
@@ -618,6 +758,7 @@ class RunWorkspaceCleanupServiceTest extends RuntimeIntegrationTestBase {
                 .createdAt(createdAt)
                 .startedAt(createdAt)
                 .finishedAt(finishedAt)
+                .benchmarkProtected(benchmarkProtected)
                 .build();
         return runRepository.save(run);
     }

@@ -12,6 +12,12 @@ public interface WorkspacePort {
 
     boolean isDirectory(Path path);
 
+    /**
+     * True only when {@code path} is a real directory and its final component is not a symbolic
+     * link. Used for fail-closed checks before deleting run-bound agent data (FR-006).
+     */
+    boolean isRegularDirectoryNoFollow(Path path);
+
     void createDirectories(Path path) throws IOException;
 
     void write(Path path, byte[] content) throws IOException;

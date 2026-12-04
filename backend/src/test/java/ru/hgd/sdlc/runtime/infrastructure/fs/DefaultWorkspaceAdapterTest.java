@@ -55,6 +55,21 @@ class DefaultWorkspaceAdapterTest {
     }
 
     @Test
+    void regularDirectoryNoFollowRejectsSymlinkAndMissingPath() throws Exception {
+        DefaultWorkspaceAdapter adapter = new DefaultWorkspaceAdapter();
+        Path realDir = tempDir.resolve("real");
+        Files.createDirectories(realDir);
+        Path symlinkToDir = tempDir.resolve("link");
+        Files.createSymbolicLink(symlinkToDir, realDir);
+        Path missing = tempDir.resolve("missing");
+
+        Assertions.assertTrue(adapter.isRegularDirectoryNoFollow(realDir));
+        Assertions.assertFalse(adapter.isRegularDirectoryNoFollow(symlinkToDir));
+        Assertions.assertFalse(adapter.isRegularDirectoryNoFollow(missing));
+        Assertions.assertFalse(adapter.isRegularDirectoryNoFollow(null));
+    }
+
+    @Test
     void globMatchesSlashSeparatedPatternsOnHostFileSystem() throws Exception {
         DefaultWorkspaceAdapter adapter = new DefaultWorkspaceAdapter();
         Path target = tempDir.resolve("openspec").resolve("changes").resolve("feature").resolve("tasks.md");

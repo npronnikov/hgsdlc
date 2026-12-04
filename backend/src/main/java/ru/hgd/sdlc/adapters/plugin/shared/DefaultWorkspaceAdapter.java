@@ -30,6 +30,10 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
         return path != null && Files.isDirectory(path);
     }
     @Override
+    public boolean isRegularDirectoryNoFollow(Path path) {
+        return path != null && Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS);
+    }
+    @Override
     public void createDirectories(Path path) throws IOException {
         if (path != null) {
             Files.createDirectories(path);

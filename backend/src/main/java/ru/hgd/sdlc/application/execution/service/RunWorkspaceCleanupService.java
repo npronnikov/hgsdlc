@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogRepository;
 import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.CodingAgents;
 import ru.hgd.sdlc.application.execution.support.FailureSnapshotGitService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
@@ -48,6 +49,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class RunWorkspaceCleanupService {
     private static final Logger log = LoggerFactory.getLogger(RunWorkspaceCleanupService.class);
     private static final String RUN_SCOPE_DIR = ".hgsdlc";
+    // FR-002: каталоги данных агента внутри корня рана (CodingAgents.runRootDataDirs:
+    // .qwen/.claude/.gigacode/.opencode и .codex-home для codex) удаляются в cleanRunLocked
+    // как прямые потомки рана — явно, а не как побочный эффект. .hgsdlc (RUN_SCOPE_DIR) не
+    // затрагивается. Обход прямых потомков покрывает весь RUN_ROOT-набор без отдельного цикла.
     private static final long LOG_RETENTION_DAYS = 90;
     private static final long BYTES_PER_GB = 1024L * 1024L * 1024L;
 
@@ -276,6 +281,10 @@ public class RunWorkspaceCleanupService {
                     sizeBytes += measureSize(child);
                 }
             }
+            // FR-005: объём привязанных к рану home-записей данных агента входит в sizeBytes
+            // (пусто до верификации layout — R1/Q1). Порог low-space остаётся по тому
+            // workspace_root (решение Q2/A4).
+            sizeBytes += measureHomeSize(runRoot);
             return sizeBytes;
         } catch (IOException | UncheckedIOException ex) {
             log.debug("workspace_cleanup_size_measure_failed run_id={}", run.id(), ex);
@@ -337,6 +346,10 @@ public class RunWorkspaceCleanupService {
             for (Path child : deletable) {
                 deleteRecursively(child);
             }
+            // FR-003/FR-004: зачистка привязанных к рану home-записей данных агента — часть
+            // «зачистить ран целиком», выполняется под тем же per-run локом и только для рана,
+            // уже прошедшего все гейты. Идемпотентна и fail-closed; сбой не отменяет cleared.
+            cleanAgentHome(runRoot);
             RunWorkspaceCleanupLogEntity entry = RunWorkspaceCleanupLogEntity.builder()
                     .id(UUID.randomUUID())
                     .cleanedAt(now)
@@ -448,5 +461,79 @@ public class RunWorkspaceCleanupService {
             workspacePort.deleteIfExists(descendant);
         }
         workspacePort.deleteIfExists(path);
+    }
+
+    // FR-003/FR-005/FR-008: удаляет привязанные к рану home-записи данных агента. Идемпотентно
+    // (отсутствие записей — штатно) и fail-closed (см. safeHomeTarget); сбой одной записи не
+    // прерывает зачистку рана — ран остаётся cleared (D5).
+    private void cleanAgentHome(Path runRoot) {
+        for (Path entry : agentHomeEntries(runRoot)) {
+            try {
+                deleteRecursively(entry);
+            } catch (IOException | UncheckedIOException ex) {
+                log.warn("workspace_cleanup_agent_home_failed run_root={} entry={}", runRoot, entry, ex);
+            }
+        }
+    }
+
+    // Вычисляет привязанные к рану home-записи данных агента (D4). Реальные корни данных и
+    // правила именования привязанных записей (санитизация пути cwd) требует эмпирической
+    // верификации layout (задача R1, открытый вопрос Q1). До верификации CodingAgents.homeDataDirs
+    // пуст и runBoundHomeEntries не объявляет записей — список пуст (fail-closed).
+    private List<Path> agentHomeEntries(Path runRoot) {
+        List<Path> entries = new ArrayList<>();
+        Path home = Path.of(System.getProperty("user.home")).toAbsolutePath().normalize();
+        for (String agent : CodingAgents.SUPPORTED) {
+            for (CodingAgents.AgentDataDir dir : CodingAgents.homeDataDirs(agent)) {
+                Path declaredRoot = home.resolve(dir.relativeDir()).toAbsolutePath().normalize();
+                for (Path candidate : runBoundHomeEntries(agent, declaredRoot, runRoot)) {
+                    Path safe = safeHomeTarget(declaredRoot, candidate);
+                    if (safe == null) {
+                        log.warn("workspace_cleanup_agent_home_skip run_root={} candidate={}", runRoot, candidate);
+                        continue;
+                    }
+                    if (workspacePort.exists(safe)) {
+                        entries.add(safe);
+                    }
+                }
+            }
+        }
+        return entries;
+    }
+
+    // Точка расширения R1: по правилу санитизации пути cwd агента вычисляет подкаталог(ы)
+    // declaredRoot, принадлежащие этому рану. До верификации layout (Q1) правило не определено —
+    // привязанных записей не объявляем.
+    private List<Path> runBoundHomeEntries(String agent, Path declaredRoot, Path runRoot) {
+        return List.of();
+    }
+
+    // Fail-closed (FR-006): candidate обязан нормализованно лежать строго внутри declaredRoot
+    // и быть обычным каталогом без симлинка. Иначе — null (пропуск, без удаления).
+    Path safeHomeTarget(Path declaredRoot, Path candidate) {
+        if (declaredRoot == null || candidate == null) {
+            return null;
+        }
+        Path root = declaredRoot.toAbsolutePath().normalize();
+        Path target = candidate.toAbsolutePath().normalize();
+        if (!target.startsWith(root) || target.equals(root)) {
+            return null;
+        }
+        if (!workspacePort.isRegularDirectoryNoFollow(target)) {
+            return null;
+        }
+        return target;
+    }
+
+    private long measureHomeSize(Path runRoot) {
+        long total = 0;
+        for (Path entry : agentHomeEntries(runRoot)) {
+            try {
+                total += measureSize(entry);
+            } catch (IOException | UncheckedIOException ex) {
+                log.debug("workspace_cleanup_agent_home_size_failed entry={}", entry, ex);
+            }
+        }
+        return total;
     }
 }
