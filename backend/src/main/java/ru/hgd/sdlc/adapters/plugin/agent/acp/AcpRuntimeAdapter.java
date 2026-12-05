@@ -387,14 +387,17 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
     }
 
     private Duration nodeTurnTimeout(NodeTurnRequest request) {
+        Duration opTimeout = aiOpTimeout();
         if (request.clarificationTurn() == null) {
-            return aiOpTimeout();
+            return opTimeout;
         }
         long remaining = request.clarificationTurn().deadlineNanos() - System.nanoTime();
         if (remaining <= 0) {
             throw new AcpRuntimeException("ACP_TIMEOUT", "The AI attempt has exhausted its active timeout");
         }
-        return Duration.ofNanos(remaining);
+        // Общий дедлайн попытки ограничивает промпт сверху, но не отменяет таймаут отдельной
+        // попытки: ретраи session-resume получают полный aiOpTimeout, пока дедлайн не исчерпан
+        return remaining < opTimeout.toNanos() ? Duration.ofNanos(remaining) : opTimeout;
     }
 
     private static boolean isReplyTurn(NodeTurnRequest request) {
