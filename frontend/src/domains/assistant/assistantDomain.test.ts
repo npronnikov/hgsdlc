@@ -336,6 +336,7 @@ describe('deriveAssistantScreen (pure)', () => {
     ['/subagent-editor', AssistantScreen.SubagentEditor],
     ['/requests', AssistantScreen.Requests],
     ['/product-pipeline', AssistantScreen.ProductPipeline],
+    ['/agent', AssistantScreen.RunLaunch],
     ['/run-launch', AssistantScreen.RunLaunch],
     ['/schedule', AssistantScreen.Schedule],
     ['/run-console', AssistantScreen.RunConsole],

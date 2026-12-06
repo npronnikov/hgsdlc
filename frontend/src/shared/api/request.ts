@@ -239,12 +239,14 @@ export async function streamAssistantChat({
   body,
   signal,
   onEvent,
+  onAccepted,
   headers: extraHeaders,
 }: {
   url: string;
   body: unknown;
   signal: AbortSignal;
   onEvent: (event: StreamAssistantEvent) => void;
+  onAccepted?: () => void;
   /** Extra request headers (e.g. Idempotency-Key); merged over the defaults. */
   headers?: Record<string, string>;
 }): Promise<boolean> {
@@ -289,6 +291,7 @@ export async function streamAssistantChat({
     throw new Error('Stream response has no body');
   }
 
+  onAccepted?.();
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';

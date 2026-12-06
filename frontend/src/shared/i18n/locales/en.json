@@ -189,6 +189,7 @@
     "subagents": "Subagents",
     "catalogRequests": "Catalog Requests",
     "ideaToDev": "Idea to Dev",
+    "agentStart": "Agent chat",
     "runLaunch": "Run Launch",
     "scheduleRun": "Schedule Run",
     "runs": "Runs",
@@ -214,6 +215,7 @@
     "subagentEditor": "Subagent Editor",
     "requests": "Catalog Requests",
     "productPipeline": "Idea to Dev",
+    "agentStart": "Agent chat",
     "runLaunch": "Run Launch",
     "schedule": "Schedule Run",
     "runConsole": "Runs",
@@ -1671,6 +1673,7 @@
     "loadInboxFailed": "Failed to load inbox",
     "flowUnavailable": "Flow is unavailable",
     "subtitle": "Operational queue for human input and approval checkpoints.",
+    "branchesLoading": "Loading branches…",
     "searchPlaceholder": "Search project, flow, run, instruction",
     "status": "Status",
     "gateType": "Gate type",
@@ -2431,6 +2434,114 @@
     "acpPid": "ACP PID",
     "branch": "Branch",
     "gateId": "Gate ID"
+  },
+  "repoChat": {
+    "awaitingAnswer": "Agent is waiting for your answer",
+    "question": {
+      "title": "The agent asks",
+      "custom": "Your own answer",
+      "customFor": "Your own answer to question {{index}}",
+      "submit": "Answer",
+      "skip": "Skip"
+    },
+    "turnActive": "Agent is working",
+    "turnContinues": "The agent keeps working even if you leave the page. Come back to the chat to see the reply.",
+    "title": "How can I help with the project?",
+    "lead": "The agent works in a separate working copy of the repository, in the same sandbox as workflow AI nodes. It never touches run workspaces and publishes nothing to git; you can review the changes and download them as a patch.",
+    "project": "Project",
+    "projectPlaceholder": "Select a project",
+    "repository": "Repository",
+    "branch": "Branch",
+    "noProjects": "No active projects with a repository. Add a repository in the project settings.",
+    "newChat": "New chat",
+    "searchPlaceholder": "Search chats and messages",
+    "searchLabel": "Search chats",
+    "noSearchResults": "Nothing found",
+    "sidebarTitle": "Your chats",
+    "chatCount": "Your chats: {{count}}",
+    "noChats": "No chats yet",
+    "loadError": "Failed to load — retry",
+    "untitled": "Untitled",
+    "delete": "Delete",
+    "deleteNamed": "Delete chat “{{name}}”",
+    "deleteConfirm": "Delete the chat and its working copy?",
+    "buckets": {
+      "today": "Today",
+      "yesterday": "Yesterday",
+      "week": "This week",
+      "earlier": "Earlier"
+    },
+    "inputLabel": "Message to the agent",
+    "inputPlaceholder": "Message the agent…",
+    "modeLabel": "Agent mode",
+    "modes": {
+      "plan": "Plan",
+      "planHint": "Plan: the agent only reads the code and answers",
+      "edit": "Edits",
+      "editHint": "Edits: the agent changes working copy files under AI node rules"
+    },
+    "model": "Model",
+    "send": "Send",
+    "stop": "Stop",
+    "keysHint": "Enter — send, Shift+Enter — new line",
+    "preparing": "Preparing the repository working copy…",
+    "failed": "Failed to prepare the working copy",
+    "closed": "Chat closed: the working copy was removed by retention. History is kept.",
+    "notFound": "Chat not found",
+    "blockers": {
+      "project": "Select a project",
+      "provider": "The project has no SCM provider configured",
+      "repository": "Select a repository",
+      "loading": "Loading the chat…",
+      "preparing": "The working copy is still being prepared",
+      "unavailable": "The chat does not accept new messages"
+    },
+    "changes": {
+      "title": "Changes",
+      "reload": "Refresh changes",
+      "close": "Hide changes",
+      "empty": "No changes yet",
+      "downloadPatch": "Download patch",
+      "diffFor": "Diff of {{path}}",
+      "note": "Apply the patch to the base commit with git apply."
+    },
+    "errors": {
+      "answer": "Failed to send the answer",
+      "create": "Failed to create the chat",
+      "send": "Failed to send the message",
+      "stop": "Failed to stop the agent",
+      "changes": "Failed to load changes",
+      "diff": "Failed to load the diff",
+      "patch": "Failed to download the patch",
+      "delete": "Failed to delete the chat"
+    },
+    "prompts": {
+      "explore": {
+        "title": "Understand the project",
+        "description": "Explain how this project is structured: main modules, entry points, how to build and verify it.",
+        "text": "Explain how this project is structured: main modules, entry points, how to build and verify it."
+      },
+      "fixBug": {
+        "title": "Find and fix a bug",
+        "description": "Find the cause of the error:",
+        "text": "Find the cause of the error and fix it:\n"
+      },
+      "plan": {
+        "title": "Plan a task",
+        "description": "Make a plan for how to do:",
+        "text": "Make a plan for how to do:\n"
+      },
+      "tests": {
+        "title": "Write tests",
+        "description": "Find which parts of the code lack tests and suggest tests for the most important ones.",
+        "text": "Find which parts of the code lack tests and write tests for the most important ones."
+      },
+      "mockup": {
+        "title": "Draw a mockup",
+        "description": "Make a screen mockup in this project's style:",
+        "text": "Make a screen mockup in this project's style:\n"
+      }
+    }
   },
   "runLaunch": {
     "launchButton": "Launch",

@@ -7,6 +7,7 @@ import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
+import ru.hgd.sdlc.application.execution.acp.AcpUserQuestion;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.usage.TokenUsageParserSupport;
@@ -28,6 +29,9 @@ public class AcpClientSideConnection implements AutoCloseable {
     private static final String OPENCODE_CHILD_UPDATES = "opencode/child-session-updates";
 
     private final ObjectMapper objectMapper;
+    /** ACP ToolKind без побочных эффектов и сетевого доступа — допустимы в режиме «План» чата. */
+    private static final java.util.Set<String> READ_ONLY_TOOL_KINDS = java.util.Set.of("read", "search", "think");
+
     private final Path workspaceRoot;
     private final Process process;
     private final AcpJsonRpcClient client;
@@ -43,6 +47,7 @@ public class AcpClientSideConnection implements AutoCloseable {
     // Agent capability detected at session/new: newer bridges (e.g. claude-agent-acp >= 0.69)
     // report models as the "model" configOption and dropped session/set_model.
     private volatile boolean modelViaConfigOption = false;
+    private volatile boolean modeViaConfigOption;
 
     public AcpClientSideConnection(Process process, Path workspaceRoot, ObjectMapper objectMapper) {
         this(process, workspaceRoot, objectMapper, null);
@@ -98,7 +103,8 @@ public class AcpClientSideConnection implements AutoCloseable {
                 timeout
         ));
         if (observesChildren()) sessionActivities.put(result.sessionId(), new AcpCompletionBarrier(result.sessionId(), null));
-        return new SessionResult(result.sessionId(), modelsOf(result.models(), result.configOptions()));
+        return new SessionResult(result.sessionId(), modelsOf(result.models(), result.configOptions()),
+                modesOf(result.modes(), result.configOptions()));
     }
 
     // timeout == null -> unbounded wait; every run-path caller passes a deadline.
@@ -112,7 +118,8 @@ public class AcpClientSideConnection implements AutoCloseable {
                     LoadSessionResult.class,
                     timeout
             ));
-            return new SessionResult(sessionId, modelsOf(result.models(), result.configOptions()));
+            return new SessionResult(sessionId, modelsOf(result.models(), result.configOptions()),
+                    modesOf(result.modes(), result.configOptions()));
         } finally {
             replaying = false;
         }
@@ -138,6 +145,47 @@ public class AcpClientSideConnection implements AutoCloseable {
                         .toList(),
                 model.currentValue()
         );
+    }
+
+    // Режимы сессии (default/plan/…): поле `modes` из session/new либо configOption "mode"
+    // у бриджей, которые перевели выбор режима на configOptions.
+    private SessionModeState modesOf(SessionModeState modes, List<ConfigOption> configOptions) {
+        if (modes != null && modes.availableModes() != null) {
+            modeViaConfigOption = false;
+            return modes;
+        }
+        ConfigOption mode = configOptions == null ? null
+                : configOptions.stream().filter(o -> "mode".equals(o.id())).findFirst().orElse(null);
+        if (mode == null || mode.options() == null) {
+            return modes;
+        }
+        modeViaConfigOption = true;
+        return new SessionModeState(
+                mode.currentValue(),
+                mode.options().stream()
+                        .filter(choice -> choice.value() != null)
+                        .map(choice -> new ModeInfo(choice.value(), choice.name()))
+                        .toList()
+        );
+    }
+
+    /** Переключает режим сессии агента ({@code session/set_mode} или configOption "mode"). */
+    public void setMode(String sessionId, String modeId, Duration timeout) {
+        if (modeViaConfigOption) {
+            await(client.call(
+                    "session/set_config_option",
+                    new SetConfigOptionParams(sessionId, "mode", modeId),
+                    SetSessionModelResult.class,
+                    timeout
+            ));
+            return;
+        }
+        await(client.call(
+                "session/set_mode",
+                new SetSessionModeParams(sessionId, modeId),
+                SetSessionModelResult.class,
+                timeout
+        ));
     }
 
     // timeout == null -> unbounded wait; every run-path caller passes a deadline.
@@ -341,6 +389,31 @@ public class AcpClientSideConnection implements AutoCloseable {
         TurnScope scope = requireActiveTurn();
         requireKnownSession(params);
         RequestPermissionParams request = objectMapper.convertValue(params, RequestPermissionParams.class);
+        AcpUserQuestion question = userQuestion(request);
+        if (question != null && scope.listener() != null) {
+            java.util.concurrent.CompletionStage<Map<String, String>> answer = scope.listener().onUserQuestion(question);
+            if (answer != null) {
+                // вопрос человеку не меняет файлы — допустим в любой политике хода, если слушатель умеет спросить
+                String submit = preferOnce(request.options(), "allow")
+                        .map(PermissionOption::optionId)
+                        .orElse(null);
+                return answer.handle((answers, failure) -> failure != null || answers == null || submit == null
+                        ? RequestPermissionResult.cancelled()
+                        : RequestPermissionResult.answered(submit, answers)).toCompletableFuture();
+            }
+        }
+        if (scope.turnPolicy() == AcpTurnPolicy.REPO_CHAT_PLAN) {
+            // «План» чата: инструменты без побочных эффектов (ACP kind read/search/think)
+            // разрешаются, остальные (execute, edit, delete, move, fetch, switch_mode, other) отклоняются
+            // точечно вариантом reject. Запись через файловый канал запрещена отдельно.
+            String kind = request.toolCall() == null ? null : request.toolCall().path("kind").asText(null);
+            String wanted = kind != null && READ_ONLY_TOOL_KINDS.contains(kind) ? "allow" : "reject";
+            // сессия агента общая для «Плана» и «Правок»: вариант *_always запомнился бы агентом и
+            // продолжил действовать в следующих ходах «Правок», поэтому предпочитается разовый *_once
+            return preferOnce(request.options(), wanted)
+                    .map(option -> RequestPermissionResult.selected(option.optionId()))
+                    .orElseGet(RequestPermissionResult::cancelled);
+        }
         if (scope.turnPolicy() == AcpTurnPolicy.ASK_AGENT) {
             // Ask-агент отвечает текстом и не меняет файлы; разрешение на инструмент выдать
             // нельзя и точечно: toolCall не несёт пути, а «read» у агентских Read/Grep читает
@@ -353,6 +426,49 @@ public class AcpClientSideConnection implements AutoCloseable {
                 .findFirst()
                 .map(option -> RequestPermissionResult.selected(option.optionId()))
                 .orElseGet(RequestPermissionResult::cancelled);
+    }
+
+    /**
+     * Вариант разрешения с ACP kind {@code <prefix>_once}, а если его нет — любой {@code <prefix>*}
+     * (например, единственный {@code reject_always}).
+     */
+    static java.util.Optional<PermissionOption> preferOnce(List<PermissionOption> options, String prefix) {
+        if (options == null) {
+            return java.util.Optional.empty();
+        }
+        String once = prefix + "_once";
+        return options.stream()
+                .filter(option -> once.equals(option.kind()))
+                .findFirst()
+                .or(() -> options.stream()
+                        .filter(option -> option.kind() != null && option.kind().startsWith(prefix))
+                        .findFirst());
+    }
+
+    /** Вопрос ask_user_question (qwen-code): запрос разрешения с {@code _meta.qwenInteractionKind = user_question}. */
+    static AcpUserQuestion userQuestion(RequestPermissionParams request) {
+        JsonNode toolCall = request.toolCall();
+        if (toolCall == null) {
+            return null;
+        }
+        JsonNode meta = toolCall.path("_meta");
+        if (!"user_question".equals(meta.path("qwenInteractionKind").asText(null))) {
+            return null;
+        }
+        List<AcpUserQuestion.Question> questions = new java.util.ArrayList<>();
+        for (JsonNode item : meta.path("qwenQuestions")) {
+            List<AcpUserQuestion.Option> options = new java.util.ArrayList<>();
+            for (JsonNode option : item.path("options")) {
+                options.add(new AcpUserQuestion.Option(option.path("label").asText(""),
+                        option.path("description").asText(null)));
+            }
+            questions.add(new AcpUserQuestion.Question(item.path("header").asText(null),
+                    item.path("question").asText(""), item.path("multiSelect").asBoolean(false), options));
+        }
+        if (questions.isEmpty()) {
+            return null;
+        }
+        return new AcpUserQuestion(toolCall.path("toolCallId").asText(null), questions);
     }
 
     private Object handleReadTextFile(JsonNode params) {
@@ -377,6 +493,9 @@ public class AcpClientSideConnection implements AutoCloseable {
         requireKnownSession(params);
         if (scope.turnPolicy() == AcpTurnPolicy.ASK_AGENT) {
             throw new AcpRuntimeException("ACP_WRITE_DENIED", "Ask-agent turns cannot write files");
+        }
+        if (scope.turnPolicy() == AcpTurnPolicy.REPO_CHAT_PLAN) {
+            throw new AcpRuntimeException("ACP_WRITE_DENIED", "Plan turns cannot write files");
         }
         WriteTextFileParams request = objectMapper.convertValue(params, WriteTextFileParams.class);
         Path path = guardedPath(request.path(), true);
@@ -407,7 +526,9 @@ public class AcpClientSideConnection implements AutoCloseable {
                 throw new AcpRuntimeException("ACP_PATH_DENIED", "ACP file path escapes permitted workspaces");
             }
         }
-        if (!path.startsWith(workspaceRoot)) {
+        // Агент может прислать канонический путь корня (macOS: /tmp → /private/tmp). Это тот же
+        // каталог: сравнение остаётся лексическим, симлинки внутри пути не раскрываются.
+        if (!path.startsWith(workspaceRoot) && !path.startsWith(resolvedPath(workspaceRoot))) {
             throw new AcpRuntimeException("ACP_PATH_DENIED", "ACP file path escapes run workspace");
         }
         return path;
@@ -612,7 +733,22 @@ public class AcpClientSideConnection implements AutoCloseable {
         }
     }
 
-    public record SessionResult(String sessionId, SessionModelState models) {
+    public record SessionResult(String sessionId, SessionModelState models, SessionModeState modes) {
+        public SessionResult(String sessionId, SessionModelState models) {
+            this(sessionId, models, null);
+        }
+    }
+
+    /** Режимы сессии агента из session/new: текущий и доступные (default, plan, …). */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record SessionModeState(String currentModeId, List<ModeInfo> availableModes) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record ModeInfo(String id, String name) {
+    }
+
+    record SetSessionModeParams(String sessionId, String modeId) {
     }
 
     public record PromptTurnResult(String stopReason, String text) {
@@ -640,14 +776,15 @@ public class AcpClientSideConnection implements AutoCloseable {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record NewSessionResult(String sessionId, SessionModelState models, List<ConfigOption> configOptions) {
+    record NewSessionResult(String sessionId, SessionModelState models, List<ConfigOption> configOptions,
+                            SessionModeState modes) {
     }
 
     record LoadSessionParams(String cwd, List<Object> mcpServers, String sessionId) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record LoadSessionResult(SessionModelState models, List<ConfigOption> configOptions) {
+    record LoadSessionResult(SessionModelState models, List<ConfigOption> configOptions, SessionModeState modes) {
     }
 
     record SetSessionModelParams(String sessionId, String modelId) {
@@ -766,16 +903,22 @@ public class AcpClientSideConnection implements AutoCloseable {
     record PermissionOption(String optionId, String name, String kind) {
     }
 
-    record RequestPermissionResult(Outcome outcome) {
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    record RequestPermissionResult(Outcome outcome, Map<String, String> answers) {
         record Outcome(String outcome, String optionId) {
         }
 
         static RequestPermissionResult selected(String optionId) {
-            return new RequestPermissionResult(new Outcome("selected", optionId));
+            return new RequestPermissionResult(new Outcome("selected", optionId), null);
+        }
+
+        /** Ответ на ask_user_question: выбран вариант отправки, ответы по индексам вопросов. */
+        static RequestPermissionResult answered(String optionId, Map<String, String> answers) {
+            return new RequestPermissionResult(new Outcome("selected", optionId), Map.copyOf(answers));
         }
 
         static RequestPermissionResult cancelled() {
-            return new RequestPermissionResult(new Outcome("cancelled", null));
+            return new RequestPermissionResult(new Outcome("cancelled", null), null);
         }
     }
 

@@ -293,6 +293,75 @@ class AcpClientSideConnectionTest {
     }
 
     @Test
+    void repoChatTurnWritesInsideWorkspaceLikeAiNode() throws Exception {
+        Path target = workspaceRoot.resolve("chat.txt");
+        TurnPolicyWriteRequestProcess process = new TurnPolicyWriteRequestProcess(objectMapper, target);
+        try (AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper, "claude")) {
+            connection.prompt("session-1", "edit", AcpTurnPolicy.REPO_CHAT, null, Duration.ofSeconds(2));
+            connection.prompt("session-1", "plan", AcpTurnPolicy.ASK_AGENT, null, Duration.ofSeconds(2));
+        }
+        process.assertNoFailure();
+        org.junit.jupiter.api.Assertions.assertFalse(process.writeResponses().get(0).has("error"));
+        org.junit.jupiter.api.Assertions.assertTrue(process.writeResponses().get(1).has("error"));
+        assertEquals("ai", Files.readString(target));
+    }
+
+    @Test
+    void repoChatTurnCannotWriteOutsideWorkspace() throws Exception {
+        Path sandbox = Files.createDirectories(workspaceRoot.resolve("sandbox"));
+        Path outside = workspaceRoot.resolve("outside.txt");
+        TurnPolicyWriteRequestProcess process = new TurnPolicyWriteRequestProcess(objectMapper, outside);
+        try (AcpClientSideConnection connection = new AcpClientSideConnection(process, sandbox, objectMapper, "claude")) {
+            connection.prompt("session-1", "edit", AcpTurnPolicy.REPO_CHAT, null, Duration.ofSeconds(2));
+            connection.prompt("session-1", "plan", AcpTurnPolicy.ASK_AGENT, null, Duration.ofSeconds(2));
+        }
+        process.assertNoFailure();
+        org.junit.jupiter.api.Assertions.assertTrue(process.writeResponses().get(0).has("error"));
+        org.junit.jupiter.api.Assertions.assertFalse(Files.exists(outside));
+    }
+
+    @Test
+    void repoChatPlanTurnCannotWrite() throws Exception {
+        Path target = workspaceRoot.resolve("plan.txt");
+        TurnPolicyWriteRequestProcess process = new TurnPolicyWriteRequestProcess(objectMapper, target);
+        try (AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
+            connection.prompt("session-1", "plan", AcpTurnPolicy.REPO_CHAT_PLAN, null, Duration.ofSeconds(2));
+            connection.prompt("session-1", "plan2", AcpTurnPolicy.REPO_CHAT_PLAN, null, Duration.ofSeconds(2));
+        }
+        process.assertNoFailure();
+        org.junit.jupiter.api.Assertions.assertTrue(process.writeResponses().get(0).has("error"));
+        org.junit.jupiter.api.Assertions.assertFalse(Files.exists(target));
+    }
+
+    @Test
+    void planPolicyPrefersOneTimeOptionsSoTheAgentRemembersNothing() {
+        java.util.List<AcpClientSideConnection.PermissionOption> options = java.util.List.of(
+                new AcpClientSideConnection.PermissionOption("aa", "Always allow", "allow_always"),
+                new AcpClientSideConnection.PermissionOption("ao", "Allow", "allow_once"),
+                new AcpClientSideConnection.PermissionOption("ra", "Always reject", "reject_always"),
+                new AcpClientSideConnection.PermissionOption("ro", "Reject", "reject_once"));
+        assertEquals("ao", AcpClientSideConnection.preferOnce(options, "allow").orElseThrow().optionId());
+        assertEquals("ro", AcpClientSideConnection.preferOnce(options, "reject").orElseThrow().optionId());
+        assertEquals("ra", AcpClientSideConnection.preferOnce(java.util.List.of(options.get(2)), "reject")
+                .orElseThrow().optionId());
+        org.junit.jupiter.api.Assertions.assertTrue(AcpClientSideConnection.preferOnce(null, "allow").isEmpty());
+    }
+
+    @Test
+    void canonicalWorkspacePathIsAcceptedLikeTheConfiguredOne() throws Exception {
+        // macOS: @TempDir лежит под /var → /private/var; агент присылает канонический путь
+        Path canonicalTarget = workspaceRoot.toRealPath().resolve("canonical.txt");
+        TurnPolicyWriteRequestProcess process = new TurnPolicyWriteRequestProcess(objectMapper, canonicalTarget);
+        try (AcpClientSideConnection connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper)) {
+            connection.prompt("session-1", "edit", AcpTurnPolicy.REPO_CHAT, null, Duration.ofSeconds(2));
+            connection.prompt("session-1", "plan", AcpTurnPolicy.ASK_AGENT, null, Duration.ofSeconds(2));
+        }
+        process.assertNoFailure();
+        org.junit.jupiter.api.Assertions.assertFalse(process.writeResponses().get(0).has("error"));
+        assertEquals("ai", Files.readString(workspaceRoot.resolve("canonical.txt")));
+    }
+
+    @Test
     void benchmarkCanReadAbsoluteInputsOnlyDuringItsOwnTurn() throws Exception {
         Path judge = Files.createDirectories(workspaceRoot.resolve("judge"));
         Path source = Files.createDirectories(workspaceRoot.resolve("source"));

@@ -279,15 +279,40 @@ public class AcpJsonRpcClient implements AutoCloseable {
             response.set("error", error);
         } else {
             try {
-                response.set("result", objectMapper.valueToTree(handler.handle(params)));
+                Object result = handler.handle(params);
+                if (result instanceof java.util.concurrent.CompletionStage<?> stage) {
+                    // асинхронный ответ (например, вопрос человеку): поток чтения stdout не блокируется
+                    stage.whenComplete((value, failure) -> writeAsyncResponse(response, value, failure));
+                    return;
+                }
+                response.set("result", objectMapper.valueToTree(result));
             } catch (Exception ex) {
-                ObjectNode error = objectMapper.createObjectNode();
-                error.put("code", -32603);
-                error.put("message", ex.getMessage());
-                response.set("error", error);
+                setError(response, ex.getMessage());
             }
         }
         writeLine(response);
+    }
+
+    private void writeAsyncResponse(ObjectNode response, Object value, Throwable failure) {
+        if (failure != null) {
+            Throwable cause = failure instanceof java.util.concurrent.CompletionException && failure.getCause() != null
+                    ? failure.getCause() : failure;
+            setError(response, cause.getMessage());
+        } else {
+            response.set("result", objectMapper.valueToTree(value));
+        }
+        try {
+            writeLine(response);
+        } catch (RuntimeException ex) {
+            log.debug("ACP async response not delivered: {}", ex.getMessage());
+        }
+    }
+
+    private void setError(ObjectNode response, String message) {
+        ObjectNode error = objectMapper.createObjectNode();
+        error.put("code", -32603);
+        error.put("message", message);
+        response.set("error", error);
     }
 
     private void handleResponse(JsonNode id, JsonNode node) {

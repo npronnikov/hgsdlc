@@ -20,6 +20,7 @@ import {
   SettingOutlined,
   SunOutlined,
   TeamOutlined,
+  ThunderboltOutlined,
   UserSwitchOutlined,
 } from '@ant-design/icons';
 import { Link, Outlet, useLocation } from 'react-router-dom';
@@ -73,6 +74,7 @@ interface NavT {
 export function buildNavItems(user: PermissionHaver, t: NavT): NavGroup[] {
   const execution: NavItem[] = [];
   if (canUseRunConsole(user)) {
+    execution.push({ key: '/agent', icon: <ThunderboltOutlined />, label: t('nav.agentStart') });
     execution.push({ key: '/run-launch', icon: <PlayCircleOutlined />, label: t('nav.runLaunch') });
   }
   if (canUseRunList(user)) {
@@ -173,6 +175,7 @@ export function AppShell(): JSX.Element {
   };
   const humanGateTitle = t(humanGateTitles[gateKindFromQuery] ?? humanGateTitles[location.pathname] ?? 'route.humanGate');
   const meta = routeMeta[location.pathname]
+    || (location.pathname.startsWith('/agent/') ? { title: 'route.agentStart', menuKey: '/agent' } : null)
     || (isProjectSettingsRoute ? { title: 'route.projectSettings', menuKey: '/projects' } : null)
     || (isBenchmarkRoute ? { title: 'route.benchmark', menuKey: '/benchmark' } : null)
     || (isSkillEditorRoute ? { title: 'route.skills', menuKey: '/skills' } : null)

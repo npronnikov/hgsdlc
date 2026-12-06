@@ -218,7 +218,12 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
         if (path == null || !Files.exists(path)) {
             return "";
         }
-        return Files.readString(path, StandardCharsets.UTF_8);
+        return decodeLenient(Files.readAllBytes(path));
+    }
+
+    /** Вывод процесса не обязан быть в UTF-8: некорректные байты заменяются, а не роняют чтение. */
+    private static String decodeLenient(byte[] bytes) {
+        return new String(bytes, StandardCharsets.UTF_8);
     }
 
     /** stdout c опциональным байтовым лимитом (0 = без лимита): патологический вывод не рвёт кучу. */
@@ -227,7 +232,7 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
             return "";
         }
         if (limitBytes <= 0) {
-            return Files.readString(path, StandardCharsets.UTF_8);
+            return decodeLenient(Files.readAllBytes(path));
         }
         byte[] buffer = new byte[(int) Math.min(limitBytes, 8192L)];
         StringBuilder out = new StringBuilder();

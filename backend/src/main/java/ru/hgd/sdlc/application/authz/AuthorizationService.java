@@ -251,6 +251,10 @@ public class AuthorizationService implements AuthorizeUseCase {
         return project;
     }
 
+    public List<UUID> listRunConsoleProjectIds(User user) {
+        return canUseRunConsole(user) ? listAccessibleProjects(user).stream().map(Project::getId).toList() : List.of();
+    }
+
     public Project requireLaunchFromRunConsole(UUID projectId, User user) {
         Project project = requireScopedProject(projectId, user, false, "Project not found: " + projectId);
         if (!canUseRunConsole(user)) {

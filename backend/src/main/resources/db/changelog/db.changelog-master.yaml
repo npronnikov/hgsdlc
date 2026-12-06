@@ -265,3 +265,5 @@ databaseChangeLog:
       file: db/changelog/136-ai-clarification.sql
   - include:
       file: db/changelog/136-run-artifact-review-comments.sql
+  - include:
+      file: db/changelog/137-repo-chats.sql

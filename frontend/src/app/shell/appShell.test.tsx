@@ -131,7 +131,7 @@ describe('AppShell navigation', () => {
       {
         key: 'execution',
         label: 'navGroups.execution',
-        children: ['/run-launch', '/run-console', '/product-pipeline', '/schedule', '/benchmark'],
+        children: ['/agent', '/run-launch', '/run-console', '/product-pipeline', '/schedule', '/benchmark'],
       },
       {
         key: 'management',
@@ -154,6 +154,7 @@ describe('AppShell navigation', () => {
     expect(keys).toContain('/run-console');
     expect(keys).toContain('/product-pipeline');
     expect(keys).not.toContain('/run-launch');
+    expect(keys).not.toContain('/agent');
     expect(keys).not.toContain('/requests');
     expect(keys).not.toContain('/benchmark');
   });

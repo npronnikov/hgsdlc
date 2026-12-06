@@ -21,6 +21,7 @@ export const routeMeta: Record<string, RouteMetaEntry> = {
   '/subagent-editor': { title: 'route.subagentEditor', menuKey: '/subagents' },
   '/requests': { title: 'route.requests', menuKey: '/requests' },
   '/product-pipeline': { title: 'route.productPipeline', menuKey: '/product-pipeline' },
+  '/agent': { title: 'route.agentStart', menuKey: '/agent' },
   '/run-launch': { title: 'route.runLaunch', menuKey: '/run-launch' },
   '/schedule': { title: 'route.schedule', menuKey: '/schedule' },
   '/run-console': { title: 'route.runConsoleBreadcrumb', menuKey: '/run-console' },

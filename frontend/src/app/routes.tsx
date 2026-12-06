@@ -63,6 +63,7 @@ const FlowEditorPage = lazyWithRetry(() => import('@domains/runtime').then((m) =
 const FlowDebuggerPage = lazyWithRetry(() => import('@domains/runtime').then((m) => ({ default: m.FlowDebuggerPage })));
 const RunConsolePage = lazyWithRetry(() => import('@domains/runtime').then((m) => ({ default: m.RunConsolePage })));
 const RunLaunchPage = lazyWithRetry(() => import('@domains/runtime').then((m) => ({ default: m.RunLaunchPage })));
+const RepoChatPage = lazyWithRetry(() => import('@domains/repo-chat').then((m) => ({ default: m.RepoChatPage })));
 const SchedulePage = lazyWithRetry(() => import('@domains/runtime').then((m) => ({ default: m.SchedulePage })));
 const GatesInboxPage = lazyWithRetry(() => import('@domains/runtime').then((m) => ({ default: m.GatesInboxPage })));
 const AuditRuntimePage = lazyWithRetry(() => import('@domains/runtime').then((m) => ({ default: m.AuditRuntimePage })));
@@ -218,6 +219,22 @@ export function AppRoutes(): JSX.Element {
             <RequirePermission permission="publication_view">
               <RequestsPage />
             </RequirePermission>
+          }
+        />
+        <Route
+          path="agent"
+          element={
+            <RequireRunConsole>
+              <RepoChatPage />
+            </RequireRunConsole>
+          }
+        />
+        <Route
+          path="agent/:chatId"
+          element={
+            <RequireRunConsole>
+              <RepoChatPage />
+            </RequireRunConsole>
           }
         />
         <Route

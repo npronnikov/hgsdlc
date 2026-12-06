@@ -117,6 +117,7 @@ export const ROUTE_SCREEN_MAP: Record<string, AssistantScreen> = {
   '/requests': AssistantScreen.Requests,
   '/benchmark': AssistantScreen.Benchmark,
   '/product-pipeline': AssistantScreen.ProductPipeline,
+  '/agent': AssistantScreen.RunLaunch,
   '/run-launch': AssistantScreen.RunLaunch,
   '/schedule': AssistantScreen.Schedule,
   '/run-console': AssistantScreen.RunConsole,
@@ -141,6 +142,7 @@ export function deriveAssistantScreen(pathname: string): AssistantScreen {
   const exact = ROUTE_SCREEN_MAP[pathname];
   if (exact) return exact;
 
+  if (pathname.startsWith('/agent/')) return AssistantScreen.RunLaunch;
   if (pathname.startsWith('/skills/')) return AssistantScreen.SkillEditor;
   if (pathname.startsWith('/subagents/')) return AssistantScreen.SubagentEditor;
   if (pathname.startsWith('/flows/')) return AssistantScreen.FlowEditor;

@@ -27,6 +27,12 @@ import ru.hgd.sdlc.adapters.persistence.assistant.AssistantChatMessageJpaReposit
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantChatMessageRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantConversationJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantConversationRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.repochat.RepoChatJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.repochat.RepoChatMessageJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.repochat.RepoChatMessageRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.repochat.RepoChatRepositoryImpl;
+import ru.hgd.sdlc.application.repochat.port.out.RepoChatMessageRepository;
+import ru.hgd.sdlc.application.repochat.port.out.RepoChatRepository;
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantProposalJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantProposalRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.assistant.GateConversationLinkJpaRepository;
@@ -318,5 +324,17 @@ public class PersistenceAdaptersConfig {
             OutboundHookRecordJpaRepository outboundRecords
     ) {
         return new WebhookRepositoryImpl(outboundHooks, runOutboundHooks, outboundRecords);
+    }
+
+    @Bean
+    public RepoChatRepository repoChatRepository(RepoChatJpaRepository repoChatJpaRepository) {
+        return new RepoChatRepositoryImpl(repoChatJpaRepository);
+    }
+
+    @Bean
+    public RepoChatMessageRepository repoChatMessageRepository(
+            RepoChatMessageJpaRepository repoChatMessageJpaRepository
+    ) {
+        return new RepoChatMessageRepositoryImpl(repoChatMessageJpaRepository);
     }
 }

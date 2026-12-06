@@ -164,6 +164,8 @@ public abstract class RuntimeIntegrationTestBase {
                 "DELETE FROM flows",
                 "DELETE FROM external_adapter_config",
                 "DELETE FROM external_gate_secrets",
+                "DELETE FROM repo_chat_messages",
+                "DELETE FROM repo_chats",
                 "DELETE FROM project_repositories",
                 "DELETE FROM projects",
                 "DELETE FROM scm_providers",

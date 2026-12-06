@@ -62,6 +62,9 @@ public class AssistantStreamHandler {
     private static final Map<String, String> ERROR_MESSAGES = Map.ofEntries(
             Map.entry("ACP_ASSISTANT_FAILED", "Assistant failed to respond. Please try again."),
             Map.entry("ACP_ASSISTANT_BUSY", "Assistant is busy. Please retry shortly."),
+            Map.entry("REPO_CHAT_BUSY", "Agent is busy. Please retry shortly."),
+            Map.entry("REPO_CHAT_AGENT_FAILED", "Agent turn failed."),
+            Map.entry("REPO_CHAT_PLAN_UNSUPPORTED", "The coding agent has no read-only (plan) mode; use the edit mode."),
             Map.entry("ACP_TURN_ALREADY_ACTIVE", "A response is already being generated for this conversation."),
             Map.entry("ACP_SESSION_MISSING", "Assistant session expired. Please retry."),
             Map.entry("ACP_SESSION_MISMATCH", "The agent returned a different session than requested."),
