@@ -177,3 +177,50 @@ $$;
 CREATE CONSTRAINT TRIGGER finish_run_worker_lock_trace
     AFTER INSERT ON run_worker_trace_lock DEFERRABLE INITIALLY DEFERRED
     FOR EACH ROW EXECUTE FUNCTION finish_run_worker_lock_trace();
+
+--changeset worker-lab:workspace-purge
+CREATE TABLE lab_workspace_purge (
+    run_id UUID NOT NULL,
+    worker_id VARCHAR(255) NOT NULL,
+    workspace_root TEXT NOT NULL,
+    completed_at TIMESTAMPTZ,
+    last_error TEXT,
+    PRIMARY KEY (run_id,worker_id)
+);
+-- changeset run-worker-lab:cluster-settings-revision
+CREATE TABLE lab_settings_revision (
+    id boolean PRIMARY KEY CHECK(id),
+    revision bigint NOT NULL DEFAULT 0 CHECK(revision>=0)
+);
+INSERT INTO lab_settings_revision(id,revision) VALUES(true,0);
+ALTER TABLE run_workers ADD COLUMN settings_applied_revision bigint NOT NULL DEFAULT -1;
+ALTER TABLE run_workers ADD COLUMN settings_applied_at timestamptz;
+ALTER TABLE run_workers ADD COLUMN settings_apply_error text;
+
+-- changeset run-worker-lab:cluster-services-ownership
+CREATE TABLE lab_cluster_role (
+    role_key varchar(64) PRIMARY KEY,
+    worker_id varchar(64) NOT NULL REFERENCES run_workers(worker_id)
+);
+CREATE TABLE lab_assistant_assignment (
+    conversation_id uuid PRIMARY KEY REFERENCES assistant_conversations(id) ON DELETE CASCADE,
+    worker_id varchar(64) NOT NULL REFERENCES run_workers(worker_id),
+    bound_run_id uuid,
+    created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+
+-- changeset run-worker-lab:worker-metric-series
+ALTER TABLE server_metric_samples ADD COLUMN worker_id varchar(64);
+ALTER TABLE server_metric_samples ADD COLUMN incarnation_id uuid;
+CREATE INDEX idx_server_metrics_worker_time ON server_metric_samples(worker_id,captured_at);
+
+-- changeset run-worker-lab:benchmark-worker-ownership
+ALTER TABLE benchmark_run_cases ADD COLUMN worker_id varchar(64) REFERENCES run_workers(worker_id);
+UPDATE benchmark_run_cases c SET worker_id=r.worker_id FROM runs r
+WHERE r.id=coalesce(c.source_run_id,c.candidate_run_id);
+ALTER TABLE lab_workspace_purge ADD COLUMN target_kind varchar(32) NOT NULL DEFAULT 'RUN';
+ALTER TABLE lab_workspace_purge DROP CONSTRAINT lab_workspace_purge_pkey;
+ALTER TABLE lab_workspace_purge ADD PRIMARY KEY(run_id,worker_id,target_kind);
+
+-- changeset run-worker-lab:operation-receipt-status
+ALTER TABLE idempotency_keys ADD COLUMN response_status integer;

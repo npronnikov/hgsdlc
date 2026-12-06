@@ -23,7 +23,7 @@ tasks.register<Exec>("integrationTest") {
     doFirst {
         environment("LAB_TEST_JAVA", launcher.get().executablePath.asFile.absolutePath)
     }
-    commandLine("python3", "lab-control/src/integration/runtime_cluster_test.py")
+    commandLine("python3", "-m", "unittest", "discover", "-s", "lab-control/src/integration", "-p", "runtime_*test.py", "-v")
 }
 
 val clarification = rootProject.file("fixtures/ai-clarification.txt")

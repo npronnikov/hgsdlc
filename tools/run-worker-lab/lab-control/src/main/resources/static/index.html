@@ -23,6 +23,7 @@
     <button id="tab-launch" type="button" role="tab" data-tab="launch" aria-selected="true" aria-controls="launch">Запуск</button>
     <button id="tab-run" type="button" role="tab" data-tab="run" aria-selected="false" aria-controls="run" tabindex="-1">Run</button>
     <button id="tab-pool" type="button" role="tab" data-tab="pool" aria-selected="false" aria-controls="pool" tabindex="-1">Пул</button>
+    <button id="tab-workers" type="button" role="tab" data-tab="worker-state" aria-selected="false" aria-controls="worker-state" tabindex="-1">Воркеры</button>
     <button id="tab-requests" type="button" role="tab" data-tab="requests" aria-selected="false" aria-controls="requests" tabindex="-1">Запросы</button>
     <button id="tab-journal" type="button" role="tab" data-tab="journal" aria-selected="false" aria-controls="journal" tabindex="-1">PostgreSQL</button>
   </nav>
@@ -31,6 +32,7 @@
 <main class="frame pt-6 pb-12 sm:pt-8">
   <div class="notice-line" id="noticeLine" hidden>
     <output id="notice" role="status" aria-live="polite"></output>
+    <button id="noticeRetry" type="button" class="text-button" hidden>Повторить запрос без ответа</button>
     <button id="noticeTrace" type="button" class="text-button" hidden>Трасса запроса</button>
   </div>
 
@@ -68,6 +70,8 @@
         <h3 id="launchSettingsTitle" class="surface-title">Параметры запуска</h3>
         <label>Проект <select id="project"></select></label>
         <label>Задача <input id="feature" value="Проверить публикацию результата"></label>
+        <label>Вложения <input id="launchFiles" type="file" multiple accept=".md,.txt,.json,.xml,.xsd,.yaml,.yml,.csv,.doc,.docx,.xls,.xlsx" aria-describedby="launchFilesHint"></label>
+        <p id="launchFilesHint" class="muted">До 10 файлов: не более 5 МБ каждый и 10 МБ суммарно. Текст, Word и Excel.</p>
         <div class="grid gap-3 min-[26rem]:grid-cols-2">
           <label>Публикация <select id="publish"><option value="branch">Git-ветка</option><option value="local">Локально</option></select></label>
           <label>ACP-сессии <select id="session">
@@ -88,6 +92,25 @@
       <div id="yaml" class="monaco-host yaml-editor" aria-label="Редактор YAML"></div>
       <output id="yamlStatus" class="muted" role="status"></output>
     </details>
+  </section>
+
+  <section id="worker-state" role="tabpanel" aria-labelledby="tab-workers" tabindex="0" hidden>
+    <div class="heading"><h2>Состояние воркеров</h2><p>Показатели, процессы и журнал выбранного воркера.</p></div>
+    <nav id="workerTabs" class="worker-tabs" role="tablist" aria-label="Воркеры"></nav>
+    <section id="workerPanel" role="tabpanel" tabindex="0" class="grid gap-4">
+      <div class="surface grid gap-2">
+        <strong id="workerStateStatus" role="status">Выберите воркер</strong>
+        <p id="workerIdentity" class="muted break-all"></p>
+        <p id="workerSettings" class="muted"></p>
+        <p id="workerSampledAt" class="muted"></p>
+      </div>
+      <div id="workerMetrics" class="grid gap-3 md:grid-cols-3"></div>
+      <section class="surface"><h3>CPU</h3><p id="workerHistoryCount" class="muted"></p>
+        <svg id="workerCpuHistory" viewBox="0 0 600 100" role="img" aria-label="История CPU выбранного воркера"><path fill="none" stroke="currentColor" stroke-width="2"></path></svg>
+      </section>
+      <section class="surface"><h3>Процессы</h3><div id="workerProcesses"></div></section>
+      <section class="surface"><h3>Журнал сервера</h3><pre id="workerLog" class="worker-log" data-testid="worker-log"></pre></section>
+    </section>
   </section>
 
   <section id="run" role="tabpanel" aria-labelledby="tab-run" tabindex="0" hidden>

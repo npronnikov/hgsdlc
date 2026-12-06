@@ -2,6 +2,12 @@ plugins {
     id("org.springframework.boot") version "3.3.0" apply false
 }
 
+providers.gradleProperty("labBuildRoot").orNull?.let { outputRoot ->
+    allprojects {
+        layout.buildDirectory.set(file("$outputRoot/${project.name}"))
+    }
+}
+
 subprojects {
     apply(plugin = "java")
     repositories { mavenCentral() }

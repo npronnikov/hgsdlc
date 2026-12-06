@@ -131,9 +131,10 @@ public class LabSupervisorAdapter {
     private void launch(String id) throws IOException {
         Path volume = root.resolve("workers").resolve(id);
         Files.createDirectories(volume);
+        Path temporary = Files.createDirectories(volume.resolve("tmp"));
         Path java = Path.of(System.getProperty("java.home"), "bin", "java");
         String threadNamePrefix = "w" + (workerIds.indexOf(id) + 1) + "-thread";
-        var builder = new ProcessBuilder(java.toString(), "-DsocksNonProxyHosts=127.0.0.1|localhost", "-Xmx512m", "-XX:ActiveProcessorCount=2",
+        var builder = new ProcessBuilder(java.toString(), "-Djava.io.tmpdir=" + temporary, "-DsocksNonProxyHosts=127.0.0.1|localhost", "-Xmx512m", "-XX:ActiveProcessorCount=2",
                 "-jar", workerJar.toString(), "--server.port=0", "--server.address=127.0.0.1",
                 "--spring.profiles.active=local", "--catalog.seed.repo-url=", "--spring.h2.console.enabled=false",
                 "--lab.worker.thread-name-prefix=" + threadNamePrefix,

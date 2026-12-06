@@ -34,6 +34,8 @@ public class ObservationReaderAdapter {
         return jdbc.queryForList("""
                 SELECT w.*,extract(epoch FROM clock_timestamp()-w.heartbeat_at) AS heartbeat_age,
                     w.ready AND w.heartbeat_at > clock_timestamp() - (? * interval '1 millisecond') AS available,
+                    (SELECT revision FROM lab_settings_revision WHERE id=true) AS settings_revision,
+                    w.worker_id=(SELECT worker_id FROM lab_cluster_role WHERE role_key='catalog') AS catalog_owner,
                     (SELECT count(*) FROM runs r WHERE r.worker_id=w.worker_id
                      AND (r.status IN ('CREATED','QUEUED') OR
                           (r.status='WAITING_PUBLISH' AND r.publish_status='PENDING'))) AS queued,
@@ -130,6 +132,13 @@ public class ObservationReaderAdapter {
         tables.put("run_input_blob", rows("""
                 SELECT run_id, request_id, artifact_key, path, scope, sha256, expected_previous_sha, octet_length(content) AS size_bytes
                 FROM run_input_blob WHERE run_id=? ORDER BY request_id,path
+                """, id));
+        tables.put("run_launch_input", rows("""
+                SELECT i.run_id, f->>'name' AS name,
+                    octet_length(decode(f->>'content_base64','base64')) AS size_bytes,
+                    encode(sha256(decode(f->>'content_base64','base64')),'hex') AS sha256
+                FROM run_launch_input i CROSS JOIN LATERAL jsonb_array_elements(i.files_json::jsonb) f
+                WHERE i.run_id=?
                 """, id));
         tables.put("run_effect", rows("SELECT * FROM run_effect WHERE run_id=? ORDER BY created_at,id", id));
         tables.put("external_gate_execution", rows("SELECT * FROM external_gate_execution WHERE run_id=? ORDER BY started_at,id", id));

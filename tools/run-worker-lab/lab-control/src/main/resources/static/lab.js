@@ -1,8 +1,10 @@
+import {readPending, writePending} from "./lab-operation-pending.js";
 import {createEditor} from "./lab-editor.js";
 import {databaseView, renderAttempts, renderNodes, requestView} from "./lab-monitor.js";
 import {renderRecords, renderSnapshot, tableLabel} from "./lab-records.js";
 import {workerName} from "./lab-workers.js";
 import {workspaceView} from "./lab-workspace.js";
+import {workerStateView} from "./lab-worker-state.js";
 
 const byId = id => document.getElementById(id);
 const buttons = {ai_clarification: "Ответить", human_input: "Передать файл", human_approval: "Одобрить"};
@@ -10,8 +12,9 @@ const retries = {CRASHED: ["recover", "Восстановить Run"], FAILED: [
   PUBLISH_FAILED: ["publish/retry", "Повторить публикацию"]};
 const points = {
   WAKE: "Пропустить адресное пробуждение и проверить, что таймер владельца подберёт Run.",
-  HEARTBEAT: "Приостановить heartbeat и проверить, как другой worker подберёт Run в CREATED.",
-  BEFORE_READY: "Задержать запись готовности workspace. Здесь можно остановить Run или проверить перенос.",
+  HEARTBEAT: "Приостановить heartbeat: назначенные Run ждут этого worker, а новые получают другого доступного владельца.",
+  BEFORE_WORKSPACE: "Остановиться до создания папки Run: проверить вложения в БД и их восстановление после рестарта владельца.",
+  BEFORE_READY: "Задержать запись готовности workspace. Здесь можно остановить Run или проверить ожидание своего воркера.",
   AFTER_ACP_SPAWN: "Остановиться после системного запуска агента, до регистрации PID и initialize.",
   BEFORE_ATTEMPT: "Остановиться перед записью попытки и ACP-сессии.",
   BEFORE_PROMPT: "Остановиться после записи попытки и до отправки ACP prompt.",
@@ -21,7 +24,11 @@ const points = {
   AFTER_EXTERNAL_TRIGGER: "Остановиться после ответа Jenkins на запуск сборки и до записи готовности внешнего Gate.",
   BEFORE_EXTERNAL_CALLBACK: "Остановиться у владельца после приёма callback и до применения результата.",
 };
-const keys = new Map();
+const keys = new Map(await readPending());
+async function saveKeys() {
+  await writePending([...keys]);
+  byId("noticeRetry").hidden = keys.size === 0;
+}
 const drafts = new Map();
 const presets = {
   command: {file: "/command-flow.yaml", feature: "Проверить публикацию результата"},
@@ -55,6 +62,7 @@ const traceView = requestView({request, selected, observation: () => lastObserva
   setTab("journal");
 }});
 const dbView = databaseView({request, selected, selectRun, notify});
+const workerState = workerStateView({request, ingress: () => byId("ingress").value});
 
 for (const point of Object.keys(points)) byId("point").add(new Option(point, point));
 
@@ -77,19 +85,21 @@ async function ingress(path, method = "GET", body, {worker = byId("ingress").val
   const input = {worker, method, path, body, file, trace};
   const fingerprint = JSON.stringify({method, path, body});
   if (keyField) {
-    const key = keys.get(fingerprint) || crypto.randomUUID();
-    keys.set(fingerprint, key);
+    const key = keys.get(fingerprint)?.key || crypto.randomUUID();
     if (keyField === "client_request_id") input.body = {...body, client_request_id: key};
     else input.key = key;
+    keys.set(fingerprint, {key, input: structuredClone(input), createdAt: keys.get(fingerprint)?.createdAt || Date.now()});
+    await saveKeys();
   }
   try {
     const reply = await request("/lab/request", "POST", input);
-    keys.delete(fingerprint);
+    if (keys.delete(fingerprint)) await saveKeys();
     if (method !== "GET") notify(`Команду принял ${workerName(reply.worker)}`, {trace: reply.traceId});
     else if (trace) notify(`Ответил ${workerName(reply.executor || reply.worker)}`, {trace: reply.traceId});
     return withReply ? reply : reply.data;
   } catch (error) {
-    if (error.status && error.status < 500) keys.delete(fingerprint);
+    if ([400, 403, 404, 410, 422].includes(error.status)) keys.delete(fingerprint);
+    await saveKeys();
     throw error;
   }
 }
@@ -97,7 +107,7 @@ async function ingress(path, method = "GET", body, {worker = byId("ingress").val
 function notify(message, {error = false, trace = null} = {}) {
   currentTrace = trace;
   byId("notice").textContent = message;
-  byId("noticeLine").hidden = !message;
+  byId("noticeLine").hidden = !message && keys.size === 0;
   byId("noticeLine").dataset.error = error;
   byId("noticeTrace").hidden = !trace;
 }
@@ -284,6 +294,8 @@ async function refresh() {
     options("selected", runs, "Выберите Run");
     updateLaunch();
     renderNodes(processes, registry);
+    workerState.update(registry);
+    if (tab === "worker-state") workerState.refresh();
     if (tab === "pool") await refreshBarrier();
     const runId = selected();
     if (!runId) return;
@@ -380,6 +392,12 @@ async function saveFlow() {
 bind("loadYaml", saveFlow);
 
 bind("create", async () => {
+  const files = [...byId("launchFiles").files];
+  if (files.length > 10) throw new Error("Можно приложить до 10 файлов.");
+  if (files.some(file => file.size > 5 * 1024 * 1024)) throw new Error("Размер одного вложения — до 5 МБ.");
+  if (files.reduce((total, file) => total + file.size, 0) > 10 * 1024 * 1024) throw new Error("Общий размер вложений — до 10 МБ.");
+  const userFiles = await Promise.all(files.map(async file => ({name: file.name,
+    content_base64: base64(new Uint8Array(await file.arrayBuffer()))})));
   const flow = await saveFlow();
   const projectId = byId("project").value;
   let externalGateBindings;
@@ -392,6 +410,7 @@ bind("create", async () => {
     ai_session_mode: byId("session").value, publish_mode: byId("publish").value,
     debug_mode: false, repository_aliases: ["app", "lib"], flow_repository_alias: "app",
     external_gate_bindings: externalGateBindings,
+    user_files: userFiles,
   }, {keyField: "header"});
   selectRun(run.run_id);
   setTab("run");
@@ -484,13 +503,14 @@ for (const action of ["start", "stop", "restart"]) bind(action, () => request("/
 for (const [action, method] of [["arm", "POST"], ["release", "DELETE"]]) bind(action,
   () => ingress(`/api/lab/internal/barriers/${byId("point").value}`, method, undefined, {worker: byId("target").value}));
 bind("resetLab", async () => {
-  if (!window.confirm("Удалить все Run, их данные в PostgreSQL и журнал запросов? Активные Run будут остановлены.")) return;
+  if (!window.confirm("Удалить все Run, их каталоги на всех воркерах, данные в PostgreSQL и журнал запросов? Активные Run будут остановлены.")) return;
   const button = byId("resetLab");
   button.disabled = true;
-  notify("Останавливаем активные Run и очищаем данные…");
+  notify("Останавливаем Run, удаляем данные и ждём очистки каталогов на всех воркерах…");
   try {
     const {data} = await request("/lab/reset", "POST", {});
     keys.clear();
+    await saveKeys();
     drafts.clear();
     options("selected", [], "Выберите Run");
     selectRun("");
@@ -572,6 +592,25 @@ for (const id of ["ingress", "gateIngress", "fileIngress", "target", "point", "p
   refresh();
 };
 
+byId("noticeRetry").onclick = async () => {
+  const pending = [...keys.entries()].at(-1);
+  if (!pending) return;
+  const [fingerprint, saved] = pending;
+  try {
+    const reply = await request("/lab/request", "POST", {...saved.input, worker: byId("ingress").value});
+    if (keys.delete(fingerprint)) await saveKeys();
+    await refresh();
+    if (reply.data?.run_id) selectRun(reply.data.run_id);
+    setTab("run");
+    notify("Получен ответ на исходную команду", {trace: reply.traceId});
+  } catch (error) {
+    notify(error.message, {error: true, trace: error.traceId});
+  }
+};
+if (keys.size) {
+  byId("noticeRetry").hidden = false;
+  notify("Сохранён запрос без подтверждённого ответа. Можно повторить его с прежним ключом.");
+}
 byId("noticeTrace").onclick = () => {
   if (currentTrace) traceView.focus(currentTrace);
   setTab("requests");

@@ -1,22 +1,17 @@
 package ru.hgd.sdlc.worker.application;
 
 import java.net.URI;
-import java.util.List;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-import ru.hgd.sdlc.worker.domain.LabRunEntity;
 import ru.hgd.sdlc.worker.domain.WorkerInstance;
 import ru.hgd.sdlc.worker.domain.WorkerInstance.Assignment;
 import ru.hgd.sdlc.worker.domain.WorkerInstance.Binding;
-import ru.hgd.sdlc.worker.application.port.out.RunRepositoryPort;
 import ru.hgd.sdlc.worker.application.port.out.WorkerRepositoryPort;
 
 @Service
 public class WorkerRegistryService {
     private final WorkerRepositoryPort workers;
-    private final RunRepositoryPort runs;
     private final long staleMs;
     private final int capacity;
     private final String workerId;
@@ -24,12 +19,11 @@ public class WorkerRegistryService {
     private volatile WorkerInstance self;
     private volatile boolean ready;
 
-    public WorkerRegistryService(WorkerRepositoryPort workers, RunRepositoryPort runs,
+    public WorkerRegistryService(WorkerRepositoryPort workers,
                                  @Value("${lab.stale-ms}") long staleMs,
                                  @Value("${lab.capacity}") int capacity,
                                  @Value("${lab.worker-id}") String workerId) {
         this.workers = workers;
-        this.runs = runs;
         this.staleMs = staleMs;
         this.capacity = capacity;
         this.workerId = workerId;
@@ -74,24 +68,7 @@ public class WorkerRegistryService {
         return binding(id).assignment().equals(expected);
     }
 
-    public List<UUID> abandoned() {
+    public void observeAvailability() {
         workers.observe(staleMs);
-        return runs.abandonedCreated(staleMs);
-    }
-
-    @Transactional
-    public boolean transferCreated(UUID id) {
-        workers.lockAll();
-        LabRunEntity run = runs.lock(id);
-        if (run.status() != LabRunEntity.Status.CREATED || !workers.expired(run.workerId(), staleMs)) {
-            return false;
-        }
-        var target = workers.shortestQueue(staleMs, run.workerId());
-        if (target.isEmpty()) {
-            return false;
-        }
-        runs.transfer(id, target.get());
-        runs.event(id, self.id(), self.incarnation(), "REASSIGNED", run.workerId() + " -> " + target.get());
-        return true;
     }
 }

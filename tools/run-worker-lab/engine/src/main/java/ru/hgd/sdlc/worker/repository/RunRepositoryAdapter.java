@@ -80,15 +80,6 @@ public class RunRepositoryAdapter implements RunRepositoryPort {
     }
 
     @Override
-    public List<UUID> abandonedCreated(long staleMs) {
-        return jdbc.queryForList("""
-                SELECT r.id FROM lab_runtime.runs r JOIN lab_runtime.run_workers w USING(worker_id)
-                WHERE r.status='CREATED' AND w.heartbeat_at <= clock_timestamp() - (? * interval '1 millisecond')
-                ORDER BY r.queued_at,r.id LIMIT 64
-                """, UUID.class, staleMs);
-    }
-
-    @Override
     public boolean matches(LabRunEntity run, Assignment expected) {
         return run.workerId() != null && run.workerId().equals(expected.workerId()) && run.assignmentVersion() == expected.version();
     }
@@ -301,13 +292,6 @@ public class RunRepositoryAdapter implements RunRepositoryPort {
     @Override
     public void cancelWaiting(UUID id) {
         jdbc.update("UPDATE lab_runtime.runs SET status='CANCELLED' WHERE id=?", id);
-    }
-
-    @Override
-    public void transfer(UUID id, String owner) {
-        jdbc.update("""
-                UPDATE lab_runtime.runs SET worker_id=?,assignment_version=assignment_version+1 WHERE id=?
-                """, owner, id);
     }
 
     @Override

@@ -119,7 +119,7 @@ class Panel:
         return until(reached, 20)
 
     def create(self, *, mode="local", key=None, worker=SECOND, feature="Verify the bytes of requirements.md",
-               flow=None, external_gate_bindings=None):
+               flow=None, external_gate_bindings=None, user_files=None, expected=201):
         body = {
             "flow_canonical_name": flow or self.flow, "feature_request": feature,
             "debug_mode": False, "publish_mode": mode, "repository_aliases": ["app", "lib"],
@@ -127,8 +127,10 @@ class Panel:
         }
         if external_gate_bindings is not None:
             body["external_gate_bindings"] = external_gate_bindings
+        if user_files is not None:
+            body["user_files"] = user_files
         return self.expect(self.ingress("POST", f"/api/projects/{self.project}/runs", body,
-                                        key=key or str(uuid.uuid4()), worker=worker), 201)
+                                        key=key or str(uuid.uuid4()), worker=worker), expected)
 
     def observe(self, run_id):
         return self.api.get(f"/lab/runs/{run_id}/observations")
@@ -369,14 +371,9 @@ class ClusterRuntimeTest(PanelTestCase):
         finally:
             panel.release("WAKE", SECOND)
 
-    def test_03_created_transfer_rejects_late_workspace(self):
+    def test_03_created_waits_for_original_owner(self):
         panel = self.panel
-        origin = ("git", "--git-dir", str(panel.origin()))
-        branch = "refs/heads/main"
-        original_head = command(*origin, "rev-parse", branch)
-        new_head = command(*origin, "-c", "user.name=Worker Lab", "-c", "user.email=worker-lab@example.invalid",
-                           "-c", "commit.gpgsign=false", "commit-tree", f"{original_head}^{{tree}}", "-p", original_head,
-                           "-m", "Advance main during workspace preparation")
+        incarnation = panel.wait_worker(FIRST)["incarnation"]
         panel.arm("BEFORE_READY")
         try:
             run_id = panel.create()["run_id"]
@@ -385,31 +382,50 @@ class ClusterRuntimeTest(PanelTestCase):
             previous = before["runs"][0]
             self.assertEqual(("CREATED", FIRST, 1), (previous["status"], previous["worker_id"], previous["assignment_version"]))
             self.assertTrue(all(repo["base_head_sha"] is None for repo in before["run_repositories"]))
-            command(*origin, "update-ref", branch, new_head, original_head)
             panel.arm("HEARTBEAT")
+            until(lambda: next(row for row in panel.api.get("/lab/nodes")["registry"]
+                               if row["worker_id"] == FIRST)["heartbeat_age"] > 3.5, 10)
+            # Keep the owner paused for several queue scans after its heartbeat expires.
+            time.sleep(1.1)
+            waiting = panel.observe(run_id)
+            self.assertEqual(("CREATED", FIRST, 1, previous["workspace_root"]),
+                             tuple(waiting["runs"][0][key] for key in
+                                   ("status", "worker_id", "assignment_version", "workspace_root")))
+            self.assertFalse(waiting["node_executions"])
+
+            panel.api.post("/lab/nodes/stop", {"worker": FIRST, "crash": True})
+            other_id = panel.create(worker=SECOND)["run_id"]
+            panel.gate(other_id, "ai_clarification")
+            self.assertEqual(SECOND, panel.observe(other_id)["runs"][0]["worker_id"])
+            self.assertEqual(("CREATED", FIRST, 1, previous["workspace_root"]),
+                             tuple(panel.observe(run_id)["runs"][0][key] for key in
+                                   ("status", "worker_id", "assignment_version", "workspace_root")))
+            panel.expect(panel.ingress("POST", f"/api/runs/{other_id}/cancel"), 202)
+            panel.state(other_id, "cancelled")
+
+            panel.api.post("/lab/nodes/start", {"worker": FIRST})
+            panel.wait_worker(FIRST, incarnation)
             gate = panel.gate(run_id, "ai_clarification")
             current = panel.observe(run_id)["runs"][0]
-            self.assertEqual((SECOND, 2), (current["worker_id"], current["assignment_version"]))
-            self.assertNotEqual(previous["workspace_root"], current["workspace_root"])
+            self.assertEqual((FIRST, 1, previous["workspace_root"]),
+                             (current["worker_id"], current["assignment_version"], current["workspace_root"]))
             workspace = Path(current["workspace_root"])
             self.assertTrue((workspace / ".hgsdlc/ready.json").is_file())
-            self.assertEqual(new_head, command("git", "-C", str(workspace / "app"), "rev-parse", "HEAD"))
-            panel.release("BEFORE_READY")
-            trace = until(lambda: [entry for entry in panel.api.get(f"/lab/runs/{run_id}/trace")
-                                   if entry["event"] == "workspace_ready_rejected"], 15)
-            self.assertEqual(FIRST, trace[0]["worker_id"])
-            self.assertIn("assignment_version=1", trace[0]["condition"])
+            trace = panel.api.get(f"/lab/runs/{run_id}/trace")
+            self.assertFalse(any(entry["event"] == "reassigned" for entry in trace))
+            self.assertEqual([FIRST], [entry["worker_id"] for entry in trace if entry["event"] == "workspace_ready"])
             after = panel.observe(run_id)
+            self.assertEqual(1, len(after["node_executions"]))
             self.assertEqual(gate["node_execution_id"], after["node_executions"][0]["id"])
-            self.assertEqual(2, after["runs"][0]["assignment_version"])
             app, = [repo for repo in after["run_repositories"] if repo["alias"] == "app"]
-            self.assertEqual(new_head, app["base_head_sha"])
-            panel.expect(panel.ingress("POST", f"/api/runs/{run_id}/cancel", worker=FIRST), 202)
+            self.assertEqual(command("git", "-C", str(workspace / "app"), "rev-parse", "HEAD"), app["base_head_sha"])
+            panel.expect(panel.ingress("POST", f"/api/runs/{run_id}/cancel"), 202)
             panel.state(run_id, "cancelled")
         finally:
+            panel.api.post("/lab/nodes/start", {"worker": FIRST})
+            panel.wait_worker(FIRST)
             panel.release("BEFORE_READY")
             panel.release("HEARTBEAT")
-            command(*origin, "update-ref", branch, original_head)
 
     def test_04_stop_during_checkout(self):
         panel = self.panel
@@ -877,8 +893,10 @@ if __name__ == "__main__":
         with contextlib.ExitStack() as resources:
             folder = resources.enter_context(tempfile.TemporaryDirectory(prefix="worker-cluster-ui-", dir="/tmp"))
             panel = Panel(resources, Path(folder).resolve(), qwen="--qwen" in sys.argv, load_flow=False)
+            browser_env = {**os.environ, "LAB_DB_PASSWORD": panel.db.env["LAB_DB_PASSWORD"],
+                           "LAB_TEST_SQL_COMMAND": json.dumps(panel.db.sql_command("worker_cluster"))}
             result = subprocess.run(["node", str(Path(__file__).with_name("runtime_panel_browser.cjs")), panel.api.address],
-                                    capture_output=True, text=True, timeout=240, check=False)
+                                    env=browser_env, capture_output=True, text=True, timeout=240, check=False)
             if result.returncode:
                 print(result.stderr, file=sys.stderr, end="")
                 panel.log_tail()
@@ -908,6 +926,7 @@ if __name__ == "__main__":
             assert all(not path.endswith("/step-summary.json") for path in published.splitlines())
             print(f"AI2 attempt 2 prompt verified, summary file={summary_path.is_file()}, DB summary={bool(attempt['step_summary_json'])}")
             print(f"Panel run COMPLETED, requirements {observed['sha256']}, Git {ref} {actual}")
+            print("Gate race verified in Chromium: Rework 202, Approve 409, one transaction with a long lock")
             jenkins_id = observed["jenkins_run_id"]
             jenkins_state = panel.observe(jenkins_id)
             assert [row["route"] for row in jenkins_state["external_gate_execution"]] == ["on_rework", "on_success"]

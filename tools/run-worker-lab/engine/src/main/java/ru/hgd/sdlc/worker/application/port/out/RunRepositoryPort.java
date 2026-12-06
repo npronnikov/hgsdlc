@@ -21,8 +21,6 @@ public interface RunRepositoryPort extends RunPlacementRepositoryPort {
 
     List<UUID> ids(String worker, LabRunEntity.Status status);
 
-    List<UUID> abandonedCreated(long staleMs);
-
     boolean matches(LabRunEntity run, Assignment expected);
 
     List<UUID> projectsWithReadyWaiters();
@@ -70,8 +68,6 @@ public interface RunRepositoryPort extends RunPlacementRepositoryPort {
     void cancel(UUID id);
 
     void cancelWaiting(UUID id);
-
-    void transfer(UUID id, String owner);
 
     UUID session(UUID attempt);
 

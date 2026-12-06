@@ -15,8 +15,9 @@ import java.util.concurrent.atomic.AtomicReference;
 @Component
 public class WorkerTestControls {
     public enum Point {
-        WAKE, HEARTBEAT, BEFORE_READY, AFTER_ACP_SPAWN, BEFORE_ATTEMPT, BEFORE_PROMPT, AFTER_PROMPT,
-        AFTER_INPUT_WRITE, AFTER_PUSH, AFTER_EXTERNAL_TRIGGER, BEFORE_EXTERNAL_CALLBACK
+        WAKE, HEARTBEAT, BEFORE_WORKSPACE, BEFORE_READY, AFTER_ACP_SPAWN, AFTER_COMMAND_SPAWN, BEFORE_GATE_APPLY, BEFORE_REWORK_EXECUTION, BEFORE_ATTEMPT, BEFORE_PROMPT, AFTER_PROMPT,
+        AFTER_INPUT_WRITE, AFTER_PUSH, AFTER_EXTERNAL_TRIGGER, BEFORE_EXTERNAL_CALLBACK,
+        SETTINGS_NOTIFY, SETTINGS_APPLY, SETTINGS_APPLIED, OPERATION_RESERVED, AFTER_OPERATION_COMMIT
     }
 
     private record Barrier(CountDownLatch release, AtomicReference<UUID> runId) {
@@ -67,7 +68,7 @@ public class WorkerTestControls {
         }
     }
 
-    private void requireEnabled() {
+    void requireEnabled() {
         if (!enabled) throw new NotFoundException("Test controls are disabled");
     }
 }

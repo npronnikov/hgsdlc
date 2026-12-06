@@ -398,21 +398,29 @@ class WorkerLabTest(unittest.TestCase):
         self.assertEqual([], self.inspect(run_id)["attempts"])
         self.assertNotIn("WORKSPACE_READY", [event["event"] for event in self.inspect(run_id)["events"]])
 
-    def test_03_created_transfer_rejects_late_old_commit(self):
+    def test_03_created_waits_for_original_owner(self):
         self.barrier("BEFORE_WORKSPACE_COMMIT", "POST")
         run_id = self.create()["run_id"]
         self.reached("BEFORE_WORKSPACE_COMMIT")
         self.ok(self.ingress("GET", f"/api/runs/{run_id}/file", file="feature.txt"), 404)
         self.barrier("BEFORE_HEARTBEAT", "POST")
         self.reached("BEFORE_HEARTBEAT")
+        try:
+            time.sleep(4.5)
+            waiting = self.inspect(run_id)
+            self.assertEqual(("CREATED", FIRST, 1), tuple(waiting["run"][0][key]
+                             for key in ("status", "worker_id", "assignment_version")))
+            self.assertFalse(waiting["attempts"])
+            self.assertNotIn("REASSIGNED", [event["event"] for event in waiting["events"]])
+        finally:
+            self.barrier("BEFORE_WORKSPACE_COMMIT", "DELETE")
+            self.barrier("BEFORE_HEARTBEAT", "DELETE")
         gate = self.gate(run_id, "CLARIFICATION")
-        migrated = self.inspect(run_id)["run"][0]
-        self.assertEqual((SECOND, 2), (migrated["worker_id"], migrated["assignment_version"]))
-        self.barrier("BEFORE_WORKSPACE_COMMIT", "DELETE")
-        self.barrier("BEFORE_HEARTBEAT", "DELETE")
+        resumed = self.inspect(run_id)["run"][0]
+        self.assertEqual((FIRST, 1), (resumed["worker_id"], resumed["assignment_version"]))
         events = self.inspect(run_id)["events"]
         ready = [event["worker_id"] for event in events if event["event"] == "WORKSPACE_READY"]
-        self.assertEqual([SECOND], ready)
+        self.assertEqual([FIRST], ready)
         self.stop(run_id)
         self.run_view(run_id, "CANCELLED")
         self.assertEqual(run_id, gate["run_id"])

@@ -1,0 +1,612 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="Аудит сценариев HGSDLC при переходе к кластерному исполнению через таблицу воркеров: покрытие спецификации, пробелы, код и приёмка.">
+  <title>Переход HGSDLC в кластер — аудит сценариев</title>
+  <style>
+    :root {
+      --paper:#f2f5fa; --white:#fff; --ink:#1c2842; --accent:#3455c5; --green:#25736b; --red:#a72d4b;
+      --muted:#58647b; --line:#dce2ed; --soft-blue:#eaf0ff; --soft-green:#eaf5f1; --soft-red:#fbeef1;
+      --amber:#83560a; --soft-amber:#fff6e3; --nav:232px; --font:"Helvetica Neue",Helvetica,Arial,sans-serif;
+      --mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+    }
+    *{box-sizing:border-box}
+    html{scroll-behavior:smooth;scroll-padding-top:28px;background:var(--paper)}
+    body{margin:0;color:var(--ink);font:16px/1.6 var(--font);-webkit-font-smoothing:antialiased}
+    a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:3px}
+    a:hover{text-decoration-thickness:2px}
+    button,input,select{font:inherit}
+    button,a,input,select,summary{-webkit-tap-highlight-color:transparent}
+    button{cursor:pointer}
+    button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:4px}
+    [hidden]{display:none!important}
+    .sr-only{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+    .skip-link{position:fixed;left:20px;top:-100px;z-index:20;background:var(--white);padding:10px 18px;border:2px solid var(--accent);border-radius:8px}
+    .skip-link:focus{top:16px}
+    .sidebar{width:var(--nav);height:100vh;position:fixed;inset:0 auto 0 0;background:var(--ink);color:var(--white);padding:38px 23px 26px;display:flex;flex-direction:column;z-index:5}
+    .brand{display:flex;align-items:center;gap:12px;color:inherit;text-decoration:none}
+    .brand-mark{width:30px;display:grid;grid-template-columns:repeat(2,1fr);gap:4px;flex-shrink:0}
+    .brand-mark i{height:8px;border:1px solid #aebfe8;border-radius:2px}
+    .brand-mark i:nth-child(3){background:#b9c9f5;border-color:#b9c9f5}
+    .brand strong{font-size:21px;font-weight:650;letter-spacing:-.7px}
+    .sidebar-label{color:#bac6df;font-size:13px;margin:12px 0 36px;max-width:18ch}
+    .sidebar nav{display:grid;gap:5px}
+    .sidebar nav a{padding:9px 12px;border-radius:7px;color:#cbd5ea;display:flex;align-items:center;justify-content:space-between;font-size:14px;text-decoration:none}
+    .sidebar nav a:hover{color:var(--white);background:#263753}
+    .sidebar nav a.active{background:#344a76;color:var(--white)}
+    .nav-count{font-size:11px;background:#ffffff18;padding:0 6px;border-radius:4px;min-width:24px;text-align:center}
+    .sidebar-footer{margin-top:auto;border-top:1px solid #ffffff25;padding-top:22px;font-size:12px;color:#aebbd6;line-height:1.75}
+    .sidebar-footer strong{display:block;color:#ecf0fa;font-size:13px;font-weight:500}
+    .page{margin-left:var(--nav);max-width:1450px;padding:31px clamp(28px,4vw,70px) 36px}
+    .utility{display:flex;align-items:center;justify-content:space-between;gap:20px;font-size:13px;color:var(--muted);margin-bottom:44px}
+    .utility-path{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+    .utility-path span[aria-hidden]{color:#a7afc0}
+    .utility-actions{display:flex;gap:18px;align-items:center;flex-shrink:0}
+    .print-button{border:1px solid #cbd4e4;border-radius:7px;background:transparent;color:var(--ink);padding:6px 12px;font-size:13px}
+    .print-button:hover{background:var(--white)}
+    .hero{margin-bottom:45px}
+    .hero-grid{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(230px,1fr);gap:46px;align-items:end}
+    h1{font-size:clamp(35px,3.8vw,56px);font-weight:650;line-height:1.1;letter-spacing:-1.9px;max-width:19ch;margin:0 0 24px;text-wrap:balance}
+    .hero-lead{font-size:18px;line-height:1.6;max-width:65ch;margin:0;color:#46536d}
+    .hero-lead strong{color:var(--ink);font-weight:650}
+    .verdict{border-left:3px solid var(--accent);padding:2px 0 3px 20px;margin-bottom:3px}
+    .verdict h2{font-size:14px;font-weight:600;margin:0 0 10px;color:var(--accent)}
+    .verdict p{font-size:17px;line-height:1.55;margin:0 0 12px}
+    .verdict small{font-size:12px;color:var(--muted);display:block;line-height:1.6}
+    .report-meta{display:flex;gap:8px 24px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin:27px 0 0}
+    code{font: .85em/1.45 var(--mono);background:#e8edf5;border-radius:4px;padding:2px 5px;overflow-wrap:anywhere}
+    .report-meta code{font-size:11px;background:transparent;padding:0}
+    .section{margin-top:62px;scroll-margin-top:28px}
+    .section-head{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;margin-bottom:24px}
+    .section-head h2{font-size:28px;line-height:1.2;font-weight:600;letter-spacing:-.65px;margin:0 0 10px;text-wrap:balance}
+    .section-head p{margin:0;max-width:75ch;color:var(--muted);font-size:15px;line-height:1.65}
+    .section-label{font-size:12px;color:var(--muted);white-space:nowrap;padding-top:6px}
+    .architecture{border:1px solid var(--line);border-radius:14px;background:var(--white);overflow:hidden}
+    .architecture-header{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:19px 24px;border-bottom:1px solid var(--line)}
+    .architecture-header h2{font-size:16px;font-weight:600;line-height:1.4;margin:0}
+    .diagram-tabs{display:flex;padding:3px;border-radius:7px;background:var(--paper);gap:2px}
+    .diagram-tabs button{font-size:12px;line-height:1.4;border:0;background:transparent;color:var(--muted);padding:6px 10px;border-radius:5px}
+    .diagram-tabs button[aria-pressed="true"]{background:var(--white);color:var(--ink);box-shadow:0 1px 3px #1c284216}
+    .diagram-overflow{overflow-x:auto;padding:30px 24px 24px}
+    .diagram-track{display:grid;grid-template-columns:1fr 45px 1.35fr 45px 1fr 45px 1fr;align-items:center;min-width:750px;gap:0}
+    .diagram-node{border:1px solid var(--line);border-radius:9px;min-height:132px;padding:16px 13px;background:#fbfcff;display:flex;flex-direction:column;justify-content:center;position:relative}
+    .diagram-node small{font-size:11px;color:var(--muted);margin-bottom:7px;line-height:1.35}
+    .diagram-node strong{font-size:15px;line-height:1.4;font-weight:600}
+    .diagram-node .node-detail{font-size:11px;color:var(--muted);line-height:1.55;margin-top:8px}
+    .diagram-node .node-detail code{font-size:10px;background:transparent;padding:0}
+    .diagram-node.database{background:var(--soft-blue);border-color:#b9c7ee}
+    .diagram-node.owner{border:2px solid var(--green);background:var(--soft-green)}
+    .owner-state{color:var(--green)!important;font-size:11px!important}
+    .connector{position:relative;height:1px;background:#aebbd2;margin:0 7px}
+    .connector:after{content:"";position:absolute;right:0;top:-3px;width:7px;height:7px;border-top:1px solid #8b9dbb;border-right:1px solid #8b9dbb;transform:rotate(45deg)}
+    .connector span{position:absolute;top:-24px;left:50%;transform:translateX(-50%);font-size:10px;color:var(--muted);white-space:nowrap}
+    .diagram-caption{margin:0;border-top:1px solid var(--line);padding:15px 24px;background:#fafbfe;display:flex;gap:11px;align-items:flex-start;font-size:13px;color:#46536d;line-height:1.6}
+    .caption-dot{width:8px;height:8px;border-radius:50%;background:var(--green);margin-top:6px;flex-shrink:0}
+    .architecture.is-offline .owner{border-color:var(--red);background:var(--soft-red)}
+    .architecture.is-offline .owner-state{color:var(--red)!important}
+    .architecture.is-offline .wake-connector{background:repeating-linear-gradient(90deg,#bd7689 0 4px,transparent 4px 8px)}
+    .architecture.is-offline .wake-connector:after{border-color:#bd7689}
+    .architecture.is-offline .caption-dot{background:var(--red)}
+    .consequences{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px;margin-top:25px}
+    .consequence{border-top:2px solid #bdc9df;padding-top:15px}
+    .consequence:first-child{border-top-color:var(--red)}
+    .consequence h3{font-size:16px;font-weight:600;line-height:1.45;margin:0 0 10px}
+    .consequence p{font-size:14px;line-height:1.7;color:var(--muted);margin:0 0 12px}
+    .consequence a{font-size:12px}
+    .table-shell{border:1px solid var(--line);border-radius:10px;background:var(--white);overflow-x:auto}
+    table{width:100%;border-collapse:collapse;font-size:14px;text-align:left}
+    .coverage-table{min-width:640px}
+    thead th{padding:13px 20px;background:#eaf0f8;font-size:12px;font-weight:500;color:#526078;border-bottom:1px solid var(--line)}
+    tbody td,tbody th{padding:17px 20px;vertical-align:top;border-bottom:1px solid #e8ecf3}
+    tbody th{width:28%;font-size:14px;font-weight:550;line-height:1.5}
+    tbody td{color:#526078;line-height:1.6}
+    tbody td:last-child{width:105px;white-space:nowrap}
+    tbody tr:last-child>*{border-bottom:0}
+    .covered-link{position:relative;font-size:12px;color:var(--green);text-decoration:none;display:inline-flex;align-items:center;gap:7px;line-height:1.5}
+    .covered-link:hover{text-decoration:underline}
+    .covered-dot{width:6px;height:6px;background:var(--green);border-radius:50%;display:inline-block}
+    .cleanup-update{margin-top:22px;border-left:3px solid var(--green);padding:4px 0 4px 20px;max-width:100ch}.cleanup-update h3{font-size:17px;font-weight:550;margin:0 0 10px}.cleanup-update p{font-size:14px;line-height:1.75;color:var(--muted);margin:8px 0}.scope-note{font-size:12px;color:var(--muted);margin:12px 0 0;max-width:100ch;line-height:1.65}
+    .priority-order{margin:0 0 28px;padding:20px 24px 20px 45px;background:#e8eefb;border-radius:9px;font-size:14px;line-height:1.65}
+    .priority-order li{padding-left:6px;margin:6px 0}
+    .priority-order a{font-weight:550}
+    .filter-panel{border:1px solid var(--line);border-radius:10px;background:var(--white);padding:17px 19px;margin-bottom:18px}
+    .filter-grid{display:grid;grid-template-columns:minmax(200px,1.7fr) 1fr 1fr;gap:14px}
+    .filter-field{display:flex;flex-direction:column;gap:6px;min-width:0}
+    .filter-field label{font-size:12px;color:var(--muted)}
+    .filter-field input,.filter-field select{border:1px solid #cbd5e6;border-radius:6px;background:var(--white);color:var(--ink);padding:9px 11px;font-size:14px;line-height:1.4;min-height:40px;width:100%}
+    .filter-field input::placeholder{color:#7b879c}
+    .filter-footer{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap;margin-top:15px;font-size:12px;color:var(--muted)}
+    .filter-buttons{display:flex;gap:18px;align-items:center}
+    .text-button{border:0;background:transparent;padding:0;color:var(--accent);font-size:12px;text-decoration:underline;text-underline-offset:3px}
+    .finding{border:1px solid var(--line);border-radius:10px;background:var(--white);margin-bottom:11px;scroll-margin-top:25px}
+    .finding:target{border-color:var(--accent);box-shadow:0 0 0 2px #3455c518}
+    .finding summary{list-style:none;padding:21px 23px;display:flex;gap:26px;align-items:center;cursor:pointer;border-radius:10px}
+    .finding summary::-webkit-details-marker{display:none}
+    .finding summary:hover{background:#fbfcff}
+    .finding[open] summary{border-bottom:1px solid #e6ebf4;border-radius:10px 10px 0 0}
+    .finding-heading{min-width:0;display:block;flex:1}
+    .finding-area{font-size:11px;color:var(--muted);display:block;line-height:1.3;margin-bottom:7px}
+    .finding-title{display:block;font-size:18px;line-height:1.35;letter-spacing:-.25px;font-weight:550}
+    .finding-summary{display:block;color:var(--muted);font-size:13px;line-height:1.65;margin-top:7px;max-width:85ch}
+    .finding-controls{display:flex;align-items:center;gap:20px;flex-shrink:0}
+    .badge{display:inline-block;padding:4px 9px;border-radius:5px;line-height:1.5;font-size:11px;font-weight:500;white-space:nowrap}
+    .badge.accepted{color:var(--green);background:var(--soft-green)}
+    .badge.missing{color:var(--red);background:var(--soft-red)}
+    .badge.partial,.badge.proposed{color:var(--amber);background:var(--soft-amber)}
+    .disclosure{display:block;width:9px;height:9px;border-right:1.5px solid #7d89a0;border-bottom:1.5px solid #7d89a0;transform:rotate(45deg);margin:0 3px 5px}
+    .finding[open] .disclosure{transform:rotate(225deg);margin-top:5px;margin-bottom:0}
+    .finding-body{padding:23px}
+    .finding-columns{display:grid;grid-template-columns:1fr 1fr;gap:30px}
+    .finding h4{font-size:12px;font-weight:600;margin:0 0 8px;color:#3d4d69}
+    .finding-body p{font-size:14px;line-height:1.75;color:#526078;margin:0;max-width:78ch}
+    .required{border-left:2px solid var(--accent);padding:2px 0 2px 16px;margin-top:23px}
+    .required h4{color:var(--accent)}
+    .required p{max-width:100ch;color:#394b6d}
+    .finding-sources{border-top:1px solid #e8ecf3;margin-top:22px;padding-top:15px;display:flex;align-items:baseline;gap:7px 16px;flex-wrap:wrap}
+    .finding-sources>span{font-size:11px;color:var(--muted);margin-right:3px}
+    .source-link{font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+    .source-link span{color:var(--muted)}
+    .empty-state{border:1px dashed #b6c2d7;border-radius:9px;padding:30px;text-align:center;color:var(--muted);font-size:14px}
+    .acceptance-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+    .acceptance-item{display:grid;grid-template-columns:20px minmax(0,1fr);gap:18px;padding:25px 0;border-bottom:1px solid var(--line)}
+    .check-box{width:16px;height:16px;border:1px solid #9faec7;border-radius:3px;margin-top:5px;background:var(--white)}
+    .acceptance-item h3{font-size:17px;font-weight:550;line-height:1.4;margin:0 0 8px}
+    .acceptance-item p{font-size:14px;line-height:1.7;margin:0;max-width:100ch;color:var(--muted)}
+    .acceptance-item .test-result{margin-top:9px;color:#394b6d}
+    .test-result span{font-size:11px;color:var(--green);display:inline-block;margin-right:7px;font-weight:550}
+    .method{background:var(--ink);color:#e2e8f5;border-radius:11px;padding:27px 29px}
+    .method h2{color:var(--white);font-size:22px;font-weight:550;margin:0 0 13px;line-height:1.3}
+    .method p{font-size:14px;line-height:1.8;max-width:100ch;margin:0 0 12px;color:#cbd5e9}
+    .method a{color:#d1ddff}
+    .method code{background:#ffffff15;color:#eaf0ff;font-size:12px}
+    .method p:last-child{margin-bottom:0}
+    .report-footer{margin-top:31px;padding-top:18px;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;font-size:11px;color:var(--muted)}
+    .js-only{display:none}
+    .js-ready .js-only{display:block}
+    .js-ready .diagram-tabs{display:flex}
+    .js-ready .utility-actions .print-button{display:inline-block}
+    @media(min-width:1650px){.page{margin-right:auto}}
+    @media(max-width:1250px){:root{--nav:204px}.page{padding-left:30px;padding-right:30px}.sidebar{padding-left:17px;padding-right:17px}.hero-grid{gap:28px;grid-template-columns:minmax(0,1.45fr) minmax(220px,1fr)}h1{font-size:44px}.finding summary{gap:16px}.finding-controls{gap:14px}}
+    @media(max-width:1050px){.hero-grid{grid-template-columns:1fr}.verdict{max-width:70ch;padding-left:17px;margin-top:0}.hero{margin-bottom:30px}.hero-lead{font-size:17px}.utility{align-items:flex-start}.utility-actions{gap:12px}.utility-actions>a{max-width:15ch;line-height:1.5}.consequences{gap:20px}.consequence h3{font-size:15px}.consequence p{font-size:13px}.architecture-header{align-items:flex-start;flex-direction:column;gap:12px}.finding-controls{flex-direction:column;gap:16px;align-items:flex-end}.filter-grid{grid-template-columns:1fr 1fr}.filter-field:first-child{grid-column:1/-1}}
+    @media(max-width:800px){:root{--nav:0px}.sidebar{height:auto;position:relative;width:auto;padding:19px 22px 14px;display:block}.brand strong{font-size:19px}.brand-mark{width:27px;gap:3px}.brand-mark i{height:7px}.sidebar-label,.sidebar-footer{display:none}.sidebar nav{display:flex;gap:3px;margin-top:15px;overflow-x:auto;padding-bottom:3px}.sidebar nav a{white-space:nowrap;font-size:12px;padding:7px 9px;gap:8px}.nav-count{font-size:10px;min-width:20px}.page{margin:0;padding:23px 25px 28px}.utility{margin-bottom:35px}.section{margin-top:48px}.section-head h2{font-size:26px}.hero-grid{gap:26px}h1{font-size:44px;letter-spacing:-1.6px;max-width:20ch}.consequences{grid-template-columns:1fr;gap:21px}.consequence h3{font-size:17px}.consequence p{font-size:14px;max-width:80ch;margin-bottom:8px}.consequence{padding-top:13px}.finding-columns{gap:22px}.architecture-header{flex-direction:row;align-items:center}.architecture-header h2{max-width:20ch}.method{padding:24px}.report-meta{gap:6px 18px}}
+    @media(max-width:520px){.sidebar{padding:17px 17px 11px}.page{padding:19px 17px 24px}.utility-path{font-size:11px;gap:6px}.utility-actions{gap:9px}.utility-actions>a{display:none}.utility{margin-bottom:30px}.print-button{font-size:12px;padding:5px 9px}h1{font-size:36px;letter-spacing:-1.3px}.hero-lead{font-size:16px}.verdict p{font-size:16px}.report-meta{font-size:11px}.section-head{gap:14px}.section-head h2{font-size:25px}.section-label{font-size:10px;white-space:normal;max-width:10ch;text-align:right}.section-head p{font-size:14px}.architecture-header{padding:17px;align-items:flex-start;flex-direction:column}.architecture-header h2{max-width:none}.diagram-tabs{width:100%}.diagram-tabs button{flex:1;padding:7px 6px}.diagram-overflow{padding-left:17px;padding-right:17px}.diagram-caption{padding:14px 17px;font-size:12px}.filter-panel{padding:15px}.filter-grid{gap:12px}.filter-field input,.filter-field select{font-size:13px;padding:9px 8px}.filter-footer{gap:12px}.filter-buttons{gap:14px}.finding summary{padding:18px 16px;gap:11px;align-items:flex-start}.finding-title{font-size:17px;line-height:1.45}.finding-summary{font-size:12px}.finding-controls{gap:20px;padding-top:1px}.badge{font-size:10px;padding:3px 6px}.finding-area{font-size:10px}.finding-body{padding:18px 16px}.finding-columns{grid-template-columns:1fr;gap:19px}.finding-body p{font-size:13px}.finding-sources{gap:7px 12px}.source-link{font-size:11px}.priority-order{padding:16px 17px 16px 35px;font-size:13px}.acceptance-item{gap:12px;padding:21px 0}.acceptance-item p{font-size:13px}.method{padding:22px 19px}.method p{font-size:13px}}
+    @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important;animation:none!important}}
+    @media print {
+      @page{size:A4;margin:16mm 13mm 17mm}
+      :root{--paper:#fff;--nav:0px}
+      html,body{background:#fff;font-size:10pt;line-height:1.5}
+      .sidebar,.utility,.js-only,.filter-panel,.filter-buttons,.disclosure,.empty-state,.skip-link{display:none!important}
+      .page{margin:0;max-width:none;padding:0}
+      h1{font-size:30pt;letter-spacing:-.8pt;max-width:23ch;margin-bottom:14pt}
+      .hero-grid{display:block}.hero-lead{font-size:12pt}.verdict{margin-top:17pt}.verdict p{font-size:11pt}.hero{margin-bottom:20pt}.report-meta{font-size:8pt;margin-top:15pt}
+      .section{margin-top:27pt}.section-head{margin-bottom:12pt}.section-head h2{font-size:19pt}.section-head p{font-size:10pt}.section-label{font-size:8pt}
+      .architecture{break-inside:avoid}.architecture-header{padding:12pt 14pt}.architecture-header h2{font-size:11pt}.diagram-overflow{padding:18pt 10pt;overflow:visible}.diagram-track{min-width:0;grid-template-columns:1fr 22px 1.35fr 22px 1fr 22px 1fr}.diagram-node{min-height:90px;padding:10px 8px}.diagram-node strong{font-size:10pt}.diagram-node small,.diagram-node .node-detail{font-size:7pt}.diagram-node .node-detail code{font-size:6pt}.connector span{font-size:6pt}.diagram-caption{font-size:8pt;padding:10pt 14pt}
+      .consequences{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16pt}.consequence{break-inside:avoid}.consequence h3{font-size:10pt}.consequence p{font-size:9pt}.consequence a{font-size:8pt}
+      .table-shell{overflow:visible}.coverage-table{min-width:0}table{font-size:9pt}thead th{font-size:8pt;padding:9pt}tbody td,tbody th{padding:9pt;font-size:9pt}tbody td:last-child{width:65pt}.covered-link{font-size:8pt}tr{break-inside:avoid}.scope-note{font-size:8pt}
+      .priority-order{font-size:9pt;padding:12pt 16pt 12pt 30pt;break-inside:avoid}.finding{break-inside:avoid;margin-bottom:10pt;box-shadow:none!important}.finding summary{padding:13pt 14pt;cursor:default}.finding-area{font-size:7pt}.finding-title{font-size:12pt}.finding-summary{font-size:9pt}.finding-controls{display:block}.badge{font-size:7pt}.finding-body{padding:13pt 14pt}.finding-columns{grid-template-columns:1fr 1fr;gap:20pt}.finding h4{font-size:8pt}.finding-body p{font-size:9pt}.required{margin-top:12pt}.finding-sources{margin-top:12pt;padding-top:9pt}.source-link{font-size:7pt}.finding-sources>span{font-size:7pt}.finding[hidden]{display:block!important}
+      .acceptance-item{break-inside:avoid;padding:14pt 0;gap:12pt}.acceptance-item h3{font-size:11pt}.acceptance-item p{font-size:9pt}.test-result span{font-size:8pt}.check-box{width:12pt;height:12pt}
+      .method{background:#f0f3f9;color:var(--ink);padding:17pt;break-inside:avoid}.method h2{color:var(--ink);font-size:15pt}.method p{color:#46536d;font-size:9pt}.method a{color:var(--accent)}.method code{background:#e2e8f2;color:var(--ink);font-size:8pt}.report-footer{font-size:7pt;margin-top:20pt}
+      a{text-decoration:none}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    }
+
+    .finding-body ol,.finding-body ul{margin:12px 0 22px;padding-left:22px;max-width:100ch}
+    .finding-body li{font-size:14px;line-height:1.75;color:#526078;margin:8px 0;overflow-wrap:anywhere}
+    .finding-body>h4{margin-top:24px}.required ol{margin-bottom:0}.proposal-scope{margin-top:20px!important}
+    .coverage-table tr[id]{scroll-margin-top:24px}
+    </style>
+</head>
+<body>
+<a class="skip-link" href="#main">Перейти к отчёту</a>
+<aside class="sidebar" aria-label="Навигация по отчёту">
+  <a class="brand" href="#overview"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span><strong>HGSDLC</strong></a>
+  <p class="sidebar-label">Аудит кластерного выполнения</p>
+  <nav>
+    <a href="#overview" class="active">Вывод</a>
+    <a href="#ownership">Владение и сбои</a>
+    <a href="#coverage">Что покрыто <span class="nav-count">18</span></a>
+    <a href="#gaps">Принятые решения <span class="nav-count">8</span></a>
+    <a href="#acceptance">Приёмка <span class="nav-count">7</span></a>
+    <a href="#method">Основа проверки</a>
+  </nav>
+  <div class="sidebar-footer"><strong>5 декабря 2026</strong>Снимок результатов аудита<br>Основное приложение</div>
+</aside>
+<main class="page" id="main">
+  <div class="utility"><div class="utility-path">Run Lifecycle <span aria-hidden="true">/</span> Аудит переноса</div><div class="utility-actions"><a href="worker-execution-design.html">Открыть спецификацию</a><button type="button" class="print-button js-only" id="print">Печать</button></div></div>
+  <header class="hero" id="overview">
+    <div class="hero-grid">
+      <div><h1>Что меняется при переходе в кластер</h1><p class="hero-lead"><strong>18 сценариев покрыты правилами дизайна.</strong> Для ещё восьми согласованы решения и выполнены точечные изменения lab. Пять операций Run используют общий HTTP-контракт владельца.</p></div>
+      <aside class="verdict"><h2>Главная граница</h2><p>Таблица воркеров определяет владельца Run. Действия с его процессами и файлами должны доходить до этого владельца.</p><small>Проверено по основному backend/frontend и рабочей HTML-спецификации.</small></aside>
+    </div>
+    <div class="report-meta"><span>Дата анализа: 5 декабря 2026</span><span>Уточнение: 6 декабря 2026</span><span>Код: <code>002b22648969</code></span><span>Метод: статическая сверка</span></div>
+  </header>
+
+  <section id="ownership" class="section" aria-labelledby="ownership-title">
+    <div class="section-head"><div><h2 id="ownership-title">API доступен. Исполнение зависит от владельца.</h2><p>В выбранной модели у каждого воркера свой пул, процессы и постоянный том. Любой API может принять действие, а применяет его назначенный владелец.</p></div></div>
+    <div class="architecture" id="architecture">
+      <div class="architecture-header"><h2>Путь действия для существующего Run</h2><div class="diagram-tabs js-only" aria-label="Состояние владельца"><button type="button" data-mode="online" aria-pressed="true">Владелец доступен</button><button type="button" data-mode="offline" aria-pressed="false">Владелец недоступен</button></div></div>
+      <div class="diagram-overflow" tabindex="0" role="group" aria-label="Схема: API, общая база, владелец Run и его постоянный том">
+        <div class="diagram-track">
+          <div class="diagram-node"><small>Запрос пользователя</small><strong>API · POD-2</strong><span class="node-detail">Проверка прав<br>Приём решения</span></div>
+          <div class="connector"><span>commit</span></div>
+          <div class="diagram-node database"><small>Источник состояния</small><strong>Общая PostgreSQL</strong><span class="node-detail"><code>runs.worker_id</code><br><code>assignment_version</code></span></div>
+          <div class="connector wake-connector"><span>wake</span></div>
+          <div class="diagram-node owner"><small class="owner-state" id="owner-state">Назначение подтверждено</small><strong>Worker · POD-1</strong><span class="node-detail">Применение входов<br>Исполнение Run</span></div>
+          <div class="connector"><span>файлы</span></div>
+          <div class="diagram-node"><small>Постоянный том</small><strong>PVC · POD-1</strong><span class="node-detail">Workspace и Git<br>История ACP</span></div>
+        </div>
+      </div>
+      <p class="diagram-caption" aria-live="polite"><span class="caption-dot" aria-hidden="true"></span><span id="diagram-caption">Решение сохраняется в БД. Владелец применяет его на своём PVC; потерянный wake восстанавливается его таймером.</span></p>
+    </div>
+    <div class="consequences">
+      <article class="consequence"><h3>Старые исполнения завершатся</h3><p>Миграция переводит прежние незавершённые Run в FAILED: включая ожидание Gate, внешний Gate, takeover, очередь и публикацию. Старые CRASHED сохраняют статус, но также не должны возобновляться. Для исполнения создаётся новый Run.</p><a href="worker-execution-design.html#cutover">Правило миграции</a></article>
+      <article class="consequence"><h3>Все назначенные Run ждут владельца</h3><p>Включая CREATED: worker_id, assignment_version и путь workspace сохраняются. Недоступный воркер исключается только из новых назначений. Уже назначенные Run ждут его возвращения с прежним PVC.</p><a href="worker-execution-design.html#owner-wait">Фиксированное назначение</a></article>
+      <article class="consequence"><h3>Recover начинает новую попытку</h3><p>Ручное восстановление CRASHED повторяет текущую ноду с начала. Внешние действия AI и shell могут повториться. Для Git push предусмотрена отдельная сверка результата. Это выбранный контракт дизайна.</p><a href="worker-execution-design.html#crash-retry">Правило восстановления</a></article>
+    </div>
+  </section>
+
+  <section id="coverage" class="section" aria-labelledby="coverage-title">
+    <div class="section-head"><div><h2 id="coverage-title">Основной путь описан</h2><p>Для этих групп сценариев в документе есть достаточно подробный целевой контракт. Конкретные дополнительные пути перечислены ниже.</p></div><span class="section-label">12 групп сценариев</span></div>
+    <div class="table-shell"><table class="coverage-table"><thead><tr><th scope="col">Сценарий</th><th scope="col">Что предусмотрено</th><th scope="col">Спецификация</th></tr></thead><tbody>
+<tr><th scope="row">Создание и очередь Run</th><td>Назначение в общей БД, heartbeat, версия назначения, CREATED до готовности workspace, восстановление потерянного wake.</td><td><a class="covered-link" href="worker-execution-design.html#owner"><span class="covered-dot" aria-hidden="true"></span>Описано<span class="sr-only">: Создание и очередь Run</span></a></td></tr>
+<tr id="uploads"><th scope="row">Вложения пользователя при создании Run</th><td>Исходные байты в отдельной run_launch_input коммитятся вместе с Run. Владелец читает БД и материализует прежние .hgsdlc/user_ctx/; рестарт не требует диска API. Retention сохраняет вложения, purge/reset удаляют через FK CASCADE.</td><td><a class="covered-link" href="worker-execution-design.html#launch-input-storage"><span class="covered-dot" aria-hidden="true"></span>Описано</a></td></tr>
+<tr><th scope="row">Повтор запроса запуска</th><td>Один Run и первоначальное назначение при повторе с тем же ключом. Изменённое тело запроса даёт конфликт.</td><td><a class="covered-link" href="worker-execution-design.html#create-once"><span class="covered-dot" aria-hidden="true"></span>Описано<span class="sr-only">: Повтор запроса запуска</span></a></td></tr>
+<tr><th scope="row">Уточнение AI</th><td>Ответ продолжает прежнюю попытку и ACP-сессию после завершения прежнего процесса.</td><td><a class="covered-link" href="worker-execution-design.html#clarification"><span class="covered-dot" aria-hidden="true"></span>Описано<span class="sr-only">: Уточнение AI</span></a></td></tr>
+<tr><th scope="row">Гейт ввода · HUMAN_INPUT</th><td>Принятые байты сохраняются в БД, применяются на PVC владельца, проверяются по хешам и восстанавливаются после сбоя.</td><td><a class="covered-link" href="worker-execution-design.html#input-flow"><span class="covered-dot" aria-hidden="true"></span>Описано<span class="sr-only">: Гейт ввода · HUMAN_INPUT</span></a></td></tr>
+<tr><th scope="row">Approve, rework и review</th><td>Конкуренция решений, версии Gate, подтверждённый контекст, комментарии и защита от старых вкладок.</td><td><a class="covered-link" href="worker-execution-design.html#decisions"><span class="covered-dot" aria-hidden="true"></span>Описано<span class="sr-only">: Approve, rework и review</span></a></td></tr>
+<tr><th scope="row">Stop и рестарт владельца</th><td>STOPPING отделяет приём отмены от выхода писателей. Поздний результат не продолжает Run; процессы сверяются после рестарта.</td><td><a class="covered-link" href="worker-execution-design.html#faults"><span class="covered-dot" aria-hidden="true"></span>Описано<span class="sr-only">: Stop и рестарт владельца</span></a></td></tr>
+<tr><th scope="row">Расписания</th><td>Один лидер календаря, cron, ручной запуск, QUEUE_ONE и разрешение потерянного ответа на commit.</td><td><a class="covered-link" href="worker-execution-design.html#schedule-rules"><span class="covered-dot" aria-hidden="true"></span>Описано<span class="sr-only">: Расписания</span></a></td></tr>
+<tr><th scope="row">Внешний Gate</th><td>Отправка и восстановление у владельца, callback через другой API, DELIVERY_UNKNOWN и применение сохранённого результата.</td><td><a class="covered-link" href="worker-execution-design.html#background-ownership"><span class="covered-dot" aria-hidden="true"></span>Описано<span class="sr-only">: Внешний Gate</span></a></td></tr>
+<tr><th scope="row">Исполнение бенчмарка</th><td>Кандидат, evidence и судья исполняются на владельце эталона и ждут его возвращения.</td><td><a class="covered-link" href="worker-execution-design.html#benchmark-placement"><span class="covered-dot" aria-hidden="true"></span>Описано<span class="sr-only">: Исполнение бенчмарка</span></a></td></tr>
+<tr><th scope="row">Ассистент Run и Gate Ask</th><td>Ход маршрутизируется владельцу. Описаны отдельная или выбранная ACP-сессия, отмена и простой процесса.</td><td><a class="covered-link" href="worker-execution-design.html#assistant-owner"><span class="covered-dot" aria-hidden="true"></span>Описано<span class="sr-only">: Ассистент Run и Gate Ask</span></a></td></tr>
+<tr><th scope="row">Кнопка «Очистить место»</th><td>Штатный purge сохраняет задания удаления в одной транзакции с удалением Run. Каждый владелец удаляет свои каталоги после commit; недоступный воркер сохраняет незавершённое задание до возвращения.</td><td><a class="covered-link" href="worker-execution-design.html#workspace-cleanup"><span class="covered-dot" aria-hidden="true"></span>Описано</a></td></tr>
+<tr><th scope="row">Автоочистка своих Run</th><td>Кандидаты выбираются с WHERE worker_id = текущий worker_id. Очистка по возрасту и нехватке места измеряет свой том, повторяет проверки владельца и пути, сохраняет .hgsdlc и защиту эталонов.</td><td><a class="covered-link" href="worker-execution-design.html#cleanup-owner-filter"><span class="covered-dot" aria-hidden="true"></span>Описано</a></td></tr>
+<tr id="failed-retry"><th scope="row">Retry у FAILED Run</th><td>Резервирование и откат workspace исполняются у владельца; startup recovery ограничен своими Run.</td><td><a class="covered-link" href="worker-execution-design.html#owner-routed-failed-retry"><span class="covered-dot" aria-hidden="true"></span>Описано</a></td></tr>
+<tr id="debug"><th scope="row">Продолжение debug с checkpoint</th><td>Options, восстановление checkpoint и dispatch выполняет владелец с прежним operation_id и debug epoch.</td><td><a class="covered-link" href="worker-execution-design.html#owner-routed-debug"><span class="covered-dot" aria-hidden="true"></span>Описано</a></td></tr>
+<tr id="takeover"><th scope="row">Взять работу на себя и вернуть</th><td>Начало и завершение перехвата, Browser Editor и External IDE управляются одним владельцем Gate/Run.</td><td><a class="covered-link" href="worker-execution-design.html#owner-routed-takeover"><span class="covered-dot" aria-hidden="true"></span>Описано</a></td></tr>
+<tr id="failure-snapshot"><th scope="row">Сохранить результат после ошибки</th><td>Capture и retry-push используют локальные pins владельца, сохранённый ID операции и защиту от очистки.</td><td><a class="covered-link" href="worker-execution-design.html#owner-routed-failure-snapshot"><span class="covered-dot" aria-hidden="true"></span>Описано</a></td></tr>
+<tr id="files"><th scope="row">Код, артефакты и логи Run</th><td>Tree, changes, diff, file/raw, артефакты и stdout/stderr идут владельцу; offline явно отличается от пустого файла.</td><td><a class="covered-link" href="worker-execution-design.html#owner-routed-files"><span class="covered-dot" aria-hidden="true"></span>Описано</a></td></tr>
+    </tbody></table></div>
+    <p class="scope-note">Статус «Описано» означает покрытие дизайном. Реализация и кластерная приёмка требуются отдельно. Health эталона и удаление evidence уточнены в принятом X05 ниже.</p>
+  <div class="cleanup-update" id="launch-input-update"><h3>Вложения уже хранились в БД; дополнены проверка и очистка</h3><p>В cluster lab обнаружена отдельная <code>run_launch_input</code>: исходные имена и Base64, каскадное удаление вместе с Run. Материализация использует прежний конвертер и каталог <code>.hgsdlc/user_ctx/</code>. Добавлены проверка в памяти до приёма Run и наблюдение размеров/хешей оригиналов без содержимого.</p><p>Контракт теперь явно различает автоочистку и удаление Run: retention оставляет стартовые вложения в БД и .hgsdlc, purge и reset удаляют запись вложений вместе с Run, а каталоги — через задания своему воркеру. В основном приложении этот путь ещё предстоит перенести из lab.</p><p><a href="worker-execution-design.html#launch-input-storage">Хранение, материализация и очистка вложений</a> · <a href="worker-execution-lab-design.html#launch-input-storage">Проверки в lab</a></p></div>
+  </section>
+
+<div class="cleanup-update"><h3>Очистка перепроверена 6 декабря</h3><p>Пункт «Кнопка „Очистить место“ не описана» закрыт. В свежей спецификации уже есть раздел Purge Run с долговечными заданиями владельцам; связь с кнопкой основного интерфейса уточнена явно. Это отдельное действие от кнопки lab «Очистить Run и запросы».</p><p>Автоочистка также описана. Контракт уточнён до SQL-фильтра <code>runs.worker_id = текущий worker_id</code> для возраста, нехватки места и проверки перед стартом Run.</p><p><a href="worker-execution-design.html#workspace-cleanup">Контракт purge и автоочистки</a> · <a href="worker-execution-design.html#cleanup-owner-filter">Выборка своего воркера</a></p></div>
+
+<div class="cleanup-update" id="routing-update"><h3>Пять сценариев закрывает общий HTTP-контракт</h3>
+    <p>Retry FAILED, debug continuation, takeover, failure snapshots и файлы/логи уже были перечислены в owner-routing.
+    Контракт дополнен условиями повторов, восстановления своих Run, недоступности владельца и защиты незавершённых файловых операций от очистки.</p>
+    <p>Владелец определяется по runs.worker_id и сохраняется. Timeout не разрешает переназначение или выполнение на входном API.
+    Статус «Описано» означает покрытие дизайном. «Решение предложено» ниже означает проект дополнительного поведения; он не является отчётом об успешном испытании.</p>
+    <p><a href="worker-execution-design.html#owner-routed-five">Пять сценариев и общий контракт</a> ·
+    <a href="worker-execution-lab-design.html#owner-routed-five">Контракт и проверка в lab</a></p></div>
+  <div class="cleanup-update" id="operation-gateway-update"><h3>Готовая квитанция возвращается до обращения к владельцу</h3><p>Общий вход Run/Gate объявляет четыре политики: DB_READ, DB_COMMAND, ACCEPT_AND_WAKE и OWNER_IO. После проверки текущего доступа готовый повтор получает сохранённый результат из общей БД, включая offline владельца и уже закрывшийся Gate. Короткий приём команды и квитанция коммитятся вместе; HTTP не держит эту транзакцию.</p><p>Проверены гонка двух pod, rollback, изменённое тело, отозванный доступ и приём Gate offline. В браузере потерян ответ после реального commit; reload и повтор через другой pod сохраняют исходные key/body. <a href="worker-execution-design.html#operation-gateway">Контракт</a> · <a href="worker-execution-lab-design.html#operation-gateway-lab">Приёмка O01–O06</a>. Это дополнение общего механизма, число исходных сценариев аудита не меняется.</p></div>
+  <section id="gaps" class="section" aria-labelledby="gaps-title">
+    <div class="section-head"><div><h2 id="gaps-title">Восемь принятых решений</h2><p>После проверки HTTP-маршрутизации пять сценариев перенесены в покрытые. Для оставшихся восьми ниже описаны последовательность сбоя, последствия, принятое решение, объём изменения, поведение при недоступности и приёмка X01–X08. Выбранный объём выполнен в lab; внедрение в основной backend остаётся отдельной задачей.</p></div><span class="section-label">8 принятых решений<br>18 покрыто дизайном</span></div>
+    <ol class="priority-order">
+    <li><a href="#review-finalization">Фоновые переходы:</a> review, merge/hooks и подтверждение выхода писателей.</li>
+    <li><a href="#settings">Общие сервисы:</a> ревизии настроек, метки метрик и единый владелец каталога.</li>
+    <li><a href="#benchmark-edges">Связанные данные:</a> задания удаления evidence, разговоры без Run с постоянным владельцем.</li>
+    </ol>
+    <form class="filter-panel js-only" id="filters" role="search" aria-label="Поиск по принятым решениям">
+      <div class="filter-grid">
+        <div class="filter-field"><label for="search">Поиск по сценарию и коду</label><input id="search" type="search" placeholder="Например: очистка, checkpoint, Git" autocomplete="off"></div>
+        <div class="filter-field"><label for="status">Покрытие</label><select id="status"><option value="all">Все состояния</option><option value="accepted">Решение принято</option></select></div>
+        <div class="filter-field"><label for="area">Область</label><select id="area"><option value="all">Все области</option><option value="commands">Команды Run</option><option value="background">Фоновые задачи</option><option value="settings">Настройки</option><option value="operations">Наблюдаемость</option><option value="benchmark">Бенчмарки</option><option value="assistant">Ассистент</option><option value="catalog">Каталог</option></select></div>
+      </div>
+      <div class="filter-footer"><output id="result-count" aria-live="polite">Показано 8 из 8</output><div class="filter-buttons"><button type="button" class="text-button" id="expand">Развернуть всё</button><button type="button" class="text-button" id="collapse">Свернуть всё</button><button type="reset" class="text-button">Сбросить</button></div></div>
+    </form>
+    <div id="findings">
+<details class="finding" id="review-finalization" data-status="accepted"
+    data-area="background" data-stage="shared">
+    <summary><span class="finding-heading"><span class="finding-area">X01 · Принято</span>
+    <span class="finding-title">Восстановление автоматического результата review</span>
+    <span class="finding-summary">Результат review, отложенная команда Gate и QUEUED фиксируются одной транзакцией.</span></span>
+    <span class="finding-controls"><span class="badge accepted">Решение принято</span>
+    <span class="disclosure" aria-hidden="true"></span></span></summary>
+    <div class="finding-body"><h4>Как возникает проблема</h4>
+    <p>Последний голос review приходит через POD-2 для Run на POD-1.</p><ol><li>БД фиксирует <code>COMPLETED_UNANIMOUS</code> и данные результата. Финализатор сохраняет <code>finalization_intent</code> с инструкцией, параметрами, включёнными комментариями и checkpoint.</li><li>POD-1 падает либо Git-восстановление завершается ошибкой до перевода Run в QUEUED. <code>tryFinalize</code> перехватывает ошибку; голос может получить HTTP 200.</li><li>После рестарта Run остаётся WAITING_GATE. Обычная выборка готовых Run его не подбирает. Интерфейс уже забыл команду голоса. Глобальный recovery на POD-2, наоборот, может обратиться к чужому workspace.</li></ol>
+    <div class="finding-columns"><div><h4>Последствия</h4><p>Принятое единогласное решение зависает, либо восстановление выполняется на чужом PVC.</p></div>
+    <div><h4>Почему HTTP к владельцу недостаточно</h4><p>Проксирование последнего голоса заканчивается вместе с HTTP-запросом. Для последующей ошибки, рестарта и периодического recovery нового входного запроса нет.</p></div></div>
+    <div class="required"><h4>Принятое решение</h4><ol><li>В транзакции последнего голоса заблокировать Run → Gate → review cycle и сохранить COMPLETED_UNANIMOUS.</li><li>В той же транзакции заморозить verdict, initial decision, effective rework, включённые комментарии, обсуждение и ссылки на исходные попытки; создать одну команду REVIEW_OUTCOME, записать pending_gate_id и Run=QUEUED.</li><li>После commit отправить wake владельцу. Git/checkpoint и применение Gate выполняет владелец до следующего node tick; HTTP-ответ на голос не зависит от доступности владельца.</li><li>При потере wake или рестарте обычная очередь владельца подбирает QUEUED. Повтор голоса не создаёт вторую команду. STOPPING запрещает продолжение и ждёт подтверждённого Stop.</li></ol></div>
+    <div class="finding-columns"><div><h4>Данные и транзакции</h4><p>Голос, статус cycle, замороженный accepted outcome, run_gate_request и QUEUED — одна транзакция БД. Ключ команды детерминирован cycle_id + cycle_version. Файловые операции не входят в транзакцию голоса; незавершённое применение восстанавливается существующим механизмом Gate.</p></div>
+    <div><h4>Недоступность и возврат</h4><p>Голос сохраняется и при offline владельце. Run ждёт прежний worker_id/PVC. После возврата владелец применяет решение; назначение не переносится.</p></div></div>
+    <h4>Объём изменения</h4><p>Выбран атомарный переход в существующую очередь. Отдельный сканер единогласных WAITING_GATE для этого сценария не требуется.</p>
+    <h4>Как проверить · X01</h4><ul><li>Проверить одинаковый xmin у cycle=COMPLETED_UNANIMOUS, команды REVIEW_OUTCOME и Run=QUEUED; повторить голос и получить одну команду.</li><li>Перезапустить владельца перед применением: команда APPLIED, следующая попытка создаётся один раз.</li><li>Принять REWORK при offline владельце, затем Stop: до возврата STOPPING, после возврата CANCELLED; несогласованное review остаётся WAITING_GATE.</li></ul>
+    <p class="proposal-scope"><b>Статус:</b> Реализовано в cluster lab: тесты 01, 03 и 06 проверяют одну транзакцию, повтор, рестарт, offline/Stop и отсутствие автоочереди при разногласии.
+    Выбранный объём реализован в lab; внедрение в основной backend — отдельная работа.</p>
+    <div class="finding-sources"><span>Код</span><a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/GateReviewFinalizationService.java#L49" data-source="backend/src/main/java/ru/hgd/sdlc/application/execution/service/GateReviewFinalizationService.java" data-line="49">GateReviewFinalizationService.java:49</a> · <a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/application/execution/support/GateFinalizationIntent.java#L10" data-source="backend/src/main/java/ru/hgd/sdlc/application/execution/support/GateFinalizationIntent.java" data-line="10">GateFinalizationIntent.java:10</a> · <a class="source-link" href="../../../../tools/run-worker-lab/runtime/cluster/src/main/java/ru/hgd/sdlc/lab/runtime/ClusterReviewOutcomeService.java#L33" data-source="tools/run-worker-lab/runtime/cluster/src/main/java/ru/hgd/sdlc/lab/runtime/ClusterReviewOutcomeService.java" data-line="33">ClusterReviewOutcomeService.java:33</a></div>
+    <p><a href="worker-execution-design.html#cluster-review-finalization">Сценарий в спецификации</a> ·
+    <a href="worker-execution-lab-design.html#cluster-extra-cases">Приёмка X01 в lab</a></p>
+    </div></details>
+<details class="finding" id="merge-hooks" data-status="accepted"
+    data-area="background" data-stage="shared">
+    <summary><span class="finding-heading"><span class="finding-area">X02 · Принято</span>
+    <span class="finding-title">Ожидание merge и исходящие уведомления</span>
+    <span class="finding-summary">Периодический poll выбирает AWAITING_MERGE с фильтром worker_id текущего воркера.</span></span>
+    <span class="finding-controls"><span class="badge accepted">Решение принято</span>
+    <span class="disclosure" aria-hidden="true"></span></span></summary>
+    <div class="finding-body"><h4>Как возникает проблема</h4>
+    <p>PR одного Run уже merged; POD-1 и POD-2 почти одновременно выполняют poll.</p><ol><li>Оба <code>RunPrStateService</code> выбирают один AWAITING_MERGE из общей БД и независимо получают подтверждение merge от SCM.</li><li>Первый вызов <code>markPublishCompleted</code> сохраняет COMPLETED, аудит и инициирует PUBLISH_COMPLETED. Поздний вызов проверяет только CANCELLED и может повторить завершение и уведомление.</li><li>Дополнительное окно: commit завершения успешен, но JVM падает до afterCommit-отправки. Hook теряется. При потере HTTP-ответа от получателя повтор отправки, наоборот, может доставить одно событие дважды.</li></ol>
+    <div class="finding-columns"><div><h4>Последствия</h4><p>Повторяются аудит и внешние действия получателя; при другом сбое уведомление вообще не отправляется.</p></div>
+    <div><h4>Почему HTTP к владельцу недостаточно</h4><p>Опрос запускает scheduler каждого pod. Даже доставка всех вызовов одному владельцу не делает повторное завершение и внешний HTTP-эффект идемпотентными.</p></div></div>
+    <div class="required"><h4>Принятое решение</h4><ol><li>Каждая JVM опрашивает только runs.worker_id=currentWorkerId AND status=AWAITING_MERGE.</li><li>Перед завершением под существующим замком Run повторно проверить владельца и ожидаемое состояние.</li><li>Завершение и исходящий hook оставляют существующую семантику приложения. Не вводить второй таймер на входном API.</li></ol></div>
+    <div class="finding-columns"><div><h4>Данные и транзакции</h4><p>Фильтр worker_id применяется до вызова SCM. Завершение использует существующие проверки состояния и сериализацию Run. Отдельный outbox этим изменением не добавляется.</p></div>
+    <div><h4>Недоступность и возврат</h4><p>Опрос ждёт возвращения прежнего владельца. Другие JVM не опрашивают и не завершают его Run.</p></div></div>
+    <h4>Объём изменения</h4><p>Выбран owner-only poll. Гарантированная доставка hooks через outbox — отдельное, не принятое в этой доработке предложение; существующее окно best-effort доставки сохраняется.</p>
+    <h4>Как проверить · X02</h4><ul><li>Создать AWAITING_MERGE на двух владельцах и вызвать poll обоих: каждый выбирает только свои Run.</li><li>Повторный вызов не должен повторно завершать терминальный Run.</li><li>При offline владельце соседний poll не подбирает его Run.</li></ul>
+    <p class="proposal-scope"><b>Статус:</b> Реализовано в cluster lab; тест 02 вызывает реальные poll обоих воркеров и проверяет адресата каждого выбранного Run.
+    Выбранный объём реализован в lab; внедрение в основной backend — отдельная работа.</p>
+    <div class="finding-sources"><span>Код</span><a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunPrStateService.java#L53" data-source="backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunPrStateService.java" data-line="53">RunPrStateService.java:53</a> · <a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/application/execution/PublishPipelineTxService.java#L332" data-source="backend/src/main/java/ru/hgd/sdlc/application/execution/PublishPipelineTxService.java" data-line="332">PublishPipelineTxService.java:332</a> · <a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/application/webhook/service/AfterCommitHookDispatcher.java#L27" data-source="backend/src/main/java/ru/hgd/sdlc/application/webhook/service/AfterCommitHookDispatcher.java" data-line="27">AfterCommitHookDispatcher.java:27</a> · <a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/application/webhook/service/HookDispatchService.java#L59" data-source="backend/src/main/java/ru/hgd/sdlc/application/webhook/service/HookDispatchService.java" data-line="59">HookDispatchService.java:59</a> · <a class="source-link" href="../../../../tools/run-worker-lab/runtime/cluster/src/main/java/ru/hgd/sdlc/lab/runtime/WorkerEndpoint.java#L25" data-source="tools/run-worker-lab/runtime/cluster/src/main/java/ru/hgd/sdlc/lab/runtime/WorkerEndpoint.java" data-line="25">WorkerEndpoint.java:25</a></div>
+    <p><a href="worker-execution-design.html#cluster-merge-hooks">Сценарий в спецификации</a> ·
+    <a href="worker-execution-lab-design.html#cluster-extra-cases">Приёмка X02 в lab</a></p>
+    </div></details>
+<details class="finding" id="settings" data-status="accepted"
+    data-area="settings" data-stage="shared">
+    <summary><span class="finding-heading"><span class="finding-area">X03 · Принято</span>
+    <span class="finding-title">Изменение настроек без рестарта</span>
+    <span class="finding-summary">settings_revision сохраняется с настройками; каждая JVM отмечает applied_revision после локального применения.</span></span>
+    <span class="finding-controls"><span class="badge accepted">Решение принято</span>
+    <span class="disclosure" aria-hidden="true"></span></span></summary>
+    <div class="finding-body"><h4>Как возникает проблема</h4>
+    <p>Оператор меняет лимиты ACP и период очистки через POD-2.</p><ol><li>Новые значения коммитятся в общей БД. RuntimeSettingsUpdatedEvent получают локальные слушатели POD-2.</li><li>POD-1 сохраняет прежний размер executor, период задач и кеш моделей. Общая страница настроек уже показывает новые значения.</li><li>Новый Run назначается POD-1. Предварительная проверка модели на входном API и реальные инструменты владельца могут различаться. Возвращающийся после простоя pod также должен получить последнюю конфигурацию.</li></ol>
+    <div class="finding-columns"><div><h4>Последствия</h4><p>Разные pod исполняют одну заявленную конфигурацию по-разному; квоты и расписания становятся непредсказуемыми.</p></div>
+    <div><h4>Почему HTTP к владельцу недостаточно</h4><p>Настройка относится к нескольким JVM. Пересылка команды на один pod меняет только его локальные объекты; HTTP-уведомление может потеряться.</p></div></div>
+    <div class="required"><h4>Принятое решение</h4><ol><li>Сериализовать сохранение общей строки ревизии и одной транзакцией записать настройки + settings_revision.</li><li>После commit асинхронно вызвать внутренний HTTP endpoint всех JVM, передав только ревизию. Уведомление служит подсказкой перечитать БД.</li><li>На получателе последовательно прочитать согласованный снимок и применить executor, расписания и кеши. Только после успеха записать applied_revision; ошибка оставляет прежнюю applied_revision.</li><li>До READY на старте применить актуальный снимок. В существующем heartbeat сверять ревизию; полный снимок читать только при расхождении. Повторы и запоздавшие уведомления не откатывают новые настройки.</li></ol></div>
+    <div class="finding-columns"><div><h4>Данные и транзакции</h4><p>settings_revision увеличивается в транзакции сохранения. Снимок revision + значения читается в REPEATABLE READ. Локальное применение сериализовано; applied_revision хранится для конкретной JVM/incarnation и отмечается после завершения слушателей RuntimeSettingsUpdatedEvent.</p></div>
+    <div><h4>Недоступность и возврат</h4><p>Неуспешная HTTP-доставка не откатывает сохранение. Отставшая JVM догоняет ревизию через heartbeat; новая JVM применяет её до READY. Ошибка применения остаётся видимой и повторяется при следующей сверке.</p></div></div>
+    <h4>Объём изменения</h4><p>Выбран HTTP-broadcast после commit + сверка в существующем heartbeat. Новый broker и отдельный периодический опрос настроек не нужны.</p>
+    <h4>Как проверить · X03</h4><ul><li>Пропустить HTTP-уведомление: heartbeat применяет новую ревизию, неизменная ревизия не вызывает полного чтения.</li><li>Задержать применение A, сохранить B: сначала применяется согласованный A, затем B; applied_revision не опережает применение.</li><li>После B доставить A и перезапустить JVM: отката нет, до READY применяется B.</li></ul>
+    <p class="proposal-scope"><b>Статус:</b> Реализовано в cluster lab. Тесты 04–05 проверяют пропущенную доставку, последовательные снимки, applied_revision после успеха, старые уведомления и рестарт.
+    Выбранный объём реализован в lab; внедрение в основной backend — отдельная работа.</p>
+    <div class="finding-sources"><span>Код</span><a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/application/settings/RuntimeSettingsAssembler.java#L376" data-source="backend/src/main/java/ru/hgd/sdlc/application/settings/RuntimeSettingsAssembler.java" data-line="376">RuntimeSettingsAssembler.java:376</a> · <a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RuntimeExecutorSizing.java#L33" data-source="backend/src/main/java/ru/hgd/sdlc/application/execution/service/RuntimeExecutorSizing.java" data-line="33">RuntimeExecutorSizing.java:33</a> · <a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunWorkspaceCleanupJob.java#L59" data-source="backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunWorkspaceCleanupJob.java" data-line="59">RunWorkspaceCleanupJob.java:59</a> · <a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/application/serverstate/service/ServerMetricSamplerJob.java#L48" data-source="backend/src/main/java/ru/hgd/sdlc/application/serverstate/service/ServerMetricSamplerJob.java" data-line="48">ServerMetricSamplerJob.java:48</a> · <a class="source-link" href="../../../../tools/run-worker-lab/runtime/cluster/src/main/java/ru/hgd/sdlc/lab/runtime/ClusterSettingsService.java#L32" data-source="tools/run-worker-lab/runtime/cluster/src/main/java/ru/hgd/sdlc/lab/runtime/ClusterSettingsService.java" data-line="32">ClusterSettingsService.java:32</a></div>
+    <p><a href="worker-execution-design.html#cluster-settings">Сценарий в спецификации</a> ·
+    <a href="worker-execution-lab-design.html#cluster-extra-cases">Приёмка X03 в lab</a></p>
+    </div></details>
+<details class="finding" id="observability" data-status="accepted"
+    data-area="operations" data-stage="shared">
+    <summary><span class="finding-heading"><span class="finding-area">X04 · Принято</span>
+    <span class="finding-title">Диск, CPU/RAM, процессы и журнал сервера</span>
+    <span class="finding-summary">worker_id передаётся в live/history/process/log запросах; серии метрик разделены по воркерам и incarnation.</span></span>
+    <span class="finding-controls"><span class="badge accepted">Решение принято</span>
+    <span class="disclosure" aria-hidden="true"></span></span></summary>
+    <div class="finding-body"><h4>Как возникает проблема</h4>
+    <p>У POD-1 почти заполнен PVC, у POD-2 много места; запросы страницы состояния балансируются между ними.</p><ol><li>Первый GET показывает свободный диск POD-1, следующий — POD-2. Процессы и файл журнала также относятся к JVM, принявшей конкретный GET.</li><li>Оба sampler пишут CPU/RAM в server_metric_samples без worker_id. Общий график чередует показатели разных машин.</li><li>POD-1 становится недоступен. Ответ POD-2 выглядит исправным, хотя именно владелец нужного Run потерял место или связь.</li></ol>
+    <div class="finding-columns"><div><h4>Последствия</h4><p>Оператор видит скачущие показатели и журнал случайной JVM; заполнение нужного PVC скрывается.</p></div>
+    <div><h4>Почему HTTP к владельцу недостаточно</h4><p>Роутинг помогает получить live-данные выбранного worker. Для общей страницы сначала нужен явный выбор адресата, а сохранённую историю без меток уже невозможно корректно разделить одним HTTP-запросом.</p></div></div>
+    <div class="required"><h4>Принятое решение</h4><ol><li>Добавить вкладки по зарегистрированным воркерам. Выбранный worker_id передавать в запросах CPU/RAM, диска/PVC, процессов и журнала сервера.</li><li>Входной API проксирует запрос выбранному воркеру. Диск и процессы читаются на нём, журнал берётся из его локального источника.</li><li>При записи метрик сохранять worker_id и incarnation_id; чтение истории и retention фильтровать по worker_id. Старые образцы без метки не смешивать с новой серией.</li><li>При смене вкладки сбрасывать старые показатели и курсор журнала. Offline показывать явно; не подменять его данными ingress.</li></ol></div>
+    <div class="finding-columns"><div><h4>Данные и транзакции</h4><p>worker_id в маршруте запроса, worker_id + incarnation_id в server_metric_samples и ответах live/log. Курсор журнала учитывает смену файла/JVM. Права просмотра настроек, процессов и журналов остаются штатными.</p></div>
+    <div><h4>Недоступность и возврат</h4><p>При offline выбранного воркера его live-данные недоступны; другие вкладки продолжают работать. После рестарта новые образцы имеют новую incarnation.</p></div></div>
+    <h4>Объём изменения</h4><p>Используется существующий локальный sampler и источники логов. Отдельный сервис сбора метрик не добавляется.</p>
+    <h4>Как проверить · X04</h4><ul><li>Через API второго воркера запросить первый и проверить worker_id, PVC, процессы и уникальный маркер его журнала.</li><li>Записать разные образцы двух воркеров: выбранная история содержит только требуемый worker_id.</li><li>Переключить вкладки и проверить offline/рестарт, отсутствие смешивания показателей и переполнения мобильного экрана.</li></ul>
+    <p class="proposal-scope"><b>Статус:</b> Реализованы вкладки и owner-routing. Тест 09 проверяет реальные журналы, live-ответы и раздельную историю через чужой API; браузерная проверка приведена в журнале lab.
+    Выбранный объём реализован в lab; внедрение в основной backend — отдельная работа.</p>
+    <div class="finding-sources"><span>Код</span><a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/domain/serverstate/ServerMetricSampleEntity.java#L16" data-source="backend/src/main/java/ru/hgd/sdlc/domain/serverstate/ServerMetricSampleEntity.java" data-line="16">ServerMetricSampleEntity.java:16</a> · <a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/application/serverstate/service/ServerMetricSamplerService.java#L31" data-source="backend/src/main/java/ru/hgd/sdlc/application/serverstate/service/ServerMetricSamplerService.java" data-line="31">ServerMetricSamplerService.java:31</a> · <a class="source-link" href="../../../../tools/run-worker-lab/runtime/cluster/src/main/java/ru/hgd/sdlc/lab/runtime/WorkerObservabilityEndpoint.java#L22" data-source="tools/run-worker-lab/runtime/cluster/src/main/java/ru/hgd/sdlc/lab/runtime/WorkerObservabilityEndpoint.java" data-line="22">WorkerObservabilityEndpoint.java:22</a></div>
+    <p><a href="worker-execution-design.html#cluster-observability">Сценарий в спецификации</a> ·
+    <a href="worker-execution-lab-design.html#cluster-extra-cases">Приёмка X04 в lab</a></p>
+    </div></details>
+<details class="finding" id="benchmark-edges" data-status="accepted"
+    data-area="benchmark" data-stage="shared">
+    <summary><span class="finding-heading"><span class="finding-area">X05 · Принято</span>
+    <span class="finding-title">Бенчмарки до и после исполнения</span>
+    <span class="finding-summary">Запрос на POD-2 для эталона на POD-1 проксируется на POD-1; evidence очищается на каждом своём PVC.</span></span>
+    <span class="finding-controls"><span class="badge accepted">Решение принято</span>
+    <span class="disclosure" aria-hidden="true"></span></span></summary>
+    <div class="finding-body"><h4>Как возникает проблема</h4>
+    <p>Эталон живёт на POD-1, а добавление в корзину, health или удаление бенчмарка приходит на POD-2.</p><ol><li>BenchmarkBasketService проверяет локальные .hgsdlc и Git эталона. На POD-2 нужной рабочей копии нет, и исправный эталон выглядит UNAVAILABLE. Аналогично judge log читается по root_path чужого PVC.</li><li>Один бенчмарк может содержать кейсы с разными владельцами эталонов. Его удаление убирает общие строки БД, а afterCommit очищает evidence только на диске принявшего запрос pod.</li><li>Удалённые строки уже не позволяют восстановить список потерянных каталогов. Недоступный worker оставляет evidence, а преждевременное снятие защиты может затронуть эталон, используемый другим бенчмарком.</li></ol>
+    <div class="finding-columns"><div><h4>Последствия</h4><p>Ложная недоступность эталона, пустые judge logs и неудалённые каталоги на других PVC.</p></div>
+    <div><h4>Почему HTTP к владельцу недостаточно</h4><p>У проверки есть один владелец эталона/оценки. У удаления общего бенчмарка может быть несколько владельцев evidence; пересылки всего запроса одному случайному pod недостаточно.</p></div></div>
+    <div class="required"><h4>Принятое решение</h4><ol><li>Разрешать владельца по исходному Run. Добавление эталона, его health и файловые проверки направлять по HTTP владельцу; при ingress=POD-2 и owner=POD-1 исполнять на POD-1.</li><li>При создании case сохранить worker_id владельца эталона. Background dispatcher, evidence и judge обрабатывают только свои case; кандидат создаётся на том же владельце, подготовленный checkout B не заменяется обычным checkout.</li><li>Logs/evidence case направлять по сохранённому владельцу, в том числе после удаления исходного Run. Операция с несколькими эталонами обращается к каждому владельцу отдельно.</li><li>Перед удалением метаданных создать задания удаления evidence по воркерам в существующей очереди purge. После commit каждый воркер удаляет только свой benchmark-evidence/<benchmark_run_id>; незавершённые задания переживают offline.</li></ol></div>
+    <div class="finding-columns"><div><h4>Данные и транзакции</h4><p>benchmark_run_cases.worker_id фиксируется при запуске. Задания lab_workspace_purge с target_kind=BENCHMARK_EVIDENCE создаются в транзакции удаления, без FK на удаляемые строки; подтверждение завершения идёт после удаления собственного каталога.</p></div>
+    <div><h4>Недоступность и возврат</h4><p>Недоступный владелец даёт 503, а не ложный UNAVAILABLE из чужого пустого диска. Case не переносится. Удаление БД может завершиться, но задание удаления evidence остаётся pending до возвращения worker/PVC.</p></div></div>
+    <h4>Объём изменения</h4><p>Переиспользуется очередь owner-local purge. Новый координатор benchmark и автоматическая передача эталона не добавляются.</p>
+    <h4>Как проверить · X05</h4><ul><li>Создать эталон на первом воркере; через второй проверить health и запустить benchmark: кандидат и файловые операции остаются на первом.</li><li>Прочитать judge log через чужой API и проверить каталог владельца; source/candidate сохраняют исходный B.</li><li>Удалить benchmark с evidence на двух PVC и offline вторым воркером: первый удалён, второй pending, после возврата удалён; эталон Run не затронут.</li></ul>
+    <p class="proposal-scope"><b>Статус:</b> Реализованы owner-routing, локальные фоновые исполнители и удаление evidence через существующий purge. Тест 10 проверяет source health, owner кандидата, B, judge log и отложенную очистку второго PVC.
+    Выбранный объём реализован в lab; внедрение в основной backend — отдельная работа.</p>
+    <div class="finding-sources"><span>Код</span><a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkBasketService.java#L43" data-source="backend/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkBasketService.java" data-line="43">BenchmarkBasketService.java:43</a> · <a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkJudgeLogService.java#L29" data-source="backend/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkJudgeLogService.java" data-line="29">BenchmarkJudgeLogService.java:29</a> · <a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkDeletionService.java#L31" data-source="backend/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkDeletionService.java" data-line="31">BenchmarkDeletionService.java:31</a> · <a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkEvidenceCleanupService.java#L23" data-source="backend/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkEvidenceCleanupService.java" data-line="23">BenchmarkEvidenceCleanupService.java:23</a> · <a class="source-link" href="../../../../tools/run-worker-lab/runtime/cluster/src/main/java/ru/hgd/sdlc/lab/runtime/BenchmarkOwnerAccess.java#L24" data-source="tools/run-worker-lab/runtime/cluster/src/main/java/ru/hgd/sdlc/lab/runtime/BenchmarkOwnerAccess.java" data-line="24">BenchmarkOwnerAccess.java:24</a></div>
+    <p><a href="worker-execution-design.html#cluster-benchmark-edges">Сценарий в спецификации</a> ·
+    <a href="worker-execution-lab-design.html#cluster-extra-cases">Приёмка X05 в lab</a></p>
+    </div></details>
+<details class="finding" id="assistant-edges" data-status="accepted"
+    data-area="assistant" data-stage="shared">
+    <summary><span class="finding-heading"><span class="finding-area">X06 · Принято</span>
+    <span class="finding-title">Ассистент вне Run</span>
+    <span class="finding-summary">Первый live-запрос закрепляет worker_id conversation одной транзакцией.</span></span>
+    <span class="finding-controls"><span class="badge accepted">Решение принято</span>
+    <span class="disclosure" aria-hidden="true"></span></span></summary>
+    <div class="finding-body"><h4>Как возникает проблема</h4>
+    <p>Пользователь ведёт чат Flow или настроек через разные API-pod и слушает предложения по SSE.</p><ol><li>Conversation создан без Run. Два live-запроса приходят через разные API.</li><li>Без сохранённого владельца каждый pod может открыть собственную ACP-сессию и временный workspace.</li><li>Следующий ход или удаление conversation попадает на другую JVM; прежняя локальная сессия остаётся на первом pod.</li></ol>
+    <div class="finding-columns"><div><h4>Последствия</h4><p>Разделённая история локальной ACP-сессии, неверный адресат последующих ходов и удаления.</p></div>
+    <div><h4>Почему HTTP к владельцу недостаточно</h4><p>Без runs.worker_id неоткуда взять адресата. Нужна сохранённая привязка самой conversation до открытия локальной сессии.</p></div></div>
+    <div class="required"><h4>Принятое решение</h4><ol><li>На создании либо первом live-обращении одной транзакцией заблокировать авторизованную conversation и записать её worker_id. В lab выбран первый live-запрос.</li><li>Конкурирующие первые обращения читают одно принятое назначение; chat, stream, models и удаление локальной сессии направляются одному владельцу.</li><li>При Run-контексте использовать владельца Run. Уже закреплённый чат нельзя незаметно перенести на другого владельца или подменить его сохранённый Run; конфликт даёт 409.</li><li>Проверять владельца пользователя до записи назначения. Offline и рестарт не меняют worker_id.</li></ol></div>
+    <div class="finding-columns"><div><h4>Данные и транзакции</h4><p>lab_assistant_assignment: conversation_id PK/FK, worker_id, bound_run_id. Блокировка строки assistant_conversations сериализует первое назначение; до неё не создаётся локальная ACP-сессия.</p></div>
+    <div><h4>Недоступность и возврат</h4><p>Live-ход ждёт прежний worker/PVC и возвращает 503 при недоступности. После рестарта последующие обращения сохраняют того же владельца.</p></div></div>
+    <h4>Объём изменения</h4><p>Выбрана только привязка conversation. Межpod-доставка пользовательского SSE и общая пользовательская квота остаются отдельными предложениями; это изменение их не реализует.</p>
+    <h4>Как проверить · X06</h4><ul><li>Два API одновременно впервые обращаются к models/chat: в БД одно назначение и один владелец.</li><li>Следующий ход, stream и удаление через другой API исполняются на сохранённом владельце.</li><li>При offline получить 503 без переназначения; после возврата продолжить на том же worker. Чужой пользователь не может закрепить conversation.</li></ul>
+    <p class="proposal-scope"><b>Статус:</b> Реализовано в cluster lab. Тест 07 проверяет конкурирующие первые обращения через две JVM, следующие ходы, offline и рестарт без переназначения; Run-контекст проверяет существующая parity-приёмка.
+    Выбранный объём реализован в lab; внедрение в основной backend — отдельная работа.</p>
+    <div class="finding-sources"><span>Код</span><a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/application/assistant/service/AssistantEventBus.java#L24" data-source="backend/src/main/java/ru/hgd/sdlc/application/assistant/service/AssistantEventBus.java" data-line="24">AssistantEventBus.java:24</a> · <a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/adapters/rest/assistant/AssistantProposalController.java#L49" data-source="backend/src/main/java/ru/hgd/sdlc/adapters/rest/assistant/AssistantProposalController.java" data-line="49">AssistantProposalController.java:49</a> · <a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/assistant/AssistantAcpSessionStore.java#L428" data-source="backend/src/main/java/ru/hgd/sdlc/adapters/plugin/assistant/AssistantAcpSessionStore.java" data-line="428">AssistantAcpSessionStore.java:428</a> · <a class="source-link" href="../../../../tools/run-worker-lab/runtime/cluster/src/main/java/ru/hgd/sdlc/lab/runtime/ConversationOwnershipService.java#L17" data-source="tools/run-worker-lab/runtime/cluster/src/main/java/ru/hgd/sdlc/lab/runtime/ConversationOwnershipService.java" data-line="17">ConversationOwnershipService.java:17</a></div>
+    <p><a href="worker-execution-design.html#cluster-assistant-edges">Сценарий в спецификации</a> ·
+    <a href="worker-execution-lab-design.html#cluster-extra-cases">Приёмка X06 в lab</a></p>
+    </div></details>
+<details class="finding" id="catalog" data-status="accepted"
+    data-area="catalog" data-stage="shared">
+    <summary><span class="finding-heading"><span class="finding-area">X07 · Принято</span>
+    <span class="finding-title">Repair и публикация общего каталога</span>
+    <span class="finding-summary">Repair, публикации и чтение содержимого зеркала идут одному worker с постоянным PVC.</span></span>
+    <span class="finding-controls"><span class="badge accepted">Решение принято</span>
+    <span class="disclosure" aria-hidden="true"></span></span></summary>
+    <div class="finding-body"><h4>Как возникает проблема</h4>
+    <p>Два API-pod одновременно запускают repair или публикацию Flow, skill либо subagent.</p><ol><li>POD-1 и POD-2 захватывают каждый свой ReentrantLock и обновляют разные локальные зеркала. Они могут видеть разные Git-коммиты каталога.</li><li>Оба изменяют общие записи индекса или публикуют версии. Состояние удалённого Git, локального зеркала и индекса БД может разойтись.</li><li>POD-1 успешно делает push и падает до обновления индекса. Повтор через POD-2 не знает стадию операции; чтение старой версии также может обратиться к отсутствующему локальному зеркалу.</li></ol>
+    <div class="finding-columns"><div><h4>Последствия</h4><p>Индекс смешивает ревизии, публикация повторяется либо старая версия недоступна на части pod.</p></div>
+    <div><h4>Почему HTTP к владельцу недостаточно</h4><p>Каталог не принадлежит конкретному Run. Нужен отдельный адресат всех операций каталога и согласование удалённого Git с общим индексом.</p></div></div>
+    <div class="required"><h4>Принятое решение</h4><ol><li>При инициализации сохранить одного владельца роли catalog с постоянным PVC; не выбирать нового владельца на каждом запросе.</li><li>Repair, публикации и чтение mirror-backed содержимого проксировать по HTTP владельцу. Индекс и метаданные опубликованных сущностей читать из общей БД.</li><li>На владельце использовать общий локальный замок операций зеркала, включая фоновый publication poll.</li><li>При offline ждать возвращения владельца; после рестарта использовать прежнее зеркало и назначение.</li></ol></div>
+    <div class="finding-columns"><div><h4>Данные и транзакции</h4><p>lab_cluster_role(role_key=catalog, worker_id) хранит фиксированное назначение. Общая БД хранит опубликованный индекс; рабочее зеркало размещено только на PVC владельца.</p></div>
+    <div><h4>Недоступность и возврат</h4><p>Repair/публикация/содержимое возвращают 503 при недоступности владельца; DB-метаданные остаются читаемыми. Автоматического переноса зеркала нет.</p></div></div>
+    <h4>Объём изменения</h4><p>Для первой кластерной версии выбран один владелец. Распределённый замок нескольких зеркал не вводится.</p>
+    <h4>Как проверить · X07</h4><ul><li>Вызвать repair через чужой API: зеркало появляется только на PVC владельца.</li><li>Публикации и чтение зеркала проходят через owner-routing и общий локальный замок, DB-индекс читается на любом API.</li><li>Выключить владельца: repair=503, список метаданных доступен; после возврата роль catalog не меняется.</li></ul>
+    <p class="proposal-scope"><b>Статус:</b> Реализовано в cluster lab. Тест 08 проверяет repair через чужой API, единственное зеркало, доступность DB-индекса при offline и сохранение назначения после рестарта.
+    Выбранный объём реализован в lab; внедрение в основной backend — отдельная работа.</p>
+    <div class="finding-sources"><span>Код</span><a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/application/settings/CatalogService.java#L57" data-source="backend/src/main/java/ru/hgd/sdlc/application/settings/CatalogService.java" data-line="57">CatalogService.java:57</a> · <a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/application/settings/CatalogGitService.java#L35" data-source="backend/src/main/java/ru/hgd/sdlc/application/settings/CatalogGitService.java" data-line="35">CatalogGitService.java:35</a> · <a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/application/publication/PublicationService.java#L76" data-source="backend/src/main/java/ru/hgd/sdlc/application/publication/PublicationService.java" data-line="76">PublicationService.java:76</a> · <a class="source-link" href="../../../../tools/run-worker-lab/runtime/cluster/src/main/java/ru/hgd/sdlc/lab/runtime/ClusterRoleService.java#L12" data-source="tools/run-worker-lab/runtime/cluster/src/main/java/ru/hgd/sdlc/lab/runtime/ClusterRoleService.java" data-line="12">ClusterRoleService.java:12</a></div>
+    <p><a href="worker-execution-design.html#cluster-catalog">Сценарий в спецификации</a> ·
+    <a href="worker-execution-lab-design.html#cluster-extra-cases">Приёмка X07 в lab</a></p>
+    </div></details>
+<details class="finding" id="shell-stop" data-status="accepted"
+    data-area="commands" data-stage="shared">
+    <summary><span class="finding-heading"><span class="finding-area">X08 · Принято</span>
+    <span class="finding-title">Stop для shell, Git и дочерних процессов</span>
+    <span class="finding-summary">STOPPING сохраняется до HTTP; владелец останавливает все группы shell, Git и ACP и подтверждает выход.</span></span>
+    <span class="finding-controls"><span class="badge accepted">Решение принято</span>
+    <span class="disclosure" aria-hidden="true"></span></span></summary>
+    <div class="finding-body"><h4>Как возникает проблема</h4>
+    <p>Shell либо Git пишет в workspace POD-1, а пользователь нажимает Stop через POD-2.</p><ol><li>В кластерном протоколе БД фиксирует STOPPING. Владелец должен остановить писателей и только затем подтвердить CANCELLED.</li><li>Текущий основной DefaultProcessExecutionAdapter проверяет лишь CANCELLED. Пока Run в STOPPING, процесс продолжает запись, а финализатор отмены ждёт его выхода — возникает взаимное ожидание.</li><li>Если остановить только родительский shell либо упасть между spawn и регистрацией PID, фоновый потомок или Git может пережить попытку и продолжать менять файлы после отображённой отмены.</li></ol>
+    <div class="finding-columns"><div><h4>Последствия</h4><p>Stop зависает либо подтверждается раньше фактического прекращения записи в workspace.</p></div>
+    <div><h4>Почему HTTP к владельцу недостаточно</h4><p>HTTP доставляет управляющую команду. Проверка STOPPING, охват групп процессов и подтверждение выхода находятся внутри адаптера и менеджера процессов.</p></div></div>
+    <div class="required"><h4>Принятое решение</h4><ol><li>Входной API записывает STOPPING в БД. После commit разрешает владельца Run и вызывает его по HTTP.</li><li>Владелец запрещает новые команды Run и прерывает локальную задачу. Shell, Git и ACP могут иметь разные process groups, но все привязаны к Run общим механизмом.</li><li>Остановить все управляемые группы и дождаться подтверждённого выхода локальной задачи и потомков. При рестарте очистить сохранённые группы старой incarnation.</li><li>Лишь после подтверждения записать CANCELLED. Пока выход не подтверждён либо владелец offline, сохранять STOPPING. Поздний результат не заменяет отмену.</li></ol></div>
+    <div class="finding-columns"><div><h4>Данные и транзакции</h4><p>Run.status=STOPPING фиксируется до доставки; CANCELLED — отдельное подтверждение после выхода. CommandProcessGroups использует тот же механизм регистрации/остановки, что ACP; RunGitCommandRunner передаёт runId и cancelOnRunCancellation.</p></div>
+    <div><h4>Недоступность и возврат</h4><p>Stop сохраняется при offline, соседний worker не исполняет и не подтверждает его вместо владельца. Возвратившийся владелец очищает группы и завершает STOPPING.</p></div></div>
+    <h4>Объём изменения</h4><p>Существующего механизма групп достаточно; переписывать Stop в lab не требуется.</p>
+    <h4>Как проверить · X08</h4><ul><li>Shell порождает фонового писателя: после CANCELLED запись не продолжается.</li><li>Уронить JVM между spawn и регистрацией: после рестарта сохранённые процессы старой incarnation остановлены.</li><li>Stop при offline: STOPPING сохраняется; после возврата CANCELLED без нового node tick. Проверить Git через RunGitCommandRunner и управляемый адаптер.</li></ul>
+    <p class="proposal-scope"><b>Статус:</b> Lab уже реализует этот протокол. Код Stop не переписан; уточнена спецификация. Существующие parity-тесты проверяют shell, фоновых потомков, crash и регистрацию процессов; новый тест 03 проверяет offline Stop после review.
+    Выбранный объём реализован в lab; внедрение в основной backend — отдельная работа.</p>
+    <div class="finding-sources"><span>Код</span><a class="source-link" href="../../../../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/shared/DefaultProcessExecutionAdapter.java#L72" data-source="backend/src/main/java/ru/hgd/sdlc/adapters/plugin/shared/DefaultProcessExecutionAdapter.java" data-line="72">DefaultProcessExecutionAdapter.java:72</a> · <a class="source-link" href="../../../../tools/run-worker-lab/runtime/cluster/src/main/java/ru/hgd/sdlc/lab/runtime/CommandProcessGroups.java#L10" data-source="tools/run-worker-lab/runtime/cluster/src/main/java/ru/hgd/sdlc/lab/runtime/CommandProcessGroups.java" data-line="10">CommandProcessGroups.java:10</a> · <a class="source-link" href="../../../../tools/run-worker-lab/runtime/cluster/src/main/java/ru/hgd/sdlc/lab/runtime/CommandProcessGroups.java#L10" data-source="tools/run-worker-lab/runtime/cluster/src/main/java/ru/hgd/sdlc/lab/runtime/CommandProcessGroups.java" data-line="10">CommandProcessGroups.java:10</a></div>
+    <p><a href="worker-execution-design.html#cluster-shell-stop">Сценарий в спецификации</a> ·
+    <a href="worker-execution-lab-design.html#cluster-extra-cases">Приёмка X08 в lab</a></p>
+    </div></details>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    </div>
+    <p class="empty-state" id="empty-state" hidden>По этим условиям ничего не найдено. Измените запрос или сбросьте фильтры.</p>
+  </section>
+
+  <section id="acceptance" class="section" aria-labelledby="acceptance-title">
+    <div class="section-head"><div><h2 id="acceptance-title">Приёмка кластерных сценариев</h2><p>Эти проверки стоит добавить к уже описанным испытаниям. Для межподовых сценариев нужны общая PostgreSQL и раздельные файловые системы.</p></div><span class="section-label">7 проверок</span></div>
+    <ul class="acceptance-list">
+<li class="acceptance-item"><div class="check-box" aria-hidden="true"></div><div><h3>Вложения и недоступный владелец</h3><p class="test-action">Создать Run с вложениями через чужой API, остановить API и назначенного владельца, затем вернуть владельца с тем же PVC.</p><p class="test-result"><span>Ожидается</span> Все исходные байты и хеши сохраняются. В отсутствие владельца назначение и путь не меняются; после возврата тот же воркер собирает полный workspace.</p></div></li>
+<li class="acceptance-item"><div class="check-box" aria-hidden="true"></div><div><h3>Purge и автоочистка</h3><p class="test-action">Подготовить Run на нескольких PVC, сделать одного владельца недоступным и повторить запрос очистки.</p><p class="test-result"><span>Ожидается</span> Результат отражает фактическое удаление. Сведения для отложенной очистки сохраняются; действующие операции и защищённые эталоны не повреждены.</p></div></li>
+<li class="acceptance-item"><div class="check-box" aria-hidden="true"></div><div><h3>Дополнительные команды Run</h3><p class="test-action">Вызвать FAILED retry, debug continuation, takeover и failure snapshot через другой pod. Остановить владельца между Git-эффектом и commit БД.</p><p class="test-result"><span>Ожидается</span> Операции выполняются на правильном PVC, восстанавливают свои сохранённые стадии и не создают второго исполнителя.</p></div></li>
+<li class="acceptance-item"><div class="check-box" aria-hidden="true"></div><div><h3>Файлы, логи и история</h3><p class="test-action">Проверить все файловые GET/PUT, raw preview, артефакты, stdout/stderr на двух раздельных файловых системах. Повторить для исторического Run.</p><p class="test-result"><span>Ожидается</span> Читаются и изменяются файлы владельца. Недоступный владелец отличим от пустого файла; исторический PVC имеет явную привязку.</p></div></li>
+<li class="acceptance-item"><div class="check-box" aria-hidden="true"></div><div><h3>Финализация review и merge</h3><p class="test-action">Одновременно подать результат review и запустить несколько PR-поллеров для одного Run.</p><p class="test-result"><span>Ожидается</span> Финализация исполняется у владельца. Один переход Run вызывает одно инициирование уведомления; поздний обработчик не повторяет завершение.</p></div></li>
+<li class="acceptance-item"><div class="check-box" aria-hidden="true"></div><div><h3>Настройки и наблюдаемость</h3><p class="test-action">Изменить настройки через один API и опросить все воркеры без рестарта.</p><p class="test-result"><span>Ожидается</span> Каждый pod применяет новую версию. Ёмкость, лимиты, таймеры, диск, метрики и журналы относятся к явно указанному воркеру.</p></div></li>
+<li class="acceptance-item"><div class="check-box" aria-hidden="true"></div><div><h3>Бенчмарки и ассистент</h3><p class="test-action">Через разные pod проверить корзину, health, judge logs, удаление evidence и SSE предложений ассистента.</p><p class="test-result"><span>Ожидается</span> Проверки обращаются к владельцу данных, очистка охватывает нужные PVC, события доходят до подписчика на другом pod.</p></div></li>
+    </ul>
+  </section>
+
+  <section id="method" class="section method" aria-labelledby="method-title">
+    <h2 id="method-title">Основа и границы проверки</h2>
+    <p>Проверены основные REST-входы, runtime и Gate, workspace и Git, startup recovery и фоновые задачи, ассистент, бенчмарки, настройки и наблюдаемость основного приложения.</p>
+    <p>Сверка выполнена по коду ревизии <code>002b22648969</code> и рабочей версии <a href="worker-execution-design.html">worker-execution-design.html</a> на момент анализа 5 декабря 2026 года. Ссылки «Код» ведут к соответствующим файлам репозитория; номера строк зафиксированы на момент аудита.</p>
+    <p>Основной аудит выполнен по коду backend/frontend. В cluster lab применены согласованные изменения X01–X07; X08 закрепляет уже существующий Stop. Изолированные проверки используют PostgreSQL, две JVM, отдельные PVC и headless Chromium без снимков экрана. Команды, результаты и границы fixture перечислены в <a href="../../../../tools/run-worker-lab/runtime/VERIFICATION.md">журнале проверок lab</a>. Основное приложение этим изменением не модифицируется; его кластерная приёмка и E2E не запускались.</p>
+  </section>
+  <footer class="report-footer"><span>HGSDLC · Аудит сценариев кластерного выполнения</span><span>5 декабря 2026 · HTML без внешних зависимостей</span></footer>
+</main>
+<script type="application/json" id="audit-data">{"findings": 8, "covered": 18, "missing": 0, "partial": 0, "proposed": 0, "accepted": 8, "routed": 5}</script>
+<script>
+(() => {
+  'use strict';
+  document.documentElement.classList.add('js-ready');
+  const cards = [...document.querySelectorAll('.finding')];
+  const form = document.getElementById('filters');
+  const search = document.getElementById('search');
+  const status = document.getElementById('status');
+  const area = document.getElementById('area');
+  const count = document.getElementById('result-count');
+  const empty = document.getElementById('empty-state');
+  const normalize = s => s.toLocaleLowerCase('ru').replaceAll('ё', 'е').trim();
+  const textIndex = new Map(cards.map(card => [card, normalize(card.textContent)]));
+  function filter() {
+    const terms = normalize(search.value).split(/\s+/).filter(Boolean);
+    let visible = 0;
+    for (const card of cards) {
+      const show = (status.value === 'all' || card.dataset.status === status.value)
+        && (area.value === 'all' || card.dataset.area === area.value)
+        && terms.every(term => textIndex.get(card).includes(term));
+      card.hidden = !show;
+      if (show) visible++;
+    }
+    count.textContent = `Показано ${visible} из ${cards.length}`;
+    empty.hidden = visible !== 0;
+  }
+  form.addEventListener('submit', event => event.preventDefault());
+  search.addEventListener('input', filter);
+  status.addEventListener('change', filter);
+  area.addEventListener('change', filter);
+  form.addEventListener('reset', () => requestAnimationFrame(filter));
+  document.getElementById('expand').addEventListener('click', () => cards.filter(c => !c.hidden).forEach(c => c.open = true));
+  document.getElementById('collapse').addEventListener('click', () => cards.filter(c => !c.hidden).forEach(c => c.open = false));
+
+  const architecture = document.getElementById('architecture');
+  const modes = [...document.querySelectorAll('[data-mode]')];
+  modes.forEach(button => button.addEventListener('click', () => {
+    const offline = button.dataset.mode === 'offline';
+    architecture.classList.toggle('is-offline', offline);
+    modes.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+    document.getElementById('owner-state').textContent = offline ? 'Нет связи с владельцем' : 'Назначение подтверждено';
+    document.getElementById('diagram-caption').textContent = offline
+      ? 'Ответ на Gate сохранён в БД. Применение ждёт владельца и его PVC. Соседний воркер не подбирает этот Run, включая CREATED.'
+      : 'Решение сохраняется в БД. Владелец применяет его на своём PVC; потерянный wake восстанавливается его таймером.';
+  }));
+
+  function revealHash() {
+    const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (target && target.matches('.finding')) {
+      if (target.hidden) {
+        form.reset();
+        search.value = ''; status.value = 'all'; area.value = 'all';
+        filter();
+      }
+      target.open = true;
+      requestAnimationFrame(() => target.scrollIntoView({block:'start'}));
+    }
+  }
+  addEventListener('hashchange', revealHash);
+  revealHash();
+
+  const nav = [...document.querySelectorAll('.sidebar nav a')];
+  const sections = nav.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+  let queued = false;
+  function updateNav() {
+    const top = window.innerHeight * .25;
+    let active = sections[0];
+    for (const section of sections) if (section.getBoundingClientRect().top <= top) active = section;
+    nav.forEach(link => {
+      const selected = link.getAttribute('href') === '#' + active.id;
+      link.classList.toggle('active', selected);
+      if (selected) link.setAttribute('aria-current','location');
+      else link.removeAttribute('aria-current');
+    });
+    queued = false;
+  }
+  addEventListener('scroll', () => { if (!queued) { queued = true; requestAnimationFrame(updateNav); } }, {passive:true});
+  updateNav();
+
+  let printState;
+  addEventListener('beforeprint', () => {
+    printState = cards.map(c => ({card:c, open:c.open, hidden:c.hidden}));
+    cards.forEach(c => { c.hidden = false; c.open = true; });
+  });
+  addEventListener('afterprint', () => {
+    if (printState) printState.forEach(({card,open,hidden}) => { card.open = open; card.hidden = hidden; });
+    printState = null;
+  });
+  document.getElementById('print').addEventListener('click', () => window.print());
+})();
+</script>
+</body>
+</html>

@@ -42,9 +42,7 @@ public class RunQueueService implements RunQueuePort {
     public void scan() {
         if (!registry.isReady()) return;
         stopScan();
-        for (UUID id : registry.abandoned()) {
-            if (registry.transferCreated(id)) commands.wakeFromScheduler(id);
-        }
+        registry.observeAvailability();
         QueueEntry after = null;
         List<QueueEntry> page;
         do {

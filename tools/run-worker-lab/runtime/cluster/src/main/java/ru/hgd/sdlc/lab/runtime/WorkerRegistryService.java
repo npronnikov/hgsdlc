@@ -76,7 +76,8 @@ public class WorkerRegistryService {
                 ON CONFLICT(worker_id) DO UPDATE SET incarnation_id=excluded.incarnation_id,
                     endpoint=excluded.endpoint, workspace_root=excluded.workspace_root, capacity=excluded.capacity,
                     executor_active=0, executor_threads=0, executor_queued=0, executor_completed=0,
-                    ready=false, schedule_leader=false, registered_at=clock_timestamp(), heartbeat_at=clock_timestamp()
+                    ready=false, schedule_leader=false, settings_applied_revision=-1, settings_apply_error=null,
+                    registered_at=clock_timestamp(), heartbeat_at=clock_timestamp()
                 WHERE run_workers.workspace_root=excluded.workspace_root
                 """, workerId, incarnation, endpoint, workspace.toString(), executor.getMaxPoolSize());
         if (registered != 1) throw new ConflictException("Worker identity is already registered for another workspace");
@@ -110,6 +111,7 @@ public class WorkerRegistryService {
     }
 
     public String workerId() { return workerId; }
+    public Path workspace() { return workspace; }
     public UUID incarnation() { return incarnation; }
     public boolean isReady() { return ready; }
 
@@ -155,7 +157,11 @@ public class WorkerRegistryService {
     /** Called after the project's creation guard acquired the project row. */
     public void assign(RunEntity run) {
         lockWorkers();
-        Candidate owner = choose();
+        String benchmarkOwner = BenchmarkOwnerAccess.candidateWorker();
+        Candidate owner = benchmarkOwner == null ? choose() : db.query(
+                "SELECT worker_id,workspace_root FROM run_workers WHERE worker_id=? AND ready",
+                (row, index) -> new Candidate(row.getString(1), Path.of(row.getString(2)), 0), benchmarkOwner)
+                .stream().findFirst().orElseThrow(() -> new ConflictException("Baseline owner is unavailable"));
         run.setWorkerId(owner.id());
         run.setAssignmentVersion(1);
         run.setWorkspaceRoot(assignmentPath(owner, run.getId(), 1));
@@ -175,35 +181,10 @@ public class WorkerRegistryService {
                 .stream().findFirst().orElseThrow(() -> new ConflictException("No ready worker"));
     }
 
-    List<UUID> expiredAssignments() {
-        return db.queryForList("""
-                SELECT r.id FROM runs r JOIN run_workers w ON w.worker_id=r.worker_id
-                WHERE r.status='CREATED' AND NOT (%s) ORDER BY r.created_at LIMIT 32
-                """.formatted(FRESH), UUID.class, staleMs);
-    }
-
-    boolean reassignCreated(UUID id) {
-        return Boolean.TRUE.equals(transactions.execute(status -> {
-            var projects = db.queryForList("SELECT p.id FROM projects p JOIN runs r ON r.project_id=p.id WHERE r.id=? FOR UPDATE OF p",
-                    UUID.class, id);
-            if (!projects.isEmpty()) locks.acquired("FOR UPDATE", "projects", projects.getFirst());
-            lockWorkers();
-            var stale = db.query("""
-                    SELECT r.assignment_version FROM runs r JOIN run_workers w ON w.worker_id=r.worker_id
-                    WHERE r.id=? AND r.status='CREATED' AND NOT (%s) FOR UPDATE OF r
-                    """.formatted(FRESH), (rs, row) -> rs.getLong(1), id, staleMs);
-            if (stale.isEmpty()) return false;
-            locks.acquired("FOR UPDATE", "runs", id);
-            if (!hasReadyWorkers()) return false;
-            long nextVersion = stale.getFirst() + 1;
-            Candidate owner = choose();
-            int changed = db.update("""
-                    UPDATE runs SET worker_id=?, assignment_version=?, workspace_root=?, resource_version=resource_version+1
-                    WHERE id=? AND status='CREATED' AND assignment_version=?
-                    """, owner.id(), nextVersion, assignmentPath(owner, id, nextVersion), id, nextVersion - 1);
-            if (changed == 1) trace(id, "reassigned", "CREATED and stale owner; assignment_version advanced to " + nextVersion);
-            return changed == 1;
-        }));
+    /** The caller owns its short admission transaction. Existing assignments are never reselected. */
+    public String chooseAvailableWorkerId() {
+        lockWorkers();
+        return choose().id();
     }
 
     private void lockWorkers() {

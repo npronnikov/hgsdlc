@@ -90,9 +90,12 @@ class Postgres:
     def url(self, database):
         return f"jdbc:postgresql://127.0.0.1:{self.port}/{database}"
 
+    def sql_command(self, database):
+        return (self.java, LOOPBACK, "-cp", os.pathsep.join(map(str, (self.driver, self.classes))),
+                "LabSql", self.url(database), self.username)
+
     def sql(self, database, query):
-        return command(self.java, LOOPBACK, "-cp", os.pathsep.join(map(str, (self.driver, self.classes))),
-                       "LabSql", self.url(database), self.username, env=self.env, input_text=query)
+        return command(*self.sql_command(database), env=self.env, input_text=query)
 
     def rows(self, database, query):
         return json.loads(self.sql(database, f"SELECT coalesce(json_agg(t), '[]') FROM ({query}) t"))

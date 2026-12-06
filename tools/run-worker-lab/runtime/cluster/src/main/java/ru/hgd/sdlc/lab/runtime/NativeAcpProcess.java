@@ -81,9 +81,11 @@ final class NativeAcpProcess extends Process {
                              int stdin, int stdout, int stderr) throws IOException {
         check(OS.posix_spawnattr_setpgroup(attributes, 0), "set ACP process group");
         check(OS.posix_spawn_file_actions_adddup2(actions, stdin, 0), "connect ACP stdin");
-        check(OS.posix_spawn_file_actions_adddup2(actions, stdout, 1), "connect ACP stdout");
-        check(OS.posix_spawn_file_actions_adddup2(actions, stderr, 2), "connect ACP stderr");
-        check(OS.posix_spawn_file_actions_addchdir_np(actions, command.directory().toString()), "set ACP working directory");
+        redirect(actions, command.redirectOutput(), stdout, 1);
+        redirect(actions, command.redirectError(), stderr, 2);
+        if (command.directory() != null) {
+            check(OS.posix_spawn_file_actions_addchdir_np(actions, command.directory().toString()), "set process working directory");
+        }
 
         int groupFd = -1;
         try {
@@ -110,6 +112,19 @@ final class NativeAcpProcess extends Process {
             return pid.getValue();
         } finally {
             close(groupFd);
+        }
+    }
+
+    private static void redirect(Pointer actions, ProcessBuilder.Redirect redirect, int pipe, int target) throws IOException {
+        if (redirect.type() == ProcessBuilder.Redirect.Type.PIPE) {
+            check(OS.posix_spawn_file_actions_adddup2(actions, pipe, target), "connect process output");
+        } else if (redirect.type() == ProcessBuilder.Redirect.Type.WRITE || redirect.type() == ProcessBuilder.Redirect.Type.APPEND) {
+            int create = MAC ? 0x200 : 0x40;
+            int mode = redirect.type() == ProcessBuilder.Redirect.Type.APPEND ? (MAC ? 0x8 : 0x400) : (MAC ? 0x400 : 0x200);
+            check(OS.posix_spawn_file_actions_addopen(actions, target, redirect.file().getAbsolutePath(), 1 | create | mode, 0600),
+                    "open process output file");
+        } else {
+            throw new IOException("Unsupported native process redirection: " + redirect);
         }
     }
 
@@ -325,6 +340,7 @@ final class NativeAcpProcess extends Process {
         int posix_spawn_file_actions_init(Pointer actions);
         int posix_spawn_file_actions_destroy(Pointer actions);
         int posix_spawn_file_actions_adddup2(Pointer actions, int source, int target);
+        int posix_spawn_file_actions_addopen(Pointer actions, int target, String path, int flags, int mode);
         int posix_spawn_file_actions_addchdir_np(Pointer actions, String directory);
         int posix_spawn_file_actions_addclosefrom_np(Pointer actions, int first);
         int posix_spawnp(IntByReference pid, String executable, Pointer actions, Pointer attributes,

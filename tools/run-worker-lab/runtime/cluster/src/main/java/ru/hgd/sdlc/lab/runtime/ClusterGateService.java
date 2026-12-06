@@ -50,6 +50,8 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class ClusterGateService {
     private static final ThreadLocal<Pending> LOCAL_GATE = new ThreadLocal<>();
+    private static final ThreadLocal<AcceptedReworkSnapshot> LOCAL_REWORK = new ThreadLocal<>();
+    private static final ThreadLocal<AcceptedReviewOutcome> LOCAL_REVIEW = new ThreadLocal<>();
 
     private final JdbcTemplate db;
     private final TransactionTemplate transactions;
@@ -66,9 +68,13 @@ public class ClusterGateService {
     private final ObjectProvider<GateDecisionService> engine;
     private final AcpProcessLifecyclePort acp;
     private final RuntimeRestMapper mapper;
+    private final ru.hgd.sdlc.application.execution.port.out.GateReviewCommentRepository reviewComments;
+    private final ru.hgd.sdlc.application.execution.service.GateReworkInstructionService instructions;
+    private final WorkerTestControls controls;
 
     public enum Action {
-        INPUT("on_submit"), APPROVE("on_approve"), REWORK("on_rework"), ANSWER("continue_attempt");
+        INPUT("on_submit"), APPROVE("on_approve"), REWORK("on_rework"), ANSWER("continue_attempt"),
+        REVIEW_OUTCOME("apply_review_outcome");
         private final String transition;
         Action(String transition) { this.transition = transition; }
     }
@@ -88,9 +94,30 @@ public class ClusterGateService {
                 && pending.gateId().equals(run.getPendingGateId());
     }
 
+    public static AcceptedReworkSnapshot acceptedRework(UUID gateId) {
+        Pending pending = LOCAL_GATE.get();
+        if (pending == null || (pending.action() != Action.REWORK && pending.action() != Action.REVIEW_OUTCOME)
+                || !pending.gateId().equals(gateId)) return null;
+        return LOCAL_REWORK.get();
+    }
+
+    public static AcceptedReviewOutcome acceptedReview(UUID gateId) {
+        Pending pending = LOCAL_GATE.get();
+        return pending != null && pending.action() == Action.REVIEW_OUTCOME && pending.gateId().equals(gateId)
+                ? LOCAL_REVIEW.get() : null;
+    }
+
     public static boolean applyingInput() {
         Pending pending = LOCAL_GATE.get();
         return pending != null && pending.action() == Action.INPUT;
+    }
+
+    /** A committed acceptance is a ready receipt even while its owner work is still pending. */
+    public GateActionResponse completed(UUID gateId, UUID key, Action action, Object request, User actor) {
+        var saved = pending("WHERE gate_id=? AND request_key=? AND actor_id=? AND action=?", gateId, key, actor.getId(), action.name());
+        if (saved == null) return null;
+        if (!saved.hash().equals(ChecksumUtil.sha256(encode(request)))) throw new ConflictException("Idempotency key reused with different request");
+        return saved.receipt();
     }
 
     public GateActionResponse accept(UUID gateId, UUID key, Action action, Long expected, Object request, User actor) {
@@ -120,13 +147,21 @@ public class ClusterGateService {
                 NodeExecutionEntity attempt = attempts.findById(gate.getNodeExecutionId()).orElseThrow();
                 if (attempt.getStatus() != NodeExecutionStatus.WAITING_GATE) throw new ConflictException("Attempt is not waiting at Gate");
                 long discussions = gate.getGateKind() == GateKind.HUMAN_APPROVAL ? discussionVersion(gateId) : 0L;
+                if (action == Action.REWORK && gate.getGateKind() == GateKind.HUMAN_APPROVAL
+                        && ((GateReworkRequest) request).expectedDiscussionVersion() == null) {
+                    throw new ValidationException("expected_discussion_version is required for approval rework");
+                }
                 if (action == Action.REWORK && ((GateReworkRequest) request).expectedDiscussionVersion() != null
                         && ((GateReworkRequest) request).expectedDiscussionVersion() != discussions) {
                     throw new ConflictException("expected_discussion_version mismatch");
                 }
                 List<SubmittedArtifact> inputs = validate(action, request, run, gate, actor);
                 UUID receiptId = UUID.randomUUID();
-                Object persisted = action == Action.INPUT ? ((GateSubmitInputRequest) request).comment() : request;
+                Object persisted = switch (action) {
+                    case INPUT -> ((GateSubmitInputRequest) request).comment();
+                    case REWORK -> freezeRework(run, gate, (GateReworkRequest) request, actor, discussions);
+                    default -> request;
+                };
                 db.update("""
                         INSERT INTO run_gate_request(id,run_id,gate_id,request_key,actor_id,ingress_worker,action,
                             expected_gate_version,discussion_version,request_hash,request_json,state)
@@ -158,7 +193,7 @@ public class ClusterGateService {
                         """, gateId, runId);
                 registry.trace(runId, "gate_request_accepted", action + " gate_id=" + gateId + " expected_gate_version="
                         + expected + " discussion_version=" + discussions + " current_attempt=" + gate.getNodeExecutionId());
-                return new Pending(receiptId, gateId, actor.getId(), key, action, expected, discussions, hash, encoded);
+                return new Pending(receiptId, gateId, actor.getId(), key, action, expected, discussions, hash, encode(persisted));
             });
         } catch (ConflictException failure) {
             registry.trace(runId, "gate_request_conflict", action + " gate_id=" + gateId
@@ -223,6 +258,7 @@ public class ClusterGateService {
                 if (text == null || text.isBlank() || text.length() > 16000) throw new ValidationException("Invalid clarification answer");
                 yield List.of();
             }
+            case REVIEW_OUTCOME -> throw new ValidationException("Review outcomes are accepted by the vote transaction");
         };
     }
 
@@ -232,21 +268,45 @@ public class ClusterGateService {
         var gate = gates.findById(accepted.gateId()).orElseThrow();
         try {
             if (gate.getClosedAt() == null) {
-                User user = users.findById(accepted.actorId()).orElseThrow(() -> new ConflictException("Actor no longer exists"));
-                if (accepted.action() == Action.REWORK && discussionVersion(gate.getId()) != accepted.discussionVersion()) {
-                    throw new ConflictException("Saved rework discussion snapshot changed");
-                }
+                User user = accepted.action() == Action.REVIEW_OUTCOME ? null : users.findById(accepted.actorId())
+                        .orElseThrow(() -> new ConflictException("Actor no longer exists"));
                 LOCAL_GATE.set(accepted);
+                AcceptedReworkSnapshot rework = null;
+                if (accepted.action() == Action.REVIEW_OUTCOME) {
+                    var outcome = decodeJson(accepted.body(), AcceptedReviewOutcome.class);
+                    if (outcome.assignmentVersion() != run.getAssignmentVersion()
+                            || !outcome.gateAttemptId().equals(gate.getNodeExecutionId())) {
+                        throw new ConflictException("Accepted review assignment or source attempt changed");
+                    }
+                    LOCAL_REVIEW.set(outcome);
+                    rework = outcome.rework();
+                } else if (accepted.action() == Action.REWORK) {
+                    rework = decodeJson(accepted.body(), AcceptedReworkSnapshot.class);
+                }
+                if (rework != null) {
+                    var snapshot = rework;
+                    if (snapshot.assignmentVersion() != run.getAssignmentVersion()
+                            || !snapshot.gateAttemptId().equals(gate.getNodeExecutionId())) {
+                        throw new ConflictException("Accepted rework assignment or source attempt changed");
+                    }
+                    if (!snapshot.sourceAttempts().equals(sourceAttempts(run.getId()))
+                            || !snapshot.checkpointEvidence().equals(checkpointEvidence(run.getId()))) {
+                        throw new ConflictException("Accepted rework source session or checkpoint changed");
+                    }
+                    LOCAL_REWORK.set(snapshot);
+                }
+                controls.hit(WorkerTestControls.Point.BEFORE_GATE_APPLY, run.getId());
                 switch (accepted.action()) {
                     case INPUT -> engine.getObject().submitInput(gate.getId(), mapper.toSubmitInputCommand(input(accepted)), user);
                     case APPROVE -> engine.getObject().approveGate(gate.getId(), mapper.toApproveGateCommand(
                             decodeJson(accepted.body(), GateApproveRequest.class)), accepted.key(), user);
                     case REWORK -> {
-                        var command = mapper.toReworkGateCommand(decodeJson(accepted.body(), GateReworkRequest.class));
+                        var command = LOCAL_REWORK.get().command();
                         if (gate.getGateKind() == GateKind.HUMAN_APPROVAL) engine.getObject().requestRework(gate.getId(), command, accepted.key(), user);
                         else engine.getObject().requestRework(gate.getId(), command, user);
                     }
                     case ANSWER -> throw new IllegalStateException("The answer already closed the clarification gate");
+                    case REVIEW_OUTCOME -> engine.getObject().applyReviewOutcome(gate.getId(), LOCAL_REVIEW.get().cycleId());
                 }
             }
             finish(run, accepted, "APPLIED", "Prior Gate decision committed on the owner");
@@ -254,8 +314,60 @@ public class ClusterGateService {
             if (Thread.currentThread().isInterrupted()) throw failure;
             finish(run, accepted, "CONFLICT", failure.getMessage());
         } finally {
+            LOCAL_REWORK.remove();
             LOCAL_GATE.remove();
+            LOCAL_REVIEW.remove();
         }
+    }
+
+    private AcceptedReworkSnapshot freezeRework(RunEntity run, ru.hgd.sdlc.domain.execution.GateInstanceEntity gate,
+            GateReworkRequest request, User actor, long discussionVersion) {
+        var comments = reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gate.getId());
+        var requested = mapper.toReworkGateCommand(request);
+        var attribution = new ru.hgd.sdlc.application.execution.support.GateDecisionExecution(
+                ActorType.HUMAN, actor.getUsername(), null, null, actor.getId(), actor.getUsername());
+        return freezeRework(run, gate, requested, attribution, comments, discussionVersion);
+    }
+
+    public AcceptedReworkSnapshot freezeReviewRework(RunEntity run, ru.hgd.sdlc.domain.execution.GateInstanceEntity gate,
+            ru.hgd.sdlc.application.execution.command.ReworkGateCommand requested,
+            ru.hgd.sdlc.application.execution.support.GateDecisionExecution attribution) {
+        return freezeRework(run, gate, requested, attribution,
+                reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gate.getId()), discussionVersion(gate.getId()));
+    }
+
+    private AcceptedReworkSnapshot freezeRework(RunEntity run, ru.hgd.sdlc.domain.execution.GateInstanceEntity gate,
+            ru.hgd.sdlc.application.execution.command.ReworkGateCommand requested,
+            ru.hgd.sdlc.application.execution.support.GateDecisionExecution attribution,
+            List<ru.hgd.sdlc.domain.execution.GateReviewCommentEntity> comments, long discussionVersion) {
+        var command = policy.keepChangesForFileComments(requested, comments);
+        var flow = policy.parseFlowSnapshot(run);
+        String target = policy.requireNode(flow, gate.getNodeId()).getHandlerTransition("on_rework");
+        var plan = policy.resolveReworkPlan(run, flow, target, command);
+        command = new ru.hgd.sdlc.application.execution.command.ReworkGateCommand(command.expectedGateVersion(),
+                command.comment(), command.instruction(), plan.keepChanges(), plan.sessionPolicyEffective().apiValue(),
+                command.reviewedArtifactVersionIds(), command.reviewCommentsIncluded());
+        String instruction = instructions.build(gate, command, attribution, comments);
+        var discussion = json.valueToTree(Map.of(
+                "roots", db.queryForList("SELECT * FROM gate_review_comments WHERE gate_id=? ORDER BY created_at,id", gate.getId()),
+                "replies", db.queryForList("SELECT * FROM gate_review_replies WHERE gate_id=? ORDER BY created_at,id", gate.getId())));
+        return new AcceptedReworkSnapshot(requested, command, instruction, target,
+                comments.stream().map(ru.hgd.sdlc.domain.execution.GateReviewCommentEntity::getId).toList(),
+                discussion, sourceAttempts(run.getId()), checkpointEvidence(run.getId()),
+                gate.getNodeExecutionId(), run.getAssignmentVersion(), discussionVersion);
+    }
+
+    private JsonNode sourceAttempts(UUID runId) {
+        return json.valueToTree(db.queryForList("""
+                SELECT id,node_id,checkpoint_ref,agent_session_id FROM node_executions WHERE run_id=? ORDER BY started_at,id
+                """, runId));
+    }
+
+    private JsonNode checkpointEvidence(UUID runId) {
+        return json.valueToTree(db.queryForList("""
+                SELECT node_execution_id,payload_json FROM audit_events WHERE run_id=? AND event_type='checkpoint_created'
+                ORDER BY sequence_no
+                """, runId));
     }
 
     private GateSubmitInputRequest input(Pending pending) {

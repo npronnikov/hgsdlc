@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const {execFileSync} = require("node:child_process");
 const path = require("node:path");
 const crypto = require("node:crypto");
 
@@ -59,6 +60,109 @@ async function openFile(page, path) {
   await page.locator(`#fileTree [data-tree-path="${path}"]`).click();
 }
 
+function labSql(query) {
+  const [java, ...args] = JSON.parse(process.env.LAB_TEST_SQL_COMMAND);
+  execFileSync(java, args, {input: query, timeout: 8000});
+}
+
+async function checkGateRaceJournal(page, runId, gateId) {
+  const trace = await page.request.get(`${root}/lab/runs/${runId}/trace`);
+  assert.equal(trace.status(), 200);
+  const accepted = (await trace.json()).filter(event => event.event === "run_gate_request.insert" && event.gate_id === gateId);
+  assert.equal(accepted.length, 1, "Only one decision for this Gate was inserted");
+
+  await tab(page, "PostgreSQL").click();
+  await page.locator("#dbScope").selectOption("run");
+  const receipt = page.locator(`button[data-key="${accepted[0].seq}"]`);
+  const frame = page.locator("#dbFeed .db-transaction").filter({has: receipt});
+  await frame.waitFor({state: "visible"});
+  assert.equal(await frame.count(), 1);
+  assert.deepEqual((await frame.locator(".feed-title").allTextContents()).sort(), ["run_gate_request", "runs"]);
+  const badge = frame.locator('.db-transaction-heading .db-lock-badge[data-long="true"]');
+  await badge.waitFor({state: "visible"});
+  assert.match(await badge.textContent(), /Пессимистическая блокировка .*мс/);
+
+  await frame.locator(receipt).click();
+  for (const target of [`runs [${runId}]`, `gate_instances [${gateId}]`]) {
+    const lock = page.locator("#dbLocks li").filter({hasText: target});
+    await lock.locator('.db-lock-badge[data-long="true"]').waitFor({state: "visible"});
+    assert.match(await lock.textContent(), /PESSIMISTIC_WRITE/);
+  }
+  await tab(page, "Run").click();
+}
+
+async function raceGateDecisions(page) {
+  const runId = await page.locator("#selected").inputValue();
+  const reworkWorker = "dc1/run-1";
+  const approvalWorker = "dc1/run-0";
+  await page.locator("#gateIngress").selectOption(reworkWorker);
+  // The receipt INSERT runs after Rework has taken the Run and Gate row locks.
+  labSql(`
+    CREATE FUNCTION lab_test_hold_rework() RETURNS trigger LANGUAGE plpgsql AS $$
+    DECLARE
+        started timestamptz := clock_timestamp();
+    BEGIN
+        LOOP
+            PERFORM pg_stat_clear_snapshot();
+            EXIT WHEN EXISTS (
+                SELECT FROM pg_stat_activity contender
+                WHERE contender.datname=current_database() AND contender.application_name='${approvalWorker}'
+                  AND contender.wait_event IN ('transactionid', 'tuple')
+                  AND pg_backend_pid()=ANY(pg_blocking_pids(contender.pid))
+            );
+            IF clock_timestamp() >= started + interval '2 seconds' THEN
+                RAISE EXCEPTION 'Approve did not wait for the Rework transaction';
+            END IF;
+            PERFORM pg_sleep(0.02);
+        END LOOP;
+        PERFORM pg_sleep_until(started + interval '1100 milliseconds');
+        RETURN NEW;
+    END;
+    $$;
+    CREATE TRIGGER lab_test_hold_rework BEFORE INSERT ON run_gate_request FOR EACH ROW
+        WHEN (NEW.action='REWORK' AND NEW.ingress_worker='${reworkWorker}')
+        EXECUTE FUNCTION lab_test_hold_rework();
+  `);
+  try {
+    const [rework] = await Promise.all([
+      page.waitForRequest(request => request.url() === root + "/lab/request" && request.method() === "POST"
+        && request.postDataJSON().path.endsWith("/request-rework")),
+      page.locator("#rework").click(),
+    ]);
+    const input = rework.postDataJSON();
+    assert.equal(input.worker, reworkWorker);
+    labSql(`
+      DO $$
+      DECLARE
+          deadline timestamptz := clock_timestamp() + interval '2 seconds';
+      BEGIN
+          LOOP
+              PERFORM pg_stat_clear_snapshot();
+              EXIT WHEN EXISTS (
+                  SELECT FROM pg_stat_activity
+                  WHERE datname=current_database() AND application_name='${reworkWorker}'
+                    AND state='active' AND query LIKE '%INSERT INTO run_gate_request%'
+              );
+              IF clock_timestamp() >= deadline THEN
+                  RAISE EXCEPTION 'Rework did not reach the receipt trigger';
+              END IF;
+              PERFORM pg_sleep(0.02);
+          END LOOP;
+      END;
+      $$;
+    `);
+    const approval = await page.request.post(root + "/lab/request", {data: {
+      worker: approvalWorker, method: "POST", path: input.path.replace(/request-rework$/, "approve"),
+      key: crypto.randomUUID(), body: {expected_gate_version: input.body.expected_gate_version, comment: "Concurrent approval"},
+    }});
+    assert.deepEqual([(await rework.response())?.status(), approval.status()], [202, 409], "Rework wins the Gate race");
+    const gateId = input.path.split("/")[3];
+    await checkGateRaceJournal(page, runId, gateId);
+  } finally {
+    labSql("DROP TRIGGER lab_test_hold_rework ON run_gate_request; DROP FUNCTION lab_test_hold_rework()");
+  }
+}
+
 (async () => {
   const browser = await chromium.launch({headless: true});
   try {
@@ -75,8 +179,68 @@ async function openFile(page, path) {
     for (const id of ["ingress", "gateIngress", "fileIngress", "target"]) {
       assert.deepEqual(await page.locator(`#${id} option`).allTextContents(), ["worker1", "worker2"]);
     }
+    const workerRequests = [];
+    page.on("request", request => {
+      if (request.url() !== root + "/lab/request" || request.method() !== "POST") return;
+      const body = request.postDataJSON();
+      if (body.path.startsWith("/api/runtime/server-state") || body.path.startsWith("/api/runtime/acp/processes")) workerRequests.push(body);
+    });
+    await page.locator("#ingress").selectOption("dc1/run-1");
+    await tab(page, "Воркеры").click();
+    for (const worker of ["dc1/run-0", "dc1/run-1"]) {
+      await page.locator(`[data-testid="worker-state-tab"][data-worker-id="${worker}"]`).click();
+      await waitFor(page, "#workerIdentity", worker);
+      await waitFor(page, "#workerSettings", "Настройки:");
+      await waitFor(page, "#workerStateStatus", "Данные worker");
+      await page.waitForFunction(() => document.getElementById("workerProcesses").querySelector("pre"));
+      await page.setViewportSize({width: 320, height: 844});
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Worker tab overflows");
+      await page.setViewportSize({width: 1280, height: 900});
+      for (const path of ["/api/runtime/server-state/live", "/api/runtime/server-state/metrics", "/api/runtime/acp/processes", "/api/runtime/server-state/log"]) {
+        assert.ok(workerRequests.some(request => request.worker === "dc1/run-1"
+          && request.path === path && request.query.worker_id === worker), path + " addresses " + worker);
+      }
+    }
+    await tab(page, "Запуск").click();
+    const largePendingBytes = await page.evaluate(async () => {
+      const storage = await import("/lab-operation-pending.js");
+      const content = "x".repeat(6 * 1024 * 1024);
+      await storage.writePending([["large-command", {key: crypto.randomUUID(), createdAt: Date.now(),
+        input: {method: "POST", path: "/api/runs", body: {user_files: [{name: "large.txt", content_base64: content}]}}}]]);
+      const restored = await storage.readPending();
+      const length = restored[0][1].input.body.user_files[0].content_base64.length;
+      await storage.writePending([]);
+      return length;
+    });
+    assert.equal(largePendingBytes, 6 * 1024 * 1024);
+    let droppedResolve;
+    const dropped = new Promise(resolve => { droppedResolve = resolve; });
+    let dropNextCreate = true;
+    await page.route(root + "/lab/request", async route => {
+      const input = route.request().postDataJSON();
+      if (dropNextCreate && input.method === "POST" && /^\/api\/projects\/[^/]+\/runs$/.test(input.path)) {
+        dropNextCreate = false;
+        await route.fetch(); // The real server commits before its response is discarded.
+        await route.abort("connectionreset");
+        droppedResolve(input);
+      } else await route.continue();
+    });
     await page.locator('[data-preset="command"]').click();
     await page.locator("#create").click();
+    const originalCommand = await dropped;
+    await page.unroute(root + "/lab/request");
+    await page.locator("#noticeRetry").waitFor({state: "visible"});
+    await page.reload();
+    await page.waitForFunction(() => document.getElementById("ingress").options.length === 2);
+    await page.locator("#ingress").selectOption("dc1/run-0");
+    const retried = page.waitForRequest(request => request.url() === root + "/lab/request"
+      && request.postDataJSON().key === originalCommand.key);
+    await page.locator("#noticeRetry").click();
+    const repeat = (await retried).postDataJSON();
+    assert.deepEqual(repeat.body, originalCommand.body);
+    assert.equal(repeat.path, originalCommand.path);
+    assert.equal(repeat.worker, "dc1/run-0");
+    await page.locator("#noticeRetry").waitFor({state: "hidden"});
     await waitFor(page, "#runState", "COMPLETED / terminal");
     const previousRun = await page.locator("#selected").inputValue();
     await tab(page, "PostgreSQL").click();
@@ -160,7 +324,7 @@ async function openFile(page, path) {
     await page.locator("#reloadFile").click();
     await waitEditor(page, "file", workspaceEdit);
     await page.locator("#draft").fill("Set the second line to revision=2.");
-    await page.locator("#rework").click();
+    await raceGateDecisions(page);
     await waitGate(page, "Одобрить", firstApproval);
     await page.locator("#draft").fill("Digest confirmed.");
     await page.locator("#answer").click();
@@ -250,7 +414,7 @@ async function openFile(page, path) {
     await waitFor(page, "#requestStages", "Владелец Run worker1");
 
     await page.setViewportSize({width: 390, height: 844});
-    for (const name of ["Запуск", "Run", "Пул", "Запросы", "PostgreSQL"]) {
+    for (const name of ["Запуск", "Run", "Пул", "Воркеры", "Запросы", "PostgreSQL"]) {
       await tab(page, name).click();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Overflow in ${name}`);
     }
@@ -261,6 +425,6 @@ async function openFile(page, path) {
     await browser.close();
   }
 })().catch(error => {
-  console.error(error.message);
+  console.error(error.stack || error.message);
   process.exitCode = 1;
 });

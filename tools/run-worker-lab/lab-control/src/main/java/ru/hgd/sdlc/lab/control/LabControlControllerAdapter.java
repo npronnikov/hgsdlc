@@ -33,12 +33,12 @@ import org.springframework.web.util.UriComponentsBuilder;
 @RequestMapping("/lab")
 public class LabControlControllerAdapter {
     private static final Pattern API = Pattern.compile(
-                "/api/(?:worker|projects/[0-9a-f-]{36}/runs"
+                "/api/(?:worker|runtime/(?:server-state(?:/.*)?|workspace-cleanup|acp/processes)|app-logs/stream|projects/[0-9a-f-]{36}/runs|runs/purge"
             + "|flows/[a-zA-Z0-9_-]+(?:/save)?"
             + "|runs(?:/[0-9a-f-]{36}(?:/(?:wake|cancel|retry|recover|publish/retry|tree|file(?:/raw)?|gates(?:/current)?|artifacts(?:/[0-9a-f-]{36}/content)?))?)?"
             + "|gates/[0-9a-f-]{36}(?:/(?:answer|submit-input|approve|request-rework))?"
             + "|runtime/gates/[0-9a-f-]{36}/(?:approve|request-rework|start-review|review|review-decision|review-comments(?:/[0-9a-f-]{36}/replies)?))");
-    private static final Pattern BARRIER = Pattern.compile("/api/lab/internal/barriers/[A-Z_]+");
+    private static final Pattern BARRIER = Pattern.compile("/api/lab/internal/(?:barriers/[A-Z_]+|workspace-cleanup|merge-poll|settings/(?:apply|state))");
     private static final Pattern WORKSPACE_FILE = Pattern.compile("/api/runs/[0-9a-f-]{36}/file");
     private final LabSupervisorAdapter supervisor;
     private final ObservationReaderAdapter observations;

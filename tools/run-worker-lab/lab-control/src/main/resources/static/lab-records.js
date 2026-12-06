@@ -9,7 +9,7 @@ const lockDetails = document.getElementById("dbLocks");
 const firstColumns = ["id", "run_id", "worker_id", "status", "state"];
 const millis = new Intl.NumberFormat("ru-RU");
 // Additions from lab-cluster.sql to the tables shown in this panel.
-const newTables = new Set(["run_workers", "run_gate_request", "run_input_blob", "run_effect"]);
+const newTables = new Set(["run_workers", "run_gate_request", "run_launch_input", "run_input_blob", "run_effect"]);
 const newColumns = {
   runs: ["worker_id", "assignment_version", "workspace_ready_hash", "pending_gate_id", "stop_requested_by",
     "stop_requested_at", "retry_source_execution_id"],

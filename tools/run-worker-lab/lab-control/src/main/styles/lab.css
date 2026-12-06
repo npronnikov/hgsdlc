@@ -261,3 +261,14 @@
   #rowDiff tr[data-change="changed"] [data-side="after"],
   #rowDiff tr[data-change="added"] [data-side="after"] { @apply bg-tint text-accent-strong; }
 }
+
+@layer components {
+  .worker-tabs { @apply flex flex-wrap gap-2 mb-4; }
+  .worker-tabs button[aria-selected="true"] { @apply bg-accent text-white border-accent; }
+  .worker-tabs button[data-available="false"] { @apply opacity-60; }
+  .worker-metric { @apply flex flex-col gap-2; }
+  .worker-metric strong { @apply text-xl; }
+  .worker-log { @apply bg-console text-console-ink rounded-lg p-4 overflow-auto text-xs leading-relaxed; max-height: 32rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .worker-process-data { @apply overflow-auto text-xs; max-height: 25rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #workerCpuHistory { width: 100%; max-height: 9rem; color: var(--color-accent); }
+}

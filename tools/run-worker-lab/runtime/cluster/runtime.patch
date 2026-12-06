@@ -1,9 +1,9 @@
 --- a/src/main/java/ru/hgd/sdlc/adapters/persistence/externalgate/ExternalGateExecutionJpaRepository.java
 +++ b/src/main/java/ru/hgd/sdlc/adapters/persistence/externalgate/ExternalGateExecutionJpaRepository.java
 @@ -14,30 +14,32 @@
- 
+
  public interface ExternalGateExecutionJpaRepository extends JpaRepository<ExternalGateExecutionEntity, UUID> {
- 
+
 -    @Query("select e from ExternalGateExecutionEntity e"
 -            + " where e.status = ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus.DISPATCH_PENDING"
 +    String OWNED = "select e from ExternalGateExecutionEntity e join RunEntity r on r.id = e.runId"
@@ -16,7 +16,7 @@
              + " order by e.startedAt asc")
 -    List<ExternalGateExecutionEntity> findClaimableDispatch(@Param("now") Instant now);
 +    List<ExternalGateExecutionEntity> findClaimableDispatch(@Param("workerId") String workerId, @Param("now") Instant now);
- 
+
 -    List<ExternalGateExecutionEntity> findByStatusAndCompletionModeAndNextPollAtLessThanEqual(
 -            ExternalGateExecutionStatus status,
 -            ExternalGateCompletionMode completionMode,
@@ -24,27 +24,27 @@
 +    @Query(OWNED + " and e.status = :status and e.completionMode = :completionMode and e.nextPollAt <= :now")
 +    List<ExternalGateExecutionEntity> findDuePolls(String workerId, ExternalGateExecutionStatus status,
 +            ExternalGateCompletionMode completionMode, Instant now);
- 
+
 -    List<ExternalGateExecutionEntity> findByStatusInAndDeadlineAtLessThanEqual(
 -            List<ExternalGateExecutionStatus> statuses,
 -            Instant now);
 +    @Query(OWNED + " and e.status in :statuses and e.deadlineAt <= :now")
 +    List<ExternalGateExecutionEntity> findExpired(String workerId, List<ExternalGateExecutionStatus> statuses, Instant now);
- 
+
      List<ExternalGateExecutionEntity> findByRunIdOrderByStartedAtDesc(UUID runId);
- 
+
      Optional<ExternalGateExecutionEntity> findByNodeExecutionId(UUID nodeExecutionId);
- 
+
 -    List<ExternalGateExecutionEntity> findByStatusIn(List<ExternalGateExecutionStatus> statuses);
 +    @Query(OWNED + " and e.status in :statuses")
 +    List<ExternalGateExecutionEntity> findByStatusIn(String workerId, List<ExternalGateExecutionStatus> statuses);
- 
+
 -    List<ExternalGateExecutionEntity> findByStatusAndUpdatedAtBefore(
 -            ExternalGateExecutionStatus status,
 -            Instant cutoff);
 +    @Query(OWNED + " and e.status = :status and e.updatedAt < :cutoff")
 +    List<ExternalGateExecutionEntity> findStuckResolving(String workerId, ExternalGateExecutionStatus status, Instant cutoff);
- 
+
      /**
       * P0/P1-целостность: терминальный гейт (RESOLVED/TIMED_OUT/FAILED), чей ран
 @@ -61,7 +63,7 @@
@@ -73,15 +73,15 @@
 +    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
      @jakarta.persistence.PersistenceContext
      private jakarta.persistence.EntityManager entityManager;
- 
+
 @@ -47,12 +49,12 @@
- 
+
      @Override
      public List<ExternalGateExecutionEntity> findClaimableDispatch(Instant now) {
 -        return repository.findClaimableDispatch(now);
 +        return repository.findClaimableDispatch(workerRegistry.workerId(), now);
      }
- 
+
      @Override
      public List<ExternalGateExecutionEntity> findDuePolls(Instant now) {
 -        return repository.findByStatusAndCompletionModeAndNextPollAtLessThanEqual(
@@ -90,25 +90,25 @@
                  ExternalGateCompletionMode.POLLING,
                  now);
 @@ -60,24 +62,24 @@
- 
+
      @Override
      public List<ExternalGateExecutionEntity> findExpired(List<ExternalGateExecutionStatus> statuses, Instant now) {
 -        return repository.findByStatusInAndDeadlineAtLessThanEqual(statuses, now);
 +        return repository.findExpired(workerRegistry.workerId(), statuses, now);
      }
- 
+
      @Override
      public List<ExternalGateExecutionEntity> findByStatusIn(List<ExternalGateExecutionStatus> statuses) {
 -        return repository.findByStatusIn(statuses);
 +        return repository.findByStatusIn(workerRegistry.workerId(), statuses);
      }
- 
+
      @Override
      public List<ExternalGateExecutionEntity> findStuckResolving(Instant cutoff) {
 -        return repository.findByStatusAndUpdatedAtBefore(ExternalGateExecutionStatus.RESOLVING, cutoff);
 +        return repository.findStuckResolving(workerRegistry.workerId(), ExternalGateExecutionStatus.RESOLVING, cutoff);
      }
- 
+
      @Override
      public List<ExternalGateExecutionEntity> findResolvedWithoutTransition(Instant finishedBefore) {
          // Семантика расширена с RESOLVED на RESOLVED/TIMED_OUT/FAILED: все три статуса
@@ -116,13 +116,13 @@
 -        return repository.findTerminalGatesWithRunStillWaiting(finishedBefore);
 +        return repository.findTerminalGatesWithRunStillWaiting(workerRegistry.workerId(), finishedBefore);
      }
- 
+
      @Override
 --- a/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpCapacityScheduler.java
 +++ b/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpCapacityScheduler.java
 @@ -13,6 +13,7 @@
  import java.util.UUID;
- 
+
  @Component
 +@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "lab.worker.legacy-dispatch", havingValue = "true")
  public class AcpCapacityScheduler {
@@ -135,17 +135,17 @@
  import ru.hgd.sdlc.application.settings.SettingsService;
  import ru.hgd.sdlc.domain.shared.util.TextUtil;
 +import ru.hgd.sdlc.lab.runtime.AcpProcessGroups;
- 
+
  import java.io.IOException;
  import java.nio.file.Files;
 @@ -27,6 +28,9 @@
- 
+
      private final SettingsService settingsService;
      private final ObjectMapper objectMapper;
 +    private final Map<Process, AcpProcessGroups.Launch> managed = new java.util.concurrent.ConcurrentHashMap<>();
 +    @org.springframework.beans.factory.annotation.Autowired
 +    private ru.hgd.sdlc.lab.runtime.AcpProcessGroups groups;
- 
+
      public AcpProcessLauncher(SettingsService settingsService, ObjectMapper objectMapper) {
          this.settingsService = settingsService;
 @@ -64,6 +68,26 @@
@@ -210,7 +210,7 @@
 +        }
          terminateCapturedProcessTree(captureProcessTree(process.toHandle()));
      }
- 
+
 @@ -119,32 +153,30 @@
      // dump the tail, then kill the whole tree so the agent can't outlive the failure.
      // The tree must be terminated before close(): close()'s Process.destroy() slams the
@@ -264,7 +264,7 @@
 +            }
          }
      }
- 
+
 --- a/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpProcessManager.java
 +++ b/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpProcessManager.java
 @@ -21,6 +21,7 @@
@@ -272,7 +272,7 @@
  import ru.hgd.sdlc.domain.execution.RunStatus;
  import ru.hgd.sdlc.domain.shared.util.TextUtil;
 +import ru.hgd.sdlc.lab.runtime.AcpProcessGroups;
- 
+
  import java.io.IOException;
  import java.nio.file.Files;
 @@ -56,6 +57,17 @@
@@ -296,12 +296,12 @@
 @@ -121,14 +133,14 @@
          });
      }
- 
+
 -    public synchronized AcpRunProcess ensureRunProcess(RunEntity run, String codingAgent) {
 +    public AcpRunProcess ensureRunProcess(RunEntity run, String codingAgent) {
          return ensureRunProcess(run, codingAgent, List.of(), Map.of(), "", null);
      }
- 
+
      // stderrDumpPath: when a fresh spawn fails, the process's stderr tail is written
      // there before rethrowing — the connection dies with the failure, so the caller
      // can no longer reach the buffer.
@@ -375,7 +375,7 @@
 +            if (ready.mcpConfigFingerprint().equals(fingerprint)) return ready;
 +            return ensureRunProcess(run, codingAgent, additionalCliArgs, environment, mcpConfigFingerprint, stderrDumpPath);
          }
- 
+
          AcpProcessLauncher.StartedAcpProcess started = null;
          try {
              Path workspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
@@ -481,7 +481,7 @@
 +            throw failure;
          }
      }
- 
+
 @@ -231,12 +264,7 @@
      @Override
      public synchronized boolean hasCapacity(UUID runId) {
@@ -497,7 +497,7 @@
                  .map(run -> run.getLaunchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK
                          ? Consumer.BENCHMARK : Consumer.RUN).orElse(Consumer.RUN);
 @@ -274,6 +302,21 @@
- 
+
      @Override
      public void stop(UUID runId, String reason) {
 +        StartingProcess launch;
@@ -519,7 +519,7 @@
          if (process != null) {
              publishSlotFreed();
 @@ -417,8 +460,7 @@
- 
+
      public synchronized int liveCount() {
          return (int) processes.values().stream()
 -                .filter(p -> (p.process().isAlive() || unconfirmedStops.containsKey(p.runId()))
@@ -546,7 +546,7 @@
 +            throw new AcpRuntimeException("ACP_COMPLETION_STOP_UNCONFIRMED", "Recorded ACP process tree did not exit");
 +        }
      }
- 
+
      private boolean waitForExit(List<ProcessHandle> processTree, Duration timeout) {
 @@ -672,7 +716,11 @@
      @PreDestroy
@@ -571,7 +571,7 @@
 +    private ru.hgd.sdlc.lab.runtime.WorkerEffects effects;
      private final AcpSessionResumeProperties sessionResumeProperties;
      private final AcpContextCompactionProperties contextCompactionProperties;
- 
+
 @@ -80,7 +82,7 @@
                  return executeNodeTurnOnce(request, operation, sessionIdRef);
              } catch (AcpRuntimeException ex) {
@@ -607,7 +607,7 @@
              // профилактика: порог окна достигнут, turn не завершён — компрессим заранее
              boolean preventive = promptResult != null && thresholdReached && !taskFinished
                      && compactions < maxCompactions;
- 
+
 -            if (!recoverable && !preventive) {
 +            if (!preventive) {
                  if (promptResult != null) {
@@ -615,7 +615,7 @@
                          log.warn("acp_context_compaction_limit runId={} sessionId={} compactions={} contextTokens={} thresholdTokens={}: лимит на turn, продолжаю без компактизации",
 @@ -253,17 +244,10 @@
              }
- 
+
              compactions++;
 -            if (failure != null) {
 -                log.warn("acp_context_compaction_recovery runId={} sessionId={} attempt={} contextTokens={}: промпт упал ({}), выполняю '{}' и повторяю задачу",
@@ -650,17 +650,56 @@
 +        effects.afterPrompt(request.run());
 +        return result;
      }
- 
+
      /**
 --- a/src/main/java/ru/hgd/sdlc/adapters/plugin/shared/DefaultProcessExecutionAdapter.java
 +++ b/src/main/java/ru/hgd/sdlc/adapters/plugin/shared/DefaultProcessExecutionAdapter.java
-@@ -69,15 +69,20 @@
+@@ -21,6 +21,7 @@
+     private static final int CANCEL_POLL_INTERVAL_SECONDS = 5;
+     private final ExecutionRunRepository runRepository;
+     private final BooleanSupplier windowsDetector;
++    private ru.hgd.sdlc.lab.runtime.CommandProcessGroups commandGroups;
+     private final ConcurrentMap<java.util.UUID, ReentrantLock> runGitLocks = new ConcurrentHashMap<>();
+     public DefaultProcessExecutionAdapter(ExecutionRunRepository runRepository) {
+         this(runRepository, DefaultProcessExecutionAdapter::isWindowsHost);
+@@ -28,6 +29,10 @@
+     public DefaultProcessExecutionAdapter(ExecutionRunRepository runRepository, BooleanSupplier windowsDetector) {
+         this.runRepository = runRepository;
+         this.windowsDetector = windowsDetector;
++    }
++    public DefaultProcessExecutionAdapter(ExecutionRunRepository runs, ru.hgd.sdlc.lab.runtime.CommandProcessGroups groups) {
++        this(runs);
++        this.commandGroups = groups;
+     }
+     @Override
+     public ProcessExecutionResult execute(ProcessExecutionRequest request) throws IOException {
+@@ -49,15 +54,15 @@
+         }
+         pb.redirectOutput(request.stdoutPath().toFile());
+         pb.redirectError(request.stderrPath().toFile());
+-        try {
+-            Process process = pb.start();
++        try (var managed = request.runId() != null && commandGroups != null ? commandGroups.start(request.runId(), pb) : null) {
++            Process process = managed == null ? pb.start() : managed.process();
+             process.getOutputStream().close();
+             try {
+                 long deadlineMs = System.currentTimeMillis() + (long) request.timeoutSeconds() * 1000L;
+                 while (process.isAlive()) {
+                     long remainingMs = deadlineMs - System.currentTimeMillis();
+                     if (remainingMs <= 0) {
+-                        destroyForciblyAndWait(process);
++                        if (managed != null) managed.close(); else destroyForciblyAndWait(process);
+                         throw new IOException("Process timeout after " + request.timeoutSeconds() + "s");
+                     }
+                     long pollMs = Math.min(CANCEL_POLL_INTERVAL_SECONDS * 1000L, remainingMs);
+@@ -69,17 +74,23 @@
                          RunStatus currentStatus = runRepository.findById(request.runId())
                                  .map(RunEntity::getStatus)
                                  .orElse(null);
 -                        if (currentStatus == RunStatus.CANCELLED) {
+-                            destroyForciblyAndWait(process);
 +                        if (currentStatus != null && currentStatus.isStoppingOrCancelled()) {
-                             destroyForciblyAndWait(process);
++                            if (managed != null) managed.close(); else destroyForciblyAndWait(process);
                              throw new ProcessCancelledException("Run cancelled by user");
                          }
                      }
@@ -669,7 +708,7 @@
 -                Thread.currentThread().interrupt();
 -                process.destroyForcibly();
 +                try {
-+                    destroyForciblyAndWait(process);
++                    if (managed != null) managed.close(); else destroyForciblyAndWait(process);
 +                } catch (InterruptedException interruptedAgain) {
 +                    ex.addSuppressed(interruptedAgain);
 +                } finally {
@@ -677,7 +716,10 @@
 +                }
                  throw new IOException("Process interrupted", ex);
              }
++            if (managed != null) managed.close();
              return new ProcessExecutionResult(
+                     process.exitValue(),
+                     readFileLimited(request.stdoutPath(), request.stdoutReadLimitBytes()),
 --- a/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/RuntimeController.java
 +++ b/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/RuntimeController.java
 @@ -56,6 +56,8 @@
@@ -686,12 +728,12 @@
      private final ExecutionDebugContinuationQueryUseCase debugContinuationQueries;
 +    @org.springframework.beans.factory.annotation.Autowired
 +    private ru.hgd.sdlc.lab.runtime.ClusterGateService clusterGates;
- 
+
      @GetMapping("/runtime/gates/{gateId}/permissions")
      public InputGatePermissionsResponse getInputGatePermissions(@PathVariable UUID gateId,
 @@ -409,6 +411,7 @@
      }
- 
+
      @PostMapping("/runs/{runId}/cancel")
 +    @ResponseStatus(HttpStatus.ACCEPTED)
      public RunResponse cancelRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
@@ -699,7 +741,7 @@
          RunEntity run = executionCommandUseCase.cancelRun(runId, user);
 @@ -590,49 +593,39 @@
      }
- 
+
      @PostMapping("/gates/{gateId}/submit-input")
 +    @ResponseStatus(HttpStatus.ACCEPTED)
      public GateActionResponse submitInput(
@@ -721,7 +763,7 @@
 +        return clusterGates.accept(gateId, GateReviewController.requireUuid(key),
 +                ru.hgd.sdlc.lab.runtime.ClusterGateService.Action.INPUT, request.expectedGateVersion(), request, user);
      }
- 
+
      @PostMapping({"/gates/{gateId}/approve", "/runtime/gates/{gateId}/approve"})
 +    @ResponseStatus(HttpStatus.ACCEPTED)
      public GateActionResponse approveGate(
@@ -739,7 +781,7 @@
 +        return clusterGates.accept(gateId, GateReviewController.requireUuid(key),
 +                ru.hgd.sdlc.lab.runtime.ClusterGateService.Action.APPROVE, request.expectedGateVersion(), request, user);
      }
- 
+
      @PostMapping({"/gates/{gateId}/request-rework", "/runtime/gates/{gateId}/request-rework"})
 +    @ResponseStatus(HttpStatus.ACCEPTED)
      public GateActionResponse requestRework(
@@ -757,7 +799,7 @@
 +        return clusterGates.accept(gateId, GateReviewController.requireUuid(key),
 +                ru.hgd.sdlc.lab.runtime.ClusterGateService.Action.REWORK, request.expectedGateVersion(), request, user);
      }
- 
+
      private boolean requireDecisionAccess(UUID gateId, User user) {
 @@ -1512,7 +1505,8 @@
              @JsonProperty("closed_at") Instant closedAt,
@@ -767,7 +809,7 @@
 +            @JsonProperty("chat_title") String chatTitle,
 +            @JsonProperty("discussion_version") Long discussionVersion
      ) {}
- 
+
      public record ArtifactResponse(
 @@ -1594,11 +1588,12 @@
              @JsonProperty("keep_changes") Boolean keepChanges,
@@ -783,7 +825,7 @@
 +            this(expectedGateVersion, comment, instruction, keepChanges, sessionPolicy, reviewedArtifactVersionIds, null, null);
          }
      }
- 
+
 --- a/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/RuntimeRestMapper.java
 +++ b/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/RuntimeRestMapper.java
 @@ -15,6 +15,8 @@
@@ -792,7 +834,7 @@
      private final ObjectMapper objectMapper;
 +    @org.springframework.beans.factory.annotation.Autowired
 +    private org.springframework.beans.factory.ObjectProvider<ru.hgd.sdlc.lab.runtime.ClusterGateService> clusterGates;
- 
+
      public RuntimeRestMapper(ObjectMapper objectMapper) {
          this.objectMapper = objectMapper;
 @@ -233,7 +235,8 @@
@@ -804,11 +846,11 @@
 +                gate.getGateKind() == GateKind.HUMAN_APPROVAL ? clusterGates.getObject().discussionVersion(gate.getId()) : null
          );
      }
- 
+
 --- a/src/main/java/ru/hgd/sdlc/application/execution/NodeExecutionTxService.java
 +++ b/src/main/java/ru/hgd/sdlc/application/execution/NodeExecutionTxService.java
 @@ -48,10 +48,10 @@
- 
+
      @Transactional(propagation = Propagation.REQUIRES_NEW)
      public NodeExecutionEntity createNodeExecution(UUID runId, String nodeId, String nodeKind, int attemptNo) {
 -        RunEntity run = getRun(runId);
@@ -897,7 +939,7 @@
 +    private final ru.hgd.sdlc.lab.runtime.RunLockTrace lockTrace;
 +    @org.springframework.beans.factory.annotation.Autowired
 +    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
- 
+
      @Transactional(propagation = Propagation.REQUIRED,
              noRollbackFor = ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException.class)
 @@ -157,11 +161,13 @@
@@ -915,7 +957,7 @@
                  runId,
                  null,
 @@ -282,14 +288,15 @@
- 
+
      @Transactional(propagation = Propagation.REQUIRES_NEW)
      public RunEntity cancelRun(UUID runId, String actorId) {
 +        RunEntity run = runRepository.findByIdForUpdate(runId).orElseThrow();
@@ -934,7 +976,7 @@
 @@ -312,6 +319,18 @@
              nodeExecutionRepository.save(execution);
          }
- 
+
 +        database.update("""
 +                UPDATE run_gate_request q SET state=CASE
 +                    WHEN (q.action='INPUT' AND g.status='SUBMITTED')
@@ -951,7 +993,7 @@
                  jsonPayloads.mapOf("from_status", fromStatus.name().toLowerCase(Locale.ROOT)));
          return run;
 @@ -324,7 +343,7 @@
- 
+
      @Transactional(propagation = Propagation.REQUIRES_NEW)
      public GateActionResult approveGateDecision(GateApprovalTransitionCommand command, GateDecisionExecution actor) {
 -        RunEntity run = getRun(command.runId());
@@ -960,7 +1002,7 @@
                  .orElseThrow(() -> new NotFoundException("Gate not found"));
          reviewOutcomeTxService.validateExecution(gate, run, actor, ru.hgd.sdlc.domain.execution.GateReviewVerdict.APPROVE);
 @@ -407,8 +426,9 @@
- 
+
      @Transactional(propagation = Propagation.REQUIRES_NEW)
      public GateActionResult submitGateInputDecision(GateInputTransitionCommand command) {
 -        RunEntity run = getRun(command.runId());
@@ -989,7 +1031,7 @@
          runRepository.save(run);
          syncScheduleLastRunStatus(run);
 @@ -669,11 +690,8 @@
- 
+
      @Transactional(propagation = Propagation.REQUIRES_NEW)
      public RunEntity commitGateReworkTransition(GateReworkTransitionCommand command, GateDecisionExecution actor) {
 -        RunEntity run = getRun(command.runId());
@@ -1022,7 +1064,7 @@
          }
          NodeExecutionEntity execution = getNodeExecution(runId, executionId);
 @@ -1355,7 +1374,7 @@
- 
+
      @Transactional(propagation = Propagation.REQUIRES_NEW)
      public RunEntity markRunCrashed(UUID runId, String reason) {
 -        RunEntity run = getRun(runId);
@@ -1042,7 +1084,7 @@
 @@ -1428,41 +1449,51 @@
          return run;
      }
- 
+
 -    @Transactional(propagation = Propagation.REQUIRES_NEW)
 -    public RunEntity resetCrashedRunForRecovery(UUID runId, String actorId) {
 -        RunEntity run = getRun(runId);
@@ -1103,7 +1145,7 @@
 +                jsonPayloads.mapOf("previous_status", "crashed", "resumed_node_id", run.getCurrentNodeId()));
          return run;
      }
- 
+
      @Transactional(propagation = Propagation.REQUIRES_NEW)
      public RunEntity failRun(UUID runId, String errorCode, String message) {
          RunEntity run = getRun(runId);
@@ -1156,14 +1198,14 @@
                  run,
                  node,
 @@ -753,7 +765,7 @@
- 
+
      private boolean isRunCancelled(UUID runId) {
          return runRepository.findById(runId)
 -                .map(runEntity -> runEntity.getStatus() == RunStatus.CANCELLED)
 +                .map(runEntity -> runEntity.getStatus().isStoppingOrCancelled())
                  .orElse(false);
      }
- 
+
 --- a/src/main/java/ru/hgd/sdlc/application/execution/service/CommandNodeExecutionService.java
 +++ b/src/main/java/ru/hgd/sdlc/application/execution/service/CommandNodeExecutionService.java
 @@ -51,6 +51,8 @@
@@ -1172,7 +1214,7 @@
      private final ObjectMapper objectMapper;
 +    @org.springframework.beans.factory.annotation.Autowired
 +    private ru.hgd.sdlc.lab.runtime.WorkerEffects effects;
- 
+
      public CommandNodeExecutionService(
              InstructionTemplateRenderer instructionTemplateRenderer,
 @@ -112,7 +114,9 @@
@@ -1198,7 +1240,7 @@
      private final GateReviewCommentRepository comments;
 @@ -70,6 +72,7 @@
      }
- 
+
      private GateReviewCommentEntity createGuarded(UUID gateId, CreateGateReviewCommentCommand command, User actor) {
 +        runs.findByIdForUpdate(getGate(gateId).getRunId()).orElseThrow();
          var gate = gates.findByIdForShare(gateId).orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
@@ -1225,7 +1267,7 @@
      private final GateReviewCommentRepository reviewComments;
 @@ -86,6 +88,8 @@
      }
- 
+
      private GateReviewStateResult startGuarded(UUID gateId, StartGateReviewCommand command, User actor, Runnable flush) {
 +        var runId = gates.findById(gateId).orElseThrow(() -> new NotFoundException("Gate not found")).getRunId();
 +        runs.findByIdForUpdate(runId).orElseThrow();
@@ -1233,7 +1275,7 @@
          var run = policy.requireMutationAccess(gate.getRunId(), actor);
          policy.requireAssigneeAction(gate, run, actor);
 @@ -167,6 +171,8 @@
- 
+
      private GateReviewStateResult decideGuarded(UUID gateId, SubmitGateReviewDecisionCommand command,
              User actor, Runnable flush) {
 +        var runId = gates.findById(gateId).orElseThrow(() -> new NotFoundException("Gate not found")).getRunId();
@@ -1255,7 +1297,7 @@
 @@ -113,7 +115,7 @@
          this.continuationTx = continuationTx;
      }
- 
+
 -    @Transactional(propagation = Propagation.NOT_SUPPORTED)
 +    @Transactional(propagation = Propagation.SUPPORTS)
      public RunEntity createRun(CreateRunCommand command, User user) {
@@ -1263,10 +1305,10 @@
              return prepared.persist();
 @@ -287,151 +289,109 @@
                          .toList());
- 
+
          var runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), runId);
 -        List<RunUserFileService.StoredUserFile> storedUserFiles = List.of();
-+
++        runUserFileService.validateUserFiles(command.userFiles());
          McpRunSnapshot mcpSnapshot;
          Instant createdAt;
 -        try {
@@ -1510,7 +1552,7 @@
 +            return run;
 +        }, () -> {});
      }
- 
+
      private boolean hasAiNodes(FlowModel flowModel) {
 @@ -784,9 +744,6 @@
      private RunEntity recoverCrashedRunLocked(UUID runId, User user) {
@@ -1540,7 +1582,7 @@
 +        }
 +        return runStateTxService.resetCrashedRunForRecovery(run, actorId, null, null);
      }
- 
+
      private String blockingRunMessage(ExecutionRunRepository.BlockingRun run) {
 --- a/src/main/java/ru/hgd/sdlc/application/execution/service/RunPublishService.java
 +++ b/src/main/java/ru/hgd/sdlc/application/execution/service/RunPublishService.java
@@ -1557,7 +1599,7 @@
      private final RunWorkspacePaths runWorkspacePaths;
 @@ -124,26 +128,7 @@
      }
- 
+
      public void dispatchPublish(UUID runId) {
 -        if (workerEpochs == null) {
 -            taskExecutor.execute(() -> publishRun(runId));
@@ -1581,7 +1623,7 @@
 -        });
 +        workers.getObject().wake(runId);
      }
- 
+
      @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @@ -231,7 +216,7 @@
          if (run.isBenchmarkProtected() && run.getLaunchSource() != ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK) {
@@ -1640,7 +1682,7 @@
 -        NodeExecutionEntity execution = createNodeExecution(run, node, nodeKind);
 +        NodeExecutionEntity resumed = clusterGates.getObject().resumedAttempt(run);
 +        NodeExecutionEntity execution = resumed == null ? createNodeExecution(run, node, nodeKind) : resumed;
- 
+
          try {
 -            createCheckpointBeforeExecution(run, execution);
 +            if (resumed == null) createCheckpointBeforeExecution(run, execution);
@@ -1672,14 +1714,14 @@
                      ex.auditEventType, ex.getDetails());
              if (isRunCancelled(run.getId())) {
 @@ -396,7 +417,7 @@
- 
+
      boolean isRunCancelled(UUID runId) {
          return runRepository.findById(runId)
 -                .map(runEntity -> runEntity.getStatus() == RunStatus.CANCELLED)
 +                .map(runEntity -> runEntity.getStatus().isStoppingOrCancelled())
                  .orElse(false);
      }
- 
+
 @@ -431,7 +452,17 @@
          int attempt = nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), node.getId())
                  .map(NodeExecutionEntity::getAttemptNo)
@@ -1696,7 +1738,7 @@
 +    public boolean isAiPosition(RunEntity run) {
 +        return NodeKind.AI.equals(normalizeNodeKind(requireNode(parseFlowSnapshot(run), run.getCurrentNodeId())));
      }
- 
+
      private void createCheckpointBeforeExecution(RunEntity run, NodeExecutionEntity execution) {
 --- a/src/main/java/ru/hgd/sdlc/application/execution/service/RuntimeCommandService.java
 +++ b/src/main/java/ru/hgd/sdlc/application/execution/service/RuntimeCommandService.java
@@ -1708,30 +1750,30 @@
 +    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
 +    @org.springframework.beans.factory.annotation.Autowired
 +    private org.springframework.beans.factory.ObjectProvider<ru.hgd.sdlc.lab.runtime.RunWorkerApplicationService> workers;
- 
+
      public RuntimeCommandService(
              RunLifecycleService runLifecycleService,
 @@ -205,7 +209,7 @@
      }
- 
+
      public void startRun(UUID runId) {
 -        runLifecycleService.startRun(runId);
 +        workers.getObject().wake(runId);
      }
- 
+
      public RunEntity resumeRun(UUID runId) {
 @@ -213,7 +217,7 @@
      }
- 
+
      public RunEntity cancelRun(UUID runId, User user) {
 -        return runLifecycleService.cancelRun(runId, user);
 +        return workers.getObject().requestStop(runId, user == null ? "system" : user.getUsername());
      }
- 
+
      public GateActionResult submitInput(UUID gateId, SubmitInputCommand command, User user) {
 @@ -245,12 +249,11 @@
      }
- 
+
      public void recoverActiveRuns() {
 -        runLifecycleService.recoverActiveRuns();
 -        gateFinalizationService.recoverPendingOutcomes();
@@ -1745,7 +1787,7 @@
          return run;
      }
 @@ -283,177 +286,31 @@
- 
+
      @Override
      public boolean canAcceptStart() {
 -        if (taskExecutor instanceof org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor pool) {
@@ -1756,7 +1798,7 @@
 -        return true;
 +        return workerRegistry.hasReadyWorkers();
      }
- 
+
      public void dispatchStartRun(UUID runId) {
 -        if (workflowLocks != null && workerEpochs != null) {
 -            workflowLocks.withLock(runId, () -> {
@@ -1796,7 +1838,7 @@
 -        }
 +        workers.getObject().wake(runId);
      }
- 
+
      public void dispatchProcessRunStep(UUID runId) {
 -        if (workflowLocks == null || workerEpochs == null) {
 -            dispatchProcessRunStepLegacy(runId);
@@ -1805,7 +1847,7 @@
 -        workflowLocks.withLock(runId, () -> dispatchProcessRunStepLocked(runId, workerEpochs.currentEpoch(runId)));
 +        workers.getObject().wake(runId);
      }
- 
+
      public void dispatchProcessRunStep(UUID runId, long capturedEpoch) {
 -        if (workflowLocks == null || workerEpochs == null) {
 -            dispatchProcessRunStepLegacy(runId);
@@ -1822,7 +1864,7 @@
 -        });
 +        workers.getObject().wake(runId);
      }
- 
+
      /** Reports executor acceptance for a committed continuation without scheduling a second live worker. */
      public boolean tryDispatchContinuationStep(UUID runId, long capturedEpoch) {
 -        return workflowLocks.withLock(runId, () -> {
@@ -1866,7 +1908,7 @@
 +        workers.getObject().wake(runId);
 +        return true;
      }
- 
+
      /** Enqueue without changing durable state; only the worker may claim QUEUED -> RUNNING. */
      public boolean tryDispatchQueuedRunStep(UUID runId) {
 -        return workflowLocks.withLock(runId, () -> {
@@ -1928,14 +1970,14 @@
 +        workers.getObject().wake(runId);
 +        return true;
      }
- 
+
      @Override
 --- a/src/main/java/ru/hgd/sdlc/application/execution/support/CheckpointService.java
 +++ b/src/main/java/ru/hgd/sdlc/application/execution/support/CheckpointService.java
 @@ -122,13 +122,14 @@
                  ));
              }
- 
+
 -            nodeExecutionTxService.markNodeExecutionPreAttempt(
 -                    run.getId(),
 -                    execution.getId(),
@@ -1968,7 +2010,7 @@
                  || gate.getClosedAt() != null || run.getClearedAt() != null) {
 @@ -106,7 +107,8 @@
      }
- 
+
      public void requireCurrentExecution(RunEntity run, GateInstanceEntity gate, NodeExecutionEntity execution) {
 -        if (run.getStatus() != RunStatus.WAITING_GATE
 +        if ((run.getStatus() != RunStatus.WAITING_GATE
@@ -2008,7 +2050,7 @@
 +    private org.springframework.beans.factory.ObjectProvider<ru.hgd.sdlc.lab.runtime.ClusterGateService> clusterGates;
 +    @org.springframework.beans.factory.annotation.Autowired
 +    private ru.hgd.sdlc.lab.runtime.WorkerTestControls workerControls;
- 
+
      public GateSubmissionValidator(
              WorkspacePort workspacePort,
 @@ -80,7 +84,16 @@
@@ -2032,7 +2074,7 @@
 @@ -95,6 +108,23 @@
          return validateHumanInputOutputs(run, execution, allowedArtifacts, checksumBeforeEdit);
      }
- 
+
 +    private void writeAcceptedInput(Path path, byte[] content) {
 +        try {
 +            if (java.nio.file.Files.isRegularFile(path) && java.util.Arrays.equals(java.nio.file.Files.readAllBytes(path), content)) return;
@@ -2063,14 +2105,14 @@
 +        // An ACP attempt under preparation acquires its durable row and start event with prompt permission.
 +        return source;
      }
- 
+
      public record Source(UUID targetExecutionId, boolean keepChanges, String sessionPolicy) {}
 --- a/src/main/java/ru/hgd/sdlc/application/execution/support/RunBranchSyncService.java
 +++ b/src/main/java/ru/hgd/sdlc/application/execution/support/RunBranchSyncService.java
 @@ -132,6 +132,19 @@
          return args;
      }
- 
+
 +    public String readAssignedRemoteRef(RunEntity run, RunRepositoryWorkspace repository, String ref) {
 +        CommandResult result = runGitOrThrow(run, repository.root(), "observe_remote_ref",
 +                buildRemoteCommand(run, repository, List.of("ls-remote", "--refs", "origin", ref)));
@@ -2091,7 +2133,7 @@
 +++ b/src/main/java/ru/hgd/sdlc/application/execution/support/RunWorkspaceBootstrap.java
 @@ -78,6 +78,15 @@
      }
- 
+
      public void ensureWorkspacePrepared(RunEntity run) {
 +        prepareWorkspace(run, false);
 +    }
@@ -2141,7 +2183,7 @@
          );
 +        return heads;
      }
- 
+
      /** Readiness is more than a .git directory: all selected repositories and mandatory outputs must exist. */
      public void requireWorkspaceReady(RunEntity run) {
 +        requireWorkspaceReady(run, null);
@@ -2410,7 +2452,7 @@
 +++ b/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGateDispatchWorker.java
 @@ -42,6 +42,10 @@
      private volatile boolean recoveredInterruptedDispatches;
- 
+
      private final ExternalGateExecutionRepository executionRepository;
 +    @org.springframework.beans.factory.annotation.Autowired
 +    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
@@ -2420,7 +2462,7 @@
      private final ExternalAdapterRuntimeAccess runtimeAccess;
      private final ExternalGateProviderRegistry providerRegistry;
 @@ -78,6 +82,7 @@
- 
+
      @Scheduled(fixedDelayString = "${runtime.external-gate.dispatch-interval-ms:5000}")
      public void dispatchPending() {
 +        if (!workerRegistry.isReady()) return;
@@ -2439,7 +2481,7 @@
 +++ b/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGatePollingWorker.java
 @@ -44,6 +44,8 @@
      private volatile boolean startupRecovered;
- 
+
      private final ExternalGateExecutionRepository executionRepository;
 +    @org.springframework.beans.factory.annotation.Autowired
 +    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
@@ -2447,7 +2489,7 @@
      private final ExternalAdapterRuntimeAccess runtimeAccess;
      private final ExecutionRunRepository runRepository;
 @@ -77,6 +79,7 @@
- 
+
      @Scheduled(fixedDelayString = "${runtime.external-gate.poll-interval-ms:5000}")
      public void tick() {
 +        if (!workerRegistry.isReady()) return;
@@ -2498,7 +2540,7 @@
 +++ b/src/main/java/ru/hgd/sdlc/application/externalgate/service/ExternalGateTxService.java
 @@ -39,6 +39,8 @@
  public class ExternalGateTxService {
- 
+
      private final ExternalGateExecutionRepository executionRepository;
 +    @org.springframework.beans.factory.annotation.Autowired
 +    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
@@ -2515,7 +2557,7 @@
          }
          execution.setStatus(ExternalGateExecutionStatus.DISPATCHING);
 @@ -268,9 +270,14 @@
- 
+
      @Transactional(propagation = Propagation.REQUIRES_NEW)
      public void recoverDispatchAfterRestart(UUID executionId) {
 -        ExternalGateExecutionEntity execution = requireExecution(executionId);
@@ -2531,7 +2573,7 @@
 +            markDeliveryUnknown(executionId, "owner restarted during trigger request");
          }
      }
- 
+
 @@ -280,9 +287,13 @@
      @Transactional(propagation = Propagation.REQUIRES_NEW)
      public Optional<ExternalGateExecutionEntity> claimForResolving(UUID executionId) {
@@ -2591,7 +2633,7 @@
 +    @org.springframework.beans.factory.annotation.Autowired
 +    private ru.hgd.sdlc.lab.runtime.RunLockTrace lockTrace;
 +
- 
+
      public IdempotencyService(IdempotencyRepository repository, ObjectMapper objectMapper) {
          this.repository = repository;
 @@ -42,7 +49,20 @@
@@ -2609,7 +2651,7 @@
 +        }
 +        return executeReserved(idempotencyKey, scope, requestHash, responseType, supplier);
 +    }
- 
+
 +    private <T> T executeReserved(String idempotencyKey, String scope, String requestHash,
 +                                  Class<T> responseType, Supplier<T> supplier) {
          IdempotencyRecord existing = repository.findByIdempotencyKeyAndScope(idempotencyKey, scope).orElse(null);
@@ -2653,7 +2695,7 @@
 +++ b/src/main/java/ru/hgd/sdlc/domain/execution/GateKind.java
 @@ -1,6 +1,7 @@
  package ru.hgd.sdlc.domain.execution;
- 
+
  public enum GateKind {
 +    AI_CLARIFICATION,
      HUMAN_INPUT,
@@ -2694,7 +2736,7 @@
      WAITING_GATE,
      HUMAN_TAKEOVER,
 @@ -21,6 +22,7 @@
- 
+
      private static final List<RunStatus> ACTIVE_STATUSES = List.of(
              CREATED,
 +            STOPPING,
@@ -2712,7 +2754,7 @@
 @@ -102,6 +105,10 @@
          return TERMINAL_STATUSES.contains(this);
      }
- 
+
 +    public boolean isStoppingOrCancelled() {
 +        return this == STOPPING || this == CANCELLED;
 +    }
@@ -2782,3 +2824,1021 @@
 +                if (!trigger && !workerRegistry.lockScheduleLeadership()) { return current; }
                  markCreationFailed(current, ex);
                  if (!trigger) {
+--- a/src/main/java/ru/hgd/sdlc/application/execution/support/GateFinalizationIntent.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/support/GateFinalizationIntent.java
+@@ -10,7 +10,7 @@
+ public record GateFinalizationIntent(UUID gateId, GateStatus originPhase, GateReviewVerdict verdict,
+         String commandJson, String instruction, List<UUID> includedCommentIds, GateDecisionExecution execution,
+         long runVersion, long nodeExecutionVersion, RevisitWorkspaceService.RevisitCheckpoint checkpoint, Instant reservedAt,
+-        GateCommitIdentityResolver.ApprovalIdentity approvalIdentity) {
++        GateCommitIdentityResolver.ApprovalIdentity approvalIdentity, String reworkCommandJson) {
+     public static final String PAYLOAD_KEY = "finalization_intent";
+     public GateFinalizationIntent { includedCommentIds = List.copyOf(includedCommentIds); }
+ }
+--- a/src/main/java/ru/hgd/sdlc/bootstrap/PluginAdaptersConfig.java
++++ b/src/main/java/ru/hgd/sdlc/bootstrap/PluginAdaptersConfig.java
+@@ -53,8 +53,8 @@
+     }
+
+     @Bean
+-    public ProcessExecutionPort processExecutionPort(ExecutionRunRepository executionRunRepository) {
+-        return new DefaultProcessExecutionAdapter(executionRunRepository);
++    public ProcessExecutionPort processExecutionPort(ExecutionRunRepository executionRunRepository, ru.hgd.sdlc.lab.runtime.CommandProcessGroups groups) {
++        return new DefaultProcessExecutionAdapter(executionRunRepository, groups);
+     }
+
+     @Bean
+--- a/src/main/java/ru/hgd/sdlc/application/execution/service/GateDecisionService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/service/GateDecisionService.java
+@@ -80,6 +80,8 @@
+     private final GateReviewPolicyService gateReviewPolicyService;
+     private final GateReviewOutcomeTxService reviewOutcomeTxService;
+     private final GateReviewCommentRepository reviewComments;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerTestControls labControls;
+     private final GateReworkInstructionService reworkInstructions;
+     private final GateReviewRequestReceiptService reviewReceipts;
+     private final org.springframework.context.ApplicationEventPublisher events;
+@@ -273,6 +275,8 @@
+     }
+
+     private GateActionResult executeRework(GateContext ctx, ReworkGateCommand command, GateDecisionExecution actor) {
++        var accepted = ru.hgd.sdlc.lab.runtime.ClusterGateService.acceptedRework(ctx.gate().getId());
++        if (accepted != null) return executeRework(ctx, accepted.command(), actor, accepted.instruction());
+         var comments = reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(ctx.gate().getId());
+         gateDecisionPolicyService.requireKeepChangesForFileComments(command, comments);
+         String instruction = reworkInstructions.build(ctx.gate(), command, actor, comments);
+@@ -401,7 +405,8 @@
+                             if (verdict == GateReviewVerdict.APPROVE) gateDecisionPolicyService.validateApproveGateState(candidate, ((ApproveGateCommand) command).expectedGateVersion());
+                             else gateDecisionPolicyService.validateReworkGateState(candidate, ((ReworkGateCommand) command).expectedGateVersion());
+                         });
+-                        if (verdict == GateReviewVerdict.REWORK) {
++                        if (verdict == GateReviewVerdict.REWORK
++                                && ru.hgd.sdlc.lab.runtime.ClusterGateService.acceptedRework(gateId) == null) {
+                             gateDecisionPolicyService.requireKeepChangesForFileComments((ReworkGateCommand) command,
+                                     reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gateId));
+                         }
+@@ -429,23 +434,30 @@
+         requireCurrentExecution(ctx);
+         String route = verdict == GateReviewVerdict.APPROVE ? TransitionName.ON_APPROVE : TransitionName.ON_REWORK;
+         gateTransitionService.validateTransition(ctx.run(), ctx.node().getHandlerTransition(route), route);
+-        var included = reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(ctx.gate().getId());
++        var accepted = ru.hgd.sdlc.lab.runtime.ClusterGateService.acceptedRework(ctx.gate().getId());
++        var included = accepted == null ? reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(ctx.gate().getId())
++                : java.util.List.<ru.hgd.sdlc.domain.execution.GateReviewCommentEntity>of();
+         String instruction = null;
++        String reworkCommandJson = null;
+         ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.RevisitCheckpoint checkpoint = null;
+         if (verdict == GateReviewVerdict.REWORK) {
+             // File comments can arrive after review starts. Keep the reviewed payload immutable,
+             // but apply its rework with changes retained once those comments exist.
+-            var command = gateDecisionPolicyService.keepChangesForFileComments(
+-                    jsonPayloads.parse(commandJson, ReworkGateCommand.class), included);
+-            gateDecisionPolicyService.resolveReworkPlan(ctx.run(), ctx.flowModel(), ctx.node().getHandlerTransition(route), command);
+-            instruction = reworkInstructions.build(ctx.gate(), command, actor, included);
++            var command = accepted == null ? gateDecisionPolicyService.keepChangesForFileComments(
++                    jsonPayloads.parse(commandJson, ReworkGateCommand.class), included) : accepted.command();
++            var plan = gateDecisionPolicyService.resolveReworkPlan(ctx.run(), ctx.flowModel(), ctx.node().getHandlerTransition(route), command);
++            var effective = new ReworkGateCommand(command.expectedGateVersion(), command.comment(), command.instruction(),
++                    plan.keepChanges(), plan.sessionPolicyEffective().apiValue(), command.reviewedArtifactVersionIds(), command.reviewCommentsIncluded());
++            reworkCommandJson = jsonPayloads.toJson(effective);
++            instruction = accepted == null ? reworkInstructions.build(ctx.gate(), command, actor, included) : accepted.instruction();
+             checkpoint = revisitOrchestrationService.freezeRework(ctx.run(), ctx.node().getHandlerTransition(route), command.keepChanges());
+         }
+         var approvalIdentity = verdict == GateReviewVerdict.APPROVE
+                 ? gateCommitIdentityResolver.resolve(ctx.run().getProjectId(), approvalLogin(actor)) : null;
+         var intent = new GateFinalizationIntent(ctx.gate().getId(), ctx.gate().getStatus(), verdict, commandJson, instruction,
+-                included.stream().map(ru.hgd.sdlc.domain.execution.GateReviewCommentEntity::getId).toList(), actor,
+-                ctx.run().getResourceVersion(), loadGateExecution(ctx.gate().getNodeExecutionId()).getResourceVersion(), checkpoint, java.time.Instant.now(), approvalIdentity);
++                accepted == null ? included.stream().map(ru.hgd.sdlc.domain.execution.GateReviewCommentEntity::getId).toList()
++                        : accepted.includedCommentIds(), actor,
++                ctx.run().getResourceVersion(), loadGateExecution(ctx.gate().getNodeExecutionId()).getResourceVersion(), checkpoint, java.time.Instant.now(), approvalIdentity, reworkCommandJson);
+         var payload = jsonPayloads.parseMap(ctx.gate().getPayloadJson());
+         payload.put(GateFinalizationIntent.PAYLOAD_KEY, intent);
+         ctx.gate().setPayloadJson(jsonPayloads.toJson(payload));
+@@ -497,9 +509,9 @@
+                     initial.reviewedArtifactVersionIds()), intent.execution(),
+                     intent.approvalIdentity() == null ? gateCommitIdentityResolver.resolveTechnical() : intent.approvalIdentity());
+         } else {
+-            var initial = jsonPayloads.parse(intent.commandJson(), ReworkGateCommand.class);
+-            var effective = gateDecisionPolicyService.keepChangesForFileComments(initial,
+-                    reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gate.getId()));
++            if (intent.reworkCommandJson() == null) throw new ConflictException("Reserved rework has no effective parameter snapshot");
++            var effective = jsonPayloads.parse(intent.reworkCommandJson(), ReworkGateCommand.class);
++            labControls.hit(ru.hgd.sdlc.lab.runtime.WorkerTestControls.Point.BEFORE_REWORK_EXECUTION, run.getId());
+             result = executeRework(ctx, new ReworkGateCommand(gate.getResourceVersion(), effective.comment(), effective.instruction(),
+                 effective.keepChanges(), effective.sessionPolicy(), effective.reviewedArtifactVersionIds(), effective.reviewCommentsIncluded()),
+                     intent.execution(), intent.instruction());
+--- a/src/main/java/ru/hgd/sdlc/application/execution/service/RunWorkspaceCleanupService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/service/RunWorkspaceCleanupService.java
+@@ -67,6 +67,8 @@
+     private final JsonPayloads json;
+     private final AtomicBoolean running = new AtomicBoolean(false);
+     private DebugContinuationTxService continuationTx;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkspaceCleanupOwnership cleanupOwner;
+
+     @org.springframework.beans.factory.annotation.Autowired
+     void setDebugContinuationGuard(DebugContinuationTxService continuationTx) {
+@@ -114,7 +116,7 @@
+                     ? "system"
+                     : command.triggeredBy();
+             Instant now = clockPort.now();
+-            List<RunCleanupCandidate> runs = runRepository.findAllCleanupCandidates();
++            List<RunCleanupCandidate> runs = cleanupOwner.candidates();
+             Map<UUID, Instant> lastActivityByRunId = resolveLastActivityByRunId(runs);
+             List<RunWorkspaceCleanupLogEntity> ageEntries = new ArrayList<>();
+             cleanByAge(runs, lastActivityByRunId, triggeredBy, now, ageEntries);
+@@ -148,7 +150,7 @@
+         if (minFreeBytes <= 0) {
+             return new CleanupWorkspaceResult(0, 0, true);
+         }
+-        Path workspaceRoot = Path.of(settingStore.getWorkspaceRoot()).toAbsolutePath().normalize();
++        Path workspaceRoot = cleanupOwner.workspaceRoot();
+         if (diskSpacePort.of(workspaceRoot).usableBytes() >= minFreeBytes) {
+             return new CleanupWorkspaceResult(0, 0, true);
+         }
+@@ -216,7 +218,7 @@
+         if (minFreeBytes <= 0) {
+             return;
+         }
+-        Path workspaceRoot = Path.of(settingStore.getWorkspaceRoot()).toAbsolutePath().normalize();
++        Path workspaceRoot = cleanupOwner.workspaceRoot();
+         if (diskSpacePort.of(workspaceRoot).usableBytes() >= minFreeBytes) {
+             return;
+         }
+@@ -265,7 +267,7 @@
+     private long measureRunSize(RunCleanupCandidate run) {
+         try {
+             Path runRoot = runWorkspacePaths.resolveRunRoot(run.workspaceRoot(), run.id());
+-            if (!run.id().toString().equals(runRoot.getFileName().toString())
++            if (!cleanupOwner.validRoot(run.id(), runRoot)
+                     || !workspacePort.exists(runRoot)
+                     || !workspacePort.isDirectory(runRoot)) {
+                 return 0;
+@@ -297,7 +299,7 @@
+             return;
+         }
+         Path runRoot = runWorkspacePaths.resolveRunRoot(run.workspaceRoot(), run.id());
+-        if (!run.id().toString().equals(runRoot.getFileName().toString())) {
++        if (!cleanupOwner.validRoot(run.id(), runRoot)) {
+             log.warn("workspace_cleanup_run_root_mismatch run_id={} root={}", run.id(), runRoot);
+             return;
+         }
+--- a/src/main/java/ru/hgd/sdlc/application/execution/service/RunCleanupService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/service/RunCleanupService.java
+@@ -2,8 +2,6 @@
+
+ import ru.hgd.sdlc.domain.execution.RunStartFailure;
+
+-import org.slf4j.Logger;
+-import org.slf4j.LoggerFactory;
+
+ import lombok.RequiredArgsConstructor;
+ import org.springframework.stereotype.Service;
+@@ -22,24 +20,15 @@
+
+ import java.io.IOException;
+ import java.nio.file.Path;
+-import java.util.Collection;
+ import java.util.LinkedHashMap;
+ import java.util.List;
+ import java.util.Map;
+ import java.util.UUID;
+
+-/**
+- * Orchestrator for run purging — deliberately NOT transactional (transaction audit, defect
+- * H3): the only DB writes happen inside {@link RunCleanupTxService#purgeRunData} (one short
+- * commit), and the recursive workspace FS deletion runs only AFTER that commit, best-effort
+- * per directory. Deleting minutes-long git clones inside the transaction used to hold a pool
+- * connection, and an IOException rolled the rows back over directories already gone —
+- * leaving DB rows pointing at vanished workspaces without the cleared_at marker.
+- */
++/** Short DB purge commits owner-local deletion tickets. Workers remove directories after commit. */
+ @Service
+ @RequiredArgsConstructor
+ public class RunCleanupService {
+-    private static final Logger log = LoggerFactory.getLogger(RunCleanupService.class);
+
+     private final ExecutionRunRepository runRepository;
+     private final ExecutionGateInstanceRepository gateInstanceRepository;
+@@ -48,6 +37,8 @@
+     private final WorkspacePort workspacePort;
+     private final ClockPort clockPort;
+     private final RunExternalGateBindingRepository externalGateBindingRepository;
++    @org.springframework.beans.factory.annotation.Autowired
++    private org.springframework.beans.factory.ObjectProvider<ru.hgd.sdlc.lab.runtime.WorkspacePurgeService> clusterPurge;
+
+     public PurgeRunsBeforeResult purgeRunsBefore(PurgeRunsBeforeCommand command) {
+         if (command == null || command.deleteBefore() == null) {
+@@ -81,7 +72,7 @@
+         }
+
+         runCleanupTxService.purgeRunData(runIds, gateIds, clockPort.now(), command.includeBenchmarkRuns(), command.requestedBy());
+-        deleteDirectoriesBestEffort(workspaceDirectories);
++        clusterPurge.getObject().drainLocal();
+         return result;
+     }
+
+@@ -104,38 +95,26 @@
+         Map<Path, Boolean> unique = new LinkedHashMap<>();
+         for (RunEntity run : runs) {
+             Path path = runWorkspacePaths.resolveRunWorkspaceRoot(run);
+-            if (path != null && workspacePort.exists(path) && workspacePort.isDirectory(path)) {
++            if (path != null) {
+                 unique.put(path, Boolean.TRUE);
+             }
+         }
+         return List.copyOf(unique.keySet());
+     }
+
+-    /**
+-     * Best-effort AFTER the rows are committed: a directory that fails to delete leaves an
+-     * orphaned folder with no DB rows — harmless for data integrity, but NOT retried later
+-     * (purge candidates are derived from run rows that no longer exist), so it leaks disk
+-     * until removed manually. Throwing here used to fail the whole request after
+-     * irreversible FS damage — the reverse order was the critical defect, this leak is the
+-     * accepted trade-off.
+-     */
+-    private void deleteDirectoriesBestEffort(Collection<Path> directories) {
+-        for (Path directory : directories) {
+-            try {
+-                if (!workspacePort.exists(directory)) {
+-                    continue;
+-                }
+-                if (!workspacePort.isDirectory(directory)) {
+-                    workspacePort.deleteIfExists(directory);
+-                    continue;
+-                }
+-                for (Path descendant : workspacePort.listDescendantsReverse(directory)) {
+-                    workspacePort.deleteIfExists(descendant);
+-                }
+-                workspacePort.deleteIfExists(directory);
+-            } catch (IOException | RuntimeException ex) {
+-                log.warn("run purge: workspace directory left behind path={} reason={}", directory, ex.getMessage());
+-            }
++    /** Shared post-commit deletion used by the owner-local cluster purge consumer. */
++    public void deleteWorkspaceDirectory(Path directory) throws IOException {
++        if (!workspacePort.exists(directory)) {
++            return;
+         }
++        if (!workspacePort.isDirectory(directory)) {
++            workspacePort.deleteIfExists(directory);
++            return;
++        }
++        for (Path descendant : workspacePort.listDescendantsReverse(directory)) {
++            workspacePort.deleteIfExists(descendant);
++        }
++        workspacePort.deleteIfExists(directory);
+     }
++
+ }
+--- a/src/main/java/ru/hgd/sdlc/application/execution/service/RunCleanupTxService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/service/RunCleanupTxService.java
+@@ -94,6 +94,13 @@
+         }
+         if (includeBenchmarkRuns) allowProtectedDeleteInCurrentPostgresTransaction();
+         if (jdbcTemplate != null) {
++            for (UUID runId : runIds) {
++                jdbcTemplate.update("""
++                        INSERT INTO lab_workspace_purge(run_id,worker_id,workspace_root)
++                        SELECT ?,w.worker_id,w.workspace_root || '/' || ?::text FROM run_workers w
++                        ON CONFLICT (run_id,worker_id) DO NOTHING
++                        """, runId, runId);
++            }
+             String idsJson = "[" + runIds.stream().map(id -> "\"" + id + "\"")
+                     .collect(java.util.stream.Collectors.joining(",")) + "]";
+             jdbcTemplate.update("INSERT INTO run_purge_audit(id,actor,included_benchmark_runs,run_uuids_json,purged_at) VALUES(?,?,?,?,?)",
+--- a/src/main/java/ru/hgd/sdlc/application/execution/service/RunUserFileService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/service/RunUserFileService.java
+@@ -67,6 +67,22 @@
+     }
+
+     public List<StoredUserFile> storeUserFiles(Path runWorkspaceRoot, List<UserFilePayload> files) {
++        List<PreparedUserFile> prepared = prepareUserFiles(files);
++        Path userCtxDirectory = runWorkspaceRoot.resolve(".hgsdlc").resolve("user_ctx");
++        for (PreparedUserFile file : prepared) {
++            for (WriteEntry entry : file.entries()) {
++                workspaceFs.writeFile(userCtxDirectory.resolve(entry.storedName()), entry.bytes());
++            }
++        }
++        return prepared.stream().map(PreparedUserFile::metadata).toList();
++    }
++
++    /** Validate and convert in memory; ingress must not create an API-local workspace. */
++    public void validateUserFiles(List<UserFilePayload> files) {
++        prepareUserFiles(files);
++    }
++
++    private List<PreparedUserFile> prepareUserFiles(List<UserFilePayload> files) {
+         if (files == null || files.isEmpty()) {
+             return List.of();
+         }
+@@ -120,24 +136,18 @@
+             writeEntriesPerUpload.add(writeEntriesFor(
+                     names.get(index), extensionOf(names.get(index)), decodedFiles.get(index), claimedStoredNames));
+         }
+-        List<StoredUserFile> stored = new ArrayList<>(files.size());
+-        Path userCtxDirectory = runWorkspaceRoot.resolve(".hgsdlc").resolve("user_ctx");
++        List<PreparedUserFile> prepared = new ArrayList<>(files.size());
+         for (int index = 0; index < files.size(); index++) {
+             List<WriteEntry> entries = writeEntriesPerUpload.get(index);
+-            List<String> manifestEntries = new ArrayList<>(entries.size());
+-            for (WriteEntry entry : entries) {
+-                workspaceFs.writeFile(userCtxDirectory.resolve(entry.storedName()), entry.bytes());
+-                manifestEntries.add(USER_CTX_PREFIX + entry.storedName());
+-            }
+-            stored.add(new StoredUserFile(
+-                    manifestEntries,
+-                    names.get(index),
+-                    decodedFiles.get(index).length,
+-                    ChecksumUtil.sha256(decodedFiles.get(index))
+-            ));
+-        }
+-        return stored;
+-    }
++            List<String> manifest = entries.stream().map(entry -> USER_CTX_PREFIX + entry.storedName()).toList();
++            prepared.add(new PreparedUserFile(entries, new StoredUserFile(
++                    manifest, names.get(index), decodedFiles.get(index).length,
++                    ChecksumUtil.sha256(decodedFiles.get(index)))));
++        }
++        return prepared;
++    }
++
++    private record PreparedUserFile(List<WriteEntry> entries, StoredUserFile metadata) {}
+
+     public List<UserFilePromptEntry> resolvePromptEntries(RunEntity run) {
+         List<String> entries = parseUserFileEntries(run.getContextFileManifestJson());
+--- a/src/main/java/ru/hgd/sdlc/application/execution/service/GateReviewService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/service/GateReviewService.java
+@@ -36,6 +36,8 @@
+ /** Starts the sole optional review cycle; final decisions keep the existing workflow executor. */
+ @Service
+ public class GateReviewService {
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.ClusterReviewOutcomeService outcomeQueue;
+     private final HumanApprovalContract approvalContract;
+     private final ExecutionGateInstanceRepository gates;
+     @org.springframework.beans.factory.annotation.Autowired
+@@ -163,9 +165,8 @@
+         // No workflow lock while holding DB guards: finalization may run only after this transaction commits.
+         var result = receipts.executeInTransactionWithFlush(gateId, "decision", actor.getId(), command.clientRequestId(),
+                 command, GateReviewStateResult.class, flush -> decideGuarded(gateId, command, actor, flush));
+-        if (result.cycle().status() == GateReviewCycleStatus.COMPLETED_UNANIMOUS) {
+-            finalizer.tryFinalize(result.cycle().id());
+-        }
++        // The last vote already committed the accepted outcome and QUEUED Run.
++        // Owner preparation never runs inside the HTTP vote transaction.
+         return result;
+     }
+
+@@ -223,6 +224,10 @@
+             }
+         }
+         flush.run();
++        if (cycle.getStatus() == GateReviewCycleStatus.COMPLETED_UNANIMOUS) {
++            outcomeQueue.acceptInTransaction(gateId, cycle.getId());
++            flush.run();
++        }
+         return stateResults.snapshot(gate, cycle, all);
+     }
+
+--- a/src/main/java/ru/hgd/sdlc/application/execution/support/GateReviewOutcomeTxService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/support/GateReviewOutcomeTxService.java
+@@ -86,7 +86,9 @@
+         approvalContract.requireRun(run);
+         approvalContract.requireGate(gate);
+         GateReviewPolicyService.requireApprovalContext(gate, run);
+-        if (run.getStatus() != RunStatus.WAITING_GATE || gate.getStatus() != GateStatus.REVIEW_IN_PROGRESS) {
++        if ((run.getStatus() != RunStatus.WAITING_GATE
++                && !ru.hgd.sdlc.lab.runtime.ClusterGateService.canApply(run, gateId))
++                || gate.getStatus() != GateStatus.REVIEW_IN_PROGRESS) {
+             throw new ConflictException("Gate is not awaiting review finalization");
+         }
+         GateReviewCycleEntity cycle = cycles.findByIdForUpdate(cycleId)
+--- a/src/main/java/ru/hgd/sdlc/application/execution/service/GateDecisionService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/service/GateDecisionService.java
+@@ -354,6 +354,13 @@
+                 return executeReserved(existing);
+             }
+             var outcome = reviewOutcomeTxService.prepare(gateId, cycleId);
++            var queued = ru.hgd.sdlc.lab.runtime.ClusterGateService.acceptedReview(gateId);
++            if (queued != null && (!queued.cycleId().equals(cycleId)
++                    || queued.cycleVersion() != outcome.execution().cycleVersion()
++                    || queued.verdict() != outcome.verdict()
++                    || !queued.initialDecisionJson().equals(outcome.initialDecisionPayloadJson()))) {
++                throw new ConflictException("Queued review outcome changed before application");
++            }
+             UUID key = UUID.nameUUIDFromBytes(("gate-review-outcome:" + cycleId).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+             var reservation = reviewReceipts.reserveFinalization(gateId, "outcome", outcome.execution().initiatedByUserId(),
+                     key, Map.of("cycle_id", cycleId), (receipt, flush) -> {
+@@ -435,7 +442,8 @@
+         String route = verdict == GateReviewVerdict.APPROVE ? TransitionName.ON_APPROVE : TransitionName.ON_REWORK;
+         gateTransitionService.validateTransition(ctx.run(), ctx.node().getHandlerTransition(route), route);
+         var accepted = ru.hgd.sdlc.lab.runtime.ClusterGateService.acceptedRework(ctx.gate().getId());
+-        var included = accepted == null ? reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(ctx.gate().getId())
++        var acceptedReview = ru.hgd.sdlc.lab.runtime.ClusterGateService.acceptedReview(ctx.gate().getId());
++        var included = accepted == null && acceptedReview == null ? reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(ctx.gate().getId())
+                 : java.util.List.<ru.hgd.sdlc.domain.execution.GateReviewCommentEntity>of();
+         String instruction = null;
+         String reworkCommandJson = null;
+@@ -455,8 +463,8 @@
+         var approvalIdentity = verdict == GateReviewVerdict.APPROVE
+                 ? gateCommitIdentityResolver.resolve(ctx.run().getProjectId(), approvalLogin(actor)) : null;
+         var intent = new GateFinalizationIntent(ctx.gate().getId(), ctx.gate().getStatus(), verdict, commandJson, instruction,
+-                accepted == null ? included.stream().map(ru.hgd.sdlc.domain.execution.GateReviewCommentEntity::getId).toList()
+-                        : accepted.includedCommentIds(), actor,
++                accepted != null ? accepted.includedCommentIds() : acceptedReview != null ? acceptedReview.includedCommentIds()
++                        : included.stream().map(ru.hgd.sdlc.domain.execution.GateReviewCommentEntity::getId).toList(), actor,
+                 ctx.run().getResourceVersion(), loadGateExecution(ctx.gate().getNodeExecutionId()).getResourceVersion(), checkpoint, java.time.Instant.now(), approvalIdentity, reworkCommandJson);
+         var payload = jsonPayloads.parseMap(ctx.gate().getPayloadJson());
+         payload.put(GateFinalizationIntent.PAYLOAD_KEY, intent);
+--- a/src/main/java/ru/hgd/sdlc/application/execution/support/GateReviewOutcomeTxService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/support/GateReviewOutcomeTxService.java
+@@ -87,7 +87,7 @@
+         approvalContract.requireGate(gate);
+         GateReviewPolicyService.requireApprovalContext(gate, run);
+         if ((run.getStatus() != RunStatus.WAITING_GATE
+-                && !ru.hgd.sdlc.lab.runtime.ClusterGateService.canApply(run, gateId))
++                && !ru.hgd.sdlc.lab.runtime.ClusterGateService.canApply(run, gate.getId()))
+                 || gate.getStatus() != GateStatus.REVIEW_IN_PROGRESS) {
+             throw new ConflictException("Gate is not awaiting review finalization");
+         }
+--- a/src/main/java/ru/hgd/sdlc/application/execution/service/RunPrStateService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/service/RunPrStateService.java
+@@ -38,6 +38,12 @@
+ public class RunPrStateService {
+     private static final Logger log = LoggerFactory.getLogger(RunPrStateService.class);
+
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
++    @org.springframework.beans.factory.annotation.Autowired
++    private org.springframework.jdbc.core.JdbcTemplate database;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.application.execution.support.RunWorkflowLockService workflowLocks;
+     private final ExecutionRunRepository runRepository;
+     private final RunRepositoryRepository runRepositoryRepository;
+     private final ProjectRepository projectRepository;
+@@ -51,10 +57,21 @@
+             initialDelayString = "${runtime.pr-state-poll-initial-delay-ms:20000}"
+     )
+     public void pollAwaitingMergeRuns() {
+-        List<RunEntity> awaiting = runRepository.findByStatusInOrderByCreatedAtAsc(List.of(RunStatus.AWAITING_MERGE));
++        if (!workerRegistry.isReady()) return;
++        List<RunEntity> awaiting = database.queryForList("SELECT id FROM runs WHERE worker_id=? AND status='AWAITING_MERGE' ORDER BY created_at,id",
++                UUID.class, workerRegistry.workerId()).stream().map(runRepository::findById)
++                .flatMap(java.util.Optional::stream).toList();
+         for (RunEntity run : awaiting) {
+             try {
+-                finalizeIfAllPrsMerged(run);
++                workflowLocks.withLock(run.getId(), () -> {
++                    var current = runRepository.findById(run.getId()).orElse(null);
++                    if (current != null && current.getStatus() == RunStatus.AWAITING_MERGE
++                            && workerRegistry.workerId().equals(current.getWorkerId())) {
++                        workerRegistry.trace(current.getId(), "merge_poll_started", "owner-only scheduled poll");
++                        finalizeIfAllPrsMerged(current);
++                    }
++                    return null;
++                });
+             } catch (Exception ex) {
+                 log.warn("run_pr_state_poll_failed run_id={} error={}", run.getId(), ex.getMessage());
+             }
+--- a/src/main/java/ru/hgd/sdlc/adapters/persistence/settings/SettingsRepositoryImpl.java
++++ b/src/main/java/ru/hgd/sdlc/adapters/persistence/settings/SettingsRepositoryImpl.java
+@@ -14,11 +14,13 @@
+     }
+     @Override
+     public Optional<SystemSetting> findById(String key) {
+-        return repository.findById(key);
++        var snapshot = ru.hgd.sdlc.lab.runtime.ClusterSettingsSnapshotContext.current();
++        return snapshot == null ? repository.findById(key) : Optional.ofNullable(snapshot.get(key));
+     }
+     @Override
+     public boolean existsById(String key) {
+-        return repository.existsById(key);
++        var snapshot = ru.hgd.sdlc.lab.runtime.ClusterSettingsSnapshotContext.current();
++        return snapshot == null ? repository.existsById(key) : snapshot.containsKey(key);
+     }
+     @Override
+     public SystemSetting save(SystemSetting setting) {
+@@ -26,6 +28,7 @@
+     }
+     @Override
+     public List<SystemSetting> findAll() {
+-        return repository.findAll();
++        var snapshot = ru.hgd.sdlc.lab.runtime.ClusterSettingsSnapshotContext.current();
++        return snapshot == null ? repository.findAll() : List.copyOf(snapshot.values());
+     }
+ }
+--- a/src/main/java/ru/hgd/sdlc/application/settings/RuntimeSettingsAssembler.java
++++ b/src/main/java/ru/hgd/sdlc/application/settings/RuntimeSettingsAssembler.java
+@@ -16,6 +16,8 @@
+ @RequiredArgsConstructor
+ public class RuntimeSettingsAssembler {
+
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.ClusterSettingsService clusterSettings;
+     private final SystemSettingStore systemSettingStore;
+     private final SettingsNormalizer normalizer;
+     private final AgentTemplateLoader agentTemplateLoader;
+@@ -26,6 +28,8 @@
+     /** Like ACP admission, runtime coordination is local to this application instance. */
+     private Runnable lockRuntimeUpdate() {
+         runtimeUpdateLock.lock();
++        try { clusterSettings.lockConfigurationWrite(); }
++        catch (RuntimeException failure) { runtimeUpdateLock.unlock(); throw failure; }
+         if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+             org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                     new org.springframework.transaction.support.TransactionSynchronization() {
+@@ -372,10 +376,7 @@
+
+             SettingsService.RuntimeSettings updated = readRuntimeSettingsSnapshot();
+             boolean modelCatalogChanged = !modelCatalogBefore.equals(ModelCatalogFingerprint.from(updated));
+-            if (eventPublisher != null) {
+-                eventPublisher.publishEvent(new RuntimeSettingsUpdatedEvent(modelCatalogChanged,
+-                        new AcpCapacityLimits(updated.acpMaxLiveProcesses(), updated.assistantMaxSessions(), updated.benchmarkMaxSessions())));
+-            }
++            clusterSettings.settingsSavedInTransaction();
+             return updated;
+         } finally {
+             unlock.run();
+@@ -398,6 +399,7 @@
+             String localGitEmail,
+             String actorId
+     ) {
++        clusterSettings.lockConfigurationWrite();
+         String resolvedCatalogRepoUrl = catalogRepoUrl == null
+                 ? currentSettingValue(SettingsService.CATALOG_REPO_URL_KEY)
+                 : catalogRepoUrl.trim();
+@@ -472,6 +474,7 @@
+         systemSettingStore.upsert(SettingsService.GIT_LOCAL_IDENTITY_EMAIL_KEY,
+                 resolvedLocalGitEmail, actorId);
+
++        clusterSettings.settingsSavedInTransaction();
+         return readRuntimeSettingsSnapshot();
+     }
+
+--- a/src/main/java/ru/hgd/sdlc/application/settings/SystemSettingStore.java
++++ b/src/main/java/ru/hgd/sdlc/application/settings/SystemSettingStore.java
+@@ -42,7 +42,11 @@
+         return repository.findById(key);
+     }
+
++    @org.springframework.beans.factory.annotation.Value("${lab.worker.workspace}")
++    private String workerWorkspace;
++
+     public String getWorkspaceRoot() {
++        if (workerWorkspace != null && !workerWorkspace.isBlank()) return workerWorkspace;
+         return repository.findById(SettingsService.WORKSPACE_ROOT_KEY)
+                 .map(SystemSetting::getSettingValue)
+                 .filter(value -> !value.isBlank())
+--- a/src/main/java/ru/hgd/sdlc/application/execution/service/RuntimeExecutorSizing.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/service/RuntimeExecutorSizing.java
+@@ -27,7 +27,7 @@
+     }
+
+     @EventListener(ApplicationReadyEvent.class)
+-    public void onReady() { resize(settings.getAcpCapacityLimits().total()); }
++    public void onReady() { /* ClusterSettingsService applies the snapshot before worker READY. */ }
+
+     @TransactionalEventListener(fallbackExecution = true)
+     public void onSettingsUpdated(RuntimeSettingsUpdatedEvent event) {
+--- a/src/main/java/ru/hgd/sdlc/domain/serverstate/ServerMetricSampleEntity.java
++++ b/src/main/java/ru/hgd/sdlc/domain/serverstate/ServerMetricSampleEntity.java
+@@ -21,6 +21,12 @@
+     @Column(name = "captured_at", nullable = false)
+     private Instant capturedAt;
+
++    @Column(name = "worker_id", length = 64)
++    private String workerId;
++
++    @Column(name = "incarnation_id")
++    private UUID incarnationId;
++
+     // null = CPU load unavailable at capture time
+     @Column(name = "cpu_percent")
+     private Double cpuPercent;
+--- a/src/main/java/ru/hgd/sdlc/application/serverstate/service/ServerMetricSamplerService.java
++++ b/src/main/java/ru/hgd/sdlc/application/serverstate/service/ServerMetricSamplerService.java
+@@ -21,6 +21,8 @@
+     public static final int MAX_SAMPLES = 5000;
+     static final int PRUNE_CHUNK_SIZE = 5000;
+
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
+     private final SystemMetricsPort systemMetricsPort;
+     private final ServerMetricSampleRepository repository;
+     private final ClockPort clockPort;
+@@ -31,6 +33,8 @@
+         repository.save(ServerMetricSampleEntity.builder()
+                 .id(UUID.randomUUID())
+                 .capturedAt(now)
++                .workerId(workerRegistry.workerId())
++                .incarnationId(workerRegistry.incarnation())
+                 .cpuPercent(metrics.cpuPercent())
+                 .memUsedBytes(metrics.memUsedBytes())
+                 .memTotalBytes(metrics.memTotalBytes())
+--- a/src/main/java/ru/hgd/sdlc/adapters/persistence/serverstate/ServerMetricSampleJpaRepository.java
++++ b/src/main/java/ru/hgd/sdlc/adapters/persistence/serverstate/ServerMetricSampleJpaRepository.java
+@@ -13,10 +13,10 @@
+ import java.util.UUID;
+
+ public interface ServerMetricSampleJpaRepository extends JpaRepository<ServerMetricSampleEntity, UUID> {
+-    List<ServerMetricSampleEntity> findByCapturedAtBetweenOrderByCapturedAtDesc(Instant from, Instant to, Pageable pageable);
++    List<ServerMetricSampleEntity> findByWorkerIdAndCapturedAtBetweenOrderByCapturedAtDesc(String workerId, Instant from, Instant to, Pageable pageable);
+
+-    @Query("select s.id from ServerMetricSampleEntity s where s.capturedAt < :capturedAt order by s.capturedAt")
+-    List<UUID> findExpiredIds(@Param("capturedAt") Instant capturedAt, Pageable pageable);
++    @Query("select s.id from ServerMetricSampleEntity s where s.workerId=:workerId and s.capturedAt < :capturedAt order by s.capturedAt")
++    List<UUID> findExpiredIds(@Param("workerId") String workerId, @Param("capturedAt") Instant capturedAt, Pageable pageable);
+
+     @Modifying
+     @Query("delete from ServerMetricSampleEntity s where s.id in :ids")
+--- a/src/main/java/ru/hgd/sdlc/adapters/persistence/serverstate/ServerMetricSampleRepositoryImpl.java
++++ b/src/main/java/ru/hgd/sdlc/adapters/persistence/serverstate/ServerMetricSampleRepositoryImpl.java
+@@ -19,6 +19,8 @@
+ @Transactional
+ @RequiredArgsConstructor
+ public class ServerMetricSampleRepositoryImpl implements ServerMetricSampleRepository {
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
+     private final ServerMetricSampleJpaRepository repository;
+
+     @PersistenceContext
+@@ -35,7 +37,7 @@
+     public List<ServerMetricSampleEntity> findByCapturedAtBetweenOrderByCapturedAtAsc(Instant from, Instant to, int limit) {
+         // newest `limit` samples, flipped back to asc for the chart
+         List<ServerMetricSampleEntity> samples = new ArrayList<>(
+-                repository.findByCapturedAtBetweenOrderByCapturedAtDesc(from, to, PageRequest.of(0, limit))
++                repository.findByWorkerIdAndCapturedAtBetweenOrderByCapturedAtDesc(workerRegistry.workerId(), from, to, PageRequest.of(0, limit))
+         );
+         Collections.reverse(samples);
+         return samples;
+@@ -43,7 +45,7 @@
+
+     @Override
+     public int deleteByCapturedAtBefore(Instant capturedAt, int limit) {
+-        List<UUID> ids = repository.findExpiredIds(capturedAt, PageRequest.of(0, limit));
++        List<UUID> ids = repository.findExpiredIds(workerRegistry.workerId(), capturedAt, PageRequest.of(0, limit));
+         if (ids.isEmpty()) {
+             return 0;
+         }
+--- a/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/RuntimeController.java
++++ b/src/main/java/ru/hgd/sdlc/adapters/rest/runtime/RuntimeController.java
+@@ -383,6 +383,7 @@
+                 serverMetricSamplerService.findSamples(from, to).stream()
+                         .map(sample -> new ServerStateMetricSampleResponse(
+                                 sample.getCapturedAt(),
++                                sample.getWorkerId(), sample.getIncarnationId(),
+                                 sample.getCpuPercent(),
+                                 sample.getMemUsedBytes(),
+                                 sample.getMemTotalBytes()
+@@ -1288,6 +1289,8 @@
+
+     public record ServerStateMetricSampleResponse(
+             @JsonProperty("captured_at") Instant capturedAt,
++            @JsonProperty("worker_id") String workerId,
++            @JsonProperty("incarnation_id") UUID incarnationId,
+             @JsonProperty("cpu_percent") Double cpuPercent,
+             @JsonProperty("mem_used_bytes") long memUsedBytes,
+             @JsonProperty("mem_total_bytes") long memTotalBytes
+--- a/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkBasketService.java
++++ b/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkBasketService.java
+@@ -41,6 +41,8 @@
+ @Service
+ @RequiredArgsConstructor
+ public class BenchmarkBasketService {
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.BenchmarkOwnerAccess workerAccess;
+     private static final Set<RunLaunchSource> SOURCE_TYPES = Set.of(
+             RunLaunchSource.PRODUCT_UI, RunLaunchSource.RUN_CONSOLE,
+             RunLaunchSource.SCHEDULE, RunLaunchSource.EXTERNAL_API);
+@@ -207,6 +209,8 @@
+     }
+
+     private Health inspect(RunEntity run, List<String> aliases) {
++        Health remote = workerAccess.remoteHealth(run, aliases);
++        if (remote != null) return remote;
+         Instant checkedAt = Instant.now();
+         try {
+             if (run.getStatus() != RunStatus.COMPLETED || run.getClearedAt() != null) {
+--- a/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkDispatcher.java
++++ b/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkDispatcher.java
+@@ -44,6 +44,8 @@
+ @Component
+ @RequiredArgsConstructor
+ public class BenchmarkDispatcher {
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.BenchmarkOwnerAccess workerAccess;
+     private static final Logger log = LoggerFactory.getLogger(BenchmarkDispatcher.class);
+
+     private final JdbcTemplate jdbc;
+@@ -69,12 +71,14 @@
+     public void tick() {
+         if (startupAdmission != null && !startupAdmission.isReady()) return;
+         for (QueuedCase candidate : pending()) {
++            if (!workerAccess.ownsSource(candidate.sourceRunId())) continue;
+             try { prepareAndLaunch(candidate); }
+             catch (RuntimeException ex) {
+                 log.error("benchmark_case_prepare_failed case_id={}", candidate.id(), ex);
+             }
+         }
+         for (QueuedCase candidate : active()) {
++            if (!workerAccess.ownsSource(candidate.sourceRunId())) continue;
+             try { poll(candidate); }
+             catch (RuntimeException ex) { log.error("benchmark_case_poll_failed case_id={}", candidate.id(), ex); }
+         }
+@@ -183,7 +187,7 @@
+                         env, List.of(), false, null, null, aliases, Map.of(),
+                         flowRepositoryAlias(source, aliases), branches, config.path("run_model").asText(null),
+                         false, List.of(), List.of(), externalGateBindings);
+-                candidateId = execution.createRun(command, null).getId();
++                candidateId = workerAccess.createCandidate(source.getWorkerId(), () -> execution.createRun(command, null).getId());
+             }
+             jdbc.update("UPDATE benchmark_run_cases SET candidate_run_id=?, candidate_run_uuid=? WHERE id=? AND dispatch_token=?",
+                     candidateId, candidateId, item.id(), token);
+--- a/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkEvidenceService.java
++++ b/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkEvidenceService.java
+@@ -39,6 +39,8 @@
+ @Service
+ @RequiredArgsConstructor
+ public class BenchmarkEvidenceService {
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.BenchmarkOwnerAccess workerAccess;
+     private static final Logger log = LoggerFactory.getLogger(BenchmarkEvidenceService.class);
+     private final JdbcTemplate jdbc;
+     private final ExecutionRunRepository runs;
+@@ -67,6 +69,7 @@
+                 rs.getInt("ordinal"), rs.getObject("source_run_id", UUID.class), rs.getObject("candidate_run_id", UUID.class),
+                 rs.getString("source_manifest_json"), rs.getString("repository_aliases_json")), Timestamp.from(Instant.now()));
+         for (Case item : pending) {
++            if (!workerAccess.ownsSource(item.sourceId())) continue;
+             UUID token = UUID.randomUUID();
+             int claimed = jdbc.update("""
+                     UPDATE benchmark_run_cases SET status='EVIDENCE_COLLECTING', dispatch_token=?, dispatch_lease_until=?
+--- a/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkJudgeService.java
++++ b/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkJudgeService.java
+@@ -38,6 +38,8 @@
+ @Service
+ @RequiredArgsConstructor
+ public class BenchmarkJudgeService {
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.BenchmarkOwnerAccess workerAccess;
+     private static final Logger log = LoggerFactory.getLogger(BenchmarkJudgeService.class);
+     private enum SchemaShape { COMPARATIVE, LEGACY_DUAL, CANDIDATE_ONLY }
+     private final JdbcTemplate jdbc;
+@@ -84,6 +86,7 @@
+                 rs.getString("root_path"), rs.getString("model"), rs.getString("instruction"),
+                 rs.getString("skills_json"), rs.getString("subagents_json"),
+                 rs.getString("schema_json"), rs.getString("schema_hash")));
++        pending = pending.stream().filter(item -> workerAccess.ownsSource(item.sourceRunId())).toList();
+         processes.setBenchmarkJudgePending(!pending.isEmpty());
+         for (Pending item : pending) {
+             work.submit(item.caseId(), true, () -> {
+--- a/src/main/java/ru/hgd/sdlc/application/publication/PublicationPrPollService.java
++++ b/src/main/java/ru/hgd/sdlc/application/publication/PublicationPrPollService.java
+@@ -27,6 +27,10 @@
+ @Service
+ @RequiredArgsConstructor
+ public class PublicationPrPollService {
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.ClusterRoleService clusterRoles;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.WorkerRegistryService workerRegistry;
+     private static final Logger log = LoggerFactory.getLogger(PublicationPrPollService.class);
+
+     private final PublicationRepository publicationRepository;
+@@ -42,6 +46,11 @@
+             initialDelayString = "${publication.pr-poll-initial-delay-ms:15000}"
+     )
+     public void pollPrMergeStatus() {
++        if (!workerRegistry.isReady() || !clusterRoles.catalogOwner().equals(workerRegistry.workerId())) return;
++        try (var guard = clusterRoles.enterCatalogOperation()) { pollOwnedPrMergeStatus(); }
++    }
++
++    private void pollOwnedPrMergeStatus() {
+         List<PublicationRequest> publishing = publicationRepository.findRequestsByStatusOrderByCreatedAtDesc(PublicationStatus.PUBLISHING);
+         if (publishing.isEmpty()) {
+             return;
+--- a/src/main/java/ru/hgd/sdlc/application/publication/CatalogGitClient.java
++++ b/src/main/java/ru/hgd/sdlc/application/publication/CatalogGitClient.java
+@@ -89,6 +89,8 @@
+     }
+
+     public static Path resolveCatalogRepoPath(String workspaceRoot, String repoUrl) {
++        String workerRoot = System.getenv("LAB_WORKER_WORKSPACE");
++        if (workerRoot != null && !workerRoot.isBlank()) workspaceRoot = workerRoot;
+         String suffix = Integer.toHexString(repoUrl.toLowerCase(Locale.ROOT).hashCode());
+         return Path.of(workspaceRoot).toAbsolutePath().normalize().resolve(".catalog-repo").resolve(suffix);
+     }
+--- a/src/main/java/ru/hgd/sdlc/application/execution/CatalogContentResolver.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/CatalogContentResolver.java
+@@ -139,6 +139,8 @@
+     }
+
+     private Path resolveCatalogMirrorPath(String workspaceRoot, String repoUrl) {
++        String workerRoot = System.getenv("LAB_WORKER_WORKSPACE");
++        if (workerRoot != null && !workerRoot.isBlank()) workspaceRoot = workerRoot;
+         Path root = Paths.get(workspaceRoot).toAbsolutePath().normalize();
+         String suffix = Integer.toHexString(repoUrl.toLowerCase(Locale.ROOT).hashCode());
+         return root.resolve(".catalog-repo").resolve(suffix);
+--- a/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkJudgeService.java
++++ b/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkJudgeService.java
+@@ -86,7 +86,7 @@
+                 rs.getString("root_path"), rs.getString("model"), rs.getString("instruction"),
+                 rs.getString("skills_json"), rs.getString("subagents_json"),
+                 rs.getString("schema_json"), rs.getString("schema_hash")));
+-        pending = pending.stream().filter(item -> workerAccess.ownsSource(item.sourceRunId())).toList();
++        pending = pending.stream().filter(item -> workerAccess.ownsSource(item.sourceId())).toList();
+         processes.setBenchmarkJudgePending(!pending.isEmpty());
+         for (Pending item : pending) {
+             work.submit(item.caseId(), true, () -> {
+--- a/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkEvidenceCleanupService.java
++++ b/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkEvidenceCleanupService.java
+@@ -28,7 +28,7 @@
+         }
+     }
+
+-    void deleteTree(UUID runId) throws IOException {
++    public void deleteTree(UUID runId) throws IOException {
+         Path root = Path.of(settings.getWorkspaceRoot()).toAbsolutePath().normalize()
+                 .resolve("benchmark-evidence").resolve(runId.toString());
+         if (!Files.exists(root)) return;
+--- a/src/main/java/ru/hgd/sdlc/application/execution/service/RunCleanupTxService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/service/RunCleanupTxService.java
+@@ -98,7 +98,7 @@
+                 jdbcTemplate.update("""
+                         INSERT INTO lab_workspace_purge(run_id,worker_id,workspace_root)
+                         SELECT ?,w.worker_id,w.workspace_root || '/' || ?::text FROM run_workers w
+-                        ON CONFLICT (run_id,worker_id) DO NOTHING
++                        ON CONFLICT (run_id,worker_id,target_kind) DO NOTHING
+                         """, runId, runId);
+             }
+             String idsJson = "[" + runIds.stream().map(id -> "\"" + id + "\"")
+--- a/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkDeletionService.java
++++ b/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkDeletionService.java
+@@ -16,7 +16,7 @@
+ @RequiredArgsConstructor
+ public class BenchmarkDeletionService {
+     private final JdbcTemplate jdbc;
+-    private final BenchmarkEvidenceCleanupService evidenceCleanup;
++    private final ru.hgd.sdlc.lab.runtime.WorkspacePurgeService purge;
+
+     @Transactional
+     public void deleteRun(UUID runId) {
+@@ -50,10 +50,15 @@
+         if (!List.of("COMPLETED", "FAILED", "CANCELLED", "DRAFT").contains(statuses.getFirst())) {
+             throw new ConflictException("Active benchmark run cannot be deleted: " + runId);
+         }
++        jdbc.update("""
++                INSERT INTO lab_workspace_purge(run_id,worker_id,workspace_root,target_kind)
++                SELECT ?,worker_id,workspace_root || '/benchmark-evidence/' || ?::text,'BENCHMARK_EVIDENCE'
++                FROM run_workers ON CONFLICT (run_id,worker_id,target_kind) DO NOTHING
++                """, runId, runId);
+         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+             @Override
+             public void afterCommit() {
+-                evidenceCleanup.deleteEvidence(runId);
++                purge.requestDrain();
+             }
+         });
+         jdbc.update("""
+--- a/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkRunService.java
++++ b/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkRunService.java
+@@ -190,6 +190,8 @@
+             jdbc.update("INSERT INTO benchmark_run_cases(id, benchmark_run_id, ordinal, source_run_id, source_run_uuid, source_manifest_json, feature_request, status, availability_status, health_checked_at, resource_version) VALUES(?,?,?,?,?,?,?,?,?,?,0)",
+                     caseId, id, ordinal, basketCase.sourceRunId(), basketCase.sourceRunId(), original,
+                     basketCase.featureRequest(), "PENDING", "HEALTHY", Timestamp.from(health.checkedAt()));
++            jdbc.update("UPDATE benchmark_run_cases SET worker_id=(SELECT worker_id FROM runs WHERE id=?) WHERE id=?",
++                    basketCase.sourceRunId(), caseId);
+             Map<String, Object> caseFingerprint = new LinkedHashMap<>();
+             caseFingerprint.put("source_run_uuid", basketCase.sourceRunId());
+             caseFingerprint.put("manifest_sha256", hash(original));
+--- a/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkJudgeService.java
++++ b/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkJudgeService.java
+@@ -62,6 +62,7 @@
+     public void judgePending() {
+         for (UUID stale : jdbc.query("SELECT id FROM benchmark_run_cases WHERE status='JUDGING' AND judge_status='RUNNING' AND dispatch_lease_until < ?",
+                 (rs, row) -> rs.getObject(1, UUID.class), Timestamp.from(Instant.now()))) {
++            if (!workerAccess.ownsCase(stale)) continue;
+             new TransactionTemplate(transactionManager).executeWithoutResult(ignored -> {
+                 if (jdbc.query("SELECT id FROM benchmark_run_cases WHERE id=? AND status='JUDGING' AND judge_status='RUNNING' AND dispatch_lease_until < ? FOR UPDATE",
+                         (rs, row) -> rs.getObject(1, UUID.class), stale, Timestamp.from(Instant.now())).isEmpty()) return;
+@@ -86,7 +87,7 @@
+                 rs.getString("root_path"), rs.getString("model"), rs.getString("instruction"),
+                 rs.getString("skills_json"), rs.getString("subagents_json"),
+                 rs.getString("schema_json"), rs.getString("schema_hash")));
+-        pending = pending.stream().filter(item -> workerAccess.ownsSource(item.sourceId())).toList();
++        pending = pending.stream().filter(item -> workerAccess.ownsCase(item.caseId())).toList();
+         processes.setBenchmarkJudgePending(!pending.isEmpty());
+         for (Pending item : pending) {
+             work.submit(item.caseId(), true, () -> {
+--- a/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkEvidenceService.java
++++ b/src/main/java/ru/hgd/sdlc/application/benchmark/BenchmarkEvidenceService.java
+@@ -69,7 +69,7 @@
+                 rs.getInt("ordinal"), rs.getObject("source_run_id", UUID.class), rs.getObject("candidate_run_id", UUID.class),
+                 rs.getString("source_manifest_json"), rs.getString("repository_aliases_json")), Timestamp.from(Instant.now()));
+         for (Case item : pending) {
+-            if (!workerAccess.ownsSource(item.sourceId())) continue;
++            if (!workerAccess.ownsCase(item.id())) continue;
+             UUID token = UUID.randomUUID();
+             int claimed = jdbc.update("""
+                     UPDATE benchmark_run_cases SET status='EVIDENCE_COLLECTING', dispatch_token=?, dispatch_lease_until=?
+--- a/src/main/java/ru/hgd/sdlc/application/execution/support/RunWorkspaceBootstrap.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/support/RunWorkspaceBootstrap.java
+@@ -126,6 +126,12 @@
+                 continue;
+             }
+             try {
++                if (assigned && run.getLaunchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK) {
++                    String head = workBranchService.readGitHead(run, repository.root());
++                    if (!head.equals(repository.baseHeadSha())) throw new IllegalStateException("Benchmark checkout differs from frozen B");
++                    heads.put(repository.alias(), head);
++                    continue;
++                }
+                 CommandResult checkoutResult = workBranchService.runGitCheckout(run, repository);
+                 String baseHeadSha = workBranchService.readGitHead(run, repository.root());
+                 if (!assigned) {
+--- a/src/main/java/ru/hgd/sdlc/application/execution/support/GateReviewRequestReceiptService.java
++++ b/src/main/java/ru/hgd/sdlc/application/execution/support/GateReviewRequestReceiptService.java
+@@ -24,6 +24,8 @@
+ @Service
+ public class GateReviewRequestReceiptService {
+     private final IdempotencyRepository repository;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.OperationGateway operationGateway;
+     private final ObjectMapper mapper;
+     private final TransactionTemplate transaction;
+
+@@ -71,31 +73,7 @@
+             throw new ValidationException("Failed to serialize gate review request");
+         }
+         String key = requestId.toString();
+-        try {
+-            return transaction.execute(status -> {
+-                var existing = repository.findByIdempotencyKeyAndScope(key, scope);
+-                if (existing.isPresent()) return replay(existing.get(), hash, resultType);
+-                var receipt = repository.saveAndFlush(IdempotencyRecord.builder().id(UUID.randomUUID())
+-                        .idempotencyKey(key).scope(scope).requestHash(hash).createdAt(Instant.now()).build());
+-                // Flush reserves the unique key, but never commits an independent marker transaction.
+-                T result = action.apply(() -> repository.saveAndFlush(receipt));
+-                // Flush the shared persistence context BEFORE serializing managed entity resource versions.
+-                repository.saveAndFlush(receipt);
+-                try {
+-                    receipt.setResponseJson(mapper.writeValueAsString(result));
+-                } catch (JsonProcessingException ex) {
+-                    throw new ValidationException("Failed to serialize gate review result");
+-                }
+-                receipt.setCompletedAt(Instant.now());
+-                repository.saveAndFlush(receipt);
+-                return result;
+-            });
+-        } catch (DataIntegrityViolationException ex) {
+-            // The transaction above has already rolled back. Never query through its rollback-only context.
+-            return transaction.execute(status -> repository.findByIdempotencyKeyAndScope(key, scope)
+-                    .map(receipt -> replay(receipt, hash, resultType))
+-                    .orElseThrow(() -> new ConflictException("Gate review request is already in progress")));
+-        }
++        return operationGateway.accept(scope, key, hash, resultType, 200, action);
+     }
+
+     /** Caller owns the workflow lock, and enters without DB guards. A pending reservation survives I/O errors. */
+--- a/src/main/java/ru/hgd/sdlc/application/idempotency/IdempotencyService.java
++++ b/src/main/java/ru/hgd/sdlc/application/idempotency/IdempotencyService.java
+@@ -25,6 +25,8 @@
+     private org.springframework.transaction.support.TransactionTemplate transactions;
+     @org.springframework.beans.factory.annotation.Autowired
+     private ru.hgd.sdlc.lab.runtime.RunLockTrace lockTrace;
++    @org.springframework.beans.factory.annotation.Autowired
++    private ru.hgd.sdlc.lab.runtime.OperationGateway operationGateway;
+
+
+     public IdempotencyService(IdempotencyRepository repository, ObjectMapper objectMapper) {
+@@ -50,12 +52,9 @@
+     ) {
+         validateInput(idempotencyKey, scope, requestHash);
+         if (scope.equals("runs.create") || scope.equals("runs.project.create")) {
+-            return transactions.execute(status -> {
+-                long lockKey = database.query("""
+-                        SELECT k, pg_advisory_xact_lock(k) FROM (SELECT hashtextextended(?,0) AS k) AS target
+-                        """, (row, index) -> row.getLong(1), scope + ":" + idempotencyKey).getFirst();
+-                lockTrace.acquired("ADVISORY XACT LOCK", scope, lockKey);
+-                return executeReserved(idempotencyKey, scope, requestHash, responseType, supplier);
++            return operationGateway.accept(scope, idempotencyKey, requestHash, responseType, 201, flush -> supplier.get());
++        }
++        return executeReserved(idempotencyKey, scope, requestHash, responseType, supplier);
+             });
+         }
+         return executeReserved(idempotencyKey, scope, requestHash, responseType, supplier);
+--- a/src/main/java/ru/hgd/sdlc/application/idempotency/IdempotencyService.java
++++ b/src/main/java/ru/hgd/sdlc/application/idempotency/IdempotencyService.java
+@@ -53,9 +53,6 @@
+         validateInput(idempotencyKey, scope, requestHash);
+         if (scope.equals("runs.create") || scope.equals("runs.project.create")) {
+             return operationGateway.accept(scope, idempotencyKey, requestHash, responseType, 201, flush -> supplier.get());
+-        }
+-        return executeReserved(idempotencyKey, scope, requestHash, responseType, supplier);
+-            });
+         }
+         return executeReserved(idempotencyKey, scope, requestHash, responseType, supplier);
+     }

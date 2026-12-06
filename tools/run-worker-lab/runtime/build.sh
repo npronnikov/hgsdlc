@@ -11,9 +11,10 @@ if [[ "$mode" != baseline && "$mode" != cluster ]]; then
 fi
 shift "$(( $# > 0 ? 1 : 0 ))"
 
-source_dir="$lab/build/runtime/$mode"
+build_root=${LAB_RUNTIME_BUILD_ROOT:-"$lab/build/runtime"}
+source_dir="$build_root/$mode"
 mkdir -p "$source_dir"
-staged_dir=$(mktemp -d "$lab/build/runtime/.source.XXXXXX")
+staged_dir=$(mktemp -d "$build_root/.source.XXXXXX")
 trap 'rm -rf -- "$staged_dir"' EXIT
 git -C "$repo" archive "$revision" backend/build.gradle.kts backend/settings.gradle.kts backend/src/main \
   | tar -xf - --strip-components=1 -C "$staged_dir"

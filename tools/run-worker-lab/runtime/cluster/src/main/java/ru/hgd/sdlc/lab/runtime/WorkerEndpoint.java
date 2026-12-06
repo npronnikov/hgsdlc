@@ -24,22 +24,36 @@ import java.util.UUID;
 @RestController
 public class WorkerEndpoint {
     private final WorkerRegistryService registry;
+    private final ClusterSettingsService clusterSettings;
+    private final BenchmarkOwnerAccess benchmarkOwners;
+    private final ru.hgd.sdlc.application.benchmark.BenchmarkBasketService benchmarkBaskets;
     private final RunWorkerApplicationService workers;
     private final ClusterGateService gates;
     private final WorkerTestControls controls;
     private final AuthorizationService authorization;
     private final LabDataReset reset;
+    private final ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupService cleanup;
+    private final ru.hgd.sdlc.application.execution.service.RunPrStateService mergePoll;
     private final byte[] secret;
 
-    public WorkerEndpoint(WorkerRegistryService registry, RunWorkerApplicationService workers, ClusterGateService gates,
+    public WorkerEndpoint(WorkerRegistryService registry, ClusterSettingsService clusterSettings,
+                          BenchmarkOwnerAccess benchmarkOwners, ru.hgd.sdlc.application.benchmark.BenchmarkBasketService benchmarkBaskets,
+                          RunWorkerApplicationService workers, ClusterGateService gates,
                           WorkerTestControls controls, AuthorizationService authorization, LabDataReset reset,
+                          ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupService cleanup,
+                          ru.hgd.sdlc.application.execution.service.RunPrStateService mergePoll,
                           @Value("${lab.worker.secret}") String secret) {
         this.registry = registry;
+        this.clusterSettings = clusterSettings;
+        this.benchmarkOwners = benchmarkOwners;
+        this.benchmarkBaskets = benchmarkBaskets;
         this.workers = workers;
         this.gates = gates;
         this.controls = controls;
         this.authorization = authorization;
         this.reset = reset;
+        this.cleanup = cleanup;
+        this.mergePoll = mergePoll;
         this.secret = secret.getBytes(StandardCharsets.UTF_8);
     }
 
@@ -55,10 +69,45 @@ public class WorkerEndpoint {
         workers.localWake(runId);
     }
 
+    public record SettingsRevision(long revision) {}
+    public record BenchmarkHealth(UUID sourceRunId, java.util.List<String> aliases) {}
+
+    @PostMapping("/api/lab/internal/benchmark/health")
+    Object benchmarkHealth(@RequestBody BenchmarkHealth request,
+                           @RequestHeader("X-Lab-Worker-Secret") String presented) {
+        requireSecret(presented);
+        if (!benchmarkOwners.ownsSource(request.sourceRunId())) {
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Not the live baseline owner");
+        }
+        return benchmarkBaskets.health(request.sourceRunId(), request.aliases());
+    }
+
+    @PostMapping("/api/lab/internal/settings/apply")
+    Map<String, Object> applySettings(@RequestBody SettingsRevision revision,
+                                    @RequestHeader("X-Lab-Worker-Secret") String presented) {
+        requireSecret(presented);
+        clusterSettings.notified(revision.revision());
+        return clusterSettings.status();
+    }
+
+    @GetMapping("/api/lab/internal/settings/state")
+    Map<String, Object> settingsState(@RequestHeader("X-Lab-Worker-Secret") String presented) {
+        requireSecret(presented);
+        return clusterSettings.status();
+    }
+
     @PostMapping("/api/lab/internal/reset")
     Map<String, Integer> reset(@RequestHeader("X-Lab-Worker-Secret") String presented) throws InterruptedException {
         requireSecret(presented);
         return Map.of("deleted_runs", reset.clear());
+    }
+
+    @PostMapping("/api/lab/internal/workspace-cleanup")
+    Object cleanup(@RequestHeader("X-Lab-Worker-Secret") String presented) {
+        requireSecret(presented);
+        // Exposed only for deterministic tests; scheduled jobs use this same production service.
+        controls.requireEnabled();
+        return cleanup.cleanupWorkspaces(new ru.hgd.sdlc.application.execution.command.CleanupWorkspacesCommand("lab-test"));
     }
 
     @PostMapping("/api/runs/{runId}/wake")
@@ -66,6 +115,14 @@ public class WorkerEndpoint {
     void wake(@PathVariable UUID runId, @AuthenticationPrincipal User actor) {
         authorization.requireRunOperate(runId, actor);
         workers.wake(runId);
+    }
+
+    @PostMapping("/api/lab/internal/merge-poll")
+    Map<String, String> pollMerge(@RequestHeader("X-Lab-Worker-Secret") String presented) {
+        requireSecret(presented);
+        controls.requireEnabled();
+        mergePoll.pollAwaitingMergeRuns();
+        return Map.of("worker_id", registry.workerId());
     }
 
     @PostMapping("/api/gates/{gateId}/answer")

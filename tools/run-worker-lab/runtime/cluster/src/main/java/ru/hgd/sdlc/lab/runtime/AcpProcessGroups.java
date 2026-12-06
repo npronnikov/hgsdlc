@@ -140,6 +140,18 @@ public class AcpProcessGroups {
         }
     }
 
+    /** Only after the local task has exited: a PID-less command may still own a durable ticket. */
+    void stopRun(UUID runId) {
+        try (var launches = Files.list(generation)) {
+            for (Path ticket : launches.filter(path -> path.getFileName().toString().startsWith(runId + "_"))
+                    .filter(path -> Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)).toList()) {
+                stopDirectory(ticket);
+            }
+        } catch (IOException failure) {
+            throw unconfirmed(failure.getMessage());
+        }
+    }
+
     private void stopDirectory(Path directory) throws IOException {
         if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) return;
         Path cgroup = cgroup(directory);

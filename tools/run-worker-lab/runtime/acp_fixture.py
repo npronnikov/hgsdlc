@@ -46,6 +46,10 @@ class Agent:
         root = self.sessions[session]
         text = "\n".join(block["text"] for block in params["prompt"] if block["type"] == "text")
         self.journal(session, "prompt")
+        if "LAB_ACTION=assistant_probe" in text:
+            self.reply(session, "Assistant workspace: " + str(root))
+            self.journal(session, "completed")
+            return {"stopReason": "end_turn"}
         if "LAB_ACTION=seed_requirements" in text:
             if "fixture-question" in text and "\nLAB_CLARIFICATION_ANSWER\n" not in text:
                 self.reply(session, json.dumps({"kind": "needs_clarification", "questionKey": "fixture-question",

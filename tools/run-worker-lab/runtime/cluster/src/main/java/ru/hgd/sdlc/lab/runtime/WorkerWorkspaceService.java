@@ -40,6 +40,7 @@ public class WorkerWorkspaceService {
         UUID id = run.getId();
         Path root = Path.of(run.getWorkspaceRoot());
         try {
+            controls.hit(WorkerTestControls.Point.BEFORE_WORKSPACE, id);
             Files.createDirectories(root);
             var storedFiles = db.queryForList("SELECT files_json FROM run_launch_input WHERE run_id=?", String.class, id);
             if (!storedFiles.isEmpty()) {

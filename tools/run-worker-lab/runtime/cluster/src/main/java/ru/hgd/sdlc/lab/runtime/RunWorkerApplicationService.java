@@ -51,6 +51,8 @@ public class RunWorkerApplicationService implements SchedulingConfigurer {
             """;
 
     private final WorkerRegistryService registry;
+    private final ClusterSettingsService clusterSettings;
+    private final ClusterRoleService clusterRoles;
     private final WorkerWorkspaceService workspace;
     private final ClusterGateService gates;
     private final ExternalGateResolutionService externalGates;
@@ -60,6 +62,7 @@ public class RunWorkerApplicationService implements SchedulingConfigurer {
     private final RunPublishService publish;
     private final AcpProcessLifecyclePort acp;
     private final AcpProcessGroups processGroups;
+    private final WorkspacePurgeService workspacePurge;
     private final ExecutionRunRepository runs;
     private final JdbcTemplate db;
     private final TransactionTemplate transactions;
@@ -72,17 +75,19 @@ public class RunWorkerApplicationService implements SchedulingConfigurer {
     private final ConcurrentHashMap<UUID, LocalTask> inFlight = new ConcurrentHashMap<>();
     private final ExecutorService control = Executors.newSingleThreadExecutor();
 
-    public RunWorkerApplicationService(WorkerRegistryService registry, WorkerWorkspaceService workspace,
+    public RunWorkerApplicationService(WorkerRegistryService registry, ClusterSettingsService clusterSettings, ClusterRoleService clusterRoles, WorkerWorkspaceService workspace,
                                        ClusterGateService gates, ExternalGateResolutionService externalGates,
                                        WorkerTestControls controls, RunStateTxService transitions,
                                        RunStepService steps, RunPublishService publish, AcpProcessLifecyclePort acp,
-                                       AcpProcessGroups processGroups,
+                                       AcpProcessGroups processGroups, WorkspacePurgeService workspacePurge,
                                        ExecutionRunRepository runs, JdbcTemplate db, TransactionTemplate transactions, RunLockTrace locks,
                                        @Qualifier("applicationTaskExecutor") ThreadPoolTaskExecutor pool,
                                        @Value("${lab.worker.secret}") String secret,
                                        @Value("${runtime.worker.heartbeat-interval:${lab.worker.poll-ms:60s}}") Duration heartbeatInterval,
                                        @Value("${runtime.worker.queue-poll-interval:${lab.worker.poll-ms:30s}}") Duration queuePollInterval) {
         this.registry = registry;
+        this.clusterSettings = clusterSettings;
+        this.clusterRoles = clusterRoles;
         this.workspace = workspace;
         this.gates = gates;
         this.externalGates = externalGates;
@@ -92,6 +97,7 @@ public class RunWorkerApplicationService implements SchedulingConfigurer {
         this.publish = publish;
         this.acp = acp;
         this.processGroups = processGroups;
+        this.workspacePurge = workspacePurge;
         this.runs = runs;
         this.db = db;
         this.transactions = transactions;
@@ -105,6 +111,8 @@ public class RunWorkerApplicationService implements SchedulingConfigurer {
     @EventListener(ApplicationReadyEvent.class)
     void start() {
         registry.register();
+        clusterRoles.initialize();
+        clusterSettings.reconcile();
         processGroups.reconcilePreviousGenerations();
         for (UUID id : db.queryForList("SELECT id FROM runs WHERE worker_id=?", UUID.class, registry.workerId())) {
             reconcile(get(id));
@@ -121,15 +129,14 @@ public class RunWorkerApplicationService implements SchedulingConfigurer {
 
     private void refreshHeartbeat() {
         if (registry.isReady() && !controls.disabled(WorkerTestControls.Point.HEARTBEAT, registry.incarnation())) {
+            clusterSettings.reconcile();
             registry.heartbeat();
         }
     }
 
     void discover() {
+        workspacePurge.requestDrain();
         if (!registry.isRegisteredReady()) return;
-        for (UUID id : registry.expiredAssignments()) {
-            if (registry.reassignCreated(id)) wake(id);
-        }
         for (UUID id : db.queryForList("""
                 SELECT r.id FROM runs r WHERE worker_id=? AND (status IN ('STOPPING','CREATED','QUEUED','RUNNING')
                     OR (status='WAITING_PUBLISH' AND publish_status IN ('PENDING','RUNNING'))
@@ -172,6 +179,9 @@ public class RunWorkerApplicationService implements SchedulingConfigurer {
         if (!registry.isReady()) return;
         RunEntity run = runs.findById(id).orElse(null);
         if (!owns(run)) return;
+        if (run.getStatus() == RunStatus.CREATED && run.getLaunchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK
+                && !Boolean.TRUE.equals(db.queryForObject("SELECT EXISTS(SELECT 1 FROM benchmark_run_cases WHERE candidate_run_id=? AND status IN ('RUNNING','ASSISTANCE_REQUIRED'))",
+                Boolean.class, id))) return;
         if (run.getStatus() == RunStatus.STOPPING) {
             LocalTask task = inFlight.computeIfAbsent(id, ignored -> new LocalTask(run.getAssignmentVersion()));
             if (task.cancel()) control.execute(() -> finishStop(id, task));
@@ -285,6 +295,7 @@ public class RunWorkerApplicationService implements SchedulingConfigurer {
         if (inFlight.putIfAbsent(id, task) != null) throw new ConflictException("Run is already executing or stopping");
         if (!task.enter()) throw new ConflictException("Run is stopping");
         try {
+            if (!cleanupOrphan(run)) throw new ConflictException("Prior process cleanup is not confirmed");
             workspace.requireReady(run);
             return restore.get();
         } finally {
@@ -325,6 +336,7 @@ public class RunWorkerApplicationService implements SchedulingConfigurer {
     }
 
     private boolean cleanupOrphan(RunEntity run) {
+        processGroups.stopRun(run.getId());
         if (run.getAcpProcessPid() == null) return true;
         var result = acp.cleanupOrphan(run.getId(), run.getAcpProcessPid(), run.getAcpProcessStartedAt(), run.getAcpProcessCommand(),
                 run.getStatus().isTerminal() || run.getStatus() == RunStatus.STOPPING ? AcpProcessStatus.STOPPED : AcpProcessStatus.SUSPENDED);

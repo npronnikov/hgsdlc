@@ -96,7 +96,7 @@ const supportingMethodHints = {
   "RunCommandService.wakeFromScheduler": "После COMMIT назначения ставит отправку сигнала владельцу в пул lab-wake-*.",
   "RunWorkspaceAdapter.path": "Собирает путь к рабочему каталогу текущей версии назначения на томе владельца.",
   "RuntimeRestMapper.toSessionMode": "Преобразует ai_session_mode в значение SessionMode в памяти. При неизвестном режиме возвращается HTTP 400.",
-  "WorkerRegistryService.abandoned": "Обновляет статусы просроченных воркеров в реестре и читает их Run в CREATED для переноса.",
+  "WorkerRegistryService.observeAvailability": "Обновляет доступность воркеров по heartbeat. Владельцы уже назначенных Run сохраняются.",
   "WorkerRegistryService.binding": "По Run находит действующего владельца, версию назначения и адрес внутреннего API.",
   "WorkerRegistryService.incarnation": "Возвращает идентификатор этой JVM, созданный при запуске до регистрации воркера.",
   "WorkerRegistryService.isReady": "Проверяет, что этот воркер закончил запуск и принимает работу.",

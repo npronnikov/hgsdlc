@@ -2,6 +2,39 @@
 
 > Этот документ описывает схему исходного прототипа. Текущий режим использует миграции backend и [миграцию кластера](runtime/cluster/src/main/resources/db/changelog/lab-cluster.sql).
 
+## Стартовые вложения в текущем cluster runtime
+
+Отдельная таблица `run_launch_input` уже входит в миграцию кластера:
+
+```sql
+CREATE TABLE run_launch_input (
+    run_id uuid PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+    files_json text NOT NULL
+);
+```
+
+Одна строка содержит массив `{name, content_base64}` исходных вложений Run. При отсутствии вложений строки нет. Она создаётся в той же транзакции, что Run и ответ по ключу идемпотентности. Владелец читает оригиналы при подготовке CREATED и материализует прежние `.hgsdlc/user_ctx/`; манифест путей фиксируется с готовностью workspace.
+
+Retention выбирает только свои Run по `worker_id`, сохраняет `.hgsdlc` и строку вложений. Удаление самого Run через purge или reset удаляет `run_launch_input` каскадно. Задания `lab_workspace_purge` переживают удаление Run и позволяют своему воркеру дочистить диск после возвращения. Наблюдение таблицы в панели вычисляет имя, размер и SHA-256 исходной загрузки, не выдавая Base64. Файлы HUMAN_INPUT Gate хранятся отдельно в `run_input_blob`.
+
+## Кластерные сервисы
+
+| Таблица / поле | Контракт |
+| --- | --- |
+| `idempotency_keys.response_status` | HTTP status короткой квитанции в той же транзакции, что её результат; nullable для старых записей. |
+| `run_gate_request.action=REVIEW_OUTCOME` | Замороженное решение review; команда и Run=QUEUED фиксируются вместе с последним единогласным голосом. |
+| `lab_settings_revision` | Общая монотонная ревизия в транзакции настроек. |
+| `run_workers.settings_applied_revision`, `settings_applied_at`, `settings_apply_error` | Подтверждение применения локальных объектов JVM после успеха. |
+| `lab_assistant_assignment` | `conversation_id` PK/FK, постоянный `worker_id`, необязательный `bound_run_id`. |
+| `lab_cluster_role` | Постоянное назначение роли `catalog` одному worker. |
+| `server_metric_samples.worker_id`, `incarnation_id` | Раздельная история по воркерам/JVM; старые образцы без меток исключены. |
+| `benchmark_run_cases.worker_id` | Владелец эталона сохраняется после удаления исходного Run. Кандидат, evidence и judge используют его. |
+| `lab_workspace_purge.target_kind` | `RUN` или `BENCHMARK_EVIDENCE`; PK `(run_id,worker_id,target_kind)`. Задание подтверждается после очистки собственного PVC. |
+
+Уведомления настроек и wake выполняются после commit. Удаление benchmark сохраняет задания очистки evidence до удаления метаданных; недоступный worker дочищает `benchmark-evidence/<benchmark_run_id>` после возвращения. Назначенные Run и каталог не переносятся при offline.
+
+## Исходный прототип
+
 Рабочие таблицы находятся в схеме `lab_runtime`. Liquibase ведёт историю миграций в `public.databasechangelog` и блокировку обновлений в `public.databasechangeloglock`. [Миграции стенда](worker-app/src/main/resources/db/worker-lab.sql)
 
 ## Таблицы и владельцы записи
@@ -98,7 +131,7 @@ erDiagram
 | `id` | `uuid`, PK | Идентификатор Run. |
 | `project_id` | `uuid`, FK → `projects.id` | Проект, по которому проверяется разрешённый параллелизм. |
 | `worker_id` | `text`, NULL, FK → `run_workers.worker_id` | Воркер-владелец Run. NULL во время ожидания допуска и после отмены до назначения. |
-| `assignment_version` | `bigint`, по умолчанию `1` | `0` до назначения, `1` у первого владельца. Увеличивается при переносе `CREATED` и проверяется при поздних командах. |
+| `assignment_version` | `bigint`, по умолчанию `1` | `0` до назначения, `1` после выбора владельца. Уже назначенные Run не переносятся; версия сохраняется при потере связи и рестарте владельца и проверяется при поздних командах. |
 | `resource_version` | `bigint`, по умолчанию `0` | Версия записи Run, которую возвращает REST API. PostgreSQL увеличивает её при каждом UPDATE. |
 | `created_by` | `text`, NULL | Оператор создания Run. |
 | `created_at` | `timestamptz` | Время приёма команды создания. Используется при сортировке списка Run. |

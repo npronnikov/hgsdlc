@@ -16,13 +16,15 @@ public class LabDataReset {
     private final TransactionTemplate transactions;
     private final RunWorkerApplicationService workers;
     private final RunCleanupTxService cleanup;
+    private final WorkspacePurgeService workspacePurge;
 
     public LabDataReset(JdbcTemplate db, TransactionTemplate transactions, RunWorkerApplicationService workers,
-                        RunCleanupTxService cleanup) {
+                        RunCleanupTxService cleanup, WorkspacePurgeService workspacePurge) {
         this.db = db;
         this.transactions = transactions;
         this.workers = workers;
         this.cleanup = cleanup;
+        this.workspacePurge = workspacePurge;
     }
 
     int clear() throws InterruptedException {
@@ -37,7 +39,16 @@ public class LabDataReset {
             }
             Thread.sleep(150);
         }
-        return transactions.execute(status -> purge());
+        int deleted = transactions.execute(status -> purge());
+        deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+        while (workspacePurge.pending()) {
+            if (System.nanoTime() >= deadline) {
+                throw new ConflictException("Данные Run удалены из БД, но не все воркеры подтвердили удаление каталогов. Повторите после их возвращения.");
+            }
+            Thread.sleep(150);
+        }
+        db.update("DELETE FROM lab_workspace_purge WHERE completed_at IS NOT NULL");
+        return deleted;
     }
 
     private int purge() {
