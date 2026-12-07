@@ -673,9 +673,12 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         // Drive the registered retry after releasing capacity. The test executor runs the worker inline.
         var scheduler = context.getBean(AcpCapacityScheduler.class);
         var tasks = context.getBean(ScheduledAnnotationBeanPostProcessor.class).getScheduledTasks();
-        tasks.stream().map(task -> task.getTask().getRunnable())
-                .filter(task -> task instanceof ScheduledMethodRunnable method && method.getTarget() == scheduler)
-                .findFirst().orElseThrow().run();
+        var retries = tasks.stream().map(task -> task.getTask().getRunnable())
+                .filter(task -> task instanceof ScheduledMethodRunnable method
+                        && method.getTarget() == scheduler && method.getMethod().getName().equals("promoteOnTick"))
+                .toList();
+        assertEquals(1, retries.size(), "Expected exactly one scheduled AcpCapacityScheduler.promoteOnTick task");
+        retries.getFirst().run();
     }
 
     private static org.springframework.context.ConfigurableApplicationContext restart() {
