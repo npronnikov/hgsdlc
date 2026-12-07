@@ -161,6 +161,10 @@ public class ArtifactPathResolver {
         if (sourceExecution == null) {
             return null;
         }
+        return resolveRunArtifactRefPath(run, sourceExecution, fileName);
+    }
+
+    public Path resolveRunArtifactRefPath(RunEntity run, NodeExecutionEntity sourceExecution, String fileName) {
         Path nodeDir = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
                 .resolve("nodes")
                 .resolve(sourceExecution.getNodeId())

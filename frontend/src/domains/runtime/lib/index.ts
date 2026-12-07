@@ -226,6 +226,13 @@ export {
 } from './infoPanelHeight';
 
 export {
+  CHANGED_FILES_VIEW_STORAGE_KEY,
+  readChangedFilesView,
+  storeChangedFilesView,
+  type ChangedFilesView,
+} from './changedFilesView';
+
+export {
   useInfoPanelResize,
   type UseInfoPanelResizeArgs,
   type InfoPanelResizeController,

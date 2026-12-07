@@ -36,6 +36,8 @@ Choose `require_all_gates` at launch when every human gate needs a response. The
 
 A reviewer verdict cannot be changed, released, or reassigned. A global operator role does not grant a reviewer slot. During review, the assignee may comment but cannot directly close the gate or start takeover. If two people with the same role submit simultaneously, one gets a conflict; refresh the review before acting again.
 
+When you request rework and keep changes in isolated attempt session mode, the **Coding agent session** field defaults to **Resume Previous Session** when a saved session is available for the target AI step. You can select **Start New Session** instead. If there is no eligible session or you discard changes, the form selects a new session.
+
 On Rework, the platform collects the assignee instruction, decisions, and discussions in `rework_instruction`. To pass them to the next AI/command node, include `${(step["review"].rework_instruction)!""}` in its `instruction`, replacing `review` with the approval node ID. Feedback is not added to the instruction automatically.
 
 [Node types](nodes.md) · [Roles and permissions](../team-setup/roles-and-permissions.md) · [User guide](../README.md)

@@ -65,7 +65,7 @@ public class RuntimeController {
                 result.gateKind().name().toLowerCase(java.util.Locale.ROOT),
                 result.phase().name().toLowerCase(java.util.Locale.ROOT), result.gateVersion(),
                 new InputGatePermissionsResponse.Permissions(result.permissions().canViewCode(),
-                        result.permissions().canSubmit(), result.permissions().canRework()));
+                        result.permissions().canSubmit(), result.permissions().canRework(), result.permissions().canComment()));
     }
 
     public record InputGatePermissionsResponse(@JsonProperty("gate_id") UUID gateId,
@@ -73,7 +73,8 @@ public class RuntimeController {
             @JsonProperty("phase") String phase, @JsonProperty("gate_version") long gateVersion,
             Permissions permissions) {
         public record Permissions(@JsonProperty("can_view_code") boolean canViewCode,
-                @JsonProperty("can_submit") boolean canSubmit, @JsonProperty("can_rework") boolean canRework) {}
+                @JsonProperty("can_submit") boolean canSubmit, @JsonProperty("can_rework") boolean canRework,
+                @JsonProperty("can_comment") boolean canComment) {}
     }
 
     @PostMapping("/runs/model-preflight")
@@ -1708,6 +1709,12 @@ public class RuntimeController {
             @JsonProperty("review_head_sha") String reviewHeadSha
     ) {}
 
+    public record ArtifactContextResponse(@JsonProperty("workspace_path") String workspacePath,
+            @JsonProperty("content_sha256") String contentSha256,
+            @JsonProperty("producer_node_id") String producerNodeId,
+            @JsonProperty("producer_node_execution_id") UUID producerNodeExecutionId,
+            @JsonProperty("producer_attempt_no") Integer producerAttemptNo) {}
+
     public record GateDiffResponse(
             @JsonProperty("gate_id") UUID gateId,
             @JsonProperty("run_id") UUID runId,
@@ -1722,7 +1729,8 @@ public class RuntimeController {
             @JsonProperty("file_path") String filePath,
             @JsonProperty("base_sha") String baseSha,
             @JsonProperty("head_sha") String headSha,
-            @JsonProperty("is_working_tree") boolean workingTree
+            @JsonProperty("is_working_tree") boolean workingTree,
+            @JsonProperty("artifact_context") ArtifactContextResponse artifactContext
     ) {}
 
     public record RunTreeResponse(

@@ -61,10 +61,9 @@ public class ArtifactMaterializer {
     }
 
     /**
-     * Отчёт-фоллбэк для объявленных non-glob produced-артефактов команды: пишем только если
-     * артефакт не создан или не изменён самой командой (реальный контент — например,
-     * judge-out.json судьи — не затираем). Нетронутый на реворке артефакт освежается отчётом —
-     * на этом держится STRICT_CHANGED-политика реворка.
+     * Legacy report fallback for a non-glob command output absent both before and after execution.
+     * Existing output belongs to the executor, even if unchanged during keep rework. A removed
+     * baseline stays absent so required-output validation can report it without manufacturing content.
      */
     public void materializeDeclaredArtifacts(
             RunEntity run,
@@ -72,7 +71,8 @@ public class ArtifactMaterializer {
             NodeExecutionEntity execution,
             String nodeKind,
             CommandResult commandResult,
-            Map<String, String> beforeExplicitProduced) {
+            Map<String, String> beforeExplicitProduced,
+            AttemptArtifactPolicy attemptArtifactPolicy) {
         List<PathRequirement> declared = node.getProducedArtifacts() == null ? List.of() : node.getProducedArtifacts();
         for (PathRequirement requirement : declared) {
             if (requirement == null || requirement.getPath() == null || requirement.getPath().isBlank()) {
@@ -84,7 +84,10 @@ public class ArtifactMaterializer {
             Path path = artifactPathResolver.resolveProducedArtifactPath(run, execution, requirement.getScope(), requirement.getPath());
             String after = workspaceFs.fileChecksumOrNull(path);
             String before = beforeExplicitProduced == null ? null : beforeExplicitProduced.get(path.toString());
-            if (after != null && (before == null || !before.equals(after))) {
+            boolean preserveOutput = attemptArtifactPolicy.reworkKeepChanges()
+                    ? after != null || before != null
+                    : after != null && !after.equals(before);
+            if (preserveOutput) {
                 continue;
             }
             String content = renderArtifactContent(run, node, nodeKind, commandResult, requirement.getPath());
@@ -102,6 +105,28 @@ public class ArtifactMaterializer {
             AttemptArtifactPolicy attemptArtifactPolicy,
             boolean failOnMissingDeclaredOutput,
             boolean failOnMissingExpectedMutation) {
+        validateNodeOutputs(run, node, execution, beforeMutations, beforeGlobProduced, beforeExplicitProduced,
+                attemptArtifactPolicy, failOnMissingDeclaredOutput, failOnMissingExpectedMutation, null);
+    }
+
+    /**
+     * @param producedFailures если не {@code null}, проверки produced-артефактов и expected_mutation
+     *        не останавливаются на первом сбое: сюда складываются все невыполненные требования
+     *        ({@code kind} = produced|mutation, {@code path}, {@code scope}, {@code expected},
+     *        {@code message}); исключение бросается одно, с первым сообщением и полным списком
+     *        в {@code details.failures}
+     */
+    public void validateNodeOutputs(
+            RunEntity run,
+            NodeModel node,
+            NodeExecutionEntity execution,
+            Map<String, Map<String, String>> beforeMutations,
+            Map<String, Map<String, String>> beforeGlobProduced,
+            Map<String, String> beforeExplicitProduced,
+            AttemptArtifactPolicy attemptArtifactPolicy,
+            boolean failOnMissingDeclaredOutput,
+            boolean failOnMissingExpectedMutation,
+            List<Map<String, Object>> producedFailures) {
         List<PathRequirement> produced = node.getProducedArtifacts() == null ? List.of() : node.getProducedArtifacts();
         for (PathRequirement requirement : produced) {
             if (requirement == null || requirement.getPath() == null || requirement.getPath().isBlank()) {
@@ -148,7 +173,23 @@ public class ArtifactMaterializer {
                     requirement,
                     glob
             );
-            strategy.validate(context);
+            try {
+                strategy.validate(context);
+            } catch (RunStepService.NodeFailureException ex) {
+                if (!"NODE_VALIDATION_FAILED".equals(ex.getErrorCode())) {
+                    throw ex;
+                }
+                if (producedFailures == null) {
+                    throw ex;
+                }
+                Map<String, Object> failure = new HashMap<>();
+                failure.put("kind", "produced");
+                failure.put("path", requirement.getPath());
+                failure.put("scope", requirement.getScope());
+                failure.put("expected", explicitPath == null ? globPattern : explicitPath.toString());
+                failure.put("message", ex.getMessage());
+                producedFailures.add(failure);
+            }
         }
 
         List<PathRequirement> mutations = node.getExpectedMutations() == null ? List.of() : node.getExpectedMutations();
@@ -163,10 +204,19 @@ public class ArtifactMaterializer {
             Set<String> changedPaths = changedPaths(beforeSnapshot, afterSnapshot);
             boolean changed = !changedPaths.isEmpty();
             if (failOnMissingExpectedMutation && Boolean.TRUE.equals(mutation.getRequired()) && !changed) {
-                throw new RunStepService.NodeFailureException(
-                        "NODE_VALIDATION_FAILED",
-                        "Required expected_mutation not detected: " + mutation.getPath(),
-                        true);
+                if (producedFailures == null) {
+                    throw new RunStepService.NodeFailureException(
+                            "NODE_VALIDATION_FAILED",
+                            "Required expected_mutation not detected: " + mutation.getPath(),
+                            true);
+                }
+                Map<String, Object> failure = new HashMap<>();
+                failure.put("kind", "mutation");
+                failure.put("path", mutation.getPath());
+                failure.put("scope", mutation.getScope());
+                failure.put("expected", mutation.getPath());
+                failure.put("message", "Required expected_mutation not detected: " + mutation.getPath());
+                producedFailures.add(failure);
             }
             if (!failOnMissingExpectedMutation && Boolean.TRUE.equals(mutation.getRequired()) && !changed) {
                 appendValidationIgnoredAudit(
@@ -198,6 +248,13 @@ public class ArtifactMaterializer {
                         ArtifactKind.MUTATION,
                         null);
             }
+        }
+        if (producedFailures != null && !producedFailures.isEmpty()) {
+            throw new RunStepService.NodeFailureException(
+                    "NODE_VALIDATION_FAILED",
+                    String.valueOf(producedFailures.get(0).get("message")),
+                    true,
+                    Map.of("failures", List.copyOf(producedFailures)));
         }
     }
 

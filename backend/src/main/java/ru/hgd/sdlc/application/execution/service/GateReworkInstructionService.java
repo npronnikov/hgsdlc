@@ -38,13 +38,13 @@ public class GateReworkInstructionService {
 
     public String build(GateInstanceEntity gate, ReworkGateCommand command, GateDecisionExecution actor,
             List<GateReviewCommentEntity> comments) {
-        if (gate.getGateKind() != GateKind.HUMAN_APPROVAL) {
-            return builder.build(command.instruction(), comments);
-        }
         // The caller already composed the selected code branches and manual instruction.
         // Reintroducing persisted comments or decision evidence would undo those exclusions.
         if (Boolean.TRUE.equals(command.reviewCommentsIncluded())) {
             return command.instruction();
+        }
+        if (gate.getGateKind() != GateKind.HUMAN_APPROVAL) {
+            return builder.build(command.instruction(), comments);
         }
         var decisions = new ArrayList<DecisionContext>();
         var cycle = cycles.findByGateId(gate.getId()).orElse(null);

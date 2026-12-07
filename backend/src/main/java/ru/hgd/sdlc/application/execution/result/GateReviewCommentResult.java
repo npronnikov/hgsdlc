@@ -11,4 +11,4 @@ public record GateReviewCommentResult(
         String repositoryAlias, String filePath, String diffSide, String baseSha, String headSha,
         Integer startLine, Integer startColumn, Integer endLine, Integer endColumn,
         String selectedText, String body, Instant createdAt, UUID clientRequestId,
-        List<GateReviewReplyResult> replies) {}
+        List<GateReviewReplyResult> replies, RunArtifactContext artifactContext) {}

@@ -47,6 +47,7 @@ export {
 export { StatusTag, formatStatusLabel, type StatusTagProps } from '@shared/ui/StatusTag';
 
 export { MarkdownPreview, type MarkdownPreviewProps } from '@shared/ui/MarkdownPreview';
+export { MarkdownTable } from '@shared/ui/MarkdownTable';
 export { MonacoEditor, MonacoDiffEditor } from '@shared/ui/MonacoEditor';
 
 export {

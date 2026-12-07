@@ -115,20 +115,6 @@ catalog:
 
 runtime:
   acp:
-    context-compaction:
-      # Упреждающая компактизация контекста ACP-сессии: при заполнении окна
-      # модели до порога (в %) текущий turn отменяется, выполняется команда
-      # компактизации агента и задача продолжается в той же сессии.
-      # Команда задаётся per-agent; агент без записи не компактизируется.
-      commands:
-        gigacode: /compress
-        qwen: /compact
-        claude: /compact
-      # Порог заполнения окна модели (окно — из каталога агента,
-      # _meta.contextLimit), %.
-      threshold-percent: 80
-      # Защита от цикла, если компактизация не уменьшает контекст.
-      max-compactions-per-turn: 3
     session-resume:
       # Продолжение ACP-сессии вместо переделывания задачи узла: при этих ошибках
       # промпт повторяется в сохранённой сессии (session/load), а не с нуля.
@@ -140,6 +126,14 @@ runtime:
       # Экспоненциальный backoff: 3s → 6s → 12s → 24s → 30s → 30s…
       initial-backoff: 3s
       max-backoff: 30s
+  ai-retry-continuation:
+    # Ретрай-продолжение AI-ноды: при ошибке с кодом из списка агент получает в той же сессии
+    # короткий запрос с описанием ошибки (что доработать) — без отката workspace и без запуска
+    # ноды с нуля. Если продолжение не помогло, попытка падает исходным кодом (дальше работают
+    # retry_policy и повтор ноды). Коды через запятую; пустое значение или max-attempts: 0
+    # выключает ретрай-продолжение.
+    max-attempts: ${HGSDLC_AI_RETRY_CONTINUATION_MAX_ATTEMPTS:2}
+    error-codes: ${HGSDLC_AI_RETRY_CONTINUATION_ERROR_CODES:NODE_VALIDATION_FAILED,NODE_SUMMARY_VALIDATION_FAILED,TRANSITION_NOT_FOUND,ACP_TIMEOUT,ACP_COMPLETION_OBSERVATION_LOST}
   external-gate:
     # Обязательный постоянный ключ для шифрования секретов адаптеров в БД.
     secret-store-encryption-key: ${HGSDLC_SECRET_STORE_ENCRYPTION_KEY:}

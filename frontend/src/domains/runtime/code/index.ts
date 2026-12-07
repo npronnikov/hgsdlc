@@ -57,8 +57,8 @@ export {
   type DbmlToMermaidResult,
 } from './model';
 
-export type { CodeRevisionContext, CodeSelectionContext, CodeDiffContext } from './model/types';
-export { matchesSelection } from './model/selectionContext';
+export type { CodeRevisionContext, CodeSelectionContext, CodeDiffContext, ArtifactContext, FileSelectionContext, FileRevisionContext, FileDiffContext } from './model/types';
+export { matchesSelection, selectionPath, selectionLabel, sameFile } from './model/selectionContext';
 
 export type { InlineCodeThread } from './ui/InlineCodeThreads';
 export { useInlineCodeThreadNavigation } from './ui/InlineCodeThreadContent';

@@ -393,7 +393,10 @@ public class RuntimeRestMapper {
                 result.filePath(),
                 result.baseSha(),
                 result.headSha(),
-                result.workingTree()
+                result.workingTree(), result.artifactContext() == null ? null : new RuntimeController.ArtifactContextResponse(
+                        result.artifactContext().workspacePath(), result.artifactContext().contentSha256(),
+                        result.artifactContext().producerNodeId(), result.artifactContext().producerNodeExecutionId(),
+                        result.artifactContext().producerAttemptNo())
         );
     }
 

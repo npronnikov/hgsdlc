@@ -40,6 +40,7 @@ import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -227,7 +228,13 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
                     on_approve: {transition: done}
                     on_rework: {transition: work}
                 """, "work");
+        List<AcpRuntimePort.NodeTurnRequest> requests = new CopyOnWriteArrayList<>();
         originalProbe.script = (request, summary) -> {
+            requests.add(request);
+            if ("retry_continuation".equals(request.sessionLookup())) {
+                // The agent cannot restore the deleted artifact and leaves the workspace as is
+                return "cannot restore the deleted file";
+            }
             int attemptNo = request.execution().getAttemptNo();
             int turnNo = request.clarificationTurn().turnNo();
             Path spec = summary.resolveSibling("clarification/spec.md");
@@ -273,6 +280,76 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         assertEquals("NODE_VALIDATION_FAILED", failed.getErrorCode());
         assertTrue(failed.getErrorMessage().contains("clarification/spec.md"), failed.getErrorMessage());
         assertNull(executions.findById(second.getNodeExecutionId()).orElseThrow().getStepSummaryJson());
+        // The deleted artifact is asked for in the same session (two turns) before the attempt fails
+        assertEquals(List.of(1, 2, 1, 2, 3, 4), originalProbe.turns(runId));
+        for (var turn : requests.subList(4, 6)) {
+            assertEquals("retry_continuation", turn.sessionLookup());
+            assertEquals(AcpSessionOperation.LOAD_SESSION, turn.sessionOperation());
+            assertTrue(turn.clarificationTurn().reply().contains("clarification/spec.md"));
+        }
+        assertEquals(2, executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work").size());
+    }
+
+    @Test
+    void missingOutputIsRegeneratedInTheSameSessionWithoutANewAttempt() throws Exception {
+        var flow = createPublishedFlow("clarification-regenerate",
+                flowYaml("clarification-regenerate", "result.txt", "done").replace("enabled: true", "enabled: false"),
+                "work");
+        List<AcpRuntimePort.NodeTurnRequest> turns = new CopyOnWriteArrayList<>();
+        originalProbe.script = (request, summary) -> {
+            turns.add(request);
+            if ("retry_continuation".equals(request.sessionLookup())) {
+                // Only the missing output is written: the summary and the task are not repeated
+                Files.writeString(summary.resolveSibling("result.txt"), "Finished");
+            } else {
+                Files.writeString(summary, doneSummary(1));
+            }
+            return "work recorded";
+        };
+
+        UUID runId = start(flow.getCanonicalName(), RunStatus.COMPLETED);
+
+        assertEquals(1, executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work").size());
+        assertEquals(2, turns.size());
+        assertEquals(AcpSessionOperation.NEW_SESSION, turns.get(0).sessionOperation());
+        assertEquals(AcpSessionOperation.LOAD_SESSION, turns.get(1).sessionOperation());
+        assertEquals(turns.get(0).execution().getId(), turns.get(1).execution().getId());
+        assertEquals(2, turns.get(1).clarificationTurn().turnNo());
+        assertTrue(turns.get(1).clarificationTurn().reply().contains("result.txt"));
+        var work = executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work").getFirst();
+        assertEquals(NodeExecutionStatus.SUCCEEDED, work.getStatus());
+        // The summary of the first turn is kept: the regeneration turn does not repeat it
+        assertEquals("on_done", objectMapper.readTree(work.getStepSummaryJson()).path("route").asText());
+    }
+
+    @Test
+    void invalidStepSummaryIsFixedByContinuationInTheSameSession() throws Exception {
+        var flow = createPublishedFlow("summary-continuation",
+                flowYaml("summary-continuation", "result.txt", "done").replace("enabled: true", "enabled: false"),
+                "work");
+        List<AcpRuntimePort.NodeTurnRequest> turns = new CopyOnWriteArrayList<>();
+        originalProbe.script = (request, summary) -> {
+            turns.add(request);
+            Files.writeString(summary.resolveSibling("result.txt"), "Finished");
+            // the first summary has no `actions`; the continuation turn only rewrites the summary
+            Files.writeString(summary, "retry_continuation".equals(request.sessionLookup())
+                    ? doneSummary(1)
+                    : "{\"step_id\":\"work\",\"attempt\":1,\"status\":\"done\",\"route\":\"on_done\"}");
+            return "work recorded";
+        };
+
+        UUID runId = start(flow.getCanonicalName(), RunStatus.COMPLETED);
+
+        assertEquals(1, executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work").size());
+        assertEquals(2, turns.size());
+        assertEquals(AcpSessionOperation.LOAD_SESSION, turns.get(1).sessionOperation());
+        assertTrue(turns.get(1).clarificationTurn().reply().contains("$.actions"));
+        var events = auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId).stream()
+                .map(ru.hgd.sdlc.domain.execution.AuditEventEntity::getEventType).toList();
+        assertTrue(events.contains("ai_retry_continuation_requested"), events.toString());
+        assertTrue(events.contains("ai_retry_continuation_succeeded"), events.toString());
+        assertEquals(NodeExecutionStatus.SUCCEEDED,
+                executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work").getFirst().getStatus());
     }
 
     @ParameterizedTest(name = "{0}")
@@ -638,7 +715,9 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
                 AcpRuntimePort.NodeTurnRequest request = call.getArgument(0);
                 var attempt = request.runWorkspaceRoot().resolve(".hgsdlc/nodes/work/attempt-" + request.execution().getAttemptNo());
                 var summary = attempt.resolve("step-summary.json");
-                assertFalse(Files.exists(summary), "Every ACP turn must start with a clean step summary");
+                if (!"retry_continuation".equals(request.sessionLookup())) {
+                    assertFalse(Files.exists(summary), "Every ACP turn must start with a clean step summary");
+                }
                 var turn = request.clarificationTurn();
                 if (turn != null) {
                     turn.onSessionReady().accept(SESSION_ID);

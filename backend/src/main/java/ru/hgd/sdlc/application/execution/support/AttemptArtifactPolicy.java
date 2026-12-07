@@ -20,8 +20,8 @@ public record AttemptArtifactPolicy(
         return new AttemptArtifactPolicy(
                 AttemptTriggerType.REWORK_KEEP,
                 true,
-                ProducedArtifactValidationMode.EXISTS_ONLY_FOR_PROJECT_KEEP_REWORK,
-                ProducedArtifactValidationMode.STRICT_CHANGED
+                ProducedArtifactValidationMode.EXISTS_ONLY_FOR_KEEP_REWORK,
+                ProducedArtifactValidationMode.EXISTS_ONLY_FOR_KEEP_REWORK
         );
     }
 }

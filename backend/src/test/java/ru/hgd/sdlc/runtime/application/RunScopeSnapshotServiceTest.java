@@ -1,18 +1,28 @@
 package ru.hgd.sdlc.runtime.application;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
+import ru.hgd.sdlc.application.execution.support.ActiveArtifactVersionResolver;
+import ru.hgd.sdlc.application.execution.support.ArtifactPathResolver;
+import ru.hgd.sdlc.application.execution.support.CurrentRunLineService;
+import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
+import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolver;
 import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
@@ -37,7 +47,7 @@ class RunScopeSnapshotServiceTest {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
         RunWorkspacePaths paths = new RunWorkspacePaths(Mockito.mock(SettingsService.class), workspaceFs);
-        RunScopeSnapshotService service = new RunScopeSnapshotService(
+        RunScopeSnapshotService service = snapshotService(
                 paths,
                 workspacePort,
                 workspaceFs,
@@ -72,7 +82,7 @@ class RunScopeSnapshotServiceTest {
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
         RunWorkspacePaths paths = new RunWorkspacePaths(Mockito.mock(SettingsService.class), workspaceFs);
         ExecutionNodeExecutionRepository executions = Mockito.mock(ExecutionNodeExecutionRepository.class);
-        RunScopeSnapshotService service = new RunScopeSnapshotService(paths, workspacePort, workspaceFs,
+        RunScopeSnapshotService service = snapshotService(paths, workspacePort, workspaceFs,
                 executions, Mockito.mock(ExecutionGateInstanceRepository.class));
         UUID runId = UUID.randomUUID();
         RunEntity run = RunEntity.builder().id(runId).checkpointMode("PER_ATTEMPT")
@@ -115,7 +125,7 @@ class RunScopeSnapshotServiceTest {
                 Instant.parse("2026-07-11T10:05:00Z"));
         active.setCurrentLine(true);
         Mockito.when(executions.findByRunIdOrderByStartedAtAsc(run.getId())).thenReturn(List.of(old, active));
-        RunScopeSnapshotService service = new RunScopeSnapshotService(paths, workspace, fs, executions,
+        RunScopeSnapshotService service = snapshotService(paths, workspace, fs, executions,
                 Mockito.mock(ExecutionGateInstanceRepository.class));
 
         Assertions.assertEquals(List.of("nodes/writer/attempt-2/report.md"),
@@ -132,7 +142,7 @@ class RunScopeSnapshotServiceTest {
         RunWorkspacePaths paths = new RunWorkspacePaths(Mockito.mock(SettingsService.class), workspaceFs);
         ExecutionNodeExecutionRepository nodeRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
-        RunScopeSnapshotService service = new RunScopeSnapshotService(
+        RunScopeSnapshotService service = snapshotService(
                 paths,
                 workspacePort,
                 workspaceFs,
@@ -202,7 +212,7 @@ class RunScopeSnapshotServiceTest {
         RunWorkspacePaths paths = new RunWorkspacePaths(Mockito.mock(SettingsService.class), workspaceFs);
         ExecutionNodeExecutionRepository nodeRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
-        RunScopeSnapshotService service = new RunScopeSnapshotService(
+        RunScopeSnapshotService service = snapshotService(
                 paths,
                 workspacePort,
                 workspaceFs,
@@ -238,6 +248,90 @@ class RunScopeSnapshotServiceTest {
                 List.of("nodes/writer/attempt-1/report.md"),
                 changes.stream().map(RunScopeChangeEntry::path).toList()
         );
+    }
+
+    @Test
+    void gateIncludesOnlyExactActiveSourcesReferencedByReviewedStepsOrGate() throws Exception {
+        WorkspacePort workspace = new DefaultWorkspaceAdapter();
+        WorkspaceFs fs = new WorkspaceFs(workspace);
+        RunWorkspacePaths paths = new RunWorkspacePaths(Mockito.mock(SettingsService.class), fs);
+        ExecutionNodeExecutionRepository executions = Mockito.mock(ExecutionNodeExecutionRepository.class);
+        ExecutionGateInstanceRepository gates = Mockito.mock(ExecutionGateInstanceRepository.class);
+        ExecutionArtifactVersionRepository versions = Mockito.mock(ExecutionArtifactVersionRepository.class);
+        ActiveArtifactVersionResolver active = new ActiveArtifactVersionResolver(versions,
+                Mockito.mock(ExecutionRunRepository.class), Mockito.mock(CurrentRunLineService.class));
+        ArtifactPathResolver refs = new ArtifactPathResolver(paths, fs, executions, workspace, versions,
+                Mockito.mock(ProjectWorkspacePathResolver.class), active);
+        RunScopeSnapshotService service = new RunScopeSnapshotService(paths, workspace, fs, executions, gates,
+                new GateDecisionPolicyService(new ObjectMapper(), executions), refs);
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder().id(runId).checkpointMode("PER_ATTEMPT")
+                .workspaceRoot(tempDir.resolve("referenced-sources").toString())
+                .flowSnapshotJson("""
+                        {"nodes":[
+                          {"id":"old-consumer","execution_context":[
+                            {"type":"artifact_ref","node_id":"source","path":"unrelated.md"}]},
+                          {"id":"implement","execution_context":[
+                            {"type":"artifact_ref","node_id":"source","scope":"run","path":"report*.md"},
+                            {"type":"artifact_ref","node_id":"source","scope":"project","path":"unrelated.md"},
+                            {"type":"artifact_ref","node_id":"source","scope":"run","path":"unrecorded.md"},
+                            {"type":"artifact_ref","node_id":"invalid","scope":"run","path":"report.md"},
+                            {"type":"artifact_ref","node_id":"future","scope":"run","path":"report.md"}]},
+                          {"id":"review","execution_context":[
+                            {"type":"artifact_ref","node_id":"source","scope":"run","path":"gate.md"}]}
+                        ]}
+                        """).build();
+        NodeExecutionEntity old = execution(runId, "source", "command", 1, NodeExecutionStatus.SUCCEEDED,
+                Instant.parse("2026-07-11T09:40:00Z"));
+        NodeExecutionEntity source = execution(runId, "source", "command", 2, NodeExecutionStatus.SUCCEEDED,
+                Instant.parse("2026-07-11T09:45:00Z"));
+        NodeExecutionEntity invalid = execution(runId, "invalid", "command", 1, NodeExecutionStatus.SUCCEEDED,
+                Instant.parse("2026-07-11T09:46:00Z"));
+        NodeExecutionEntity oldConsumer = execution(runId, "old-consumer", "command", 1, NodeExecutionStatus.SUCCEEDED,
+                Instant.parse("2026-07-11T09:50:00Z"));
+        NodeExecutionEntity implement = execution(runId, "implement", "command", 1, NodeExecutionStatus.SUCCEEDED,
+                Instant.parse("2026-07-11T10:05:00Z"));
+        NodeExecutionEntity gate = execution(runId, "review", "human_approval", 1, NodeExecutionStatus.WAITING_GATE,
+                Instant.parse("2026-07-11T10:30:00Z"));
+        NodeExecutionEntity futureAttempt = execution(runId, "source", "command", 3, NodeExecutionStatus.SUCCEEDED,
+                Instant.parse("2026-07-11T10:31:00Z"));
+        NodeExecutionEntity future = execution(runId, "future", "command", 1, NodeExecutionStatus.SUCCEEDED,
+                Instant.parse("2026-07-11T10:32:00Z"));
+        List<NodeExecutionEntity> history = List.of(old, source, invalid, oldConsumer, implement, gate, futureAttempt, future);
+        history.forEach(execution -> execution.setCurrentLine(true));
+        old.setCurrentLine(false);
+        invalid.setCurrentLine(false);
+        Mockito.when(executions.findByRunIdOrderByStartedAtAsc(runId)).thenReturn(history);
+        Mockito.when(gates.findByRunIdOrderByOpenedAtDesc(runId)).thenReturn(List.of(GateInstanceEntity.builder()
+                .gateKind(GateKind.HUMAN_APPROVAL).closedAt(Instant.parse("2026-07-11T10:00:00Z")).build()));
+        Path scope = paths.resolveRunScopeRoot(paths.resolveRunWorkspaceRoot(run));
+        for (NodeExecutionEntity execution : List.of(old, source, invalid, futureAttempt, future)) {
+            Path report = scope.resolve("nodes/" + execution.getNodeId() + "/attempt-" + execution.getAttemptNo() + "/report.md");
+            write(report, "source " + execution.getAttemptNo());
+            Mockito.when(versions.findByNodeExecutionId(execution.getId())).thenReturn(List.of(
+                    ArtifactVersionEntity.builder().nodeExecutionId(execution.getId()).path(report.toString()).build()));
+        }
+        Path sourceDir = scope.resolve("nodes/source/attempt-2");
+        write(sourceDir.resolve("gate.md"), "direct gate source");
+        write(sourceDir.resolve("unrelated.md"), "not used in this review");
+        write(sourceDir.resolve("unrecorded.md"), "not a readable artifact version");
+        write(scope.resolve("nodes/implement/attempt-1/result.md"), "implementation");
+        Mockito.when(versions.findByNodeExecutionId(source.getId())).thenReturn(List.of(
+                ArtifactVersionEntity.builder().path(sourceDir.resolve("report.md").toString()).build(),
+                ArtifactVersionEntity.builder().path(sourceDir.resolve("gate.md").toString()).build(),
+                ArtifactVersionEntity.builder().path(sourceDir.resolve("unrelated.md").toString()).build()));
+
+        Assertions.assertEquals(List.of("nodes/implement/attempt-1/result.md",
+                        "nodes/source/attempt-2/gate.md", "nodes/source/attempt-2/report.md"),
+                service.listRunScopeChanges(run, gate).stream().map(RunScopeChangeEntry::path).toList());
+    }
+
+    private RunScopeSnapshotService snapshotService(RunWorkspacePaths paths, WorkspacePort workspace,
+            WorkspaceFs fs, ExecutionNodeExecutionRepository executions, ExecutionGateInstanceRepository gates) {
+        GateDecisionPolicyService decisions = Mockito.mock(GateDecisionPolicyService.class);
+        Mockito.when(decisions.parseFlowSnapshot(Mockito.any())).thenReturn(FlowModel.builder().nodes(List.of()).build());
+        return new RunScopeSnapshotService(paths, workspace, fs, executions, gates, decisions,
+                Mockito.mock(ArtifactPathResolver.class));
     }
 
     private NodeExecutionEntity execution(

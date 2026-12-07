@@ -52,6 +52,18 @@ public class AuditTxService {
             String actorId,
             Object payload
     ) {
+        return persistAudit(runId, nodeExecutionId, gateId, eventType, actorType, actorId, payload);
+    }
+
+    /** Input Rework already owns the run and gate locks; do not suspend that transaction. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public AuditEventEntity appendAuditInCurrentTransaction(UUID runId, UUID nodeExecutionId, UUID gateId,
+            String eventType, ActorType actorType, String actorId, Object payload) {
+        return persistAudit(runId, nodeExecutionId, gateId, eventType, actorType, actorId, payload);
+    }
+
+    private AuditEventEntity persistAudit(UUID runId, UUID nodeExecutionId, UUID gateId, String eventType,
+            ActorType actorType, String actorId, Object payload) {
         AuditEventEntity event = AuditEventEntity.builder()
                 .id(UUID.randomUUID())
                 .runId(runId)

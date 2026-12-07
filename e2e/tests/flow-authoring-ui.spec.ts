@@ -37,10 +37,15 @@ test('configurator creates and publishes a Flow in graph UI, then starts its nex
     await page.locator('textarea[title="Commands executed by the command node."]')
       .fill(`mkdir -p qa\nprintf 'ui-flow-${tag}\\n' > qa/journey-note.txt`);
     await expect(page.locator('.flow-editor-center-title')).toContainText(flowId);
-    const saved = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/flows/${flowId}/save`
-      && response.request().method() === 'POST', { timeout: 20_000 });
-    await page.locator('.page-header-controls').getByRole('button', { name: 'Save' }).click();
-    expect((await saved).ok()).toBe(true);
+    const [saved, reloaded] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === `/api/flows/${flowId}/save`
+        && response.request().method() === 'POST', { timeout: 20_000 }),
+      page.waitForResponse(response => new URL(response.url()).pathname === `/api/flows/${flowId}`
+        && response.request().method() === 'GET'),
+      page.locator('.page-header-controls').getByRole('button', { name: 'Save' }).click(),
+    ]);
+    expect(saved.ok()).toBe(true);
+    expect(reloaded.ok()).toBe(true);
     await expect(page).toHaveURL((url) => url.hash === `#/flows/${flowId}`);
     await expect.poll(async () => {
       const result = await request.get(`/api/flows/${flowId}`, { headers: world.authHeaders() });
@@ -50,8 +55,14 @@ test('configurator creates and publishes a Flow in graph UI, then starts its nex
   });
 
   await test.step('Publish the saved draft', async () => {
+    await expect(page.getByTitle('Checked', { exact: true })).toBeVisible();
     await page.locator('.page-header-controls').getByRole('button', { name: /Actions/ }).click();
-    await page.getByRole('menuitem', { name: /Publish/ }).click();
+    const [published] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === `/api/flows/${flowId}/save`
+        && response.request().method() === 'POST' && response.request().postDataJSON()?.publish === true),
+      page.getByRole('menuitem', { name: /Publish$/ }).click(),
+    ]);
+    expect(published.ok(), await published.text()).toBe(true);
     await expect.poll(async () => {
       const result = await request.get(`/api/flows/${flowId}/versions`, { headers: world.authHeaders() });
       const versions = ((await result.json()) as { data: Array<{ status: string }> }).data;

@@ -1133,6 +1133,25 @@ class GateReviewFinalizationTest extends GateReviewDecisionTestBase {
                 .startedAt(Instant.now().minusSeconds(60)).finishedAt(Instant.now().minusSeconds(50))
                 .preAttemptSha(sha).checkpointRef("refs/test/work/base").build());
     }
+    CreateGateReviewCommentCommand comment(String body, String context) throws Exception {
+        if (!"RUN_ARTIFACT".equals(context)) return comment(body, "GENERAL".equals(context));
+        String path = ".hgsdlc/nodes/work/attempt-1/report.md";
+        var payload = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(savedGate().getPayloadJson());
+        if (!payload.has("run_scope_changes")) {
+            payload.putArray("run_scope_changes").addObject().put("path", path).put("status", "added");
+            var current = savedGate();
+            current.setPayloadJson(payload.toString());
+            gate = gateInstanceRepository.save(current);
+        }
+        var source = tempDir.resolve(path);
+        Files.createDirectories(source.getParent());
+        Files.writeString(source, "reviewed artifact\n");
+        return new CreateGateReviewCommentCommand(null, null, null, null, null, null, null,
+                new CreateGateReviewCommentCommand.SelectionRange(1, 1, 1, 9), "reviewed", body,
+                UUID.randomUUID(), new CreateGateReviewCommentCommand.ArtifactContext(path,
+                        ru.hgd.sdlc.domain.shared.util.ChecksumUtil.sha256("reviewed artifact\n")));
+    }
+
     CreateGateReviewCommentCommand comment(String body, boolean general) throws Exception {
         return general ? new CreateGateReviewCommentCommand(null, null, null, null, null, null, null,
                 null, null, body, UUID.randomUUID()) : comment(body);

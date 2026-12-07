@@ -281,5 +281,5 @@ export interface InputGatePermissions {
   gate_kind: 'human_input';
   phase: string;
   gate_version: number | string;
-  permissions: { can_view_code: boolean; can_submit: boolean; can_rework: boolean };
+  permissions: { can_view_code: boolean; can_submit: boolean; can_rework: boolean; can_comment?: boolean };
 }

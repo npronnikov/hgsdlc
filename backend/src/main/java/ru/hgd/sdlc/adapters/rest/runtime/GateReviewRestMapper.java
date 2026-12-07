@@ -37,14 +37,15 @@ public class GateReviewRestMapper {
 
     public Map<String, Object> review(GateReviewReadResult result) {
         return responses.convertValue(new ReviewResponse(project(result.state()), result.gate(),
-                result.finalDecision(), result.permissions(), result.commentSummary(), result.roleCandidates(), result.assigneeRoles()), RESPONSE_MAP);
+                result.finalDecision(), result.permissions(), result.commentSummary(), result.roleCandidates(),
+                result.assigneeRoles(), result.reworkResumeAvailable()), RESPONSE_MAP);
     }
 
     public Map<String, Object> comment(GateReviewCommentResult comment) {
-        var range = comment.repositoryAlias() == null ? null : new Range(comment.startLine(), comment.startColumn(),
+        var range = comment.startLine() == null ? null : new Range(comment.startLine(), comment.startColumn(),
                 comment.endLine(), comment.endColumn());
         return responses.convertValue(new CommentResponse(comment,
-                range == null ? "GENERAL" : "CODE", range), RESPONSE_MAP);
+                comment.artifactContext() != null ? "RUN_ARTIFACT" : range == null ? "GENERAL" : "CODE", range), RESPONSE_MAP);
     }
 
     public Map<String, Object> reply(GateReviewReplyResult reply) {
@@ -76,7 +77,7 @@ public class GateReviewRestMapper {
     private record ReviewResponse(@JsonUnwrapped StateResponse state, GateReviewReadResult.Gate gate,
             GateReviewReadResult.FinalDecision finalDecision, GateReviewReadResult.Permissions permissions,
             GateReviewReadResult.CommentSummary commentSummary, List<GateReviewReadResult.RoleCandidate> roleCandidates,
-            List<TeamRole> assigneeRoles) {}
+            List<TeamRole> assigneeRoles, boolean reworkResumeAvailable) {}
 
     private record CycleResponse(
             @JsonUnwrapped @JsonIgnoreProperties("initial_decision_payload_json") GateReviewStateResult.Cycle cycle,

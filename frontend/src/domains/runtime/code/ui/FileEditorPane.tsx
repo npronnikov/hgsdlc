@@ -3,10 +3,10 @@ import { Alert, Button, Segmented, Space, Spin, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
 import DiffViewer from './DiffViewer';
 import type { InlineCodeThread } from './InlineCodeThreads';
-import { revisionContext } from '../model/selectionContext';
+import { revisionContext, sameFile } from '../model/selectionContext';
 import FilePreview, { previewKindForPath } from './FilePreview';
 import FormArtifactEditor from './FormArtifactEditor';
-import type { CodeContextMenuContext, CodeDecoration, CodeDiffContext, CodeSelectionContext, DataSourceAdapter, DiffResult, FileData } from '../model/types';
+import type { CodeContextMenuContext, CodeDecoration, FileDiffContext, FileSelectionContext, DataSourceAdapter, DiffResult, FileData } from '../model/types';
 
 const { Text } = Typography;
 const PATH_ELLIPSIS = '...';
@@ -207,8 +207,9 @@ export interface FileEditorPaneProps {
   inlineThreads?: InlineCodeThread[];
   contextMenu?: (ctx: CodeContextMenuContext) => void;
   contextMenuLabel?: string;
-  onVisibleDiffContext?: (context: CodeDiffContext | null) => void;
-  jumpTo?: CodeSelectionContext | null;
+  fullFileContextMenuLabel?: string;
+  onVisibleDiffContext?: (context: FileDiffContext | null) => void;
+  jumpTo?: FileSelectionContext | null;
   isActionFile?: boolean;
   fileEditable?: boolean;
 }
@@ -243,6 +244,7 @@ export default function FileEditorPane({
   inlineThreads,
   contextMenu,
   contextMenuLabel,
+  fullFileContextMenuLabel,
   onVisibleDiffContext,
   jumpTo,
   isActionFile = false,
@@ -250,6 +252,7 @@ export default function FileEditorPane({
 }: FileEditorPaneProps): JSX.Element {
   const { t } = useTranslation();
   const editable = editMode !== 'readonly' && fileEditable;
+  const visibleDirty = editable && isDirty;
   const isFormRecord = forms && !!viewData?.isForm;
   const previewKind = previewKindForPath(selectedPath);
   const canPreview = !isFormRecord && !!previewKind;
@@ -276,6 +279,8 @@ export default function FileEditorPane({
         ? 'diff'
         : 'source';
   const [activeTab, setActiveTab] = useState<ActiveTab>(defaultTab);
+  const [formView, setFormView] = useState<{ path?: string | null; tab: 'form' | 'json' }>();
+  const formTab = formView?.path === selectedPath ? formView?.tab ?? 'form' : 'form';
 
   // Tracks the previous selectedPath/viewMode so the effect below can tell a real *transition*
   // (new file opened, or parent explicitly flipped viewMode) apart from an unrelated re-render
@@ -368,23 +373,25 @@ export default function FileEditorPane({
   }, [selectedPath, activeTab, diffMode, showEditActions, canDiff]);
 
   const metadata = useMemo(() => revisionContext(viewData), [viewData]);
-  const handledJump = useRef<CodeSelectionContext | null>(null);
+  const fileDiscussionCount = inlineThreads?.filter(thread => sameFile(thread.context, metadata)).length ?? 0;
+  const handledJump = useRef<FileSelectionContext | null>(null);
   useEffect(() => {
     // An accepted discussion click is explicit navigation, even to the already open file.
     // Consume it once after loading so polling never overrides a later manual tab selection.
-    if (!jumpTo || handledJump.current === jumpTo || viewLoading || !canDiff
-        || metadata?.repositoryAlias !== jumpTo.repositoryAlias || metadata.filePath !== jumpTo.filePath) return;
+    if (!jumpTo || handledJump.current === jumpTo || viewLoading || (!canDiff && !isFormRecord && jumpTo.contextType !== 'RUN_ARTIFACT')
+        || !sameFile(jumpTo, metadata)) return;
     handledJump.current = jumpTo;
-    setActiveTab('diff');
-  }, [jumpTo, metadata, viewLoading, canDiff]);
-  const visibleContext = useMemo<CodeDiffContext | null>(() => {
-    if (!metadata || !selectedPath || viewLoading || viewError || isFormRecord || activeTab === 'preview'
-        || (activeTab === 'diff' && (diffMode === 'patch' || (!viewData?.patch && !isDirty
+    setActiveTab(isFormRecord || jumpTo.contextType === 'RUN_ARTIFACT' ? 'source' : 'diff');
+    if (isFormRecord) setFormView({ path: selectedPath, tab: 'json' });
+  }, [jumpTo, metadata, viewLoading, canDiff, isFormRecord, selectedPath]);
+  const visibleContext = useMemo<FileDiffContext | null>(() => {
+    if (!metadata || !selectedPath || viewLoading || viewError || (isFormRecord && formTab !== 'json') || activeTab === 'preview'
+        || (activeTab === 'diff' && (diffMode === 'patch' || (!viewData?.patch && !visibleDirty
           && (viewData?.original_content ?? '') === (viewData?.modified_content ?? '')))) || viewData?.is_binary || viewData?.too_large || viewData?.deleted) return null;
     return { ...metadata, originalContent: viewData?.original_content ?? '',
-      modifiedContent: isDirty ? editedContent ?? '' : viewData?.content ?? viewData?.modified_content ?? '',
+      modifiedContent: visibleDirty ? editedContent ?? '' : viewData?.content ?? viewData?.modified_content ?? '',
       visibleSides: activeTab === 'source' ? ['HEAD'] : ['BASE', 'HEAD'] };
-  }, [metadata, selectedPath, viewLoading, viewError, isFormRecord, activeTab, diffMode, viewData, isDirty, editedContent]);
+  }, [metadata, selectedPath, viewLoading, viewError, isFormRecord, formTab, activeTab, diffMode, viewData, visibleDirty, editedContent]);
   useEffect(() => {
     onVisibleDiffContext?.(visibleContext);
     return () => onVisibleDiffContext?.(null);
@@ -413,8 +420,45 @@ export default function FileEditorPane({
     };
   }, [reworkMenu.open]);
 
+  const renderSourceEditor = (onChange?: (value: string | undefined) => void) => (
+    <div style={{ position: 'relative', height: '100%' }}>
+      <DiffViewer
+        mode="file"
+        viewKey={selectedPath || undefined}
+        viewVersion={viewVersion}
+        language={viewData?.language}
+        content={visibleDirty ? (editedContent ?? '') : (viewData?.content ?? viewData?.modified_content ?? null)}
+        readOnly={!editable}
+        onChange={onChange}
+        binary={!!viewData?.is_binary}
+        tooLarge={!!viewData?.too_large}
+        deleted={!!viewData?.deleted}
+        decorations={decorations}
+        inlineThreads={inlineThreads}
+        revisionContext={metadata}
+        jumpTo={jumpTo}
+        onContextMenu={
+          contextMenu
+            ? (ctx) => {
+                if ((contextMenuLabel || fullFileContextMenuLabel) && (ctx.selectedText
+                  ? !contextMenuLabel || visibleDirty || !ctx.selectionContext : !fullFileContextMenuLabel)) return;
+                setReworkMenu({ open: true, x: ctx.x, y: ctx.y, ctx: { ...ctx, path: selectedPath || '' } });
+              }
+            : undefined
+        }
+      />
+      <ReworkContextMenu
+        reworkMenu={reworkMenu}
+        label={reworkMenu.ctx?.selectedText ? contextMenuLabel : fullFileContextMenuLabel}
+        contextMenu={contextMenu}
+        onClose={() => setReworkMenu({ open: false, x: 0, y: 0, ctx: null })}
+      />
+    </div>
+  );
+
   return (
     <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+      {visibleDirty && contextMenuLabel && <div role="note" style={{ padding: 8 }}>{t('code.commentUnsavedSource')}</div>}
       <div
         style={{
           padding: '6px 10px',
@@ -451,12 +495,12 @@ export default function FileEditorPane({
         {showEditActions && (
           <Space size={6}>
             {saveError && <Text type="danger" style={{ fontSize: 12 }}>{saveError}</Text>}
-            {!canSave && isDirty && (
+            {!canSave && visibleDirty && (
               <Text type="secondary" style={{ fontSize: 12 }}>{t('code.editsAppliedOnSubmit')}</Text>
             )}
-            <Button size="small" onClick={onRevert} disabled={!isDirty || saving}>{t('code.revertBtn')}</Button>
+            <Button size="small" onClick={onRevert} disabled={!visibleDirty || saving}>{t('code.revertBtn')}</Button>
             {canSave && (
-              <Button size="small" type="primary" onClick={onSave} disabled={!isDirty} loading={saving}>
+              <Button size="small" type="primary" onClick={onSave} disabled={!visibleDirty} loading={saving}>
                 {t('common.save')}
               </Button>
             )}
@@ -484,52 +528,21 @@ export default function FileEditorPane({
           </div>
         ) : isFormRecord ? (
           <FormArtifactEditor
-            content={isDirty ? (editedContent ?? '') : (viewData?.content ?? '')}
+            content={visibleDirty ? (editedContent ?? '') : (viewData?.content ?? '')}
             onChange={editable ? onEdit : undefined}
             readOnly={!editable}
+            tab={formTab}
+            onTabChange={tab => setFormView({ path: selectedPath, tab })}
+            discussionCount={fileDiscussionCount}
+            renderJsonEditor={onChange => renderSourceEditor(editable ? onChange : undefined)}
           />
         ) : activeTab === 'preview' ? (
           <div style={{ padding: 12 }}>
             <FilePreview path={selectedPath} dataSource={dataSource}
-              content={isDirty ? editedContent : viewData?.content ?? viewData?.modified_content} />
+              content={visibleDirty ? editedContent : viewData?.content ?? viewData?.modified_content} />
           </div>
         ) : activeTab === 'source' ? (
-          <div style={{ position: 'relative', height: '100%' }}>
-            <DiffViewer
-              mode="file"
-              viewKey={selectedPath}
-              viewVersion={viewVersion}
-              language={viewData?.language}
-              content={isDirty ? (editedContent ?? '') : (viewData?.content ?? viewData?.modified_content ?? null)}
-              readOnly={!editable}
-              onChange={editable ? onEdit : undefined}
-              binary={!!viewData?.is_binary}
-              tooLarge={!!viewData?.too_large}
-              deleted={!!viewData?.deleted}
-              decorations={decorations}
-              inlineThreads={inlineThreads}
-              revisionContext={metadata}
-              jumpTo={jumpTo}
-              onContextMenu={
-                contextMenu
-                  ? (ctx) => {
-                      setReworkMenu({
-                        open: true,
-                        x: ctx.x,
-                        y: ctx.y,
-                        ctx: { ...ctx, path: selectedPath },
-                      });
-                    }
-                  : undefined
-              }
-            />
-            <ReworkContextMenu
-              reworkMenu={reworkMenu}
-              label={contextMenuLabel}
-              contextMenu={contextMenu}
-              onClose={() => setReworkMenu({ open: false, x: 0, y: 0, ctx: null })}
-            />
-          </div>
+          renderSourceEditor(editable ? onEdit : undefined)
         ) : (
           // Diff-вкладка (гейт human_approval открывает файлы через openDiff → viewMode='diff' →
           // эта вкладка активна ПО УМОЛЧАНИЮ) — декорации/контекстное меню должны быть доступны
@@ -546,9 +559,9 @@ export default function FileEditorPane({
               // отредактированного буфера, а не от серверного modified_content — иначе Diff-вкладка
               // расходится с тем, что показывает Source. Серверный patch при этом устаревает, поэтому
               // в patch-режиме его не показываем (side-by-side/inline пересчитываются Monaco сами).
-              patch={isDirty ? undefined : viewData?.patch}
+              patch={visibleDirty ? undefined : viewData?.patch}
               originalContent={viewData?.original_content}
-              modifiedContent={isDirty ? editedContent ?? '' : viewData?.modified_content}
+              modifiedContent={visibleDirty ? editedContent ?? '' : viewData?.modified_content}
               binary={!!viewData?.is_binary}
               tooLarge={!!viewData?.too_large}
               deleted={!!viewData?.deleted}
@@ -559,6 +572,8 @@ export default function FileEditorPane({
               onContextMenu={
                 contextMenu
                   ? (ctx) => {
+                      if ((contextMenuLabel || fullFileContextMenuLabel) && (ctx.selectedText
+                        ? !contextMenuLabel || visibleDirty || !ctx.selectionContext : !fullFileContextMenuLabel)) return;
                       setReworkMenu({
                         open: true,
                         x: ctx.x,
@@ -571,7 +586,7 @@ export default function FileEditorPane({
             />
             <ReworkContextMenu
               reworkMenu={reworkMenu}
-              label={contextMenuLabel}
+              label={reworkMenu.ctx?.selectedText ? contextMenuLabel : fullFileContextMenuLabel}
               contextMenu={contextMenu}
               onClose={() => setReworkMenu({ open: false, x: 0, y: 0, ctx: null })}
             />

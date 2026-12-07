@@ -11,7 +11,6 @@ import ru.hgd.sdlc.application.execution.port.out.GateReviewCycleRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewSlotRepository;
 import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateReviewRequestReceiptService;
-import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.domain.auth.User;
@@ -25,7 +24,6 @@ import java.util.UUID;
 
 @Service
 public class GateReviewCommentService {
-    private final HumanApprovalContract approvalContract;
     private final ExecutionGateInstanceRepository gates;
     private final GateReviewCycleRepository cycles;
     private final GateReviewSlotRepository slots;
@@ -34,11 +32,11 @@ public class GateReviewCommentService {
     private final GateReviewRequestReceiptService receipts;
     private final RunRepositoryWorkspaceService workspaces;
     private final RunBranchSyncService git;
+    private final GitReviewService sources;
 
     public GateReviewCommentService(ExecutionGateInstanceRepository gates, GateReviewCycleRepository cycles,
             GateReviewSlotRepository slots, GateReviewCommentRepository comments, GateReviewPolicyService policy,
-            GateReviewRequestReceiptService receipts, RunRepositoryWorkspaceService workspaces, RunBranchSyncService git, HumanApprovalContract approvalContract) {
-        this.approvalContract = approvalContract;
+            GateReviewRequestReceiptService receipts, RunRepositoryWorkspaceService workspaces, RunBranchSyncService git, GitReviewService sources) {
         this.gates = gates;
         this.cycles = cycles;
         this.slots = slots;
@@ -47,6 +45,7 @@ public class GateReviewCommentService {
         this.receipts = receipts;
         this.workspaces = workspaces;
         this.git = git;
+        this.sources = sources;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -58,14 +57,13 @@ public class GateReviewCommentService {
         }
         // Current run access precedes replay; discussion eligibility and phase apply only to new writes.
         return receipts.executeInTransaction(gateId, "comment", actor.getId(), command.clientRequestId(),
-                command, GateReviewCommentEntity.class, () -> createGuarded(gateId, command, actor));
+                command.receiptPayload(), GateReviewCommentEntity.class, () -> createGuarded(gateId, command, actor));
     }
 
     @Transactional(readOnly = true)
     public List<GateReviewCommentEntity> list(UUID gateId, User actor) {
         var gate = getGate(gateId);
-        policy.requireReadAccess(gate.getRunId(), actor);
-        approvalContract.requireGate(gate);
+        policy.requireDiscussionRead(gate, policy.requireReadAccess(gate.getRunId(), actor), actor);
         return comments.findByGateIdOrderByCreatedAtAscIdAsc(gateId);
     }
 
@@ -73,13 +71,19 @@ public class GateReviewCommentService {
         var gate = gates.findByIdForShare(gateId).orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
         var run = policy.requireMutationAccess(gate.getRunId(), actor);
         policy.requireDiscussionAction(gate, run, discussionSlots(gateId), actor);
-        validateContext(command, run);
+        var artifact = validateContext(command, gate, run, actor);
         var cycle = cycles.findByGateId(gateId).orElse(null);
         var range = command.range();
         return comments.save(GateReviewCommentEntity.builder().id(UUID.randomUUID()).gateId(gateId)
                 .reviewCycleId(cycle == null ? null : cycle.getId()).authorUserId(actor.getId())
                 .authorUsername(actor.getUsername()).authorRole(actor.getGlobalRole() == null
                         ? actor.getTeamRole().name() : actor.getGlobalRole().name())
+                .contextType(artifact == null ? command.repositoryAlias() == null ? "GENERAL" : "CODE" : "RUN_ARTIFACT")
+                .artifactPath(artifact == null ? null : artifact.workspacePath())
+                .artifactContentSha256(artifact == null ? null : artifact.contentSha256())
+                .producerNodeId(artifact == null ? null : artifact.producerNodeId())
+                .producerNodeExecutionId(artifact == null ? null : artifact.producerNodeExecutionId())
+                .producerAttemptNo(artifact == null ? null : artifact.producerAttemptNo())
                 .repositoryAlias(command.repositoryAlias()).filePath(command.filePath()).diffSide(command.diffSide())
                 .baseSha(command.baseSha()).headSha(command.headSha())
                 .startLine(range == null ? null : range.startLine()).startColumn(range == null ? null : range.startColumn())
@@ -123,11 +127,32 @@ public class GateReviewCommentService {
         return cycles.findByGateId(gateId).map(cycle -> slots.findByCycleId(cycle.getId())).orElse(List.of());
     }
 
-    private void validateContext(CreateGateReviewCommentCommand command, RunEntity run) {
+    private ru.hgd.sdlc.application.execution.result.RunArtifactContext validateContext(
+            CreateGateReviewCommentCommand command, GateInstanceEntity gate, RunEntity run, User actor) {
         if (command.body() == null || command.body().isBlank()) throw new ValidationException("Nonempty body is required");
+        if (command.artifactContext() != null) {
+            if (command.repositoryAlias() != null || command.filePath() != null || command.diffSide() != null
+                    || command.baseSha() != null || command.headSha() != null) throw new ValidationException("Mixed Git and artifact context");
+            var context = command.artifactContext();
+            String path = context.workspacePath();
+            if (path == null || path.length() > 2048 || !path.startsWith(".hgsdlc/") || !path.equals(path.trim())
+                    || path.contains("\\") || path.contains(":") || path.indexOf('\0') >= 0
+                    || java.util.Arrays.stream(path.split("/", -1)).anyMatch(segment -> segment.isEmpty() || segment.equals(".") || segment.equals(".."))
+                    || context.contentSha256() == null || !context.contentSha256().matches("[0-9a-f]{64}")) {
+                throw new ValidationException("Invalid artifact path or content_sha256");
+            }
+            var source = sources.buildGateDiff(gate.getId(), path, null, actor);
+            var saved = source.artifactContext();
+            if (saved == null) throw new ValidationException("Artifact Source is not commentable");
+            if (!saved.contentSha256().equals(context.contentSha256())) {
+                throw new ru.hgd.sdlc.domain.shared.ConflictException("STALE_ARTIFACT_SOURCE: Source changed; refresh and select current text");
+            }
+            ru.hgd.sdlc.application.execution.support.RunArtifactSourceReader.requireSelection(source.modifiedContent(), command.range(), command.selectedText());
+            return saved;
+        }
         if (command.repositoryAlias() == null && command.filePath() == null && command.diffSide() == null
                 && command.baseSha() == null && command.headSha() == null && command.range() == null
-                && command.selectedText() == null) return;
+                && command.selectedText() == null) return null;
 
         String alias = command.repositoryAlias();
         String path = command.filePath();
@@ -156,6 +181,7 @@ public class GateReviewCommentService {
             throw new ValidationException("base_sha and head_sha must be actual commits in the selected repository");
         }
         // Do not compare against current file text: HEAD selections may be uncommitted and the modal can outlive a file change.
+        return null;
     }
 
     private boolean positive(Integer value) { return value != null && value > 0; }

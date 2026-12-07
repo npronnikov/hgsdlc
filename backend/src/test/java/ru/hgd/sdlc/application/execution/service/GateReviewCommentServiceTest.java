@@ -85,6 +85,207 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
         otherSha = initRepository("frontend", "base frontend");
     }
 
+    @Test
+    void runSourceReturnsRevisionOfNormalizedDisplayedTextWithoutGitMetadata() throws Exception {
+        String path = ".hgsdlc/nodes/analyze/attempt-1/report.md";
+        gate.setPayloadJson("{\"human_approval_contract\":\"role_review_v1\",\"run_scope_changes\":[{\"path\":\"" + path + "\",\"status\":\"added\"}]}");
+        gateInstanceRepository.save(gate);
+        Path source = tempDir.resolve(path);
+        Files.createDirectories(source.getParent());
+        Files.writeString(source, "\ufeffReport\r\n😀 text\r");
+        var diff = gitReview.buildGateDiff(gate.getId(), path, null, assignee);
+        assertEquals("Report\n😀 text\n", diff.modifiedContent());
+        assertNull(diff.repositoryAlias());
+        assertNull(diff.baseSha());
+        var json = objectMapper.valueToTree(diff);
+        assertEquals(path, json.path("artifactContext").path("workspacePath").asText());
+        assertEquals("8a5a78067c7e13c8305fcafdbe9e2a9a1e6669812811183ac6119ff885c2ccb8", json.path("artifactContext").path("contentSha256").asText());
+    }
+
+    @Test
+    void artifactCommentValidatesRevisionAndSelectionAndSurvivesFileRemovalAndClosure() throws Exception {
+        String path = ".hgsdlc/nodes/analyze/attempt-1/report.md";
+        gate.setPayloadJson("{\"human_approval_contract\":\"role_review_v1\",\"run_scope_changes\":[{\"path\":\"" + path + "\",\"status\":\"added\"}]}");
+        gateInstanceRepository.save(gate);
+        Path source = tempDir.resolve(path);
+        Files.createDirectories(source.getParent());
+        Files.writeString(source, "Report\n😀 text\n");
+        var diff = gitReview.buildGateDiff(gate.getId(), path, null, assignee);
+        String sha256 = objectMapper.valueToTree(diff).path("artifactContext").path("contentSha256").asText();
+        var commandJson = objectMapper.createObjectNode();
+        commandJson.putObject("artifactContext").put("workspacePath", path).put("contentSha256", sha256);
+        commandJson.putObject("range").put("startLine", 2).put("startColumn", 1).put("endLine", 2).put("endColumn", 3);
+        commandJson.put("selectedText", "😀").put("body", "fix unicode").put("clientRequestId", UUID.randomUUID().toString());
+        var command = objectMapper.treeToValue(commandJson, CreateGateReviewCommentCommand.class);
+        var saved = service.create(gate.getId(), command, assignee);
+        assertEquals("RUN_ARTIFACT", objectMapper.valueToTree(saved).path("contextType").asText());
+        assertEquals(2, saved.getStartLine());
+        assertNull(saved.getRepositoryAlias());
+        var reply = service.reply(gate.getId(), saved.getId(), new CreateGateReviewReplyCommand("reply", UUID.randomUUID()), reviewer);
+        assertNotNull(reply.getId());
+        Files.delete(source);
+        setPhase(GateStatus.APPROVED);
+        assertEquals(saved.getId(), service.create(gate.getId(), command, assignee).getId());
+        var history = service.list(gate.getId(), assignee);
+        assertEquals("😀", history.getFirst().getSelectedText());
+        assertEquals("reply", history.getFirst().getReplies().getFirst().getBody());
+    }
+
+    @Test
+    void currentInputArtifactCanBeDiscussedWithoutSnapshotOrApprovalCycleIncludingFailedValidation() throws Exception {
+        String path = ".hgsdlc/nodes/approval/attempt-1/input.md";
+        run.setFlowSnapshotJson("{\"nodes\":[{\"id\":\"approval\",\"node_kind\":\"human_input\",\"allowed_roles\":[\"DEV\"]}]}");
+        runRepository.save(run);
+        gate.setGateKind(GateKind.HUMAN_INPUT);
+        gate.setStatus(GateStatus.AWAITING_INPUT);
+        gate.setPayloadJson("{\"human_input_artifacts\":[{\"workspace_path\":\"" + path + "\"}]}");
+        gateInstanceRepository.save(gate);
+        Files.createDirectories(tempDir.resolve(path).getParent());
+        Files.writeString(tempDir.resolve(path), "server input");
+        var source = gitReview.buildGateDiff(gate.getId(), path, null, assignee);
+        assertEquals(path, source.artifactContext().workspacePath());
+        var command = artifactCommand(path, "server input", "server", new SelectionRange(1,1,1,7), UUID.randomUUID());
+        var root = service.create(gate.getId(), command, assignee);
+        assertNull(root.getReviewCycleId());
+        assertTrue(cycles.findByGateId(gate.getId()).isEmpty());
+        setPhase(GateStatus.FAILED_VALIDATION);
+        assertNotNull(service.reply(gate.getId(), root.getId(), new CreateGateReviewReplyCommand("validation reply", UUID.randomUUID()), assignee));
+        assertThrows(ForbiddenException.class, () -> service.create(gate.getId(), artifactCommand(path, "server input", "server", new SelectionRange(1,1,1,7), UUID.randomUUID()), reviewer));
+        setPhase(GateStatus.SUBMITTED);
+        assertThrows(ConflictException.class, () -> service.reply(gate.getId(), root.getId(), new CreateGateReviewReplyCommand("late", UUID.randomUUID()), assignee));
+        assertEquals(root.getId(), service.create(gate.getId(), command, assignee).getId());
+        Files.delete(tempDir.resolve(path));
+        assertEquals("server", service.list(gate.getId(), assignee).getFirst().getSelectedText());
+    }
+
+    @Test
+    void explicitOlderSourceOnNewGateCreatesNewRootWithoutMovingOriginalHistory() throws Exception {
+        String path = ".hgsdlc/nodes/analyze/attempt-1/report.md";
+        exposeRunSource(path, "text");
+        var command = artifactCommand(path, "text", "text", new SelectionRange(1,1,1,5), UUID.randomUUID());
+        var old = service.create(gate.getId(), command, assignee);
+        setPhase(GateStatus.REWORK_REQUESTED);
+        var next = gateInstanceRepository.save(GateInstanceEntity.builder().id(UUID.randomUUID()).runId(run.getId())
+                .nodeExecutionId(UUID.randomUUID()).nodeId("approval").gateKind(GateKind.HUMAN_APPROVAL)
+                .assigneeRole("DEV").status(GateStatus.AWAITING_ASSIGNEE_DECISION)
+                .payloadJson(gate.getPayloadJson()).openedAt(Instant.now()).build());
+        var fresh = service.create(next.getId(), command, assignee);
+        assertNotEquals(old.getId(), fresh.getId());
+        assertEquals(next.getId(), fresh.getGateId());
+        assertEquals(path, fresh.getArtifactPath());
+        assertEquals(List.of(old.getId()), service.list(gate.getId(), assignee).stream().map(GateReviewCommentEntity::getId).toList());
+        assertEquals(List.of(fresh.getId()), service.list(next.getId(), assignee).stream().map(GateReviewCommentEntity::getId).toList());
+    }
+
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void preUpgradeCodeAndGeneralReceiptFingerprintsAndResponsesRemainReplayable(boolean code) throws Exception {
+        UUID request = UUID.fromString("00000000-0000-0000-0000-000000000011");
+        var command = code ? command(null, null, request, "HEAD", "main", "legacy") : new CreateGateReviewCommentCommand(null, null, null, null, null, null, null, null, null, "legacy", request);
+        var original = service.create(gate.getId(), command, assignee);
+        String legacyJson = "{\"expectedSlotVersion\":null,\"reviewerRole\":null,\"repositoryAlias\":null,\"filePath\":null,\"diffSide\":null,\"baseSha\":null,\"headSha\":null,\"range\":null,\"selectedText\":null,\"body\":\"legacy\",\"clientRequestId\":\"00000000-0000-0000-0000-000000000011\"}";
+        if (code) legacyJson = "{\"expectedSlotVersion\":null,\"reviewerRole\":null,\"repositoryAlias\":\"main\",\"filePath\":\"src/main.ts\",\"diffSide\":\"HEAD\",\"baseSha\":\"" + sha + "\",\"headSha\":\"" + sha + "\",\"range\":{\"startLine\":1,\"startColumn\":1,\"endLine\":1,\"endColumn\":8},\"selectedText\":\"snippet\",\"body\":\"legacy\",\"clientRequestId\":\"00000000-0000-0000-0000-000000000011\"}";
+        var receipt = receipts.findByIdempotencyKeyAndScope(request.toString(), "gate_review:comment:" + gate.getId() + ":" + assignee.getId()).orElseThrow();
+        String oldHash = ru.hgd.sdlc.domain.shared.util.ChecksumUtil.sha256(legacyJson);
+        assertEquals(oldHash, receipt.getRequestHash());
+        var oldResponse = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(receipt.getResponseJson());
+        oldResponse.remove(List.of("contextType", "artifactPath", "artifactContentSha256", "producerNodeId", "producerNodeExecutionId", "producerAttemptNo"));
+        receipt.setResponseJson(objectMapper.writeValueAsString(oldResponse));
+        receipts.saveAndFlush(receipt);
+        setPhase(GateStatus.APPROVED);
+        var replay = service.create(gate.getId(), command, assignee);
+        assertEquals(original.getId(), replay.getId());
+        assertEquals(code ? "CODE" : "GENERAL", objectMapper.valueToTree(replay).path("contextType").asText());
+    }
+
+    @Test
+    void artifactNewWritesRejectStaleInvisibleMalformedAndUnmatchedSource() throws Exception {
+        String path = ".hgsdlc/nodes/analyze/attempt-1/report.md";
+        exposeRunSource(path, "first\n😀 text\n");
+        var command = artifactCommand(path, "first\n😀 text\n", "first", new SelectionRange(1, 1, 1, 6), UUID.randomUUID());
+        Files.writeString(tempDir.resolve(path), "other\n😀 text\n");
+        assertTrue(assertThrows(ConflictException.class, () -> service.create(gate.getId(), command, assignee))
+                .getMessage().startsWith("STALE_ARTIFACT_SOURCE"));
+        var badSnippet = artifactCommand(path, "other\n😀 text\n", "first", new SelectionRange(1, 1, 1, 6), UUID.randomUUID());
+        assertThrows(ValidationException.class, () -> service.create(gate.getId(), badSnippet, assignee));
+        for (String invalid : List.of(".hgsdlc/../main/secret", ".hgsdlc/nodes//file", ".hgsdlc/nodes/./file", ".hgsdlc/a\\b", " .hgsdlc/a")) {
+            assertThrows(ValidationException.class, () -> service.create(gate.getId(), artifactCommand(invalid, "text", "text", new SelectionRange(1, 1, 1, 5), UUID.randomUUID()), assignee));
+        }
+        assertThrows(NotFoundException.class, () -> service.create(gate.getId(), artifactCommand(".hgsdlc/invisible.md", "text", "text", new SelectionRange(1, 1, 1, 5), UUID.randomUUID()), assignee));
+        var mixed = new CreateGateReviewCommentCommand(null, null, "main", "src/main.ts", "HEAD", sha, sha,
+                new SelectionRange(1, 1, 1, 6), "other", "mixed", UUID.randomUUID(), command.artifactContext());
+        assertThrows(ValidationException.class, () -> service.create(gate.getId(), mixed, assignee));
+        assertTrue(service.list(gate.getId(), assignee).isEmpty());
+    }
+
+    @Test
+    void artifactBinaryOversizedDeletedAndSymlinkSourcesCannotCreateNewRoots() throws Exception {
+        String path = ".hgsdlc/nodes/analyze/attempt-1/report.md";
+        exposeRunSource(path, "text");
+        var command = artifactCommand(path, "text", "text", new SelectionRange(1, 1, 1, 5), UUID.randomUUID());
+        Files.write(tempDir.resolve(path), new byte[]{0, 1, 2});
+        assertNull(gitReview.buildGateDiff(gate.getId(), path, null, assignee).artifactContext());
+        assertThrows(ValidationException.class, () -> service.create(gate.getId(), command, assignee));
+        Files.writeString(tempDir.resolve(path), "a".repeat(512_001));
+        assertTrue(gitReview.buildGateDiff(gate.getId(), path, null, assignee).tooLarge());
+        assertThrows(ValidationException.class, () -> service.create(gate.getId(), command, assignee));
+        Files.delete(tempDir.resolve(path));
+        assertThrows(NotFoundException.class, () -> service.create(gate.getId(), command, assignee));
+        Path outside = Files.createTempFile("outside-source", ".md");
+        try {
+            Files.writeString(outside, "text");
+            Files.createSymbolicLink(tempDir.resolve(path), outside);
+            assertThrows(ValidationException.class, () -> service.create(gate.getId(), command, assignee));
+        } finally { Files.deleteIfExists(outside); }
+        assertTrue(service.list(gate.getId(), assignee).isEmpty());
+    }
+
+    @Test
+    void concurrentArtifactRetriesCreateOneRootAndChangedPayloadConflicts() throws Exception {
+        String path = ".hgsdlc/nodes/analyze/attempt-1/report.md";
+        exposeRunSource(path, "text");
+        var command = artifactCommand(path, "text", "text", new SelectionRange(1, 1, 1, 5), UUID.randomUUID());
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            CountDownLatch ready = new CountDownLatch(2);
+            CountDownLatch start = new CountDownLatch(1);
+            var actions = List.of(1, 2).stream().map(index -> executor.submit(() -> {
+                ready.countDown(); assertTrue(start.await(10, TimeUnit.SECONDS));
+                return service.create(gate.getId(), command, assignee).getId();
+            })).toList();
+            assertTrue(ready.await(10, TimeUnit.SECONDS)); start.countDown();
+            assertEquals(actions.getFirst().get(20, TimeUnit.SECONDS), actions.getLast().get(20, TimeUnit.SECONDS));
+        }
+        var changed = new CreateGateReviewCommentCommand(null, null, null, null, null, null, null,
+                command.range(), command.selectedText(), "changed body", command.clientRequestId(), command.artifactContext());
+        assertThrows(ConflictException.class, () -> service.create(gate.getId(), changed, assignee));
+        for (var changedContext : List.of(
+                new CreateGateReviewCommentCommand.ArtifactContext(".hgsdlc/other.md", command.artifactContext().contentSha256()),
+                new CreateGateReviewCommentCommand.ArtifactContext(path, "0".repeat(64)))) {
+            var changedSource = new CreateGateReviewCommentCommand(null, null, null, null, null, null, null,
+                    command.range(), command.selectedText(), command.body(), command.clientRequestId(), changedContext);
+            assertThrows(ConflictException.class, () -> service.create(gate.getId(), changedSource, assignee));
+        }
+        var changedRange = new CreateGateReviewCommentCommand(null, null, null, null, null, null, null,
+                new SelectionRange(1,1,1,4), "tex", command.body(), command.clientRequestId(), command.artifactContext());
+        assertThrows(ConflictException.class, () -> service.create(gate.getId(), changedRange, assignee));
+        assertEquals(1, service.list(gate.getId(), assignee).size());
+        assignee.setEnabled(false);
+        assertThrows(ForbiddenException.class, () -> service.create(gate.getId(), command, assignee));
+    }
+
+    private void exposeRunSource(String path, String text) throws Exception {
+        gate.setPayloadJson("{\"human_approval_contract\":\"role_review_v1\",\"run_scope_changes\":[{\"path\":\"" + path + "\",\"status\":\"added\"}]}");
+        gateInstanceRepository.save(gate);
+        Files.createDirectories(tempDir.resolve(path).getParent());
+        Files.writeString(tempDir.resolve(path), text);
+    }
+
+    private CreateGateReviewCommentCommand artifactCommand(String path, String source, String selected,
+            SelectionRange range, UUID requestId) {
+        return new CreateGateReviewCommentCommand(null, null, null, null, null, null, null, range, selected, "artifact feedback", requestId,
+                new CreateGateReviewCommentCommand.ArtifactContext(path, ru.hgd.sdlc.domain.shared.util.ChecksumUtil.sha256(source)));
+    }
+
     @ParameterizedTest
     @EnumSource(value = GateStatus.class, names = {"AWAITING_ASSIGNEE_DECISION", "REVIEW_IN_PROGRESS", "AWAITING_FINAL_ASSIGNEE_DECISION"})
     void assigneeAndOperatorCommentInEveryOpenPhaseWithoutChangingGateOrCycle(GateStatus phase) {

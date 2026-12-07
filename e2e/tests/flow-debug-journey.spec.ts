@@ -49,6 +49,11 @@ test('debug draft follows rework back to the AI node and completes after approva
     await new GateConsole(page).requestRework('Review the changes and return to the approval gate.');
     await expect.poll(() => nodeAttempts(request, world, 'ai-create-files'), { timeout: 60_000 })
       .toBeGreaterThanOrEqual(2);
+    const rework = (await world.listAudit()).find(event => event.event_type === 'gate_rework_requested');
+    expect(rework?.payload).toMatchObject({
+      session_policy_requested: 'resume_previous_session',
+      session_policy_effective: 'resume_previous_session',
+    });
     await expect.poll(async () => {
       const run = await world.getRun();
       return run.status === 'waiting_gate' && run.current_gate?.gate_id !== firstGate

@@ -52,8 +52,6 @@ import java.util.stream.Collectors;
 public class GitReviewService {
     @org.springframework.beans.factory.annotation.Autowired
     private ActiveArtifactVersionResolver activeArtifactVersions;
-    private static final long MAX_RUN_SCOPE_GATE_FILE_BYTES = 512_000L;
-    private static final int BINARY_PROBE_BYTES = 8000;
     private static final Pattern FULL_OBJECT_ID_PATTERN = Pattern.compile("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})");
 
     private final ExecutionRunRepository runRepository;
@@ -412,47 +410,23 @@ public class GitReviewService {
         if (reviewEntry == null && !editableInputArtifact) {
             throw new NotFoundException("File not found: " + path);
         }
-        Path runRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
-        Path runScopeRoot = runWorkspacePaths.resolveRunScopeRoot(runRoot).toAbsolutePath().normalize();
-        Path resolved = runScopeRoot.resolve(relative).normalize();
-        if (!resolved.startsWith(runScopeRoot)) {
-            throw new ValidationException("path escapes run scope root");
-        }
-        if (!workspacePort.exists(resolved) || workspacePort.isDirectory(resolved)) {
-            if (reviewEntry != null && "deleted".equalsIgnoreCase(TextUtil.trimToNull(reviewEntry.status()))) {
-                return new GateDiffResult(gate.getId(), run.getId(), path, "", "", "", false, false, true);
-            }
-            throw new NotFoundException("File not found: " + path);
-        }
-        try {
-            Path trustedRunRoot = runRoot.toAbsolutePath().normalize();
-            if (!runScopeRoot.startsWith(trustedRunRoot)) {
-                throw new ValidationException("path escapes run scope root");
-            }
-            WorkspacePort.SecureReadResult file = workspacePort.readFileSecurely(
-                    trustedRunRoot,
-                    resolved,
-                    MAX_RUN_SCOPE_GATE_FILE_BYTES
-            );
-            if (file.size() > MAX_RUN_SCOPE_GATE_FILE_BYTES) {
-                return new GateDiffResult(gate.getId(), run.getId(), path, "", "", "", false, true);
-            }
-            if (isBinary(file.content())) {
-                return new GateDiffResult(gate.getId(), run.getId(), path, "", "", "", true, false);
-            }
-            return new GateDiffResult(
-                    gate.getId(),
-                    run.getId(),
-                    path,
-                    "",
-                    "",
-                    new String(file.content(), StandardCharsets.UTF_8)
-            );
-        } catch (WorkspacePort.SecureFileAccessUnavailableException ex) {
-            throw new ValidationException("Secure run-scope file access is unavailable");
-        } catch (IOException ex) {
-            throw new ValidationException("Failed to read run-scope file: " + path);
-        }
+        var producer = producerForRunPath(run, relative);
+        return new ru.hgd.sdlc.application.execution.support.RunArtifactSourceReader(workspacePort, runWorkspacePaths)
+                .read(gate.getId(), run, relative,
+                        reviewEntry != null && "deleted".equalsIgnoreCase(TextUtil.trimToNull(reviewEntry.status())),
+                        producer == null ? null : producer.getNodeId(), producer == null ? null : producer.getId(),
+                        producer == null ? null : producer.getAttemptNo());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository sourceExecutions;
+
+    private ru.hgd.sdlc.domain.execution.NodeExecutionEntity producerForRunPath(RunEntity run, String relative) {
+        String[] parts = relative.split("/", 4);
+        if (parts.length < 4 || !"nodes".equals(parts[0]) || !parts[2].matches("attempt-[1-9][0-9]*") || sourceExecutions == null) return null;
+        var candidates = sourceExecutions.findByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), parts[1]).stream()
+                .filter(execution -> ("attempt-" + execution.getAttemptNo()).equals(parts[2])).toList();
+        return candidates.size() == 1 ? candidates.getFirst() : null;
     }
 
     private List<RunScopeChangeEntry> applicableRunScopeReviewEntries(GateInstanceEntity gate, RunEntity run) {
@@ -479,16 +453,6 @@ public class GitReviewService {
         } catch (JsonProcessingException ex) {
             return false;
         }
-    }
-
-    private boolean isBinary(byte[] content) {
-        int probe = Math.min(content.length, BINARY_PROBE_BYTES);
-        for (int i = 0; i < probe; i++) {
-            if (content[i] == 0) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /** Working-tree changes against HEAD; used by gate review and gate payload building. */

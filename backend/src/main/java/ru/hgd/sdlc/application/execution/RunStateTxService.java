@@ -424,8 +424,10 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public GateActionResult submitGateInputDecision(GateInputTransitionCommand command) {
-        RunEntity run = getRun(command.runId());
-        GateInstanceEntity gate = getGate(command.gateId());
+        RunEntity run = runRepository.findByIdForUpdate(command.runId())
+                .orElseThrow(() -> new NotFoundException("Run not found"));
+        GateInstanceEntity gate = gateInstanceRepository.findByIdForUpdate(command.gateId())
+                .orElseThrow(() -> new NotFoundException("Gate not found"));
         NodeExecutionEntity execution = getNodeExecution(command.runId(), command.nodeExecutionId());
         if (command.expectedGateStatus() != GateStatus.AWAITING_INPUT
                 && command.expectedGateStatus() != GateStatus.FAILED_VALIDATION) {
@@ -686,6 +688,29 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity commitGateReworkTransition(GateReworkTransitionCommand command, GateDecisionExecution actor) {
+        return applyGateReworkTransition(command, actor);
+    }
+
+    /** Input Rework joins the gate lock held while its discussion and workspace are prepared. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public RunEntity commitInputGateReworkTransition(GateReworkTransitionCommand command, GateDecisionExecution actor) {
+        return applyGateReworkTransition(command, actor);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public <T> T withInputGateLock(UUID runId, UUID gateId, java.util.function.Supplier<T> action) {
+        // Match run -> gate ordering without loading a stale gate into this persistence context.
+        runRepository.findByIdForUpdate(runId)
+                .orElseThrow(() -> new NotFoundException("Run not found"));
+        var gate = gateInstanceRepository.findByIdForUpdate(gateId)
+                .orElseThrow(() -> new NotFoundException("Gate not found"));
+        if (gate.getGateKind() != GateKind.HUMAN_INPUT || !runId.equals(gate.getRunId())) {
+            throw new ConflictException("Gate is not an input gate of this run");
+        }
+        return action.get();
+    }
+
+    private RunEntity applyGateReworkTransition(GateReworkTransitionCommand command, GateDecisionExecution actor) {
         RunEntity run = getRun(command.runId());
         if (run.usesPerAttemptCheckpoints()) {
             run = runRepository.findByIdForUpdate(command.runId())

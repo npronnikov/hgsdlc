@@ -383,13 +383,21 @@ class GateReviewPersistenceTest {
         assertEquals(GateReviewSlotStatus.PENDING, slots.findByCycleId(cycle.getId()).getFirst().getStatus());
     }
 
-    @Test
-    void actualRunPurgeDeletesReviewDependentsAndRetainsOtherGate() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void actualRunPurgeDeletesReviewDependentsAndRetainsOtherGate(boolean artifact) {
         runs.save(run());
         GateReviewCycleEntity cycle = cycles.save(cycle());
         slots.save(slot(cycle.getId(), TeamRole.QA));
         GateReviewCommentEntity comment = comment(UUID.randomUUID(), UUID.randomUUID(), time);
         comment.setReviewCycleId(cycle.getId());
+        if (artifact) {
+            comment.setContextType("RUN_ARTIFACT");
+            comment.setRepositoryAlias(null); comment.setFilePath(null); comment.setDiffSide(null);
+            comment.setBaseSha(null); comment.setHeadSha(null);
+            comment.setArtifactPath(".hgsdlc/nodes/work/attempt-1/report.md");
+            comment.setArtifactContentSha256("a".repeat(64));
+        }
         comments.save(comment);
         var reply = GateReviewReplyEntity.builder().id(UUID.randomUUID()).gateId(gateId).rootCommentId(comment.getId())
                 .authorUserId(UUID.randomUUID()).authorUsername("reply author").authorRole("SA")

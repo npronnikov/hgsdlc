@@ -35,13 +35,16 @@ import type {
   TakeoverStartMode,
 } from '../model/types';
 
+const EMPTY_EDIT_BUFFER: EditBufferEntry = {};
+
 export interface UseGateBufferArgs {
   gate: Gate | null;
+  bufferContext?: string;
   run: GateRun | null;
   changes: GateChange[];
   runScopeChanges: GateChange[];
   isInput: boolean;
-  isApproval: boolean;
+  reworkResumeAvailable?: boolean;
   persistedCommentCount?: number;
   hasFileComments?: boolean;
   canUseRework: boolean;
@@ -80,7 +83,7 @@ export interface UseGateBufferResult {
   keepChanges: boolean;
   setKeepChanges: React.Dispatch<React.SetStateAction<boolean>>;
   reworkSessionPolicy: string;
-  setReworkSessionPolicy: React.Dispatch<React.SetStateAction<string>>;
+  setReworkSessionPolicy: (policy: string) => void;
   effectiveKeepChanges: boolean;
   reworkMode: 'keep' | 'discard';
   effectiveSessionPolicy: string;
@@ -117,10 +120,12 @@ export interface UseGateBufferResult {
 
 export function useGateBuffer({
   gate,
+  bufferContext = gate?.gate_id ?? '',
   run,
   changes,
   runScopeChanges,
   isInput,
+  reworkResumeAvailable,
   persistedCommentCount = 0,
   hasFileComments = false,
   canUseRework,
@@ -135,7 +140,10 @@ export function useGateBuffer({
   isIsolatedAttemptSessionMode,
 }: UseGateBufferArgs): UseGateBufferResult {
   const { t } = useTranslation();
-  const [gateBuffer, setGateBuffer] = useState<EditBufferEntry>({});
+  const [bufferState, setBufferState] = useState<{ context: string; value: EditBufferEntry }>(
+    () => ({ context: bufferContext, value: {} }),
+  );
+  const gateBuffer = bufferState.context === bufferContext ? bufferState.value : EMPTY_EDIT_BUFFER;
   const [approveComment, setApproveComment] = useState('');
   const [reworkComment, setReworkComment] = useState('');
   const [reworkInstruction, setReworkInstruction] = useState('');
@@ -155,7 +163,9 @@ export function useGateBuffer({
     instruction: '',
   });
   const [keepChanges, setKeepChanges] = useState(true);
-  const [reworkSessionPolicy, setReworkSessionPolicy] = useState('new_session');
+  const [selectedSessionPolicy, setReworkSessionPolicy] = useState<string>();
+  const defaultSessionPolicy = reworkResumeAvailable ? 'resume_previous_session' : 'new_session';
+  const reworkSessionPolicy = reworkResumeAvailable === false ? 'new_session' : selectedSessionPolicy ?? defaultSessionPolicy;
 
   const [activeActionPanel, setActiveActionPanel] = useState<ActionPanelKind>(null);
 
@@ -176,7 +186,7 @@ export function useGateBuffer({
     ? 'gate.rollbackDisabledByFileCommentsReason'
     : resolveReworkDiscardBlockedReason(reworkDiscardUnavailableReason, discardBlockedByRequests);
   const reworkDiscardBlocked = isDiscardPolicy && !effectiveDiscardAvailable;
-  const showSessionPolicySelector = effectiveKeepChanges && isIsolatedAttemptSessionMode;
+  const showSessionPolicySelector = effectiveKeepChanges && isIsolatedAttemptSessionMode && reworkResumeAvailable !== false;
   const effectiveSessionPolicy = !effectiveKeepChanges
     ? 'new_session'
     : isIsolatedAttemptSessionMode
@@ -194,7 +204,7 @@ export function useGateBuffer({
   }, [gate?.gate_id]);
 
   useEffect(() => {
-    setReworkSessionPolicy('new_session');
+    setReworkSessionPolicy(undefined);
   }, [gate?.gate_id]);
 
   useEffect(() => {
@@ -231,7 +241,10 @@ export function useGateBuffer({
 
   // ── buffer handlers ───────────────────────────────────────────────────────────
 
-  const handleBufferChange = useCallback((buf: EditBufferEntry) => setGateBuffer(buf || {}), []);
+  const handleBufferChange = useCallback((buf: EditBufferEntry) => {
+    setBufferState(previous => previous.context === bufferContext && previous.value === buf
+      ? previous : { context: bufferContext, value: buf || {} });
+  }, [bufferContext]);
 
   const bufferContentForArtifact = useCallback(
     (artifact: GateArtifact): string | undefined => {

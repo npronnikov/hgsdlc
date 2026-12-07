@@ -163,7 +163,8 @@ export function useGateActions({
       await reworkGate(gateId, {
         expectedGateVersion: gateExpectedVersion,
         comment: reworkComment,
-        instruction: composeReworkInstruction(reworkInstruction, inputReworkRequests ?? []),
+        instruction: reviewCommentsIncluded ? reworkInstruction : composeReworkInstruction(reworkInstruction, inputReworkRequests ?? []),
+        reviewCommentsIncluded,
         keepChanges: effectiveKeepChanges,
         sessionPolicy: effectiveSessionPolicy,
         reviewedArtifactVersionIds: [],

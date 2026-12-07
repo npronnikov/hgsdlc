@@ -24,6 +24,7 @@ import {
   configureMonacoThemes,
   getMonacoThemeName,
   useThemeMode,
+  MarkdownTable,
 } from '@shared/index';
 import { parseEditorPreview, wrapFrontmatterBlock } from '../model/skillFrontmatter';
 
@@ -70,7 +71,7 @@ export function SkillContentEditor(props: SkillContentEditorProps): JSX.Element 
         <pre className="frontmatter-block">{frontmatterBlock}</pre>
       )}
       {selectedFilePath === 'SKILL.md' ? (
-        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+        <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ table: MarkdownTable }}>
           {previewContent.body || ''}
         </ReactMarkdown>
       ) : (

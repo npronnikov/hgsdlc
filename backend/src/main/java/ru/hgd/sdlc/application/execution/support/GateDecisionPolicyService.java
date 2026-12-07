@@ -172,7 +172,7 @@ public class GateDecisionPolicyService {
             }
             sessionPolicyEffective = parseSessionPolicy(sessionPolicyRaw);
             if (sessionPolicyEffective == ReworkSessionPolicy.RESUME_PREVIOUS_SESSION) {
-                ensureResumeSessionExists(run, flowModel, transitionTarget);
+                requireReworkResumeAvailable(run, flowModel, transitionTarget);
             }
         }
 
@@ -194,7 +194,7 @@ public class GateDecisionPolicyService {
     }
 
     private boolean hasFileComments(List<GateReviewCommentEntity> comments) {
-        return comments.stream().anyMatch(comment -> TextUtil.trimToNull(comment.getFilePath()) != null);
+        return comments.stream().anyMatch(GateReviewCommentEntity::hasFileContext);
     }
 
     public void validateSubmitInputCommand(SubmitInputCommand command) {
@@ -313,22 +313,25 @@ public class GateDecisionPolicyService {
         }
     }
 
-    private void ensureResumeSessionExists(RunEntity run, FlowModel flowModel, String transitionTargetNodeId) {
+    public void requireReworkResumeAvailable(RunEntity run, FlowModel flowModel, String transitionTargetNodeId) {
         NodeModel transitionTarget = requireNode(flowModel, transitionTargetNodeId);
+        if (run.getAiSessionMode() == AiSessionMode.SHARED_RUN_SESSION) {
+            return;
+        }
         if (!NodeKind.AI.equals(normalizeNodeKind(transitionTarget))) {
             throw new ValidationException(
                     "session_policy=resume_previous_session is only available for AI rework targets"
             );
         }
-        boolean sessionExists = nodeExecutionRepository
-                .findFirstByRunIdAndNodeIdAndStatusAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(
-                        run.getId(),
-                        transitionTargetNodeId,
-                        NodeExecutionStatus.SUCCEEDED
-                )
-                .map(nodeExecution -> TextUtil.trimToNull(nodeExecution.getAgentSessionId()))
-                .isPresent();
-        if (!sessionExists) {
+        if (run.isDebugNewSessionPending()) {
+            throw new ValidationException("The next AI attempt after debug continuation requires a new session");
+        }
+        var previousAttempt = run.usesPerAttemptCheckpoints()
+                ? nodeExecutionRepository.findFirstByRunIdAndNodeIdAndCurrentLineTrueAndStatusOrderByAttemptNoDesc(
+                        run.getId(), transitionTargetNodeId, NodeExecutionStatus.SUCCEEDED)
+                : nodeExecutionRepository.findFirstByRunIdAndNodeIdAndStatusAndAgentSessionIdIsNotNullOrderByAttemptNoDesc(
+                        run.getId(), transitionTargetNodeId, NodeExecutionStatus.SUCCEEDED);
+        if (previousAttempt.map(NodeExecutionEntity::getAgentSessionId).map(TextUtil::trimToNull).isEmpty()) {
             throw new ValidationException(
                     "session_policy=resume_previous_session requested, but no previous AI session exists"
             );
