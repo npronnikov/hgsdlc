@@ -1055,24 +1055,30 @@ describe('HumanGatePanel — rework keep-vs-discard / session_policy (characteri
     expect(state.rework?.session_policy).toBe('new_session');
   });
 
-  it('isolated_attempt_sessions + keep changes: показывает селектор session policy, по умолчанию new_session', async () => {
+  it.each([
+    { scenario: 'resumes an available session by default', available: true, chooseNew: false, expected: 'resume_previous_session' },
+    { scenario: 'honors an explicit new session', available: true, chooseNew: true, expected: 'new_session' },
+    { scenario: 'starts a new session when resume is unavailable', available: false, chooseNew: false, expected: 'new_session' },
+  ])('approval rework in isolated attempts $scenario', async ({ available, chooseNew, expected }) => {
     const state = mockGateApi({
       run: baseRun({ ai_session_mode: 'isolated_attempt_sessions' }),
+      review: reviewFixture({ rework_resume_available: available }),
     });
     render(<HumanGatePanel runId="run-1" gateId="gate-1" />);
     await screen.findByText('src/a.js');
 
     await openGateMenuItem(/^rework$/i);
-    // Селектор session policy виден (keep changes по умолчанию true + isolated mode).
-    const combo = await screen.findByRole('combobox');
-    expect(combo).toBeInTheDocument();
+    expect(await screen.findByText(available ? 'Resume Previous Session' : 'Start New Session')).toBeVisible();
+    if (chooseNew) {
+      fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Coding agent session' }));
+      fireEvent.click(await screen.findByText('Start New Session'));
+    }
+    if (!available) expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByTestId('gate-rework-instruction'), { target: { value: 'please tweak' } });
     fireEvent.click(screen.getByTestId('gate-rework-confirm'));
 
-    await waitFor(() => expect(state.rework).toBeTruthy());
-    expect(state.rework?.keep_changes).toBe(true);
-    expect(state.rework?.session_policy).toBe('new_session');
+    await waitFor(() => expect(state.rework).toMatchObject({ keep_changes: true, session_policy: expected }));
   });
 
   it('shared_run_session + keep changes: session policy фиксирована (селектор скрыт), resume_previous_session', async () => {
@@ -1100,8 +1106,8 @@ describe('HumanGatePanel — rework keep-vs-discard / session_policy (characteri
 describe('HumanGatePanel optional role review', () => {
   beforeEach(async () => { await i18n.changeLanguage('en'); vi.mocked(apiRequest).mockReset(); });
   it.each(['approve', 'rework'] as const)('keeps direct %s and optionally starts one review in its own action panel', async (action) => {
-    const review = reviewFixture(); review.permissions.can_start_review = true;
-    const state = mockGateApi({ review });
+    const review = reviewFixture({ rework_resume_available: true }); review.permissions.can_start_review = true;
+    const state = mockGateApi({ review, run: baseRun({ ai_session_mode: 'isolated_attempt_sessions' }) });
     const onResolved = vi.fn();
     render(<HumanGatePanel runId="run-1" gateId="gate-1" onResolved={onResolved} />);
     await screen.findByText('src/a.js');
@@ -1120,7 +1126,9 @@ describe('HumanGatePanel optional role review', () => {
     await screen.findByRole('img', { name: 'QA: Pending' });
     expect(onResolved).not.toHaveBeenCalled();
     const start = state.calls.find(([path]) => path.endsWith('/start-review'));
-    expect(JSON.parse(String((start?.[1] as { body: string }).body))).toMatchObject({ initial_verdict: action.toUpperCase() });
+    const body = JSON.parse(String((start?.[1] as { body: string }).body));
+    expect(body.initial_verdict).toBe(action.toUpperCase());
+    if (action === 'rework') expect(body.rework.session_policy).toBe('resume_previous_session');
     expect(screen.queryByRole('button', { name: /send for review/i })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Human Takeover' })).toBeNull();
   });

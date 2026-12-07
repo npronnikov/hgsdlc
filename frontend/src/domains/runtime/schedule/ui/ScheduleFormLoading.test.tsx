@@ -59,7 +59,7 @@ describe('schedule form loading', () => {
     expect(apiRequest).not.toHaveBeenCalled();
     act(() => vm.form.setFieldsValue({ cron_expr: '0 0 * * * *', env: { TOKEN: 'edited' } }));
     await act(async () => details.reject(new Error('Flow unavailable')));
-    expect(await screen.findByText('Required data could not be loaded. Saving is unavailable.')).toBeVisible();
+    await waitFor(() => expect(screen.getByText('Required data could not be loaded. Saving is unavailable.')).toBeVisible());
     expect(vm.form.getFieldValue('env')).toEqual({ TOKEN: 'edited', EXTRA: 'value-b' });
     expect(vm.form.getFieldValue('repository_aliases')).toEqual(['backend']);
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));

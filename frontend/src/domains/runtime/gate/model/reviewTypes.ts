@@ -62,6 +62,7 @@ export interface GateReviewState {
   slots: GateReviewSlot[];
 }
 export interface GateReview extends GateReviewState {
+  rework_resume_available?: boolean;
   assignee_roles?: ReviewRole[];
   role_candidates?: { user_id: string; role: ReviewRole; username: string; display_name?: string | null }[];
   gate: { id: string; run_id: string; node_id: string; node_execution_id: string;

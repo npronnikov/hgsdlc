@@ -212,9 +212,9 @@ describe('McpServersSection', () => {
 
     await user.click(await screen.findByRole('button', { name: 'New MCP server' }));
     await user.clear(screen.getByLabelText('Server name'));
-    await user.type(screen.getByLabelText('Server name'), 'filesystem');
+    await user.paste('filesystem');
     await user.clear(screen.getByLabelText('Command'));
-    await user.type(screen.getByLabelText('Command'), 'uvx');
+    await user.paste('uvx');
     await user.click(screen.getByRole('combobox', { name: 'Preview mode' }));
     await user.click(await screen.findByText('Codex'));
 

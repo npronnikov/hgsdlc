@@ -32,6 +32,11 @@ bench:
   scheduler:
     enabled: false
 
+benchmark:
+  # Тесты диспетчера вызывают tick() сами. Фоновое автосогласование меняет
+  # состояние открытого gate между HTTP-запросами в тестах прав доступа.
+  dispatch-initial-delay-ms: 86400000
+
 runtime:
   queued-run-initial-delay-ms: 86400000
   # Фоновый dispatch-тик RunScheduleDispatchJob подхватывает due-расписания,
