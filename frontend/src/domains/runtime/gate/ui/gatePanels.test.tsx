@@ -134,14 +134,17 @@ describe('selected gate persisted comments and10.3 integration', () => {
 
     const { rerender } = render(<GatePanel runId="run-1" gateId="gate-1" active />);
     await screen.findByText('1 file changed');
-    const refreshBefore = Number(screen.getByTestId('workbench').getAttribute('data-refresh-key'));
+    const workbench = await screen.findByTestId('workbench');
+    const refreshBefore = Number(workbench.getAttribute('data-refresh-key'));
 
     rerender(<GatePanel runId="run-1" gateId="gate-1" active={false} />);
     changedFiles = 2;
     rerender(<GatePanel runId="run-1" gateId="gate-1" active />);
 
     await screen.findByText('2 files changed');
-    expect(Number(screen.getByTestId('workbench').getAttribute('data-refresh-key'))).toBeGreaterThan(refreshBefore);
+    await waitFor(() => {
+      expect(Number(screen.getByTestId('workbench').getAttribute('data-refresh-key'))).toBeGreaterThan(refreshBefore);
+    });
   });
   it('reviewer saves immediately, freezes context over file switch, refreshes claimed owner, observes list and never resolves', async () => {
     const onResolved = vi.fn(); render(<GatePanel runId="run-1" gateId="gate-1" onResolved={onResolved} />);

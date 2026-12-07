@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { TESTIDS } from '../../frontend/src/shared/testids/testids';
 
 export class GateConsole {
@@ -8,18 +8,12 @@ export class GateConsole {
     this.page = page;
   }
 
-  // Пункты Actions-меню с вариантами (approve/rework/takeover) открывают подменю
-  // наведением, но hover сразу после открытия меню не срабатывает (анимация меню
-  // «съедает» mouseenter и повторного события нет) — переповторяем hover, пока
-  // подменю не появится, затем кликаем пункт (click сам ждёт видимости).
   private async openSubmenu(parent: Locator, item: Locator): Promise<void> {
-    for (let attempt = 0; !(await item.isVisible().catch(() => false)); attempt++) {
-      if (attempt >= 10) {
-        throw new Error('submenu did not open after repeated hover');
-      }
-      await parent.hover();
-      await this.page.waitForTimeout(200);
-    }
+    const menu = this.page.locator('.gate-review-actions-menu:visible');
+    await expect(menu).toBeVisible();
+    // При раскрытии меню строки смещаются и могут уйти из-под курсора после hover.
+    await expect(menu).not.toHaveClass(/ant-slide-(up|down)-(appear|enter)/);
+    await parent.hover();
     await item.click();
   }
 

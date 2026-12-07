@@ -13,14 +13,18 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.MediaType;
+import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
+import org.springframework.scheduling.support.ScheduledMethodRunnable;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpCapacityScheduler;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
@@ -168,7 +172,9 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
             assertTrue(probe.turns(claimedRunId).isEmpty());
             assertTrue(probe.turns(runId).isEmpty());
             probe.capacity = true;
-            awaitStatus(freshRuns, runId, RunStatus.WAITING_GATE);
+            retryQueuedRuns(restarted);
+            var waiting = freshRuns.findById(runId).orElseThrow();
+            assertEquals(RunStatus.WAITING_GATE, waiting.getStatus(), waiting.getErrorMessage());
             assertEquals(List.of(2), probe.turns(runId));
             var second = openGate(runId);
             secondGateId = second.getId();
@@ -192,8 +198,9 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
                     objectMapper.readTree("{\"answer\":\"owner\"}"), actor);
             assertQueued(freshRuns, runId, secondGateId);
             probe.capacity = true;
-            awaitStatus(freshRuns, runId, RunStatus.COMPLETED);
+            retryQueuedRuns(restarted);
             var terminal = freshRuns.findById(runId).orElseThrow();
+            assertEquals(RunStatus.COMPLETED, terminal.getStatus(), terminal.getErrorMessage());
             var attempts = executions.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "work");
             assertEquals(1, attempts.size());
             var completed = attempts.getFirst();
@@ -662,20 +669,22 @@ class AiClarificationRestartIntegrationTest extends RuntimeIntegrationTestBase {
         assertEquals(gateId, run.getQueuedGateId());
     }
 
-    private static void awaitStatus(ExecutionRunRepository runs, UUID runId, RunStatus status) throws InterruptedException {
-        long deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();
-        while (System.nanoTime() < deadline && runs.findById(runId).orElseThrow().getStatus() != status) {
-            Thread.sleep(50);
-        }
-        var run = runs.findById(runId).orElseThrow();
-        assertEquals(status, run.getStatus(), run.getErrorMessage());
+    private static void retryQueuedRuns(ApplicationContext context) {
+        // Drive the registered retry after releasing capacity. The test executor runs the worker inline.
+        var scheduler = context.getBean(AcpCapacityScheduler.class);
+        var tasks = context.getBean(ScheduledAnnotationBeanPostProcessor.class).getScheduledTasks();
+        var retries = tasks.stream().map(task -> task.getTask().getRunnable())
+                .filter(task -> task instanceof ScheduledMethodRunnable method
+                        && method.getTarget() == scheduler && method.getMethod().getName().equals("promoteOnTick"))
+                .toList();
+        assertEquals(1, retries.size(), "Expected exactly one scheduled AcpCapacityScheduler.promoteOnTick task");
+        retries.getFirst().run();
     }
 
     private static org.springframework.context.ConfigurableApplicationContext restart() {
         return new SpringApplicationBuilder(HgdSdlcApplication.class, RuntimeIntegrationTestConfig.class,
                 ClarificationTestConfig.class).profiles("test").run("--spring.datasource.url=" + DATABASE,
-                "--server.port=0", "--spring.main.banner-mode=off",
-                "--runtime.queued-run-initial-delay-ms=100", "--runtime.queued-run-retry-ms=100");
+                "--server.port=0", "--spring.main.banner-mode=off");
     }
 
     @TestConfiguration

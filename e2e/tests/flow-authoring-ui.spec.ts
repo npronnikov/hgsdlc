@@ -80,3 +80,36 @@ test('configurator creates and publishes a Flow in graph UI, then starts its nex
     }).toBe(true);
   });
 });
+
+test('flow editor keeps unsaved changes until the author confirms navigation', async ({ page }) => {
+  const catalogHash = '#/flows?codingAgent=claude';
+  await page.goto('/' + catalogHash);
+  const create = page.getByRole('link', { name: 'New Flow' });
+  await create.click();
+  const id = page.getByRole('textbox', { name: 'Flow ID' });
+  await id.fill('unsaved-flow');
+  const unloadWarning = page.waitForEvent('dialog').then(async (dialog) => {
+    await dialog.dismiss();
+    return dialog.type();
+  });
+  await page.evaluate(() => window.location.reload());
+  expect(await unloadWarning).toBe('beforeunload');
+  const warning = page.getByRole('dialog', { name: 'Leave the flow editor?' });
+  const catalog = page.locator('.hg-breadcrumbs').getByRole('link', { name: 'Flows', exact: true });
+  await catalog.click();
+  await expect(warning).toBeVisible();
+  await expect(page).toHaveURL(/#\/flows\/create$/);
+  await warning.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(id).toHaveValue('unsaved-flow');
+
+  await page.goBack();
+  await expect(warning).toBeVisible();
+  await warning.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(page).toHaveURL((url) => url.hash === catalogHash);
+  await expect(create).toBeVisible();
+  await page.goForward();
+  await expect(page).toHaveURL(/#\/flows\/create$/);
+  await expect(id).toHaveValue('');
+  await catalog.click();
+  await expect(page).toHaveURL((url) => url.hash === catalogHash);
+});

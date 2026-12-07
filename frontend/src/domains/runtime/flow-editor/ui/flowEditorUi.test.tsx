@@ -138,6 +138,7 @@ vi.mock('react-router-dom', async () => {
   const actual = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
   return {
     ...actual,
+    useBlocker: () => ({ state: 'unblocked' }),
     useLocation: () => ({ pathname: `/flows/${testState.flowId}` }),
     useNavigate: () => vi.fn(),
     useParams: () => ({ flowId: testState.flowId }),
@@ -211,6 +212,7 @@ type CanvasNodeProbe = {
 
 function buildEditor(direction: EdgeDirection, overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
+    hasUnsavedChanges: () => false,
     flowMeta: {
       flowId: 'demo-flow',
       canonicalName: 'demo-flow@1.0',
@@ -422,6 +424,17 @@ describe('FlowEditorPage graph canvas', () => {
     rerender(<FlowEditorPage />);
     act(() => vi.advanceTimersByTime(1000));
     expect(importFlowYaml).not.toHaveBeenCalled();
+  });
+
+  it('keeps an unapplied YAML edit in the leave check when switching back to the graph', () => {
+    const hasUnsavedChanges = vi.fn(() => false);
+    testState.editor = buildEditor('TB', { showYaml: true, hasUnsavedChanges });
+    const { rerender } = render(<FlowEditorPage />);
+    const onChange = testState.monacoProps.at(-1)?.onChange as (value: string) => void;
+    act(() => onChange('nodes: ['));
+    testState.editor = { ...testState.editor, showYaml: false };
+    rerender(<FlowEditorPage />);
+    expect(hasUnsavedChanges).toHaveBeenLastCalledWith('nodes: [');
   });
 
   it('cancels pending YAML auto-apply on a route change during editing', () => {
@@ -776,7 +789,7 @@ describe('FlowEditorPage graph canvas', () => {
     expect(setIsEditing).not.toHaveBeenCalled();
   });
 
-  it('preserves a newer graph draft when the older save response arrives', async () => {
+  it.each(['graph', 'catalog'])('preserves a newer %s edit when the older save response arrives', async (edit) => {
     let resolveSave!: (value: boolean) => void;
     let graphYaml = 'id: demo-flow\ntitle: saved v1\n';
     const pendingSave = new Promise<boolean>((resolve) => { resolveSave = resolve; });
@@ -804,9 +817,12 @@ describe('FlowEditorPage graph canvas', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(saveFlow).toHaveBeenCalledTimes(1));
 
-    graphYaml = 'id: demo-flow\ntitle: unsaved v2\n';
+    if (edit === 'graph') graphYaml = 'id: demo-flow\ntitle: unsaved v2\n';
+    const unsavedGraph = graphYaml;
     testState.editor = buildEditor('TB', {
       canManageCatalog: true,
+      flowMeta: { flowId: 'demo-flow', canonicalName: 'demo-flow@1.0', scope: 'organization',
+        teamCode: edit === 'catalog' ? 'another-team' : undefined },
       buildFlowYaml: vi.fn(() => graphYaml),
       saveFlow,
       setIsEditing,
@@ -814,7 +830,7 @@ describe('FlowEditorPage graph canvas', () => {
     rerender(<FlowEditorPage />);
     await act(async () => resolveSave(true));
 
-    expect(graphYaml).toBe('id: demo-flow\ntitle: unsaved v2\n');
+    expect(graphYaml).toBe(unsavedGraph);
     expect(setIsEditing).not.toHaveBeenCalled();
   });
 
