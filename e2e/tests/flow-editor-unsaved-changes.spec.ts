@@ -43,6 +43,34 @@ test('a native hash change can be cancelled and retried without losing the draft
   await expect(page).toHaveURL(/#\/flows(?:\?|$)/);
 });
 
+test('rapid native hash changes restore the draft on cancel and replay the full traversal on discard', async ({ page }) => {
+  await page.goto('/#/flows');
+  await page.getByRole('link', { name: 'New Flow' }).click();
+  const id = page.getByRole('textbox', { name: 'Flow ID' });
+  await id.fill('rapid-hash-edit');
+  const editorUrl = page.url();
+  const changeHashes = () => page.evaluate(() => {
+    location.hash = '#/projects';
+    location.hash = '#/overview';
+  });
+
+  await changeHashes();
+  const dialog = leaveDialog(page);
+  await dialog.getByRole('button', { name: 'Keep editing' }).click();
+  await expect(page).toHaveURL(editorUrl);
+  await expect(id).toHaveValue('rapid-hash-edit');
+
+  await changeHashes();
+  await dialog.getByRole('button', { name: 'Discard changes' }).click();
+  await expect(page).toHaveURL(/#\/overview$/);
+  await expect(id).toBeHidden();
+  await page.goBack();
+  await expect(page.getByRole('button', { name: /New project/ })).toBeVisible();
+  await page.goBack();
+  await expect(page).toHaveURL(editorUrl);
+  await expect(id).toHaveValue('');
+});
+
 test('cancelling a native hash replacement preserves the editor entry and confirming replaces it', async ({ page }) => {
   await page.goto('/#/flows?codingAgent=claude');
   const create = page.getByRole('link', { name: 'New Flow' });

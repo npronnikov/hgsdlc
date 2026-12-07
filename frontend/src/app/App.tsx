@@ -10,18 +10,20 @@ import { AppRoutes } from './routes';
 // and let the router perform the requested REPLACE after confirmation.
 function readHistoryEntry() {
   const navigation = (window as Window & {
-    navigation?: { currentEntry?: { key: string } };
+    navigation?: { currentEntry?: { index: number } };
   }).navigation;
   return {
     href: window.location.href,
     state: window.history.state,
-    key: navigation?.currentEntry?.key,
+    index: navigation?.currentEntry?.index,
     length: window.history.length,
   };
 }
 
 let currentEntry = readHistoryEntry();
+let pendingPop: number | undefined;
 window.addEventListener('popstate', event => {
+  window.clearTimeout(pendingPop);
   if (event.state?.idx != null) {
     currentEntry = readHistoryEntry();
     return;
@@ -29,19 +31,20 @@ window.addEventListener('popstate', event => {
   event.stopImmediatePropagation();
   const previous = currentEntry;
   const nativeEntry = readHistoryEntry();
-  // The Navigation API keeps the entry key on replace, even with forward history.
-  const replaced = nativeEntry.key !== undefined
-    ? nativeEntry.key === previous.key
-    : nativeEntry.length === previous.length;
-  window.setTimeout(() => {
+  // Measure from the last indexed entry. A burst can skip several entries,
+  // and Back can revisit a skipped entry in the opposite direction.
+  const delta = nativeEntry.index != null && previous.index != null
+    ? nativeEntry.index - previous.index
+    : nativeEntry.length < previous.length ? 1 : nativeEntry.length - previous.length;
+  pendingPop = window.setTimeout(() => {
     if (window.location.href !== nativeEntry.href) return;
-    if (replaced) {
+    if (delta === 0) {
       const destination = window.location.hash.slice(1);
       window.history.replaceState(previous.state, '', previous.href);
       void router.navigate(destination.startsWith('/') ? destination : '/' + destination, { replace: true });
       return;
     }
-    const state = { ...event.state, idx: (previous.state?.idx ?? 0) + 1 };
+    const state = { ...event.state, idx: (previous.state?.idx ?? 0) + delta };
     window.history.replaceState(state, '', nativeEntry.href);
     window.dispatchEvent(new PopStateEvent('popstate', { state }));
   });
