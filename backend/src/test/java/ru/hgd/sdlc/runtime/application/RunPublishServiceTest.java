@@ -79,7 +79,7 @@ class RunPublishServiceTest {
             ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
             List<String> command = request.command();
             if (command.contains("merge-base")) {
-                return fail("target moved");
+                return exitOne("target moved");
             }
             return gitResult(request.command());
         });
@@ -134,7 +134,7 @@ class RunPublishServiceTest {
             ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
             List<String> command = request.command();
             if (command.contains("merge-base")) {
-                return fail("target moved");
+                return exitOne("target moved");
             }
             return gitResult(request.command());
         });
@@ -248,7 +248,7 @@ class RunPublishServiceTest {
             ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
             List<String> command = request.command();
             if (command.stream().anyMatch(part -> part.contains("HEAD:main"))) {
-                return fail("non-fast-forward");
+                return exitOne("non-fast-forward");
             }
             return gitResult(request.command());
         });
@@ -779,7 +779,7 @@ class RunPublishServiceTest {
         Mockito.when(processExecutionPort.execute(ArgumentMatchers.any())).thenAnswer(invocation -> {
             ProcessExecutionPort.ProcessExecutionRequest request = invocation.getArgument(0);
             if (request.command().contains("rev-parse") && request.command().contains("--is-inside-work-tree")) {
-                return request.workingDirectory().equals(backRoot) ? ok() : fail("not a git repository");
+                return request.workingDirectory().equals(backRoot) ? ok() : exitOne("not a git repository");
             }
             return gitResult(request.command());
         });
@@ -1372,14 +1372,14 @@ class RunPublishServiceTest {
     }
 
     private ProcessExecutionPort.ProcessExecutionResult gitResult(List<String> command) {
-        return command.contains("--quiet") && command.contains("diff") ? fail("") : ok();
+        return command.contains("--quiet") && command.contains("diff") ? exitOne("") : ok();
     }
 
     private ProcessExecutionPort.ProcessExecutionResult ok() {
         return new ProcessExecutionPort.ProcessExecutionResult(0, "ok", "", "stdout", "stderr");
     }
 
-    private ProcessExecutionPort.ProcessExecutionResult fail(String stderr) {
+    private ProcessExecutionPort.ProcessExecutionResult exitOne(String stderr) {
         return new ProcessExecutionPort.ProcessExecutionResult(1, "", stderr, "stdout", "stderr");
     }
 

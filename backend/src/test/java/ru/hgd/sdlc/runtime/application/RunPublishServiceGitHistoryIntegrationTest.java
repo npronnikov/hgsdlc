@@ -210,6 +210,7 @@ class RunPublishServiceGitHistoryIntegrationTest {
                 .prStatus(RunPublishStatus.SUCCEEDED).publishCommitSha(changed.commitB).prUrl(url).prNumber(7).build();
         Mockito.when(changed.repositoryStates.findByRunIdAndAlias(runId, "main")).thenReturn(Optional.of(stored));
 
+        stubPrState(changed, url, 7, new PrState(false, false, null));
         changed.service.publishRun(runId);
 
         Mockito.verify(changed.sync).pushWorkBranch(changed.run, changed.repository, "origin");
@@ -237,6 +238,129 @@ class RunPublishServiceGitHistoryIntegrationTest {
         Mockito.verify(fixture.sync, Mockito.never()).pushWorkBranch(Mockito.any(), Mockito.any(), Mockito.any());
         Mockito.verify(fixture.pipeline).markPublishPrSucceeded(runId, url, 7);
         Mockito.verify(fixture.pipeline).markPublishAwaitingMerge(runId);
+    }
+
+    @Test
+    void retryAfterSquashRecreatesOnlyRejectedPrWhenTargetAdvanced() throws Exception {
+        Fixture a = fixture(true);
+        Fixture b = fixture(true);
+        UUID runId = a.run.getId();
+        a.run.setStatus(RunStatus.PUBLISH_FAILED);
+        RunRepositoryWorkspace second = new RunRepositoryWorkspace(runId, "docs", b.root,
+                "https://example.com/docs.git", "main", "work/test", b.repository.baseHeadSha());
+        Mockito.when(a.workspaces.repositoriesForRun(a.run)).thenReturn(List.of(a.repository, second));
+        squashAndAdvanceTarget(a);
+        storedPr(a, "main", a.commitC, 7, new PrState(true, true, null));
+        storedPr(a, "docs", b.commitC, 8, new PrState(false, true, null));
+
+        a.service.publishRun(runId);
+
+        Mockito.verify(a.sync, Mockito.never()).pushWorkBranch(a.run, a.repository, "origin");
+        Mockito.verify(a.sync).pushWorkBranch(a.run, second, "origin");
+        Mockito.verify(a.prService).createOrFindPullRequest(Mockito.eq(second.repoUrl()), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(a.prService, Mockito.never()).createOrFindPullRequest(Mockito.eq(a.repository.repoUrl()),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(a.pipeline).appendPublishAuditEvent(runId, "publish_stale_pr_recreated",
+                Map.of("stale_pr_url", "https://example.com/pr/8"));
+        Mockito.verify(a.pipeline, Mockito.never()).appendPublishAuditEvent(runId, "publish_stale_pr_recreated",
+                Map.of("stale_pr_url", "https://example.com/pr/7"));
+        Mockito.verify(a.pipeline).markPublishPrSucceeded(runId, "https://example.com/pr/1", 1);
+        Mockito.verify(a.pipeline).markPublishAwaitingMerge(runId);
+    }
+
+    @Test
+    void newWorkAfterMergedPrGetsANewPr() throws Exception {
+        Fixture f = fixture(true);
+        squashAndAdvanceTarget(f);
+        storedPr(f, "main", f.commitC, 7, new PrState(true, true, null));
+        Files.writeString(f.root.resolve("extra.txt"), "new work");
+        git(f.root, "add", ".");
+        git(f.root, "commit", "-m", "new work");
+
+        f.service.publishRun(f.run.getId());
+
+        Mockito.verify(f.sync).pushWorkBranch(f.run, f.repository, "origin");
+        Mockito.verify(f.pipeline).markPublishPrSucceeded(f.run.getId(), "https://example.com/pr/1", 1);
+        Mockito.verify(f.pipeline, Mockito.never()).appendPublishAuditEvent(Mockito.any(),
+                Mockito.eq("publish_stale_pr_recreated"), Mockito.any());
+    }
+
+    @Test
+    void retryWithUnreadableHeadCanPublishAfterGitRecovers() throws Exception {
+        Fixture f = fixture(true);
+        storedPr(f, "main", f.commitC, 7, new PrState(false, false, null));
+        git(f.root, "update-ref", "-d", "refs/heads/work/test");
+
+        f.service.publishRun(f.run.getId());
+
+        Mockito.verify(f.pipeline).markPublishFailed(Mockito.eq(f.run.getId()), Mockito.eq("commit"),
+                Mockito.eq("FINAL_COMMIT_SHA_MISSING"), Mockito.anyString());
+        Mockito.verify(f.sync, Mockito.never()).pushWorkBranch(Mockito.any(), Mockito.any(), Mockito.any());
+        git(f.root, "update-ref", "refs/heads/work/test", f.commitC);
+        f.service.publishRun(f.run.getId());
+        Mockito.verify(f.pipeline).markPublishPrSucceeded(f.run.getId(), "https://example.com/pr/7", 7);
+    }
+
+    @Test
+    void targetOnlyCommitDoesNotMakeAnEmptyWorkBranchPublishable() throws Exception {
+        Fixture f = fixture(false);
+        git(f.root, "checkout", "main");
+        Files.writeString(f.root.resolve("target-only.txt"), "target only");
+        git(f.root, "add", ".");
+        git(f.root, "commit", "-m", "advance target");
+        git(f.root, "checkout", "work/test");
+
+        f.service.publishRun(f.run.getId());
+
+        Mockito.verify(f.pipeline).markPublishCompleted(f.run.getId());
+        Mockito.verify(f.sync, Mockito.never()).pushWorkBranch(Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verifyNoInteractions(f.prService);
+    }
+
+    @Test
+    void unavailablePrStateKeepsPreviousShaWhenHeadAdvanced() throws Exception {
+        Fixture f = fixture(true);
+        UUID id = f.run.getId();
+        String url = "https://example.com/pr/7";
+        storedPr(f, "main", f.commitB, 7, new PrState(false, false, null));
+        Mockito.when(f.prService.fetchPrState(Mockito.any(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any())).thenThrow(new IOException("SCM unavailable"));
+
+        f.service.publishRun(id);
+
+        Mockito.verify(f.pipeline).markPublishFailed(Mockito.eq(id), Mockito.eq("create_pr"),
+                Mockito.eq("PR_STATE_UNAVAILABLE"), Mockito.anyString());
+        Mockito.verify(f.repositoryStates, Mockito.never()).updatePublishState(Mockito.eq(id), Mockito.eq("main"),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.eq(f.commitC), Mockito.eq(url), Mockito.eq(7));
+        Mockito.verify(f.sync, Mockito.never()).pushWorkBranch(Mockito.any(), Mockito.any(), Mockito.any());
+    }
+
+    private void squashAndAdvanceTarget(Fixture f) throws Exception {
+        git(f.root, "checkout", "main");
+        git(f.root, "merge", "--squash", "work/test");
+        git(f.root, "commit", "-m", "squash work");
+        Files.writeString(f.root.resolve("unrelated.txt"), "target only");
+        git(f.root, "add", ".");
+        git(f.root, "commit", "-m", "advance target");
+        git(f.root, "checkout", "work/test");
+    }
+
+    private void storedPr(Fixture f, String alias, String sha, int number, PrState state) throws Exception {
+        String url = "https://example.com/pr/" + number;
+        RunRepositoryEntity row = RunRepositoryEntity.builder().runId(f.run.getId()).alias(alias)
+                .publishStatus(RunPublishStatus.SUCCEEDED).pushStatus(RunPublishStatus.SUCCEEDED)
+                .prStatus(state.closed() && !state.merged() ? RunPublishStatus.FAILED : RunPublishStatus.SUCCEEDED)
+                .publishCommitSha(sha).prUrl(url).prNumber(number).build();
+        Mockito.when(f.repositoryStates.findByRunIdAndAlias(f.run.getId(), alias)).thenReturn(Optional.of(row));
+        stubPrState(f, url, number, state);
+    }
+
+    private void stubPrState(Fixture f, String url, int number, PrState state) throws Exception {
+        PrCoordinates coordinates = new PrCoordinates("owner", "repo", number);
+        Mockito.when(f.prService.parsePrUrl(url)).thenReturn(coordinates);
+        Mockito.when(f.prService.fetchPrState(Mockito.eq(coordinates), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any())).thenReturn(state);
     }
 
     private Fixture fixture(boolean addWorkCommits) throws Exception {

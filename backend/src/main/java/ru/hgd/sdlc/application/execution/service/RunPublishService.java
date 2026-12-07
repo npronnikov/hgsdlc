@@ -255,7 +255,8 @@ public class RunPublishService {
         configureLocalGitIdentity(run, repositories);
 
         ProjectPublicationTemplatesResult templates = projectPublicationTemplateService.resolveEffectiveTemplates(run.getProjectId());
-        Map<String, String> publishCommitShas = createFinalCommits(run, repositories, templates);
+        Map<String, PreviousPr> previousPrs = new HashMap<>();
+        Map<String, String> publishCommitShas = createFinalCommits(run, repositories, templates, previousPrs);
         publishPipelineTxService.markPublishCommitSucceeded(runId, publishCommitShas.values().stream().findFirst().orElse(null));
 
         if (run.getPublishMode() == RunPublishMode.LOCAL) {
@@ -264,9 +265,10 @@ public class RunPublishService {
         }
         for (RunRepositoryWorkspace repository : repositories) {
             String sha = publishCommitShas.get(repository.alias());
+            PreviousPr previous = previousPrs.get(repository.alias());
             boolean publishChanges;
             try {
-                publishChanges = hasPublishChanges(run, repository, sha);
+                publishChanges = (previous == null || !previous.coversHead()) && hasPublishChanges(run, repository, sha);
             } catch (PublishException ex) {
                 var existing = runRepositoryRepository.findByRunIdAndAlias(runId, repository.alias());
                 runRepositoryRepository.updatePublishState(runId, repository.alias(), RunPublishStatus.FAILED,
@@ -279,15 +281,13 @@ public class RunPublishService {
                 changed.add(repository);
                 continue;
             }
-            Optional<RunRepositoryEntity> stored = runRepositoryRepository.findByRunIdAndAlias(runId, repository.alias());
-            String url = stored.map(RunRepositoryEntity::getPrUrl).orElse(null);
-            Integer number = stored.map(RunRepositoryEntity::getPrNumber).orElse(null);
-            boolean trackPr = run.getPublishMode() == RunPublishMode.PR && url != null && !isExistingPrClosed(run, url);
+            boolean trackPr = previous != null && previous.reusable();
+            boolean keepPr = trackPr || (previous != null && previous.coversHead());
             runRepositoryRepository.updatePublishState(runId, repository.alias(), RunPublishStatus.SUCCEEDED,
                     RunPublishStatus.SKIPPED, trackPr ? RunPublishStatus.SUCCEEDED : RunPublishStatus.SKIPPED,
-                    sha, trackPr ? url : null, trackPr ? number : null);
+                    sha, keepPr ? previous.pr().url() : null, keepPr ? previous.pr().number() : null);
             if (trackPr && primaryPr == null) {
-                primaryPr = new PrResult(url, number);
+                primaryPr = previous.pr();
             }
         }
         if (changed.isEmpty() && primaryPr == null) {
@@ -309,7 +309,13 @@ public class RunPublishService {
         if (run.getPublishMode() == RunPublishMode.PR) {
             run = getRun(runId);
             for (RunRepositoryWorkspace repository : changed) {
-                PrResult pr = createOrFindPullRequest(run, repository, templates);
+                PreviousPr previous = previousPrs.get(repository.alias());
+                PrResult pr = previous != null && previous.reusable()
+                        ? previous.pr() : createOrFindPullRequest(run, repository, templates);
+                if (previous != null && previous.closedWithoutMerge()) {
+                    publishPipelineTxService.appendPublishAuditEvent(runId, "publish_stale_pr_recreated",
+                            Map.of("stale_pr_url", previous.pr().url()));
+                }
                 markRepositoryPushSucceeded(run.getId(), List.of(repository), publishCommitShas, RunPublishStatus.SUCCEEDED, pr);
                 if (primaryPr == null) {
                     primaryPr = pr;
@@ -373,39 +379,52 @@ public class RunPublishService {
         }
     }
 
+    private record PreviousPr(PrResult pr, PrState state, boolean coversHead) {
+        boolean reusable() {
+            return state == null || (!state.closed() && !state.merged());
+        }
+
+        boolean closedWithoutMerge() {
+            return state != null && state.closed() && !state.merged();
+        }
+    }
+
     private Map<String, String> createFinalCommits(
-            RunEntity run, List<RunRepositoryWorkspace> repositories, ProjectPublicationTemplatesResult templates
+            RunEntity run, List<RunRepositoryWorkspace> repositories, ProjectPublicationTemplatesResult templates,
+            Map<String, PreviousPr> previousPrs
     ) {
         Map<String, String> commitShas = new LinkedHashMap<>();
         for (RunRepositoryWorkspace repository : repositories) {
-            Optional<RunRepositoryEntity> existingRepository = Optional
-                    .ofNullable(runRepositoryRepository.findByRunIdAndAlias(run.getId(), repository.alias()))
-                    .flatMap((value) -> value);
-            String existingCommitSha = existingRepository
-                    .filter((repo) -> repo.getPublishStatus() == RunPublishStatus.SUCCEEDED)
-                    .map(RunRepositoryEntity::getPublishCommitSha)
-                    .map(TextUtil::trimToNull)
+            RunRepositoryEntity stored = runRepositoryRepository.findByRunIdAndAlias(run.getId(), repository.alias())
                     .orElse(null);
-            if (existingCommitSha != null) {
-                commitShas.put(
-                        repository.alias(),
-                        refreshPublishedHead(run, repository, existingRepository.orElseThrow(), existingCommitSha)
-                );
-                continue;
+            String storedSha = stored == null ? null : TextUtil.trimToNull(stored.getPublishCommitSha());
+            boolean retry = storedSha != null && stored.getPublishStatus() == RunPublishStatus.SUCCEEDED;
+            String sha = retry ? readRetryHead(run, repository) : createFinalCommit(run, repository, templates);
+            commitShas.put(repository.alias(), sha);
+            String url = stored == null ? null : TextUtil.trimToNull(stored.getPrUrl());
+            Integer number = stored == null ? null : stored.getPrNumber();
+            if (run.getPublishMode() == RunPublishMode.PR && url != null) {
+                PrState state = fetchExistingPrState(run, url);
+                if (state == null && storedSha != null && !storedSha.equalsIgnoreCase(sha)) {
+                    throw new PublishException("create_pr", "PR_STATE_UNAVAILABLE",
+                            "Cannot verify the previous pull request for " + repository.alias());
+                }
+                // The squash commit in the target has a different SHA. Compare new work to the published source.
+                boolean merged = state != null && state.merged();
+                boolean covered = merged && storedSha != null && (storedSha.equalsIgnoreCase(sha)
+                        || !treesDiffer(run, repository, List.of(storedSha, sha)));
+                previousPrs.put(repository.alias(), new PreviousPr(new PrResult(url, number), state, covered));
+                if (merged && !covered) {
+                    // Persist the new SHA without attributing it to the old PR, even if a later stage fails.
+                    url = null;
+                    number = null;
+                }
             }
-            String commitSha = createFinalCommit(run, repository, templates);
-            if (commitSha != null) {
-                commitShas.put(repository.alias(), commitSha);
-                runRepositoryRepository.updatePublishState(
-                        run.getId(),
-                        repository.alias(),
-                        RunPublishStatus.SUCCEEDED,
-                        RunPublishStatus.PENDING,
-                        RunPublishStatus.PENDING,
-                        commitSha,
-                        existingRepository.map(RunRepositoryEntity::getPrUrl).orElse(null),
-                        existingRepository.map(RunRepositoryEntity::getPrNumber).orElse(null)
-                );
+            if (!retry || !sha.equalsIgnoreCase(storedSha)) {
+                runRepositoryRepository.updatePublishState(run.getId(), repository.alias(), RunPublishStatus.SUCCEEDED,
+                        retry && stored.getPushStatus() != null ? stored.getPushStatus() : RunPublishStatus.PENDING,
+                        retry && stored.getPrStatus() != null ? stored.getPrStatus() : RunPublishStatus.PENDING,
+                        sha, url, number);
             }
         }
         return commitShas;
@@ -450,9 +469,16 @@ public class RunPublishService {
         if (targetSha == null) {
             throw new PublishException("commit", "PUBLISH_TARGET_UNKNOWN", "Cannot resolve target for " + repository.alias());
         }
-        CommandResult diff = runGit(run, repository.root(), "final_publish_diff",
-                List.of("git", "-C", repository.root().toString(), "diff", "--quiet", "--no-ext-diff",
-                        targetSha, headSha, "--"));
+        return treesDiffer(run, repository, List.of(targetSha + "..." + headSha))
+                && treesDiffer(run, repository, List.of(targetSha, headSha));
+    }
+
+    private boolean treesDiffer(RunEntity run, RunRepositoryWorkspace repository, List<String> revisions) {
+        List<String> command = new ArrayList<>(List.of("git", "-C", repository.root().toString(),
+                "diff", "--quiet", "--no-ext-diff"));
+        command.addAll(revisions);
+        command.add("--");
+        CommandResult diff = runGit(run, repository.root(), "final_publish_diff", command);
         return switch (diff.exitCode()) {
             case 0 -> false;
             case 1 -> true;
@@ -492,9 +518,7 @@ public class RunPublishService {
         return rawSha.split("\\R", 2)[0].trim().toLowerCase(Locale.ROOT);
     }
 
-    private String refreshPublishedHead(
-            RunEntity run, RunRepositoryWorkspace repository, RunRepositoryEntity stored, String storedCommitSha
-    ) {
+    private String readRetryHead(RunEntity run, RunRepositoryWorkspace repository) {
         CommandResult head = runGit(
                 run,
                 repository.root(),
@@ -505,21 +529,7 @@ public class RunPublishService {
         if (head.exitCode() != 0 || headSha == null) {
             throw new PublishException("commit", "FINAL_COMMIT_SHA_MISSING", "Cannot resolve HEAD for " + repository.alias());
         }
-        headSha = normalizeSha(headSha);
-        if (headSha.equalsIgnoreCase(storedCommitSha)) {
-            return storedCommitSha;
-        }
-        runRepositoryRepository.updatePublishState(
-                run.getId(),
-                repository.alias(),
-                RunPublishStatus.SUCCEEDED,
-                stored.getPushStatus() == null ? RunPublishStatus.PENDING : stored.getPushStatus(),
-                stored.getPrStatus() == null ? RunPublishStatus.PENDING : stored.getPrStatus(),
-                headSha,
-                stored.getPrUrl(),
-                stored.getPrNumber()
-        );
-        return headSha;
+        return normalizeSha(headSha);
     }
 
     private String writePublishCommitMessage(
@@ -787,21 +797,6 @@ public class RunPublishService {
             throw new PublishException("create_pr", "REPO_URL_MISSING", "Repository repo_url is required for PR publishing");
         }
 
-        Optional<RunRepositoryEntity> existingRepository = Optional
-                .ofNullable(runRepositoryRepository.findByRunIdAndAlias(run.getId(), repository.alias()))
-                .flatMap((value) -> value);
-        String existingPrUrl = existingRepository
-                .map(RunRepositoryEntity::getPrUrl)
-                .map(TextUtil::trimToNull)
-                .orElse(null);
-        if (existingPrUrl != null) {
-            if (!isExistingPrClosed(run, existingPrUrl)) {
-                return new PrResult(existingPrUrl, existingRepository.map(RunRepositoryEntity::getPrNumber).orElse(null));
-            }
-            publishPipelineTxService.appendPublishAuditEvent(run.getId(), "publish_stale_pr_recreated",
-                    Map.of("stale_pr_url", existingPrUrl));
-        }
-
         ScmProviderConfig providerConfig = resolveRunScmProvider(run);
         String token = TextUtil.trimToNull(providerConfig.getApiToken());
         if (token == null) {
@@ -838,33 +833,26 @@ public class RunPublishService {
         }
     }
 
-    /**
-     * Устарел ли сохранённый PR: в v3 мёрдж/закрытие делают люди в SCM-хосте, в том числе
-     * пока ран ещё ретраится, поэтому перед re-use pr_url проверяем состояние — PR, закрытый
-     * без мёрджа, требует открытия свежего PR при retry. Недоступность проверки (нет токена/
-     * конфига провайдера, SCM молчит) означает «не устарел»: без проверки retry остаётся
-     * рабочим, как раньше.
-     */
-    private boolean isExistingPrClosed(RunEntity run, String prUrl) {
+    // If SCM is unavailable, keep tracking the existing PR on retry.
+    private PrState fetchExistingPrState(RunEntity run, String prUrl) {
         try {
             PrCoordinates coordinates = scmPrService.parsePrUrl(prUrl);
             ScmProviderConfig providerConfig = resolveRunScmProvider(run);
             String token = TextUtil.trimToNull(providerConfig.getApiToken());
             if (token == null) {
-                return false;
+                return null;
             }
             String provider = scmProviderRegistry.normalizeScmProvider(providerConfig.getScmProvider());
             String apiBaseUrl = scmProviderRegistry.normalizeScmApiBaseUrl(provider, providerConfig.getApiBaseUrl());
             if (apiBaseUrl == null || apiBaseUrl.isBlank()) {
-                return false;
+                return null;
             }
-            PrState state = scmPrService.fetchPrState(coordinates, token, provider, apiBaseUrl, providerConfig.getUsername());
-            return state != null && (state.closed() || state.merged());
+            return scmPrService.fetchPrState(coordinates, token, provider, apiBaseUrl, providerConfig.getUsername());
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            return false;
+            return null;
         } catch (Exception ex) {
-            return false;
+            return null;
         }
     }
 
