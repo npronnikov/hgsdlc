@@ -18,7 +18,6 @@ import {
   setMcpServerEnabled,
   updateMcpServer,
 } from '../api';
-import { buildMcpConfigFromForm } from '../lib';
 import type { McpServer, McpServerFormValues, McpServerPayload, McpServerPreview, McpServerPreviewPayload } from '../model';
 
 export interface UseMcpServersResult {
@@ -26,7 +25,7 @@ export interface UseMcpServersResult {
   loading: boolean;
   saving: boolean;
   load: () => Promise<void>;
-  submit: (values: McpServerFormValues, editing: McpServer | null) => Promise<void>;
+  submit: (values: McpServerFormValues, config: unknown, editing: McpServer | null) => Promise<void>;
   renderPreview: (payload: McpServerPreviewPayload) => Promise<McpServerPreview>;
   toggleEnabled: (server: McpServer, enabled: boolean) => Promise<void>;
   remove: (server: McpServer) => Promise<void>;
@@ -62,12 +61,12 @@ export function useMcpServers(projectId?: string): UseMcpServersResult {
   }, [load]);
 
   const submit = useCallback(
-    async (values: McpServerFormValues, editing: McpServer | null) => {
+    async (values: McpServerFormValues, config: unknown, editing: McpServer | null) => {
       const payload: McpServerPayload = {
         canonical_name: values.canonical_name,
         description: values.description || null,
         enabled: editing?.enabled ?? true,
-        config: buildMcpConfigFromForm(values),
+        config,
       };
       if (editing) {
         payload.resource_version = editing.resource_version;

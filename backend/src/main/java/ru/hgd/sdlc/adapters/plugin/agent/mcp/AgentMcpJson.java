@@ -9,6 +9,8 @@ import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.util.function.UnaryOperator;
+
 final class AgentMcpJson {
     private static final java.util.Set<String> CONNECTION_STANDARD_FIELDS = java.util.Set.of(
             "type", "command", "args", "cwd", "url", "auth"
@@ -86,13 +88,17 @@ final class AgentMcpJson {
     }
 
     static ObjectNode httpHeaders(ObjectMapper objectMapper, JsonNode config) {
+        return httpHeaders(objectMapper, config, name -> "${" + name + "}");
+    }
+
+    static ObjectNode httpHeaders(ObjectMapper objectMapper, JsonNode config, UnaryOperator<String> envRef) {
         ObjectNode headers = objectMapper.createObjectNode();
         JsonNode auth = config.path("connection").path("auth");
         if ("BEARER".equalsIgnoreCase(auth.path("type").asText()) && isSecret(auth.path("token"))) {
-            headers.put("Authorization", "Bearer ${" + McpEnvironmentNameUtil.bearerTokenName(
+            headers.put("Authorization", "Bearer " + envRef.apply(McpEnvironmentNameUtil.bearerTokenName(
                     auth.path("token"),
                     config.path("server_name").asText()
-            ) + "}");
+            )));
         }
         JsonNode configHeaders = config.get("headers");
         if (configHeaders != null && configHeaders.isArray()) {
@@ -102,11 +108,11 @@ final class AgentMcpJson {
                 if ("PLAIN".equalsIgnoreCase(value.path("kind").asText()) && value.hasNonNull("value")) {
                     headers.put(headerName, value.path("value").asText());
                 } else if (isSecret(value)) {
-                    headers.put(headerName, "${" + McpEnvironmentNameUtil.headerSecretName(
+                    headers.put(headerName, envRef.apply(McpEnvironmentNameUtil.headerSecretName(
                             value,
                             config.path("server_name").asText(),
                             headerName
-                    ) + "}");
+                    )));
                 }
             });
         }

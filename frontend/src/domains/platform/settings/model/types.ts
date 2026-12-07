@@ -192,6 +192,18 @@ export interface McpServerPreview {
   additional_cli_args: string[];
 }
 
+export interface McpDiagnosticPayload {
+  canonical_name: string;
+  config: unknown;
+  server_id?: string;
+  approve_for_this_check?: boolean;
+}
+
+export type McpDiagnosticResult = { agent?: string; output?: string } & (
+  | { success: true; tool_count?: number }
+  | { success: false; stage: string; error: string; approval_available?: boolean }
+);
+
 export interface McpArgumentFormEntry {
   value?: string;
 }
@@ -204,6 +216,7 @@ export interface McpNamedValueFormEntry {
 }
 
 export interface McpCustomFieldFormEntry {
+  jsonType?: string;
   name?: string;
   value?: string;
 }

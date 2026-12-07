@@ -15,7 +15,11 @@ public final class ProcessShells {
     }
 
     public static List<String> bashCommand(String command) {
-        return List.of(bashExecutable(), "-lc", command);
+        return bashCommand(command, true);
+    }
+
+    public static List<String> bashCommand(String command, boolean login) {
+        return List.of(bashExecutable(), login ? "-lc" : "-c", command);
     }
 
     public static String bashExecutable() {

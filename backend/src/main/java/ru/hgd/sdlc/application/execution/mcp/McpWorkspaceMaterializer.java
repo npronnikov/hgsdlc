@@ -96,7 +96,7 @@ public class McpWorkspaceMaterializer {
         }
     }
 
-    private void writeFiles(Path configRoot, RenderedMcpConfig rendered) {
+    public void writeFiles(Path configRoot, RenderedMcpConfig rendered) {
         for (Map.Entry<Path, String> entry : rendered.filesToWrite().entrySet()) {
             Path normalizedRoot = configRoot.toAbsolutePath().normalize();
             Path path = normalizedRoot.resolve(entry.getKey()).normalize();

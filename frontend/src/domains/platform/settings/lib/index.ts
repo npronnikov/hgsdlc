@@ -14,6 +14,7 @@ export {
   MCP_SECRET_MASK,
   buildMcpConfigFromForm,
   mcpConfigToFormValues,
+  updateMcpConfigFromForm,
   formatMcpConfigJson,
   type McpConfig,
   type McpConnectionConfig,

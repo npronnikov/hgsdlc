@@ -5,6 +5,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import ru.hgd.sdlc.application.settings.mcp.McpDiagnosticsPort;
+import ru.hgd.sdlc.application.settings.mcp.McpDiagnosticResult;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.when;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
@@ -29,6 +34,9 @@ import static org.hamcrest.Matchers.hasItem;
 @ActiveProfiles("test")
 @Import(RuntimeIntegrationTestConfig.class)
 class ProjectMcpSettingsControllerTest extends RuntimeIntegrationTestBase {
+    @MockBean
+    private McpDiagnosticsPort diagnosticAgent;
+
     private String operatorToken;
     private String adminToken;
     private Project project;
@@ -104,6 +112,66 @@ class ProjectMcpSettingsControllerTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(payload("github")))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void diagnosticsUseManagePermissionsAndDoNotPersistDrafts() throws Exception {
+        when(diagnosticAgent.diagnose(eq("draft"),
+                any(), anyMap(),
+                eq(true), eq(false), any()))
+                .thenReturn(McpDiagnosticResult.failure("AGENT_STATUS", "server stopped"));
+        String body = objectMapper.writeValueAsString(Map.of("canonical_name", "draft",
+                "config", Map.of("connection", Map.of("type", "LOCAL_COMMAND", "command", "hgsdlc-mcp-command-does-not-exist"))));
+        mockMvc.perform(post("/api/settings/mcp-servers/diagnose")
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/settings/mcp-servers/diagnose")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.success").value(false))
+                .andExpect(jsonPath("$.data.stage").value("AGENT_STATUS"));
+        mockMvc.perform(post("/api/projects/{projectId}/mcp-servers/diagnose", project.getId())
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+
+        // Authorized project managers get configuration feedback; access checks happen first.
+        var http = Map.of("connection", Map.of("type", "REMOTE_ENDPOINT", "url", "file:///unused"));
+        mockMvc.perform(post("/api/projects/{projectId}/mcp-servers/diagnose", project.getId())
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("canonical_name", "http", "config", http))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.stage").value("CONFIGURATION"));
+        mockMvc.perform(post("/api/projects/{projectId}/mcp-servers/diagnose", project.getId())
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("canonical_name", "http", "config", http,
+                                "approve_for_this_check", true))))
+                .andExpect(status().isForbidden());
+
+        String username = "diagnose-po-" + UUID.randomUUID();
+        createTeamUser(username, "test", TeamRole.PRODUCT_OWNER, project.getTeamId());
+        mockMvc.perform(post("/api/projects/{projectId}/mcp-servers/diagnose", project.getId())
+                        .header("Authorization", "Bearer " + login(username, "test"))
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isForbidden());
+        org.junit.jupiter.api.Assertions.assertEquals(0,
+                jdbcTemplate.queryForObject("SELECT COUNT(*) FROM mcp_server_settings", Integer.class));
+    }
+
+    @Test
+    void inheritedLocalServerRequiresAdminEvenIfProjectDraftSaysHttp() throws Exception {
+        JsonNode global = create("/api/settings/mcp-servers", adminToken, "local");
+        String body = objectMapper.writeValueAsString(Map.of("canonical_name", "local", "server_id", global.path("id").asText(),
+                "config", Map.of("connection", Map.of("type", "REMOTE_ENDPOINT", "url", "https://example.invalid"))));
+
+        mockMvc.perform(post("/api/projects/{projectId}/mcp-servers/diagnose", project.getId())
+                        .header("Authorization", "Bearer " + operatorToken)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isForbidden());
     }
 

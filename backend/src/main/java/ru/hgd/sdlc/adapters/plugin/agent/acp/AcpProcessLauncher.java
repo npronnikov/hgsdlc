@@ -18,6 +18,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
+import java.util.function.Supplier;
 
 @Component
 public class AcpProcessLauncher {
@@ -65,30 +67,41 @@ public class AcpProcessLauncher {
             Duration initializationTimeout
     ) {
         String command = appendCliArgs(settingsService.getRuntimeAgentLaunchCommand(codingAgent), additionalCliArgs);
-        Process process = null;
-        AcpClientSideConnection connection = null;
-        try {
-            Files.createDirectories(workspaceRoot);
+        return start(codingAgent, workspaceRoot, command, initializationTimeout, () -> {
             ProcessBuilder builder = new ProcessBuilder(ProcessShells.bashCommand(command));
             builder.directory(workspaceRoot.toFile());
             configureProcessEnvironment(builder, contextId, codingAgent, workspaceRoot);
             if (environment != null) {
                 builder.environment().putAll(environment);
             }
-            ProcessShells.configureBashEnvironment(builder);
-            process = builder.start();
+            return builder;
+        }, (process, stderr) -> AcpStderrLogWriter.write(stderrDumpPath, stderr));
+    }
+
+    public StartedAcpProcess start(String codingAgent, Path workspaceRoot, String command, Duration initializationTimeout,
+                                   Supplier<ProcessBuilder> prepare, BiConsumer<Process, String> onStartupFailure) {
+        Process process = null;
+        AcpClientSideConnection connection = null;
+        try {
+            Files.createDirectories(workspaceRoot);
+            process = startProcess(prepare.get());
             connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper, codingAgent);
             connection.initialize(initializationTimeout);
             return new StartedAcpProcess(command, process, connection);
         } catch (IOException ex) {
-            cleanupFailedSpawn(process, connection, stderrDumpPath);
+            cleanupFailedSpawn(process, connection, onStartupFailure);
             throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to start ACP process: " + ex.getMessage());
         } catch (RuntimeException ex) {
-            cleanupFailedSpawn(process, connection, stderrDumpPath);
+            cleanupFailedSpawn(process, connection, onStartupFailure);
             throw ex instanceof AcpRuntimeException
                     ? ex
                     : new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to initialize ACP process: " + ex.getMessage());
         }
+    }
+
+    public static Process startProcess(ProcessBuilder builder) throws IOException {
+        ProcessShells.configureBashEnvironment(builder);
+        return builder.start();
     }
 
     void configureProcessEnvironment(ProcessBuilder builder, UUID contextId, String codingAgent, Path workspaceRoot) {
@@ -119,13 +132,13 @@ public class AcpProcessLauncher {
     // dump the tail, then kill the whole tree so the agent can't outlive the failure.
     // The tree must be terminated before close(): close()'s Process.destroy() slams the
     // pipes first and the agent would die of SIGPIPE before its TERM handler runs.
-    private void cleanupFailedSpawn(Process process, AcpClientSideConnection connection, Path stderrDumpPath) {
+    private void cleanupFailedSpawn(Process process, AcpClientSideConnection connection, BiConsumer<Process, String> onStartupFailure) {
         List<ProcessHandle> processTree = process == null
                 ? List.of()
                 : captureProcessTree(process.toHandle());
         try {
             if (connection != null) {
-                AcpStderrLogWriter.write(stderrDumpPath, connection.takeStderrTail());
+                onStartupFailure.accept(process, connection.takeStderrTail());
             }
         } finally {
             terminateCapturedProcessTree(processTree);
@@ -148,7 +161,7 @@ public class AcpProcessLauncher {
         }
     }
 
-    private String appendCliArgs(String command, List<String> additionalCliArgs) {
+    public static String appendCliArgs(String command, List<String> additionalCliArgs) {
         if (additionalCliArgs == null || additionalCliArgs.isEmpty()) {
             return command;
         }
@@ -159,7 +172,7 @@ public class AcpProcessLauncher {
         return result.toString();
     }
 
-    private String shellQuote(String value) {
+    private static String shellQuote(String value) {
         return "'" + (value == null ? "" : value.replace("'", "'\"'\"'")) + "'";
     }
 

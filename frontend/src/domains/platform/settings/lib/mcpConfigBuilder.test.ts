@@ -5,6 +5,7 @@ import {
   MCP_SECRET_MASK,
   buildMcpConfigFromForm,
   mcpConfigToFormValues,
+  updateMcpConfigFromForm,
 } from './mcpConfigBuilder';
 
 describe('buildMcpConfigFromForm', () => {
@@ -114,5 +115,34 @@ describe('mcpConfigToFormValues', () => {
         },
       ],
     });
+  });
+});
+
+describe('updateMcpConfigFromForm', () => {
+  it.each(['headers', 'environment'] as const)('discards a cleared replacement for a stored secret in %s', field => {
+    const saved = { kind: 'SECRET', secret_id: 'stored-id' };
+    const connection = field === 'headers'
+      ? { type: 'REMOTE_ENDPOINT', url: 'https://example.test/mcp' }
+      : { type: 'LOCAL_COMMAND', command: 'demo' };
+    const draft = { connection, [field]: [{ name: 'TEST', value: saved }] };
+    const form = mcpConfigToFormValues({ config: draft });
+    const withInput = (value: string) => ({ ...form, [field]: [{ ...form[field][0], value }] });
+    const edited = updateMcpConfigFromForm(draft, withInput('replacement'));
+    expect(edited[field]).toEqual([{ name: 'TEST', value: { ...saved, value: 'replacement' } }]);
+    expect(updateMcpConfigFromForm(edited, withInput(''))[field]).toEqual(draft[field]);
+  });
+
+  it('switches transports while preserving typed custom fields shared by both', () => {
+    const draft = { connection: { type: 'LOCAL_COMMAND', command: 'demo', timeout: 30 } };
+    const values = mcpConfigToFormValues({ config: draft });
+    expect(updateMcpConfigFromForm(draft, { ...values, connection_type: 'REMOTE_ENDPOINT', url: 'https://example.test/mcp' }))
+      .toEqual({ connection: { type: 'REMOTE_ENDPOINT', url: 'https://example.test/mcp', auth: { type: 'NONE' }, timeout: 30 } });
+  });
+
+  it('can build a valid command after a syntactically valid JSON edit removed the connection', () => {
+    const draft = {};
+    const values = mcpConfigToFormValues({ config: draft });
+    expect(updateMcpConfigFromForm(draft, { ...values, command: 'demo' }))
+      .toEqual({ connection: { type: 'LOCAL_COMMAND', command: 'demo' } });
   });
 });

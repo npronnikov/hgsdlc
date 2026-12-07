@@ -358,6 +358,21 @@ class AcpClientSideConnectionTest {
     }
 
     @Test
+    void claudeRunKeepsOriginalNewAndLoadSessionParameters() throws Exception {
+        ScriptedAcpProcess process = new ScriptedAcpProcess(objectMapper,
+                List.of("{\"sessionId\":\"s1\"}", "{}"));
+        try (var connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper, "claude")) {
+            connection.newSession(workspaceRoot, Duration.ofSeconds(2));
+            connection.loadSession(workspaceRoot, "s1", Duration.ofSeconds(2));
+        }
+        process.assertNoFailure();
+        for (int request : List.of(0, 1)) {
+            assertEquals(objectMapper.createArrayNode(), process.param(request, "mcpServers"));
+            org.junit.jupiter.api.Assertions.assertTrue(process.param(request, "_meta").isMissingNode());
+        }
+    }
+
+    @Test
     void newSessionDerivesModelsFromConfigOptionsAndSetsModelViaSetConfigOption() throws Exception {
         ScriptedAcpProcess process = new ScriptedAcpProcess(objectMapper, List.of(
                 """

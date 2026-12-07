@@ -89,6 +89,14 @@ public class AcpClientSideConnection implements AutoCloseable {
         agentCapabilities = result.agentCapabilities();
     }
 
+    public JsonNode agentInfo() {
+        return agentInfo;
+    }
+
+    public JsonNode extension(String method, Map<String, String> params, Duration timeout) {
+        return await(client.call(method, params, JsonNode.class, timeout));
+    }
+
     // timeout == null -> unbounded wait; every run-path caller passes a deadline.
     public SessionResult newSession(Path cwd, Duration timeout) {
         NewSessionResult result = await(client.call(

@@ -15,6 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import {
   canEditProjectSettings,
+  canEditMcpSettings,
   configureMonacoThemes,
   getMonacoThemeName,
   useAuth,
@@ -679,7 +680,7 @@ function EditableProjectSettingsPage(): JSX.Element {
             <ExternalGatesSection projectId={projectId} />
           ) : null}
           {activeSection === MCP_SERVERS_SECTION && projectId ? (
-            <McpServersSection key={projectId} projectId={projectId} readOnly={!canEditProjectSettings(user)} />
+            <McpServersSection key={projectId} projectId={projectId} readOnly={!canEditProjectSettings(user)} canDiagnoseStdio={canEditMcpSettings(user)} />
           ) : null}
           {activeSection === WEBHOOKS_SECTION && projectId ? (
             <ProjectWebhooksSection key={projectId} projectId={projectId}

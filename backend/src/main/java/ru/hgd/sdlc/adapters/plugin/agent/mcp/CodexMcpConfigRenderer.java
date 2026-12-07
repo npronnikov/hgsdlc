@@ -57,8 +57,7 @@ public class CodexMcpConfigRenderer implements AgentMcpConfigRenderer {
                         .append("\"\n");
             }
             appendCustomConnectionFields(toml, connection);
-            ObjectNode env = AgentMcpJson.stdioEnv(objectMapper, setting);
-            appendTomlTable(toml, "mcp_servers." + ref + ".env", env);
+            appendStdioEnvironment(toml, ref, setting);
         }
         Path configPath = Path.of(".codex-home/config.toml");
         return new RenderedMcpConfig(
@@ -68,7 +67,11 @@ public class CodexMcpConfigRenderer implements AgentMcpConfigRenderer {
         );
     }
 
-    private String escape(String value) {
+    void appendStdioEnvironment(StringBuilder toml, String ref, McpRunSnapshot.Setting setting) {
+        appendTomlTable(toml, "mcp_servers." + ref + ".env", AgentMcpJson.stdioEnv(objectMapper, setting));
+    }
+
+    String escape(String value) {
         return value == null ? "" : value.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 

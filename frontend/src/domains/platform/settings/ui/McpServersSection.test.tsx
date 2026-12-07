@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -83,6 +83,203 @@ describe('McpServersSection', () => {
 
   afterEach(() => {
     removeHeaderRoot();
+  });
+
+  it('diagnoses unsaved values without creating a server and clears stale results on edits', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/settings/mcp-servers') return [];
+      if (path === '/settings/mcp-servers/diagnose') return {
+        success: true, tool_count: 1,
+      };
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    render(<McpServersSection readOnly={false} />);
+    await user.click(await screen.findByRole('button', { name: 'New MCP server' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Server name'), { target: { value: 'draft' } });
+    fireEvent.change(within(dialog).getByLabelText('Command'), { target: { value: 'draft-command' } });
+    await user.click(within(dialog).getByRole('button', { name: 'Check MCP' }));
+    expect(await within(dialog).findByText('Tools returned: 1')).toBeInTheDocument();
+    expect(apiRequest).toHaveBeenCalledWith('/settings/mcp-servers/diagnose', expect.objectContaining({
+      method: 'POST', body: expect.stringContaining('draft-command'),
+    }));
+    expect(vi.mocked(apiRequest).mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
+    fireEvent.change(within(dialog).getByLabelText('Command'), { target: { value: 'updated-command' } });
+    expect(within(dialog).queryByText('Tools returned: 1')).not.toBeInTheDocument();
+  });
+
+  it('requests approval for this check only after the administrator chooses it', async () => {
+    const user = userEvent.setup();
+    render(<McpServersSection readOnly={false} />);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const dialog = within(screen.getByRole('dialog'));
+    const pending = { success: false, agent: 'gigacode', stage: 'APPROVAL', error: 'pending', approval_available: true };
+    const check = () => user.click(dialog.getByRole('button', { name: 'Check MCP' }));
+    const approve = { name: 'Approve for this check only' };
+    vi.mocked(apiRequest).mockResolvedValueOnce(pending);
+    await check();
+    expect(await dialog.findByRole('button', approve)).toBeVisible();
+    fireEvent.change(dialog.getByLabelText('Command'), { target: { value: 'edited' } });
+    expect(dialog.queryByRole('button', approve)).not.toBeInTheDocument();
+    vi.mocked(apiRequest).mockResolvedValueOnce(pending);
+    await check();
+    vi.mocked(apiRequest).mockResolvedValueOnce({ success: true, tool_count: 1 });
+    await user.click(await dialog.findByRole('button', approve));
+    expect(apiRequest).toHaveBeenLastCalledWith('/settings/mcp-servers/diagnose', expect.objectContaining({
+      body: expect.stringContaining('"approve_for_this_check":true'),
+    }));
+    expect(await dialog.findByText('Tools returned: 1')).toBeVisible();
+  });
+
+  it('ignores a diagnostic response after form changes and shows structured failures on retry', async () => {
+    const user = userEvent.setup();
+    let resolve: (value: unknown) => void = () => undefined;
+    const pending = new Promise((done) => { resolve = done; });
+    vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/settings/mcp-servers') return [];
+      if (path.endsWith('/diagnose')) return pending;
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    render(<McpServersSection readOnly={false} />);
+    await user.click(await screen.findByRole('button', { name: 'New MCP server' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Server name'), { target: { value: 'draft' } });
+    fireEvent.change(within(dialog).getByLabelText('Command'), { target: { value: 'node' } });
+    await user.click(within(dialog).getByRole('button', { name: 'Check MCP' }));
+    fireEvent.change(within(dialog).getByLabelText('Command'), { target: { value: 'updated-command' } });
+    await act(async () => { resolve({ success: true, tool_count: 17 }); });
+    expect(within(dialog).queryByText('Tools returned: 17')).not.toBeInTheDocument();
+    vi.mocked(apiRequest).mockResolvedValueOnce({ success: false, stage: 'INITIALIZE', error: 'MCP HTTP 401: authorization failed' });
+    await user.click(within(dialog).getByRole('button', { name: 'Check MCP' }));
+    expect(await within(dialog).findByText('MCP HTTP 401: authorization failed')).toBeInTheDocument();
+  });
+
+  it('checks the server from its edit dialog using its saved id', async () => {
+    const user = userEvent.setup();
+    render(<McpServersSection readOnly={false} />);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const dialog = await screen.findByRole('dialog');
+    vi.mocked(apiRequest).mockResolvedValueOnce({ success: true, tool_count: 0 });
+    await user.click(within(dialog).getByRole('button', { name: 'Check MCP' }));
+    expect(apiRequest).toHaveBeenCalledWith('/settings/mcp-servers/diagnose', expect.objectContaining({
+      body: expect.stringContaining('"server_id":"server-1"'),
+    }));
+    expect(await within(dialog).findByText('Tools returned: 0')).toBeInTheDocument();
+  });
+
+  it('keeps the saved bearer when a replacement is typed then cleared before checking and saving', async () => {
+    const user = userEvent.setup();
+    const secretId = '00000000-0000-0000-0000-000000000123';
+    vi.mocked(apiRequest).mockImplementation(async (path: string) => {
+      if (path === '/settings/mcp-servers') return [{
+        id: 'http-server', canonical_name: 'saved-http', transport: 'HTTP', resource_version: 1,
+        config: { connection: { type: 'REMOTE_ENDPOINT', url: 'https://mcp.example.com/mcp',
+          auth: { type: 'BEARER', token: { kind: 'SECRET', secret_id: secretId } } } },
+      }];
+      if (path.endsWith('/diagnose')) return { success: true, tool_count: 0 };
+      if (path === '/settings/mcp-servers/http-server') return { id: 'http-server', canonical_name: 'saved-http' };
+      throw new Error(`Unexpected API path: ${path}`);
+    });
+    render(<McpServersSection readOnly={false} />);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const dialog = within(screen.getByRole('dialog'));
+    const token = dialog.getByLabelText('Bearer token', { selector: 'input' });
+    fireEvent.change(token, { target: { value: 'sample-replacement' } });
+    expect((dialog.getByLabelText('Generated JSON preview') as HTMLTextAreaElement).value).toContain('sample-replacement');
+    fireEvent.change(token, { target: { value: '' } });
+    await user.click(dialog.getByRole('button', { name: 'Check MCP' }));
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    for (const method of ['POST', 'PUT']) {
+      const call = vi.mocked(apiRequest).mock.calls.find(([, options]) => options?.method === method);
+      const payload = JSON.parse(String(call?.[1]?.body));
+      expect(payload.config.connection.auth.token).toEqual({ kind: 'SECRET', secret_id: secretId });
+    }
+  });
+
+  it('diagnoses and saves the exact saved config, including empty argv and typed fields, after a form edit', async () => {
+    const user = userEvent.setup();
+    const config = {
+      server_name: 'saved',
+      connection: { type: 'LOCAL_COMMAND', command: 'demo', args: ['--prefix', '', '--list'], startup_timeout_sec: 30, options: { enabled: true } },
+    };
+    vi.mocked(apiRequest).mockImplementation(async (path: string, options?: ApiRequestOptions) => {
+      if (!options) return [{ id: 'one', canonical_name: 'saved', config, resource_version: 3 }];
+      if (path.endsWith('/diagnose')) return { success: true, tool_count: 0 };
+      if (options.method === 'PUT') return { id: 'one', canonical_name: 'saved', config };
+      throw new Error(path);
+    });
+    render(<McpServersSection readOnly={false} />);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const dialog = within(screen.getByRole('dialog'));
+    const payload = (method: string) => {
+      const call = vi.mocked(apiRequest).mock.calls.find(([, options]) => options?.method === method);
+      return JSON.parse(String(call?.[1]?.body)).config;
+    };
+    await user.click(dialog.getByRole('button', { name: 'Check MCP' }));
+    expect(payload('POST')).toEqual(config);
+    const timeout = dialog.getByDisplayValue('30');
+    fireEvent.change(timeout, { target: { value: 'oops' } });
+    expect(dialog.getByRole('button', { name: 'Check MCP' })).toBeDisabled();
+    expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.change(timeout, { target: { value: '45' } });
+    fireEvent.change(dialog.getByLabelText('Command'), { target: { value: 'another' } });
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    expect(payload('PUT')).toEqual({ ...config, connection: { ...config.connection, command: 'another', startup_timeout_sec: 45 } });
+  });
+
+  it('uses the edited JSON draft for checks and saves and blocks a missing endpoint', async () => {
+    const user = userEvent.setup();
+    render(<McpServersSection readOnly={false} />);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const dialog = within(screen.getByRole('dialog'));
+    const editor = dialog.getByLabelText('Generated JSON preview');
+    const config = { connection: { type: 'REMOTE_ENDPOINT', url: '', setting: true } };
+    fireEvent.change(editor, { target: { value: JSON.stringify(config) } });
+    await user.click(dialog.getByRole('button', { name: 'Check MCP' }));
+    expect(vi.mocked(apiRequest).mock.calls.some(([path]) => path.endsWith('/diagnose'))).toBe(false);
+    config.connection.url = 'https://example.test/mcp';
+    fireEvent.change(editor, { target: { value: JSON.stringify(config) } });
+    vi.mocked(apiRequest).mockResolvedValueOnce({ success: true, tool_count: 0 });
+    await user.click(dialog.getByRole('button', { name: 'Check MCP' }));
+    vi.mocked(apiRequest).mockResolvedValueOnce({ id: 'server-1', canonical_name: 'github', config });
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    for (const method of ['POST', 'PUT']) {
+      const call = vi.mocked(apiRequest).mock.calls.find(([, options]) => options?.method === method);
+      expect(JSON.parse(String(call?.[1]?.body)).config).toEqual(config);
+    }
+  });
+
+  it('requires administrator access while viewing an inherited STDIO server', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiRequest).mockResolvedValueOnce([{
+      id: 'global', scope: 'GLOBAL', canonical_name: 'inherited', transport: 'STDIO',
+      config: { connection: { type: 'LOCAL_COMMAND', command: 'demo' } },
+    }]);
+    const { rerender } = render(<McpServersSection projectId="p" readOnly={false} />);
+    await user.click(await screen.findByRole('button', { name: 'View' }));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByRole('button', { name: 'Check MCP' })).toBeDisabled();
+    await waitFor(() => expect(dialog.getByText('Only administrators can run STDIO diagnostics.')).toBeVisible());
+    rerender(<McpServersSection projectId="p" readOnly={false} canDiagnoseStdio />);
+    expect(dialog.getByRole('button', { name: 'Check MCP' })).toBeEnabled();
+    rerender(<McpServersSection projectId="p" readOnly={false} />);
+    expect(dialog.getByRole('button', { name: 'Check MCP' })).toBeDisabled();
+  });
+
+  it('allows a project manager to check a new HTTP draft after switching from STDIO', async () => {
+    const user = userEvent.setup();
+    vi.mocked(apiRequest).mockResolvedValueOnce([]);
+    render(<McpServersSection projectId="p" readOnly={false} />);
+    await user.click(await screen.findByRole('button', { name: 'New MCP server' }));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByRole('button', { name: 'Check MCP' })).toBeDisabled();
+    await user.click(dialog.getByLabelText('Connection type'));
+    await user.click(await screen.findByText('HTTP', { selector: '.ant-select-item-option-content' }));
+    expect(dialog.getByRole('button', { name: 'Check MCP' })).toBeEnabled();
+    const draft = JSON.parse((dialog.getByLabelText('Generated JSON preview') as HTMLTextAreaElement).value);
+    expect(dialog.getByLabelText('Endpoint URL')).toHaveValue('');
+    expect(draft.connection.url).toBe('');
   });
 
   it('shows inherited servers read-only and sends project changes to its endpoint', async () => {

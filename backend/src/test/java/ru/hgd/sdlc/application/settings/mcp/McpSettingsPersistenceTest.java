@@ -66,6 +66,17 @@ class McpSettingsPersistenceTest {
         Assertions.assertEquals(2, secretRepository.findByServerId(created.id()).size());
     }
 
+    @Test
+    void acceptedSecretKindIsStoredAsReference() throws Exception {
+        JsonNode config = configWithToken("example-value");
+        ((com.fasterxml.jackson.databind.node.ObjectNode) config.at("/environment/0/value")).put("kind", " secret ");
+        var saved = service.create(new CreateMcpServerSettingCommand("local", "", true, config), actor());
+
+        Assertions.assertEquals("SECRET", saved.config().at("/environment/0/value/kind").asText());
+        Assertions.assertFalse(saved.config().at("/environment/0/value").has("value"));
+        Assertions.assertTrue(secretRepository.findById(secretId(saved)).isPresent());
+    }
+
     private JsonNode configWithToken(String value) throws Exception {
         return objectMapper.readTree("""
                 {

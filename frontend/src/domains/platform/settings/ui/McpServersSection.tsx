@@ -16,9 +16,12 @@ import {
   DEFAULT_MCP_FORM_VALUES,
   buildMcpConfigFromForm,
   mcpConfigToFormValues,
+  updateMcpConfigFromForm,
 } from '../lib';
 import type { McpNamedValueFormEntry, McpServer, McpServerFormValues, McpServerPreviewMode } from '../model';
 import { SettingSection } from './SettingSection';
+import { McpDiagnosticsPanel } from './McpDiagnosticsPanel';
+import { useMcpDiagnostics } from '../hooks/useMcpDiagnostics';
 
 const { Text } = Typography;
 const MCP_CONNECTION_TYPE_OPTIONS = [
@@ -29,12 +32,14 @@ const MCP_CONNECTION_TYPE_OPTIONS = [
 interface McpServersSectionProps {
   readOnly: boolean;
   projectId?: string;
+  canDiagnoseStdio?: boolean;
 }
 
-export function McpServersSection({ readOnly, projectId }: McpServersSectionProps): JSX.Element {
+export function McpServersSection({ readOnly, projectId, canDiagnoseStdio = !projectId && !readOnly }: McpServersSectionProps): JSX.Element {
   const modal = usePermissionModal(!readOnly);
   const { t } = useTranslation();
   const { servers, loading, saving, submit, renderPreview, toggleEnabled, remove } = useMcpServers(projectId);
+  const diagnostics = useMcpDiagnostics(projectId);
   const inherited = (server: McpServer): boolean => Boolean(projectId && server.scope === 'GLOBAL');
   const mcpPreviewModeOptions: { value: McpServerPreviewMode; label: string }[] = [
     { value: 'DEFAULT', label: t('settingsPage.defaultConfig') },
@@ -54,14 +59,16 @@ export function McpServersSection({ readOnly, projectId }: McpServersSectionProp
   const [agentPreviewError, setAgentPreviewError] = useState<string | null>(null);
   const applyingJsonPreviewRef = useRef(false);
   const connectionType = Form.useWatch('connection_type', form) || 'LOCAL_COMMAND';
+  const stdioRestricted = connectionType === 'LOCAL_COMMAND' && !canDiagnoseStdio;
   const authType = Form.useWatch('auth_type', form) || 'NONE';
   const serverName = Form.useWatch('canonical_name', form) || '';
 
   const openModal = (server: McpServer | null = null): void => {
+    diagnostics.invalidate();
     setEditing(server);
     const values = mcpConfigToFormValues(server);
     form.setFieldsValue(values);
-    setJsonPreview(JSON.stringify(buildMcpConfigFromForm(values), null, 2));
+    setJsonPreview(JSON.stringify(server?.config ?? buildMcpConfigFromForm(values), null, 2));
     setJsonPreviewError(null);
     setPreviewMode('DEFAULT');
     setAgentPreview({ path: '', content: '', format: '' });
@@ -70,6 +77,7 @@ export function McpServersSection({ readOnly, projectId }: McpServersSectionProp
   };
 
   const closeModal = (): void => {
+    diagnostics.invalidate();
     setModalOpen(false);
     setEditing(null);
     setJsonPreviewError(null);
@@ -86,7 +94,7 @@ export function McpServersSection({ readOnly, projectId }: McpServersSectionProp
         return;
       }
       const values = await form.validateFields();
-      await submit(values, editing);
+      await submit(values, JSON.parse(jsonPreview), editing);
       closeModal();
     } catch (err) {
       if (isFormValidationError(err)) return;
@@ -96,6 +104,7 @@ export function McpServersSection({ readOnly, projectId }: McpServersSectionProp
   };
 
   const handlePreviewChange = (text: string): void => {
+    diagnostics.invalidate();
     setJsonPreview(text);
     try {
       const parsed = JSON.parse(text);
@@ -127,15 +136,13 @@ export function McpServersSection({ readOnly, projectId }: McpServersSectionProp
       setAgentPreviewLoading(false);
       return;
     }
-    let parsedConfig: unknown;
-    try {
-      parsedConfig = JSON.parse(jsonPreview);
-    } catch {
+    if (jsonPreviewError) {
       setAgentPreview({ path: '', content: '', format: '' });
-      setAgentPreviewError(t('settingsPage.defaultConfigMustBeValidJson'));
+      setAgentPreviewError(jsonPreviewError);
       setAgentPreviewLoading(false);
       return;
     }
+    const parsedConfig = JSON.parse(jsonPreview);
     let cancelled = false;
     setAgentPreviewLoading(true);
     setAgentPreviewError(null);
@@ -162,7 +169,25 @@ export function McpServersSection({ readOnly, projectId }: McpServersSectionProp
     return () => {
       cancelled = true;
     };
-  }, [jsonPreview, modalOpen, previewMode, renderPreview, serverName, t]);
+  }, [jsonPreview, jsonPreviewError, modalOpen, previewMode, renderPreview, serverName, t]);
+
+  const canApproveCheck = canDiagnoseStdio && diagnostics.result?.success === false
+    && diagnostics.result.agent === 'gigacode' && diagnostics.result.approval_available === true;
+  const handleDiagnose = async (approve = false): Promise<void> => {
+    if (approve && !canApproveCheck) return;
+    if (jsonPreviewError || stdioRestricted || readOnly) return;
+    try {
+      const values = await form.validateFields();
+      await diagnostics.diagnose({
+        canonical_name: values.canonical_name,
+        config: JSON.parse(jsonPreview),
+        ...(editing ? { server_id: editing.id } : {}),
+        ...(approve ? { approve_for_this_check: true } : {}),
+      });
+    } catch (err) {
+      if (!isFormValidationError(err)) throw err;
+    }
+  };
 
   const confirmDelete = (server: McpServer): void => {
     modal.confirm({
@@ -284,14 +309,27 @@ export function McpServersSection({ readOnly, projectId }: McpServersSectionProp
           layout="vertical"
           disabled={readOnly || Boolean(editing && inherited(editing))}
           initialValues={DEFAULT_MCP_FORM_VALUES}
-          onValuesChange={(_, allValues) => {
+          onValuesChange={(changed) => {
             if (applyingJsonPreviewRef.current) {
               return;
             }
-            setJsonPreview(JSON.stringify(buildMcpConfigFromForm(allValues), null, 2));
-            setJsonPreviewError(null);
+            diagnostics.invalidate();
+            if (Object.keys(changed).every(key => key === 'canonical_name' || key === 'description')) return;
+            const allValues = form.getFieldsValue(true);
+            let draft: unknown;
+            try { draft = JSON.parse(jsonPreview); }
+            catch { draft = {}; }
+            try {
+              const config = updateMcpConfigFromForm(draft, allValues);
+              setJsonPreview(JSON.stringify(config, null, 2));
+              setJsonPreviewError(null);
+            } catch (error) {
+              if (!(error instanceof TypeError)) throw error;
+              setJsonPreviewError(t('settingsPage.invalidMcpCustomFieldType', { name: error.message }));
+            }
           }}
         >
+          <Form.Item name="auth_secret_id" hidden><Input /></Form.Item>
           <div className="mcp-builder-form-grid">
             <div className="mcp-builder-constructor" data-testid="mcp-modal-constructor">
               <Row gutter={16}>
@@ -379,6 +417,24 @@ export function McpServersSection({ readOnly, projectId }: McpServersSectionProp
             </div>
           </div>
         </Form>
+        <Space direction="vertical" style={{ width: '100%', marginTop: 16 }}>
+          <Text type="secondary">{t('settingsPage.mcpDiagnosticHint')}</Text>
+          {connectionType === 'LOCAL_COMMAND' ? <Text type="secondary">{t('settingsPage.mcpDiagnosticWorkspace')}</Text> : null}
+          {stdioRestricted ? <Text>{t('settingsPage.mcpDiagnosticStdioAdmin')}</Text> : null}
+          <Button
+            onClick={() => void handleDiagnose()}
+            loading={diagnostics.loading}
+            disabled={readOnly || stdioRestricted || Boolean(jsonPreviewError)}
+          >
+            {t('settingsPage.mcpDiagnosticCheck')}
+          </Button>
+        </Space>
+        <McpDiagnosticsPanel result={diagnostics.result} error={diagnostics.error} />
+        {canApproveCheck && (
+          <Button disabled={readOnly || diagnostics.loading || Boolean(jsonPreviewError)} onClick={() => void handleDiagnose(true)}>
+            {t('settingsPage.mcpDiagnosticApproveOnce')}
+          </Button>
+        )}
       </Modal>
     </>
   );

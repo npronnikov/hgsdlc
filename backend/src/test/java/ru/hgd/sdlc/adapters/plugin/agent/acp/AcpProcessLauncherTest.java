@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -87,6 +89,45 @@ class AcpProcessLauncherTest {
 
         Mockito.verify(launcher).start(
                 "claude", workspace, contextId, List.of(), Map.of(), stderrDump, Duration.ofSeconds(240));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void runKeepsLoginShellForEitherDiagnosticSetting(boolean login) throws Exception {
+        Path workspace = Files.createDirectory(tempDir.resolve("ws"));
+        var settings = Mockito.mock(SettingsService.class);
+        Mockito.when(settings.isAgentLoginShellEnabled()).thenReturn(login);
+        Mockito.when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn(
+                "if shopt -q login_shell; then echo login; else echo nonlogin; fi > shell-mode; "
+                        + AcpShellFixture.command(tempDir.resolve("peer"), "ok"));
+        var launcher = new AcpProcessLauncher(settings, new ObjectMapper());
+        var started = launcher.start("qwen", workspace, UUID.randomUUID(), List.of(), Map.of(), Duration.ofSeconds(5));
+        try {
+            Assertions.assertEquals("login", Files.readString(workspace.resolve("shell-mode")).strip());
+        } finally {
+            launcher.stop(started);
+        }
+    }
+
+    @Test
+    void codexRunHonorsHomeFromTheShellProfile() throws Exception {
+        Path operator = Files.createDirectory(tempDir.resolve("operator-codex"));
+        Files.writeString(operator.resolve("auth.json"), "fixture credentials");
+        Files.writeString(operator.resolve("config.toml"), "operator settings");
+        Path profile = Files.writeString(tempDir.resolve("profile"), "export CODEX_HOME=\"$FIXTURE_CODEX_HOME\"\n");
+        Path workspace = Files.createDirectory(tempDir.resolve("ws"));
+        var settings = Mockito.mock(SettingsService.class);
+        Mockito.when(settings.isAgentLoginShellEnabled()).thenReturn(true);
+        Mockito.when(settings.getRuntimeAgentLaunchCommand("codex")).thenReturn(
+                "printf '%s' \"$CODEX_HOME\" > effective; " + AcpShellFixture.command(tempDir.resolve("peer"), "ok"));
+        var launcher = new AcpProcessLauncher(settings, new ObjectMapper());
+        var started = launcher.start("codex", workspace, UUID.randomUUID(), List.of(),
+                Map.of("BASH_ENV", profile.toString(), "FIXTURE_CODEX_HOME", operator.toString()), Duration.ofSeconds(5));
+        try {
+            Assertions.assertEquals(operator.toString(), Files.readString(workspace.resolve("effective")));
+        } finally {
+            launcher.stop(started);
+        }
     }
 
     @Test

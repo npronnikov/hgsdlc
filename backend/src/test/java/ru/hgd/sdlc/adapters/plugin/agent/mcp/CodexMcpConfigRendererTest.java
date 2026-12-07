@@ -3,6 +3,8 @@ package ru.hgd.sdlc.adapters.plugin.agent.mcp;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import ru.hgd.sdlc.application.execution.mcp.McpWorkspaceMaterializer;
 import ru.hgd.sdlc.application.execution.mcp.AgentMcpConfigRenderer;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.application.execution.mcp.RenderedMcpConfig;
@@ -54,8 +56,8 @@ class CodexMcpConfigRendererTest {
     }
 
     @Test
-    void codexTomlIncludesStdioEnvironment() throws Exception {
-        RenderedMcpConfig rendered = renderer.render(new AgentMcpConfigRenderer.RenderRequest(
+    void codexTomlIncludesStdioEnvironment(@TempDir Path root) throws Exception {
+        var request = new AgentMcpConfigRenderer.RenderRequest(
                 "codex",
                 Path.of("/tmp/project"),
                 Path.of("/tmp/run"),
@@ -73,12 +75,17 @@ class CodexMcpConfigRendererTest {
                         List.of("GITHUB_TOKEN")
                 )),
                 List.of("github")
-        ));
+        );
+        var rendered = renderer.render(request);
 
         String toml = rendered.filesToWrite().get(Path.of(".codex-home/config.toml"));
         Assertions.assertTrue(toml.contains("[mcp_servers.github.env]"));
         Assertions.assertFalse(toml.contains("GITHUB_TOKEN"));
         Assertions.assertTrue(toml.contains("\"MODE\" = \"readonly\""));
+        var files = new McpWorkspaceMaterializer(objectMapper, List.of(renderer));
+        var diagnostic = new McpDiagnosticWorkspace(objectMapper, files, List.of(renderer))
+                .materialize("codex", root, "github", request.settings().get("github"));
+        Assertions.assertEquals(rendered.filesToWrite(), diagnostic.filesToWrite());
     }
 
     @Test
@@ -153,6 +160,20 @@ class CodexMcpConfigRendererTest {
                 "env_http_headers = { \"X-Api-Key\" = \"MCP_SECRET_00000000000000000000000000000002\" }"
         ));
         Assertions.assertFalse(toml.contains("command = \"\""));
+    }
+
+    @Test
+    void diagnosticEscapesControlCharactersInPlainHttpHeaders(@TempDir Path root) throws Exception {
+        var config = objectMapper.createObjectNode();
+        config.putObject("connection").put("url", "https://example.test/mcp");
+        var entry = config.putArray("headers").addObject();
+        entry.put("name", "X-Test");
+        entry.putObject("value").put("kind", "PLAIN").put("value", "line1\r\nline2\t\"\\\u007f");
+        var files = new McpWorkspaceMaterializer(objectMapper, List.of(renderer));
+        var result = new McpDiagnosticWorkspace(objectMapper, files, List.of(renderer)).materialize("codex", root,
+                "target", new McpRunSnapshot.Setting(McpTransport.HTTP, config, List.of()));
+        var toml = result.filesToWrite().get(Path.of(".codex-home/config.toml"));
+        Assertions.assertTrue(toml.contains("line1\\r\\nline2\\t\\\"\\\\\\u007F"));
     }
 
     private McpRunSnapshot.Setting setting(String command) throws Exception {

@@ -274,10 +274,11 @@ public class McpSettingsService {
     }
 
     private void sanitizeValue(UUID serverId, String bindingKey, JsonNode value, Instant now, List<McpServerSecretEntity> pendingSecrets) {
-        if (value == null || !value.isObject() || !"SECRET".equalsIgnoreCase(value.path("kind").asText())) {
+        if (value == null || !value.isObject() || !"SECRET".equalsIgnoreCase(value.path("kind").asText().trim())) {
             return;
         }
         ObjectNode valueObject = (ObjectNode) value;
+        valueObject.put("kind", "SECRET");
         String inlineValue = valueObject.hasNonNull("value") ? valueObject.get("value").asText() : null;
         if (inlineValue != null && !inlineValue.isBlank()) {
             UUID secretId = UUID.randomUUID();
