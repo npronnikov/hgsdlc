@@ -269,10 +269,13 @@ class AssistantSseWriterStallLeakReproTest {
         Field earlySends = ResponseBodyEmitter.class.getDeclaredField("earlySendAttempts");
         earlySends.setAccessible(true);
         int delivered = 0;
-        for (Object element : (java.util.Set<?>) earlySends.get(emitter)) {
-            Object data = ((ResponseBodyEmitter.DataWithMediaType) element).getData();
-            if (data instanceof String text && text.contains(PAYLOAD_MARKER)) {
-                delivered++;
+        // ResponseBodyEmitter.send updates earlySendAttempts under this monitor.
+        synchronized (emitter) {
+            for (Object element : (java.util.Set<?>) earlySends.get(emitter)) {
+                Object data = ((ResponseBodyEmitter.DataWithMediaType) element).getData();
+                if (data instanceof String text && text.contains(PAYLOAD_MARKER)) {
+                    delivered++;
+                }
             }
         }
         return delivered;
