@@ -129,6 +129,23 @@ class RunPublishServiceGitHistoryIntegrationTest {
         Mockito.verifyNoInteractions(fixture.prService);
     }
 
+    @Test
+    void targetContainingHeadViaSquashMergeSkipsPublication() throws Exception {
+        Fixture fixture = fixture(true);
+        git(fixture.root, "checkout", "main");
+        git(fixture.root, "merge", "--squash", "work/test");
+        git(fixture.root, "commit", "-m", "squash work");
+        git(fixture.root, "checkout", "work/test");
+
+        fixture.service.publishRun(fixture.run.getId());
+
+        Mockito.verify(fixture.pipeline).markPublishCompleted(fixture.run.getId());
+        Mockito.verify(fixture.repositoryStates).updatePublishState(fixture.run.getId(), "main",
+                RunPublishStatus.SUCCEEDED, RunPublishStatus.SKIPPED, RunPublishStatus.SKIPPED,
+                git(fixture.root, "rev-parse", "HEAD").trim(), null, null);
+        Mockito.verifyNoInteractions(fixture.prService);
+    }
+
     /**
      * Повтор после сбоя push, когда голова ветки сдвинулась вручную: стадия commit не переигрывается
      * (она уже SUCCEEDED), но сохранённый publish SHA обязан стать фактическим HEAD — push отправляет

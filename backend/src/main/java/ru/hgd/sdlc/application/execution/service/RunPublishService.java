@@ -452,7 +452,7 @@ public class RunPublishService {
         }
         CommandResult diff = runGit(run, repository.root(), "final_publish_diff",
                 List.of("git", "-C", repository.root().toString(), "diff", "--quiet", "--no-ext-diff",
-                        targetSha + "..." + headSha, "--"));
+                        targetSha, headSha, "--"));
         return switch (diff.exitCode()) {
             case 0 -> false;
             case 1 -> true;
