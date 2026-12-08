@@ -5,13 +5,16 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -24,10 +27,19 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
                 OR (status = 'WAITING_PUBLISH' AND publish_status = 'PENDING'))
             """;
 
-    private final NamedParameterJdbcTemplate jdbc;
+    private static final String CURRENT_ATTEMPT = """
+            (SELECT e.id FROM node_executions e
+             WHERE e.run_id = r.id AND e.node_id = r.current_node_id
+             ORDER BY e.attempt_no DESC, e.id DESC
+             LIMIT 1)
+            """;
 
-    public RunWorkerQueueRepositoryImpl(NamedParameterJdbcTemplate jdbc) {
+    private final NamedParameterJdbcTemplate jdbc;
+    private final WorkerRegistryRepository registry;
+
+    public RunWorkerQueueRepositoryImpl(NamedParameterJdbcTemplate jdbc, WorkerRegistryRepository registry) {
         this.jdbc = jdbc;
+        this.registry = registry;
     }
 
     @Override
@@ -39,24 +51,53 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
     @Override
     public Optional<DispatchableRun> findDispatchable(Identity owner, UUID runId) {
         return jdbc.query("""
-                SELECT r.resource_version, r.current_node_id, r.status, attempt.id AS attempt_id
+                SELECT r.resource_version, r.current_node_id, r.status, %s AS attempt_id
                 FROM runs r
                 JOIN run_workers w ON w.worker_id = r.worker_id
-                LEFT JOIN LATERAL (
-                    SELECT e.id FROM node_executions e
-                    WHERE e.run_id = r.id AND e.node_id = r.current_node_id
-                    ORDER BY e.attempt_no DESC, e.id DESC
-                    LIMIT 1
-                ) attempt ON true
                 WHERE r.id = :runId AND r.worker_id = :workerId AND w.incarnation_id = :incarnationId
                     AND w.state IN ('READY', 'DRAINING')
                     AND (r.status = 'STOPPING' OR (%s))
-                """.formatted(READY),
+                """.formatted(CURRENT_ATTEMPT, READY),
                 Map.of("runId", runId, "workerId", owner.workerId(), "incarnationId", owner.incarnationId()),
                 (row, index) -> new DispatchableRun(
                         new RunWork(runId, owner.workerId(), owner.incarnationId(), row.getLong("resource_version"),
                                 row.getString("current_node_id"), row.getObject("attempt_id", UUID.class)),
                         DispatchableRun.Stage.valueOf(row.getString("status")))).stream().findFirst();
+    }
+
+    @Override
+    public boolean lockForTransition(RunWork fence, RunStatus expectedStatus) {
+        var parameters = new MapSqlParameterSource("runId", fence.runId())
+                .addValue("workerId", fence.workerId())
+                .addValue("version", fence.resourceVersion())
+                .addValue("status", expectedStatus.name())
+                .addValue("nodeId", fence.nodeId());
+        var scheduleIds = jdbc.queryForList(
+                "SELECT schedule_id FROM runs WHERE id = :runId", parameters, UUID.class);
+        if (!registry.lockCurrentIncarnation(new Identity(fence.workerId(), fence.incarnationId()))
+                || scheduleIds.isEmpty()) {
+            return false;
+        }
+        UUID scheduleId = scheduleIds.getFirst();
+        if (scheduleId != null) {
+            parameters.addValue("scheduleId", scheduleId);
+            jdbc.queryForList("SELECT id FROM run_schedules WHERE id = :scheduleId FOR UPDATE", parameters, UUID.class);
+        }
+        parameters.addValue("scheduleId", scheduleId, java.sql.Types.OTHER);
+        var locked = jdbc.queryForList("""
+                SELECT id FROM runs
+                WHERE id = :runId AND worker_id = :workerId AND resource_version = :version
+                    AND status = :status AND current_node_id IS NOT DISTINCT FROM :nodeId
+                    AND schedule_id IS NOT DISTINCT FROM :scheduleId
+                FOR UPDATE
+                """, parameters, UUID.class);
+        if (locked.isEmpty()) {
+            return false;
+        }
+        // Read after acquiring the Run lock so a concurrent commit cannot leave an older attempt in view.
+        UUID attempt = jdbc.queryForObject("SELECT " + CURRENT_ATTEMPT + " FROM runs r WHERE r.id = :runId",
+                parameters, UUID.class);
+        return Objects.equals(attempt, fence.attemptId());
     }
 
     @Override

@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.execution.port.out;
 
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.time.Instant;
 import java.util.Collection;
@@ -20,6 +21,9 @@ public interface RunWorkerQueueRepository {
     Optional<String> findOwner(UUID runId);
 
     Optional<DispatchableRun> findDispatchable(Identity owner, UUID runId);
+
+    /** Locks the worker, optional schedule and Run in the caller's transaction. */
+    boolean lockForTransition(RunWork fence, RunStatus expectedStatus);
 
     List<DueRun> findDueOwned(String workerId, DueRun after, int limit);
 

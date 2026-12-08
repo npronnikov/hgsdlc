@@ -23,6 +23,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkerQueueRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
+import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -32,6 +33,8 @@ import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
 import ru.hgd.sdlc.application.execution.service.RunWorkerWakeRouter;
 import ru.hgd.sdlc.application.execution.service.WorkerPlacementService;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+
+import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.net.URI;
 import java.time.Duration;
@@ -70,7 +73,7 @@ class OwnedRunQueuePostgresTest {
         jdbc = new JdbcTemplate(source);
         var named = new NamedParameterJdbcTemplate(source);
         registry = new WorkerRegistryRepositoryImpl(named);
-        queue = new RunWorkerQueueRepositoryImpl(named);
+        queue = new RunWorkerQueueRepositoryImpl(named, registry);
         placement = new WorkerPlacementService(registry, queue);
         transaction = new TransactionTemplate(new DataSourceTransactionManager(source));
         try (var connection = source.getConnection(); var resources = new ClassLoaderResourceAccessor()) {
@@ -137,6 +140,65 @@ class OwnedRunQueuePostgresTest {
         assertThat(queue.findDispatchable(first, run)).isEmpty();
         assertThat(queue.findDispatchable(replacement, run).orElseThrow().fence().incarnationId())
                 .isEqualTo(replacement.incarnationId());
+    }
+
+    @Test
+    void transitionRequiresTheOriginalStatusVersionNodeAndAttempt() {
+        var owner = ready("worker-a", 3);
+        var run = insertRun(owner.workerId(), "QUEUED", "PENDING", "RUN_CONSOLE", CREATED, false);
+        var queued = queue.findDispatchable(owner, run).orElseThrow().fence();
+        assertThat(transaction.<Boolean>execute(status -> queue.lockForTransition(queued, RunStatus.QUEUED))).isTrue();
+
+        jdbc.update("UPDATE runs SET status = 'STOPPING', resource_version = resource_version + 1 WHERE id = ?", run);
+        var stopping = queue.findDispatchable(owner, run).orElseThrow().fence();
+        assertThat(transaction.<Boolean>execute(status -> queue.lockForTransition(queued, RunStatus.QUEUED))).isFalse();
+        assertThat(transaction.<Boolean>execute(status -> queue.lockForTransition(queued, RunStatus.STOPPING))).isFalse();
+        assertThat(transaction.<Boolean>execute(status -> queue.lockForTransition(stopping, RunStatus.STOPPING))).isTrue();
+
+        var wrongNode = new RunWork(run, owner.workerId(), owner.incarnationId(), stopping.resourceVersion(),
+                "another-node", null);
+        assertThat(transaction.<Boolean>execute(status -> queue.lockForTransition(wrongNode, RunStatus.STOPPING))).isFalse();
+        var attempt = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO node_executions(id, run_id, node_id, node_kind, attempt_no, status, started_at)
+                VALUES (?, ?, 'start', 'shell', 1, 'RUNNING', ?)
+                """, attempt, run, CREATED);
+        assertThat(transaction.<Boolean>execute(status -> queue.lockForTransition(stopping, RunStatus.STOPPING))).isFalse();
+        var withAttempt = queue.findDispatchable(owner, run).orElseThrow().fence();
+        assertThat(withAttempt.attemptId()).isEqualTo(attempt);
+        assertThat(transaction.<Boolean>execute(status -> queue.lockForTransition(withAttempt, RunStatus.STOPPING))).isTrue();
+    }
+
+    @Test
+    void oldWorkerCannotFinishStopAfterAConcurrentIncarnationChange() throws Exception {
+        var original = ready("worker-a", 3);
+        var run = insertRun(original.workerId(), "STOPPING", "PENDING", "RUN_CONSOLE", CREATED, false);
+        var stale = queue.findDispatchable(original, run).orElseThrow().fence();
+        var replacement = new Identity(original.workerId(), UUID.randomUUID());
+        var waitingPid = new CompletableFuture<Integer>();
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            var pending = transaction.execute(status -> {
+                jdbc.update("UPDATE run_workers SET incarnation_id = ? WHERE worker_id = ?",
+                        replacement.incarnationId(), replacement.workerId());
+
+                var finish = worker.submit(() -> transaction.execute(inner -> {
+                    waitingPid.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    return queue.lockForTransition(stale, RunStatus.STOPPING);
+                }));
+                await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> {
+                    assertThat(waitingPid).isCompleted();
+                    assertThat(jdbc.queryForObject("SELECT wait_event_type FROM pg_stat_activity WHERE pid = ?",
+                            String.class, waitingPid.join())).isEqualTo("Lock");
+                });
+                return finish;
+            });
+            assertThat(pending.get(10, TimeUnit.SECONDS)).isFalse();
+        }
+
+        assertThat(jdbc.queryForObject("SELECT status FROM runs WHERE id = ?", String.class, run))
+                .isEqualTo("STOPPING");
+        var current = queue.findDispatchable(replacement, run).orElseThrow().fence();
+        assertThat(transaction.<Boolean>execute(status -> queue.lockForTransition(current, RunStatus.STOPPING))).isTrue();
     }
 
     @Test
