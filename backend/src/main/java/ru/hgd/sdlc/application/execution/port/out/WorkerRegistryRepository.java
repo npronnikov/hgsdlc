@@ -1,0 +1,61 @@
+package ru.hgd.sdlc.application.execution.port.out;
+
+import java.net.URI;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface WorkerRegistryRepository {
+    enum State {
+        STARTING, READY, DRAINING, UNREACHABLE
+    }
+
+    record Identity(String workerId, UUID incarnationId) {
+        public Identity {
+            if (workerId == null || workerId.isBlank() || workerId.length() > 160) {
+                throw new IllegalArgumentException("worker ID must contain between 1 and 160 characters");
+            }
+            Objects.requireNonNull(incarnationId, "worker incarnation");
+        }
+    }
+
+    record Registration(Identity identity, URI endpoint, String workspaceRoot, String executionProfileKey,
+                        int capacity) {
+        public Registration {
+            Objects.requireNonNull(identity, "worker identity");
+            Objects.requireNonNull(endpoint, "worker endpoint");
+            if (!endpoint.isAbsolute() || endpoint.getHost() == null) {
+                throw new IllegalArgumentException("worker endpoint must be an absolute URI with a host");
+            }
+            if (workspaceRoot == null || workspaceRoot.isBlank()) {
+                throw new IllegalArgumentException("worker workspace root is required");
+            }
+            if (executionProfileKey == null || executionProfileKey.isBlank() || executionProfileKey.length() > 255) {
+                throw new IllegalArgumentException("execution profile key must contain between 1 and 255 characters");
+            }
+            if (capacity < 0) {
+                throw new IllegalArgumentException("worker capacity must be non-negative");
+            }
+        }
+    }
+
+    record Entry(Registration registration, State state, Instant lastHeartbeatAt, long settingsAppliedRevision,
+                 boolean scheduleLeader, boolean catalogOwner, String settingsApplyJson) {}
+
+    boolean insertStarting(Registration registration);
+
+    /** The caller must already hold the exclusive workspace lease for the replacement. */
+    boolean replaceStarting(Registration registration, UUID expectedIncarnationId);
+
+    boolean markReady(Identity identity, long revision);
+
+    boolean heartbeat(Identity identity, int capacity);
+
+    boolean beginDrain(Identity identity);
+
+    boolean markStale(Identity identity, Instant observedHeartbeat, Duration timeout);
+
+    Optional<Entry> findByWorkerId(String workerId);
+}

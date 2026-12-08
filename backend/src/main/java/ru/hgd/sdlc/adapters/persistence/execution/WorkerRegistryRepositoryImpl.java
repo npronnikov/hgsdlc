@@ -1,0 +1,121 @@
+package ru.hgd.sdlc.adapters.persistence.execution;
+
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.stereotype.Repository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+
+import java.net.URI;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+@Repository
+public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
+    private final NamedParameterJdbcTemplate jdbc;
+
+    public WorkerRegistryRepositoryImpl(NamedParameterJdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    @Override
+    public boolean insertStarting(Registration registration) {
+        return jdbc.update("""
+                INSERT INTO run_workers (worker_id, incarnation_id, endpoint_uri, state, last_heartbeat_at,
+                    capacity, workspace_root, execution_profile_key)
+                VALUES (:workerId, :incarnationId, :endpoint, 'STARTING', clock_timestamp(),
+                    :capacity, :workspaceRoot, :profile)
+                ON CONFLICT (worker_id) DO NOTHING
+                """, parameters(registration)) == 1;
+    }
+
+    @Override
+    public boolean replaceStarting(Registration registration, UUID expectedIncarnationId) {
+        return jdbc.update("""
+                UPDATE run_workers SET incarnation_id = :incarnationId, endpoint_uri = :endpoint,
+                    state = 'STARTING', last_heartbeat_at = clock_timestamp(), capacity = :capacity,
+                    workspace_root = :workspaceRoot, execution_profile_key = :profile,
+                    settings_applied_revision = -1, settings_apply_json = NULL
+                WHERE worker_id = :workerId AND incarnation_id = :expectedIncarnationId
+                    AND incarnation_id <> :incarnationId
+                """, parameters(registration).addValue("expectedIncarnationId", expectedIncarnationId)) == 1;
+    }
+
+    @Override
+    public boolean markReady(Identity identity, long revision) {
+        return jdbc.update("""
+                UPDATE run_workers SET state = 'READY', last_heartbeat_at = clock_timestamp()
+                WHERE worker_id = :workerId AND incarnation_id = :incarnationId AND state = 'STARTING'
+                    AND settings_applied_revision = :revision AND settings_applied_revision >= 0
+                """, parameters(identity).addValue("revision", revision)) == 1;
+    }
+
+    @Override
+    public boolean heartbeat(Identity identity, int capacity) {
+        return jdbc.update("""
+                UPDATE run_workers SET last_heartbeat_at = clock_timestamp(), capacity = :capacity,
+                    state = CASE WHEN state = 'UNREACHABLE' THEN 'READY' ELSE state END
+                WHERE worker_id = :workerId AND incarnation_id = :incarnationId
+                """, parameters(identity).addValue("capacity", capacity)) == 1;
+    }
+
+    @Override
+    public boolean beginDrain(Identity identity) {
+        return jdbc.update("""
+                UPDATE run_workers SET state = 'DRAINING'
+                WHERE worker_id = :workerId AND incarnation_id = :incarnationId
+                    AND state IN ('READY', 'UNREACHABLE')
+                """, parameters(identity)) == 1;
+    }
+
+    @Override
+    public boolean markStale(Identity identity, Instant observedHeartbeat, Duration timeout) {
+        long timeoutMillis = timeout.toMillis();
+        if (timeoutMillis <= 0) {
+            throw new IllegalArgumentException("worker heartbeat timeout must be at least one millisecond");
+        }
+        return jdbc.update("""
+                UPDATE run_workers SET state = 'UNREACHABLE'
+                WHERE worker_id = :workerId AND incarnation_id = :incarnationId AND state = 'READY'
+                    AND last_heartbeat_at = :observedHeartbeat
+                    AND last_heartbeat_at <= clock_timestamp() - (:timeoutMillis * interval '1 millisecond')
+                """, parameters(identity)
+                .addValue("observedHeartbeat", observedHeartbeat.atOffset(ZoneOffset.UTC))
+                .addValue("timeoutMillis", timeoutMillis)) == 1;
+    }
+
+    @Override
+    public Optional<Entry> findByWorkerId(String workerId) {
+        return jdbc.query("""
+                SELECT worker_id, incarnation_id, endpoint_uri, workspace_root, execution_profile_key,
+                    capacity, state, last_heartbeat_at, settings_applied_revision, schedule_leader,
+                    catalog_owner, settings_apply_json
+                FROM run_workers WHERE worker_id = :workerId
+                """, Map.of("workerId", workerId), (row, index) -> {
+            var identity = new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class));
+            var registration = new Registration(identity, URI.create(row.getString("endpoint_uri")),
+                    row.getString("workspace_root"), row.getString("execution_profile_key"), row.getInt("capacity"));
+            return new Entry(registration, State.valueOf(row.getString("state")),
+                    row.getObject("last_heartbeat_at", OffsetDateTime.class).toInstant(),
+                    row.getLong("settings_applied_revision"), row.getBoolean("schedule_leader"),
+                    row.getBoolean("catalog_owner"), row.getString("settings_apply_json"));
+        }).stream().findFirst();
+    }
+
+    private MapSqlParameterSource parameters(Registration registration) {
+        return parameters(registration.identity())
+                .addValue("endpoint", registration.endpoint().toString())
+                .addValue("workspaceRoot", registration.workspaceRoot())
+                .addValue("profile", registration.executionProfileKey())
+                .addValue("capacity", registration.capacity());
+    }
+
+    private MapSqlParameterSource parameters(Identity identity) {
+        return new MapSqlParameterSource("workerId", identity.workerId())
+                .addValue("incarnationId", identity.incarnationId());
+    }
+}
