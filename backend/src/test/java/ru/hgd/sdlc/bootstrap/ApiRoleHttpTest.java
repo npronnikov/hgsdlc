@@ -1,0 +1,73 @@
+package ru.hgd.sdlc.bootstrap;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
+
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+
+@SpringBootTest(classes = HgdSdlcApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {
+                "server.address=127.0.0.1",
+                "hgsdlc.application.role=api",
+                "spring.datasource.url=jdbc:h2:mem:hgsdlc_api_http;MODE=PostgreSQL"
+        })
+@ActiveProfiles("test")
+class ApiRoleHttpTest {
+    @Autowired
+    TestRestTemplate http;
+    @Autowired
+    ObjectMapper json;
+    @SpyBean
+    AssistantStreamHandler assistantStream;
+
+    @Test
+    void authenticatedNdjsonStreamUsesMvcAsyncInApiRole() throws Exception {
+        var streamThread = new AtomicReference<String>();
+        doAnswer(call -> {
+            streamThread.set(Thread.currentThread().getName());
+            return call.callRealMethod();
+        }).when(assistantStream).writeError(any(), eq("validation_error"), anyString());
+
+        var headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        var login = http.postForEntity("/api/auth/login", new HttpEntity<>(
+                """
+                {"username":"test","password":"test"}
+                """, headers), String.class);
+        assertThat(login.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var token = json.readTree(login.getBody()).path("data").path("token");
+        assertThat(token.isTextual()).isTrue();
+        assertThat(token.asText()).isNotBlank();
+        headers.setBearerAuth(token.asText());
+
+        var conversation = http.postForEntity("/api/assistant/conversations", new HttpEntity<>("{}", headers),
+                String.class);
+        assertThat(conversation.getStatusCode()).isEqualTo(HttpStatus.OK);
+        String conversationId = json.readTree(conversation.getBody()).path("data").path("id").asText();
+
+        var stream = http.postForEntity("/api/assistant/conversations/{id}/chat/stream", new HttpEntity<>("{}", headers),
+                String.class, conversationId);
+        assertThat(stream.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(stream.getHeaders().getContentType()).matches(MediaType.APPLICATION_NDJSON::isCompatibleWith);
+        var error = json.readTree(stream.getBody());
+        assertThat(error.path("type").asText()).isEqualTo("error");
+        assertThat(error.path("code").asText()).isEqualTo("validation_error");
+        assertThat(streamThread.get()).startsWith("runtime-");
+    }
+}
