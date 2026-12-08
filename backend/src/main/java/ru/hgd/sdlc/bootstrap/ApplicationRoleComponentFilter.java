@@ -6,18 +6,44 @@ import org.springframework.core.type.classreading.MetadataReader;
 import org.springframework.core.type.classreading.MetadataReaderFactory;
 import org.springframework.core.type.filter.TypeFilter;
 import org.springframework.stereotype.Controller;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpCapacityScheduler;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
 import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrap;
 import ru.hgd.sdlc.application.auth.initialize.SeedUserInitializer;
+import ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceService;
+import ru.hgd.sdlc.application.execution.RuntimeRecoveryInitializer;
+import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
+import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupJob;
+import ru.hgd.sdlc.application.execution.service.RuntimeExecutorSizing;
+import ru.hgd.sdlc.application.externalgate.service.ExternalAdapterSecretCleanupJob;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchWorker;
+import ru.hgd.sdlc.application.publication.PublicationPrPollService;
+import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
 import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitializer;
 
 import java.util.Set;
 
 final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAware {
     private static final String PUBLIC_REST_PACKAGE = "ru.hgd.sdlc.adapters.rest.";
+    private static final Set<String> STANDALONE_COMPONENTS = Set.of(
+            E2eStubCodingAgentSeed.class.getName(), StaticFrontendController.class.getName());
     private static final Set<String> PUBLIC_INITIALIZERS = Set.of(
             InitialAdminBootstrap.class.getName(),
             SeedUserInitializer.class.getName(),
             CatalogSettingsSeedInitializer.class.getName());
+    private static final Set<String> RUNTIME_BACKGROUND_COMPONENTS = Set.of(
+            AcpCapacityScheduler.class.getName(),
+            AcpProcessSweeper.class.getName(),
+            BenchmarkEvidenceService.class.getName(),
+            ExternalAdapterSecretCleanupJob.class.getName(),
+            ExternalGateDispatchWorker.class.getName(),
+            PublicationPrPollService.class.getName(),
+            RunScheduleDispatchJob.class.getName(),
+            RunWorkspaceCleanupJob.class.getName(),
+            RuntimeExecutorSizing.class.getName(),
+            RuntimeRecoveryInitializer.class.getName(),
+            RuntimeSchedulingConfig.class.getName(),
+            ServerMetricSamplerJob.class.getName());
 
     private ApplicationRole role;
 
@@ -32,11 +58,14 @@ final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAwa
             return false;
         }
         String name = reader.getClassMetadata().getClassName();
-        if (name.equals(StaticFrontendController.class.getName())) {
+        if (STANDALONE_COMPONENTS.contains(name)) {
             return true;
         }
-        return role == ApplicationRole.WORKER && (PUBLIC_INITIALIZERS.contains(name)
+        if (role == ApplicationRole.API) {
+            return RUNTIME_BACKGROUND_COMPONENTS.contains(name);
+        }
+        return PUBLIC_INITIALIZERS.contains(name)
                 || (name.startsWith(PUBLIC_REST_PACKAGE)
-                        && reader.getAnnotationMetadata().isAnnotated(Controller.class.getName())));
+                        && reader.getAnnotationMetadata().isAnnotated(Controller.class.getName()));
     }
 }

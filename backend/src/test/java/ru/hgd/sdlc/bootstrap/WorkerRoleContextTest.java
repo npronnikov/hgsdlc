@@ -5,12 +5,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
+import org.springframework.scheduling.config.ScheduledTaskHolder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
 import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrap;
 import ru.hgd.sdlc.application.auth.initialize.SeedUserInitializer;
 import ru.hgd.sdlc.application.execution.RuntimeRecoveryInitializer;
+import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitializer;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 
@@ -32,6 +34,9 @@ class WorkerRoleContextTest {
     @Test
     void workerStartsRuntimeWithoutPublicRoutesOrDataSeeders() {
         assertThat(context.getBeansOfType(RuntimeRecoveryInitializer.class)).hasSize(1);
+        assertThat(context.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
+        assertThat(context.getBeansOfType(ScheduledTaskHolder.class).values())
+                .anySatisfy(holder -> assertThat(holder.getScheduledTasks()).isNotEmpty());
         assertThat(context.getBeansOfType(AcpProcessSweeper.class)).hasSize(1);
         assertThat(context.getBeansOfType(ProcessExecutionPort.class)).hasSize(1);
         assertThat(context.getBeansOfType(SeedUserInitializer.class)).isEmpty();

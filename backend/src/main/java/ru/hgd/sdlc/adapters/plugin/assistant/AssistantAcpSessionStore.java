@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.adapters.plugin.assistant;
 
-import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -454,8 +453,7 @@ public class AssistantAcpSessionStore {
         });
     }
 
-    @PostConstruct
-    void cleanupOrphanWorkspaces() {
+    public void cleanupOrphanWorkspaces() {
         Path tmp = Path.of(System.getProperty("java.io.tmpdir"));
         if (!Files.isDirectory(tmp)) {
             return;
