@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.support.RunGitCommandRunner;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -26,9 +27,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -156,6 +162,56 @@ class ManagedWorkerExecutionTest {
                 for (var ticket : tickets.readAll()) {
                     controller.stopAndConfirm(ticket, Duration.ofSeconds(4));
                 }
+            }
+        }
+    }
+
+    @Test
+    void stopOfOneRunRequiresExternalExitAndCompletionOfAlreadyAdmittedJavaWrites() throws Exception {
+        Path volume = temp.toRealPath();
+        UUID instanceId = UUID.randomUUID();
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), instanceId.toString());
+        var worker = new Identity("worker-0", UUID.randomUUID());
+        try (var lease = WorkerWorkspaceLease.acquire(volume, instanceId, worker.workerId());
+             var executor = Executors.newSingleThreadExecutor()) {
+            var tickets = new LaunchTicketStore(lease.launchDirectory(), instanceId, worker.workerId(),
+                    new ObjectMapper());
+            var controller = new ManagedProcessController(tickets, new MacOsProcessGroups(tickets));
+            var groups = new WorkerRunProcesses(lease, instanceId, worker, controller);
+            groups.recoverPreviousLaunches(Duration.ofSeconds(4));
+            var run = UUID.randomUUID();
+            var sibling = UUID.randomUUID();
+            var firstRequest = new ProcessExecutionRequest(run, List.of("/bin/sleep", "120"),
+                    volume, 120, null, null, true);
+            var first = groups.spawn(firstRequest);
+            var second = groups.spawn(new ProcessExecutionRequest(sibling, List.of("/bin/sleep", "120"),
+                    volume, 120, null, null, true));
+            var writerEntered = new CountDownLatch(1);
+            var finishWriter = new CompletableFuture<Void>();
+            var write = executor.submit(() -> {
+                try (var permit = groups.activities().enterWriter(run)) {
+                    writerEntered.countDown();
+                    finishWriter.join();
+                }
+            });
+            try {
+                assertTrue(writerEntered.await(3, TimeUnit.SECONDS));
+                assertFalse(groups.stopRun(run, Duration.ofMillis(500)));
+                assertTrue(first.waitFor(3, TimeUnit.SECONDS));
+                assertTrue(second.isAlive());
+                assertThrows(ProcessCancelledException.class, () -> groups.spawn(firstRequest));
+
+                finishWriter.complete(null);
+                write.get(3, TimeUnit.SECONDS);
+                assertTrue(groups.stopRun(run, Duration.ofSeconds(2)));
+                assertEquals(List.of(sibling), tickets.readAll().stream().map(LaunchTicket::runId).toList());
+                assertTrue(second.isAlive());
+            } finally {
+                finishWriter.complete(null);
+                groups.stopRun(run, Duration.ofSeconds(4));
+                groups.stopRun(sibling, Duration.ofSeconds(4));
+                first.getOutputStream().close();
+                second.getOutputStream().close();
             }
         }
     }

@@ -10,8 +10,12 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 public final class WorkerRunProcesses {
     private final WorkerWorkspaceLease workspace;
@@ -20,6 +24,7 @@ public final class WorkerRunProcesses {
     private final ManagedProcessController controller;
     private final RunActivityRegistry activities = new RunActivityRegistry();
     private final Map<Process, Group> groups = Collections.synchronizedMap(new WeakHashMap<>());
+    private final Set<UUID> stopsInProgress = ConcurrentHashMap.newKeySet();
     private volatile boolean recovered;
 
     public WorkerRunProcesses(WorkerWorkspaceLease workspace, UUID instanceId, Identity worker,
@@ -73,17 +78,85 @@ public final class WorkerRunProcesses {
         if (group == null) {
             throw new IOException("Process is outside this worker group registry");
         }
-        synchronized (group) {
-            if (group.exited) {
-                return;
+        var evidence = stopGroup(group, deadline(timeout));
+        if (!evidence.groupExited()) {
+            throw new IOException(evidence.diagnostic());
+        }
+    }
+
+    /** Closes admission and waits for this Run's native groups and already admitted writers. */
+    public boolean stopRun(UUID runId, Duration timeout) throws IOException, InterruptedException {
+        requireWorkspace();
+        long deadline = deadline(timeout);
+        var stop = activities.requestStop(runId);
+        if (!stopsInProgress.add(runId)) {
+            return false;
+        }
+        try {
+            if (!stop.awaitLaunches(remaining(deadline))) {
+                return false;
+            }
+            // Include tickets left by a spawn with an unknown outcome.
+            for (var ticket : controller.findRunLaunches(runId)) {
+                if (!stopLaunch(ticket, deadline)) {
+                    return false;
+                }
+            }
+            return stop.awaitWriters(remaining(deadline));
+        } finally {
+            stopsInProgress.remove(runId);
+        }
+    }
+
+    private boolean stopLaunch(LaunchTicket ticket, long deadline) throws IOException, InterruptedException {
+        Group group;
+        synchronized (groups) {
+            group = groups.values().stream().filter(candidate -> candidate.ticket.equals(ticket))
+                    .findFirst().orElse(null);
+        }
+        if (group != null) {
+            return stopGroup(group, deadline).groupExited();
+        }
+        var remaining = remaining(deadline);
+        if (remaining.isZero()) {
+            return false;
+        }
+        requireWorkspace();
+        return controller.stopAndConfirm(ticket, remaining).groupExited();
+    }
+
+    private ExitEvidence stopGroup(Group group, long deadline) throws IOException, InterruptedException {
+        if (!group.stopLock.tryLock(remaining(deadline).toNanos(), TimeUnit.NANOSECONDS)) {
+            return new ExitEvidence(false, "Process group stop is still in progress");
+        }
+        try {
+            if (group.exitEvidence != null) {
+                return group.exitEvidence;
+            }
+            var remaining = remaining(deadline);
+            if (remaining.isZero()) {
+                return new ExitEvidence(false, "Process group stop timed out");
             }
             requireWorkspace();
-            var evidence = controller.stopAndConfirm(group.ticket, timeout);
-            if (!evidence.groupExited()) {
-                throw new IOException(evidence.diagnostic());
+            var evidence = controller.stopAndConfirm(group.ticket, remaining);
+            if (evidence.groupExited()) {
+                group.exitEvidence = evidence;
             }
-            group.exited = true;
+            return evidence;
+        } finally {
+            group.stopLock.unlock();
         }
+    }
+
+    private static long deadline(Duration timeout) {
+        if (timeout.isZero() || timeout.isNegative()) {
+            throw new IllegalArgumentException("Process group stop timeout must be positive");
+        }
+        return System.nanoTime() + timeout.toNanos();
+    }
+
+    private static Duration remaining(long deadline) {
+        return Duration.ofNanos(Math.max(0, deadline - System.nanoTime()));
     }
 
     private void requireWorkspace() throws IOException {
@@ -98,7 +171,8 @@ public final class WorkerRunProcesses {
 
     private static final class Group {
         private final LaunchTicket ticket;
-        private boolean exited;
+        private final ReentrantLock stopLock = new ReentrantLock();
+        private ExitEvidence exitEvidence;
 
         private Group(LaunchTicket ticket) {
             this.ticket = ticket;

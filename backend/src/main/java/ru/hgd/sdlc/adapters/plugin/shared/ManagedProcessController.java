@@ -4,6 +4,7 @@ import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecu
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -74,6 +75,10 @@ public class ManagedProcessController {
         } catch (ExecutionException impossible) {
             throw new IOException("Unable to confirm process launch completion", impossible);
         }
+    }
+
+    List<LaunchTicket> findRunLaunches(UUID runId) throws IOException {
+        return tickets.readAll().stream().filter(ticket -> ticket.runId().equals(runId)).toList();
     }
 
     void recoverPreviousLaunches(UUID currentIncarnation, Duration timeout) throws IOException, InterruptedException {
