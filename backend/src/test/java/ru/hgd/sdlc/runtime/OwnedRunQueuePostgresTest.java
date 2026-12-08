@@ -8,21 +8,30 @@ import liquibase.resource.ClassLoaderResourceAccessor;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkerQueueRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
+import ru.hgd.sdlc.application.execution.port.out.WorkerWakeSender;
+import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
+import ru.hgd.sdlc.application.execution.service.RunWorkerWakeRouter;
 import ru.hgd.sdlc.application.execution.service.WorkerPlacementService;
+import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 
 import java.net.URI;
 import java.time.Duration;
@@ -34,6 +43,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -133,6 +143,39 @@ class OwnedRunQueuePostgresTest {
         assertThat(shortest).contains(later);
         var incompatible = transaction.execute(status -> placement.select("qwen", 8, FRESHNESS));
         assertThat(incompatible).isEmpty();
+    }
+
+    @Test
+    void routedWakeReadsTheCommittedOwnerWithNoTransactionAndSkipsRollback() {
+        var owner = ready("worker-a", 3);
+        var calls = new AtomicInteger();
+        var router = new RunWorkerWakeRouter(queue, new WorkerRouteDirectory(registry), (route, runId) -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            assertThat(route.identity()).isEqualTo(owner);
+            assertThat(queue.findOwner(runId)).contains(owner.workerId());
+            calls.incrementAndGet();
+            return WorkerWakeSender.Outcome.DELIVERED;
+        });
+        var interceptor = new TransactionInterceptor();
+        interceptor.setTransactionManager(transaction.getTransactionManager());
+        interceptor.setTransactionAttributeSource(new AnnotationTransactionAttributeSource());
+        var proxy = new ProxyFactory(router);
+        proxy.addAdvice(interceptor);
+        var service = new RunWorkerApplicationService((RunWorkerAdapter) proxy.getProxy());
+
+        transaction.executeWithoutResult(status -> {
+            var id = insertRun(owner.workerId(), "CREATED", "PENDING", "RUN_CONSOLE", CREATED, false);
+            service.wakeAfterCommit(id);
+            assertThat(calls.get()).isZero();
+        });
+        assertThat(calls.get()).isEqualTo(1);
+
+        transaction.executeWithoutResult(status -> {
+            var id = insertRun(owner.workerId(), "CREATED", "PENDING", "RUN_CONSOLE", CREATED, false);
+            service.wakeAfterCommit(id);
+            status.setRollbackOnly();
+        });
+        assertThat(calls.get()).isEqualTo(1);
     }
 
     @Test
