@@ -348,14 +348,37 @@ describe('RunDetailView timeline graph navigation', () => {
     expect(screen.getByTestId('live-graph')).toHaveAttribute('data-focus-node', 'start');
   });
 
-  it('opens a hidden graph when an execution is selected', async () => {
+  it('keeps the console available with legacy hidden graph preferences', async () => {
     window.localStorage.setItem('runConsole.hiddenPanels', JSON.stringify(['graph']));
     mockTimeline();
     renderView();
     const entry = await screen.findByRole('button', { name: /start.*#1/ });
-    expect(screen.queryByTestId('live-graph')).not.toBeInTheDocument();
+    expect(screen.getByTestId('live-graph')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /hide.*graph/i })).not.toBeInTheDocument();
     fireEvent.click(entry);
     expect(screen.getByTestId('live-graph')).toHaveAttribute('data-focus-node', 'start');
+  });
+
+  it('restores collapsed panels directly and retains the Info selection and DOM', async () => {
+    mockTimeline();
+    renderView();
+    fireEvent.click(await screen.findByRole('button', { name: /start.*#1/ }));
+    const details = screen.getByTestId('node-details');
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Information panel' }));
+    expect(details).not.toBeVisible();
+    expect(screen.queryByRole('button', { name: /fullscreen.*Information/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Information panel' }));
+    expect(screen.getByTestId('node-details')).toBe(details);
+    expect(details).toBeVisible();
+    expect(details).toHaveAttribute('data-execution', 'attempt-1');
+    expect(details).toHaveAttribute('data-tab', 'audit');
+    for (const name of ['Run', 'Execution Timeline']) {
+      fireEvent.click(screen.getByRole('button', { name: `Collapse ${name} panel` }));
+      const restore = screen.getByRole('button', { name: `Expand ${name} panel` });
+      expect(restore).toHaveFocus();
+      fireEvent.click(restore);
+      expect(screen.getByRole('button', { name: `Collapse ${name} panel` })).toBeVisible();
+    }
   });
 
   it.each(['code', 'gate'])('opens graph from the %s tab on execution selection', async (tab) => {
@@ -670,13 +693,13 @@ describe('RunDetailView repeat run', () => {
     expect(navigatedTo.current).toBe('/run-launch?retryRunId=run-1');
   });
 
-  it('shows navbar actions as primary while keeping panel controls secondary', async () => {
+  it('shows navbar actions without the removed Panels dropdown', async () => {
     mockRunApi(buildRunResponse());
     renderView();
 
     const actions = await screen.findByRole('button', { name: /actions/i });
     expect(actions).toHaveClass('ant-btn-primary');
-    expect(screen.getByRole('button', { name: /views/i })).toHaveClass('ant-btn-text');
+    expect(screen.queryByRole('button', { name: /views/i })).not.toBeInTheDocument();
   });
 
   it('keeps navbar actions green while a run waits at a gate', async () => {

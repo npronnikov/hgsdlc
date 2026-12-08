@@ -20,9 +20,9 @@ export interface CenterCardShellProps {
   exitFullscreenTitle: string;
   fullscreenAria: string;
   exitFullscreenAria: string;
-  onHide: () => void;
-  hideTitle: string;
-  hideAria: string;
+  onHide?: () => void;
+  hideTitle?: string;
+  hideAria?: string;
   tabs: Array<{ key: string; label: ReactNode }>;
   activeTab: string;
   onTabChange: (key: string) => void;
@@ -64,15 +64,17 @@ export function CenterCardShell(props: CenterCardShellProps): JSX.Element {
               title={isFullscreen ? exitFullscreenTitle : fullscreenTitle}
               aria-label={isFullscreen ? exitFullscreenAria : fullscreenAria}
             />
-            <Button
-              className="flow-debugger-hide-btn"
-              type="text"
-              size="small"
-              icon={<EyeInvisibleOutlined />}
-              onClick={onHide}
-              title={hideTitle}
-              aria-label={hideAria}
-            />
+            {onHide && (
+              <Button
+                className="flow-debugger-hide-btn"
+                type="text"
+                size="small"
+                icon={<EyeInvisibleOutlined />}
+                onClick={onHide}
+                title={hideTitle}
+                aria-label={hideAria}
+              />
+            )}
           </Space>
         </div>
         <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', padding: '0 4px', flexShrink: 0 }}>

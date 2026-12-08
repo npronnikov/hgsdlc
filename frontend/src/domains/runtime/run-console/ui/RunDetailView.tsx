@@ -9,7 +9,7 @@ import {
 } from 'antd';
 import type { MenuProps } from 'antd';
 import {
-  AppstoreOutlined, ArrowUpOutlined, CompressOutlined, DownOutlined, ExpandOutlined, EyeInvisibleOutlined, MinusCircleOutlined,
+  ArrowUpOutlined, CompressOutlined, DownOutlined, ExpandOutlined, LeftOutlined, RightOutlined, MinusCircleOutlined,
   HolderOutlined, ReloadOutlined,
 } from '@ant-design/icons';
 import { HeaderActionsPortal, HeaderBreadcrumbChipsPortal } from '@app/shell';
@@ -48,7 +48,6 @@ import {
   hasRunStartFailure,
 } from '@domains/runtime/lib';
 import {
-  buildPanelsDropdownMenu,
   CenterCardShell,
   readStoredInfoPanelHeight,
   useInfoPanelResize,
@@ -58,19 +57,14 @@ import {
   useRunProjects,
   useRunDetailActions,
 } from '../hooks';
+import { RunCollapsiblePanel } from './RunCollapsiblePanel';
 import { RunModelResolutionNotice } from './RunModelResolutionNotice';
 
 const { Text } = Typography;
 
-const RUN_CONSOLE_VIEW_PANELS = [
-  { key: 'run', labelKey: 'runConsole.panelRun' },
-  { key: 'graph', labelKey: 'runConsole.panelGraph' },
-  { key: 'timeline', labelKey: 'runConsole.executionTimeline' },
-  { key: 'info', labelKey: 'runConsole.information' },
-] as const;
 const INFO_PANEL_HEIGHT_STORAGE_KEY = 'runConsole.infoPanelHeightPx';
 const HIDDEN_PANELS_STORAGE_KEY = 'runConsole.hiddenPanels';
-const RUN_CONSOLE_PANEL_KEYS = RUN_CONSOLE_VIEW_PANELS.map(({ key }) => key);
+const RUN_CONSOLE_PANEL_KEYS = ['run', 'timeline', 'info'] as const;
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -150,10 +144,8 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const centerColumnRef = useRef<HTMLDivElement>(null);
   const graphPanelRef = useRef<HTMLDivElement>(null);
   const infoPanelRef = useRef<HTMLDivElement>(null);
-  const timelinePanelRef = useRef<HTMLDivElement>(null);
   const [isGraphFullscreen, toggleGraphFullscreen] = useFullscreen(graphPanelRef);
   const [isInfoFullscreen, toggleInfoFullscreen] = useFullscreen(infoPanelRef);
-  const [isTimelineFullscreen, toggleTimelineFullscreen] = useFullscreen(timelinePanelRef);
 
   const projectNames = useMemo(() => new Map(
     projects.map((project) => [project.id, project.name]),
@@ -194,10 +186,10 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   useEffect(() => {
     // Leaving the canvas cancels its navigation intent; a later remount must
     // not replay an old timeline click after active-node following has resumed.
-    if (centerTab !== 'graph' || !visiblePanels.includes('graph')) {
+    if (centerTab !== 'graph') {
       setGraphFocusRequest(null);
     }
-  }, [centerTab, visiblePanels]);
+  }, [centerTab]);
 
   useEffect(() => {
     const notificationRequestId = ++notificationOwnerRef.current;
@@ -274,7 +266,6 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     const gateId = displayedGateId;
     if (gateId && gateId !== prevGateIdRef.current) {
       setCenterTab('gate');
-      setVisiblePanels((prev) => (prev.includes('graph') ? prev : [...prev, 'graph']));
     } else if (!gateId && prevGateIdRef.current) {
       setCenterTab('graph');
     }
@@ -385,11 +376,9 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   }, []);
 
   const isRunPanelVisible = visiblePanels.includes('run');
-  const isGraphPanelVisible = visiblePanels.includes('graph');
   const isTimelinePanelVisible = visiblePanels.includes('timeline');
   const isInfoPanelVisible = visiblePanels.includes('info');
-  const isInfoOnlyLayout = isInfoPanelVisible && !isGraphPanelVisible;
-  const hasResizableCenterPanels = isGraphPanelVisible && isInfoPanelVisible;
+  const hasResizableCenterPanels = isInfoPanelVisible;
 
   const {
     isResizing: isInfoPanelResizing,
@@ -484,20 +473,6 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     ...(gateTab ? [gateTab] : []),
   ];
 
-  const viewsMenu = buildPanelsDropdownMenu({
-    panels: RUN_CONSOLE_VIEW_PANELS,
-    visiblePanels,
-    t,
-    groupLabelKey: 'runConsole.show',
-    onToggle: (key) => {
-      if (visiblePanels.includes(key)) {
-        hidePanel(key);
-      } else {
-        showPanel(key);
-      }
-    },
-  });
-
   // Действия над раном — только доступные: недоступные (в т.ч. из-за очищенного
   // воркспейса) не показываем вовсе, меню всегда отражает реальный набор операций.
   const runActions: MenuProps['items'] = [
@@ -570,318 +545,298 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                 </Button>
               </Dropdown>
             )}
-            <Dropdown trigger={['click']} menu={viewsMenu}>
-              <Button type="text" icon={<AppstoreOutlined />}>
-                {t('runConsole.views')} <DownOutlined />
-              </Button>
-            </Dropdown>
           </Space>
         </div>
       </HeaderActionsPortal>
 
-      <div className={`flow-debugger-body run-console-debug-body${isInfoOnlyLayout ? ' run-console-debug-body--info-only' : ''}`}>
-        {isRunPanelVisible && (
-          <div className="flow-debugger-left-column run-console-debug-left-column">
-            <Card className="flow-debugger-side-card run-console-debug-run-card">
-              <div className="flow-debugger-panel-head">
-                <Text strong style={{ fontSize: 12 }}>{t('runConsole.panelRun')}</Text>
-                <Button
-                  className="flow-debugger-hide-btn"
-                  type="text"
-                  size="small"
-                  icon={<EyeInvisibleOutlined />}
-                  onClick={() => hidePanel('run')}
-                  title={t('runConsole.hide')}
-                  aria-label={t('runConsole.ariaHidePanel', { panel: t('runConsole.panelRun') })}
-                />
-              </div>
-              <div className="run-console-debug-run-body">
-                <RunModelResolutionNotice
-                  resolution={run.model_resolution || null}
-                  launchSource={run.launch_source || null}
-                />
-                {runSummaryItems.map((item) => {
-                  if ('section' in item && item.section) {
-                    return (
-                      <div key={item.key} className="run-console-debug-run-section">
-                        <span>{item.section}</span>
-                      </div>
-                    );
-                  }
-                  const row = item as { key: string; label: string; tone?: string; value: ReactNode };
+      <div className="flow-debugger-body run-console-debug-body">
+        <RunCollapsiblePanel
+          side="left" label={t('runConsole.panelRun')} collapsed={!isRunPanelVisible}
+          onExpand={() => showPanel('run')}
+          className="flow-debugger-left-column run-console-debug-left-column"
+        >
+          <Card className="flow-debugger-side-card run-console-debug-run-card">
+            <div className="flow-debugger-panel-head">
+              <Text strong style={{ fontSize: 12 }}>{t('runConsole.panelRun')}</Text>
+              <Button
+                className="flow-debugger-hide-btn"
+                type="text"
+                size="small"
+                icon={<LeftOutlined />}
+                onClick={() => hidePanel('run')}
+                title={t('runConsole.collapse')}
+                aria-label={t('runConsole.ariaCollapsePanel', { panel: t('runConsole.panelRun') })}
+              />
+            </div>
+            <div className="run-console-debug-run-body">
+              <RunModelResolutionNotice
+                resolution={run.model_resolution || null}
+                launchSource={run.launch_source || null}
+              />
+              {runSummaryItems.map((item) => {
+                if ('section' in item && item.section) {
                   return (
-                    <div key={row.key} className={`run-console-debug-run-row${row.tone ? ` is-${row.tone}` : ''}`}>
-                      <div className="run-console-debug-run-label">{row.label}</div>
-                      <div className="run-console-debug-run-value">{row.value}</div>
+                    <div key={item.key} className="run-console-debug-run-section">
+                      <span>{item.section}</span>
                     </div>
                   );
-                })}
-              </div>
-            </Card>
-          </div>
-        )}
-
-        {(isGraphPanelVisible || isInfoPanelVisible) && (
-          <div
-            ref={centerColumnRef}
-            className={`flow-debugger-center-column${isInfoOnlyLayout ? ' flow-debugger-center-column--info-only' : ''}${hasResizableCenterPanels ? ' flow-debugger-center-column--resizable' : ''}`}
-            style={centerColumnStyle as React.CSSProperties}
-          >
-            {isGraphPanelVisible && (
-              <CenterCardShell
-                panelRef={graphPanelRef}
-                title={t('runConsole.panelExecutionConsole')}
-                isFullscreen={isGraphFullscreen}
-                onToggleFullscreen={toggleGraphFullscreen}
-                fullscreenTitle={t('runConsole.fullscreen')}
-                exitFullscreenTitle={t('runConsole.exitFullscreen')}
-                fullscreenAria={t('runConsole.ariaFullscreen', { panel: t('runConsole.panelGraph') })}
-                exitFullscreenAria={t('runConsole.ariaExitFullscreen', { panel: t('runConsole.panelGraph') })}
-                onHide={() => hidePanel('graph')}
-                hideTitle={t('runConsole.hide')}
-                hideAria={t('runConsole.ariaHidePanel', { panel: t('runConsole.panelGraph') })}
-                tabs={centerTabs}
-                activeTab={centerTab}
-                onTabChange={setCenterTab}
-                tabTestId={(key) => TESTIDS.run.centerTab(key)}
-              >
-                <div style={{ flex: 1, minHeight: 0 }}>
-                    {centerTab === 'graph' && (
-                      run.flow_snapshot ? (
-                        <LiveGraph
-                          key={runId}
-                          flowSnapshot={run.flow_snapshot}
-                          runStatus={run.status}
-                          graphIdentity={runId}
-                          nodeExecutions={nodes}
-                          activeNodeId={run.current_node_id}
-                          selectedNodeId={selectedNodeId}
-                          focusRequest={graphFocusRequest?.runId === runId ? graphFocusRequest : null}
-                          isActive={canStopRun}
-                          onNodeClick={handleNodeClick}
-                          initialDirection="TB"
-                        />
-                      ) : (
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
-                          <Text type="secondary">{t('runConsole.flowSnapshotUnavailable')}</Text>
-                        </div>
-                      )
-                    )}
-                    {openedCenterTabs.includes('code') && (
-                      <div
-                        style={{
-                          height: '100%',
-                          display: centerTab === 'code' ? 'flex' : 'none',
-                          flexDirection: 'column',
-                          overflow: 'hidden',
-                        }}
-                      >
-                        <RunCodeEditor
-                          runId={runId}
-                          runStatus={run.status}
-                          takeoverMode={run.current_gate?.payload?.takeover_mode || null}
-                        />
-                      </div>
-                    )}
-                    {centerTab === 'gate' && run.current_gate && isRunCleared && !clarificationGateId && (
-                      <Alert type="warning" showIcon message={t('runConsole.clearedRunHint')} />
-                    )}
-                    {openedCenterTabs.includes('gate') && clarificationGateId && (
-                      <div className="run-console-clarification" hidden={centerTab !== 'gate'}>
-                        <GateClarificationPanel
-                          runId={runId}
-                          gateId={clarificationGateId}
-                          active={centerTab === 'gate'}
-                          onAnswered={() => { void reload({ silent: true }); }}
-                        />
-                      </div>
-                    )}
-                    {openedCenterTabs.includes('gate') && run.current_gate && !isRunCleared && !clarificationGateId && (
-                      <div
-                        key={run.current_gate.gate_id}
-                        style={{
-                          height: '100%',
-                          display: centerTab === 'gate' ? 'flex' : 'none',
-                          flexDirection: 'column',
-                          overflow: 'hidden',
-                        }}
-                      >
-                        <HumanGatePanel
-                          runId={runId}
-                          gateId={run.current_gate.gate_id}
-                          active={centerTab === 'gate'}
-                          onResolved={() => {
-                            void reload({ silent: true });
-                            setCenterTab('graph');
-                          }}
-                          onOpenCodeTab={() => setCenterTab('code')}
-                          onTakeoverStarted={({ mode }) => {
-                            if (mode === 'local') {
-                              setCenterTab('code');
-                            }
-                          }}
-                          compact
-                        />
-                      </div>
-                    )}
+                }
+                const row = item as { key: string; label: string; tone?: string; value: ReactNode };
+                return (
+                  <div key={row.key} className={`run-console-debug-run-row${row.tone ? ` is-${row.tone}` : ''}`}>
+                    <div className="run-console-debug-run-label">{row.label}</div>
+                    <div className="run-console-debug-run-value">{row.value}</div>
                   </div>
-              </CenterCardShell>
-            )}
+                );
+              })}
+            </div>
+          </Card>
+        </RunCollapsiblePanel>
 
-            {hasResizableCenterPanels && (
-              <div
-                className={`run-console-panel-resizer${isInfoPanelResizing ? ' is-active' : ''}`}
-                role="separator"
-                aria-orientation="horizontal"
-                aria-label={t('runConsole.ariaResizeInfoPanel')}
-                tabIndex={0}
-                onMouseDown={startInfoPanelResize}
-                onDoubleClick={resetInfoPanelHeight}
-                onKeyDown={handleInfoPanelResizerKeyDown}
-              />
-            )}
-
-            {isInfoPanelVisible && (
-              <div
-                ref={infoPanelRef}
-                className={`flow-debugger-info-shell${hasResizableCenterPanels ? ' flow-debugger-info-shell--resizable' : ''}`}
-              >
-                <Card
-                  className="flow-debugger-bottom-card"
-                  size="small"
-                  title={(
-                    <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
-                      <div className="flow-debugger-panel-title">{infoPanelTitle}</div>
-                      <Space size={8}>
-                        <Switch
-                          checked={infoScope === 'node'}
-                          onChange={(checked) => setInfoScope(checked ? 'node' : 'flow')}
-                          disabled={!selectedNodeModel}
-                          checkedChildren={t('runConsole.switchNode')}
-                          unCheckedChildren={t('runConsole.switchFlow')}
-                          style={{ width: 'fit-content' }}
-                        />
-                        <Button
-                          className="flow-debugger-hide-btn"
-                          type="text"
-                          size="small"
-                          icon={isInfoFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
-                          onClick={toggleInfoFullscreen}
-                          title={isInfoFullscreen ? t('runConsole.exitFullscreen') : t('runConsole.fullscreen')}
-                          aria-label={isInfoFullscreen
-                            ? t('runConsole.ariaExitFullscreen', { panel: t('runConsole.information') })
-                            : t('runConsole.ariaFullscreen', { panel: t('runConsole.information') })}
-                        />
-                        <Button
-                          className="flow-debugger-hide-btn"
-                          type="text"
-                          size="small"
-                          icon={<EyeInvisibleOutlined />}
-                          onClick={() => hidePanel('info')}
-                          title={t('runConsole.hide')}
-                          aria-label={t('runConsole.ariaHidePanel', { panel: t('runConsole.information') })}
-                        />
-                      </Space>
+        <div
+          ref={centerColumnRef}
+          className={`flow-debugger-center-column${hasResizableCenterPanels ? ' flow-debugger-center-column--resizable' : ''}`}
+          style={centerColumnStyle as React.CSSProperties}
+        >
+          <CenterCardShell
+            panelRef={graphPanelRef}
+            title={t('runConsole.panelExecutionConsole')}
+            isFullscreen={isGraphFullscreen}
+            onToggleFullscreen={toggleGraphFullscreen}
+            fullscreenTitle={t('runConsole.fullscreen')}
+            exitFullscreenTitle={t('runConsole.exitFullscreen')}
+            fullscreenAria={t('runConsole.ariaFullscreen', { panel: t('runConsole.panelGraph') })}
+            exitFullscreenAria={t('runConsole.ariaExitFullscreen', { panel: t('runConsole.panelGraph') })}
+            tabs={centerTabs}
+            activeTab={centerTab}
+            onTabChange={setCenterTab}
+            tabTestId={(key) => TESTIDS.run.centerTab(key)}
+          >
+            <div style={{ flex: 1, minHeight: 0 }}>
+                {centerTab === 'graph' && (
+                  run.flow_snapshot ? (
+                    <LiveGraph
+                      key={runId}
+                      flowSnapshot={run.flow_snapshot}
+                      runStatus={run.status}
+                      graphIdentity={runId}
+                      nodeExecutions={nodes}
+                      activeNodeId={run.current_node_id}
+                      selectedNodeId={selectedNodeId}
+                      focusRequest={graphFocusRequest?.runId === runId ? graphFocusRequest : null}
+                      isActive={canStopRun}
+                      onNodeClick={handleNodeClick}
+                      initialDirection="TB"
+                    />
+                  ) : (
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
+                      <Text type="secondary">{t('runConsole.flowSnapshotUnavailable')}</Text>
                     </div>
-                  )}
-                >
-                  <NodeDetailPanel
-                    nodeModel={infoScope === 'node' ? selectedNodeModel : null}
-                    nodeExecution={infoScope === 'node' ? selectedNodeExecution : null}
-                    runId={runId}
-                    run={run}
-                    nodeExecutions={nodes}
-                    activeTabKey={detailTabKey}
-                    onTabChange={setDetailTabKey}
-                    onRunUpdated={handleRunUpdated}
-                  />
-                </Card>
+                  )
+                )}
+                {openedCenterTabs.includes('code') && (
+                  <div
+                    style={{
+                      height: '100%',
+                      display: centerTab === 'code' ? 'flex' : 'none',
+                      flexDirection: 'column',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <RunCodeEditor
+                      runId={runId}
+                      runStatus={run.status}
+                      takeoverMode={run.current_gate?.payload?.takeover_mode || null}
+                    />
+                  </div>
+                )}
+                {centerTab === 'gate' && run.current_gate && isRunCleared && !clarificationGateId && (
+                  <Alert type="warning" showIcon message={t('runConsole.clearedRunHint')} />
+                )}
+                {openedCenterTabs.includes('gate') && clarificationGateId && (
+                  <div className="run-console-clarification" hidden={centerTab !== 'gate'}>
+                    <GateClarificationPanel
+                      runId={runId}
+                      gateId={clarificationGateId}
+                      active={centerTab === 'gate'}
+                      onAnswered={() => { void reload({ silent: true }); }}
+                    />
+                  </div>
+                )}
+                {openedCenterTabs.includes('gate') && run.current_gate && !isRunCleared && !clarificationGateId && (
+                  <div
+                    key={run.current_gate.gate_id}
+                    style={{
+                      height: '100%',
+                      display: centerTab === 'gate' ? 'flex' : 'none',
+                      flexDirection: 'column',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <HumanGatePanel
+                      runId={runId}
+                      gateId={run.current_gate.gate_id}
+                      active={centerTab === 'gate'}
+                      onResolved={() => {
+                        void reload({ silent: true });
+                        setCenterTab('graph');
+                      }}
+                      onOpenCodeTab={() => setCenterTab('code')}
+                      onTakeoverStarted={({ mode }) => {
+                        if (mode === 'local') {
+                          setCenterTab('code');
+                        }
+                      }}
+                      compact
+                    />
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        )}
+          </CenterCardShell>
 
-        {isTimelinePanelVisible && (
-          <div ref={timelinePanelRef} className="flow-debugger-right-column run-console-debug-right-column">
+          {hasResizableCenterPanels && (
+            <div
+              className={`run-console-panel-resizer${isInfoPanelResizing ? ' is-active' : ''}`}
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label={t('runConsole.ariaResizeInfoPanel')}
+              tabIndex={0}
+              onMouseDown={startInfoPanelResize}
+              onDoubleClick={resetInfoPanelHeight}
+              onKeyDown={handleInfoPanelResizerKeyDown}
+            />
+          )}
+
+          <RunCollapsiblePanel
+            side="bottom" railLabel={t('runConsole.infoShort')} label={t('runConsole.information')} collapsed={!isInfoPanelVisible}
+            onExpand={() => showPanel('info')} expandedRef={infoPanelRef}
+            className={`flow-debugger-info-shell${hasResizableCenterPanels ? ' flow-debugger-info-shell--resizable' : ''}`}
+          >
             <Card
-              className="flow-debugger-right-card"
+              className="flow-debugger-bottom-card"
               size="small"
               title={(
                 <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
-                  <Text strong style={{ fontSize: 12 }}>{t('runConsole.executionTimeline')}</Text>
-                  <Space size={4}>
-                    <Button
-                      className="flow-debugger-hide-btn"
-                      type="text"
-                      size="small"
-                      icon={isTimelineFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
-                      onClick={toggleTimelineFullscreen}
-                      title={isTimelineFullscreen ? t('runConsole.exitFullscreen') : t('runConsole.fullscreen')}
-                      aria-label={isTimelineFullscreen
-                        ? t('runConsole.ariaExitFullscreen', { panel: t('runConsole.executionTimeline') })
-                        : t('runConsole.ariaFullscreen', { panel: t('runConsole.executionTimeline') })}
+                  <div className="flow-debugger-panel-title">{infoPanelTitle}</div>
+                  <Space size={8}>
+                    <Switch
+                      checked={infoScope === 'node'}
+                      onChange={(checked) => setInfoScope(checked ? 'node' : 'flow')}
+                      disabled={!selectedNodeModel}
+                      checkedChildren={t('runConsole.switchNode')}
+                      unCheckedChildren={t('runConsole.switchFlow')}
+                      style={{ width: 'fit-content' }}
                     />
                     <Button
                       className="flow-debugger-hide-btn"
                       type="text"
                       size="small"
-                      icon={<EyeInvisibleOutlined />}
-                      onClick={() => hidePanel('timeline')}
-                      title={t('runConsole.hide')}
-                      aria-label={t('runConsole.ariaHidePanel', { panel: t('runConsole.executionTimeline') })}
+                      icon={isInfoFullscreen ? <CompressOutlined /> : <ExpandOutlined />}
+                      onClick={toggleInfoFullscreen}
+                      title={isInfoFullscreen ? t('runConsole.exitFullscreen') : t('runConsole.fullscreen')}
+                      aria-label={isInfoFullscreen
+                        ? t('runConsole.ariaExitFullscreen', { panel: t('runConsole.information') })
+                        : t('runConsole.ariaFullscreen', { panel: t('runConsole.information') })}
+                    />
+                    <Button
+                      className="flow-debugger-hide-btn"
+                      type="text"
+                      size="small"
+                      icon={<DownOutlined />}
+                      onClick={() => hidePanel('info')}
+                      disabled={isInfoFullscreen}
+                      title={t('runConsole.collapse')}
+                      aria-label={t('runConsole.ariaCollapsePanel', { panel: t('runConsole.information') })}
                     />
                   </Space>
                 </div>
               )}
             >
-              <div className={`run-console-debug-timeline-body${nodes.length === 0 ? ' is-empty' : ''}`}>
-                {nodes.length === 0 ? (
-                  <Text type="secondary" style={{ fontSize: 12 }}>{t('runConsole.noExecutionsYet')}</Text>
-                ) : (
-                  [...nodes].reverse().map((exec) => {
-                    const isActive = exec.node_execution_id === selectedNodeExecutionId;
-                    return (
-                      <button
-                        key={exec.node_execution_id}
-                        type="button"
-                        className={`run-console-debug-exec-item${isActive ? ' is-active' : ''}`}
-                        onClick={() => {
-                          setSelectedNodeId(exec.node_id || null);
-                          setSelectedNodeExecutionId(exec.node_execution_id || null);
-                          setInfoScope('node');
-                          setDetailTabKey(exec.status === 'failed' ? 'audit' : 'log');
-                          setGraphFocusRequest(exec.node_id ? {
-                            runId,
-                            nodeId: exec.node_id,
-                            requestId: ++graphFocusSequenceRef.current,
-                          } : null);
-                          showPanel('graph');
-                          setCenterTab('graph');
-                        }}
-                      >
-                        <span
-                          className="run-console-debug-exec-dot"
-                          style={{ background: nodeTimelineColor(exec.status) }}
-                        />
-                        <span className="run-console-debug-exec-main">
-                          <span className="run-console-debug-exec-node">{exec.node_id}</span>
-                          <span className="run-console-debug-exec-meta">
-                            <Tag style={{ margin: 0, fontSize: 10 }}>{exec.node_kind}</Tag>
-                            <span className="mono">#{exec.attempt_no}</span>
-                            <span className="run-console-debug-exec-right">
-                              <span>{formatStatusLabel(exec.status)}</span>
-                              <NodeExecDuration exec={exec} />
-                            </span>
+              <NodeDetailPanel
+                nodeModel={infoScope === 'node' ? selectedNodeModel : null}
+                nodeExecution={infoScope === 'node' ? selectedNodeExecution : null}
+                runId={runId}
+                run={run}
+                nodeExecutions={nodes}
+                activeTabKey={detailTabKey}
+                onTabChange={setDetailTabKey}
+                onRunUpdated={handleRunUpdated}
+              />
+            </Card>
+          </RunCollapsiblePanel>
+        </div>
+
+        <RunCollapsiblePanel
+          side="right" railLabel={t('runConsole.timelineShort')} label={t('runConsole.executionTimeline')} collapsed={!isTimelinePanelVisible}
+          onExpand={() => showPanel('timeline')}
+          className="flow-debugger-right-column run-console-debug-right-column"
+        >
+          <Card
+            className="flow-debugger-right-card"
+            size="small"
+            title={(
+              <div className="flow-debugger-panel-head flow-debugger-panel-head--card-title">
+                <Text strong style={{ fontSize: 12 }}>{t('runConsole.executionTimeline')}</Text>
+                <Space size={4}>
+                  <Button
+                    className="flow-debugger-hide-btn"
+                    type="text"
+                    size="small"
+                    icon={<RightOutlined />}
+                    onClick={() => hidePanel('timeline')}
+                    title={t('runConsole.collapse')}
+                    aria-label={t('runConsole.ariaCollapsePanel', { panel: t('runConsole.executionTimeline') })}
+                  />
+                </Space>
+              </div>
+            )}
+          >
+            <div className={`run-console-debug-timeline-body${nodes.length === 0 ? ' is-empty' : ''}`}>
+              {nodes.length === 0 ? (
+                <Text type="secondary" style={{ fontSize: 12 }}>{t('runConsole.noExecutionsYet')}</Text>
+              ) : (
+                [...nodes].reverse().map((exec) => {
+                  const isActive = exec.node_execution_id === selectedNodeExecutionId;
+                  return (
+                    <button
+                      key={exec.node_execution_id}
+                      type="button"
+                      className={`run-console-debug-exec-item${isActive ? ' is-active' : ''}`}
+                      onClick={() => {
+                        setSelectedNodeId(exec.node_id || null);
+                        setSelectedNodeExecutionId(exec.node_execution_id || null);
+                        setInfoScope('node');
+                        setDetailTabKey(exec.status === 'failed' ? 'audit' : 'log');
+                        setGraphFocusRequest(exec.node_id ? {
+                          runId,
+                          nodeId: exec.node_id,
+                          requestId: ++graphFocusSequenceRef.current,
+                        } : null);
+                        setCenterTab('graph');
+                      }}
+                    >
+                      <span
+                        className="run-console-debug-exec-dot"
+                        style={{ background: nodeTimelineColor(exec.status) }}
+                      />
+                      <span className="run-console-debug-exec-main">
+                        <span className="run-console-debug-exec-node">{exec.node_id}</span>
+                        <span className="run-console-debug-exec-meta">
+                          <Tag style={{ margin: 0, fontSize: 10 }}>{exec.node_kind}</Tag>
+                          <span className="mono">#{exec.attempt_no}</span>
+                          <span className="run-console-debug-exec-right">
+                            <span>{formatStatusLabel(exec.status)}</span>
+                            <NodeExecDuration exec={exec} />
                           </span>
                         </span>
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            </Card>
-          </div>
-        )}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </Card>
+        </RunCollapsiblePanel>
       </div>
     </div>
   );

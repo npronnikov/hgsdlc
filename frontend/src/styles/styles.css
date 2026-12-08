@@ -6983,6 +6983,121 @@ textarea.ant-input.instruction-textarea {
 
 .run-console-debug-body {
   padding-top: 0;
+  gap: 6px;
+}
+
+.run-console-collapsible .run-console-panel-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.run-console-collapsible .run-console-panel-content[hidden] {
+  display: none;
+}
+
+.run-console-panel-content > .ant-card {
+  flex: 1;
+  min-height: 0;
+}
+
+.run-console-debug-page .run-console-collapsible.is-collapsed {
+  flex: 0 0 30px;
+  width: 30px;
+  min-width: 30px;
+}
+
+.run-console-debug-page .run-console-collapsible--bottom.is-collapsed {
+  height: 30px;
+  width: 100%;
+}
+
+.run-console-panel-rail {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.run-console-panel-rail:hover {
+  color: var(--primary);
+  background: var(--surface-active-strong);
+}
+
+.run-console-panel-rail:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.run-console-panel-rail-label {
+  writing-mode: vertical-rl;
+}
+
+.run-console-panel-rail > .anticon {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 12px;
+}
+
+.run-console-collapsible--bottom .run-console-panel-rail-label {
+  writing-mode: horizontal-tb;
+}
+
+.run-console-collapsible--bottom .run-console-panel-rail > .anticon {
+  top: 50%;
+  left: auto;
+  right: 10px;
+  transform: translateY(-50%);
+}
+
+.run-console-panel-content:fullscreen {
+  width: 100vw;
+  height: 100dvh;
+  padding: 0;
+  background: var(--bg);
+}
+
+.run-console-panel-content:fullscreen > .ant-card {
+  height: 100%;
+  border-radius: 0;
+}
+
+.run-console-panel-content:fullscreen .node-detail-config-tab .node-detail-editor-fill {
+  flex: 0 0 50%;
+  max-height: 50%;
+}
+
+@media (max-width: 1100px) {
+  .run-console-debug-page .run-console-collapsible.is-collapsed {
+    width: 100%;
+    height: 30px;
+  }
+
+  .run-console-panel-rail-label {
+    writing-mode: horizontal-tb;
+  }
+
+  .run-console-panel-rail > .anticon {
+    top: 50%;
+    left: auto;
+    right: 10px;
+    transform: translateY(-50%);
+  }
 }
 
 .run-console-debug-title-stack {

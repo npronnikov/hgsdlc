@@ -92,6 +92,7 @@ export const TESTIDS = {
     status: 'run-status',
     codeEditor: 'run-code-editor',
     centerTab: (key: string) => `run-center-tab-${key}`,
+    panel: (side: string) => `run-panel-${side}`,
   },
 
   /** Артефакты run'а (Artifacts.jsx). key — artifact_key (бизнес-стабильный). */
