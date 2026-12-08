@@ -77,9 +77,7 @@ public class SecurityConfig {
                         // Callback внешних гейтов: публичный вход, авторизация —
                         // bearer-токен адаптера (constant-time сравнение hash в сервисе)
                         .requestMatchers("/api/external-gates/callback/**").permitAll()
-                        // Консоль H2 включается только профилем local (spring.h2.console.enabled);
-                        // без неё эндпоинта нет и матчер ничего не открывает
-                        .requestMatchers("/h2-console/**").permitAll()
+                        .requestMatchers("/h2-console/**").denyAll()
                         .requestMatchers("/actuator/health", "/actuator/health/liveness",
                                 "/actuator/health/readiness").permitAll()
                         // Страница ошибок Boot: ERROR-dispatch после sendError() из любого места

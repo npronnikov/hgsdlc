@@ -9,6 +9,7 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.core.Authentication;
+import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultMatcher;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -36,6 +37,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(classes = StaticFrontendSecurityTest.TestApplication.class)
 @AutoConfigureMockMvc
+@ActiveProfiles("test")
 class StaticFrontendSecurityTest {
     @MockBean
     private AuthQueryUseCase authQueryUseCase;
@@ -63,6 +65,13 @@ class StaticFrontendSecurityTest {
         }
         mockMvc.perform(get("/actuator/health/unlisted"))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void h2ConsoleIsDeniedEvenToAnAuthenticatedUser() throws Exception {
+        given(authQueryUseCase.authenticate(anyString())).willReturn(bearerUserWithoutRoles());
+        mockMvc.perform(get("/h2-console/login.do").header("Authorization", "Bearer token"))
+                .andExpect(status().isForbidden());
     }
 
     @Test

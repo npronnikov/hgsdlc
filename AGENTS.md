@@ -18,7 +18,7 @@
 
 - Prerequisites: Java 21 and Node/npm; set `JAVA_HOME` to Java 21. CI uses Node 22.
 - Local Postgres stack: `docker compose -f deploy/compose.dev.yaml up -d`
-- Backend run (`local` profile by default, H2 unless DB settings are supplied): `cd backend && ./gradlew bootRun`; export `HGSDLC_SECRET_STORE_ENCRYPTION_KEY` first (see below). For local PostgreSQL configuration, see `docs/user-guide/getting-started/local-installation.md`.
+- Backend run (`local,postgres` profiles by default): `cd backend && ./gradlew bootRun`; export `HGSDLC_SECRET_STORE_ENCRYPTION_KEY` first (see below). For local PostgreSQL configuration, see `docs/user-guide/getting-started/local-installation.md`.
 - Backend build: `cd backend && ./gradlew build`. `bootJar` builds and embeds the frontend by default; use `./gradlew build -PskipFrontend=true` for a backend-only build.
 - Backend tests: `cd backend && ./gradlew test`
 - Single backend test: `cd backend && ./gradlew test --tests "ru.hgd.sdlc.api.ApiSmokeTest"`

@@ -217,9 +217,8 @@ tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
 }
 
 tasks.withType<BootRun> {
-    val activeProfile = System.getProperty("spring.profiles.active")
-        ?: System.getenv("SPRING_PROFILES_ACTIVE")
-    if (activeProfile.isNullOrBlank()) {
-        systemProperty("spring.profiles.active", "local")
-    }
+    val activeProfiles = System.getProperty("spring.profiles.active")?.takeIf { it.isNotBlank() }
+        ?: System.getenv("SPRING_PROFILES_ACTIVE")?.takeIf { it.isNotBlank() }
+        ?: "local,postgres"
+    systemProperty("spring.profiles.active", activeProfiles)
 }

@@ -77,7 +77,7 @@ cd backend
 ./gradlew bootRun
 ```
 
-Профиль `local` включает development seed, профиль `postgres` — постоянную БД. Liquibase применит миграции автоматически. Backend доступен на `http://localhost:8080`.
+`bootRun` по умолчанию использует профили `local,postgres`. Профиль `local` включает development seed, профиль `postgres` подключает PostgreSQL. При запуске JAR без профиля `postgres` задайте `DB_URL`, `DB_USERNAME` и `DB_PASSWORD`. Liquibase применит миграции автоматически. Backend доступен на `http://localhost:8080`.
 
 Если Java 21 не выбрана автоматически, сначала настройте `JAVA_HOME` способом вашей ОС.
 
