@@ -32,6 +32,11 @@ public final class AcpShellFixture {
                                 sleep 6
                                 printf '%%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
                                 ;;
+                            initialize-then-exit)
+                                printf '%%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+                                sleep 1
+                                exit 0
+                                ;;
                             silent) : ;;
                             *) printf '%%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}' ;;
                         esac

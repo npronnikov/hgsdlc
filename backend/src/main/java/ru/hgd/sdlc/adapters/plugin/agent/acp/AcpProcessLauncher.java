@@ -193,7 +193,7 @@ public class AcpProcessLauncher {
         }
     }
 
-    private boolean hasManagedGroup(Process process) {
+    boolean hasManagedGroup(Process process) {
         return workerProcesses != null && process != null && workerProcesses.manages(process);
     }
 

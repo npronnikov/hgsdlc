@@ -6,12 +6,17 @@ import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.RunGitCommandRunner;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.support.AcpShellFixture;
 
 import java.nio.file.Files;
@@ -19,6 +24,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -105,6 +111,52 @@ class ManagedWorkerExecutionTest {
                 AcpShellFixture.cleanup(peer);
             }
             assertTrue(tickets.readAll().isEmpty());
+        }
+    }
+
+    @Test
+    void replacementAcpWaitsForThePreviousGroupEvenAfterItsLeaderExits() throws Exception {
+        Path volume = temp.toRealPath();
+        UUID instanceId = UUID.randomUUID();
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), instanceId.toString());
+        var worker = new Identity("worker-0", UUID.randomUUID());
+        try (var lease = WorkerWorkspaceLease.acquire(volume, instanceId, worker.workerId())) {
+            var mapper = new ObjectMapper();
+            var tickets = new LaunchTicketStore(lease.launchDirectory(), instanceId, worker.workerId(), mapper);
+            var controller = new ManagedProcessController(tickets, new MacOsProcessGroups(tickets));
+            var groups = new WorkerRunProcesses(lease, instanceId, worker, controller);
+            groups.recoverPreviousLaunches(Duration.ofSeconds(4));
+            var settings = mock(SettingsService.class);
+            var runs = mock(ExecutionRunRepository.class);
+            var workspace = mock(RunWorkspacePaths.class);
+            var run = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.RUNNING).build();
+            when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(1, 1, 1));
+            when(runs.findById(run.getId())).thenReturn(Optional.of(run));
+            when(workspace.resolveRunWorkspaceRoot(run)).thenReturn(volume);
+            Path firstPeer = volume.resolve("first-peer");
+            Path secondPeer = volume.resolve("second-peer");
+            when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn(
+                    "(/bin/sleep 120) & echo $! > old-child.pid; "
+                            + AcpShellFixture.command(firstPeer, "initialize-then-exit"),
+                    AcpShellFixture.command(secondPeer, "normal"));
+            var manager = new AcpProcessManager(settings, workspace, runs, mapper,
+                    mock(org.springframework.context.ApplicationEventPublisher.class),
+                    new AcpProcessLauncher(settings, mapper, groups), Duration.ofMillis(300));
+            try {
+                var old = manager.ensureRunProcess(run, "qwen");
+                assertTrue(old.process().waitFor(5, TimeUnit.SECONDS));
+                long childPid = Long.parseLong(Files.readString(volume.resolve("old-child.pid")).strip());
+                assertTrue(ProcessHandle.of(childPid).orElseThrow().isAlive());
+                assertEquals(1, manager.liveCount());
+                assertTrue(manager.ensureRunProcess(run, "qwen").process().isAlive());
+                assertStopped(volume.resolve("old-child.pid"));
+                assertEquals(1, tickets.readAll().size());
+            } finally {
+                manager.stop(run.getId(), "test finished");
+                for (var ticket : tickets.readAll()) {
+                    controller.stopAndConfirm(ticket, Duration.ofSeconds(4));
+                }
+            }
         }
     }
 

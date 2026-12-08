@@ -154,6 +154,8 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
                 persistProcessState(run.getId(), existing, AcpProcessStatus.IDLE, existing.process().pid());
                 return existing;
             }
+        } else if (existing != null && processLauncher.hasManagedGroup(existing.process())) {
+            removeAndDestroy(run.getId(), AcpProcessStatus.STOPPED, "previous ACP leader exited");
         }
         processes.remove(run.getId());
         if (judgeOwners.contains(run.getId())) reservations.put(run.getId(), Consumer.BENCHMARK);
@@ -343,8 +345,8 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     // parked in a human gate is invisible to liveProcesses() and stop() only fires on
     // terminal run transitions — nothing else would ever remove it, so the sweeper
     // collects it here. Mirrors the idle-sweep removal (removeAndDestroy: destroy +
-    // persist + marker) but publishes no AcpSlotFreedEvent: a dead process held no
-    // live slot. The liveness guard runs under the same monitor as ensureRunProcess,
+    // persist + marker). The next capacity tick can pick up work when a dead leader's group was still
+    // occupying a slot. The liveness guard runs under the same monitor as ensureRunProcess,
     // so the check-then-remove can never race a gate-resume respawn into destroying
     // a fresh live process.
     synchronized void collectDeadGateWaitProcess(UUID runId) {
@@ -356,8 +358,11 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     private synchronized AcpRunProcess removeAndDestroy(UUID runId, AcpProcessStatus status, String reason) {
-        if (unconfirmedStops.containsKey(runId)) throw unconfirmedStops.get(runId);
         AcpRunProcess process = processes.get(runId);
+        if (unconfirmedStops.containsKey(runId)
+                && (process == null || !processLauncher.hasManagedGroup(process.process()))) {
+            throw unconfirmedStops.get(runId);
+        }
         if (process != null) {
             try {
                 destroy(process);
@@ -365,6 +370,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
                 unconfirmedStops.put(runId, ex);
                 throw ex;
             }
+            unconfirmedStops.remove(runId);
             persistStopped(runId, status);
             markProcessMarkerStopped(process, status, reason);
         }
@@ -475,8 +481,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
 
     public synchronized int liveCount() {
         return (int) processes.values().stream()
-                .filter(p -> (p.process().isAlive() || unconfirmedStops.containsKey(p.runId()))
-                        && !judgeOwners.contains(p.runId())).count()
+                .filter(p -> holdsProcessSlot(p) && !judgeOwners.contains(p.runId())).count()
                 + (int) reservations.keySet().stream()
                         .filter(id -> !judgeOwners.contains(id) && !hasTrackedSlot(id)).count()
                 + judgeOwners.size();
@@ -521,14 +526,19 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         if (consumer == Consumer.BENCHMARK) {
             reserved += judgeOwners.size() + (int) processes.values().stream()
                     .filter(p -> benchmarkProcesses.contains(p.runId()) && !judgeOwners.contains(p.runId())
-                            && (p.process().isAlive() || unconfirmedStops.containsKey(p.runId()))).count();
+                            && holdsProcessSlot(p)).count();
         }
         return reserved;
     }
 
     private boolean hasTrackedSlot(UUID runId) {
         AcpRunProcess process = processes.get(runId);
-        return process != null && (process.process().isAlive() || unconfirmedStops.containsKey(runId));
+        return process != null && holdsProcessSlot(process);
+    }
+
+    private boolean holdsProcessSlot(AcpRunProcess process) {
+        return process.process().isAlive() || unconfirmedStops.containsKey(process.runId())
+                || processLauncher.hasManagedGroup(process.process());
     }
 
     private ru.hgd.sdlc.application.settings.AcpCapacityLimits limits() {
