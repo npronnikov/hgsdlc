@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.plugin.shared;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -15,6 +16,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 public class LaunchTicketStore {
     private final Path directory;
@@ -75,6 +78,29 @@ public class LaunchTicketStore {
             flushDirectory(directory);
         } finally {
             Files.deleteIfExists(pending);
+        }
+    }
+
+    String linuxGroupName() {
+        return "hgsdlc-" + ChecksumUtil.sha256(instanceId + "|" + workerId);
+    }
+
+    void verifyLinuxRoot(Path root) throws IOException {
+        Path binding = directory.resolve("cgroup-root");
+        try (var input = Files.newInputStream(binding, LinkOption.NOFOLLOW_LINKS)) {
+            if (!root.toString().equals(new String(input.readNBytes(4096), UTF_8))) {
+                throw new IOException("Bound Linux cgroup root differs from the configured root");
+            }
+        } catch (NoSuchFileException unbound) {
+            // The first successful native spawn probe establishes the binding.
+        }
+    }
+
+    void bindLinuxRoot(Path root) throws IOException {
+        try {
+            publish(directory.resolve("cgroup-root"), root.toString().getBytes(UTF_8));
+        } catch (FileAlreadyExistsException present) {
+            verifyLinuxRoot(root);
         }
     }
 
