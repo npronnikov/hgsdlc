@@ -3,6 +3,8 @@ package ru.hgd.sdlc.bootstrap;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -41,8 +43,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class ApiRoleContextTest {
+    private static final String TEMP_DIRECTORY_PROPERTY = "java.io.tmpdir";
+    private static Path tempDirectory;
     private static Path orphanWorkspace;
+    private static String previousTempDirectory;
 
     @Autowired
     ApplicationContext context;
@@ -55,13 +61,17 @@ class ApiRoleContextTest {
 
     @DynamicPropertySource
     static void createOrphanWorkspaceBeforeContextStarts(DynamicPropertyRegistry registry) throws IOException {
-        orphanWorkspace = Files.createTempDirectory("hgsdlc-assistant-api-role-test-");
+        tempDirectory = Files.createTempDirectory("hgsdlc-api-role-test-");
+        orphanWorkspace = Files.createDirectory(tempDirectory.resolve("hgsdlc-assistant-orphan"));
+        previousTempDirectory = System.setProperty(TEMP_DIRECTORY_PROPERTY, tempDirectory.toString());
     }
 
     @AfterAll
     static void deleteWorkspaceFixture() throws IOException {
         if (orphanWorkspace != null) {
+            System.setProperty(TEMP_DIRECTORY_PROPERTY, previousTempDirectory);
             Files.deleteIfExists(orphanWorkspace);
+            Files.deleteIfExists(tempDirectory);
         }
     }
 
