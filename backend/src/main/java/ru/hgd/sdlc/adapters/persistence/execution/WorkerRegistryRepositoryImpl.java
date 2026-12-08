@@ -96,6 +96,18 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     }
 
     @Override
+    public boolean lockCurrentIncarnation(Identity identity) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Incarnation check requires a transaction");
+        }
+        return !jdbc.queryForList("""
+                SELECT worker_id FROM run_workers
+                WHERE worker_id = :workerId AND incarnation_id = :incarnationId
+                FOR UPDATE
+                """, parameters(identity), String.class).isEmpty();
+    }
+
+    @Override
     public List<Identity> lockAssignableWorkers(String executionProfileKey, long settingsRevision, Duration timeout) {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Worker placement requires a transaction");

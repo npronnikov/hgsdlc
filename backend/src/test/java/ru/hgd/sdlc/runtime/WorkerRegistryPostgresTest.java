@@ -294,6 +294,40 @@ class WorkerRegistryPostgresTest {
     }
 
     @Test
+    void workerCommitWaitingForReplacementCannotUseThePreviousIncarnation() throws Exception {
+        var original = readyWorker("worker-0", 3, "qwen", 7);
+        var replacement = registration(original.workerId(), 2);
+
+        assertThatThrownBy(() -> registry.lockCurrentIncarnation(original))
+                .isInstanceOf(IllegalStateException.class);
+        try (var replacementConnection = dataSource.getConnection();
+             var writerConnection = dataSource.getConnection();
+             var writer = Executors.newSingleThreadExecutor()) {
+            replacementConnection.setAutoCommit(false);
+            var replacementSource = new SingleConnectionDataSource(replacementConnection, true);
+            var writerSource = new SingleConnectionDataSource(writerConnection, true);
+            var replacements = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(replacementSource));
+            var writes = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(writerSource));
+            int writerPid = new JdbcTemplate(writerSource).queryForObject("SELECT pg_backend_pid()", Integer.class);
+            try {
+                assertThat(replacements.replaceStarting(replacement, original.incarnationId())).isTrue();
+                var write = writer.submit(() -> placementTransaction(writerSource).execute(
+                        status -> writes.lockCurrentIncarnation(original)));
+                await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(jdbc.queryForObject(
+                        "SELECT wait_event_type FROM pg_stat_activity WHERE pid = ?", String.class, writerPid))
+                        .isEqualTo("Lock"));
+                replacementConnection.commit();
+                assertThat(write.get(10, TimeUnit.SECONDS)).isFalse();
+                var current = placementTransaction(writerSource).execute(
+                        status -> writes.lockCurrentIncarnation(replacement.identity()));
+                assertThat(current).isTrue();
+            } finally {
+                replacementConnection.rollback();
+            }
+        }
+    }
+
+    @Test
     void placementRereadsAfterTheLockAndExcludesRowsItDidNotLock() throws Exception {
         var holder = readyWorker("worker-0", 2, "qwen", 7);
         ageHeartbeat(holder);
