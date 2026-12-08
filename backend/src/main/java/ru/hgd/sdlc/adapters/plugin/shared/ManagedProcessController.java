@@ -76,6 +76,17 @@ public class ManagedProcessController {
         }
     }
 
+    void recoverPreviousLaunches(UUID currentIncarnation, Duration timeout) throws IOException, InterruptedException {
+        for (var ticket : tickets.readAll()) {
+            if (!ticket.incarnationId().equals(currentIncarnation)) {
+                var evidence = stopAndConfirm(ticket, timeout);
+                if (!evidence.groupExited()) {
+                    throw new IOException("Previous process group is still active: " + evidence.diagnostic());
+                }
+            }
+        }
+    }
+
     public interface PlatformProcessGroups {
         Process spawn(LaunchTicket ticket, ProcessExecutionRequest request) throws IOException;
 

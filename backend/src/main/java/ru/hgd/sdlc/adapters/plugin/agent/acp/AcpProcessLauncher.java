@@ -1,10 +1,14 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
@@ -28,10 +32,23 @@ public class AcpProcessLauncher {
 
     private final SettingsService settingsService;
     private final ObjectMapper objectMapper;
+    private final WorkerRunProcesses workerProcesses;
+
+    @Autowired
+    public AcpProcessLauncher(SettingsService settingsService, ObjectMapper objectMapper,
+            ObjectProvider<WorkerRunProcesses> workerProcesses) {
+        this(settingsService, objectMapper, workerProcesses.getIfAvailable());
+    }
 
     public AcpProcessLauncher(SettingsService settingsService, ObjectMapper objectMapper) {
+        this(settingsService, objectMapper, (WorkerRunProcesses) null);
+    }
+
+    public AcpProcessLauncher(SettingsService settingsService, ObjectMapper objectMapper,
+            WorkerRunProcesses workerProcesses) {
         this.settingsService = settingsService;
         this.objectMapper = objectMapper;
+        this.workerProcesses = workerProcesses;
     }
 
     public StartedAcpProcess start(
@@ -77,7 +94,10 @@ public class AcpProcessLauncher {
                 builder.environment().putAll(environment);
             }
             ProcessShells.configureBashEnvironment(builder);
-            process = builder.start();
+            process = workerProcesses == null
+                    ? builder.start()
+                    : workerProcesses.spawn(new ProcessExecutionRequest(contextId, builder.command(), workspaceRoot,
+                            builder.environment(), 0, null, null, false));
             Instant startedAt = process.info().startInstant().orElse(null);
             connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper, codingAgent);
             connection.initialize(initializationTimeout);
@@ -114,7 +134,11 @@ public class AcpProcessLauncher {
         if (process == null) {
             return;
         }
-        terminateCapturedProcessTree(captureProcessTree(process.toHandle()));
+        if (hasManagedGroup(process)) {
+            confirmManagedExit(process);
+        } else {
+            terminateCapturedProcessTree(captureProcessTree(process.toHandle()));
+        }
     }
 
     // The failed spawn never enters the manager's `processes`, so nothing else would reap it:
@@ -122,6 +146,16 @@ public class AcpProcessLauncher {
     // The tree must be terminated before close(): close()'s Process.destroy() slams the
     // pipes first and the agent would die of SIGPIPE before its TERM handler runs.
     private void cleanupFailedSpawn(Process process, AcpClientSideConnection connection, Path stderrDumpPath) {
+        if (hasManagedGroup(process)) {
+            try {
+                if (connection != null) {
+                    AcpStderrLogWriter.write(stderrDumpPath, connection.takeStderrTail());
+                }
+            } finally {
+                closeAndStop(process, connection);
+            }
+            return;
+        }
         List<ProcessHandle> processTree = process == null
                 ? List.of()
                 : captureProcessTree(process.toHandle());
@@ -138,6 +172,15 @@ public class AcpProcessLauncher {
     }
 
     private void closeAndStop(Process process, AcpClientSideConnection connection) {
+        if (hasManagedGroup(process)) {
+            confirmManagedExit(process);
+            if (connection != null) {
+                connection.close();
+            } else {
+                closeManagedPipes(process);
+            }
+            return;
+        }
         List<ProcessHandle> processTree = process == null
                 ? List.of()
                 : captureProcessTree(process.toHandle());
@@ -147,6 +190,36 @@ public class AcpProcessLauncher {
             }
         } finally {
             terminateCapturedProcessTree(processTree);
+        }
+    }
+
+    private boolean hasManagedGroup(Process process) {
+        return workerProcesses != null && process != null && workerProcesses.manages(process);
+    }
+
+    private void confirmManagedExit(Process process) {
+        boolean interrupted = Thread.interrupted();
+        try {
+            workerProcesses.stopAndConfirm(process, PROCESS_TERMINATION_WAIT);
+        } catch (InterruptedException stopped) {
+            interrupted = true;
+            throw new AcpRuntimeException("ACP_COMPLETION_STOP_UNCONFIRMED", "ACP process group stop was interrupted");
+        } catch (IOException failure) {
+            throw new AcpRuntimeException("ACP_COMPLETION_STOP_UNCONFIRMED", failure.getMessage());
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void closeManagedPipes(Process process) {
+        try (var stdin = process.getOutputStream();
+             var stdout = process.getInputStream();
+             var stderr = process.getErrorStream()) {
+            // The group has already exited. The streams only hold the remaining local descriptors.
+        } catch (IOException ignored) {
+            // Best effort after OS exit confirmation.
         }
     }
 

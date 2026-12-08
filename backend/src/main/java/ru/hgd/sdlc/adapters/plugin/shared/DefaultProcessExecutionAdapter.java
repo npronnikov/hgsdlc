@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -19,71 +20,56 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
     private static final int CANCEL_POLL_INTERVAL_SECONDS = 5;
+    private static final Duration GROUP_STOP_TIMEOUT = Duration.ofSeconds(5);
     private final ExecutionRunRepository runRepository;
     private final BooleanSupplier windowsDetector;
+    private final WorkerRunProcesses workerProcesses;
     private final ConcurrentMap<java.util.UUID, ReentrantLock> runGitLocks = new ConcurrentHashMap<>();
     public DefaultProcessExecutionAdapter(ExecutionRunRepository runRepository) {
         this(runRepository, DefaultProcessExecutionAdapter::isWindowsHost);
     }
+
     public DefaultProcessExecutionAdapter(ExecutionRunRepository runRepository, BooleanSupplier windowsDetector) {
+        this(runRepository, windowsDetector, null);
+    }
+
+    public DefaultProcessExecutionAdapter(ExecutionRunRepository runRepository, WorkerRunProcesses workerProcesses) {
+        this(runRepository, DefaultProcessExecutionAdapter::isWindowsHost, workerProcesses);
+    }
+
+    private DefaultProcessExecutionAdapter(ExecutionRunRepository runRepository, BooleanSupplier windowsDetector,
+            WorkerRunProcesses workerProcesses) {
         this.runRepository = runRepository;
         this.windowsDetector = windowsDetector;
+        this.workerProcesses = workerProcesses;
     }
+
     @Override
     public ProcessExecutionResult execute(ProcessExecutionRequest request) throws IOException {
         ReentrantLock gitLock = acquireGitLock(request.runId(), request.command());
-        if (request.stdoutPath() != null && request.stdoutPath().getParent() != null) {
-            Files.createDirectories(request.stdoutPath().getParent());
-        }
-        if (request.stderrPath() != null && request.stderrPath().getParent() != null) {
-            Files.createDirectories(request.stderrPath().getParent());
-        }
-        PreparedCommand preparedCommand = materializeWindowsBashScriptIfNeeded(request.command());
-        ProcessBuilder pb = new ProcessBuilder(preparedCommand.command());
-        if (!request.environment().isEmpty()) {
-            pb.environment().putAll(request.environment());
-        }
-        ProcessShells.configureBashEnvironment(pb);
-        if (request.workingDirectory() != null) {
-            pb.directory(request.workingDirectory().toFile());
-        }
-        pb.redirectOutput(request.stdoutPath().toFile());
-        pb.redirectError(request.stderrPath().toFile());
+        PreparedCommand preparedCommand = null;
         try {
-            Process process = pb.start();
-            process.getOutputStream().close();
-            try {
-                long deadlineMs = System.currentTimeMillis() + (long) request.timeoutSeconds() * 1000L;
-                while (process.isAlive()) {
-                    long remainingMs = deadlineMs - System.currentTimeMillis();
-                    if (remainingMs <= 0) {
-                        destroyForciblyAndWait(process);
-                        throw new IOException("Process timeout after " + request.timeoutSeconds() + "s");
-                    }
-                    long pollMs = Math.min(CANCEL_POLL_INTERVAL_SECONDS * 1000L, remainingMs);
-                    boolean finished = process.waitFor(pollMs, TimeUnit.MILLISECONDS);
-                    if (finished) {
-                        break;
-                    }
-                    if (request.cancelOnRunCancellation() && request.runId() != null) {
-                        RunStatus currentStatus = runRepository.findById(request.runId())
-                                .map(RunEntity::getStatus)
-                                .orElse(null);
-                        if (currentStatus == RunStatus.CANCELLED) {
-                            destroyForciblyAndWait(process);
-                            throw new ProcessCancelledException("Run cancelled by user");
-                        }
-                    }
-                }
-            } catch (InterruptedException ex) {
-                try {
-                    destroyForciblyAndWait(process);
-                } catch (InterruptedException cleanupInterrupted) {
-                    ex.addSuppressed(cleanupInterrupted);
-                } finally {
-                    Thread.currentThread().interrupt();
-                }
-                throw new IOException("Process interrupted", ex);
+            createParentDirectory(request.stdoutPath());
+            createParentDirectory(request.stderrPath());
+            preparedCommand = materializeWindowsBashScriptIfNeeded(request.command());
+            ProcessBuilder builder = new ProcessBuilder(preparedCommand.command());
+            builder.environment().putAll(request.environment());
+            ProcessShells.configureBashEnvironment(builder);
+            if (request.workingDirectory() != null) {
+                builder.directory(request.workingDirectory().toFile());
+            }
+
+            boolean managed = workerProcesses != null && request.runId() != null;
+            Process process = managed
+                    ? workerProcesses.spawn(new ProcessExecutionRequest(request.runId(), builder.command(),
+                            request.workingDirectory(), builder.environment(), request.timeoutSeconds(),
+                            request.stdoutPath(), request.stderrPath(), request.cancelOnRunCancellation(),
+                            request.stdoutReadLimitBytes()))
+                    : builder.redirectOutput(request.stdoutPath().toFile())
+                            .redirectError(request.stderrPath().toFile()).start();
+            try (ProcessCleanup cleanup = managed ? () -> confirmGroupExit(process) : () -> {}) {
+                process.getOutputStream().close();
+                awaitProcess(process, request, managed);
             }
             return new ProcessExecutionResult(
                     process.exitValue(),
@@ -93,10 +79,77 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
                     request.stderrPath().toString()
             );
         } finally {
-            deleteTemporaryScript(preparedCommand.temporaryScript());
+            if (preparedCommand != null) {
+                deleteTemporaryScript(preparedCommand.temporaryScript());
+            }
             releaseGitLock(request.runId(), gitLock);
         }
     }
+
+    private void createParentDirectory(Path path) throws IOException {
+        if (path != null && path.getParent() != null) {
+            Files.createDirectories(path.getParent());
+        }
+    }
+
+    private void awaitProcess(Process process, ProcessExecutionRequest request, boolean managed) throws IOException {
+        try {
+            long deadlineMs = System.currentTimeMillis() + (long) request.timeoutSeconds() * 1000L;
+            while (process.isAlive()) {
+                long remainingMs = deadlineMs - System.currentTimeMillis();
+                if (remainingMs <= 0) {
+                    if (!managed) {
+                        destroyForciblyAndWait(process);
+                    }
+                    throw new IOException("Process timeout after " + request.timeoutSeconds() + "s");
+                }
+                long pollMs = Math.min(CANCEL_POLL_INTERVAL_SECONDS * 1000L, remainingMs);
+                if (process.waitFor(pollMs, TimeUnit.MILLISECONDS)) {
+                    break;
+                }
+                if (request.cancelOnRunCancellation() && request.runId() != null
+                        && runRepository.findById(request.runId()).map(RunEntity::getStatus)
+                                .orElse(null) == RunStatus.CANCELLED) {
+                    if (!managed) {
+                        destroyForciblyAndWait(process);
+                    }
+                    throw new ProcessCancelledException("Run cancelled by user");
+                }
+            }
+        } catch (InterruptedException interrupted) {
+            try {
+                if (!managed) {
+                    destroyForciblyAndWait(process);
+                }
+            } catch (InterruptedException cleanupInterrupted) {
+                interrupted.addSuppressed(cleanupInterrupted);
+            } finally {
+                Thread.currentThread().interrupt();
+            }
+            throw new IOException("Process interrupted", interrupted);
+        }
+    }
+
+    private void confirmGroupExit(Process process) throws IOException {
+        boolean interrupted = Thread.interrupted();
+        try {
+            workerProcesses.stopAndConfirm(process, GROUP_STOP_TIMEOUT);
+        } catch (InterruptedException failure) {
+            interrupted = true;
+            throw new IOException("Interrupted while confirming process group exit", failure);
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    @FunctionalInterface
+    private interface ProcessCleanup extends AutoCloseable {
+        @Override
+        void close() throws IOException;
+    }
+
     private PreparedCommand materializeWindowsBashScriptIfNeeded(List<String> command) throws IOException {
         if (!isWindows() || command == null || command.size() != 3 || !isBashCommand(command.getFirst())) {
             return new PreparedCommand(command, null);
