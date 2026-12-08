@@ -22,10 +22,12 @@ import ru.hgd.sdlc.support.AcpShellFixture;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
@@ -64,6 +66,65 @@ class AcpProcessManagerTest {
 
         Assertions.assertEquals("ACP_PROCESS_TERMINATED", ex.getErrorCode());
         Assertions.assertTrue(java.nio.file.Files.readString(stderrDump).contains("agent-crashed"));
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(25)
+    void stoppingAnotherRunDoesNotWaitForAnInitializingAgent() throws Exception {
+        var settings = Mockito.mock(SettingsService.class);
+        var workspaces = Mockito.mock(RunWorkspacePaths.class);
+        var runs = Mockito.mock(ExecutionRunRepository.class);
+        var mapper = new ObjectMapper();
+        var running = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.RUNNING).build();
+        var initializing = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.RUNNING).build();
+        var runningRoot = tempDir.resolve("running");
+        var initializingRoot = tempDir.resolve("initializing");
+        var readyPeer = runningRoot.resolve("peer");
+        var blockedPeer = initializingRoot.resolve("peer");
+        Mockito.when(settings.getAcpCapacityLimits())
+                .thenReturn(new ru.hgd.sdlc.application.settings.AcpCapacityLimits(2, 1, 1));
+        Mockito.when(settings.getRuntimeAgentLaunchCommand("running-peer"))
+                .thenReturn(AcpShellFixture.command(readyPeer, "normal"));
+        Mockito.when(settings.getRuntimeAgentLaunchCommand("blocked-peer"))
+                .thenReturn(AcpShellFixture.command(blockedPeer, "initialize-held"));
+        Mockito.when(workspaces.resolveRunWorkspaceRoot(running)).thenReturn(runningRoot);
+        Mockito.when(workspaces.resolveRunWorkspaceRoot(initializing)).thenReturn(initializingRoot);
+        var manager = new AcpProcessManager(settings, workspaces, runs, mapper,
+                Mockito.mock(ApplicationEventPublisher.class), new AcpProcessLauncher(settings, mapper),
+                Duration.ofMillis(300));
+        var release = blockedPeer.resolve("release-initialize");
+        try (var pool = Executors.newFixedThreadPool(3)) {
+            try {
+                var ready = manager.ensureRunProcess(running, "running-peer");
+                var startup = pool.submit(() -> manager.ensureRunProcess(initializing, "blocked-peer"));
+                org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(4)).until(() -> {
+                    var requests = blockedPeer.resolve("requests.jsonl");
+                    return Files.exists(requests) && Files.readString(requests).contains("initialize");
+                });
+                var sameRun = pool.submit(() -> manager.ensureRunProcess(initializing, "blocked-peer"));
+
+                var stop = pool.submit(() -> manager.stop(running.getId(), "test Stop"));
+                stop.get(3, TimeUnit.SECONDS);
+                Assertions.assertFalse(ready.process().isAlive());
+                Assertions.assertFalse(startup.isDone());
+                Assertions.assertFalse(sameRun.isDone());
+                Assertions.assertEquals(1, manager.liveCount());
+
+                Files.createFile(release);
+                var newProcess = startup.get(4, TimeUnit.SECONDS);
+                Assertions.assertSame(newProcess, sameRun.get(4, TimeUnit.SECONDS));
+                Assertions.assertTrue(newProcess.process().isAlive());
+            } finally {
+                if (Files.notExists(release)) {
+                    Files.createFile(release);
+                }
+            }
+        } finally {
+            manager.stop(running.getId(), "test finished");
+            manager.stop(initializing.getId(), "test finished");
+            AcpShellFixture.cleanup(readyPeer);
+            AcpShellFixture.cleanup(blockedPeer);
+        }
     }
 
     @Test

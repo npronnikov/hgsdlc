@@ -56,6 +56,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     // Reservations include starting processes. Assistant/probe owners retain their reservation
     // until their external process is stopped; Runs transfer it into the process registry.
     private final Map<UUID, Consumer> reservations = new java.util.HashMap<>();
+    private final java.util.Set<UUID> startingRuns = new java.util.HashSet<>();
     private final java.util.Set<UUID> benchmarkProcesses = new java.util.HashSet<>();
     private final java.util.Set<UUID> judgeOwners = new java.util.HashSet<>();
     private enum RunProcessOwner { CONTINUATION, GATE_ASK }
@@ -123,14 +124,14 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         });
     }
 
-    public synchronized AcpRunProcess ensureRunProcess(RunEntity run, String codingAgent) {
+    public AcpRunProcess ensureRunProcess(RunEntity run, String codingAgent) {
         return ensureRunProcess(run, codingAgent, List.of(), Map.of(), "", null);
     }
 
     // stderrDumpPath: when a fresh spawn fails, the process's stderr tail is written
     // there before rethrowing — the connection dies with the failure, so the caller
     // can no longer reach the buffer.
-    public synchronized AcpRunProcess ensureRunProcess(
+    public AcpRunProcess ensureRunProcess(
             RunEntity run,
             String codingAgent,
             List<String> additionalCliArgs,
@@ -138,91 +139,128 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             String mcpConfigFingerprint,
             Path stderrDumpPath
     ) {
-        var status = runRepository.findById(run.getId()).map(RunEntity::getStatus).orElse(null);
-        if (status == RunStatus.CANCELLED || status == RunStatus.STOPPING) {
-            throw new AcpRuntimeException("RUN_CANCELLED", "Run cancelled by user");
-        }
-        try (var writer = processLauncher.enterWriter(run.getId())) {
-            return ensureRunProcessLocked(run, codingAgent, additionalCliArgs, environment, mcpConfigFingerprint,
-                    stderrDumpPath);
+        UUID runId = run.getId();
+        requireRunAdmission(runId);
+        String fingerprint = TextUtil.trimToNull(mcpConfigFingerprint) == null ? "" : mcpConfigFingerprint;
+        Consumer consumer = run.getLaunchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK
+                ? Consumer.BENCHMARK : Consumer.RUN;
+        try (var writer = processLauncher.enterWriter(runId)) {
+            var existing = reserveOrReuseRunProcess(runId, codingAgent, fingerprint, consumer);
+            if (existing != null) {
+                return existing;
+            }
+            return startReservedRunProcess(run, codingAgent, additionalCliArgs, environment, fingerprint,
+                    stderrDumpPath, consumer);
         }
     }
 
-    private AcpRunProcess ensureRunProcessLocked(RunEntity run, String codingAgent, List<String> additionalCliArgs,
-            Map<String, String> environment, String mcpConfigFingerprint, Path stderrDumpPath) {
-        if (unconfirmedStops.containsKey(run.getId())) throw unconfirmedStops.get(run.getId());
-        String normalizedFingerprint = TextUtil.trimToNull(mcpConfigFingerprint) == null ? "" : mcpConfigFingerprint;
-        AcpRunProcess existing = processes.get(run.getId());
+    private void requireRunAdmission(UUID runId) {
+        var status = runRepository.findById(runId).map(RunEntity::getStatus).orElse(null);
+        if (status != null && status.isStoppingOrCancelled()) {
+            throw new AcpRuntimeException("RUN_CANCELLED", "Run cancelled by user");
+        }
+        if (shuttingDown) {
+            throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "ACP runtime is shutting down");
+        }
+    }
+
+    private synchronized AcpRunProcess reserveOrReuseRunProcess(UUID runId, String codingAgent, String fingerprint,
+            Consumer consumer) {
+        awaitRunStartup(runId);
+        requireRunAdmission(runId);
+        if (unconfirmedStops.containsKey(runId)) throw unconfirmedStops.get(runId);
+        AcpRunProcess existing = processes.get(runId);
         if (existing != null && existing.process().isAlive()) {
-            if (!existing.mcpConfigFingerprint().equals(normalizedFingerprint)) {
-                removeAndDestroy(run.getId(), AcpProcessStatus.STOPPED, "MCP configuration changed");
+            if (!existing.mcpConfigFingerprint().equals(fingerprint)) {
+                removeAndDestroy(runId, AcpProcessStatus.STOPPED, "MCP configuration changed");
             } else {
                 existing.mark(AcpProcessStatus.IDLE, Instant.now());
-                persistProcessState(run.getId(), existing, AcpProcessStatus.IDLE, existing.process().pid());
+                persistProcessState(runId, existing, AcpProcessStatus.IDLE, existing.process().pid());
                 return existing;
             }
         } else if (existing != null && processLauncher.hasManagedGroup(existing.process())) {
-            removeAndDestroy(run.getId(), AcpProcessStatus.STOPPED, "previous ACP leader exited");
+            removeAndDestroy(runId, AcpProcessStatus.STOPPED, "previous ACP leader exited");
         }
-        processes.remove(run.getId());
-        if (judgeOwners.contains(run.getId())) reservations.put(run.getId(), Consumer.BENCHMARK);
-        Consumer consumer = run.getLaunchSource() == ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK
-                ? Consumer.BENCHMARK : Consumer.RUN;
+        processes.remove(runId);
+        if (judgeOwners.contains(runId)) reservations.put(runId, Consumer.BENCHMARK);
         try {
-            reserveSlot(run.getId(), consumer);
+            reserveSlot(runId, consumer);
         } catch (AcpProcessLimitReachedException ex) {
             Map<String, Object> details = new java.util.HashMap<>(ex.getDetails());
-            details.put("run_id", run.getId().toString());
+            details.put("run_id", runId.toString());
             details.put("coding_agent", codingAgent);
             throw new AcpProcessLimitReachedException(ex.getMessage(), details);
         }
+        startingRuns.add(runId);
+        return null;
+    }
 
+    private AcpRunProcess startReservedRunProcess(RunEntity run, String codingAgent, List<String> additionalCliArgs,
+            Map<String, String> environment, String fingerprint, Path stderrDumpPath, Consumer consumer) {
+        UUID runId = run.getId();
         AcpProcessLauncher.StartedAcpProcess started = null;
+        AcpRunProcess candidate = null;
         try {
             Path workspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
-            started = processLauncher.start(
-                    codingAgent,
-                    workspaceRoot,
-                    run.getId(),
-                    additionalCliArgs,
-                    environment,
-                    stderrDumpPath
-            );
-            Instant now = Instant.now();
-            AcpRunProcess runProcess = new AcpRunProcess(
-                    run.getId(),
-                    TextUtil.normalize(codingAgent),
-                    started.command(),
-                    started.process(),
-                    started.connection(),
-                    workspaceRoot,
-                    started.startedAt(),
-                    normalizedFingerprint,
-                    new AcpRunProcess.State(AcpProcessStatus.IDLE, now)
-            );
-            processes.put(run.getId(), runProcess);
-            if (runProcessOwners.get(run.getId()) != RunProcessOwner.CONTINUATION) reservations.remove(run.getId());
-            if (consumer == Consumer.BENCHMARK) benchmarkProcesses.add(run.getId());
-            else benchmarkProcesses.remove(run.getId());
-            writeProcessMarker(runProcess);
-            persistProcessState(run.getId(), runProcess, AcpProcessStatus.IDLE, started.process().pid());
-            return runProcess;
-        } catch (IOException ex) {
-            processes.remove(run.getId());
-            benchmarkProcesses.remove(run.getId());
-            if (judgeOwners.contains(run.getId())) reservations.put(run.getId(), Consumer.BENCHMARK);
-            else reservations.remove(run.getId());
-            cleanupFailedSpawn(started, stderrDumpPath);
-            throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to persist ACP process state: " + ex.getMessage());
-        } catch (RuntimeException ex) {
-            processes.remove(run.getId());
-            benchmarkProcesses.remove(run.getId());
-            if (judgeOwners.contains(run.getId())) reservations.put(run.getId(), Consumer.BENCHMARK);
-            else reservations.remove(run.getId());
-            cleanupFailedSpawn(started, stderrDumpPath);
-            throw ex instanceof AcpRuntimeException
-                    ? ex
-                    : new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to initialize ACP process: " + ex.getMessage());
+            started = processLauncher.start(codingAgent, workspaceRoot, runId, additionalCliArgs, environment, stderrDumpPath);
+            candidate = new AcpRunProcess(runId, TextUtil.normalize(codingAgent), started.command(), started.process(),
+                    started.connection(), workspaceRoot, started.startedAt(), fingerprint,
+                    new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.now()));
+            requireRunAdmission(runId);
+            writeProcessMarker(candidate);
+            persistProcessState(runId, candidate, AcpProcessStatus.IDLE, started.process().pid());
+            synchronized (this) {
+                registerStartedProcess(candidate, consumer);
+            }
+            return candidate;
+        } catch (IOException | RuntimeException failure) {
+            try {
+                cleanupFailedSpawn(started, stderrDumpPath);
+            } catch (RuntimeException unconfirmed) {
+                synchronized (this) {
+                    if (candidate != null) {
+                        registerStartedProcess(candidate, consumer);
+                        unconfirmedStops.put(runId, unconfirmed);
+                    }
+                }
+                unconfirmed.addSuppressed(failure);
+                throw unconfirmed;
+            }
+            synchronized (this) {
+                benchmarkProcesses.remove(runId);
+                if (judgeOwners.contains(runId)) reservations.put(runId, Consumer.BENCHMARK);
+                else reservations.remove(runId);
+            }
+            if (failure instanceof AcpRuntimeException acpFailure) {
+                throw acpFailure;
+            }
+            String step = failure instanceof IOException ? "persist ACP process state" : "initialize ACP process";
+            throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to " + step + ": " + failure.getMessage());
+        } finally {
+            synchronized (this) {
+                startingRuns.remove(runId);
+                notifyAll();
+            }
+        }
+    }
+
+    private void registerStartedProcess(AcpRunProcess process, Consumer consumer) {
+        UUID runId = process.runId();
+        processes.put(runId, process);
+        if (runProcessOwners.get(runId) != RunProcessOwner.CONTINUATION) reservations.remove(runId);
+        if (consumer == Consumer.BENCHMARK) benchmarkProcesses.add(runId);
+        else benchmarkProcesses.remove(runId);
+    }
+
+    // The caller holds the manager monitor. Only operations on the same Run wait for its handshake.
+    private void awaitRunStartup(UUID runId) {
+        try {
+            while (startingRuns.contains(runId)) {
+                wait();
+            }
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            throw new AcpRuntimeException("RUN_CANCELLED", "Waiting for ACP startup was interrupted");
         }
     }
 
@@ -289,7 +327,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         boolean released;
         synchronized (this) {
             if (!runProcessOwners.remove(runId, RunProcessOwner.CONTINUATION)) return;
-            released = reservations.remove(runId) != null;
+            released = !startingRuns.contains(runId) && reservations.remove(runId) != null;
         }
         if (released) publishSlotFreed();
     }
@@ -316,6 +354,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     @Override
     public void releaseBenchmarkSlot(UUID owner) {
         synchronized (this) {
+            awaitRunStartup(owner);
             judgeOwners.remove(owner);
             removeAndDestroy(owner, AcpProcessStatus.STOPPED, "Final Judge worker finished");
         }
@@ -365,6 +404,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     }
 
     private synchronized AcpRunProcess removeAndDestroy(UUID runId, AcpProcessStatus status, String reason) {
+        awaitRunStartup(runId);
         AcpRunProcess process = processes.get(runId);
         if (unconfirmedStops.containsKey(runId)
                 && (process == null || !processLauncher.hasManagedGroup(process.process()))) {
@@ -755,8 +795,12 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
 
     @PreDestroy
     void shutdown() {
-        shuttingDown = true;
-        List<UUID> runIds = List.copyOf(processes.keySet());
+        java.util.Set<UUID> runIds;
+        synchronized (this) {
+            shuttingDown = true;
+            runIds = new java.util.HashSet<>(processes.keySet());
+            runIds.addAll(startingRuns);
+        }
         for (UUID runId : runIds) {
             try {
                 stop(runId, "backend shutdown");

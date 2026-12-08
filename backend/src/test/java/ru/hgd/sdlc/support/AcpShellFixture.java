@@ -32,6 +32,15 @@ public final class AcpShellFixture {
                                 sleep 6
                                 printf '%%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
                                 ;;
+                            initialize-held)
+                                release=%s
+                                for ((i=0; i<150; i++)); do
+                                    [[ -e "$release" ]] && break
+                                    sleep 0.1
+                                done
+                                [[ -e "$release" ]] || exit 1
+                                printf '%%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+                                ;;
                             initialize-then-exit)
                                 printf '%%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
                                 sleep 1
@@ -51,7 +60,7 @@ public final class AcpShellFixture {
                 """.formatted(
                 quote(directory.resolve("bash.txt")), quote(directory.resolve("environment.txt")),
                 quote(directory.resolve("pid.txt")), quote(directory.resolve("requests.jsonl")),
-                quote(mode), quote(mode)));
+                quote(mode), quote(directory.resolve("release-initialize")), quote(mode)));
         return ". " + quote(script);
     }
 
