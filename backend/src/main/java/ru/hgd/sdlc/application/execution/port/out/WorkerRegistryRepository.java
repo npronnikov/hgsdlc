@@ -47,6 +47,8 @@ public interface WorkerRegistryRepository {
 
     record Route(Identity identity, URI endpoint, State state) {}
 
+    record Heartbeat(Identity identity, Instant observedAt) {}
+
     /** Snapshot for addressing existing workers; does not participate in placement or take row locks. */
     List<Route> findRoutes();
 
@@ -60,6 +62,8 @@ public interface WorkerRegistryRepository {
     boolean heartbeat(Identity identity, int capacity);
 
     boolean beginDrain(Identity identity);
+
+    List<Heartbeat> findStaleHeartbeats(Duration timeout, String afterWorkerId, int limit);
 
     boolean markStale(Identity identity, Instant observedHeartbeat, Duration timeout);
 

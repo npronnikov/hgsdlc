@@ -382,6 +382,28 @@ class WorkerRegistryPostgresTest {
     }
 
     @Test
+    void staleHeartbeatScanUsesDatabaseTimeAndPagesOnlyReadyRegistrations() {
+        var first = readyWorker("worker-a", 3, "qwen", 7);
+        var last = readyWorker("worker-z", 3, "qwen", 7);
+        var draining = readyWorker("worker-d", 3, "qwen", 7);
+        readyWorker("worker-fresh", 3, "qwen", 7);
+        var starting = registration("worker-starting", 3);
+        assertThat(registry.insertStarting(starting)).isTrue();
+        assertThat(registry.beginDrain(draining)).isTrue();
+        var firstObserved = ageHeartbeat(first);
+        var lastObserved = ageHeartbeat(last);
+        ageHeartbeat(draining);
+        ageHeartbeat(starting.identity());
+
+        var timeout = Duration.ofSeconds(120);
+        var page = registry.findStaleHeartbeats(timeout, null, 1);
+        assertThat(page).containsExactly(new WorkerRegistryRepository.Heartbeat(first, firstObserved));
+        assertThat(registry.findStaleHeartbeats(timeout, first.workerId(), 1))
+                .containsExactly(new WorkerRegistryRepository.Heartbeat(last, lastObserved));
+        assertThat(registry.findStaleHeartbeats(timeout, last.workerId(), 1)).isEmpty();
+    }
+
+    @Test
     void workerCommitWaitingForReplacementCannotUseThePreviousIncarnation() throws Exception {
         var original = readyWorker("worker-0", 3, "qwen", 7);
         var replacement = registration(original.workerId(), 2);

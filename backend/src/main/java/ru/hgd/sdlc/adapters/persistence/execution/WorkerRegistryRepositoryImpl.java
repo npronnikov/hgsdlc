@@ -82,6 +82,30 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     }
 
     @Override
+    public List<Heartbeat> findStaleHeartbeats(Duration timeout, String afterWorkerId, int limit) {
+        if (limit < 1) {
+            throw new IllegalArgumentException("Worker heartbeat page size must be positive");
+        }
+        var parameters = new MapSqlParameterSource("timeoutMillis", timeoutMillis(timeout)).addValue("limit", limit);
+        String cursor = "";
+        if (afterWorkerId != null) {
+            cursor = "AND worker_id > :afterWorkerId";
+            parameters.addValue("afterWorkerId", afterWorkerId);
+        }
+        return jdbc.query("""
+                SELECT worker_id, incarnation_id, last_heartbeat_at
+                FROM run_workers
+                WHERE state = 'READY'
+                    AND last_heartbeat_at <= statement_timestamp() - (:timeoutMillis * interval '1 millisecond')
+                    %s
+                ORDER BY worker_id
+                LIMIT :limit
+                """.formatted(cursor), parameters, (row, index) -> new Heartbeat(
+                new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class)),
+                row.getObject("last_heartbeat_at", OffsetDateTime.class).toInstant()));
+    }
+
+    @Override
     public boolean markStale(Identity identity, Instant observedHeartbeat, Duration timeout) {
         long timeoutMillis = timeoutMillis(timeout);
         return jdbc.update("""

@@ -34,6 +34,10 @@ public class WorkerRouteDirectory {
         return Optional.ofNullable(route);
     }
 
+    public void refresh() {
+        refresh(current);
+    }
+
     public void refreshIfDue(Duration interval) {
         if (interval.isNegative() || interval.isZero()) {
             throw new IllegalArgumentException("Worker registry refresh interval must be positive");
