@@ -3,7 +3,9 @@ package ru.hgd.sdlc.adapters.persistence.execution;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
+import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -32,6 +34,29 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
     public Optional<String> findOwner(UUID runId) {
         return jdbc.queryForList("SELECT worker_id FROM runs WHERE id = :id", Map.of("id", runId), String.class)
                 .stream().findFirst();
+    }
+
+    @Override
+    public Optional<DispatchableRun> findDispatchable(Identity owner, UUID runId) {
+        return jdbc.query("""
+                SELECT r.resource_version, r.current_node_id, r.status, attempt.id AS attempt_id
+                FROM runs r
+                JOIN run_workers w ON w.worker_id = r.worker_id
+                LEFT JOIN LATERAL (
+                    SELECT e.id FROM node_executions e
+                    WHERE e.run_id = r.id AND e.node_id = r.current_node_id
+                    ORDER BY e.attempt_no DESC, e.id DESC
+                    LIMIT 1
+                ) attempt ON true
+                WHERE r.id = :runId AND r.worker_id = :workerId AND w.incarnation_id = :incarnationId
+                    AND w.state IN ('READY', 'DRAINING')
+                    AND (r.status = 'STOPPING' OR (%s))
+                """.formatted(READY),
+                Map.of("runId", runId, "workerId", owner.workerId(), "incarnationId", owner.incarnationId()),
+                (row, index) -> new DispatchableRun(
+                        new RunWork(runId, owner.workerId(), owner.incarnationId(), row.getLong("resource_version"),
+                                row.getString("current_node_id"), row.getObject("attempt_id", UUID.class)),
+                        DispatchableRun.Stage.valueOf(row.getString("status")))).stream().findFirst();
     }
 
     @Override

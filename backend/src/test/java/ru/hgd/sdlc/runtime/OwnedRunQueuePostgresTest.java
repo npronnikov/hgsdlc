@@ -114,6 +114,32 @@ class OwnedRunQueuePostgresTest {
     }
 
     @Test
+    void workerClaimIsBoundToOneOwnerIncarnationVersionNodeAndAttempt() {
+        var first = ready("worker-a", 3);
+        var second = ready("worker-b", 3);
+        var run = insertRun(first.workerId(), "QUEUED", "PENDING", "RUN_CONSOLE", CREATED, false);
+        var attempt = UUID.randomUUID();
+        jdbc.update("UPDATE runs SET resource_version = 12 WHERE id = ?", run);
+        jdbc.update("""
+                INSERT INTO node_executions(id, run_id, node_id, node_kind, attempt_no, status, started_at)
+                VALUES (?, ?, 'start', 'shell', 2, 'RUNNING', ?)
+                """, attempt, run, CREATED);
+
+        var selected = queue.findDispatchable(first, run).orElseThrow();
+        assertThat(selected.stage()).isEqualTo(RunWorkerQueueRepository.DispatchableRun.Stage.QUEUED);
+        assertThat(selected.fence()).isEqualTo(new ru.hgd.sdlc.application.execution.RunWork(
+                run, first.workerId(), first.incarnationId(), 12, "start", attempt));
+        assertThat(queue.findDispatchable(second, run)).isEmpty();
+
+        var replacement = new Identity(first.workerId(), UUID.randomUUID());
+        jdbc.update("UPDATE run_workers SET incarnation_id = ? WHERE worker_id = ?",
+                replacement.incarnationId(), replacement.workerId());
+        assertThat(queue.findDispatchable(first, run)).isEmpty();
+        assertThat(queue.findDispatchable(replacement, run).orElseThrow().fence().incarnationId())
+                .isEqualTo(replacement.incarnationId());
+    }
+
+    @Test
     void schemaRequiresARegisteredOwnerWithoutAnImplicitDefault() {
         assertThatThrownBy(() -> insertRun(null, "CREATED", "PENDING", "RUN_CONSOLE", CREATED, false))
                 .isInstanceOf(DataIntegrityViolationException.class);
