@@ -168,6 +168,62 @@ class ManagedWorkerExecutionTest {
     }
 
     @Test
+    void stopCannotFinishWhileTheStandardShellAdapterCanStillSpawn() throws Exception {
+        Path volume = temp.toRealPath();
+        UUID instanceId = UUID.randomUUID();
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), instanceId.toString());
+        var worker = new Identity("worker-0", UUID.randomUUID());
+        try (var lease = WorkerWorkspaceLease.acquire(volume, instanceId, worker.workerId());
+             var executor = Executors.newSingleThreadExecutor()) {
+            var tickets = new LaunchTicketStore(lease.launchDirectory(), instanceId, worker.workerId(),
+                    new ObjectMapper());
+            var nativeGroups = new MacOsProcessGroups(tickets);
+            var enteredLaunch = new CountDownLatch(1);
+            var releaseLaunch = new CompletableFuture<Void>();
+            var platform = new ManagedProcessController.PlatformProcessGroups() {
+                @Override
+                public Process spawn(LaunchTicket ticket, ProcessExecutionRequest request) throws java.io.IOException {
+                    enteredLaunch.countDown();
+                    releaseLaunch.join();
+                    return nativeGroups.spawn(ticket, request);
+                }
+
+                @Override
+                public ExitEvidence stopAndConfirm(LaunchTicket ticket, Duration timeout)
+                        throws java.io.IOException, InterruptedException {
+                    return nativeGroups.stopAndConfirm(ticket, timeout);
+                }
+            };
+            var groups = new WorkerRunProcesses(lease, instanceId, worker, new ManagedProcessController(tickets, platform));
+            groups.recoverPreviousLaunches(Duration.ofSeconds(4));
+            var adapter = new DefaultProcessExecutionAdapter(mock(ExecutionRunRepository.class), groups);
+            var run = UUID.randomUUID();
+            var launched = executor.submit(() -> {
+                try {
+                    adapter.execute(new ProcessExecutionRequest(run,
+                            List.of("/bin/sh", "-c", "/bin/sleep 120 && : > late-write"),
+                            volume, 10, volume.resolve("stdout"), volume.resolve("stderr"), true));
+                } catch (java.io.IOException stopped) {
+                    // The Stop may interrupt the Java writer before its native process exits.
+                }
+            });
+            try {
+                assertTrue(enteredLaunch.await(3, TimeUnit.SECONDS));
+                assertFalse(groups.stopRun(run, Duration.ofMillis(100)));
+                assertEquals(1, tickets.readAll().size());
+                releaseLaunch.complete(null);
+                assertTrue(groups.stopRun(run, Duration.ofSeconds(4)));
+                launched.get(3, TimeUnit.SECONDS);
+                assertTrue(tickets.readAll().isEmpty());
+                assertFalse(Files.exists(volume.resolve("late-write")));
+            } finally {
+                releaseLaunch.complete(null);
+                groups.stopRun(run, Duration.ofSeconds(4));
+            }
+        }
+    }
+
+    @Test
     void stopOfOneRunRequiresExternalExitAndCompletionOfAlreadyAdmittedJavaWrites() throws Exception {
         Path volume = temp.toRealPath();
         UUID instanceId = UUID.randomUUID();

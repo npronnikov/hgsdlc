@@ -63,6 +63,34 @@ class MacOsProcessGroupsTest {
     }
 
     @Test
+    void refusesToSignalAReusedPidWithoutTheRecordedBirthOrMarker() throws Exception {
+        var actual = new LaunchTicket(UUID.randomUUID(), "worker-0", UUID.randomUUID(), UUID.randomUUID(),
+                UUID.randomUUID(), temp, null, null);
+        var tickets = new LaunchTicketStore(temp.resolve("launches"), actual.instanceId(), actual.workerId(),
+                new ObjectMapper());
+        var controller = new ManagedProcessController(tickets, new MacOsProcessGroups(tickets));
+        var request = new ProcessExecutionRequest(actual.runId(), List.of("/bin/sleep", "120"),
+                temp, 120, null, null, true);
+        var foreign = controller.spawn(actual, request).process();
+        try {
+            var outdated = new LaunchTicket(actual.instanceId(), actual.workerId(), UUID.randomUUID(),
+                    UUID.randomUUID(), UUID.randomUUID(), temp, null, null);
+            var identity = tickets.readProcessIdentity(actual).orElseThrow();
+            tickets.persist(outdated);
+            tickets.recordProcessIdentity(outdated, new PosixProcessIdentity(identity.pid(), identity.groupId(),
+                    identity.birth().minusSeconds(10)));
+
+            var evidence = controller.stopAndConfirm(outdated, Duration.ofSeconds(2));
+            assertFalse(evidence.groupExited());
+            assertTrue(foreign.isAlive());
+            assertTrue(tickets.readAll().contains(outdated));
+        } finally {
+            controller.stopAndConfirm(actual, Duration.ofSeconds(4));
+            foreign.getOutputStream().close();
+        }
+    }
+
+    @Test
     void replacementJvmFindsTheSuspendedChildWithoutADurablePid() throws Exception {
         Path volume = temp.toRealPath();
         UUID instanceId = UUID.randomUUID();
