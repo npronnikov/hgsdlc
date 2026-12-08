@@ -187,7 +187,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
                     started.process(),
                     started.connection(),
                     workspaceRoot,
-                    now,
+                    started.startedAt(),
                     normalizedFingerprint,
                     new AcpRunProcess.State(AcpProcessStatus.IDLE, now)
             );
@@ -663,7 +663,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         node.put("run_id", process.runId().toString());
         node.put("pid", process.process().pid());
         node.put("command", process.command());
-        node.put("started_at", process.startedAt().toString());
+        node.put("started_at", process.startedAt() == null ? null : process.startedAt().toString());
         node.put("backend_pid", ProcessHandle.current().pid());
         Files.writeString(marker, objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(node));
     }
@@ -686,7 +686,8 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         processLauncher.stop(new AcpProcessLauncher.StartedAcpProcess(
                 process.command(),
                 process.process(),
-                process.connection()
+                process.connection(),
+                process.startedAt()
         ));
     }
 

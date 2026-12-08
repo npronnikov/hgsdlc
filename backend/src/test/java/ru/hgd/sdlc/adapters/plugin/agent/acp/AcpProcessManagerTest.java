@@ -17,6 +17,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.support.AcpShellFixture;
 
 import java.lang.reflect.Field;
 import java.nio.file.Files;
@@ -63,6 +64,38 @@ class AcpProcessManagerTest {
 
         Assertions.assertEquals("ACP_PROCESS_TERMINATED", ex.getErrorCode());
         Assertions.assertTrue(java.nio.file.Files.readString(stderrDump).contains("agent-crashed"));
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(30)
+    void slowInitializeKeepsTheProcessBirthTimeFromTheOsInTheRunAndMarker() throws Exception {
+        var settings = Mockito.mock(SettingsService.class);
+        var workspace = Mockito.mock(RunWorkspacePaths.class);
+        var runs = Mockito.mock(ExecutionRunRepository.class);
+        var mapper = new ObjectMapper();
+        var run = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.RUNNING).build();
+        var fixture = tempDir.resolve("fixture-slow");
+        Mockito.when(settings.getAcpCapacityLimits())
+                .thenReturn(new ru.hgd.sdlc.application.settings.AcpCapacityLimits(5, 2, 1));
+        Mockito.when(settings.getRuntimeAgentLaunchCommand("claude"))
+                .thenReturn(AcpShellFixture.command(fixture, "initialize-slow"));
+        Mockito.when(workspace.resolveRunWorkspaceRoot(run)).thenReturn(tempDir);
+        Mockito.when(runs.findById(run.getId())).thenReturn(java.util.Optional.of(run));
+        var manager = new AcpProcessManager(settings, workspace, runs, mapper,
+                Mockito.mock(ApplicationEventPublisher.class), new AcpProcessLauncher(settings, mapper),
+                java.time.Duration.ofMillis(300));
+        try {
+            var active = manager.ensureRunProcess(run, "claude");
+            var actualBirth = active.process().info().startInstant().orElseThrow();
+            Assertions.assertTrue(java.time.Duration.between(actualBirth, active.lastSeenAt()).toSeconds() >= 5);
+            Assertions.assertEquals(actualBirth, active.startedAt());
+            Assertions.assertEquals(actualBirth, run.getAcpProcessStartedAt());
+            var marker = mapper.readTree(tempDir.resolve(".hgsdlc/acp/process.json").toFile());
+            Assertions.assertEquals(actualBirth, Instant.parse(marker.path("started_at").asText()));
+        } finally {
+            manager.stop(run.getId(), "test finished");
+            AcpShellFixture.cleanup(fixture);
+        }
     }
 
     @Test

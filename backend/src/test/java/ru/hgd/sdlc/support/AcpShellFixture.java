@@ -28,6 +28,10 @@ public final class AcpShellFixture {
                     if [[ "$request" == *'"method":"initialize"'* ]]; then
                         case %s in
                             initialize-error) printf '%%s\\n' '{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"fixture initialize failure"}}' ;;
+                            initialize-slow)
+                                sleep 6
+                                printf '%%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
+                                ;;
                             silent) : ;;
                             *) printf '%%s\\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}' ;;
                         esac

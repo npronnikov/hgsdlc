@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -77,9 +78,10 @@ public class AcpProcessLauncher {
             }
             ProcessShells.configureBashEnvironment(builder);
             process = builder.start();
+            Instant startedAt = process.info().startInstant().orElse(null);
             connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper, codingAgent);
             connection.initialize(initializationTimeout);
-            return new StartedAcpProcess(command, process, connection);
+            return new StartedAcpProcess(command, process, connection, startedAt);
         } catch (IOException ex) {
             cleanupFailedSpawn(process, connection, stderrDumpPath);
             throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to start ACP process: " + ex.getMessage());
@@ -233,7 +235,11 @@ public class AcpProcessLauncher {
     public record StartedAcpProcess(
             String command,
             Process process,
-            AcpClientSideConnection connection
+            AcpClientSideConnection connection,
+            Instant startedAt
     ) {
+        public StartedAcpProcess(String command, Process process, AcpClientSideConnection connection) {
+            this(command, process, connection, null);
+        }
     }
 }
