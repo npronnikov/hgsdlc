@@ -43,6 +43,10 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
         recovered = true;
     }
 
+    public Identity identity() {
+        return worker;
+    }
+
     public boolean previousWritersGone() {
         return recovered && workspace.isHeld();
     }

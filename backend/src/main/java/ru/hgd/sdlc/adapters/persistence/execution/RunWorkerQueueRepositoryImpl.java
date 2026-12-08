@@ -49,20 +49,31 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
     }
 
     @Override
+    public Optional<OwnedRun> findOwnedRun(Identity owner, UUID runId) {
+        return findOwnedRun(owner, runId, false);
+    }
+
+    @Override
     public Optional<DispatchableRun> findDispatchable(Identity owner, UUID runId) {
+        return findOwnedRun(owner, runId, true)
+                .map(owned -> new DispatchableRun(owned.fence(), DispatchableRun.Stage.valueOf(owned.status().name())));
+    }
+
+    private Optional<OwnedRun> findOwnedRun(Identity owner, UUID runId, boolean dispatchOnly) {
         return jdbc.query("""
                 SELECT r.resource_version, r.current_node_id, r.status, %s AS attempt_id
                 FROM runs r
                 JOIN run_workers w ON w.worker_id = r.worker_id
                 WHERE r.id = :runId AND r.worker_id = :workerId AND w.incarnation_id = :incarnationId
                     AND w.state IN ('READY', 'DRAINING')
-                    AND (r.status = 'STOPPING' OR (%s))
+                    AND (NOT :dispatchOnly OR r.status = 'STOPPING' OR (%s))
                 """.formatted(CURRENT_ATTEMPT, READY),
-                Map.of("runId", runId, "workerId", owner.workerId(), "incarnationId", owner.incarnationId()),
-                (row, index) -> new DispatchableRun(
+                Map.of("runId", runId, "workerId", owner.workerId(), "incarnationId", owner.incarnationId(),
+                        "dispatchOnly", dispatchOnly),
+                (row, index) -> new OwnedRun(
                         new RunWork(runId, owner.workerId(), owner.incarnationId(), row.getLong("resource_version"),
                                 row.getString("current_node_id"), row.getObject("attempt_id", UUID.class)),
-                        DispatchableRun.Stage.valueOf(row.getString("status")))).stream().findFirst();
+                        RunStatus.valueOf(row.getString("status")))).stream().findFirst();
     }
 
     @Override

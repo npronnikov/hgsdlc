@@ -7,6 +7,7 @@ import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
@@ -214,6 +215,10 @@ public class AcpProcessLauncher {
         } finally {
             terminateCapturedProcessTree(processTree);
         }
+    }
+
+    Identity managedWorker() {
+        return workerProcesses == null ? null : workerProcesses.identity();
     }
 
     boolean hasManagedGroup(Process process) {

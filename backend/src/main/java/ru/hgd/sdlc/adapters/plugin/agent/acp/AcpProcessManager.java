@@ -15,6 +15,8 @@ import ru.hgd.sdlc.application.execution.event.AcpSlotFreedEvent;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
+import ru.hgd.sdlc.application.execution.service.OwnedAcpProcessState;
+import ru.hgd.sdlc.application.execution.service.OwnedAcpProcessState.ProcessState;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
@@ -61,6 +63,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     private final java.util.Set<UUID> judgeOwners = new java.util.HashSet<>();
     private enum RunProcessOwner { CONTINUATION, GATE_ASK }
     private final Map<UUID, RunProcessOwner> runProcessOwners = new java.util.HashMap<>();
+    private OwnedAcpProcessState ownedProcessState;
     private boolean benchmarkJudgePending;
     private volatile boolean shuttingDown;
 
@@ -122,6 +125,11 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     ) {
         this(settingsService, runWorkspacePaths, runRepository, objectMapper, event -> {
         });
+    }
+
+    @Autowired
+    void setOwnedProcessState(OwnedAcpProcessState ownedProcessState) {
+        this.ownedProcessState = ownedProcessState;
     }
 
     public AcpRunProcess ensureRunProcess(RunEntity run, String codingAgent) {
@@ -666,6 +674,13 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     // and an exception here would replace the result of a minutes-long agent run.
     private void persistProcessState(UUID runId, AcpRunProcess process, AcpProcessStatus status, Long pid) {
         try {
+            var owner = processLauncher.managedWorker();
+            if (owner != null && ownedProcessState != null) {
+                ownedProcessState.snapshot(owner, runId).ifPresent(expected ->
+                        ownedProcessState.record(expected,
+                                new ProcessState(status, pid, process.startedAt(), process.lastSeenAt(), process.command())));
+                return;
+            }
             runRepository.findById(runId).ifPresent(run -> {
                 run.setAcpProcessStatus(status);
                 run.setAcpProcessStartedAt(process.startedAt());
@@ -681,6 +696,12 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
 
     private void persistStopped(UUID runId, AcpProcessStatus status) {
         try {
+            var owner = processLauncher.managedWorker();
+            if (owner != null && ownedProcessState != null) {
+                ownedProcessState.snapshot(owner, runId).ifPresent(expected ->
+                        ownedProcessState.clear(expected, status, Instant.now()));
+                return;
+            }
             runRepository.findById(runId).ifPresent(run -> {
                 run.setAcpProcessStatus(status);
                 run.setAcpProcessLastSeenAt(Instant.now());

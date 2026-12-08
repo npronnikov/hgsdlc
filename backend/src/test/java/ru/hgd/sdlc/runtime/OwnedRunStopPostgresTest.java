@@ -26,10 +26,12 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
+import ru.hgd.sdlc.application.execution.service.OwnedAcpProcessState;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopHandler;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
@@ -56,6 +58,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -87,6 +90,7 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired RunWorkerQueueRepository queue;
     @Autowired RunStateTxService state;
     @Autowired NodeExecutionTxService nodeExecutions;
+    @Autowired OwnedAcpProcessState acpState;
     @Autowired PublishPipelineTxService publishing;
     @Autowired GateTxService gates;
     @Autowired PlatformTransactionManager transactions;
@@ -278,6 +282,49 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(RunStatus.STOPPING, runRepository.findStatusById(run).orElseThrow());
         assertEquals(1, jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM audit_events WHERE run_id = ?", Integer.class, run));
+    }
+
+    @Test
+    void replacedWorkerCannotWriteOrClearProcessStateAndStopRejectsLateAcpUpdates() {
+        var original = registerWorker();
+        var run = UUID.randomUUID();
+        var attempt = UUID.randomUUID();
+        insertRun(original, run, attempt, RunStatus.RUNNING, "RUNNING");
+        var now = Instant.parse("2026-01-02T03:04:05Z");
+        var initial = queue.findOwnedRun(original, run).orElseThrow();
+        assertTrue(acpState.record(initial, new OwnedAcpProcessState.ProcessState(
+                AcpProcessStatus.IDLE, 111L, now, now, "original-agent")));
+
+        var old = queue.findOwnedRun(original, run).orElseThrow();
+        var replacement = new Identity(original.workerId(), UUID.randomUUID());
+        assertTrue(registry.replaceStarting(new Registration(replacement,
+                URI.create("http://" + replacement.workerId() + ":8080"), tempDir.toString(), "qwen", 1),
+                original.incarnationId()));
+        jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = 7 WHERE worker_id = ?", replacement.workerId());
+        assertTrue(registry.markReady(replacement, 7));
+        assertTrue(queue.findOwnedRun(original, run).isEmpty());
+
+        var current = queue.findOwnedRun(replacement, run).orElseThrow();
+        var newProcess = new OwnedAcpProcessState.ProcessState(
+                AcpProcessStatus.ACTIVE, 222L, now.plusSeconds(5), now.plusSeconds(5), "replacement-agent");
+        assertTrue(acpState.record(current, newProcess));
+        assertFalse(acpState.clear(old, AcpProcessStatus.STOPPED, now.plusSeconds(6)));
+        assertFalse(acpState.record(old, new OwnedAcpProcessState.ProcessState(
+                AcpProcessStatus.ACTIVE, 333L, now, now, "stale-agent")));
+        assertEquals(222L, runRepository.findById(run).orElseThrow().getAcpProcessPid());
+
+        stops.requestStop(run, null, locked -> {});
+        var stopping = queue.findOwnedRun(replacement, run).orElseThrow();
+        assertEquals(RunStatus.STOPPING, stopping.status());
+        assertFalse(acpState.record(stopping, newProcess));
+        assertTrue(acpState.clear(stopping, AcpProcessStatus.STOPPED, now.plusSeconds(7)));
+
+        var stopped = runRepository.findById(run).orElseThrow();
+        assertEquals(RunStatus.STOPPING, stopped.getStatus());
+        assertEquals(AcpProcessStatus.STOPPED, stopped.getAcpProcessStatus());
+        assertEquals(now.plusSeconds(5), stopped.getAcpProcessStartedAt());
+        assertEquals("replacement-agent", stopped.getAcpProcessCommand());
+        assertNull(stopped.getAcpProcessPid());
     }
 
     private void assertRunStillStopping(UUID run, UUID attempt) {

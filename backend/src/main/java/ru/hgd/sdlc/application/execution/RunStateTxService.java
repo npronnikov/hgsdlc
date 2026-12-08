@@ -26,6 +26,7 @@ import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
+import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
@@ -286,6 +287,11 @@ public class RunStateTxService {
     public void completeOwnedStop(RunEntity run, String workerId) {
         if (run.getStatus() != RunStatus.STOPPING) {
             throw new ConflictException("Run is no longer stopping");
+        }
+        if (run.getAcpProcessPid() != null || run.getAcpProcessStatus() != null) {
+            run.setAcpProcessPid(null);
+            run.setAcpProcessStatus(AcpProcessStatus.STOPPED);
+            run.setAcpProcessLastSeenAt(clockPort.now());
         }
         completeCancellation(run, lockOpenGate(run.getId()), ActorType.SYSTEM, workerId);
     }

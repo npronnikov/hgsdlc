@@ -14,11 +14,15 @@ import java.util.UUID;
 public interface RunWorkerQueueRepository {
     record DueRun(UUID runId, Instant createdAt, int priority) {}
 
+    record OwnedRun(RunWork fence, RunStatus status) {}
+
     record DispatchableRun(RunWork fence, Stage stage) {
         public enum Stage { CREATED, QUEUED, WAITING_PUBLISH, STOPPING }
     }
 
     Optional<String> findOwner(UUID runId);
+
+    Optional<OwnedRun> findOwnedRun(Identity owner, UUID runId);
 
     Optional<DispatchableRun> findDispatchable(Identity owner, UUID runId);
 
