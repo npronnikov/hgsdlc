@@ -357,7 +357,9 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                 .toList();
         boolean supported = availableModelIds.isEmpty() || availableModelIds.contains(requested);
         if (supported) {
-            connection.setModel(session.sessionId(), requested, timeout);
+            if (!requested.equals(current)) {
+                connection.setModel(session.sessionId(), requested, timeout);
+            }
             return new AcpModelSelection(requested, requested, "requested");
         }
         if (strict) {

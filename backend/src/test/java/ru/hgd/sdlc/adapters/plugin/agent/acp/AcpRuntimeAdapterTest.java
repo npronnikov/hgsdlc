@@ -136,6 +136,36 @@ class AcpRuntimeAdapterTest {
     }
 
     @Test
+    void nodeTurnKeepsAlreadySelectedModelWithoutSwitching() throws Exception {
+        AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
+        AcpRuntimeAdapter adapter = new AcpRuntimeAdapter(processManager, settingsService(), new ObjectMapper());
+        AcpClientSideConnection connection = Mockito.mock(AcpClientSideConnection.class);
+        RunEntity run = RunEntity.builder().id(UUID.randomUUID()).modelResolutionJson("{}").build();
+        Path promptPath = Files.writeString(tempDir.resolve("qwen.prompt.md"), "do work");
+        Mockito.when(processManager.ensureRunProcess(run, "qwen", List.of(), Map.of(), "", null))
+                .thenReturn(runProcess(run, connection));
+        Mockito.when(connection.newSession(tempDir, Duration.ofSeconds(30)))
+                .thenReturn(new AcpClientSideConnection.SessionResult(
+                        "session-1",
+                        new AcpClientSideConnection.SessionModelState(
+                                List.of(new AcpClientSideConnection.ModelInfo("model-a", "Model A", null)),
+                                "model-a")));
+        Mockito.when(connection.prompt(Mockito.eq("session-1"), Mockito.eq("do work"),
+                Mockito.eq(AcpTurnPolicy.AI_NODE), Mockito.any(AcpTurnListener.class),
+                Mockito.eq(Duration.ofSeconds(30))))
+                .thenReturn(new AcpClientSideConnection.PromptTurnResult("end_turn", "ok"));
+
+        var result = adapter.executeNodeTurn(new AcpRuntimePort.NodeTurnRequest(
+                run, null, null, "qwen", tempDir, promptPath, tempDir.resolve("qwen.stdout.log"), null,
+                "model-a", null, null, null, null, null, List.of(), Map.of(), ""));
+
+        Assertions.assertEquals("model-a", result.modelSelection().effectiveModel());
+        Assertions.assertEquals("ok", result.text());
+        Mockito.verify(connection, Mockito.never())
+                .setModel(Mockito.anyString(), Mockito.anyString(), Mockito.any(Duration.class));
+    }
+
+    @Test
     void nodeTurnWithoutStderrLeavesNoStderrFile() throws Exception {
         AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
         AcpRuntimeAdapter adapter = new AcpRuntimeAdapter(processManager, settingsService(), new ObjectMapper());
@@ -393,7 +423,7 @@ class AcpRuntimeAdapterTest {
                 "session-1",
                 new AcpClientSideConnection.SessionModelState(
                         List.of(new AcpClientSideConnection.ModelInfo(" model-a ", "Model A", null)),
-                        "model-a"
+                        "previous-model"
                 )
         );
 
