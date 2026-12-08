@@ -81,7 +81,7 @@ public class IdempotencyService {
         }
     }
 
-    private void validateInput(String idempotencyKey, String scope, String requestHash) {
+    static void validateInput(String idempotencyKey, String scope, String requestHash) {
         if (idempotencyKey == null || idempotencyKey.isBlank()) {
             throw new ValidationException("Idempotency-Key is required");
         }

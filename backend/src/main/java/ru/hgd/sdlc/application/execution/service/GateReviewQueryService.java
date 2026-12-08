@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.execution.result.*;
 import ru.hgd.sdlc.application.execution.support.*;
+import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.domain.auth.*;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.*;
@@ -18,6 +19,7 @@ import ru.hgd.sdlc.domain.shared.*;
 @Service
 public class GateReviewQueryService implements ExecutionGateReviewUseCase {
     private final HumanApprovalContract approvalContract;
+    private final OperationGateway operations;
     private final ExecutionGateInstanceRepository gates;
     private final GateReviewCycleRepository cycles;
     private final GateReviewSlotRepository slots;
@@ -37,7 +39,8 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
             GateDecisionPolicyService decisions, JsonPayloads json, GateReviewService reviews,
             GateReviewCommentService commentService, GateReviewCommentResultAssembler commentResults,
             GateReviewStateResultAssembler stateResults, HumanApprovalContract approvalContract,
-            GateReviewRoleCandidates roleCandidates, ReviewDisplayNames displayNames) {
+            GateReviewRoleCandidates roleCandidates, ReviewDisplayNames displayNames, OperationGateway operations) {
+        this.operations = operations;
         this.approvalContract = approvalContract;
         this.gates = gates; this.cycles = cycles; this.slots = slots; this.comments = comments;
         this.policy = policy; this.decisions = decisions; this.json = json;
@@ -52,7 +55,12 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
     @Transactional(readOnly = true)
     public GateReviewReadResult getReview(UUID gateId, User actor) {
         var gate = gates.findById(gateId).orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
-        var run = policy.requireReadAccess(gate.getRunId(), actor);
+        return operations.read(() -> policy.requireReadAccess(gate.getRunId(), actor),
+                run -> buildReview(gate, run, actor));
+    }
+
+    private GateReviewReadResult buildReview(GateInstanceEntity gate, RunEntity run, User actor) {
+        UUID gateId = gate.getId();
         approvalContract.requireRun(run);
         approvalContract.requireGate(gate);
         if (gate.getGateKind() != GateKind.HUMAN_APPROVAL) throw new ValidationException("Review requires human_approval");

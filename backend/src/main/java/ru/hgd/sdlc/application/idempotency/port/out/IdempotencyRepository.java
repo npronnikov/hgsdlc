@@ -13,6 +13,10 @@ public interface IdempotencyRepository {
     /** Reserves a scoped key in the caller's transaction; returns false if the key already exists. */
     boolean reserveInCurrentTransaction(IdempotencyRecord reservation);
 
+    Optional<Integer> findOperationStatus(UUID id);
+
+    void completeOperation(IdempotencyRecord receipt, int responseStatus);
+
     IdempotencyRecord save(IdempotencyRecord record);
 
     IdempotencyRecord saveAndFlush(IdempotencyRecord record);

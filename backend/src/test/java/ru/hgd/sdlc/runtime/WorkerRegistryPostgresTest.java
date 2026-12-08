@@ -58,6 +58,7 @@ class WorkerRegistryPostgresTest {
         registry = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(dataSource));
         try (var connection = dataSource.getConnection(); var resources = new ClassLoaderResourceAccessor()) {
             var database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(connection));
+            new Liquibase("db/changelog/009-idempotency.sql", resources, database).update(new Contexts());
             new Liquibase(SCHEMA, resources, database).update(new Contexts());
         }
     }
@@ -76,7 +77,7 @@ class WorkerRegistryPostgresTest {
                 "state", "last_heartbeat_at", "capacity", "workspace_root", "execution_profile_key",
                 "settings_applied_revision", "schedule_leader", "catalog_owner", "settings_apply_json");
         assertThat(jdbc.queryForList("SELECT tablename FROM pg_tables WHERE schemaname = 'public'", String.class))
-                .containsExactlyInAnyOrder("run_workers", "databasechangelog", "databasechangeloglock");
+                .containsExactlyInAnyOrder("run_workers", "idempotency_keys", "databasechangelog", "databasechangeloglock");
         assertThatThrownBy(() -> insert("wrong-state", "ONLINE", 1)).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> insert("negative-capacity", "STARTING", -1))
                 .isInstanceOf(DataIntegrityViolationException.class);

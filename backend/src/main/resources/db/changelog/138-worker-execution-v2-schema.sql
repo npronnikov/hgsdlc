@@ -18,3 +18,6 @@ CREATE TABLE run_workers (
 
 CREATE UNIQUE INDEX uq_worker_schedule_leader ON run_workers(schedule_leader) WHERE schedule_leader;
 CREATE UNIQUE INDEX uq_worker_catalog_owner ON run_workers(catalog_owner) WHERE catalog_owner;
+
+--changeset hgd:138-add-operation-response-status
+ALTER TABLE idempotency_keys ADD COLUMN response_status integer;

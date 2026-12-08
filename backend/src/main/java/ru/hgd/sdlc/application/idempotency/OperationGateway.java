@@ -1,0 +1,124 @@
+package ru.hgd.sdlc.application.idempotency;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
+import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
+import ru.hgd.sdlc.domain.idempotency.IdempotencyRecord;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.Supplier;
+
+@Service
+public class OperationGateway {
+    private final IdempotencyRepository receipts;
+    private final ObjectMapper mapper;
+    private final RunWakeUseCase wakeup;
+    private final TransactionTemplate transaction;
+
+    public OperationGateway(IdempotencyRepository receipts, ObjectMapper mapper, RunWakeUseCase wakeup,
+            PlatformTransactionManager transactions) {
+        this.receipts = receipts;
+        this.mapper = mapper;
+        this.wakeup = wakeup;
+        this.transaction = new TransactionTemplate(transactions);
+        this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+    }
+
+    /** DB_READ can run on any API instance using the current access context. */
+    @Transactional(readOnly = true)
+    public <C, T> T read(Supplier<C> requireAccess, Function<C, T> query) {
+        return query.apply(requireAccess.get());
+    }
+
+    /** DB_COMMAND and an owner's short acceptance transaction share the same receipt protocol. */
+    @Transactional(propagation = Propagation.NEVER)
+    public <C, T> Response<T> command(Request<T> request, Runnable requireAccess, Supplier<C> lockResource,
+            Function<C, Response<T>> apply) {
+        return execute(request, requireAccess, lockResource, apply);
+    }
+
+    @Transactional(propagation = Propagation.NEVER)
+    public <C, T> Response<T> acceptAndWake(Request<T> request, Runnable requireAccess, Supplier<C> lockResource,
+            Function<C, Acceptance<T>> accept) {
+        return execute(request, requireAccess, lockResource, resource -> {
+            Acceptance<T> accepted = accept.apply(resource);
+            wakeup.wakeAfterCommit(accepted.runId());
+            return accepted.response();
+        });
+    }
+
+    /** New OWNER_IO may reach the owner without holding database locks or an open receipt transaction. */
+    @Transactional(propagation = Propagation.NEVER)
+    public <T> Response<T> ownerIo(Request<T> request, Runnable requireAccess, Supplier<Response<T>> invokeOwner) {
+        requireAccess.run();
+        return findResponse(request).orElseGet(invokeOwner);
+    }
+
+    private <C, T> Response<T> execute(Request<T> request, Runnable requireAccess, Supplier<C> lockResource,
+            Function<C, Response<T>> apply) {
+        requireAccess.run();
+        return findResponse(request).orElseGet(() -> transaction.execute(status -> {
+            // Business rows precede the scoped key. The lock callback only loads the current resource;
+            // status/version checks for a new command belong in apply, after the replay check.
+            C resource = lockResource.get();
+            requireAccess.run();
+            Instant now = Instant.now();
+            var reservation = IdempotencyRecord.builder()
+                    .id(UUID.randomUUID())
+                    .idempotencyKey(request.key())
+                    .scope(request.scope())
+                    .requestHash(request.hash())
+                    .createdAt(now)
+                    .build();
+            if (!receipts.reserveInCurrentTransaction(reservation)) {
+                return findResponse(request).orElseThrow(() -> new ConflictException("Operation receipt disappeared"));
+            }
+            Response<T> response = apply.apply(resource);
+            try {
+                reservation.setResponseJson(mapper.writeValueAsString(response.body()));
+            } catch (JsonProcessingException e) {
+                throw new ValidationException("Failed to serialize operation response");
+            }
+            reservation.setCompletedAt(Instant.now());
+            receipts.completeOperation(reservation, response.status());
+            return response;
+        }));
+    }
+
+    private <T> Optional<Response<T>> findResponse(Request<T> request) {
+        IdempotencyService.validateInput(request.key(), request.scope(), request.hash());
+        return receipts.findByIdempotencyKeyAndScope(request.key(), request.scope()).map(record -> {
+            if (!request.hash().equals(record.getRequestHash())) {
+                throw new ConflictException("Idempotency key reused with different request");
+            }
+            if (record.getCompletedAt() == null) {
+                throw new ConflictException("Idempotency key is already in progress");
+            }
+            int status = receipts.findOperationStatus(record.getId())
+                    .orElseThrow(() -> new ConflictException("Operation receipt has no HTTP status"));
+            try {
+                return new Response<>(status, mapper.readValue(record.getResponseJson(), request.responseType()));
+            } catch (JsonProcessingException e) {
+                throw new ValidationException("Failed to deserialize operation response");
+            }
+        });
+    }
+
+    public record Request<T>(String key, String scope, String hash, Class<T> responseType) {}
+
+    public record Response<T>(int status, T body) {}
+
+    public record Acceptance<T>(UUID runId, Response<T> response) {}
+}

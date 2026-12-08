@@ -33,6 +33,20 @@ public class IdempotencyRepositoryImpl implements IdempotencyRepository {
     }
 
     @Override
+    public Optional<Integer> findOperationStatus(UUID id) {
+        return repository.findOperationStatus(id);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void completeOperation(IdempotencyRecord receipt, int responseStatus) {
+        repository.saveAndFlush(receipt);
+        if (repository.updateOperationStatus(receipt.getId(), responseStatus) != 1) {
+            throw new IllegalStateException("Reservation disappeared while completing operation");
+        }
+    }
+
+    @Override
     public IdempotencyRecord save(IdempotencyRecord record) {
         return repository.save(record);
     }

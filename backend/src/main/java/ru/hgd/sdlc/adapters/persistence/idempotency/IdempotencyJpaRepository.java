@@ -24,5 +24,12 @@ public interface IdempotencyJpaRepository extends JpaRepository<IdempotencyRecor
             @Param("requestHash") String requestHash,
             @Param("createdAt") Instant createdAt);
 
+    @Query(value = "SELECT response_status FROM idempotency_keys WHERE id = :id", nativeQuery = true)
+    Optional<Integer> findOperationStatus(@Param("id") UUID id);
+
+    @Modifying
+    @Query(value = "UPDATE idempotency_keys SET response_status = :status WHERE id = :id", nativeQuery = true)
+    int updateOperationStatus(@Param("id") UUID id, @Param("status") int status);
+
     Optional<IdempotencyRecord> findByIdempotencyKeyAndScope(String idempotencyKey, String scope);
 }

@@ -10,19 +10,25 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.service.RunScheduleService;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
+import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
+import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleOverlapStrategy;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.idempotency.IdempotencyRecord;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -49,11 +55,15 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.liquibase.change-log",
+                () -> "classpath:db/changelog/test-worker-execution-v2-schema.yaml");
     }
 
     @Autowired RunScheduleService schedules;
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired IdempotencyRepository idempotency;
+    @Autowired OperationGateway operations;
+    @Autowired AuthorizationService authorization;
     @SpyBean ExecutionRunScheduleRepository schedulePort;
     @SpyBean RuntimeCommandService commands;
     @SpyBean RunWorkerAdapter workerTransport;
@@ -127,6 +137,80 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
                 releaseFirst.countDown();
             }
         }
+    }
+
+    @Test
+    void committedReceiptIsReturnedBeforeOwnerRoutingButAfterCurrentAccess() {
+        var request = operation("original");
+        var expected = new OperationGateway.Response<>(201, "completed");
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.QUEUE_ONE);
+        var run = commands.createRun(command(schedule, "main", "run_console", false), null);
+        var teamId = projectRepository.findById(run.getProjectId()).orElseThrow().getTeamId();
+        var actor = createTeamUser("receipt-" + UUID.randomUUID(), "test", TeamRole.TEAM_MEMBER, teamId);
+        Runnable authorized = () -> authorization.requireRunOperate(
+                run.getId(), userRepository.findById(actor.getId()).orElseThrow());
+        assertEquals(expected, operations.command(request, authorized, () -> request, locked -> expected));
+
+        assertEquals(expected, operations.ownerIo(request, authorized,
+                () -> fail("An already committed response must not contact the owner")));
+        var different = new OperationGateway.Request<>(request.key(), request.scope(), "different", String.class);
+        assertThrows(ConflictException.class, () -> operations.ownerIo(different, authorized,
+                () -> fail("A conflicting key must not contact the owner")));
+        assertEquals(expected, operations.ownerIo(operation("fresh"), authorized, () -> {
+            assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
+            return expected;
+        }));
+
+        actor.setTeamRole(TeamRole.PRODUCT_OWNER);
+        userRepository.save(actor);
+        assertThrows(ForbiddenException.class, () -> operations.ownerIo(request, authorized,
+                () -> fail("A forbidden replay must not contact the owner")));
+    }
+
+    @Test
+    void acceptancePersistsMutationAndReceiptBeforeWakeAndRollbackReleasesTheKey() {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.QUEUE_ONE);
+        var run = commands.createRun(command(schedule, "main", "run_console", false), null);
+        var request = operation("enqueue");
+        var response = new OperationGateway.Response<>(202, "accepted");
+        Runnable authorized = () -> {};
+        java.util.function.Supplier<RunScheduleEntity> lock = () -> schedulePort
+                .findByIdForUpdate(schedule.getId()).orElseThrow();
+
+        assertThrows(IllegalStateException.class, () -> operations.acceptAndWake(request, authorized, lock, locked -> {
+            locked.setQueueOnePending(true);
+            schedulePort.save(locked);
+            throw new IllegalStateException("Injected business failure");
+        }));
+        assertFalse(schedulePort.findById(schedule.getId()).orElseThrow().isQueueOnePending());
+        assertTrue(idempotency.findByIdempotencyKeyAndScope(request.key(), request.scope()).isEmpty());
+        verify(workerTransport, never()).wake(run.getId());
+
+        var independentRead = new TransactionTemplate(transactionManager);
+        independentRead.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        doAnswer(call -> {
+            independentRead.executeWithoutResult(status -> {
+                assertTrue(schedulePort.findById(schedule.getId()).orElseThrow().isQueueOnePending());
+                var receipt = idempotency.findByIdempotencyKeyAndScope(request.key(), request.scope()).orElseThrow();
+                assertEquals(202, jdbcTemplate.queryForObject(
+                        "select response_status from idempotency_keys where id = ?", Integer.class, receipt.getId()));
+            });
+            return null;
+        }).when(workerTransport).wake(run.getId());
+
+        assertEquals(response, operations.acceptAndWake(request, authorized, lock, locked -> {
+            locked.setQueueOnePending(true);
+            schedulePort.save(locked);
+            return new OperationGateway.Acceptance<>(run.getId(), response);
+        }));
+        assertEquals(response, operations.acceptAndWake(request, authorized,
+                () -> fail("A committed receipt must not lock the command resource"),
+                ignored -> fail("A committed receipt must not accept the command again")));
+        verify(workerTransport, times(1)).wake(run.getId());
+    }
+
+    private OperationGateway.Request<String> operation(String hash) {
+        return new OperationGateway.Request<>(UUID.randomUUID().toString(), "runtime-operation-test", hash, String.class);
     }
 
     private IdempotencyRecord reservation(String key, String hash) {
