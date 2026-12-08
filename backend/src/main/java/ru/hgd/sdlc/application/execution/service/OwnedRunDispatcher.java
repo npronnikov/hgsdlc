@@ -27,10 +27,18 @@ public class OwnedRunDispatcher implements RunWorkerAdapter {
     private final Executor executor;
     private final Consumer<DispatchableRun> advance;
     private final Consumer<RunWork> signalStop;
+    private final RunActivityRegistry activities;
     private final ConcurrentMap<UUID, Object> reservedRuns = new ConcurrentHashMap<>();
 
     public OwnedRunDispatcher(Identity worker, RunWorkerQueueRepository queue, BooleanSupplier admittingWork,
             Executor executor, Consumer<DispatchableRun> advance, Consumer<RunWork> signalStop) {
+        this(worker, queue, admittingWork, executor, advance, signalStop, new RunActivityRegistry());
+    }
+
+    public OwnedRunDispatcher(Identity worker, RunWorkerQueueRepository queue, BooleanSupplier admittingWork,
+            Executor executor, Consumer<DispatchableRun> advance, Consumer<RunWork> signalStop,
+            RunActivityRegistry activities) {
+        this.activities = activities;
         this.worker = worker;
         this.queue = queue;
         this.admittingWork = admittingWork;
@@ -90,11 +98,13 @@ public class OwnedRunDispatcher implements RunWorkerAdapter {
 
     private void drive(DispatchableRun scheduled, Object reservation) {
         UUID runId = scheduled.fence().runId();
-        try {
+        try (var writer = activities.enterWriter(runId)) {
             queue.findDispatchable(worker, runId)
                     .filter(scheduled::equals)
                     .filter(ignored -> admittingWork.getAsBoolean())
                     .ifPresent(advance);
+        } catch (RunActivityRegistry.RunStoppingException stopped) {
+            log.debug("Worker skipped revoked work for run {}", runId);
         } finally {
             // The execution handler keeps ownership until its writers have stopped.
             reservedRuns.remove(runId, reservation);

@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.adapters.plugin.shared;
 
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
 
 import java.io.IOException;
@@ -16,6 +18,7 @@ public final class WorkerRunProcesses {
     private final UUID instanceId;
     private final Identity worker;
     private final ManagedProcessController controller;
+    private final RunActivityRegistry activities = new RunActivityRegistry();
     private final Map<Process, Group> groups = Collections.synchronizedMap(new WeakHashMap<>());
     private volatile boolean recovered;
 
@@ -37,6 +40,10 @@ public final class WorkerRunProcesses {
         return recovered && workspace.isHeld();
     }
 
+    public RunActivityRegistry activities() {
+        return activities;
+    }
+
     public Process spawn(ProcessExecutionRequest request) throws IOException {
         if (!previousWritersGone()) {
             throw new IOException("Worker must finish recovering previous process groups before spawn");
@@ -48,9 +55,13 @@ public final class WorkerRunProcesses {
         var command = new ProcessExecutionRequest(request.runId(), request.command(), workingDirectory,
                 request.environment(), request.timeoutSeconds(), ticket.stdoutPath(), ticket.stderrPath(),
                 request.cancelOnRunCancellation(), request.stdoutReadLimitBytes());
-        var started = controller.spawn(ticket, command);
-        groups.put(started.process(), new Group(ticket));
-        return started.process();
+        try (var launch = activities.enterLaunch(ticket.runId())) {
+            var started = controller.spawn(ticket, command);
+            groups.put(started.process(), new Group(ticket));
+            return started.process();
+        } catch (RunActivityRegistry.RunStoppingException stopped) {
+            throw new ProcessCancelledException(stopped.getMessage());
+        }
     }
 
     public boolean manages(Process process) {

@@ -8,6 +8,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -99,9 +100,13 @@ public class AcpProcessLauncher {
                     : workerProcesses.spawn(new ProcessExecutionRequest(contextId, builder.command(), workspaceRoot,
                             builder.environment(), 0, null, null, false));
             Instant startedAt = process.info().startInstant().orElse(null);
-            connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper, codingAgent);
+            connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper, codingAgent,
+                    workerProcesses == null ? null : workerProcesses.activities(), contextId);
             connection.initialize(initializationTimeout);
             return new StartedAcpProcess(command, process, connection, startedAt);
+        } catch (ProcessCancelledException stopped) {
+            cleanupFailedSpawn(process, connection, stderrDumpPath);
+            throw new AcpRuntimeException("RUN_CANCELLED", stopped.getMessage());
         } catch (IOException ex) {
             cleanupFailedSpawn(process, connection, stderrDumpPath);
             throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to start ACP process: " + ex.getMessage());

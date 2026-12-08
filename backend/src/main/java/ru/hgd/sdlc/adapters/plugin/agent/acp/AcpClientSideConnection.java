@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.usage.TokenUsageParserSupport;
 import ru.hgd.sdlc.domain.execution.TokenUsage;
 
@@ -18,6 +19,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeoutException;
@@ -32,6 +34,8 @@ public class AcpClientSideConnection implements AutoCloseable {
     private final Process process;
     private final AcpJsonRpcClient client;
     private final String codingAgent;
+    private final RunActivityRegistry activities;
+    private final UUID runId;
     private volatile JsonNode agentInfo;
     private volatile JsonNode agentCapabilities;
     private final Object activityLock = new Object();
@@ -49,6 +53,13 @@ public class AcpClientSideConnection implements AutoCloseable {
     }
 
     public AcpClientSideConnection(Process process, Path workspaceRoot, ObjectMapper objectMapper, String codingAgent) {
+        this(process, workspaceRoot, objectMapper, codingAgent, null, null);
+    }
+
+    AcpClientSideConnection(Process process, Path workspaceRoot, ObjectMapper objectMapper, String codingAgent,
+            RunActivityRegistry activities, UUID runId) {
+        this.activities = activities;
+        this.runId = runId;
         this.codingAgent = codingAgent;
         this.objectMapper = objectMapper;
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
@@ -378,16 +389,20 @@ public class AcpClientSideConnection implements AutoCloseable {
         if (scope.turnPolicy() == AcpTurnPolicy.ASK_AGENT) {
             throw new AcpRuntimeException("ACP_WRITE_DENIED", "Ask-agent turns cannot write files");
         }
-        WriteTextFileParams request = objectMapper.convertValue(params, WriteTextFileParams.class);
-        Path path = guardedPath(request.path(), true);
-        try {
-            if (path.getParent() != null) {
-                Files.createDirectories(path.getParent());
+        try (var writer = activities == null ? null : activities.enterWriter(runId)) {
+            WriteTextFileParams request = objectMapper.convertValue(params, WriteTextFileParams.class);
+            Path path = guardedPath(request.path(), true);
+            try {
+                if (path.getParent() != null) {
+                    Files.createDirectories(path.getParent());
+                }
+                Files.writeString(path, request.content() == null ? "" : request.content());
+                return new WriteTextFileResult();
+            } catch (IOException ex) {
+                throw new AcpRuntimeException("ACP_FILE_WRITE_FAILED", "Failed to write file: " + request.path());
             }
-            Files.writeString(path, request.content() == null ? "" : request.content());
-            return new WriteTextFileResult();
-        } catch (IOException ex) {
-            throw new AcpRuntimeException("ACP_FILE_WRITE_FAILED", "Failed to write file: " + request.path());
+        } catch (RunActivityRegistry.RunStoppingException stopped) {
+            throw new AcpRuntimeException("RUN_CANCELLED", stopped.getMessage());
         }
     }
 

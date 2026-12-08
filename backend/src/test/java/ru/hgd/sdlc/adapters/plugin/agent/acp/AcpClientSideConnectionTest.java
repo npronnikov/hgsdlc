@@ -8,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.domain.execution.TokenUsage;
 
 import java.io.BufferedReader;
@@ -26,11 +27,17 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AcpClientSideConnectionTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -264,6 +271,45 @@ class AcpClientSideConnectionTest {
 
             assertEquals("ACP_TIMEOUT", ex.getErrorCode());
         }
+    }
+
+    @Test
+    void stopWaitsForAnActiveFileCallbackAndRejectsLateWrites() throws Exception {
+        Path target = workspaceRoot.resolve("callback.txt");
+        UUID run = UUID.randomUUID();
+        var activities = new RunActivityRegistry();
+        var inCallback = new CountDownLatch(1);
+        var release = new CompletableFuture<Void>();
+        var mapper = org.mockito.Mockito.spy(new ObjectMapper());
+        org.mockito.Mockito.doAnswer(call -> {
+            inCallback.countDown();
+            release.join(); // Models a filesystem callback already inside a non-interruptible write.
+            Thread.interrupted();
+            return call.callRealMethod();
+        }).when(mapper).convertValue(org.mockito.ArgumentMatchers.any(JsonNode.class),
+                org.mockito.ArgumentMatchers.eq(AcpClientSideConnection.WriteTextFileParams.class));
+        var process = new TurnPolicyWriteRequestProcess(objectMapper, target);
+        try (var connection = new AcpClientSideConnection(process, workspaceRoot, mapper, null, activities, run);
+             var executor = Executors.newSingleThreadExecutor()) {
+            var prompt = executor.submit(() -> connection.prompt(
+                    "session-1", "first", AcpTurnPolicy.AI_NODE, null, Duration.ofSeconds(5)));
+            try {
+                assertTrue(inCallback.await(3, TimeUnit.SECONDS));
+                var stop = activities.requestStop(run);
+                assertFalse(stop.awaitWriters(Duration.ofMillis(50)));
+                assertTrue(stop.awaitLaunches(Duration.ofMillis(50)));
+
+                release.complete(null);
+                prompt.get(3, TimeUnit.SECONDS);
+                assertTrue(stop.awaitWriters(Duration.ofSeconds(1)));
+                connection.prompt("session-1", "late", AcpTurnPolicy.AI_NODE, null, Duration.ofSeconds(3));
+                assertTrue(process.writeResponses().get(1).has("error"));
+                assertEquals("ai", Files.readString(target));
+            } finally {
+                release.complete(null);
+            }
+        }
+        process.assertNoFailure();
     }
 
     @Test
