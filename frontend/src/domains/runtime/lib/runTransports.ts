@@ -6,14 +6,14 @@
  *     Idempotency-Key обязателен;
  *   - fetchPrStates — GET живого состояния PR-группы (run-detail, статус awaiting_merge).
  */
-import { apiRequest, withIdempotencyKey } from '@shared/index';
+import { apiRequest, IDEMPOTENCY_KEY_HEADER, idempotencyHeader } from '@shared/index';
 
 /** POST /runs — старт прогона. Идемпотентен (Idempotency-Key обязателен). */
-export function postRun(body: Record<string, unknown>): Promise<{ run_id: string }> {
+export function postRun(body: Record<string, unknown> | string, requestKey = idempotencyHeader()): Promise<{ run_id: string }> {
   return apiRequest<{ run_id: string }>('/runs', {
     method: 'POST',
-    headers: withIdempotencyKey(),
-    body: JSON.stringify(body),
+    headers: { [IDEMPOTENCY_KEY_HEADER]: requestKey },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
   });
 }
 

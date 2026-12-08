@@ -2446,6 +2446,10 @@
   },
   "runLaunch": {
     "launchButton": "Запустить",
+    "retryLaunchButton": "Повторить отправку",
+    "separateLaunchButton": "Новый запуск",
+    "separateLaunchTitle": "Создать отдельный запуск?",
+    "separateLaunchBody": "Предыдущая отправка могла создать запуск. Подтверждение отправит новый запрос.",
     "launchParameters": "Конфигурация запуска",
     "flowParameters": "Параметры сценария",
     "expectedSkills": "Используемые навыки",

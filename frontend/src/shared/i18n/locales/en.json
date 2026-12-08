@@ -2442,6 +2442,10 @@
   },
   "runLaunch": {
     "launchButton": "Launch",
+    "retryLaunchButton": "Retry submission",
+    "separateLaunchButton": "New Run",
+    "separateLaunchTitle": "Start a separate Run?",
+    "separateLaunchBody": "The previous submission may have created a Run. Confirming sends a new request.",
     "launchParameters": "Launch configuration",
     "flowParameters": "Flow Parameters",
     "expectedSkills": "Used skills",

@@ -113,6 +113,31 @@ describe('createRun user_files payload', () => {
     expect(decodeBase64(userFiles[0]?.content_base64 ?? '')).toBe('file body');
   });
 
+  it('replays the bytes and idempotency key of the first launch after a lost response', async () => {
+    const values = {
+      project_id: 'project-1',
+      feature_request: 'Original request',
+      user_files: [{ uid: 'u1', name: 'spec.md', originFileObj: new File(['first'], 'spec.md') }],
+    } as RunLaunchFormValues;
+    const args = { values, selectedFlowCanonical: 'flow@1.0', launchFlow: null, project: null, aliasMapping: {} };
+    const submission = { requestKey: 'first-submission' };
+    mocks.postRun.mockRejectedValueOnce(new TypeError('Fetch failed'));
+    await expect(createRun(args, submission)).rejects.toThrow('Fetch failed');
+    values.feature_request = 'Edited request';
+    values.user_files = [{ uid: 'u2', name: 'spec.md', originFileObj: new File(['second'], 'spec.md') }] as RunLaunchFormValues['user_files'];
+
+    await createRun(args, submission);
+
+    const [firstBody, firstKey] = mocks.postRun.mock.calls[0] ?? [];
+    const [secondBody, secondKey] = mocks.postRun.mock.calls[1] ?? [];
+    expect(firstKey).toBe('first-submission');
+    expect(secondKey).toBe(firstKey);
+    expect(secondBody).toBe(firstBody);
+    const payload = JSON.parse(firstBody);
+    expect(payload.feature_request).toBe('Original request');
+    expect(decodeBase64(payload.user_files[0].content_base64)).toBe('first');
+  });
+
   it('sends an empty user_files list when the form carries no files', async () => {
     const values = {
       project_id: 'project-1',

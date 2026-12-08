@@ -101,7 +101,7 @@ describe('useRunLaunchActions', () => {
     act(() => confirmations[0]?.onOk?.());
     await Promise.all([first, second]);
     expect(createRun).toHaveBeenCalledTimes(1);
-    expect(createRun).toHaveBeenCalledWith(expect.objectContaining({
+    expect(vi.mocked(createRun).mock.calls[0]?.[0]).toEqual(expect.objectContaining({
       confirmedModelReplacements: preflightWithReplacement().unavailable_model_nodes,
     }));
   });
@@ -174,7 +174,7 @@ describe('useRunLaunchActions', () => {
     expect(screen.getByText('draft: legacy → model-b')).toBeInTheDocument();
     act(() => confirmations[0]?.onOk?.());
     await launch;
-    expect(createRun).toHaveBeenCalledWith(expect.objectContaining({
+    expect(vi.mocked(createRun).mock.calls[0]?.[0]).toEqual(expect.objectContaining({
       confirmedModelReplacements: [{
         node_id: 'draft',
         configured_model: 'legacy',
@@ -220,6 +220,44 @@ describe('useRunLaunchActions', () => {
     expect(createRun).not.toHaveBeenCalled();
   });
 
+  it('retries the frozen launch and explicitly confirms a separate launch', async () => {
+    const confirmations: Array<{ onOk?: () => void }> = [];
+    vi.spyOn(Modal, 'confirm').mockImplementation((config) => {
+      confirmations.push(config);
+      return { destroy: vi.fn(), update: vi.fn() } as never;
+    });
+    let wireCalls = 0;
+    vi.mocked(createRun).mockImplementation(async (_args, submission) => {
+      if (!submission) throw new Error('Missing launch submission');
+      submission.body ??= JSON.stringify(_args.values);
+      if (++wireCalls <= 2) throw new TypeError('Fetch failed');
+      return { run_id: 'run-new' };
+    });
+    const { result } = renderActions({
+      available_models: [{ model_id: 'model-a', name: 'Model A' }],
+      selected_model: 'model-a',
+      defaulted_node_ids: [],
+      unavailable_model_nodes: [],
+    });
+
+    await act(async () => result.current.handleLaunch());
+    expect(result.current.retryAvailable).toBe(true);
+    await act(async () => result.current.handleLaunch());
+    const previous = vi.mocked(createRun).mock.calls[0]?.[1];
+    expect(vi.mocked(createRun).mock.calls[1]?.[1]).toBe(previous);
+    expect(confirmations).toHaveLength(0);
+
+    let newLaunch!: Promise<void>;
+    act(() => { newLaunch = result.current.handleNewLaunch(); });
+    await waitFor(() => expect(confirmations).toHaveLength(1));
+    expect(createRun).toHaveBeenCalledTimes(2);
+    act(() => confirmations[0]?.onOk?.());
+    await act(async () => newLaunch);
+
+    expect(vi.mocked(createRun).mock.calls[2]?.[1]?.requestKey).not.toBe(previous?.requestKey);
+    expect(result.current.retryAvailable).toBe(false);
+  });
+
   it('passes user_files from validateFields through to createRun', async () => {
     vi.mocked(createRun).mockResolvedValue({ run_id: 'run-1' });
     const userFiles = [{ uid: 'u1', name: 'spec.md', size: 12 }];
@@ -237,7 +275,7 @@ describe('useRunLaunchActions', () => {
 
     await act(async () => result.current.handleLaunch());
 
-    expect(createRun).toHaveBeenCalledWith(expect.objectContaining({
+    expect(vi.mocked(createRun).mock.calls[0]?.[0]).toEqual(expect.objectContaining({
       values: expect.objectContaining({ user_files: userFiles }),
     }));
   });

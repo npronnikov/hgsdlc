@@ -31,6 +31,10 @@ const hoisted = vi.hoisted(() => ({
   preflight: { nodes: [], loading: false, error: null, resolvedFor: undefined as string | undefined },
 }));
 
+vi.mock('@app/shell', () => ({
+  HeaderActionsPortal: ({ children }: { children: JSX.Element }) => children,
+}));
+
 vi.mock('../api/launchProfilesApi', async () => {
   const actual = await vi.importActual<typeof import('../api/launchProfilesApi')>('../api/launchProfilesApi');
   return { ...actual, searchLaunchProfiles: hoisted.search, fetchAccessibleLaunchProfiles: hoisted.list };
@@ -114,7 +118,10 @@ function profile(overrides: Partial<ProjectLaunchProfile> = {}): ProjectLaunchPr
 }
 
 /** Форма создаётся в рендере харнесса: страница получает её из замаканного vm. */
-function PageHarness({ mcpUnavailable = false }: { mcpUnavailable?: boolean }): JSX.Element {
+function PageHarness({
+  mcpUnavailable = false,
+  retryAvailable = false,
+}: { mcpUnavailable?: boolean; retryAvailable?: boolean }): JSX.Element {
   const [form] = Form.useForm();
   hoisted.form = form;
   hoisted.vm = {
@@ -128,6 +135,7 @@ function PageHarness({ mcpUnavailable = false }: { mcpUnavailable?: boolean }): 
       projectId: PROJECT_ID, flowId: 'flow-1', flow: { canonical_name: FLOW_CANONICAL_NAME },
     },
     launching: false,
+    retryAvailable,
     canLaunch: !mcpUnavailable,
     mcpPreflight: {
       issues: mcpUnavailable
@@ -136,6 +144,7 @@ function PageHarness({ mcpUnavailable = false }: { mcpUnavailable?: boolean }): 
       loading: false, error: null, ready: !mcpUnavailable,
     },
     handleLaunch: vi.fn(),
+    handleNewLaunch: vi.fn(),
     handleLaunchShortcut: vi.fn(),
     handleProjectChange: vi.fn(),
     handleFlowChange: vi.fn(),
@@ -216,6 +225,17 @@ describe('RunLaunchPage launch profile search', () => {
       key: 'Enter', ctrlKey: true,
     });
     expect((hoisted.vm as UseRunLaunchResult).handleLaunchShortcut).not.toHaveBeenCalled();
+  });
+
+  it('allows the previous submission to be retried while the edited form cannot launch a new Run', () => {
+    render(<PageHarness mcpUnavailable retryAvailable />);
+
+    const retry = screen.getByRole('button', { name: 'Retry submission' });
+    expect(retry).toBeEnabled();
+    fireEvent.click(retry);
+    expect((hoisted.vm as UseRunLaunchResult).handleLaunch).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'New Run' })).toBeDisabled();
+    expect((hoisted.vm as UseRunLaunchResult).handleNewLaunch).not.toHaveBeenCalled();
   });
 
   it('passes the launch shortcut to the form when external gate preflight is current', () => {
