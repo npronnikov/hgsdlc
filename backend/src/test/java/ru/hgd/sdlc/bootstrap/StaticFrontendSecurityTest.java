@@ -54,6 +54,18 @@ class StaticFrontendSecurityTest {
     }
 
     @Test
+    void kubernetesHealthProbesArePublicAndHideHealthDetails() throws Exception {
+        for (String probe : java.util.List.of("liveness", "readiness")) {
+            mockMvc.perform(get("/actuator/health/" + probe))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("UP"))
+                    .andExpect(jsonPath("$.components").doesNotExist());
+        }
+        mockMvc.perform(get("/actuator/health/unlisted"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     void staticFrontendEntryPointIsPublic() throws Exception {
         mockMvc.perform(get("/"))
                 .andExpect(status().isOk())

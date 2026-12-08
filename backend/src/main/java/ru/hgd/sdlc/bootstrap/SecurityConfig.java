@@ -80,7 +80,8 @@ public class SecurityConfig {
                         // Консоль H2 включается только профилем local (spring.h2.console.enabled);
                         // без неё эндпоинта нет и матчер ничего не открывает
                         .requestMatchers("/h2-console/**").permitAll()
-                        .requestMatchers("/actuator/health").permitAll()
+                        .requestMatchers("/actuator/health", "/actuator/health/liveness",
+                                "/actuator/health/readiness").permitAll()
                         // Страница ошибок Boot: ERROR-dispatch после sendError() из любого места
                         // (в т.ч. рендер error page при обрыве async/SSE-запроса) проходит
                         // security-цепочку заново. Без permitAll её отбивал anyRequest()

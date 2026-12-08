@@ -46,6 +46,15 @@ spring:
       enabled: false
       path: /h2-console
 
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+
 app:
   version: 2.4.0
   nightly: false
