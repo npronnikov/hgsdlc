@@ -1,0 +1,44 @@
+package ru.hgd.sdlc.bootstrap;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationContext;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
+import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrap;
+import ru.hgd.sdlc.application.auth.initialize.SeedUserInitializer;
+import ru.hgd.sdlc.application.execution.RuntimeRecoveryInitializer;
+import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitializer;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@SpringBootTest(classes = HgdSdlcApplication.class, properties = {
+        "hgsdlc.application.role=worker",
+        "spring.datasource.url=jdbc:h2:mem:hgsdlc_worker_role;MODE=PostgreSQL"
+})
+@ActiveProfiles("test")
+class WorkerRoleContextTest {
+    @Autowired
+    ApplicationContext context;
+
+    @Autowired
+    @Qualifier("requestMappingHandlerMapping")
+    RequestMappingHandlerMapping mappings;
+
+    @Test
+    void workerStartsRuntimeWithoutPublicRoutesOrDataSeeders() {
+        assertThat(context.getBeansOfType(RuntimeRecoveryInitializer.class)).hasSize(1);
+        assertThat(context.getBeansOfType(AcpProcessSweeper.class)).hasSize(1);
+        assertThat(context.getBeansOfType(ProcessExecutionPort.class)).hasSize(1);
+        assertThat(context.getBeansOfType(SeedUserInitializer.class)).isEmpty();
+        assertThat(context.getBeansOfType(InitialAdminBootstrap.class)).isEmpty();
+        assertThat(context.getBeansOfType(CatalogSettingsSeedInitializer.class)).isEmpty();
+        assertThat(context.getBeansOfType(StaticFrontendController.class)).isEmpty();
+        assertThat(mappings.getHandlerMethods().values()).noneMatch(handler ->
+                handler.getBeanType().getPackageName().startsWith("ru.hgd.sdlc.adapters.rest."));
+    }
+}
