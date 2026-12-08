@@ -25,6 +25,14 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     }
 
     @Override
+    public List<Route> findRoutes() {
+        return jdbc.query("SELECT worker_id, incarnation_id, endpoint_uri, state FROM run_workers",
+                (row, index) -> new Route(
+                        new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class)),
+                        URI.create(row.getString("endpoint_uri")), State.valueOf(row.getString("state"))));
+    }
+
+    @Override
     public boolean insertStarting(Registration registration) {
         return jdbc.update("""
                 INSERT INTO run_workers (worker_id, incarnation_id, endpoint_uri, state, last_heartbeat_at,

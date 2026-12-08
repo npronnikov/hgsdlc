@@ -45,6 +45,11 @@ public interface WorkerRegistryRepository {
     record Entry(Registration registration, State state, Instant lastHeartbeatAt, long settingsAppliedRevision,
                  boolean scheduleLeader, boolean catalogOwner, String settingsApplyJson) {}
 
+    record Route(Identity identity, URI endpoint, State state) {}
+
+    /** Snapshot for addressing existing workers; does not participate in placement or take row locks. */
+    List<Route> findRoutes();
+
     boolean insertStarting(Registration registration);
 
     /** The caller must already hold the exclusive workspace lease for the replacement. */

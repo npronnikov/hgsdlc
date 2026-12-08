@@ -25,6 +25,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Entry
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 
 import javax.sql.DataSource;
 import java.net.URI;
@@ -81,6 +82,53 @@ class WorkerRegistryPostgresTest {
         assertThatThrownBy(() -> insert("wrong-state", "ONLINE", 1)).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> insert("negative-capacity", "STARTING", -1))
                 .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void routeSnapshotsDoNotWaitForRegistryWritersAndCanRefreshWithoutAnEvent() throws Exception {
+        var original = readyWorker("worker-0", 3, "qwen", 7);
+        var directory = new WorkerRouteDirectory(registry);
+        directory.refreshIfDue(Duration.ofSeconds(60));
+        var oldRoute = directory.lookup(original.workerId()).orElseThrow();
+        assertThat(oldRoute.identity()).isEqualTo(original);
+        assertThat(oldRoute.state()).isEqualTo(State.READY);
+
+        var updated = new Registration(
+                new Identity(original.workerId(), UUID.randomUUID()),
+                URI.create("http://worker-0.changed.svc:8080"), "/work/worker-0", "qwen", 3);
+        try (var connection = dataSource.getConnection();
+             var executor = Executors.newSingleThreadExecutor()) {
+            connection.setAutoCommit(false);
+            var uncommitted = new WorkerRegistryRepositoryImpl(
+                    new NamedParameterJdbcTemplate(new SingleConnectionDataSource(connection, true)));
+            try {
+                assertThat(uncommitted.replaceStarting(updated, original.incarnationId())).isTrue();
+                var whileLocked = executor.submit(() -> {
+                    directory.refreshAfterMismatch(original);
+                    return directory.lookup(original.workerId()).orElseThrow();
+                });
+                assertThat(whileLocked.get(5, TimeUnit.SECONDS)).isEqualTo(oldRoute);
+                connection.commit();
+            } finally {
+                connection.rollback();
+            }
+        }
+
+        assertThat(directory.lookup(original.workerId())).contains(oldRoute);
+        directory.refreshAfterMismatch(original);
+        var replacement = directory.lookup(original.workerId()).orElseThrow();
+        assertThat(replacement.identity()).isEqualTo(updated.identity());
+        assertThat(replacement.endpoint()).isEqualTo(updated.endpoint());
+        assertThat(replacement.state()).isEqualTo(State.STARTING);
+        applySettings(updated.identity(), 7);
+        assertThat(registry.markReady(updated.identity(), 7)).isTrue();
+        assertThat(registry.beginDrain(updated.identity())).isTrue();
+
+        directory.refreshAfterMismatch(original);
+        assertThat(directory.lookup(original.workerId())).contains(replacement);
+        var added = readyWorker("worker-1", 1, "qwen", 7);
+        assertThat(directory.lookup(added.workerId()).orElseThrow().identity()).isEqualTo(added);
+        assertThat(directory.lookup(original.workerId()).orElseThrow().state()).isEqualTo(State.DRAINING);
     }
 
     @Test
