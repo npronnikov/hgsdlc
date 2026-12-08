@@ -34,7 +34,7 @@ class RunStateTxServiceQueueTest {
                 .id(runId)
                 .status(RunStatus.RUNNING)
                 .build();
-        Mockito.when(fixture.runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(fixture.runRepository.findByIdForUpdate(runId)).thenReturn(Optional.of(run));
 
         RunEntity result = fixture.service.markRunQueued(runId, "acp_capacity");
 

@@ -186,7 +186,7 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markRunStarted(UUID runId, Instant startedAt) {
-        RunEntity run = getRun(runId);
+        RunEntity run = RunStatusChangeLock.lock(runRepository, runScheduleRepository, runId);
         if (run.getStatus() == RunStatus.CREATED) {
             externalGateBindingRepository.assertRunAdaptersAvailable(runId);
             run.setStatus(RunStatus.RUNNING);
@@ -200,7 +200,7 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markRunQueued(UUID runId, String reason) {
-        RunEntity run = getRun(runId);
+        RunEntity run = RunStatusChangeLock.lock(runRepository, runScheduleRepository, runId);
         if (run.getStatus() != RunStatus.RUNNING) {
             return run;
         }
@@ -224,7 +224,7 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean markRunResumed(UUID runId, long expectedEpoch, long expectedVersion, String expectedNodeId) {
-        RunEntity run = runRepository.findByIdForUpdate(runId).orElse(null);
+        RunEntity run = RunStatusChangeLock.lockIfPresent(runRepository, runScheduleRepository, runId).orElse(null);
         if (run == null || run.getStatus() != RunStatus.QUEUED || run.getClearedAt() != null
                 || run.getQueuedGateId() != null
                 || run.getDebugContinuationEpoch() != expectedEpoch

@@ -2,6 +2,7 @@ package ru.hgd.sdlc.runtime;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.mock.mockito.SpyBean;
@@ -18,6 +19,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
@@ -26,6 +28,7 @@ import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.domain.auth.TeamRole;
+import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleOverlapStrategy;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -73,6 +76,8 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     @Autowired IdempotencyRepository idempotency;
     @Autowired OperationGateway operations;
     @Autowired AuthorizationService authorization;
+    @Autowired OwnedRunStopService stops;
+    @Autowired RunStateTxService runState;
     @SpyBean ExecutionRunScheduleRepository schedulePort;
     @SpyBean RuntimeCommandService commands;
     @SpyBean RunWorkerAdapter workerTransport;
@@ -487,6 +492,68 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
                 WHERE run_id = ? AND event_type = 'run_stop_requested' AND actor_id = 'admin' AND event_time IS NOT NULL
                 """, Integer.class, runId));
         assertEquals("stopping", schedulePort.findById(schedule.getId()).orElseThrow().getLastRunStatus());
+    }
+
+    @ParameterizedTest
+    @EnumSource(ScheduledWorkerTransition.class)
+    void stopCanLockAScheduledRunWhileTheWorkerWaitsForItsSchedule(ScheduledWorkerTransition change)
+            throws Exception {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
+        doNothing().when(commands).dispatchStartRun(any());
+        UUID runId = schedules.triggerNow(schedule.getId()).getLastRunId();
+        jdbcTemplate.update("UPDATE runs SET status = ? WHERE id = ?", change.initialStatus.name(), runId);
+        RunEntity snapshot = runRepository.findById(runId).orElseThrow();
+
+        var scheduleLocked = new CompletableFuture<Integer>();
+        var requestStop = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var stop = pool.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                schedulePort.findByIdForUpdate(schedule.getId()).orElseThrow();
+                scheduleLocked.complete(jdbcTemplate.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                waitForRelease(requestStop);
+                jdbcTemplate.queryForObject("SELECT id FROM runs WHERE id = ? FOR UPDATE NOWAIT", UUID.class, runId);
+                stops.requestStop(runId, null, locked -> {});
+            }));
+            try {
+                int stopPid = scheduleLocked.get(5, TimeUnit.SECONDS);
+                var worker = pool.submit(() -> change.apply(runState, snapshot));
+                await().atMost(Duration.ofSeconds(5)).until(() -> Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                        SELECT EXISTS (
+                            SELECT FROM pg_stat_activity activity
+                            WHERE ? = ANY(pg_blocking_pids(activity.pid))
+                        )
+                        """, Boolean.class, stopPid)));
+                requestStop.countDown();
+                stop.get(5, TimeUnit.SECONDS);
+                assertFalse(worker.get(5, TimeUnit.SECONDS));
+                assertEquals(RunStatus.STOPPING, runRepository.findStatusById(runId).orElseThrow());
+                assertEquals("stopping", schedulePort.findById(schedule.getId()).orElseThrow().getLastRunStatus());
+            } finally {
+                requestStop.countDown();
+            }
+        }
+    }
+
+    private enum ScheduledWorkerTransition {
+        START(RunStatus.CREATED),
+        WAIT_FOR_CAPACITY(RunStatus.RUNNING),
+        RESUME(RunStatus.QUEUED);
+
+        private final RunStatus initialStatus;
+
+        ScheduledWorkerTransition(RunStatus initialStatus) {
+            this.initialStatus = initialStatus;
+        }
+
+        boolean apply(RunStateTxService state, RunEntity snapshot) {
+            return switch (this) {
+                case START -> state.markRunStarted(snapshot.getId(), Instant.now()).getStatus() == RunStatus.RUNNING;
+                case WAIT_FOR_CAPACITY -> state.markRunQueued(snapshot.getId(), "acp_capacity").getStatus()
+                        == RunStatus.QUEUED;
+                case RESUME -> state.markRunResumed(snapshot.getId(), snapshot.getDebugContinuationEpoch(),
+                        snapshot.getResourceVersion(), snapshot.getCurrentNodeId());
+            };
+        }
     }
 
     @Test
