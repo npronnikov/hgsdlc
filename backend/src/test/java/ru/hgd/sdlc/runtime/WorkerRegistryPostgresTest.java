@@ -26,6 +26,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Entry
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 
 import javax.sql.DataSource;
@@ -37,6 +38,8 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -96,7 +99,7 @@ class WorkerRegistryPostgresTest {
 
         var updated = new Registration(
                 new Identity(original.workerId(), UUID.randomUUID()),
-                URI.create("http://worker-0.changed.svc:8080"), "/work/worker-0", "qwen", 3);
+                URI.create("http://worker-0.changed.svc:8080"), "/tmp/workspace", "qwen", 3);
         try (var connection = dataSource.getConnection();
              var executor = Executors.newSingleThreadExecutor()) {
             connection.setAutoCommit(false);
@@ -176,6 +179,76 @@ class WorkerRegistryPostgresTest {
         assertThat(registry.markReady(first.identity(), 7)).isFalse();
         assertThat(registry.markStale(first.identity(), started.lastHeartbeatAt(), Duration.ofSeconds(1))).isFalse();
         assertThat(entry(replacement.identity())).isEqualTo(transferred);
+    }
+
+    @Test
+    void startupRequiresExclusiveWorkspaceAndReadyRequiresRecoveryAndAppliedSettings() {
+        var exclusive = new AtomicBoolean();
+        var recovered = new AtomicBoolean();
+        var capacity = new AtomicInteger(3);
+        var worker = session("worker-0", exclusive, recovered, capacity);
+
+        assertThatThrownBy(worker::registerStarting).isInstanceOf(IllegalStateException.class);
+        assertThat(registry.findByWorkerId("worker-0")).isEmpty();
+        exclusive.set(true);
+        worker.registerStarting();
+        assertThat(entry(worker.identity()).state()).isEqualTo(State.STARTING);
+        assertThat(worker.acceptsWork()).isFalse();
+        applySettings(worker.identity(), 7);
+
+        assertThat(worker.publishReady(7)).isFalse();
+        capacity.set(5);
+        assertThat(worker.heartbeat()).isTrue();
+        assertThat(entry(worker.identity()).state()).isEqualTo(State.STARTING);
+        assertThat(entry(worker.identity()).registration().capacity()).isEqualTo(5);
+
+        recovered.set(true);
+        assertThat(worker.publishReady(8)).isFalse();
+        assertThat(worker.publishReady(7)).isTrue();
+        assertThat(worker.acceptsWork()).isTrue();
+        assertThat(entry(worker.identity()).state()).isEqualTo(State.READY);
+    }
+
+    @Test
+    void replacedJvmClosesAdmissionAndShutdownHeartbeatPreservesDrain() {
+        var exclusive = new AtomicBoolean(true);
+        var recovered = new AtomicBoolean(true);
+        var capacity = new AtomicInteger(4);
+        var original = session("worker-0", exclusive, recovered, capacity);
+        original.registerStarting();
+        applySettings(original.identity(), 7);
+        assertThat(original.publishReady(7)).isTrue();
+
+        var replacement = session("worker-0", exclusive, recovered, capacity);
+        assertThat(replacement.identity().incarnationId()).isNotEqualTo(original.identity().incarnationId());
+        replacement.registerStarting();
+        assertThat(original.heartbeat()).isFalse();
+        assertThat(original.acceptsWork()).isFalse();
+        assertThat(entry(replacement.identity()).state()).isEqualTo(State.STARTING);
+
+        applySettings(replacement.identity(), 7);
+        assertThat(replacement.publishReady(7)).isTrue();
+        replacement.beginShutdown();
+        assertThat(replacement.acceptsWork()).isFalse();
+        assertThat(replacement.heartbeat()).isTrue();
+        assertThat(entry(replacement.identity()).state()).isEqualTo(State.DRAINING);
+    }
+
+    @Test
+    void replacementCannotChangeTheRootOfTheRegisteredWorkspace() {
+        var original = readyWorker("worker-0", 3, "qwen", 7);
+        var changed = new Registration(new Identity(original.workerId(), UUID.randomUUID()),
+                URI.create("http://worker-0:8080"), "/different/workspace", "qwen", 3);
+
+        assertThat(registry.replaceStarting(changed, original.incarnationId())).isFalse();
+        assertThat(entry(original).registration().identity()).isEqualTo(original);
+        assertThat(entry(original).registration().workspaceRoot()).isEqualTo("/tmp/workspace");
+    }
+
+    private WorkerRegistrationSession session(String workerId, AtomicBoolean exclusive, AtomicBoolean recovered,
+            AtomicInteger capacity) {
+        return new WorkerRegistrationSession(workerId, URI.create("http://worker:8080"), "/tmp/workspace", "qwen",
+                registry, capacity::get, exclusive::get, recovered::get);
     }
 
     @Test

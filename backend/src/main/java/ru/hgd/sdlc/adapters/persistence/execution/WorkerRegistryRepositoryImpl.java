@@ -48,10 +48,9 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
         return jdbc.update("""
                 UPDATE run_workers SET incarnation_id = :incarnationId, endpoint_uri = :endpoint,
                     state = 'STARTING', last_heartbeat_at = clock_timestamp(), capacity = :capacity,
-                    workspace_root = :workspaceRoot, execution_profile_key = :profile,
-                    settings_applied_revision = -1, settings_apply_json = NULL
+                    execution_profile_key = :profile, settings_applied_revision = -1, settings_apply_json = NULL
                 WHERE worker_id = :workerId AND incarnation_id = :expectedIncarnationId
-                    AND incarnation_id <> :incarnationId
+                    AND incarnation_id <> :incarnationId AND workspace_root = :workspaceRoot
                 """, parameters(registration).addValue("expectedIncarnationId", expectedIncarnationId)) == 1;
     }
 
