@@ -57,6 +57,8 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
         registry.add("spring.datasource.password", POSTGRES::getPassword);
         registry.add("spring.liquibase.change-log",
                 () -> "classpath:db/changelog/test-worker-execution-v2-schema.yaml");
+        // The pre-cutover REST fixture still creates unassigned Runs.
+        registry.add("spring.liquibase.label-filter", () -> "!run-owner");
     }
 
     @Autowired RunScheduleService schedules;

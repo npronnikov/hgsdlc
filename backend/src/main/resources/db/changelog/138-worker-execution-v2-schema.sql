@@ -21,3 +21,7 @@ CREATE UNIQUE INDEX uq_worker_catalog_owner ON run_workers(catalog_owner) WHERE 
 
 --changeset hgd:138-add-operation-response-status
 ALTER TABLE idempotency_keys ADD COLUMN response_status integer;
+
+--changeset hgd:138-add-run-worker dbms:postgresql labels:run-owner
+ALTER TABLE runs ADD COLUMN worker_id varchar(160) NOT NULL REFERENCES run_workers(worker_id);
+CREATE INDEX idx_runs_worker_dispatch ON runs(worker_id, status, created_at);

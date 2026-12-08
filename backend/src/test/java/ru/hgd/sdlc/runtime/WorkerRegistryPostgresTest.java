@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.runtime;
 
 import liquibase.Contexts;
+import liquibase.LabelExpression;
 import liquibase.Liquibase;
 import liquibase.database.DatabaseFactory;
 import liquibase.database.jvm.JdbcConnection;
@@ -60,7 +61,7 @@ class WorkerRegistryPostgresTest {
         try (var connection = dataSource.getConnection(); var resources = new ClassLoaderResourceAccessor()) {
             var database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(connection));
             new Liquibase("db/changelog/009-idempotency.sql", resources, database).update(new Contexts());
-            new Liquibase(SCHEMA, resources, database).update(new Contexts());
+            new Liquibase(SCHEMA, resources, database).update(new Contexts(), new LabelExpression("!run-owner"));
         }
     }
 
