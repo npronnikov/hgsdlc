@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.runtime;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import liquibase.Contexts;
 import liquibase.LabelExpression;
 import liquibase.Liquibase;
@@ -9,6 +10,9 @@ import liquibase.resource.ClassLoaderResourceAccessor;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -21,6 +25,11 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
+import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
+import ru.hgd.sdlc.adapters.plugin.shared.MacOsProcessGroups;
+import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Entry;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -28,12 +37,16 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Regis
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
 
 import javax.sql.DataSource;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -207,6 +220,61 @@ class WorkerRegistryPostgresTest {
         assertThat(worker.publishReady(7)).isTrue();
         assertThat(worker.acceptsWork()).isTrue();
         assertThat(entry(worker.identity()).state()).isEqualTo(State.READY);
+    }
+
+    @Test
+    @EnabledOnOs(OS.MAC)
+    void replacementRemainsStartingUntilAllPreviousProcessGroupsHaveExited(@TempDir Path temp) throws Exception {
+        Path volume = temp.toRealPath();
+        UUID instanceId = UUID.randomUUID();
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), instanceId.toString());
+        var first = new Identity("worker-0", UUID.randomUUID());
+        var next = new Identity(first.workerId(), UUID.randomUUID());
+        var endpoint = URI.create("http://worker-0:8080");
+        var timeout = Duration.ofSeconds(4);
+        Process previous;
+        try (var lease = WorkerWorkspaceLease.acquire(volume, instanceId, first.workerId())) {
+            var tickets = new LaunchTicketStore(lease.launchDirectory(), instanceId, first.workerId(), new ObjectMapper());
+            var processes = new WorkerRunProcesses(lease, instanceId, first,
+                    new ManagedProcessController(tickets, new MacOsProcessGroups(tickets)));
+            var firstSession = new WorkerRegistrationSession(first, endpoint, volume.toString(), "qwen",
+                    registry, () -> 1, lease::isHeld, processes::previousWritersGone);
+            firstSession.registerStarting();
+            applySettings(first, 7);
+            processes.recoverPreviousLaunches(timeout);
+            assertThat(firstSession.publishReady(7)).isTrue();
+            previous = processes.spawn(new ProcessExecutionRequest(UUID.randomUUID(), List.of("/bin/sleep", "120"),
+                    volume, 120, null, null, true));
+        }
+
+        // Releasing the original lease leaves its OS process and ticket behind.
+        try (var lease = WorkerWorkspaceLease.acquire(volume, instanceId, next.workerId());
+             var stdin = previous.getOutputStream()) {
+            var tickets = new LaunchTicketStore(lease.launchDirectory(), instanceId, next.workerId(), new ObjectMapper());
+            var processes = new WorkerRunProcesses(lease, instanceId, next,
+                    new ManagedProcessController(tickets, new MacOsProcessGroups(tickets)));
+            try {
+                var replacement = new WorkerRegistrationSession(next, endpoint, volume.toString(), "qwen",
+                        registry, () -> 1, lease::isHeld, processes::previousWritersGone);
+                replacement.registerStarting();
+                applySettings(next, 7);
+                assertThat(registry.heartbeat(first, 1)).isFalse();
+                assertThat(entry(next).state()).isEqualTo(State.STARTING);
+                assertThat(replacement.publishReady(7)).isFalse();
+                assertThat(replacement.acceptsWork()).isFalse();
+                assertThat(previous.isAlive()).isTrue();
+
+                processes.recoverPreviousLaunches(timeout);
+                assertThat(previous.waitFor(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(tickets.readAll()).isEmpty();
+                assertThat(replacement.publishReady(7)).isTrue();
+                assertThat(entry(next).state()).isEqualTo(State.READY);
+            } finally {
+                if (!processes.previousWritersGone()) {
+                    processes.recoverPreviousLaunches(timeout);
+                }
+            }
+        }
     }
 
     @Test

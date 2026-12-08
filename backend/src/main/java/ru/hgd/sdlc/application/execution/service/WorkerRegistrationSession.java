@@ -25,8 +25,15 @@ public class WorkerRegistrationSession {
     public WorkerRegistrationSession(String workerId, URI endpoint, String workspaceRoot, String executionProfileKey,
             WorkerRegistryRepository registry, IntSupplier capacity, BooleanSupplier ownsWorkspace,
             BooleanSupplier previousWritersGone) {
-        this.configuration = new Registration(new Identity(workerId, UUID.randomUUID()), endpoint, workspaceRoot,
-                executionProfileKey, 0);
+        this(new Identity(workerId, UUID.randomUUID()), endpoint, workspaceRoot, executionProfileKey,
+                registry, capacity, ownsWorkspace, previousWritersGone);
+    }
+
+    /** Reuses the same generation identity as workspace recovery and the local dispatcher. */
+    public WorkerRegistrationSession(Identity identity, URI endpoint, String workspaceRoot, String executionProfileKey,
+            WorkerRegistryRepository registry, IntSupplier capacity, BooleanSupplier ownsWorkspace,
+            BooleanSupplier previousWritersGone) {
+        this.configuration = new Registration(identity, endpoint, workspaceRoot, executionProfileKey, 0);
         this.registry = registry;
         this.capacity = capacity;
         this.ownsWorkspace = ownsWorkspace;
