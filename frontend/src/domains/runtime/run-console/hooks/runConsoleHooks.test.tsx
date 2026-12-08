@@ -684,7 +684,7 @@ describe('useRunDetailActions.test', () => {
   });
 
   it('suppresses stale cancel errors and callbacks after route change or unmount', async () => {
-    const cancellation = deferred<unknown>();
+    const cancellation = deferred<Awaited<ReturnType<typeof cancelRun>>>();
     cancelRunMock.mockReturnValue(cancellation.promise);
     const onAfterMutation = vi.fn();
     const { result, rerender, unmount } = renderHook(
