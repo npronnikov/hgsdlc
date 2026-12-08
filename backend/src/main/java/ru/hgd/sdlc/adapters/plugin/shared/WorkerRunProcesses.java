@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.adapters.plugin.shared;
 
+import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.port.out.RunStopProcessPort;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
@@ -17,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
-public final class WorkerRunProcesses {
+public final class WorkerRunProcesses implements RunStopProcessPort {
     private final WorkerWorkspaceLease workspace;
     private final UUID instanceId;
     private final Identity worker;
@@ -82,6 +84,14 @@ public final class WorkerRunProcesses {
         if (!evidence.groupExited()) {
             throw new IOException(evidence.diagnostic());
         }
+    }
+
+    @Override
+    public boolean stopAndConfirm(RunWork work, Duration timeout) throws IOException, InterruptedException {
+        if (!worker.equals(new Identity(work.workerId(), work.incarnationId())) || !previousWritersGone()) {
+            return false;
+        }
+        return stopRun(work.runId(), timeout);
     }
 
     /** Closes admission and waits for this Run's native groups and already admitted writers. */

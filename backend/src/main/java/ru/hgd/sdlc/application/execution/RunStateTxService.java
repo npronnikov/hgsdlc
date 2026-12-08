@@ -54,6 +54,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
@@ -280,6 +281,26 @@ public class RunStateTxService {
         if (run.getStatus() == RunStatus.COMPLETED || run.getStatus() == RunStatus.FAILED || run.getStatus() == RunStatus.CANCELLED) {
             return run;
         }
+        var gateToClose = currentGate.or(() -> gateInstanceRepository
+                .findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, OPEN_GATE_STATUSES)
+                .filter(gate -> gate.getGateKind() == GateKind.AI_CLARIFICATION));
+        return completeCancellation(run, gateToClose, ActorType.HUMAN, actorId);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void completeOwnedStop(RunEntity run, String workerId) {
+        if (run.getStatus() != RunStatus.STOPPING) {
+            throw new ConflictException("Run is no longer stopping");
+        }
+        var gate = gateInstanceRepository.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(run.getId(), OPEN_GATE_STATUSES)
+                .flatMap(candidate -> gateInstanceRepository.findByIdForUpdate(candidate.getId()))
+                .filter(candidate -> OPEN_GATE_STATUSES.contains(candidate.getStatus()));
+        completeCancellation(run, gate, ActorType.SYSTEM, workerId);
+    }
+
+    private RunEntity completeCancellation(RunEntity run, Optional<GateInstanceEntity> gateToClose,
+            ActorType actorType, String actorId) {
+        UUID runId = run.getId();
         RunStatus fromStatus = run.getStatus();
         run.setStatus(RunStatus.CANCELLED);
         run.setQueuedGateId(null);
@@ -290,14 +311,11 @@ public class RunStateTxService {
         run.setPublishStatus(RunPublishStatus.SKIPPED);
         runRepository.save(run);
         syncScheduleLastRunStatus(run);
-        currentGate.or(() -> gateInstanceRepository
-                .findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, OPEN_GATE_STATUSES)
-                .filter(gate -> gate.getGateKind() == GateKind.AI_CLARIFICATION))
-                .ifPresent(gate -> {
-                    gate.setStatus(GateStatus.CANCELLED);
-                    gate.setClosedAt(now);
-                    gateInstanceRepository.save(gate);
-                });
+        gateToClose.ifPresent(gate -> {
+            gate.setStatus(GateStatus.CANCELLED);
+            gate.setClosedAt(now);
+            gateInstanceRepository.save(gate);
+        });
 
         List<NodeExecutionEntity> cancellableExecutions = nodeExecutionRepository.findByRunIdAndStatusInOrderByStartedAtDesc(
                 runId,
@@ -310,7 +328,7 @@ public class RunStateTxService {
             nodeExecutionRepository.save(execution);
         }
 
-        appendAuditInternal(runId, null, null, AuditEvent.RUN_CANCELLED, ActorType.HUMAN, actorId,
+        appendAuditInternal(runId, null, null, AuditEvent.RUN_CANCELLED, actorType, actorId,
                 jsonPayloads.mapOf("from_status", fromStatus.name().toLowerCase(Locale.ROOT)));
         return run;
     }
@@ -1492,8 +1510,14 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity failRun(UUID runId, String errorCode, String message) {
-        RunEntity run = getRun(runId);
-        if (run.getStatus() != RunStatus.CANCELLED) {
+        var scheduleId = runRepository.findScheduleId(runId);
+        scheduleId.ifPresent(runScheduleRepository::findByIdForUpdate);
+        RunEntity run = runRepository.findByIdForUpdate(runId)
+                .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+        if (!Objects.equals(scheduleId.orElse(null), run.getScheduleId())) {
+            throw new ConflictException("Run schedule changed concurrently");
+        }
+        if (run.getStatus() != RunStatus.CANCELLED && run.getStatus() != RunStatus.STOPPING) {
             recordRunFailure(run, null, null, errorCode, message, Map.of());
         }
         return run;
