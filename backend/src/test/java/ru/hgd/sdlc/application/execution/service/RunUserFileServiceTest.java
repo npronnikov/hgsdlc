@@ -59,6 +59,38 @@ class RunUserFileServiceTest {
     }
 
     @Test
+    void preparationRetainsOriginalTextAndOfficeBytesWithoutWritingToTheWorkspace() throws Exception {
+        byte[] text = "\uFEFF# Spec\r\n".getBytes(StandardCharsets.UTF_8);
+        byte[] docx = zip(entry("word/document.xml", docxBody("Requirements text")));
+        byte[] xlsx = zip(
+                entry("xl/workbook.xml", "<workbook xmlns=\"" + NS_X
+                        + "\"><sheets><sheet name=\"Data\" sheetId=\"1\"/></sheets></workbook>"),
+                entry("xl/worksheets/sheet1.xml", "<worksheet xmlns=\"" + NS_X
+                        + "\"><sheetData><row r=\"1\"><c r=\"A1\"><v>7</v></c></row></sheetData></worksheet>")
+        );
+        var service = service();
+        var prepared = service.prepareUserFiles(List.of(
+                file("spec.md", text), file("requirements.docx", docx), file("report.xlsx", xlsx)));
+
+        Assertions.assertTrue(Files.notExists(tempDir.resolve(".hgsdlc")));
+        Assertions.assertEquals(List.of("spec.md", "requirements.docx", "report.xlsx"),
+                prepared.stream().map(RunUserFileService.PreparedUserFile::name).toList());
+        Assertions.assertArrayEquals(text, prepared.get(0).originalBytes());
+        Assertions.assertArrayEquals(docx, prepared.get(1).originalBytes());
+        Assertions.assertArrayEquals(xlsx, prepared.get(2).originalBytes());
+        prepared.getFirst().originalBytes()[0] = 0;
+        Assertions.assertArrayEquals(text, prepared.getFirst().originalBytes());
+
+        var stored = service.materializeUserFiles(tempDir, prepared);
+        Assertions.assertEquals(List.of(ChecksumUtil.sha256(text), ChecksumUtil.sha256(docx), ChecksumUtil.sha256(xlsx)),
+                stored.stream().map(RunUserFileService.StoredUserFile::sha256).toList());
+        Assertions.assertEquals("# Spec\n", new String(readStoredFile("spec.md"), StandardCharsets.UTF_8));
+        Assertions.assertEquals("Requirements text\n\n",
+                new String(readStoredFile("requirements.docx.md"), StandardCharsets.UTF_8));
+        Assertions.assertEquals("7\n", new String(readStoredFile("Data.report.csv"), StandardCharsets.UTF_8));
+    }
+
+    @Test
     void textFamilyFormatsAreStoredAsNormalizedText() throws Exception {
         List<RunUserFileService.StoredUserFile> stored = service().storeUserFiles(tempDir, List.of(
                 file("config.json", "{\"a\": 1}\r\n"),

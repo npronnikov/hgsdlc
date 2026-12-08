@@ -67,6 +67,11 @@ public class RunUserFileService {
     }
 
     public List<StoredUserFile> storeUserFiles(Path runWorkspaceRoot, List<UserFilePayload> files) {
+        return materializeUserFiles(runWorkspaceRoot, prepareUserFiles(files));
+    }
+
+    /** Validate and convert in memory so input errors are reported before the workspace is written. */
+    public List<PreparedUserFile> prepareUserFiles(List<UserFilePayload> files) {
         if (files == null || files.isEmpty()) {
             return List.of();
         }
@@ -115,26 +120,30 @@ public class RunUserFileService {
             }
         }
         Set<String> claimedStoredNames = new HashSet<>();
-        List<List<WriteEntry>> writeEntriesPerUpload = new ArrayList<>(files.size());
+        List<PreparedUserFile> prepared = new ArrayList<>(files.size());
         for (int index = 0; index < files.size(); index++) {
-            writeEntriesPerUpload.add(writeEntriesFor(
-                    names.get(index), extensionOf(names.get(index)), decodedFiles.get(index), claimedStoredNames));
+            String name = names.get(index);
+            byte[] original = decodedFiles.get(index);
+            prepared.add(new PreparedUserFile(name, original,
+                    writeEntriesFor(name, extensionOf(name), original, claimedStoredNames)));
+        }
+        return List.copyOf(prepared);
+    }
+
+    public List<StoredUserFile> materializeUserFiles(Path runWorkspaceRoot, List<PreparedUserFile> files) {
+        if (files.isEmpty()) {
+            return List.of();
         }
         List<StoredUserFile> stored = new ArrayList<>(files.size());
         Path userCtxDirectory = runWorkspaceRoot.resolve(".hgsdlc").resolve("user_ctx");
-        for (int index = 0; index < files.size(); index++) {
-            List<WriteEntry> entries = writeEntriesPerUpload.get(index);
-            List<String> manifestEntries = new ArrayList<>(entries.size());
-            for (WriteEntry entry : entries) {
+        for (var file : files) {
+            List<String> manifestEntries = new ArrayList<>(file.entries.size());
+            for (WriteEntry entry : file.entries) {
                 workspaceFs.writeFile(userCtxDirectory.resolve(entry.storedName()), entry.bytes());
                 manifestEntries.add(USER_CTX_PREFIX + entry.storedName());
             }
-            stored.add(new StoredUserFile(
-                    manifestEntries,
-                    names.get(index),
-                    decodedFiles.get(index).length,
-                    ChecksumUtil.sha256(decodedFiles.get(index))
-            ));
+            stored.add(new StoredUserFile(manifestEntries, file.name, file.originalBytes.length,
+                    ChecksumUtil.sha256(file.originalBytes)));
         }
         return stored;
     }
@@ -396,6 +405,26 @@ public class RunUserFileService {
     }
 
     private record WriteEntry(String storedName, byte[] bytes) {}
+
+    public static final class PreparedUserFile {
+        private final String name;
+        private final byte[] originalBytes;
+        private final List<WriteEntry> entries;
+
+        private PreparedUserFile(String name, byte[] originalBytes, List<WriteEntry> entries) {
+            this.name = name;
+            this.originalBytes = originalBytes;
+            this.entries = List.copyOf(entries);
+        }
+
+        public String name() {
+            return name;
+        }
+
+        public byte[] originalBytes() {
+            return originalBytes.clone();
+        }
+    }
 
     public record StoredUserFile(List<String> entries, String name, long sizeBytes, String sha256) {}
 
