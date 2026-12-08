@@ -76,8 +76,13 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
                     }
                 }
             } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
-                process.destroyForcibly();
+                try {
+                    destroyForciblyAndWait(process);
+                } catch (InterruptedException cleanupInterrupted) {
+                    ex.addSuppressed(cleanupInterrupted);
+                } finally {
+                    Thread.currentThread().interrupt();
+                }
                 throw new IOException("Process interrupted", ex);
             }
             return new ProcessExecutionResult(

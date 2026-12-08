@@ -7,6 +7,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -147,6 +149,46 @@ class DefaultProcessExecutionAdapterTest {
         Assertions.assertDoesNotThrow(() -> Files.deleteIfExists(stderr));
     }
 
+    @Test
+    void interruptingCommandTerminatesItsChildBeforeReturning() throws Exception {
+        ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
+        DefaultProcessExecutionAdapter adapter = new DefaultProcessExecutionAdapter(runRepository);
+        ProcessExecutionPort.ProcessExecutionRequest request = new ProcessExecutionPort.ProcessExecutionRequest(
+                UUID.randomUUID(), javaCommand("child-parent"), tempDir, 30,
+                tempDir.resolve("stdout.log"), tempDir.resolve("stderr.log"), true);
+        CompletableFuture<IOException> interrupted = new CompletableFuture<>();
+        Thread command = Thread.ofVirtual().start(() -> {
+            try {
+                adapter.execute(request);
+                interrupted.completeExceptionally(new AssertionError("Expected an interrupted process"));
+            } catch (IOException ex) {
+                Assertions.assertTrue(Thread.currentThread().isInterrupted());
+                interrupted.complete(ex);
+            }
+        });
+        ProcessHandle child = null;
+        try {
+            Path childPid = tempDir.resolve("child.pid");
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (!Files.exists(childPid) && System.nanoTime() < deadline) {
+                Thread.sleep(25);
+            }
+            child = ProcessHandle.of(Long.parseLong(Files.readString(childPid))).orElseThrow();
+            Assertions.assertTrue(child.isAlive());
+
+            command.interrupt();
+
+            Assertions.assertInstanceOf(InterruptedException.class, interrupted.get(10, TimeUnit.SECONDS).getCause());
+            Assertions.assertFalse(child.isAlive(), "the interrupted command left its child running");
+        } finally {
+            command.interrupt();
+            if (child != null && child.isAlive()) {
+                child.destroyForcibly();
+                child.onExit().get(5, TimeUnit.SECONDS);
+            }
+        }
+    }
+
     private List<String> javaCommand(String mode) {
         List<String> command = new ArrayList<>();
         command.add(Path.of(System.getProperty("java.home")).resolve("bin").resolve("java").toString());
@@ -179,6 +221,19 @@ class DefaultProcessExecutionAdapterTest {
             }
             if ("sleep".equals(mode)) {
                 Thread.sleep(5_000L);
+                return;
+            }
+            if ("child-parent".equals(mode)) {
+                String executable = Path.of(System.getProperty("java.home"), "bin", "java").toString();
+                Process child = new ProcessBuilder(executable, "-cp", System.getProperty("java.class.path"),
+                        ProcessProbe.class.getName(), "child").inheritIO().start();
+                Path childPid = Files.writeString(Path.of("child.tmp"), Long.toString(child.pid()));
+                Files.move(childPid, Path.of("child.pid"), java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+                child.waitFor();
+                return;
+            }
+            if ("child".equals(mode)) {
+                Thread.sleep(30_000L);
                 return;
             }
             System.exit(3);
