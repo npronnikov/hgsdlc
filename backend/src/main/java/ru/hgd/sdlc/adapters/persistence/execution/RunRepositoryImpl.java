@@ -56,6 +56,10 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
         return repository.findByIdForUpdate(id);
     }
     @Override
+    public Optional<UUID> findScheduleId(UUID id) {
+        return repository.findScheduleId(id);
+    }
+    @Override
     public List<RunEntity> saveAll(List<RunEntity> runs) {
         return repository.saveAll(runs);
     }

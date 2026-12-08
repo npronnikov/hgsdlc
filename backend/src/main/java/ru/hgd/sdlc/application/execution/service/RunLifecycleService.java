@@ -5,6 +5,7 @@ import ru.hgd.sdlc.domain.execution.RunStartFailure;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -104,6 +105,12 @@ public class RunLifecycleService {
     private ExecutionAuditEventRepository continuationAudits;
     private RunRepositoryRepository continuationRepositories;
     private DebugContinuationTxService continuationTx;
+    private ObjectProvider<OwnedRunStopService> ownedStops;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setOwnedRunStopService(ObjectProvider<OwnedRunStopService> ownedStops) {
+        this.ownedStops = ownedStops;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     void setDebugPublishStopGuard(ExecutionAuditEventRepository continuationAudits,
@@ -620,16 +627,28 @@ public class RunLifecycleService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RunEntity cancelRun(UUID runId, User user) {
+        var ownedStop = ownedStops == null ? null : ownedStops.getIfAvailable();
+        if (ownedStop != null) {
+            return ownedStop.requestStop(runId, user, this::requireDebugPublishNotStarted);
+        }
         return runWorkflowLockService.withLock(runId, () -> cancelRunLocked(runId, user));
     }
 
     private RunEntity cancelRunLocked(UUID runId, User user) {
         RunEntity beforeStop = getRunEntity(runId);
-        if (beforeStop.isDebugMode()) {
-            if (continuationTx != null) {
-                continuationTx.requireNoPendingIntent(runId);
-            }
+        if (beforeStop.isDebugMode() && continuationTx != null) {
+            continuationTx.requireNoPendingIntent(runId);
         }
+        requireDebugPublishNotStarted(beforeStop);
+        RunEntity run = runStateTxService.cancelRun(runId, identityPort.resolveActorId(user));
+        if (run.getStatus() == RunStatus.CANCELLED) {
+            acpProcessLifecyclePort.stop(runId, "run cancelled");
+        }
+        return run;
+    }
+
+    private void requireDebugPublishNotStarted(RunEntity beforeStop) {
+        UUID runId = beforeStop.getId();
         if (beforeStop.isDebugMode() && continuationAudits != null && continuationRepositories != null) {
             boolean started = continuationAudits.existsByRunIdAndEventType(runId, "publish_started")
                     || continuationAudits.existsByRunIdAndEventType(runId, "publish_target_push_started")
@@ -639,11 +658,6 @@ public class RunLifecycleService {
                                     && repository.getPushStatus() != RunPublishStatus.SKIPPED);
             if (started) throw new ConflictException("PUBLISH_ALREADY_STARTED");
         }
-        RunEntity run = runStateTxService.cancelRun(runId, identityPort.resolveActorId(user));
-        if (run.getStatus() == RunStatus.CANCELLED) {
-            acpProcessLifecyclePort.stop(runId, "run cancelled");
-        }
-        return run;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

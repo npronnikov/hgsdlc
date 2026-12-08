@@ -18,6 +18,8 @@ public interface ExecutionRunRepository {
 
     Optional<RunEntity> findByIdForUpdate(UUID id);
 
+    Optional<UUID> findScheduleId(UUID id);
+
     List<RunEntity> findAllById(Collection<UUID> ids);
 
     Optional<RunEntity> findByIdAndProjectTeamId(UUID id, UUID teamId);

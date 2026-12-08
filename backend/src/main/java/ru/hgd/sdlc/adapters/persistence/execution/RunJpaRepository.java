@@ -23,6 +23,9 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
     @Query("select r from RunEntity r where r.id = :id")
     Optional<RunEntity> findByIdForUpdate(@Param("id") UUID id);
 
+    @Query("select r.scheduleId from RunEntity r where r.id = :id")
+    Optional<UUID> findScheduleId(@Param("id") UUID id);
+
     @Query("""
             select new ru.hgd.sdlc.application.execution.port.out.RunCleanupCandidate(
                 r.id, r.status, r.createdAt, r.queuedAt, r.startedAt, r.finishedAt, r.workspaceRoot, r.benchmarkProtected)

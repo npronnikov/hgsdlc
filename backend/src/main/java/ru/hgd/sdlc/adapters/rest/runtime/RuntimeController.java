@@ -410,13 +410,17 @@ public class RuntimeController {
     }
 
     @PostMapping("/runs/{runId}/cancel")
-    public RunResponse cancelRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+    public ResponseEntity<RunResponse> cancelRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
         authorizationService.requireRunOperate(runId, user);
         RunEntity run = executionCommandUseCase.cancelRun(runId, user);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
         List<RunRepositoryEntity> repositories = executionQueryUseCase.findRunRepositories(runId);
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), repositories, executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user), executionQueryUseCase.isFailureSnapshotAvailable(run, repositories));
+        var response = mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), repositories,
+                executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user),
+                executionQueryUseCase.isFailureSnapshotAvailable(run, repositories));
+        return ResponseEntity.status(run.getStatus() == RunStatus.STOPPING ? HttpStatus.ACCEPTED : HttpStatus.OK)
+                .body(response);
     }
 
     @PostMapping("/runs/{runId}/retry")

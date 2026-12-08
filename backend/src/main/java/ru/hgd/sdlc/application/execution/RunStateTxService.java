@@ -260,6 +260,16 @@ public class RunStateTxService {
                 ActorType.SYSTEM, "runtime", jsonPayloads.mapOf("reason", run.getQueuedReason()));
     }
 
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void recordStopRequested(RunEntity run, ActorType actorType, String actorId) {
+        RunStatus previous = run.getStatus();
+        run.setStatus(RunStatus.STOPPING);
+        runRepository.save(run);
+        syncScheduleLastRunStatus(run);
+        appendAuditInternal(run.getId(), null, null, AuditEvent.RUN_STOP_REQUESTED, actorType, actorId,
+                jsonPayloads.mapOf("from_status", previous.name().toLowerCase(Locale.ROOT)));
+    }
+
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity cancelRun(UUID runId, String actorId) {
         var currentGate = gateInstanceRepository.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, OPEN_GATE_STATUSES)

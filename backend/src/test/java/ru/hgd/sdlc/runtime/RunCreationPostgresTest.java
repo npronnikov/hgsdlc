@@ -5,11 +5,13 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -18,6 +20,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.RunScheduleService;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
@@ -42,10 +45,14 @@ import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** Real independent PostgreSQL transactions; also inherits the schedule/runtime regression suite. */
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext
+@Import(OwnedRunStopService.class)
 class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
@@ -448,6 +455,38 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
 
         verify(workerTransport).wake(runId);
         verify(commands).dispatchStartRun(runId);
+    }
+
+    @Test
+    void stopReturnsAcceptedAndWakesOnlyAfterItsFirstIntentCommits() throws Exception {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
+        doNothing().when(commands).dispatchStartRun(any());
+        UUID runId = schedules.triggerNow(schedule.getId()).getLastRunId();
+        var token = loginFresh("admin", "admin");
+        clearInvocations(workerTransport);
+
+        var read = new TransactionTemplate(transactionManager);
+        read.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        doAnswer(call -> {
+            read.executeWithoutResult(status -> assertEquals("STOPPING", jdbcTemplate.queryForObject(
+                    "SELECT status FROM runs WHERE id = ?", String.class, runId)));
+            return null;
+        }).when(workerTransport).wake(runId);
+
+        for (int request = 0; request < 2; request++) {
+            mockMvc.perform(post("/api/runs/{runId}/cancel", runId)
+                            .header("Authorization", "Bearer " + token))
+                    .andExpect(status().isAccepted())
+                    .andExpect(jsonPath("$.data.status").value("stopping"))
+                    .andExpect(jsonPath("$.data.finished_at").doesNotExist());
+        }
+
+        verify(workerTransport, times(1)).wake(runId);
+        assertEquals(1, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_events
+                WHERE run_id = ? AND event_type = 'run_stop_requested' AND actor_id = 'admin' AND event_time IS NOT NULL
+                """, Integer.class, runId));
+        assertEquals("stopping", schedulePort.findById(schedule.getId()).orElseThrow().getLastRunStatus());
     }
 
     @Test
