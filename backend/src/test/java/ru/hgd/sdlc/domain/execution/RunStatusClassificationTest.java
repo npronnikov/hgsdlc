@@ -37,7 +37,8 @@ class RunStatusClassificationTest {
                 RunStatus.WAITING_PUBLISH,
                 RunStatus.PUBLISH_FAILED,
                 RunStatus.AWAITING_MERGE,
-                RunStatus.WAITING_EXTERNAL_GATE
+                RunStatus.WAITING_EXTERNAL_GATE,
+                RunStatus.STOPPING
         ), active);
         Assertions.assertEquals(List.of(
                 RunStatus.COMPLETED,
@@ -63,7 +64,7 @@ class RunStatusClassificationTest {
                 RunStatus.WAITING_PUBLISH
         ), restartRecovery);
         Assertions.assertEquals(List.of(RunStatus.WAITING_GATE, RunStatus.HUMAN_TAKEOVER, RunStatus.WAITING_EXTERNAL_GATE), gateWait);
-        Assertions.assertEquals(List.of(RunStatus.RUNNING, RunStatus.QUEUED), workspaceBusy);
+        Assertions.assertEquals(List.of(RunStatus.RUNNING, RunStatus.QUEUED, RunStatus.STOPPING), workspaceBusy);
         Assertions.assertEquals(List.of(RunStatus.FAILED, RunStatus.PUBLISH_FAILED), failed);
 
         Assertions.assertTrue(Set.copyOf(active).containsAll(restartRecovery));
