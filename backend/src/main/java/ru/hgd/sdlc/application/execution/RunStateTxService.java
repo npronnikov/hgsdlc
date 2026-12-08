@@ -22,6 +22,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
@@ -500,7 +501,7 @@ public class RunStateTxService {
             String transitionLabel,
             Map<String, Object> payloadDetails
     ) {
-        RunEntity run = lockRunForStatusChange(runId);
+        RunEntity run = RunStatusChangeLock.lock(runRepository, runScheduleRepository, runId);
         if (run.getStatus().isStoppingOrCancelled()) {
             return run;
         }
@@ -965,7 +966,7 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity completeRun(UUID runId, UUID executionId, String nodeId, RunStatus terminalStatus) {
-        RunEntity run = lockRunForStatusChange(runId);
+        RunEntity run = RunStatusChangeLock.lock(runRepository, runScheduleRepository, runId);
         if (run.getStatus().isStoppingOrCancelled()) {
             return run;
         }
@@ -1510,20 +1511,9 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity failRun(UUID runId, String errorCode, String message) {
-        RunEntity run = lockRunForStatusChange(runId);
+        RunEntity run = RunStatusChangeLock.lock(runRepository, runScheduleRepository, runId);
         if (!run.getStatus().isStoppingOrCancelled()) {
             recordRunFailure(run, null, null, errorCode, message, Map.of());
-        }
-        return run;
-    }
-
-    private RunEntity lockRunForStatusChange(UUID runId) {
-        var scheduleId = runRepository.findScheduleId(runId);
-        scheduleId.ifPresent(runScheduleRepository::findByIdForUpdate);
-        RunEntity run = runRepository.findByIdForUpdate(runId)
-                .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
-        if (!Objects.equals(scheduleId.orElse(null), run.getScheduleId())) {
-            throw new ConflictException("Run schedule changed concurrently");
         }
         return run;
     }

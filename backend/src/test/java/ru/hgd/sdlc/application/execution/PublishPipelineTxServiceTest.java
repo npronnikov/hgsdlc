@@ -97,7 +97,7 @@ class PublishPipelineTxServiceTest {
         run.setStatus(RunStatus.CANCELLED);
 
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(runRepository.findByIdForUpdate(runId)).thenReturn(Optional.of(run));
         PublishPipelineTxService service = new PublishPipelineTxService(
                 runRepository,
                 Mockito.mock(ExecutionRunScheduleRepository.class),
@@ -122,7 +122,7 @@ class PublishPipelineTxServiceTest {
 
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionAuditEventRepository auditEventRepository = Mockito.mock(ExecutionAuditEventRepository.class);
-        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(runRepository.findByIdForUpdate(runId)).thenReturn(Optional.of(run));
         Mockito.when(runRepository.save(ArgumentMatchers.any(RunEntity.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
         Mockito.when(auditEventRepository.save(ArgumentMatchers.any(AuditEventEntity.class)))
@@ -154,7 +154,7 @@ class PublishPipelineTxServiceTest {
 
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionAuditEventRepository auditEventRepository = Mockito.mock(ExecutionAuditEventRepository.class);
-        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(runRepository.findByIdForUpdate(runId)).thenReturn(Optional.of(run));
         PublishPipelineTxService service = new PublishPipelineTxService(
                 runRepository,
                 Mockito.mock(ExecutionRunScheduleRepository.class),
@@ -181,7 +181,7 @@ class PublishPipelineTxServiceTest {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionAuditEventRepository auditEventRepository = Mockito.mock(ExecutionAuditEventRepository.class);
         RunRepositoryRepository runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
-        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(runRepository.findByIdForUpdate(runId)).thenReturn(Optional.of(run));
         Mockito.when(runRepository.save(ArgumentMatchers.any(RunEntity.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
         Mockito.when(auditEventRepository.save(ArgumentMatchers.any(AuditEventEntity.class)))
@@ -232,7 +232,7 @@ class PublishPipelineTxServiceTest {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         ExecutionAuditEventRepository auditEventRepository = Mockito.mock(ExecutionAuditEventRepository.class);
         RunRepositoryRepository runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
-        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(runRepository.findByIdForUpdate(runId)).thenReturn(Optional.of(run));
         Mockito.when(runRepository.save(ArgumentMatchers.any(RunEntity.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
         Mockito.when(auditEventRepository.save(ArgumentMatchers.any(AuditEventEntity.class)))
@@ -269,7 +269,7 @@ class PublishPipelineTxServiceTest {
         run.setStatus(RunStatus.COMPLETED);
 
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        Mockito.when(runRepository.findById(runId)).thenReturn(Optional.of(run));
+        Mockito.when(runRepository.findByIdForUpdate(runId)).thenReturn(Optional.of(run));
         PublishPipelineTxService service = new PublishPipelineTxService(
                 runRepository,
                 Mockito.mock(ExecutionRunScheduleRepository.class),
@@ -292,7 +292,7 @@ class PublishPipelineTxServiceTest {
         ExecutionNodeExecutionRepository nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         ExecutionAuditEventRepository auditEventRepository = Mockito.mock(ExecutionAuditEventRepository.class);
 
-        Mockito.when(runRepository.findById(run.getId())).thenReturn(Optional.of(run));
+        Mockito.when(runRepository.findByIdForUpdate(run.getId())).thenReturn(Optional.of(run));
         Mockito.when(runRepository.save(ArgumentMatchers.any(RunEntity.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
         if (nodeExecution != null) {

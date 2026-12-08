@@ -10,15 +10,13 @@ import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
-import ru.hgd.sdlc.domain.shared.ConflictException;
-import ru.hgd.sdlc.domain.shared.NotFoundException;
 
-import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -35,12 +33,7 @@ public class OwnedRunStopService {
 
     @Transactional
     public RunEntity requestStop(UUID runId, User user, Consumer<RunEntity> validate) {
-        var scheduleId = runs.findScheduleId(runId);
-        scheduleId.ifPresent(schedules::findByIdForUpdate);
-        var run = runs.findByIdForUpdate(runId).orElseThrow(() -> new NotFoundException("Run not found: " + runId));
-        if (!Objects.equals(scheduleId.orElse(null), run.getScheduleId())) {
-            throw new ConflictException("Run schedule changed concurrently");
-        }
+        var run = RunStatusChangeLock.lock(runs, schedules, runId);
         if (user != null) {
             authorization.requireRunOperate(runId, user);
         }

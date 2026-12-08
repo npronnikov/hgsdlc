@@ -77,8 +77,13 @@ public class GateTxService {
             String assigneeRole,
             String payloadJson
     ) {
+        var run = runRepository.findByIdForUpdate(runId)
+                .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+        if (run.getStatus().isStoppingOrCancelled()) {
+            throw new ConflictException("Cannot open a Gate for a stopping or cancelled Run");
+        }
         if (gateKind == GateKind.HUMAN_APPROVAL) {
-            approvalContract.requireRun(getRun(runId));
+            approvalContract.requireRun(run);
             approvalContract.requireGate(GateInstanceEntity.builder().payloadJson(payloadJson).assigneeRole(assigneeRole).build());
             if (initialStatus != GateStatus.AWAITING_ASSIGNEE_DECISION) {
                 throw new ConflictException("New approval gates must open in the initial assignee phase");
@@ -101,7 +106,6 @@ public class GateTxService {
                 .build();
         gateInstanceRepository.save(gate);
 
-        RunEntity run = getRun(runId);
         run.setStatus(RunStatus.WAITING_GATE);
         runRepository.save(run);
 

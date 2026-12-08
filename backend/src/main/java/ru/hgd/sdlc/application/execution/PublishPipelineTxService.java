@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
@@ -63,8 +64,8 @@ public class PublishPipelineTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markRunWaitingPublish(UUID runId, UUID executionId, String nodeId) {
-        RunEntity run = getRun(runId);
-        if (run.getStatus() == RunStatus.CANCELLED) {
+        RunEntity run = lockRun(runId);
+        if (run.getStatus().isStoppingOrCancelled()) {
             return run;
         }
         NodeExecutionEntity execution = getNodeExecution(runId, executionId);
@@ -105,8 +106,8 @@ public class PublishPipelineTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markPublishRunning(UUID runId) {
-        RunEntity run = getRun(runId);
-        if (run.getStatus() == RunStatus.CANCELLED || run.getStatus() == RunStatus.COMPLETED) {
+        RunEntity run = lockRun(runId);
+        if (run.getStatus().isStoppingOrCancelled() || run.getStatus() == RunStatus.COMPLETED) {
             return run;
         }
         run.setStatus(RunStatus.WAITING_PUBLISH);
@@ -123,7 +124,10 @@ public class PublishPipelineTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markPublishCommitSucceeded(UUID runId, String publishCommitSha) {
-        RunEntity run = getRun(runId);
+        RunEntity run = lockRun(runId);
+        if (run.getStatus().isStoppingOrCancelled()) {
+            return run;
+        }
         run.setPublishStatus(RunPublishStatus.RUNNING);
         runRepository.save(run);
         appendAuditInternal(
@@ -140,7 +144,10 @@ public class PublishPipelineTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markPublishCommitSkipped(UUID runId, String reason) {
-        RunEntity run = getRun(runId);
+        RunEntity run = lockRun(runId);
+        if (run.getStatus().isStoppingOrCancelled()) {
+            return run;
+        }
         run.setPublishStatus(RunPublishStatus.RUNNING);
         runRepository.save(run);
         appendAuditInternal(
@@ -157,7 +164,10 @@ public class PublishPipelineTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markPublishPushSucceeded(UUID runId) {
-        RunEntity run = getRun(runId);
+        RunEntity run = lockRun(runId);
+        if (run.getStatus().isStoppingOrCancelled()) {
+            return run;
+        }
         run.setPublishStatus(RunPublishStatus.RUNNING);
         runRepository.save(run);
         appendAuditInternal(runId, null, null, "publish_push_succeeded", ActorType.SYSTEM, "runtime",
@@ -167,7 +177,10 @@ public class PublishPipelineTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markPublishPrSucceeded(UUID runId, String prUrl, Integer prNumber) {
-        RunEntity run = getRun(runId);
+        RunEntity run = lockRun(runId);
+        if (run.getStatus().isStoppingOrCancelled()) {
+            return run;
+        }
         run.setPublishStatus(RunPublishStatus.RUNNING);
         runRepository.save(run);
         appendAuditInternal(
@@ -192,8 +205,8 @@ public class PublishPipelineTxService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markPublishAwaitingMerge(UUID runId) {
-        RunEntity run = getRun(runId);
-        if (run.getStatus() == RunStatus.CANCELLED) {
+        RunEntity run = lockRun(runId);
+        if (run.getStatus().isStoppingOrCancelled()) {
             return run;
         }
         run.setStatus(RunStatus.AWAITING_MERGE);
@@ -214,8 +227,8 @@ public class PublishPipelineTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markPublishFailed(UUID runId, String step, String errorCode, String errorMessage) {
-        RunEntity run = getRun(runId);
-        if (run.getStatus() == RunStatus.CANCELLED) {
+        RunEntity run = lockRun(runId);
+        if (run.getStatus().isStoppingOrCancelled()) {
             return run;
         }
         run.setStatus(RunStatus.PUBLISH_FAILED);
@@ -253,7 +266,7 @@ public class PublishPipelineTxService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markPublishPrRejected(UUID runId, List<String> rejectedAliases, int totalRepositories) {
-        RunEntity run = getRun(runId);
+        RunEntity run = lockRun(runId);
         // Строгий гард: метод зовёт только шедулер RunPrStateService для AWAITING_MERGE-рана;
         // любой другой статус (включая конкурентный cancel/complete) молчит — как CANCELLED-гард
         // markPublishCompleted, но без записи события-причины
@@ -330,8 +343,8 @@ public class PublishPipelineTxService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markPublishCompleted(UUID runId, String causeEventType, Object causePayload) {
-        RunEntity run = getRun(runId);
-        if (run.getStatus() == RunStatus.CANCELLED) {
+        RunEntity run = lockRun(runId);
+        if (run.getStatus().isStoppingOrCancelled()) {
             return run;
         }
         if (causeEventType != null) {
@@ -366,7 +379,7 @@ public class PublishPipelineTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity resetPublishForRetry(UUID runId, String actorId) {
-        RunEntity run = getRun(runId);
+        RunEntity run = lockRun(runId);
         if (run.getStatus() != RunStatus.PUBLISH_FAILED && run.getStatus() != RunStatus.WAITING_PUBLISH) {
             return run;
         }
@@ -449,9 +462,8 @@ public class PublishPipelineTxService {
         );
     }
 
-    private RunEntity getRun(UUID runId) {
-        return runRepository.findById(runId)
-                .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+    private RunEntity lockRun(UUID runId) {
+        return RunStatusChangeLock.lock(runRepository, runScheduleRepository, runId);
     }
 
     private NodeExecutionEntity getNodeExecution(UUID runId, UUID executionId) {

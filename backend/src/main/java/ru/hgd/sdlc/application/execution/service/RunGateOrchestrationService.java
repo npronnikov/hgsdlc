@@ -2,6 +2,8 @@ package ru.hgd.sdlc.application.execution.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -123,16 +125,22 @@ public class RunGateOrchestrationService {
             gatePayloadBuilder.createHumanInputOutputFiles(run, node, execution);
         }
         String payloadJson = gatePayloadBuilder.buildGatePayload(run, node, execution);
-        gateTxService.openGate(
-                run.getId(),
-                execution.getId(),
-                node.getId(),
-                gateKind,
-                initialStatus,
-                gateKind == GateKind.HUMAN_APPROVAL
-                        ? HumanApprovalContract.assignee(node).name()
-                        : firstAllowedRole(node.getAllowedRoles()),
-                payloadJson);
+        try {
+            gateTxService.openGate(
+                    run.getId(),
+                    execution.getId(),
+                    node.getId(),
+                    gateKind,
+                    initialStatus,
+                    gateKind == GateKind.HUMAN_APPROVAL
+                            ? HumanApprovalContract.assignee(node).name()
+                            : firstAllowedRole(node.getAllowedRoles()),
+                    payloadJson);
+        } catch (ConflictException conflict) {
+            if (!stepService.isRunCancelled(run.getId())) {
+                throw conflict;
+            }
+        }
         return false;
     }
 

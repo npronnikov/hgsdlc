@@ -200,6 +200,9 @@ public class RunPublishService {
         if (run == null) return;
         try {
             run = getRun(runId);
+            if (run.getStatus().isStoppingOrCancelled()) {
+                return;
+            }
             List<RunRepositoryWorkspace> repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
             if (run.getPublishMode() == RunPublishMode.LOCAL) {
                 GitWorkspaceCheck workspaceCheck = checkGitWorkspaces(run, repositories);

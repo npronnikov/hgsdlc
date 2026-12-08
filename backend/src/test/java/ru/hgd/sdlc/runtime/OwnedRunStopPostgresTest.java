@@ -16,7 +16,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.application.execution.GateTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
@@ -29,8 +31,11 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunStopHandler;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
+import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
@@ -81,6 +86,8 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired RunWorkerQueueRepository queue;
     @Autowired RunStateTxService state;
     @Autowired NodeExecutionTxService nodeExecutions;
+    @Autowired PublishPipelineTxService publishing;
+    @Autowired GateTxService gates;
     @Autowired PlatformTransactionManager transactions;
 
     @Test
@@ -212,6 +219,40 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
                 run, attempt, AiSessionMode.SHARED_RUN_SESSION, "late-session", "default", "qwen", "default"));
         assertEquals("RUN_CANCELLED", stopped.getErrorCode());
         assertNull(runRepository.findById(run).orElseThrow().getRunSessionId());
+        assertRunStillStopping(run, attempt);
+    }
+
+    @Test
+    void latePublishResultsLeaveRunAndAttemptForStopFinalization() {
+        var worker = registerWorker();
+        var run = UUID.randomUUID();
+        var attempt = UUID.randomUUID();
+        insertRun(worker, run, attempt, RunStatus.RUNNING, "RUNNING");
+        stops.requestStop(run, null, locked -> {});
+
+        assertEquals(RunStatus.STOPPING, publishing.markRunWaitingPublish(run, attempt, "input").getStatus());
+        assertEquals(RunStatus.STOPPING, publishing.markPublishRunning(run).getStatus());
+        assertEquals(RunPublishStatus.PENDING, publishing.markPublishCommitSucceeded(run, "late").getPublishStatus());
+        assertEquals(RunPublishStatus.PENDING, publishing.markPublishPushSucceeded(run).getPublishStatus());
+        assertEquals(RunStatus.STOPPING, publishing.markPublishAwaitingMerge(run).getStatus());
+        assertEquals(RunStatus.STOPPING, publishing.markPublishFailed(run, "push", "LATE_ERROR", "Late result").getStatus());
+        assertEquals(RunStatus.STOPPING, publishing.markPublishCompleted(run, "publish_pr_group_merged",
+                Map.of("repositories", 1)).getStatus());
+        assertRunStillStopping(run, attempt);
+    }
+
+    @Test
+    void lateGateOpeningDoesNotReplaceStopOrParkTheAttempt() {
+        var worker = registerWorker();
+        var run = UUID.randomUUID();
+        var attempt = UUID.randomUUID();
+        insertRun(worker, run, attempt, RunStatus.RUNNING, "RUNNING");
+        stops.requestStop(run, null, locked -> {});
+
+        assertThrows(ConflictException.class, () -> gates.openGate(run, attempt, "input", GateKind.HUMAN_INPUT,
+                GateStatus.AWAITING_INPUT, null, "{}"));
+        assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM gate_instances WHERE run_id = ?", Integer.class, run));
         assertRunStillStopping(run, attempt);
     }
 
