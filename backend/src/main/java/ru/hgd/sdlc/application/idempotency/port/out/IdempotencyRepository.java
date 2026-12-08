@@ -10,6 +10,9 @@ public interface IdempotencyRepository {
 
     Optional<IdempotencyRecord> findByIdempotencyKeyAndScope(String idempotencyKey, String scope);
 
+    /** Reserves a scoped key in the caller's transaction; returns false if the key already exists. */
+    boolean reserveInCurrentTransaction(IdempotencyRecord reservation);
+
     IdempotencyRecord save(IdempotencyRecord record);
 
     IdempotencyRecord saveAndFlush(IdempotencyRecord record);

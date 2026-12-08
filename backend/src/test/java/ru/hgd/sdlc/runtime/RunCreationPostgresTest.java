@@ -1,11 +1,14 @@
 package ru.hgd.sdlc.runtime;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -15,10 +18,21 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.service.RunScheduleService;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
+import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleOverlapStrategy;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.idempotency.IdempotencyRecord;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -39,6 +53,7 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
 
     @Autowired RunScheduleService schedules;
     @Autowired PlatformTransactionManager transactionManager;
+    @Autowired IdempotencyRepository idempotency;
     @SpyBean ExecutionRunScheduleRepository schedulePort;
     @SpyBean RuntimeCommandService commands;
     @SpyBean RunWorkerAdapter workerTransport;
@@ -51,7 +66,89 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
         super.resetRuntimeData();
     }
 
-    @org.junit.jupiter.params.ParameterizedTest
+    @Test
+    void reservationRequiresTheBusinessTransaction() {
+        var request = reservation(UUID.randomUUID().toString(), "request");
+        assertThrows(IllegalTransactionStateException.class, () -> idempotency.reserveInCurrentTransaction(request));
+        assertTrue(idempotency.findById(request.getId()).isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void competingReservationReadsTheCommittedReceiptOrTakesOverAfterRollback(boolean commitFirst) throws Exception {
+        var key = UUID.randomUUID().toString();
+        var first = reservation(key, "first");
+        var second = reservation(key, "second");
+        var reserved = new CompletableFuture<Void>();
+        var secondPid = new CompletableFuture<Integer>();
+        var releaseFirst = new CountDownLatch(1);
+        var transaction = new TransactionTemplate(transactionManager);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var owner = pool.submit(() -> transaction.executeWithoutResult(status -> {
+                try {
+                    assertTrue(idempotency.reserveInCurrentTransaction(first));
+                    var receipt = idempotency.findById(first.getId()).orElseThrow();
+                    receipt.setCompletedAt(Instant.now());
+                    receipt.setResponseJson("{\"accepted\":true}");
+                    reserved.complete(null);
+                    waitForRelease(releaseFirst);
+                    if (!commitFirst) {
+                        status.setRollbackOnly();
+                    }
+                } catch (RuntimeException | AssertionError failure) {
+                    reserved.completeExceptionally(failure);
+                    throw failure;
+                }
+            }));
+            try {
+                reserved.get(10, TimeUnit.SECONDS);
+                var contender = pool.submit(() -> transaction.execute(status -> {
+                    secondPid.complete(jdbcTemplate.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    assertEquals(!commitFirst, idempotency.reserveInCurrentTransaction(second));
+                    return idempotency.findByIdempotencyKeyAndScope(key, second.getScope()).orElseThrow();
+                }));
+                int pid = secondPid.get(10, TimeUnit.SECONDS);
+                await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertEquals("Lock", jdbcTemplate
+                        .queryForObject("SELECT wait_event_type FROM pg_stat_activity WHERE pid = ?", String.class, pid)));
+                releaseFirst.countDown();
+                owner.get(10, TimeUnit.SECONDS);
+                var actual = contender.get(10, TimeUnit.SECONDS);
+                if (commitFirst) {
+                    assertEquals(first.getId(), actual.getId());
+                    assertEquals(first.getRequestHash(), actual.getRequestHash());
+                    assertNotNull(actual.getCompletedAt());
+                    assertTrue(actual.getResponseJson().contains("true"));
+                } else {
+                    assertEquals(second.getId(), actual.getId());
+                    assertEquals(second.getRequestHash(), actual.getRequestHash());
+                    assertTrue(idempotency.findById(first.getId()).isEmpty());
+                }
+            } finally {
+                releaseFirst.countDown();
+            }
+        }
+    }
+
+    private IdempotencyRecord reservation(String key, String hash) {
+        return IdempotencyRecord.builder()
+                .id(UUID.randomUUID())
+                .idempotencyKey(key)
+                .scope("runtime-test")
+                .requestHash(hash)
+                .createdAt(Instant.now())
+                .build();
+    }
+
+    private void waitForRelease(CountDownLatch release) {
+        try {
+            assertTrue(release.await(20, TimeUnit.SECONDS));
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(interrupted);
+        }
+    }
+
+    @ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({"main,false,1", "release,false,2", "main,true,2"})
     void independentCreationsSerializeBranchCheck(String secondBranch, boolean parallel, int expected) throws Exception {
         settingsService.updateAllowParallelRuns(parallel, "test");

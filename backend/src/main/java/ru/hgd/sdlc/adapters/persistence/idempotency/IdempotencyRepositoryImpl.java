@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.persistence.idempotency;
 
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.domain.idempotency.IdempotencyRecord;
@@ -20,6 +21,17 @@ public class IdempotencyRepositoryImpl implements IdempotencyRepository {
     public Optional<IdempotencyRecord> findByIdempotencyKeyAndScope(String idempotencyKey, String scope) {
         return repository.findByIdempotencyKeyAndScope(idempotencyKey, scope);
     }
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean reserveInCurrentTransaction(IdempotencyRecord reservation) {
+        return repository.insertReservation(
+                reservation.getId(),
+                reservation.getIdempotencyKey(),
+                reservation.getScope(),
+                reservation.getRequestHash(),
+                reservation.getCreatedAt()) == 1;
+    }
+
     @Override
     public IdempotencyRecord save(IdempotencyRecord record) {
         return repository.save(record);
