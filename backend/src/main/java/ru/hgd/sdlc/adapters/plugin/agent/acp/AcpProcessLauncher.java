@@ -7,6 +7,7 @@ import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
@@ -83,6 +84,23 @@ public class AcpProcessLauncher {
             Path stderrDumpPath,
             Duration initializationTimeout
     ) {
+        try (var writer = enterWriter(contextId)) {
+            return startAdmitted(codingAgent, workspaceRoot, contextId, additionalCliArgs, environment, stderrDumpPath,
+                    initializationTimeout);
+        }
+    }
+
+    RunActivityRegistry.Permit enterWriter(UUID contextId) {
+        try {
+            return workerProcesses == null ? null : workerProcesses.activities().enterWriter(contextId);
+        } catch (RunActivityRegistry.RunStoppingException stopped) {
+            throw new AcpRuntimeException("RUN_CANCELLED", stopped.getMessage());
+        }
+    }
+
+    private StartedAcpProcess startAdmitted(String codingAgent, Path workspaceRoot, UUID contextId,
+            List<String> additionalCliArgs, Map<String, String> environment, Path stderrDumpPath,
+            Duration initializationTimeout) {
         String command = appendCliArgs(settingsService.getRuntimeAgentLaunchCommand(codingAgent), additionalCliArgs);
         Process process = null;
         AcpClientSideConnection connection = null;

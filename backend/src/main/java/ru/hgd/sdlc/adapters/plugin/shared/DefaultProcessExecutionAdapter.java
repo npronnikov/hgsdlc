@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.plugin.shared;
 
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -46,6 +47,15 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
 
     @Override
     public ProcessExecutionResult execute(ProcessExecutionRequest request) throws IOException {
+        boolean managed = workerProcesses != null && request.runId() != null;
+        try (var writer = managed ? workerProcesses.activities().enterWriter(request.runId()) : null) {
+            return executeAdmitted(request, managed);
+        } catch (RunActivityRegistry.RunStoppingException stopped) {
+            throw new ProcessCancelledException(stopped.getMessage());
+        }
+    }
+
+    private ProcessExecutionResult executeAdmitted(ProcessExecutionRequest request, boolean managed) throws IOException {
         ReentrantLock gitLock = acquireGitLock(request.runId(), request.command());
         PreparedCommand preparedCommand = null;
         try {
@@ -59,7 +69,6 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
                 builder.directory(request.workingDirectory().toFile());
             }
 
-            boolean managed = workerProcesses != null && request.runId() != null;
             Process process = managed
                     ? workerProcesses.spawn(new ProcessExecutionRequest(request.runId(), builder.command(),
                             request.workingDirectory(), builder.environment(), request.timeoutSeconds(),

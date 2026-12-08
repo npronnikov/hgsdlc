@@ -8,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.RunGitCommandRunner;
@@ -204,6 +205,20 @@ class ManagedWorkerExecutionTest {
                 finishWriter.complete(null);
                 write.get(3, TimeUnit.SECONDS);
                 assertTrue(groups.stopRun(run, Duration.ofSeconds(2)));
+                Path lateOutput = volume.resolve("late-output");
+                var processAdapter = new DefaultProcessExecutionAdapter(mock(ExecutionRunRepository.class), groups);
+                assertThrows(ProcessCancelledException.class, () -> processAdapter.execute(new ProcessExecutionRequest(
+                        run, List.of("/bin/true"), volume, 10, lateOutput.resolve("stdout"),
+                        lateOutput.resolve("stderr"), true)));
+                assertFalse(Files.exists(lateOutput));
+
+                Path lateAcp = volume.resolve("late-acp");
+                var settings = mock(SettingsService.class);
+                when(settings.getRuntimeAgentLaunchCommand("qwen")).thenReturn("/bin/true");
+                var launcher = new AcpProcessLauncher(settings, new ObjectMapper(), groups);
+                assertThrows(AcpRuntimeException.class, () -> launcher.start("qwen", lateAcp, run,
+                        List.of(), Map.of(), Duration.ofSeconds(1)));
+                assertFalse(Files.exists(lateAcp));
                 assertEquals(List.of(sibling), tickets.readAll().stream().map(LaunchTicket::runId).toList());
                 assertTrue(second.isAlive());
             } finally {

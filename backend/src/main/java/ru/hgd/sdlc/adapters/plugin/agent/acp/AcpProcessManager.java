@@ -138,11 +138,18 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             String mcpConfigFingerprint,
             Path stderrDumpPath
     ) {
-        // This check shares the process monitor with stop(), including when
-        // a worker retries an ACP call after cancellation closed the connection.
-        if (runRepository.findById(run.getId()).map(RunEntity::getStatus).orElse(null) == RunStatus.CANCELLED) {
+        var status = runRepository.findById(run.getId()).map(RunEntity::getStatus).orElse(null);
+        if (status == RunStatus.CANCELLED || status == RunStatus.STOPPING) {
             throw new AcpRuntimeException("RUN_CANCELLED", "Run cancelled by user");
         }
+        try (var writer = processLauncher.enterWriter(run.getId())) {
+            return ensureRunProcessLocked(run, codingAgent, additionalCliArgs, environment, mcpConfigFingerprint,
+                    stderrDumpPath);
+        }
+    }
+
+    private AcpRunProcess ensureRunProcessLocked(RunEntity run, String codingAgent, List<String> additionalCliArgs,
+            Map<String, String> environment, String mcpConfigFingerprint, Path stderrDumpPath) {
         if (unconfirmedStops.containsKey(run.getId())) throw unconfirmedStops.get(run.getId());
         String normalizedFingerprint = TextUtil.trimToNull(mcpConfigFingerprint) == null ? "" : mcpConfigFingerprint;
         AcpRunProcess existing = processes.get(run.getId());
