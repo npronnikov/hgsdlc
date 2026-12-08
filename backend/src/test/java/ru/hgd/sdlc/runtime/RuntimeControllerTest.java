@@ -1885,6 +1885,28 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void stoppingStatusRemainsVisibleInTheRunListAndCounts() throws Exception {
+        var stopping = persistRun(project, "stop-flow@1.0", Instant.now(), RunStatus.RUNNING, false, "admin");
+        persistRun(project, "running-flow@1.0", Instant.now().minusSeconds(1), RunStatus.RUNNING, false, "admin");
+        jdbcTemplate.update("UPDATE runs SET status = 'STOPPING' WHERE id = ?", stopping.getId());
+
+        mockMvc.perform(get("/api/runs")
+                        .param("status", "stopping")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].run_id").value(stopping.getId().toString()))
+                .andExpect(jsonPath("$.data[0].status").value("stopping"));
+
+        mockMvc.perform(get("/api/runs/count")
+                        .param("status", "stopping")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.count").value(1))
+                .andExpect(jsonPath("$.data.by_status.stopping").value(1));
+    }
+
+    @Test
     void runListCountAndCreatorsAreTeamScopedForTeamUser() throws Exception {
         var team = createTeam("run-list-scope");
         String teamToken = teamUserToken(team.getId(), TeamRole.TEAM_MEMBER);

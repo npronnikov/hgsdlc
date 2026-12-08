@@ -14,6 +14,7 @@ public enum RunStatus {
     // Ран припаркован на узле external_gate: ждёт терминального результата
     // внешней системы (polling или callback); work-ветки живые, ран активен
     WAITING_EXTERNAL_GATE,
+    STOPPING,
     CRASHED,
     COMPLETED,
     FAILED,
@@ -30,7 +31,8 @@ public enum RunStatus {
             // PR-группа открыта, ждёт ручного мёрджа в SCM-хосте: work-ветки ещё «живые»,
             // поэтому ран активен и блокирует параллельные запуски/оверлап расписаний
             AWAITING_MERGE,
-            WAITING_EXTERNAL_GATE
+            WAITING_EXTERNAL_GATE,
+            STOPPING
     );
     private static final List<RunStatus> TERMINAL_STATUSES = List.of(
             COMPLETED,
@@ -55,7 +57,8 @@ public enum RunStatus {
     );
     private static final List<RunStatus> WORKSPACE_BUSY_STATUSES = List.of(
             RUNNING,
-            QUEUED
+            QUEUED,
+            STOPPING
     );
     private static final List<RunStatus> FAILED_STATUSES = List.of(
             FAILED,
@@ -71,7 +74,8 @@ public enum RunStatus {
             HUMAN_TAKEOVER,
             WAITING_PUBLISH,
             AWAITING_MERGE,
-            WAITING_EXTERNAL_GATE
+            WAITING_EXTERNAL_GATE,
+            STOPPING
     );
 
     public static List<RunStatus> activeStatuses() {

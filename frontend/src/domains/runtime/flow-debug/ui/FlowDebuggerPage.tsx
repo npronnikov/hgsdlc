@@ -382,7 +382,7 @@ export function FlowDebuggerPage(): JSX.Element {
         runCrashed={run?.status === 'crashed' && !hasRunStartFailure(run)}
         canContinueFromNode={Boolean(selectedNodeId && selectedNodeExec) && !hasRunStartFailure(run)}
         starting={starting}
-        stopping={stopping}
+        stopping={stopping || run?.status === 'stopping'}
         recovering={recovering}
         publishing={publishing}
         hasPublicationRequest={hasPublicationRequest}

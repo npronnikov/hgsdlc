@@ -465,7 +465,8 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       </Space>
     ),
   } : null;
-  const canStopRun = isRunActive(run.status);
+  const runIsActive = isRunActive(run.status);
+  const canStopRun = runIsActive && run.status !== 'stopping';
 
   const centerTabs = [
     { key: 'graph', label: t('runConsole.panelGraph') },
@@ -624,7 +625,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                       activeNodeId={run.current_node_id}
                       selectedNodeId={selectedNodeId}
                       focusRequest={graphFocusRequest?.runId === runId ? graphFocusRequest : null}
-                      isActive={canStopRun}
+                      isActive={runIsActive}
                       onNodeClick={handleNodeClick}
                       initialDirection="TB"
                     />

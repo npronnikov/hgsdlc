@@ -369,14 +369,19 @@ describe('FlowDebuggerPage — URL sync of panel selections', () => {
     expect(screen.getByTestId('new-run-form')).toBeInTheDocument();
   });
 
-  it('keeps the new run form closed when stopping fails', async () => {
+  it.each(['pending', 'failed'])('keeps the new run form closed when Stop is %s', async (outcome) => {
     runDraftModalMock.Component = ({ open }) => open ? <div data-testid="new-run-form" /> : null;
     vi.mocked(debugApi.loadDebugRuns).mockResolvedValue([{ run_id: 'run-1', status: 'running' }] as never);
     vi.mocked(useRunPolling).mockReturnValue({
       run: { run_id: 'run-1', status: 'running' }, nodeExecutions: [], isActive: true,
       loading: false, error: null, refresh: vi.fn(),
     } as never);
-    vi.mocked(runConsoleApi.cancelRun).mockRejectedValue(new Error('stop failed'));
+    const cancel = vi.mocked(runConsoleApi.cancelRun);
+    if (outcome === 'pending') {
+      cancel.mockResolvedValue({ status: 'stopping' });
+    } else {
+      cancel.mockRejectedValue(new Error('stop failed'));
+    }
     const confirm = vi.spyOn(Modal, 'confirm').mockReturnValue({ destroy: vi.fn(), update: vi.fn() } as never);
     renderPage('/flow-debug?flowId=my-flow', { current: null });
     await waitFor(() => screen.getByTestId(TESTIDS.flowDebug.runsRow));

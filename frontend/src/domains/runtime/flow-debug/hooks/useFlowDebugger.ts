@@ -925,12 +925,13 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     if (!selectedRunId) return false;
     setStopping(true);
     try {
-      await cancelRun(selectedRunId);
-      message.success(t('flowDebug.toastRunStopped'));
+      const response = await cancelRun(selectedRunId);
+      const stopPending = response?.status === 'stopping';
+      message.success(t(stopPending ? 'flowDebug.toastRunStopRequested' : 'flowDebug.toastRunStopped'));
       await refresh();
       await refreshDebugRuns();
       if (continuationNodeId) await refreshContinuationOptions();
-      return true;
+      return !stopPending;
     } catch (err) {
       message.errorFrom(err, t('flowDebug.toastFailedStopRun'));
       return false;
