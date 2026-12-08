@@ -1,5 +1,5 @@
 import { lazy, type ComponentType } from 'react';
-import { Navigate, Route, Routes, useParams } from 'react-router-dom';
+import { Navigate, Route, Routes, useMatch, useParams } from 'react-router-dom';
 import {
   RequireAuth,
   RequirePermission,
@@ -93,6 +93,7 @@ function LegacyProjectRulesRedirect(): JSX.Element {
 }
 
 export function AppRoutes(): JSX.Element {
+  const clarificationRoute = useMatch('/gate-clarification');
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
@@ -103,7 +104,7 @@ export function AppRoutes(): JSX.Element {
         element={
           <RequireAuth>
             <AppShell />
-            <AssistantOverlay />
+            <AssistantOverlay hidden={Boolean(clarificationRoute)} />
           </RequireAuth>
         }
       >
@@ -247,6 +248,7 @@ export function AppRoutes(): JSX.Element {
         <Route path="gates-inbox" element={<GatesInboxPage />} />
         <Route path="gate-input" element={<HumanGatePage />} />
         <Route path="gate-approval" element={<HumanGatePage />} />
+        <Route path="gate-clarification" element={<HumanGatePage />} />
         <Route path="human-gate" element={<HumanGatePage />} />
         <Route path="audit-runtime" element={<AuditRuntimePage />} />
         <Route path="audit-agent" element={<AuditAgentPage />} />

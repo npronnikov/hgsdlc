@@ -20,6 +20,7 @@ import ru.hgd.sdlc.application.execution.service.RunGateOrchestrationService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -78,6 +79,7 @@ class RunStepServiceTest {
                 aiNodeExecutionService,
                 commandNodeExecutionService,
                 acpProcessLifecyclePort,
+                new RunWorkflowLockService(),
                 128
         );
     }
@@ -182,6 +184,7 @@ class RunStepServiceTest {
                 aiNodeExecutionService,
                 commandNodeExecutionService,
                 acpProcessLifecyclePort,
+                new RunWorkflowLockService(),
                 3
         );
 
@@ -440,7 +443,7 @@ class RunStepServiceTest {
         RunStepService oneStep = new RunStepService(runRepository, nodeExecutionRepository, runStateTxService,
                 nodeExecutionTxService, auditTxService, new ObjectMapper(), nodeExecutionRouter, jsonPayloads,
                 checkpointService, revisitOrchestrationService, runGateOrchestrationService,
-                aiNodeExecutionService, commandNodeExecutionService, acpProcessLifecyclePort, 1);
+                aiNodeExecutionService, commandNodeExecutionService, acpProcessLifecyclePort, new RunWorkflowLockService(), 1);
 
         oneStep.processRunStep(runId);
 

@@ -27,6 +27,7 @@ export type ViewMode = 'diff' | 'file';
 
 interface LoadViewOptions {
   background?: boolean;
+  throwOnError?: boolean;
 }
 
 type ViewData = DiffResult & FileData;
@@ -44,6 +45,8 @@ export interface UseCodeWorkbenchArgs {
   refreshKey?: number;
   backgroundRefreshEnabled?: boolean;
   editMode?: EditMode;
+  /** Restore buffered drafts when their gate remounts the workbench. */
+  initialBuffer?: Record<string, string>;
   focusPath?: string;
   resolveFocusOpenMode?: (args: {
     path: string;
@@ -65,6 +68,7 @@ export interface UseCodeWorkbenchResult {
   viewError: string;
   openDiff: (path: string) => void;
   openFile: (path: string) => Promise<void>;
+  reloadSource: () => Promise<void>;
   isDirty: boolean;
   editedContent: string;
   editedByPath: Record<string, string>;
@@ -80,6 +84,7 @@ export function useCodeWorkbench({
   refreshKey = 0,
   backgroundRefreshEnabled = true,
   editMode = 'readonly',
+  initialBuffer,
   focusPath,
   resolveFocusOpenMode,
 }: UseCodeWorkbenchArgs): UseCodeWorkbenchResult {
@@ -99,7 +104,7 @@ export function useCodeWorkbench({
   const [viewVersion, setViewVersion] = useState(0);
   const [viewLoading, setViewLoading] = useState(false);
   const [viewError, setViewError] = useState('');
-  const [editedByPath, setEditedByPath] = useState<Record<string, string>>({});
+  const [editedByPath, setEditedByPath] = useState<Record<string, string>>(() => initialBuffer ?? {});
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const requestRef = useRef(0);
@@ -277,8 +282,9 @@ export function useCodeWorkbench({
   );
 
   const openFile = useCallback(
-    (path: string, { background = false }: LoadViewOptions = {}) => {
-      if (activeSourceRef.current !== sourceIdentity) return Promise.resolve();
+    (path: string, { background = false, throwOnError = false }: LoadViewOptions = {}) => {
+      if (activeSourceRef.current !== sourceIdentity) return throwOnError
+        ? Promise.reject(new Error('Source changed while reloading')) : Promise.resolve();
       const reqId = ++requestRef.current;
       const epoch = backgroundEpochRef.current;
       const editRevision = editRevisionRef.current;
@@ -301,6 +307,8 @@ export function useCodeWorkbench({
             (epoch === backgroundEpochRef.current && editRevision === editRevisionRef.current))) {
             applyLoadedView(data as ViewData, background);
             setViewError('');
+          } else if (throwOnError) {
+            throw new Error('Source changed while reloading');
           }
         })
         .catch((error: unknown) => {
@@ -308,6 +316,7 @@ export function useCodeWorkbench({
             setViewData(null);
             setViewError((error as Error)?.message || 'Failed to load file');
           }
+          if (throwOnError) throw error;
         })
         .finally(() => {
           if (backgroundRequestRef.current === reqId) backgroundRequestRef.current = null;
@@ -321,6 +330,12 @@ export function useCodeWorkbench({
     },
     [dataSource, applyLoadedView, sourceIdentity],
   );
+
+  const reloadSource = useCallback(async () => {
+    const path = selectedPathRef.current;
+    if (!path) throw new Error('No Source selected');
+    await openFile(path, { throwOnError: true });
+  }, [openFile]);
 
   // На refreshKey переоткрываем активный файл/дифф, но НЕ трогаем файл с
   // несохранённой правкой.
@@ -475,6 +490,7 @@ export function useCodeWorkbench({
     viewError,
     openDiff,
     openFile,
+    reloadSource,
     isDirty,
     editedContent,
     editedByPath,

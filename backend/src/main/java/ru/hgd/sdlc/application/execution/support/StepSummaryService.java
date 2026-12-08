@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
+import ru.hgd.sdlc.domain.catalog.workflow.StepSummaryFile;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -22,7 +23,6 @@ import java.nio.file.Path;
 public class StepSummaryService {
 
     private static final Logger log = LoggerFactory.getLogger(StepSummaryService.class);
-    private static final String STEP_SUMMARY_FILE_NAME = "step-summary.json";
     private static final String STEP_SUMMARY_AI_SCHEMA_PATH = "schemas/step-summary-ai.schema.json";
     private static final String STEP_SUMMARY_COMMAND_SCHEMA_PATH = "schemas/step-summary-command.schema.json";
     private static final String STEP_SUMMARY_HUMAN_INPUT_SCHEMA_PATH = "schemas/step-summary-human-input.schema.json";
@@ -57,7 +57,7 @@ public class StepSummaryService {
     }
 
     public Path resolveStepSummaryPath(RunEntity run, NodeExecutionEntity execution) {
-        return runWorkspacePaths.resolveNodeExecutionRoot(run, execution).resolve(STEP_SUMMARY_FILE_NAME);
+        return runWorkspacePaths.resolveNodeExecutionRoot(run, execution).resolve(StepSummaryFile.NAME);
     }
 
     public void validateStepSummaryOrThrow(String stepSummaryJson, String nodeKind, String nodeId, int attemptNo) {
@@ -146,7 +146,7 @@ public class StepSummaryService {
         }
     }
 
-    private String extractStepSummaryFromStdout(String stdout) {
+    public String extractStepSummaryFromStdout(String stdout) {
         if (stdout == null) {
             return null;
         }

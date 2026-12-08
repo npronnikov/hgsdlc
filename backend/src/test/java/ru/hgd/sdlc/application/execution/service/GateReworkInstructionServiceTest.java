@@ -48,11 +48,10 @@ class GateReworkInstructionServiceTest {
     }
 
     @Test
-    void inputGateStillUsesExistingCompositionWhenFlagIsTrue() {
+    void inputGateUsesExplicitInstructionVerbatimWhenFlagIsTrue() {
         var gate = GateInstanceEntity.builder().gateKind(GateKind.HUMAN_INPUT).build();
         var command = new ReworkGateCommand(1L, null, "input request", true, "new_session", List.of(), true);
         String instruction = service.build(gate, command, GateDecisionExecution.human("owner"), comments);
-        assertTrue(instruction.contains("input request"));
-        assertTrue(instruction.contains("unchecked general discussion"));
+        assertEquals(command.instruction(), instruction);
     }
 }

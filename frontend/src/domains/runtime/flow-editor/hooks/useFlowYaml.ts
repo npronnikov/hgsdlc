@@ -110,7 +110,7 @@ const EMITTER_MANAGED_NODE_KEYS = new Set([
   'produced_artifacts', 'expected_mutations', 'adapter', 'rawNode',
 ]);
 
-const AI_ONLY_MANAGED_KEYS = new Set(['model', 'routing_type', 'retry_policy']);
+const AI_ONLY_MANAGED_KEYS = new Set(['model', 'routing_type', 'retry_policy', 'clarification']);
 
 /**
  * Passthrough неуправляемых ключей сырого YAML-узла (data.rawNode): сериализуем пару
@@ -246,6 +246,11 @@ export function buildFlowYamlFromGraph(
     });
     if (nodeKind === 'ai') {
       lines.push(`    routing_type: ${aiRoutingType}`);
+      const clarification = data.clarification ?? data.rawNode?.clarification;
+      if (clarification !== undefined) {
+        const yaml = stringifyYaml({ clarification }, { lineWidth: 0, version: '1.1' }).trimEnd();
+        yaml.split('\n').forEach((line) => lines.push(`    ${line}`));
+      }
     }
     if (nodeKind === 'ai' && data.retryPolicy) {
       const attempts = Number.parseInt(String(data.retryPolicy.attempts), 10);

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Button, Card, Col, Empty, Input, Row, Select, Space, Table, Typography } from 'antd';
 import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
 import { HeaderActionsPortal } from '@app/shell';
-import { StatusTag } from '@shared/index';
+import { StatusTag, usePageNavigation } from '@shared/index';
 import { formatDate, normalizeSearch } from '@domains/runtime/lib';
 import { useGatesInbox } from '../hooks';
 import { getGateDetailPath } from '@shared/lib/runRoutes';
@@ -47,7 +47,7 @@ function buildSearchParams({
 
 export function GatesInboxPage(): JSX.Element {
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  const navigation = usePageNavigation();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialSearchText = searchParams.get('search') || '';
   const initialStatusFilter = normalizeOptional(searchParams.get('status'));
@@ -73,8 +73,11 @@ export function GatesInboxPage(): JSX.Element {
 
   const gateKindOptions = useMemo(() => {
     const set = new Set(gates.map((item) => item.gate_kind).filter(Boolean));
-    return Array.from(set).map((value) => ({ value, label: value.replace(/_/g, ' ') }));
-  }, [gates]);
+    return Array.from(set).map((value) => ({
+      value,
+      label: value === 'ai_clarification' ? t('clarification.title') : value.replace(/_/g, ' '),
+    }));
+  }, [gates, t]);
 
   const roleOptions = useMemo(() => {
     const set = new Set(gates.map((item) => item.assignee_role).filter(Boolean));
@@ -129,9 +132,10 @@ export function GatesInboxPage(): JSX.Element {
     {
       title: t('inbox.colQueue'),
       key: 'queue',
+      width: 280,
       render: (_: unknown, gate: any): ReactNode => (
         <div className="gates-inbox-project-cell">
-          <div className="gates-inbox-project-main">{gate.project_name || '—'}</div>
+          <Link className="gates-inbox-project-main hg-object-link" to={getGateDetailPath(gate)} aria-label={gate.project_name || gate.node_id}>{gate.project_name || '—'}</Link>
           <div className="gates-inbox-project-meta">
             <span className="mono">{gate.node_id}</span>
             <span>{gate.flow_canonical_name || t('inbox.flowUnavailable')}</span>
@@ -284,14 +288,13 @@ export function GatesInboxPage(): JSX.Element {
           rowKey="gate_id"
           loading={loading}
           tableLayout="fixed"
-          scroll={{ x: 980 }}
+          scroll={{ x: 1440 }}
           locale={{ emptyText: <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t('inbox.noGatesMatch')} /> }}
           rowClassName={(record: any) => `gates-inbox-row gates-inbox-row-${record.gate_kind || 'unknown'}`}
           onRow={(record: any) => ({
-            onClick: () => {
-              navigate(getGateDetailPath(record));
-            },
+            ...navigation(getGateDetailPath(record)),
             'data-testid': 'gates-inbox-row',
+            'data-gate-id': record.gate_id,
             style: { cursor: 'pointer' },
           })}
         />

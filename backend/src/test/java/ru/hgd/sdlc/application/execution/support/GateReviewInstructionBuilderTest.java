@@ -77,6 +77,26 @@ class GateReviewInstructionBuilderTest {
         assertTrue(builder.build(null, List.of(comment(1, "Feedback", Instant.EPOCH))).contains("Feedback"));
     }
 
+    @Test
+    void artifactDiscussionIncludesSavedSourceRevisionAndProducerWithoutGitMetadata() {
+        var root = GateReviewCommentEntity.builder().id(new UUID(0, 1)).createdAt(Instant.EPOCH)
+                .contextType("RUN_ARTIFACT").artifactPath(".hgsdlc/nodes/analyze/attempt-2/report.md")
+                .artifactContentSha256("c".repeat(64)).producerNodeId("analyze")
+                .producerNodeExecutionId(new UUID(0, 9)).producerAttemptNo(2)
+                .startLine(2).startColumn(3).endLine(4).endColumn(7)
+                .selectedText("saved excerpt").authorUsername("alice").authorRole("QA").body("repair").build();
+        String instruction = builder.build(null, List.of(root));
+        assertTrue(instruction.contains("Historical source"));
+        assertTrue(instruction.contains("current attempt's declared output"));
+        for (String value : List.of(root.getArtifactPath(), "c".repeat(64), "analyze", "Attempt: 2",
+                new UUID(0, 9).toString(), "2:3-4:7", "> saved excerpt", "alice (QA)", "> repair")) {
+            assertTrue(instruction.contains(value), value);
+        }
+        for (String value : List.of("Repository:", "Side:", "Base SHA:", "Head SHA:", "General discussion")) {
+            assertFalse(instruction.contains(value), value);
+        }
+    }
+
     private GateReviewCommentEntity comment(int id, String body, Instant createdAt) {
         return GateReviewCommentEntity.builder().id(new UUID(0, id)).createdAt(createdAt)
                 .repositoryAlias("api").filePath("src/main.ts").diffSide("HEAD")

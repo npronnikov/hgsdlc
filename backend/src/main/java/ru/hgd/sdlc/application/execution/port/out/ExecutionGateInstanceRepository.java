@@ -11,6 +11,10 @@ import java.util.UUID;
 public interface ExecutionGateInstanceRepository {
     Optional<GateInstanceEntity> findById(UUID id);
 
+    Optional<UUID> findRunIdByGateId(UUID id);
+
+    Optional<GateInstanceEntity> findByNodeExecutionIdAndClarificationTurn(UUID executionId, int turn);
+
     Optional<GateInstanceEntity> findByIdAndProjectTeamId(UUID id, UUID teamId);
 
     /** Shared lifecycle guard. Must be acquired in an outer transaction before slot access. */

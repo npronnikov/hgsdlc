@@ -228,7 +228,8 @@ public class RuntimeRestMapper {
                 gate.getGateKind().name().toLowerCase(),
                 gate.getStatus().name().toLowerCase(),
                 gate.getAssigneeRole(),
-                parseJson(gate.getPayloadJson()),
+                gate.getGateKind() == ru.hgd.sdlc.domain.execution.GateKind.AI_CLARIFICATION
+                        ? null : parseJson(gate.getPayloadJson()),
                 gate.getOpenedAt(),
                 gate.getClosedAt(),
                 gate.getResourceVersion(),
@@ -392,7 +393,10 @@ public class RuntimeRestMapper {
                 result.filePath(),
                 result.baseSha(),
                 result.headSha(),
-                result.workingTree()
+                result.workingTree(), result.artifactContext() == null ? null : new RuntimeController.ArtifactContextResponse(
+                        result.artifactContext().workspacePath(), result.artifactContext().contentSha256(),
+                        result.artifactContext().producerNodeId(), result.artifactContext().producerNodeExecutionId(),
+                        result.artifactContext().producerAttemptNo())
         );
     }
 

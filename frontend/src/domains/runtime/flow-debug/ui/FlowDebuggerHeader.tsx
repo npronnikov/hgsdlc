@@ -11,7 +11,6 @@
  */
 
 import { Alert, Button, Dropdown, Space, Tooltip, type MenuProps } from 'antd';
-import { useNavigate } from 'react-router-dom';
 import {
   AppstoreOutlined,
   CloudUploadOutlined,
@@ -24,7 +23,7 @@ import {
   RollbackOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
-import { TESTIDS } from '@shared/index';
+import { RouterButton, TESTIDS } from '@shared/index';
 import { HeaderActionsPortal } from '@app/shell';
 import { buildPanelsDropdownMenu } from '@domains/runtime/lib';
 
@@ -66,7 +65,6 @@ export interface FlowDebuggerHeaderProps {
 
 export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const {
     selectedProjectId,
     debugCanonicalName, hasDraft, baseFlowId, draftPublishedEndState,
@@ -146,12 +144,12 @@ export function FlowDebuggerHeader(props: FlowDebuggerHeaderProps): JSX.Element 
                 message={t('flowDebug.alertDraftPublished')}
                 style={{ padding: '2px 8px', margin: 0 }}
               />
-              <Button
+              <RouterButton
                 type="primary"
-                onClick={() => navigate(`/flows/${encodeURIComponent(baseFlowId)}`)}
+                to={`/flows/${encodeURIComponent(baseFlowId)}`}
               >
                 {t('flowDebug.btnOpenFlowEditor')}
-              </Button>
+              </RouterButton>
             </>
           )}
           <Dropdown trigger={['click']} menu={viewsMenu}>

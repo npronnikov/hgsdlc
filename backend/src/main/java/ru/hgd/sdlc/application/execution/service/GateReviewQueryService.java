@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.execution.result.*;
 import ru.hgd.sdlc.application.execution.support.*;
 import ru.hgd.sdlc.domain.auth.*;
+import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.shared.*;
 
@@ -55,7 +56,8 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
         approvalContract.requireRun(run);
         approvalContract.requireGate(gate);
         if (gate.getGateKind() != GateKind.HUMAN_APPROVAL) throw new ValidationException("Review requires human_approval");
-        var node = decisions.requireNode(decisions.parseFlowSnapshot(run), gate.getNodeId());
+        var flow = decisions.parseFlowSnapshot(run);
+        var node = decisions.requireNode(flow, gate.getNodeId());
         if (!"human_approval".equals(decisions.normalizeNodeKind(node))
                 || !HumanApprovalContract.assignee(node).name().equals(gate.getAssigneeRole())) {
             throw new ValidationException("Approval gate does not match its launch snapshot");
@@ -73,6 +75,11 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
             return true;
         });
         boolean takeover = allowed(() -> { policy.requireTakeoverAction(gate, run, actor); return true; });
+        String reworkTarget = node.getHandlerTransition(TransitionName.ON_REWORK);
+        boolean reworkResumeAvailable = assignee && reworkTarget != null && allowed(() -> {
+            decisions.requireReworkResumeAvailable(run, flow, reworkTarget);
+            return true;
+        });
         boolean start = assignee && gate.getStatus() == GateStatus.AWAITING_ASSIGNEE_DECISION
                 && cycle == null && !HumanApprovalContract.reviewers(node).isEmpty()
                 && allowed(() -> { policy.requireReviewExecution(gate, run); return true; });
@@ -109,7 +116,8 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
                         reviewerSlot == null ? null : reviewerSlot.getId(),
                         reviewerSlot == null ? null : reviewerSlot.getResourceVersion()),
                 new GateReviewReadResult.CommentSummary(history.size(), history.isEmpty() ? null
-                        : history.get(history.size() - 1).getCreatedAt()), roleCandidates.resolve(run, participantRoles), assigneeRoles);
+                        : history.get(history.size() - 1).getCreatedAt()), roleCandidates.resolve(run, participantRoles),
+                assigneeRoles, reworkResumeAvailable);
     }
 
     private boolean allowed(Supplier<Boolean> action) {

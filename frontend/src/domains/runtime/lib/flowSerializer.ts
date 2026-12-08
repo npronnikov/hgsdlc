@@ -488,6 +488,13 @@ export function roleAssignmentsFromData(data: FlowNodeData): Record<string, unkn
 
 export function toNodeData(node: RawNode, isStart: boolean): FlowNodeData {
   const kind = normalizeNodeKind(node);
+  const rawClarification = node.clarification;
+  const clarification = kind === 'ai' && rawClarification && typeof rawClarification === 'object'
+    && !Array.isArray(rawClarification)
+    && Object.keys(rawClarification).every((key) => key === 'enabled' || key === 'assignee')
+    && 'enabled' in rawClarification && typeof rawClarification.enabled === 'boolean'
+    && (!('assignee' in rawClarification) || typeof rawClarification.assignee === 'string')
+    ? rawClarification as FlowNodeData['clarification'] : undefined;
   const approvalAssignments = kind === 'human_approval' ? {
     ...(Object.hasOwn(node, 'assignee') ? { assignee: node.assignee as string } : {}),
     ...(Object.hasOwn(node, 'reviewers') ? { reviewers: node.reviewers as string[] } : {}),
@@ -567,6 +574,7 @@ export function toNodeData(node: RawNode, isStart: boolean): FlowNodeData {
     skillRefs: (node.skill_refs ?? node.skillRefs ?? []) as string[],
     subagentRefs: (node.subagent_refs ?? node.subagentRefs ?? []) as string[],
     mcpRefs: (node.mcp_refs ?? node.mcpRefs ?? []) as string[],
+    clarification,
     allowedRoles: kind === 'human_input'
       ? (Object.hasOwn(node, 'allowed_roles') ? node.allowed_roles : node.allowedRoles) as string[] | undefined
       : undefined,

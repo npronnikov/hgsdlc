@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
@@ -109,6 +110,9 @@ public class RunPrStateService {
         String gitUsername = providerConfig == null ? null : providerConfig.getUsername();
         List<RunPrStateView> states = new ArrayList<>(repositories.size());
         for (RunRepositoryEntity repository : repositories) {
+            if (repository.getPrStatus() == RunPublishStatus.SKIPPED) {
+                continue;
+            }
             if (TextUtil.trimToNull(repository.getPrUrl()) == null || token == null
                     || apiBaseUrl == null || apiBaseUrl.isBlank()) {
                 states.add(unavailable(repository));

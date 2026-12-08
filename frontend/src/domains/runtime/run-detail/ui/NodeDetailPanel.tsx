@@ -16,9 +16,10 @@
  * только делегирует в hooks/use*.
  */
 
-import { memo, useCallback, useState, type ReactNode } from 'react';
+import { memo, useCallback, useState, type CSSProperties, type ReactNode } from 'react';
 import { Descriptions, Space, Spin, Table, Tabs, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
+import { GateClarificationHistory } from '@domains/runtime/gate';
 import type { TFunction } from 'i18next';
 import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 import {
@@ -51,7 +52,7 @@ import { RunInfoTab, RunTakeoverTab } from './RunInfoTab';
 
 const { Text } = Typography;
 
-type TabItem = { key: string; label: string; children: ReactNode };
+type TabItem = { key: string; label: string; children: ReactNode; style?: CSSProperties };
 
 function renderNodeTokenUsage(tokenUsage: Record<string, unknown> | null | undefined, t: TFunction): ReactNode {
   if (!tokenUsage) {
@@ -592,6 +593,13 @@ const copyFullUserRequest = useCallback(async (): Promise<void> => {
       : []),
     { key: 'log', label: t('runDetail.tabLog'), children: logTab },
     { key: 'info', label: t('runDetail.tabInfo'), children: infoTab },
+    ...(isAiNode && runId && nodeExecution?.node_execution_id ? [{
+      key: 'clarifications',
+      label: t('clarification.history'),
+      style: { overflowY: 'auto' } satisfies CSSProperties,
+      children: <GateClarificationHistory runId={runId} executionId={nodeExecution.node_execution_id}
+        revision={run?.resource_version} onAnswered={onRunUpdated} />,
+    }] : []),
     { key: 'audit', label: t('runDetail.tabAudit'), children: auditTab },
   ];
 

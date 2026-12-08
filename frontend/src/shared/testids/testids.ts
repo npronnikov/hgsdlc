@@ -20,6 +20,11 @@ export const TESTIDS = {
     reworkReviewOpen: 'gate-rework-review-open', // вариант «Ревью» в подменю rework
     reworkInstruction: 'gate-rework-instruction',
     reworkConfirm: 'gate-rework-confirm',
+    reworkPreview: 'gate-rework-preview',
+    commentBody: 'gate-comment-body',
+    commentSave: 'gate-comment-save',
+    commentReplyBody: 'gate-comment-reply-body',
+    commentReplySend: 'gate-comment-reply-send',
     takeoverStart: 'gate-takeover-start',
     takeoverEnd: 'gate-takeover-end',
     takeoverConfirm: 'gate-takeover-confirm',

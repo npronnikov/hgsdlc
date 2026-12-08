@@ -1,8 +1,9 @@
+import { RouterButton, usePageNavigation } from '@shared/index';
 import { useMemo } from 'react';
 import { Alert, Button, Card, Empty, Select, Spin, Table, Typography } from 'antd';
 import { CheckCircleOutlined, ClockCircleOutlined, ExperimentOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import { useBenchmarkRegistry } from '../hooks/useBenchmarkRegistry';
@@ -13,7 +14,7 @@ import './benchmark.css';
 export function BenchmarkRegistryPage(): JSX.Element {
   const { t, i18n } = useTranslation();
   const dateLocale = i18n.resolvedLanguage?.startsWith('ru') ? 'ru-RU' : 'en-US';
-  const navigate = useNavigate();
+  const navigation = usePageNavigation();
   const { projects, benchmarks, projectId, setProjectId, loading, error, load } = useBenchmarkRegistry();
 
   const filtered = useMemo(() => projectId ? benchmarks.filter((item) => item.projectId === projectId) : benchmarks, [benchmarks, projectId]);
@@ -45,9 +46,9 @@ export function BenchmarkRegistryPage(): JSX.Element {
 
   return <div className="bm-page bm-viewport-page">
     <HeaderActionsPortal>
-      <Button className="bm-primary" type="primary" onClick={() => navigate('/benchmark/new')}>
+      <RouterButton className="bm-primary" type="primary" to="/benchmark/new">
         {t('benchRebuild.newRun')}
-      </Button>
+      </RouterButton>
     </HeaderActionsPortal>
     {error && <Alert type="error" showIcon message={error} action={<Button onClick={() => void load()}>{t('common.retry')}</Button>} />}
     <div className="bm-stats">
@@ -74,7 +75,7 @@ export function BenchmarkRegistryPage(): JSX.Element {
       style={{ width: 220 }} value={projectId} onChange={setProjectId} options={projects.map((project) => ({ value: project.id, label: project.name }))} />}>
       {loading ? <div className="bm-loading"><Spin /></div> : filtered.length ?
         <Table rowKey="id" dataSource={filtered} columns={columns} pagination={{ pageSize: 10 }} scroll={{ x: 950, y: '100%' }}
-          onRow={(benchmark) => ({ onClick: () => navigate(`/benchmark/${benchmark.id}`), className: 'bm-click-row' })} /> :
+          onRow={(benchmark) => ({ ...navigation(`/benchmark/${benchmark.id}`), className: 'bm-click-row' })} /> :
         <Empty description={t('benchRebuild.noRuns')} />}
     </Card>
   </div>;

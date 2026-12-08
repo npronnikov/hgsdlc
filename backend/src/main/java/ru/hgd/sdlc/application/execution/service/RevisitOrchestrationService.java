@@ -221,15 +221,10 @@ public class RevisitOrchestrationService {
             throw new ValidationException("revisit target must be ai or command: " + targetNodeId);
         }
 
-        RevisitWorkspaceService.PreparedRevisit preparedRevisit = revisitWorkspaceService.prepareRevisit(
-                run,
-                nodeExecutionId,
-                targetNodeId,
-                decision.keepChanges(),
-                checkpoint
-        );
-        runStateTxService.commitGateReworkTransition(
-                new RunStateTxService.GateReworkTransitionCommand(
+        RevisitWorkspaceService.PreparedRevisit preparedRevisit = expectedGateKind == GateKind.HUMAN_INPUT
+                ? revisitWorkspaceService.prepareInputGateRework(run, nodeExecutionId, targetNodeId, decision.keepChanges())
+                : revisitWorkspaceService.prepareRevisit(run, nodeExecutionId, targetNodeId, decision.keepChanges(), checkpoint);
+        var transition = new RunStateTxService.GateReworkTransitionCommand(
                         run.getId(),
                         gateId,
                         nodeExecutionId,
@@ -257,8 +252,12 @@ public class RevisitOrchestrationService {
                         expectedRunVersion,
                         expectedNodeExecutionVersion,
                         expectedNodeKind
-                ), actor
-        );
+                );
+        if (expectedGateKind == GateKind.HUMAN_INPUT) {
+            runStateTxService.commitInputGateReworkTransition(transition, actor);
+        } else {
+            runStateTxService.commitGateReworkTransition(transition, actor);
+        }
     }
 
     private NodeModel requireTargetNode(RunEntity run, String nodeId) {

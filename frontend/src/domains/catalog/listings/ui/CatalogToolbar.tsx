@@ -13,10 +13,10 @@
  * catalog-toolbar catalog-toolbar-inline, catalog-toolbar-search, catalog-toolbar-select.
  */
 
-import { Button, Input, Select, Space } from 'antd';
+import { Input, Select, Space } from 'antd';
 import type { CSSProperties } from 'react';
 import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
+import { RouterButton } from '@shared/index';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import { CATALOG_SCOPE_OPTIONS, normalizeCatalogScopes } from '../model/listingState';
@@ -53,7 +53,6 @@ export interface CatalogToolbarProps {
 export function CatalogToolbar(props: CatalogToolbarProps): JSX.Element {
   const { kind, filters, onFiltersChange, codingAgents, canManageCatalog } = props;
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const searchTestId = kind === 'subagents' ? 'catalog-rule-search' : undefined;
   const actionsSpaceStyle: CSSProperties | undefined = kind === 'subagents' ? undefined : undefined;
   const actionsSpaceClassName = kind === 'subagents' ? 'catalog-toolbar-actions' : undefined;
@@ -96,9 +95,9 @@ export function CatalogToolbar(props: CatalogToolbarProps): JSX.Element {
           </div>
           <Space className={actionsSpaceClassName} style={actionsSpaceStyle}>
             {canManageCatalog ? (
-              <Button type="primary" icon={<PlusOutlined />} onClick={() => navigate(`/${kind}/create`)}>
+              <RouterButton type="primary" icon={<PlusOutlined />} to={`/${kind}/create`}>
                 {t(KIND_NEW_LABEL_KEY[kind])}
-              </Button>
+              </RouterButton>
             ) : null}
           </Space>
         </div>

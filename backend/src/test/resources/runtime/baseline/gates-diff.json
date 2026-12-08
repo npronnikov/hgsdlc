@@ -1,5 +1,6 @@
 {
   "data" : {
+    "artifact_context" : null,
     "base_sha" : "<hex>",
     "file_path" : "README.md",
     "gate_id" : "<uuid>",

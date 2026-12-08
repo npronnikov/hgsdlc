@@ -37,6 +37,34 @@ public class GateReviewCommentEntity {
     @Column(name = "author_role", nullable = false, length = 64, updatable = false)
     private String authorRole;
 
+    @Column(name = "context_type", nullable = false, length = 16, updatable = false)
+    private String contextType;
+
+    @Column(name = "artifact_path", length = 2048, updatable = false)
+    private String artifactPath;
+
+    @Column(name = "artifact_content_sha256", length = 64, updatable = false)
+    private String artifactContentSha256;
+
+    @Column(name = "producer_node_id", length = 255, updatable = false)
+    private String producerNodeId;
+
+    @Column(name = "producer_node_execution_id", updatable = false)
+    private UUID producerNodeExecutionId;
+
+    @Column(name = "producer_attempt_no", updatable = false)
+    private Integer producerAttemptNo;
+
+    /** Old receipt response JSON has no explicit context_type. */
+    public String getContextType() {
+        return contextType != null ? contextType : artifactPath != null ? "RUN_ARTIFACT" : repositoryAlias != null ? "CODE" : "GENERAL";
+    }
+
+    public boolean hasFileContext() { return !"GENERAL".equals(getContextType()); }
+
+    @PrePersist
+    private void initializeContextType() { contextType = getContextType(); }
+
     @Column(name = "repository_alias", length = 255, updatable = false)
     private String repositoryAlias;
 

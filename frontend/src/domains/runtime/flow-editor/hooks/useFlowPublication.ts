@@ -9,7 +9,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import type { NavigateOptions } from 'react-router-dom';
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { useTranslation } from 'react-i18next';
 
@@ -53,6 +53,8 @@ export interface UseFlowPublicationDeps {
   setRawFlowYaml: (value: string) => void;
   loadFlowVersions: (id: string, options?: { shouldApply?: () => boolean }) => Promise<void>;
   canDeleteDraft: boolean;
+  navigateAfterEdit: (path: string, options?: NavigateOptions) => void;
+  onSaved: (yaml: string, meta: FlowMetadata, version: string) => void;
   validateBeforeSave?: (yaml: string) => Promise<boolean>;
 }
 
@@ -103,7 +105,7 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
     buildFlowYaml, setRawFlowYaml, loadFlowVersions,
   } = deps;
 
-  const navigate = useNavigate();
+  const { navigateAfterEdit, onSaved } = deps;
   const { t } = useTranslation();
   const [publishDialogOpen, setPublishDialogOpen] = useState<boolean>(false);
   const [publishVariant, setPublishVariant] = useState<'minor' | 'major'>('minor');
@@ -326,9 +328,12 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
         setCurrentStatus(responseStatus);
         setBaseVersion(hasResponseField('version') ? responseVersion : baseVersion);
         setResourceVersion(responseResourceVersion);
-        setRawFlowYaml(flowYaml);
+        const savedYaml = response.flow_yaml ?? flowYaml;
+        const savedMeta = flowResponseToMetaPatch(response, flowMeta);
+        onSaved(savedYaml, savedMeta, responseVersion);
         if (shouldFinalize) {
-          setFlowMeta((prev) => flowResponseToMetaPatch(response, prev));
+          setRawFlowYaml(savedYaml);
+          setFlowMeta(prev => prev === flowMeta ? savedMeta : flowResponseToMetaPatch(response, prev));
         }
       };
       if (applyResultState) {
@@ -350,7 +355,7 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
       }
       // First-save in create-mode: переход на канонический URL.
       if (isCreateMode && savedFlowId) {
-        navigate(`/flows/${encodeURIComponent(savedFlowId)}`, { replace: true });
+        navigateAfterEdit(`/flows/${encodeURIComponent(savedFlowId)}`, { replace: true });
       }
       return true;
     } catch (err) {
@@ -371,7 +376,7 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
     canManageCatalog, flowMeta, isCreateMode, flowId, resourceVersion,
     baseVersion, flowVersion, buildFlowYaml, setFlowMeta, setFlowVersion,
     setCurrentStatus, currentStatus, setBaseVersion, setResourceVersion,
-    setRawFlowYaml, loadFlowVersions, navigate, t,
+    setRawFlowYaml, loadFlowVersions, navigateAfterEdit, onSaved, t,
     publicationOwner, authorityEpoch, confirmDialog,
     logicalFlowId, deps.validateBeforeSave,
   ]);
@@ -438,7 +443,7 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
             return;
           }
           message.success(t('flowEditor.toastDraftDeleted'));
-          navigate('/flows');
+          navigateAfterEdit('/flows');
         } catch (err) {
           if (!ownsDelete()) {
             return;
@@ -447,7 +452,7 @@ export function useFlowPublication(deps: UseFlowPublicationDeps): UseFlowPublica
         }
       },
     });
-  }, [deps.canDeleteDraft, flowMeta.flowId, flowVersion, navigate, publicationOwner, authorityEpoch, confirmDialog, t]);
+  }, [deps.canDeleteDraft, flowMeta.flowId, flowVersion, navigateAfterEdit, publicationOwner, authorityEpoch, confirmDialog, t]);
 
   return {
     publishDialogOpen,

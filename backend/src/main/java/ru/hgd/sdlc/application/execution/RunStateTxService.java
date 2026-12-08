@@ -124,7 +124,7 @@ public class RunStateTxService {
             Map<String, String> externalGateChoices,
             String debugFlowBaselineJson
     ) {
-        creationGuard.check(projectId, targetBranch, debugMode);
+        creationGuard.check(projectId, targetBranch, debugMode, launchSource);
         RunEntity entity = RunEntity.builder()
                 .id(runId)
                 .projectId(projectId)
@@ -226,6 +226,7 @@ public class RunStateTxService {
     public boolean markRunResumed(UUID runId, long expectedEpoch, long expectedVersion, String expectedNodeId) {
         RunEntity run = runRepository.findByIdForUpdate(runId).orElse(null);
         if (run == null || run.getStatus() != RunStatus.QUEUED || run.getClearedAt() != null
+                || run.getQueuedGateId() != null
                 || run.getDebugContinuationEpoch() != expectedEpoch
                 || run.getResourceVersion() != expectedVersion
                 || !Objects.equals(run.getCurrentNodeId(), expectedNodeId)) {
@@ -283,19 +284,27 @@ public class RunStateTxService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity cancelRun(UUID runId, String actorId) {
         var currentGate = gateInstanceRepository.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, OPEN_GATE_STATUSES)
+                .filter(candidate -> candidate.getGateKind() != GateKind.AI_CLARIFICATION)
                 .flatMap(candidate -> gateInstanceRepository.findByIdForUpdate(candidate.getId()));
-        RunEntity run = getRun(runId);
+        RunEntity run = runRepository.findByIdForUpdate(runId)
+                .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
         if (run.getStatus() == RunStatus.COMPLETED || run.getStatus() == RunStatus.FAILED || run.getStatus() == RunStatus.CANCELLED) {
             return run;
         }
         RunStatus fromStatus = run.getStatus();
         run.setStatus(RunStatus.CANCELLED);
+        run.setQueuedGateId(null);
+        run.setQueuedAt(null);
+        run.setQueuedReason(null);
         Instant now = clockPort.now();
         run.setFinishedAt(now);
         run.setPublishStatus(RunPublishStatus.SKIPPED);
         runRepository.save(run);
         syncScheduleLastRunStatus(run);
-        currentGate.ifPresent(gate -> {
+        currentGate.or(() -> gateInstanceRepository
+                .findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, OPEN_GATE_STATUSES)
+                .filter(gate -> gate.getGateKind() == GateKind.AI_CLARIFICATION))
+                .ifPresent(gate -> {
                     gate.setStatus(GateStatus.CANCELLED);
                     gate.setClosedAt(now);
                     gateInstanceRepository.save(gate);
@@ -315,6 +324,14 @@ public class RunStateTxService {
         appendAuditInternal(runId, null, null, AuditEvent.RUN_CANCELLED, ActorType.HUMAN, actorId,
                 jsonPayloads.mapOf("from_status", fromStatus.name().toLowerCase(Locale.ROOT)));
         return run;
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void saveClarificationRunState(RunEntity run, GateInstanceEntity gate, String event,
+                                          ActorType actorType, String actor, Map<String, Object> details) {
+        runRepository.save(run);
+        syncScheduleLastRunStatus(run);
+        appendAuditInternal(run.getId(), gate.getNodeExecutionId(), gate.getId(), event, actorType, actor, details);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -407,8 +424,10 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public GateActionResult submitGateInputDecision(GateInputTransitionCommand command) {
-        RunEntity run = getRun(command.runId());
-        GateInstanceEntity gate = getGate(command.gateId());
+        RunEntity run = runRepository.findByIdForUpdate(command.runId())
+                .orElseThrow(() -> new NotFoundException("Run not found"));
+        GateInstanceEntity gate = gateInstanceRepository.findByIdForUpdate(command.gateId())
+                .orElseThrow(() -> new NotFoundException("Gate not found"));
         NodeExecutionEntity execution = getNodeExecution(command.runId(), command.nodeExecutionId());
         if (command.expectedGateStatus() != GateStatus.AWAITING_INPUT
                 && command.expectedGateStatus() != GateStatus.FAILED_VALIDATION) {
@@ -669,6 +688,29 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity commitGateReworkTransition(GateReworkTransitionCommand command, GateDecisionExecution actor) {
+        return applyGateReworkTransition(command, actor);
+    }
+
+    /** Input Rework joins the gate lock held while its discussion and workspace are prepared. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public RunEntity commitInputGateReworkTransition(GateReworkTransitionCommand command, GateDecisionExecution actor) {
+        return applyGateReworkTransition(command, actor);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public <T> T withInputGateLock(UUID runId, UUID gateId, java.util.function.Supplier<T> action) {
+        // Match run -> gate ordering without loading a stale gate into this persistence context.
+        runRepository.findByIdForUpdate(runId)
+                .orElseThrow(() -> new NotFoundException("Run not found"));
+        var gate = gateInstanceRepository.findByIdForUpdate(gateId)
+                .orElseThrow(() -> new NotFoundException("Gate not found"));
+        if (gate.getGateKind() != GateKind.HUMAN_INPUT || !runId.equals(gate.getRunId())) {
+            throw new ConflictException("Gate is not an input gate of this run");
+        }
+        return action.get();
+    }
+
+    private RunEntity applyGateReworkTransition(GateReworkTransitionCommand command, GateDecisionExecution actor) {
         RunEntity run = getRun(command.runId());
         if (run.usesPerAttemptCheckpoints()) {
             run = runRepository.findByIdForUpdate(command.runId())
@@ -1462,9 +1504,54 @@ public class RunStateTxService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity failRun(UUID runId, String errorCode, String message) {
         RunEntity run = getRun(runId);
-        if (run.getStatus() == RunStatus.CANCELLED) {
-            return run;
+        if (run.getStatus() != RunStatus.CANCELLED) {
+            recordRunFailure(run, null, null, errorCode, message, Map.of());
         }
+        return run;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean failClaimedClarification(UUID runId, UUID executionId, UUID gateId, long epoch) {
+        RunEntity run = runRepository.findByIdForUpdate(runId).orElse(null);
+        if (run == null || run.getStatus() != RunStatus.RUNNING || run.getDebugContinuationEpoch() != epoch) {
+            return false;
+        }
+        NodeExecutionEntity execution = nodeExecutionRepository
+                .findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(runId, run.getCurrentNodeId())
+                .filter(latest -> executionId.equals(latest.getId())).orElse(null);
+        if (execution == null) {
+            return false;
+        }
+
+        String errorCode = "CLARIFICATION_CONTINUATION_FAILED";
+        String message = "Could not continue the AI attempt after clarification";
+        if (execution.getStatus() == NodeExecutionStatus.RUNNING) {
+            execution.setStatus(NodeExecutionStatus.FAILED);
+            execution.setErrorCode(errorCode);
+            execution.setErrorMessage(message);
+            execution.setFinishedAt(clockPort.now());
+            nodeExecutionRepository.save(execution);
+            appendAuditInternal(runId, executionId, gateId, AuditEvent.NODE_EXECUTION_FAILED,
+                    ActorType.SYSTEM, "runtime", Map.of("error_code", errorCode, "error_message", message));
+        }
+        recordRunFailure(run, executionId, gateId, errorCode, message, Map.of());
+        return true;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean failNodeStart(UUID runId, String nodeId, long epoch) {
+        RunEntity run = runRepository.findByIdForUpdate(runId).orElse(null);
+        if (run == null || run.getStatus() != RunStatus.RUNNING || run.getDebugContinuationEpoch() != epoch
+                || !Objects.equals(run.getCurrentNodeId(), nodeId)) {
+            return false;
+        }
+        recordRunFailure(run, null, null, "NODE_EXECUTION_START_FAILED", "Could not create a node execution",
+                Map.of("node_id", nodeId));
+        return true;
+    }
+
+    private void recordRunFailure(RunEntity run, UUID executionId, UUID gateId, String errorCode, String message,
+                                  Map<String, Object> details) {
         run.setStatus(RunStatus.FAILED);
         run.setPublishStatus(RunPublishStatus.SKIPPED);
         run.setErrorCode(errorCode);
@@ -1472,19 +1559,17 @@ public class RunStateTxService {
         run.setFinishedAt(clockPort.now());
         runRepository.save(run);
         syncScheduleLastRunStatus(run);
+        Map<String, Object> payload = new java.util.LinkedHashMap<>(Map.of("error_code", errorCode, "error_message", message));
+        payload.putAll(details);
         appendAuditInternal(
-                runId,
-                null,
-                null,
+                run.getId(),
+                executionId,
+                gateId,
                 AuditEvent.RUN_FAILED,
                 ActorType.SYSTEM,
                 "runtime",
-                Map.of(
-                        "error_code", errorCode,
-                        "error_message", message
-                )
+                payload
         );
-        return run;
     }
 
     private AuditEventEntity appendAuditInternal(

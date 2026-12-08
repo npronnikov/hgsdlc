@@ -80,9 +80,42 @@ export interface Gate {
   status?: string;
   resource_version?: number | string;
   node_id?: string;
+  node_execution_id?: string;
+  opened_at?: string;
   assignee_role?: string;
   payload?: GatePayload;
   [k: string]: unknown;
+}
+
+export interface GateClarification {
+  gate_id: string;
+  gate_kind: 'ai_clarification';
+  gate_version: number;
+  status: string;
+  run_id: string;
+  node_id: string;
+  node_execution_id: string;
+  turn_no: number;
+  assignee_role?: string | null;
+  form: unknown;
+  form_version: string | number;
+  can_answer: boolean;
+  answered_by?: string | null;
+  answered_at?: string | null;
+  workspace_cleared: boolean;
+  continuation_queued: boolean;
+}
+
+export interface AnswerClarificationRequest {
+  expected_gate_version: number;
+  request_id: string;
+  answers: Record<string, unknown>;
+}
+
+export interface AnswerClarificationReceipt {
+  gate_id: string;
+  decision_id: string;
+  run_status: string;
 }
 
 /** Run, в котором находится гейт. */
@@ -248,5 +281,5 @@ export interface InputGatePermissions {
   gate_kind: 'human_input';
   phase: string;
   gate_version: number | string;
-  permissions: { can_view_code: boolean; can_submit: boolean; can_rework: boolean };
+  permissions: { can_view_code: boolean; can_submit: boolean; can_rework: boolean; can_comment?: boolean };
 }

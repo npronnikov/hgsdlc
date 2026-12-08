@@ -149,6 +149,7 @@ export function useProductPipelineDerived(
   const hasHumanGate = Boolean(currentGate && HUMAN_GATE_KINDS.includes(currentGate.gate_kind || ''));
 
   const hasHumanInputGate = hasHumanGate && currentGate?.gate_kind === 'human_input';
+  const hasLegacyGatePermissions = hasHumanGate && currentGate?.gate_kind !== 'ai_clarification';
   const actorId = typeof user?.id === 'string' ? user.id : user?.username || '';
   const runId = activeRun?.run_id || activeRun?.id;
   const selectedId = currentGate?.gate_id;
@@ -166,7 +167,7 @@ export function useProductPipelineDerived(
   useEffect(() => {
     const request = ++epoch.current;
     const abort = new AbortController();
-    if (!hasHumanGate || !selectedId) { setRead(null); return; }
+    if (!hasLegacyGatePermissions || !selectedId) { setRead(null); return; }
     setRead((previous) => ({ context, draftIdentity: gateDraftIdentity, canView: previous?.draftIdentity === gateDraftIdentity && previous.canView,
       canSubmit: false, canApprove: false, loading: true, error: null }));
     const load = async () => {
@@ -198,17 +199,17 @@ export function useProductPipelineDerived(
     };
     void load();
     return () => { ++epoch.current; abort.abort(); };
-  }, [context, gateDraftIdentity, selectedId, runId, gateVersion, hasHumanGate, hasHumanInputGate, permissionRevision, t]);
+  }, [context, gateDraftIdentity, selectedId, runId, gateVersion, hasLegacyGatePermissions, hasHumanInputGate, permissionRevision, t]);
   const currentRead = read?.draftIdentity === gateDraftIdentity ? read : null;
   const currentPermissions = currentRead?.context === context && !currentRead.loading && !currentRead.error;
   const canSubmitInput = hasHumanInputGate && currentPermissions && currentRead.canSubmit === true;
   const canApproveGate = !hasHumanInputGate && currentPermissions && currentRead.canApprove === true;
   const showsInlineHumanInputPanel = hasHumanInputGate && currentRead?.canView === true;
-  const showsInlineGatePanel = hasHumanGate && currentRead?.canView === true;
+  const showsInlineGatePanel = hasLegacyGatePermissions && currentRead?.canView === true;
   const gatePermissionsError = currentRead?.context === context ? currentRead.error : null;
-  const gatePermissionsLoading = hasHumanGate && (!currentPermissions && !gatePermissionsError);
+  const gatePermissionsLoading = hasLegacyGatePermissions && (!currentPermissions && !gatePermissionsError);
   const gateRole = String(currentGate?.assignee_role || '').trim();
-  const nonProductOwnerGateStatusText = hasHumanGate && !canSubmitInput && !canApproveGate
+  const nonProductOwnerGateStatusText = hasLegacyGatePermissions && !canSubmitInput && !canApproveGate
     ? t('pipeline.waitingForGate', {
       role: roleDescriptors?.find((role) => role.id === gateRole)?.label || gateRole,
       action: t(hasHumanInputGate ? 'pipeline.gateActionInput' : 'pipeline.gateActionApproval'),
@@ -221,6 +222,8 @@ export function useProductPipelineDerived(
     if (activeRun.status === 'running') {
       return t('pipeline.runningStep', { step: runningStepInfo.step, total: runningStepInfo.total });
     }
+    if (activeRun.queued_gate_id) return t('clarification.queued');
+    if (currentGate?.gate_kind === 'ai_clarification') return t('clarification.opened');
     if (nonProductOwnerGateStatusText) {
       return nonProductOwnerGateStatusText;
     }
@@ -228,7 +231,7 @@ export function useProductPipelineDerived(
       ? t('pipeline.publishStatusSuffix', { status: formatRunStatusLabel(activeRun.publish_status) })
       : '';
     return `${formatRunStatusLabel(activeRun.status)}${publishSuffix}`;
-  }, [activeRun, nonProductOwnerGateStatusText, runningStepInfo.step, runningStepInfo.total, t]);
+  }, [activeRun, currentGate?.gate_kind, nonProductOwnerGateStatusText, runningStepInfo.step, runningStepInfo.total, t]);
 
   return {
     isFlowFinished,

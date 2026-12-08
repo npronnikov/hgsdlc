@@ -46,7 +46,7 @@ public interface AnalyticsRunJpaRepository extends Repository<RunEntity, UUID>, 
                 from runs r
                 join projects p on p.id = r.project_id
                 join gate_instances g on g.run_id = r.id
-                where r.id in (:runIds) and g.gate_kind in ('HUMAN_INPUT', 'HUMAN_APPROVAL')
+                where r.id in (:runIds) and g.gate_kind in ('HUMAN_INPUT', 'HUMAN_APPROVAL', 'AI_CLARIFICATION')
                   and g.opened_at is not null and g.closed_at is not null
                   and g.closed_at >= g.opened_at
                 group by r.id, p.team_id, r.created_by, r.schedule_id, r.launch_source
@@ -105,7 +105,7 @@ public interface AnalyticsRunJpaRepository extends Repository<RunEntity, UUID>, 
     @Override
     @Query("""
             select new ru.hgd.sdlc.application.analytics.result.AnalyticsTimingInterval(
-                execution.runId, execution.startedAt, execution.finishedAt)
+                execution.runId, execution.startedAt, execution.finishedAt, execution.clarificationActiveMillis)
             from NodeExecutionEntity execution
             where execution.runId in :runIds
               and lower(execution.nodeKind) = 'ai'
@@ -119,7 +119,8 @@ public interface AnalyticsRunJpaRepository extends Repository<RunEntity, UUID>, 
             from GateInstanceEntity gate
             where gate.runId in :runIds
               and gate.gateKind in (ru.hgd.sdlc.domain.execution.GateKind.HUMAN_INPUT,
-                                    ru.hgd.sdlc.domain.execution.GateKind.HUMAN_APPROVAL)
+                                    ru.hgd.sdlc.domain.execution.GateKind.HUMAN_APPROVAL,
+                                    ru.hgd.sdlc.domain.execution.GateKind.AI_CLARIFICATION)
             """)
     List<AnalyticsTimingInterval> findHumanWaitIntervals(@Param("runIds") Collection<UUID> runIds);
 }

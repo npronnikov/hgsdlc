@@ -180,7 +180,8 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
         }
         String prior = master.replace("  - include:\n      file: db/changelog/103-gate-role-review.sql\n", "")
                 .replace("  - include:\n      file: db/changelog/104-gate-discussion-replies.sql\n", "")
-                .replace("  - include:\n      file: db/changelog/105-gate-general-discussions.sql\n", "");
+                .replace("  - include:\n      file: db/changelog/105-gate-general-discussions.sql\n", "")
+                .replace("  - include:\n      file: db/changelog/136-run-artifact-review-comments.sql\n", "");
         java.nio.file.Files.writeString(tempDir.resolve("prior.yaml"), prior);
         try (var connection = java.sql.DriverManager.getConnection(
                 "jdbc:h2:mem:review_upgrade_" + UUID.randomUUID() + ";MODE=PostgreSQL", "sa", "")) {
@@ -233,7 +234,8 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
             master = new String(resource.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
         }
         java.nio.file.Files.writeString(tempDir.resolve("before-general.yaml"),
-                master.replace("  - include:\n      file: db/changelog/105-gate-general-discussions.sql\n", ""));
+                master.replace("  - include:\n      file: db/changelog/105-gate-general-discussions.sql\n", "")
+                        .replace("  - include:\n      file: db/changelog/136-run-artifact-review-comments.sql\n", ""));
         try (var connection = java.sql.DriverManager.getConnection(
                 "jdbc:h2:mem:general_upgrade_" + UUID.randomUUID() + ";MODE=PostgreSQL", "sa", "")) {
             var database = liquibase.database.DatabaseFactory.getInstance()
@@ -272,8 +274,8 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                         assertTrue(row.next()); assertEquals("legacy reply", row.getString(1)); assertFalse(row.next());
                     }
                     statement.executeUpdate("""
-                            insert into gate_review_comments(id,gate_id,author_user_id,author_username,author_role,body,created_at,client_request_id)
-                            values(random_uuid(),'00000000-0000-0000-0000-000000000001',random_uuid(),'general-author','QA',
+                            insert into gate_review_comments(id,gate_id,author_user_id,author_username,author_role,context_type,body,created_at,client_request_id)
+                            values(random_uuid(),'00000000-0000-0000-0000-000000000001',random_uuid(),'general-author','QA','GENERAL',
                             'general feedback',current_timestamp,random_uuid())
                             """);
                     assertThrows(java.sql.SQLException.class, () -> statement.executeUpdate(

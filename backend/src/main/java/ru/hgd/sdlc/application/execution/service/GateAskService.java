@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -35,9 +36,12 @@ import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.UnprocessableEntityException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -47,8 +51,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 @Service
 public class GateAskService {
@@ -62,6 +70,7 @@ public class GateAskService {
     private final ExecutionRunRepository runRepository;
     private final GateChatStore gateChatStore;
     private final UserRepository userRepository;
+    private final AcpProcessLifecyclePort acpProcesses;
     private final AcpRuntimePort acpRuntimePort;
     private final WorkspacePort workspacePort;
     private final SettingsService settingsService;
@@ -76,6 +85,7 @@ public class GateAskService {
             ExecutionRunRepository runRepository,
             GateChatStore gateChatStore,
             UserRepository userRepository,
+            AcpProcessLifecyclePort acpProcesses,
             AcpRuntimePort acpRuntimePort,
             WorkspacePort workspacePort,
             @Lazy SettingsService settingsService,
@@ -89,6 +99,7 @@ public class GateAskService {
         this.runRepository = runRepository;
         this.gateChatStore = gateChatStore;
         this.userRepository = userRepository;
+        this.acpProcesses = acpProcesses;
         this.acpRuntimePort = acpRuntimePort;
         this.workspacePort = workspacePort;
         this.settingsService = settingsService;
@@ -107,8 +118,8 @@ public class GateAskService {
     }
 
     public GateAskResult ask(UUID gateId, String question, String selectedDiff, String model, String sessionId) {
-        return executeAsk(gateId, question, selectedDiff, model, sessionId, event -> {
-        }, true);
+        return withGateAskProcess(gateId, sessionId,
+                context -> executeAsk(gateId, context, question, selectedDiff, model, event -> {}, true));
     }
 
     public void streamAsk(
@@ -129,19 +140,19 @@ public class GateAskService {
             String sessionId,
             Consumer<GateAskStreamEvent> eventConsumer
     ) {
-        executeAsk(gateId, question, selectedDiff, model, sessionId, eventConsumer, false);
+        withGateAskProcess(gateId, sessionId,
+                context -> executeAsk(gateId, context, question, selectedDiff, model, eventConsumer, false));
     }
 
     private GateAskResult executeAsk(
             UUID gateId,
+            AskSessionContext context,
             String question,
             String selectedDiff,
             String model,
-            String selectedSessionId,
             Consumer<GateAskStreamEvent> eventConsumer,
             boolean throwOnError
     ) {
-        AskSessionContext context = resolveAskSessionContext(gateId, selectedSessionId);
         NodeExecutionEntity gateExecution = context.gateExecution();
         RunEntity run = context.run();
         String sessionId = context.sessionId();
@@ -237,7 +248,10 @@ public class GateAskService {
     }
 
     public GateChatModelStateResult getChatModelState(UUID gateId, String selectedSessionId) {
-        AskSessionContext context = resolveAskSessionContext(gateId, selectedSessionId);
+        return withGateAskProcess(gateId, selectedSessionId, context -> loadChatModelState(gateId, context));
+    }
+
+    private GateChatModelStateResult loadChatModelState(UUID gateId, AskSessionContext context) {
         List<NodeExecutionEntity> availableExecutions = findAvailableAiSessionExecutions(context.run());
         var models = acpRuntimePort.loadSessionModels(new AcpRuntimePort.SessionModelsRequest(
                 context.run(),
@@ -255,7 +269,10 @@ public class GateAskService {
                         ))
                         .toList(),
                 models.currentModelId(),
-                toSessionInfo(availableExecutions),
+                toSessionInfo(availableExecutions.stream()
+                        .filter(execution -> !context.reservedSessionIds().contains(
+                                TextUtil.trimToNull(execution.getAgentSessionId())))
+                        .toList()),
                 context.sessionId()
         );
     }
@@ -429,22 +446,54 @@ public class GateAskService {
         return selectAvailableAiSessionExecution(findAvailableAiSessionExecutions(run), selectedSessionId);
     }
 
-    private AskSessionContext resolveAskSessionContext(UUID gateId, String selectedSessionId) {
+    private <T> T withGateAskProcess(UUID gateId, String selectedSessionId, Function<AskSessionContext, T> operation) {
         GateInstanceEntity gate = gateInstanceRepository.findById(gateId)
                 .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
 
-        NodeExecutionEntity gateExecution = nodeExecutionRepository.findById(gate.getNodeExecutionId())
-                .orElseThrow(() -> new NotFoundException("NodeExecution not found: " + gate.getNodeExecutionId()));
+        if (gate.getGateKind() == GateKind.AI_CLARIFICATION) {
+            throw new UnprocessableEntityException("Ask Agent is unavailable for AI clarification gates");
+        }
 
         RunEntity run = runRepository.findById(gate.getRunId())
                 .orElseThrow(() -> new NotFoundException("Run not found: " + gate.getRunId()));
+        if (!acpProcesses.tryAcquireGateAskProcess(run.getId())) {
+            throw new ConflictException("The run's ACP process is busy");
+        }
+        try {
+            return operation.apply(resolveAskSessionContext(gate, run, selectedSessionId));
+        } finally {
+            acpProcesses.releaseGateAskProcess(run.getId());
+        }
+    }
+
+    private AskSessionContext resolveAskSessionContext(GateInstanceEntity gate, RunEntity run, String selectedSessionId) {
+        NodeExecutionEntity gateExecution = nodeExecutionRepository.findById(gate.getNodeExecutionId())
+                .orElseThrow(() -> new NotFoundException("NodeExecution not found: " + gate.getNodeExecutionId()));
 
         NodeExecutionEntity upstreamExecution = resolveUpstreamAgentExecution(run, gateExecution, selectedSessionId);
         String sessionId = TextUtil.trimToNull(upstreamExecution.getAgentSessionId());
         if (sessionId == null) {
             throw new UnprocessableEntityException("Gate ask requires an upstream agent session");
         }
-        return new AskSessionContext(gateExecution, run, sessionId);
+        Set<String> reserved = reservedSessionIds(run);
+        if (reserved.contains(sessionId)) {
+            throw new UnprocessableEntityException("The agent session is reserved for AI clarification");
+        }
+        return new AskSessionContext(gateExecution, run, sessionId, reserved);
+    }
+
+    private Set<String> reservedSessionIds(RunEntity run) {
+        if (run.getStatus() != RunStatus.WAITING_GATE && run.getStatus() != RunStatus.QUEUED
+                && run.getStatus() != RunStatus.RUNNING) {
+            return Set.of();
+        }
+        return nodeExecutionRepository.findByRunIdAndStatusInOrderByStartedAtDesc(
+                        run.getId(), List.of(NodeExecutionStatus.WAITING_GATE, NodeExecutionStatus.RUNNING)).stream()
+                .filter(execution -> execution.getClarificationStateJson() != null)
+                .map(NodeExecutionEntity::getAgentSessionId)
+                .map(TextUtil::trimToNull)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     private void emit(Consumer<GateAskStreamEvent> consumer, GateAskStreamEvent event) {
@@ -502,7 +551,8 @@ public class GateAskService {
     private record AskSessionContext(
             NodeExecutionEntity gateExecution,
             RunEntity run,
-            String sessionId
+            String sessionId,
+            Set<String> reservedSessionIds
     ) {
     }
 

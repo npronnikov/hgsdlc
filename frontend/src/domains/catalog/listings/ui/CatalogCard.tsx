@@ -16,9 +16,9 @@
 import { Button, Card, Dropdown, Tooltip, Typography } from 'antd';
 import type { MenuProps } from 'antd';
 import { MoreOutlined } from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { formatStatusLabel } from '@shared/index';
+import { formatStatusLabel, usePageNavigation } from '@shared/index';
 import { CATALOG_RESOURCE_CONFIGS } from '../model/config';
 import type { CatalogItem, CatalogResourceKind } from '../model/types';
 
@@ -80,7 +80,7 @@ export interface CatalogCardProps {
 export function CatalogCard(props: CatalogCardProps): JSX.Element {
   const { kind, item, context } = props;
   const { t } = useTranslation();
-  const navigate = useNavigate();
+  const navigation = usePageNavigation();
   const config = CATALOG_RESOURCE_CONFIGS[kind];
   const cardOuter = KIND_CARD_OUTER[kind];
   const cardInner = KIND_CARD_INNER[kind];
@@ -126,12 +126,12 @@ export function CatalogCard(props: CatalogCardProps): JSX.Element {
       key={key}
       className={cardClassName}
       hoverable
-      onClick={() => navigate(`/${kind}/${item.id}`)}
+      {...navigation(`/${kind}/${item.id}`)}
       {...(cardTestId ? { 'data-testid': cardTestId } : {})}
     >
       <div className={`resource-card-header ${cardInner}-header`}>
         <div className={`resource-card-title ${cardInner}-title`}>
-          <span className="resource-card-name" title={item.name}>{truncateCardName(item.name, kind)}</span>
+          <Link className="resource-card-name hg-object-link" to={`/${kind}/${item.id}`} title={item.name}>{truncateCardName(item.name, kind)}</Link>
           <span className="resource-card-subtitle mono">{item.id}@{item.version}</span>
         </div>
         <div className="resource-card-actions" onClick={(event) => event.stopPropagation()}>

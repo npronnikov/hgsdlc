@@ -23,11 +23,13 @@ import {
   SettingOutlined,
   UndoOutlined,
 } from '@ant-design/icons';
-import { useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import {
   StatusTag,
+  usePageNavigation,
+  followMenuLinkOnEnter,
   TESTIDS,
   canCreateProject,
   canEditProjectSettings,
@@ -82,7 +84,7 @@ function ProjectRepositoryRow({ repository }: { repository: ProjectRepositoryCar
 export function ProjectsPage(): JSX.Element {
   const { t } = useTranslation();
   const { user } = useAuth();
-  const navigate = useNavigate();
+  const navigation = usePageNavigation();
   const {
     projects,
     teams,
@@ -218,13 +220,9 @@ export function ProjectsPage(): JSX.Element {
 
   const canOpenProjectSettings = canEditProjectSettings(user);
 
-  const openProjectSettings = (project: Project): void => {
-    navigate(`/projects/${project.id}/settings`);
-  };
-
   const projectMenuItems = (project: Project): MenuProps['items'] => {
     const items: NonNullable<MenuProps['items']> = [];
-    items.push({ key: 'settings', label: t('projects.projectSettings'), icon: <SettingOutlined /> });
+    items.push({ key: 'settings', onClick: followMenuLinkOnEnter, label: <Link className="hg-menu-link" to={`/projects/${project.id}/settings`}>{t('projects.projectSettings')}</Link>, icon: <SettingOutlined /> });
     items.push({ key: 'edit', label: t('common.edit'), icon: <EditOutlined /> });
     if (project.status === 'archived') {
       items.push({ key: 'restore', label: t('projects.restore'), icon: <UndoOutlined /> });
@@ -235,10 +233,7 @@ export function ProjectsPage(): JSX.Element {
   };
 
   const handleMenuClick = (project: Project, key: string): void => {
-    if (key === 'settings') {
-      openProjectSettings(project);
-      return;
-    }
+    if (key === 'settings') return;
     if (key === 'edit') {
       openEdit(project);
       return;
@@ -319,13 +314,13 @@ export function ProjectsPage(): JSX.Element {
                   key={project.id}
                   className={`resource-card project-card status-${(project.status || 'unknown').toLowerCase()}`}
                   {...(canOpenProjectSettings
-                    ? { hoverable: true, onClick: () => openProjectSettings(project) }
+                    ? { hoverable: true, ...navigation(`/projects/${project.id}/settings`) }
                     : {})}
                   data-testid={TESTIDS.project.card}
                 >
                   <div className="resource-card-header">
                     <div className="resource-card-title">
-                      <span className="resource-card-name">{project.name}</span>
+                      <span className="resource-card-name">{canOpenProjectSettings ? <Link className="hg-object-link" to={`/projects/${project.id}/settings`}>{project.name}</Link> : project.name}</span>
                     </div>
                     <div className="resource-card-actions" onClick={(event) => event.stopPropagation()}>
                       <StatusTag value={project.status || ''} />

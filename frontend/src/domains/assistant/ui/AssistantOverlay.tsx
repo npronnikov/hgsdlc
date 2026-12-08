@@ -8,7 +8,7 @@ import { prefetchChatModels, useAssistantProposalEvents } from '../hooks';
 import './assistantOverlay.css';
 
 // Global launcher → resizable window; mounted once as a sibling of <AppShell/> inside <RequireAuth/>.
-export function AssistantOverlay(): JSX.Element {
+export function AssistantOverlay({ hidden = false }: { hidden?: boolean }): JSX.Element | null {
   const { t } = useTranslation();
   const { token } = theme.useToken();
   const [open, setOpen] = useState(false);
@@ -19,8 +19,10 @@ export function AssistantOverlay(): JSX.Element {
   // Каталог моделей чата прогревается здесь же: к моменту открытия окна селектор
   // модели уже заполнен (и работает до выбора/создания беседы).
   useEffect(() => {
-    void prefetchChatModels();
-  }, []);
+    if (!hidden) void prefetchChatModels();
+  }, [hidden]);
+
+  if (hidden) return null;
 
   return (
     <>

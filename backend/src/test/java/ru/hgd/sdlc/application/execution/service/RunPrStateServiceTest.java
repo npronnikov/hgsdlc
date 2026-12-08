@@ -95,7 +95,10 @@ class RunPrStateServiceTest {
         UUID runId = UUID.randomUUID();
         RunRepositoryEntity first = repository(runId, "api", 7);
         RunRepositoryEntity second = repository(runId, "web", 9);
-        Fixture fx = fixture(runId, List.of(first, second));
+        RunRepositoryEntity skipped = repository(runId, "docs", 0);
+        skipped.setPrUrl(null);
+        skipped.setPrStatus(ru.hgd.sdlc.domain.execution.RunPublishStatus.SKIPPED);
+        Fixture fx = fixture(runId, List.of(first, skipped, second));
         Mockito.when(fx.scmPrService.fetchPrState(ArgumentMatchers.any(), ArgumentMatchers.anyString(),
                         ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any()))
                 .thenReturn(new PrState(true, true, "sha"));

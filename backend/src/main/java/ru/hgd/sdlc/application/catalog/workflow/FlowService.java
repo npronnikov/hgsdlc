@@ -97,6 +97,9 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
                     assignments.put(node.getId(), new FlowValidationResult.Assignments(null, null,
                             node.getAllowedRoles() == null || node.getAllowedRoles().isEmpty()
                                     ? RoleAssignments.DEFAULT_INPUT_ROLES : node.getAllowedRoles()));
+                } else if (node.getClarification() != null && node.getClarification().assignee() != null) {
+                    assignments.put(node.getId(), new FlowValidationResult.Assignments(
+                            node.getClarification().assignee(), null, null));
                 }
             }
             return new FlowValidationResult(true, List.of(), assignments);

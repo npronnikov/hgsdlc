@@ -249,20 +249,32 @@ public class BenchmarkDispatcher {
         } else if (status == RunStatus.WAITING_GATE && "AUTOMATIC".equals(item.gateMode())) {
             handleAutomaticGate(item, candidate);
         } else if ("ASSISTANCE_REQUIRED".equals(caseStatus(item.id())) && status != RunStatus.WAITING_GATE) {
-            jdbc.update("UPDATE benchmark_run_cases SET status='RUNNING' WHERE id=? AND status='ASSISTANCE_REQUIRED'", item.id());
+            jdbc.update("UPDATE benchmark_run_cases SET status='RUNNING', assistance_gate_id=NULL WHERE id=? AND status='ASSISTANCE_REQUIRED'",
+                    item.id());
         }
     }
 
     private void handleAutomaticGate(QueuedCase item, RunEntity candidate) {
         for (var gate : gates.findByRunIdOrderByOpenedAtDesc(candidate.getId())) {
             if (gate.getClosedAt() != null) continue;
+            if (gate.getGateKind() == GateKind.AI_CLARIFICATION && gate.getStatus() == GateStatus.AWAITING_INPUT) {
+                jdbc.update("""
+                        UPDATE benchmark_run_cases
+                        SET status='ASSISTANCE_REQUIRED', health_reason=?, assistance_gate_id=?
+                        WHERE id=? AND status IN ('RUNNING','ASSISTANCE_REQUIRED')
+                          AND EXISTS (SELECT 1 FROM gate_instances g WHERE g.id=? AND g.closed_at IS NULL)
+                        """, "AI clarification requires a human answer", gate.getId(), item.id(), gate.getId());
+                return;
+            }
             if (gate.getGateKind() == GateKind.HUMAN_INPUT && gate.getStatus() == GateStatus.AWAITING_INPUT) {
-                jdbc.update("UPDATE benchmark_run_cases SET status='ASSISTANCE_REQUIRED', health_reason=? WHERE id=? AND status IN ('RUNNING','ASSISTANCE_REQUIRED')",
+                jdbc.update("UPDATE benchmark_run_cases SET status='ASSISTANCE_REQUIRED', health_reason=?, assistance_gate_id=NULL WHERE id=? AND status IN ('RUNNING','ASSISTANCE_REQUIRED')",
                         "Required human input cannot be generated from a validated default", item.id());
                 return;
             }
             if (gate.getGateKind() == GateKind.HUMAN_APPROVAL
                     && gate.getStatus() == GateStatus.AWAITING_ASSIGNEE_DECISION) {
+                jdbc.update("UPDATE benchmark_run_cases SET status='RUNNING', assistance_gate_id=NULL WHERE id=? AND status='ASSISTANCE_REQUIRED'",
+                        item.id());
                 approvals.approveGate(gate.getId(), new ApproveGateCommand(gate.getResourceVersion(),
                         "Benchmark automatic approval", List.of()), BenchGatePolicyService.benchmarkSystemUser());
                 approvals.dispatchProcessRunStep(candidate.getId(), candidate.getDebugContinuationEpoch());

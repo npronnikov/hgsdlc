@@ -6,6 +6,7 @@ import ru.hgd.sdlc.application.execution.exception.RunParallelismConflictExcepti
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -27,7 +28,7 @@ public class RunCreationGuard {
     }
 
     /** Called inside creation's transaction. Global lock order: project, schedule, adapters by ID. */
-    public void check(UUID projectId, String effectiveBranch, boolean debugMode) {
+    public void check(UUID projectId, String effectiveBranch, boolean debugMode, RunLaunchSource launchSource) {
         var project = projects.lockById(projectId)
                 .orElseThrow(() -> new NotFoundException("Project not found: " + projectId));
         if (project.getStatus() != ProjectStatus.ACTIVE) {
@@ -35,7 +36,7 @@ public class RunCreationGuard {
         }
         if (debugMode || settings.isAllowParallelRuns()) return;
         runs.findLatestActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
-                projectId, effectiveBranch, RunStatus.parallelBlockingStatuses()).ifPresent(blocker -> {
+                projectId, effectiveBranch, RunStatus.parallelBlockingStatuses(launchSource)).ifPresent(blocker -> {
             throw new RunParallelismConflictException("Cannot start run for target branch '" + blocker.targetBranch()
                     + "': blocking run " + blocker.id() + " is in status "
                     + blocker.status().name().toLowerCase(Locale.ROOT)

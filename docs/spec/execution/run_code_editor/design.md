@@ -1,21 +1,20 @@
 ---
 version: "0.2"
 status: implemented
-last_updated: 2026-07-01
+last_updated: 2026-11-22
 ---
 
 # Дизайн: Редактор кода прогона (Run Code Editor)
 
 > **Статус реализации (MVP read-only):** бэкенд (`RunGitReviewCore`, `RunCodeViewService`, 4 эндпоинта,
-> захват `base_head_sha`) и фронтенд-редактор (таб «Code», общие компоненты `components/code/*`) реализованы
-> и покрыты тестами. **Адаптация `HumanGatePanel` на общий `CodeChangesWorkbench` отложена** — см. примечание
-> в разделе «Связь с Human Gate».
+> захват `base_head_sha`) и вкладка «Code» реализованы и покрыты тестами. Вкладка и ревью на гейте
+> используют общий `CodeChangesWorkbench`.
 
 ## Обзор
 
 Редактор переиспользует существующую git-машинерию ревью (`GitReviewService`,
 `RunGitCommandRunner`, `RunWorkspacePaths`, `ProcessExecutionPort`) и Monaco на фронтенде
-(`@monaco-editor/react`, `DiffEditor`, `utils/monacoTheme.js`), но переносит её с уровня
+(`@monaco-editor/react`, `DiffEditor`, `monacoTheme.ts`), но переносит её с уровня
 **гейта** на уровень **прогона**:
 
 - diff считается относительно **Run base SHA** (состояние ветки на старте прогона), а не `HEAD`;
@@ -161,14 +160,14 @@ record RunFileContentResponse(UUID runId, String path, String content,
 
 ### Размещение
 
-Новый таб в `RunDetailView` (`components/run/RunDetailView.jsx`), рядом с
+Вкладка в `RunDetailView.tsx` рядом с
 `Run / Graph / Timeline / Information`:
 
 ```js
 { key: "code", label: "Code" }
 ```
 
-Контент таба — новый компонент `components/run/RunCodeEditor.jsx`.
+Содержимое вкладки отображает `RunCodeEditor.tsx`.
 
 ### Компоненты
 
@@ -177,20 +176,25 @@ record RunFileContentResponse(UUID runId, String path, String content,
 
 | Компонент | Тип | Ответственность |
 |-----------|-----|----------------|
-| `CodeChangesWorkbench.jsx` | **общий, новый** | Дерево \| список изменений \| `DiffViewer`/`FileViewer`. Параметризован: `dataSource` (адаптер gate- или run-эндпоинтов), `capabilities` (read-only vs наличие action-bar), `showFullTree` (полное ленивое дерево или только изменённые файлы) |
-| `CodeFileTree.jsx` | общий | Ant Design `Tree` с `loadData` (ленивая подгрузка каталогов) |
-| `ChangedFilesList.jsx` | общий | Список изменённых файлов со стат-бейджами `+/−`, иконки статуса (added/modified/deleted/renamed/untracked) |
-| `DiffViewer.jsx` | общий | Monaco `DiffEditor` (side-by-side) / unified, переключатель, read-only |
-| `FileViewer.jsx` | общий | Monaco `Editor` read-only для просмотра файла целиком |
-| `RunCodeEditor.jsx` | новый | Обёртка таба «Code»: `CodeChangesWorkbench` с run-`dataSource`, `showFullTree=true`, run-base, polling |
-| `HumanGatePanel.jsx` | **рефакторинг — ОТЛОЖЕН** | План: рендерить `CodeChangesWorkbench` с gate-`dataSource` + свою action-bar. Отложено до итерации с визуальной проверкой gate-флоу (rework-декорации, контекст-меню, takeover) |
+| `CodeChangesWorkbench.tsx` | общий | Дерево, список изменений и область просмотра файла. Принимает `dataSource`, `editMode` и `showFullTree` |
+| `CodeFileTree.tsx` | общий | Ant Design `Tree` с `loadData` (ленивая подгрузка каталогов) |
+| `ChangedFilesList.tsx` | общий | Список изменённых файлов со статистикой `+/−` и статусом изменения |
+| `DiffViewer.tsx` | общий | Сравнение только для чтения. `Side by side` и `Inline` отображаются через Monaco `DiffEditor`, `Patch` — как текст |
+| `FileEditorPane.tsx` | общий | Переключает просмотр сравнения, исходного текста и предпросмотр файла. Передаёт контекстные действия в `DiffViewer` |
+| `RunCodeEditor.tsx` | вкладка «Code» | Подключает `CodeChangesWorkbench` с источником данных прогона, полным деревом и периодическим обновлением |
+| `GatePanel.tsx` | гейт | Подключает `CodeChangesWorkbench` с gate-`dataSource`, комментариями к коду и действиями ревью |
 
 `dataSource` — тонкий адаптер, инкапсулирующий разницу: gate-эндпоинты (`/gates/{id}/changes|diff`,
 focus-файл, takeover-range, HEAD-база) vs run-эндпоинты (`/runs/{id}/tree|changes|diff|file`, run-base).
 Презентационные компоненты о различиях не знают.
 
-Тема Monaco — через существующий `utils/monacoTheme.js` (`configureMonacoThemes`,
+Тему Monaco задаёт `monacoTheme.ts` (`configureMonacoThemes`,
 `getMonacoThemeName`).
+
+В `DiffEditor` используется `renderGutterMenu: false`. Встроенное меню Monaco предназначено
+для отката блока в редактируемом diff. В просмотрщике только для чтения его отложенное обновление
+может обратиться к контексту уже закрытого редактора. Контекстное меню комментариев и доработки
+подключается отдельно через `FileEditorPane`.
 
 ---
 
@@ -210,10 +214,8 @@ focus-файл, takeover-range, HEAD-база) vs run-эндпоинты (`/runs
 
 - **Backend** — общий `RunGitReviewCore` (git-механика). `GitReviewService` (гейт) и
   `RunCodeViewService` (редактор) отличаются только резолюцией базы и авторизацией.
-- **Frontend** — общий `CodeChangesWorkbench` используется редактором. Адаптация `HumanGatePanel` на него
-  **отложена**: его `DiffEditor` сплетён с rework-декорациями, контекст-меню «Request Rework», takeover-
-  состояниями и markdown-табами (source/diff/preview) — это gate-специфика, и слепой рефакторинг без
-  визуальной проверки рискует сломать approve/rework. Компоненты спроектированы под последующую адаптацию.
+- **Frontend** — вкладка «Code» и `GatePanel` используют общий `CodeChangesWorkbench`. Гейт передаёт
+  настройки контекстного меню, комментарии к строкам и действия доработки.
 
 **Сознательно НЕ делаем:** кросс-навигацию «Open in editor» с гейта — редактор и так основная
 открытая поверхность, прыгать некуда; ссылка решала бы несуществующую задачу.

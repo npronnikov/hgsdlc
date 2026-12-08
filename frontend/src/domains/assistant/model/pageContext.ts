@@ -125,6 +125,7 @@ export const ROUTE_SCREEN_MAP: Record<string, AssistantScreen> = {
   '/human-gate': AssistantScreen.HumanGate,
   '/gate-input': AssistantScreen.HumanGate,
   '/gate-approval': AssistantScreen.HumanGate,
+  '/gate-clarification': AssistantScreen.HumanGate,
   '/audit-runtime': AssistantScreen.AuditRuntime,
   '/audit-agent': AssistantScreen.AuditAgent,
   '/audit-review': AssistantScreen.AuditReview,

@@ -8,8 +8,8 @@ import {
   getMonacoThemeName,
   useThemeMode,
 } from '@shared/index';
-import type { CodeContextMenuContext, CodeDecoration, CodeRevisionContext, CodeSelectionContext } from '../model/types';
-import { matchesRevision } from '../model/selectionContext';
+import type { CodeContextMenuContext, CodeDecoration, FileRevisionContext, FileSelectionContext } from '../model/types';
+import { matchesRevision, sameFile } from '../model/selectionContext';
 import { useInlineCodeThreads, type InlineCodeThread, type InlineCodeThreadAnchor } from './InlineCodeThreads';
 
 type EditorConstructionOptions = MonacoTypes.editor.IStandaloneEditorConstructionOptions;
@@ -61,8 +61,8 @@ export interface DiffViewerProps {
   onChange?: (value: string | undefined) => void;
   decorations?: CodeDecoration[];
   inlineThreads?: InlineCodeThread[];
-  revisionContext?: CodeRevisionContext;
-  jumpTo?: CodeSelectionContext | null;
+  revisionContext?: FileRevisionContext;
+  jumpTo?: FileSelectionContext | null;
   onContextMenu?: (ctx: CodeContextMenuContext) => void;
 }
 
@@ -111,8 +111,7 @@ export default function DiffViewer({
     viewVersion,
   });
   const hasRetainedThreads = inlineThreads?.some(thread => thread.retainOnChange
-    && thread.context.repositoryAlias === revisionContext?.repositoryAlias
-    && thread.context.filePath === revisionContext?.filePath);
+    && sameFile(thread.context, revisionContext));
   const showsEditor = !binary && !tooLarge && !deleted &&
     (mode === 'file' ? content != null :
       diffMode !== 'patch' && (!!patch || (originalContent || '') !== (modifiedContent || '') || !!hasRetainedThreads));
@@ -154,8 +153,8 @@ export default function DiffViewer({
     }
   }, [diffMode, mode, viewKey, viewVersion]);
 
-  const matchesModel = (context: CodeSelectionContext, side: 'BASE' | 'HEAD', editor: MonacoTypes.editor.IStandaloneCodeEditor) => {
-    if (context.diffSide !== side || !matchesRevision(context, live.current.revisionContext)) return false;
+  const matchesModel = (context: FileSelectionContext, side: 'BASE' | 'HEAD', editor: MonacoTypes.editor.IStandaloneCodeEditor) => {
+    if ((context.contextType === 'RUN_ARTIFACT' && side !== 'HEAD') || context.diffSide !== side || !matchesRevision(context, live.current.revisionContext)) return false;
     try {
       const model = editor.getModel();
       if (!model || model.isDisposed?.()) return false;
@@ -170,7 +169,7 @@ export default function DiffViewer({
     if (matchesModel(context, side, editor)) return { context, outdated: false };
     const current = live.current.revisionContext;
     if (!thread.retainOnChange || context.diffSide !== side || !current
-        || context.repositoryAlias !== current.repositoryAlias || context.filePath !== current.filePath) return null;
+        || !sameFile(context, current)) return null;
     try {
       const model = editor.getModel();
       if (!model || model.isDisposed()) return null;
@@ -392,6 +391,8 @@ export default function DiffViewer({
         options={{
           ...READONLY_OPTIONS,
           renderSideBySide: diffMode === 'side-by-side',
+          // The read-only diff has no revert actions, and a pending menu update can race with disposal.
+          renderGutterMenu: false,
           useInlineViewWhenSpaceIsLimited: false,
           ignoreTrimWhitespace: false,
           contextmenu: onContextMenu ? false : READONLY_OPTIONS.contextmenu,

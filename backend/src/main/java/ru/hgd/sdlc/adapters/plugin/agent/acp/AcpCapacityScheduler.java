@@ -5,8 +5,10 @@ import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.event.AcpSlotFreedEvent;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
+import ru.hgd.sdlc.application.execution.service.AiClarificationGateService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 
 import java.util.List;
@@ -15,14 +17,14 @@ import java.util.UUID;
 @Component
 public class AcpCapacityScheduler {
     private final SettingsService settingsService;
-    private final AcpProcessManager processManager;
+    private final AcpProcessLifecyclePort processManager;
     private final ExecutionRunRepository runRepository;
     private final RuntimeCommandService runtimeCommandService;
     private volatile boolean ready;
 
     public AcpCapacityScheduler(
             SettingsService settingsService,
-            AcpProcessManager processManager,
+            AcpProcessLifecyclePort processManager,
             ExecutionRunRepository runRepository,
             RuntimeCommandService runtimeCommandService
     ) {
@@ -58,6 +60,9 @@ public class AcpCapacityScheduler {
         int maxLive = settingsService.getAcpMaxLiveProcesses();
         if (maxLive <= 0) {
             return;
+        }
+        for (UUID runId : runRepository.findOldestQueuedRunIds(AiClarificationGateService.QUEUE_REASON, 100)) {
+            if (processManager.hasCapacity(runId)) runtimeCommandService.tryDispatchQueuedRunStep(runId);
         }
         List<UUID> queuedRunIds = runRepository.findOldestQueuedRunIds("acp_capacity", maxLive);
         for (UUID runId : queuedRunIds) {

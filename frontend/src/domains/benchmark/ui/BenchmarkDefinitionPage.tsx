@@ -1,6 +1,7 @@
+import { followMenuLinkOnEnter } from '@shared/index';
 import { Alert, Button, Card, Descriptions, Dropdown, Empty, Modal, Spin, Table, Tag } from 'antd';
 import { DownOutlined, HolderOutlined } from '@ant-design/icons';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { HeaderActionsPortal } from '@app/shell';
 import { useBenchmarkDefinition } from '../hooks/useBenchmarkDefinition';
@@ -13,7 +14,6 @@ const canDeleteRun = (run: BenchmarkRun): boolean => ['COMPLETED', 'FAILED', 'CA
 export function BenchmarkDefinitionPage(): JSX.Element {
   const { benchmarkId } = useParams();
   const { t, i18n } = useTranslation();
-  const navigate = useNavigate();
   const dateLocale = i18n.resolvedLanguage?.startsWith('ru') ? 'ru-RU' : 'en-US';
   const { benchmark, loading, busy, deleteTarget, setDeleteTarget, error, setError, load, launch, remove }
     = useBenchmarkDefinition(benchmarkId);
@@ -25,12 +25,11 @@ export function BenchmarkDefinitionPage(): JSX.Element {
     <HeaderActionsPortal>
       <Dropdown trigger={['click']} menu={{ items: [
         { key: 'launch', label: benchmark.runs.length ? t('benchRebuild.launchAgain') : t('benchRebuild.launch') },
-        { key: 'edit', label: t('benchRebuild.editDraft') },
+        { key: 'edit', onClick: followMenuLinkOnEnter, label: <Link className="hg-menu-link" to={`/benchmark/new?benchmarkId=${benchmark.id}`}>{t('benchRebuild.editDraft')}</Link> },
         { key: 'delete', label: t('benchRebuild.deleteBenchmark'), danger: true,
           disabled: benchmark.runs.some((run) => !canDeleteRun(run)) },
       ], onClick: ({ key }) => {
         if (key === 'launch') void launch();
-        if (key === 'edit') navigate(`/benchmark/new?benchmarkId=${benchmark.id}`);
         if (key === 'delete') setDeleteTarget('benchmark');
       } }}>
         <Button className="bm-primary" type="primary" loading={busy} icon={<HolderOutlined aria-hidden="true" />}>

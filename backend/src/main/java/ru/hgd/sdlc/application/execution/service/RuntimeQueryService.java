@@ -70,6 +70,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final GateReviewSlotRepository gateReviewSlotRepository;
     private final GateReviewPolicyService reviewPolicy;
     private final HumanApprovalContract approvalContract;
+    private final AiClarificationGateService clarifications;
 
     @Override
     @Transactional(readOnly = true)
@@ -181,15 +182,10 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
             return all;
         }
         return all.stream()
-                .filter(gate -> gate.getGateKind() != GateKind.HUMAN_APPROVAL || approvalInboxTask(gate, user))
-                .filter((gate) -> {
-                    if (gate.getGateKind() == GateKind.HUMAN_APPROVAL) return true;
-                    if (gate.getGateKind() == GateKind.HUMAN_INPUT) return inputInboxTask(gate, user);
-                    String role = gate.getAssigneeRole();
-                    if (role == null || role.isBlank()) {
-                        role = ru.hgd.sdlc.domain.auth.RoleAssignments.DEFAULT_INPUT_ROLES.getFirst();
-                    }
-                    return user.hasRoleName(role);
+                .filter(gate -> switch (gate.getGateKind()) {
+                    case HUMAN_APPROVAL -> approvalInboxTask(gate, user);
+                    case HUMAN_INPUT -> inputInboxTask(gate, user);
+                    case AI_CLARIFICATION -> clarifications.isInboxTask(gate, user);
                 })
                 .toList();
     }

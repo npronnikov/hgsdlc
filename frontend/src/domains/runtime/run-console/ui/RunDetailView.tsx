@@ -1,8 +1,9 @@
+import { followMenuLinkOnEnter } from '@shared/lib/pageNavigation';
 import React, {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { NavigateFunction, useNavigate } from 'react-router-dom';
+import { Link, NavigateFunction } from 'react-router-dom';
 import {
   Alert, Badge, Button, Card, Dropdown, Space, Switch, Tag, Tooltip, Typography,
 } from 'antd';
@@ -34,6 +35,7 @@ import {
   NodeExecDuration,
 } from '@domains/runtime/run-detail';
 import { LiveGraph } from '@domains/runtime/flow-graph';
+import { GateClarificationPanel } from '@domains/runtime/gate';
 import {
   formatDate,
   formatTokenCount,
@@ -105,7 +107,6 @@ export interface RunDetailViewProps {
 
 export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const { run, nodes, runtimeSettings, auditEventsCount, loading, reload } = useRunDetail({ runId });
   const { projects } = useRunProjects();
   const {
@@ -173,6 +174,9 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   }, [reload]);
 
   const notificationGateId = run?.current_gate?.gate_id;
+  const clarificationGateId = run?.current_gate?.gate_kind === 'ai_clarification'
+    ? run.current_gate.gate_id : run?.queued_gate_id;
+  const displayedGateId = run?.current_gate?.gate_id ?? clarificationGateId ?? null;
   useEffect(() => {
     setGraphFocusRequest(null);
     setSelectedNodeId(null);
@@ -213,7 +217,8 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       return invalidateNotification;
     }
     markGateNotified(gateNotificationKey);
-    const title = gate.gate_kind === 'human_input' ? t('runConsole.gateInputOpened') : t('runConsole.gateApprovalOpened');
+    const title = gate.gate_kind === 'ai_clarification' ? t('clarification.opened')
+      : gate.gate_kind === 'human_input' ? t('runConsole.gateInputOpened') : t('runConsole.gateApprovalOpened');
     const body = gate.payload?.user_instructions
       ? String(gate.payload.user_instructions).slice(0, 160)
       : t('runConsole.gateNode', { node: gate.node_id || t('common.unknown') });
@@ -266,7 +271,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const prevGateIdRef = useRef<string | null>(null);
   // Срабатывает только при смене gate_id — сравниваем с предыдущим значением через реф.
   useEffect(() => {
-    const gateId = run?.current_gate?.gate_id ?? null;
+    const gateId = displayedGateId;
     if (gateId && gateId !== prevGateIdRef.current) {
       setCenterTab('gate');
       setVisiblePanels((prev) => (prev.includes('graph') ? prev : [...prev, 'graph']));
@@ -274,7 +279,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       setCenterTab('graph');
     }
     prevGateIdRef.current = gateId ?? null;
-  }, [run?.current_gate?.gate_id]);
+  }, [displayedGateId]);
 
   // Авто-выбор активной ноды: при реальной смене run.current_node_id выделяем
   // её в инфо-панели. Ручной выбор пользователем другой ноды (пока активная
@@ -426,10 +431,10 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     {
       key: 'current-gate',
       label: t('runConsole.currentGate'),
-      tone: run.current_gate ? 'gate' : 'neutral',
+      tone: displayedGateId ? 'gate' : 'neutral',
       value: run.current_gate
         ? <StatusTag value={run.current_gate.status} />
-        : <Text type="secondary">—</Text>,
+        : clarificationGateId ? <Text>{t('clarification.queued')}</Text> : <Text type="secondary">—</Text>,
     },
     {
       key: 'team',
@@ -462,12 +467,12 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     </Space>
   ) : t('runConsole.informationFlow');
 
-  const gateTab = run?.current_gate ? {
+  const gateTab = displayedGateId ? {
     key: 'gate',
     label: (
       <Space size={4}>
         <Badge status="processing" />
-        <span>Gate</span>
+        <span>{clarificationGateId ? t('clarification.title') : 'Gate'}</span>
       </Space>
     ),
   } : null;
@@ -520,8 +525,9 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     // У debug-прогонов свой повтор во flow-debug; repeat-run не переносит debug_mode.
     ...(isRunTerminal(run.status) && !run.debug_mode ? [{
       key: 'repeat-run',
+      onClick: followMenuLinkOnEnter,
       icon: <ReloadOutlined />,
-      label: <span data-testid="repeat-run">{t('runConsole.repeatRun')}</span>,
+      label: <Link className="hg-menu-link" to={`/run-launch?retryRunId=${runId}`} data-testid="repeat-run">{t('runConsole.repeatRun')}</Link>,
     }] : []),
     ...(canStopRun ? [{
       key: 'stop',
@@ -539,8 +545,6 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       void recoverRunAction();
     } else if (key === 'retry-node') {
       retryNodeAction();
-    } else if (key === 'repeat-run') {
-      navigate(`/run-launch?retryRunId=${runId}`);
     } else if (key === 'stop') {
       void cancelRunAction();
     }
@@ -679,10 +683,20 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
                         />
                       </div>
                     )}
-                    {centerTab === 'gate' && run.current_gate && isRunCleared && (
+                    {centerTab === 'gate' && run.current_gate && isRunCleared && !clarificationGateId && (
                       <Alert type="warning" showIcon message={t('runConsole.clearedRunHint')} />
                     )}
-                    {openedCenterTabs.includes('gate') && run.current_gate && !isRunCleared && (
+                    {openedCenterTabs.includes('gate') && clarificationGateId && (
+                      <div className="run-console-clarification" hidden={centerTab !== 'gate'}>
+                        <GateClarificationPanel
+                          runId={runId}
+                          gateId={clarificationGateId}
+                          active={centerTab === 'gate'}
+                          onAnswered={() => { void reload({ silent: true }); }}
+                        />
+                      </div>
+                    )}
+                    {openedCenterTabs.includes('gate') && run.current_gate && !isRunCleared && !clarificationGateId && (
                       <div
                         key={run.current_gate.gate_id}
                         style={{

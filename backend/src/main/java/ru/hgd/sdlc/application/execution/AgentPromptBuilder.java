@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution;
 
+import com.fasterxml.jackson.core.io.JsonStringEncoder;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
@@ -12,7 +13,9 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 import ru.hgd.sdlc.application.execution.service.RunUserFileService;
+import ru.hgd.sdlc.application.execution.support.AiClarificationPolicy;
 import ru.hgd.sdlc.domain.catalog.workflow.RoutingType;
+import ru.hgd.sdlc.domain.catalog.workflow.StepSummaryFile;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
@@ -35,6 +38,7 @@ public class AgentPromptBuilder {
     private static final String TASK_SECTION_TOKEN              = "{{TASK_SECTION}}";
     private static final String INPUTS_SECTION_TOKEN            = "{{INPUTS_SECTION}}";
     private static final String EXPECTED_OUTPUTS_SECTION_TOKEN  = "{{EXPECTED_OUTPUTS_SECTION}}";
+    private static final String CLARIFICATION_SECTION_TOKEN     = "{{CLARIFICATION_SECTION}}";
     private static final String STRUCTURED_OUTPUT_SECTION_TOKEN = "{{STRUCTURED_OUTPUT_SECTION}}";
     private static final String FOOTER_SECTION_TOKEN            = "{{FOOTER_SECTION}}";
 
@@ -72,6 +76,19 @@ public class AgentPromptBuilder {
             List<Map<String, Object>> resolvedContext,
             List<WorkflowProgressEntry> workflowProgress
     ) {
+        return build(run, flowModel, node, execution, resolvedContext, workflowProgress,
+                AiClarificationPolicy.isAvailable(run, node));
+    }
+
+    public AgentPromptPackage build(
+            RunEntity run,
+            FlowModel flowModel,
+            NodeModel node,
+            NodeExecutionEntity execution,
+            List<Map<String, Object>> resolvedContext,
+            List<WorkflowProgressEntry> workflowProgress,
+            boolean clarificationAvailable
+    ) {
         boolean startNode = isStartNode(flowModel, node);
         String instruction = TextUtil.trimToNull(node.getInstruction());
         String task = instruction;
@@ -97,26 +114,31 @@ public class AgentPromptBuilder {
                 node.getId(),
                 execution.getAttemptNo()
         );
-        String prompt = renderPrompt(agentInput, texts);
+        String attemptNodeId = execution.getNodeId() == null ? node.getId() : execution.getNodeId();
+        String prompt = renderPrompt(agentInput, texts, attemptNodeId, clarificationAvailable);
         return new AgentPromptPackage(agentInput, prompt, ChecksumUtil.sha256(prompt));
     }
 
-    private String renderPrompt(AgentInput a, PromptTexts texts) {
+    private String renderPrompt(AgentInput a, PromptTexts texts, String attemptNodeId, boolean clarificationAvailable) {
+        String summaryPath = runScopeArtifactPath(attemptNodeId, a.attemptNo(), StepSummaryFile.NAME);
         String rendered = promptTemplate
-                .replace(SYSTEM_INTRO_SECTION_TOKEN,      buildSystemIntroSection(texts))
+                .replace(CLARIFICATION_SECTION_TOKEN,    clarificationAvailable
+                        ? buildClarificationSection(a, texts, summaryPath) : "")
+                .replace(SYSTEM_INTRO_SECTION_TOKEN,      buildSystemIntroSection(texts, clarificationAvailable))
                 .replace(WORKFLOW_PROGRESS_SECTION_TOKEN, buildWorkflowProgressSection(a.workflowProgress(), a.stepId(), a.attemptNo(), texts))
                 .replace(TASK_SECTION_TOKEN,              buildTaskSection(a.task(), texts))
                 .replace(INPUTS_SECTION_TOKEN,            buildInputsSection(a.inputs(), texts))
                 .replace(EXPECTED_OUTPUTS_SECTION_TOKEN,  buildExpectedOutputsSection(a.outputFiles(), a.projectChangePaths(), a.hasProjectChanges(), texts))
                 .replace(STRUCTURED_OUTPUT_SECTION_TOKEN, buildStructuredOutputSection(
-                        a.stepId(), a.attemptNo(), a.dynamicRouting(), texts))
+                        a.stepId(), a.attemptNo(), a.dynamicRouting(), summaryPath, texts))
                 .replace(FOOTER_SECTION_TOKEN,            buildFooterSection(a.skills(), a.subagents(), texts));
         return normalizePrompt(rendered);
     }
 
-    private String buildSystemIntroSection(PromptTexts texts) {
+    private String buildSystemIntroSection(PromptTexts texts, boolean clarificationAvailable) {
         return texts.systemRulesBegin() + "\n"
-                + texts.systemIntro().stripTrailing() + "\n"
+                + texts.systemIntro().replace("{missing_data_rule}",
+                        clarificationAvailable ? texts.clarificationRule() : texts.missingDataRule()).stripTrailing() + "\n"
                 + texts.systemRulesEnd() + "\n\n";
     }
 
@@ -197,24 +219,29 @@ public class AgentPromptBuilder {
         return sb.toString();
     }
 
-    private String buildStructuredOutputSection(String stepId, int attemptNo, boolean dynamicRouting, PromptTexts texts) {
+    private String buildStructuredOutputSection(
+            String stepId, int attemptNo, boolean dynamicRouting, String summaryPath, PromptTexts texts) {
         String routeJsonLine = dynamicRouting
                 ? ",\n  \"route\": \"user_defined_route\""
                 : "";
         return texts.structuredOutput()
-                .replace("{step_id}", stepId != null ? stepId : "")
+                .replace("{step_id}", jsonStringContents(stepId))
                 .replace("{attempt_no}", String.valueOf(attemptNo))
-                .replace("{step_summary_path}", buildStepSummaryPath(stepId, attemptNo))
+                .replace("{step_summary_path}", summaryPath)
                 .replace("{route_json_line}", routeJsonLine)
                 .stripTrailing() + "\n\n";
     }
 
-    private String buildStepSummaryPath(String stepId, int attemptNo) {
-        String normalizedStepId = TextUtil.trimToNull(stepId);
-        if (normalizedStepId == null) {
-            normalizedStepId = "node";
-        }
-        return ".hgsdlc/nodes/" + normalizedStepId + "/attempt-" + attemptNo + "/step-summary.json";
+    private String buildClarificationSection(AgentInput input, PromptTexts texts, String summaryPath) {
+        return texts.clarification()
+                .replace("{step_summary_path}", summaryPath)
+                .replace("{step_id}", jsonStringContents(input.stepId()))
+                .replace("{attempt_no}", String.valueOf(input.attemptNo()))
+                .stripTrailing() + "\n\n";
+    }
+
+    private String jsonStringContents(String value) {
+        return value == null ? "" : new String(JsonStringEncoder.getInstance().quoteAsString(value));
     }
 
     private String buildFooterSection(List<String> skills, List<String> subagents, PromptTexts texts) {
@@ -270,6 +297,9 @@ public class AgentPromptBuilder {
                     text(root, "/sections/inputs_header"),
                     text(root, "/sections/output_files_header"),
                     text(root, "/sections/project_changes_header"),
+                    text(root, "/sections/missing_data_rule"),
+                    text(root, "/sections/clarification_rule"),
+                    text(root, "/sections/clarification"),
                     text(root, "/sections/structured_output"),
                     text(root, "/sections/skills_list_header"),
                     text(root, "/sections/subagents_list_header"),
@@ -458,7 +488,7 @@ public class AgentPromptBuilder {
             }
             String path = TextUtil.trimToNull(requirement.getPath());
             if (path != null && !"project".equals(TextUtil.normalize(requirement.getScope()))) {
-                outputFiles.add(runScopeArtifactPath(node, execution, path));
+                outputFiles.add(runScopeArtifactPath(node.getId(), execution.getAttemptNo(), path));
             }
         }
         return outputFiles.stream().distinct().toList();
@@ -530,9 +560,10 @@ public class AgentPromptBuilder {
         return false;
     }
 
-    private String runScopeArtifactPath(NodeModel node, NodeExecutionEntity execution, String artifactPath) {
+    private String runScopeArtifactPath(String stepId, int attemptNo, String artifactPath) {
         String normalized = artifactPath.replace('\\', '/');
-        return ".hgsdlc/nodes/" + node.getId() + "/attempt-" + execution.getAttemptNo() + "/" + normalized;
+        return ".hgsdlc/nodes/" + (stepId == null || stepId.isBlank() ? "node" : stepId)
+                + "/attempt-" + attemptNo + "/" + normalized;
     }
 
     private boolean isStartNode(FlowModel flowModel, NodeModel node) {
@@ -612,6 +643,9 @@ public class AgentPromptBuilder {
             String inputsHeader,
             String outputFilesHeader,
             String projectChangesHeader,
+            String missingDataRule,
+            String clarificationRule,
+            String clarification,
             String structuredOutput,
             String skillsListHeader,
             String subagentsListHeader,

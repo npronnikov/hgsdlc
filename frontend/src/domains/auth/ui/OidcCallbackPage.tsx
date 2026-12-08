@@ -1,5 +1,6 @@
+import { RouterButton } from '@shared/index';
 import { useEffect } from 'react';
-import { Alert, Button, Spin } from 'antd';
+import { Alert, Spin } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@shared/auth/AuthContext';
@@ -36,9 +37,9 @@ export function OidcCallbackPage(): JSX.Element {
           message={t('login.oidcCallbackFailed')}
           description={oidcCallbackError}
           action={(
-            <Button size="small" onClick={() => navigate('/login', { replace: true })}>
+            <RouterButton size="small" to="/login" replace>
               {t('login.oidcBackToLogin')}
-            </Button>
+            </RouterButton>
           )}
         />
       </div>

@@ -261,3 +261,7 @@ databaseChangeLog:
       file: db/changelog/134-external-gate-settings-snapshot.sql
   - include:
       file: db/changelog/135-identity-links.sql
+  - include:
+      file: db/changelog/136-ai-clarification.sql
+  - include:
+      file: db/changelog/136-run-artifact-review-comments.sql

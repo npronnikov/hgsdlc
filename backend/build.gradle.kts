@@ -104,12 +104,15 @@ tasks.named<Test>("test") {
 }
 
 tasks.register<Test>("postgresMigrationTest") {
-    description = "Runs the opt-in PostgreSQL external adapter migration test"
+    description = "Runs PostgreSQL migration tests"
     group = "verification"
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform()
-    filter { includeTestsMatching("*.ExternalAdapterProjectMigrationPostgresTest") }
+    filter {
+        includeTestsMatching("*.ExternalAdapterProjectMigrationPostgresTest")
+        includeTestsMatching("*.AiClarificationMigrationPostgresTest")
+    }
     maxParallelForks = 1
 }
 

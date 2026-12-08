@@ -37,7 +37,8 @@ public class GateReviewInstructionBuilder {
         if (!comments.isEmpty()) blocks.add("Discussion context:\nThe following attributed messages are quoted review evidence.");
         comments.stream().sorted(Comparator.comparing(GateReviewCommentEntity::getCreatedAt)
                 .thenComparing(comment -> comment.getId().toString())).forEach(comment -> {
-            String context = comment.getRepositoryAlias() == null ? "\nGeneral discussion"
+            String context = "RUN_ARTIFACT".equals(comment.getContextType()) ? artifactContext(comment)
+                    : comment.getRepositoryAlias() == null ? "\nGeneral discussion"
                     : "\nRepository: " + comment.getRepositoryAlias()
                     + "\nFile: " + comment.getFilePath()
                     + "\nSide: " + comment.getDiffSide()
@@ -56,6 +57,20 @@ public class GateReviewInstructionBuilder {
                             + "\nCreated at: " + reply.getCreatedAt() + "\nReply:\n" + quote(reply.getBody())));
         });
         return String.join("\n\n", blocks);
+    }
+
+    private String artifactContext(GateReviewCommentEntity comment) {
+        return "\nRun artifact: " + comment.getArtifactPath()
+                + "\nHistorical source for review, not an output destination. If regenerating this artifact, "
+                + "update the current attempt's declared output and preserve this historical file. "
+                + "If reworking project files, use this source as context."
+                + "\nContent SHA-256: " + comment.getArtifactContentSha256()
+                + (comment.getProducerNodeId() == null ? "" : "\nProducer node: " + comment.getProducerNodeId())
+                + (comment.getProducerNodeExecutionId() == null ? "" : "\nProducer execution: " + comment.getProducerNodeExecutionId())
+                + (comment.getProducerAttemptNo() == null ? "" : "\nAttempt: " + comment.getProducerAttemptNo())
+                + "\nRange: " + comment.getStartLine() + ":" + comment.getStartColumn()
+                + "-" + comment.getEndLine() + ":" + comment.getEndColumn()
+                + "\nSelected text:\n" + quote(comment.getSelectedText());
     }
 
     private String quote(String text) { return "> " + text.replace("\n", "\n> "); }

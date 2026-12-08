@@ -42,7 +42,7 @@ export function detectGateContext(pathname: string, search: string): Detected {
   const runId = params.get('runId');
   const queryGateId = params.get('gateId');
 
-  if (GATE_ROUTES.includes(pathname)) {
+  if (GATE_ROUTES.includes(pathname) && params.get('gateKind') !== 'ai_clarification') {
     return { kind: 'gate-page', gateId: queryGateId, runId };
   }
   if (GATE_TAB_ROUTES.includes(pathname) && runId) {

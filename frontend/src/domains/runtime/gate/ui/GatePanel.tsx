@@ -4,14 +4,15 @@ import { useTranslation } from 'react-i18next';
 import { HeaderBreadcrumbChipsPortal } from '@app/shell';
 import { StatusTag } from '@shared/index';
 import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
-import type { CodeSelectionContext, InlineCodeThread } from '@domains/runtime/code';
-import { CodeChangesWorkbench } from '@domains/runtime/code';
+import type { FileSelectionContext, InlineCodeThread } from '@domains/runtime/code';
+import { CodeChangesWorkbench, selectionLabel, selectionPath } from '@domains/runtime/code';
 import GateTakeoverPanel, { GateTakeoverEmptyDiff } from './GateTakeoverPanel';
 import { RequestReworkModal } from './GateReworkPanel';
 import GateActionRail from './GateActionRail';
 import { GateReviewPanel } from './GateReviewPanel';
 import { GateInlineReviewThread } from './GateInlineReviewThread';
 import { GateReviewCommentModal } from './GateReviewCommentModal';
+import { GateClarificationPanel } from './GateClarificationPanel';
 import { commentSelection } from '../model/commentTypes';
 import { isReviewClosed } from '../model/reviewTypes';
 import type { ReviewVerdict } from '../model/reviewTypes';
@@ -47,7 +48,13 @@ export function GatePanel({
   const { t } = useTranslation();
   const visible = usePermissionVisibility();
   const parentConfig = useContext(ConfigProvider.ConfigContext);
-  const g = useGate({ runId, gateId, onResolved });
+  const sourceReload = useRef<(() => Promise<void>) | null>(null);
+  const onSourceReloadReady = useCallback((reload: (() => Promise<void>) | null) => { sourceReload.current = reload; }, []);
+  const onSourceRefresh = useCallback(async () => {
+    if (!sourceReload.current) throw new Error(t('code.failedToLoadFile'));
+    await sourceReload.current();
+  }, [t]);
+  const g = useGate({ runId, gateId, onResolved, onSourceRefresh });
   const wasActive = useRef(active);
   useEffect(() => {
     if (active && !wasActive.current) void g.refresh();
@@ -123,10 +130,11 @@ export function GatePanel({
 
   const [decisionComment, setDecisionComment] = useState('');
   const [reviewerVerdict, setReviewerVerdict] = useState<ReviewVerdict | null>(null);
-  const [jumpTo, setJumpTo] = useState<CodeSelectionContext | null>(null);
+  const [jumpTo, setJumpTo] = useState<FileSelectionContext | null>(null);
+  const [showDiscussionHistory, setShowDiscussionHistory] = useState(false);
   const [showHistoricalDiff, setShowHistoricalDiff] = useState(false);
-  const closed = isReviewClosed(g.review.state?.phase);
-  useEffect(() => { setDecisionComment(''); setShowHistoricalDiff(false); setReviewerVerdict(null); setJumpTo(null); }, [gateId]);
+  const closed = g.discussionClosed || (isInput ? !!g.inputPermissions && !['AWAITING_INPUT', 'FAILED_VALIDATION'].includes(g.inputPermissions.phase.toUpperCase()) : isReviewClosed(g.review.state?.phase));
+  useEffect(() => { setDecisionComment(''); setShowHistoricalDiff(false); setShowDiscussionHistory(false); setReviewerVerdict(null); setJumpTo(null); }, [gateId]);
 
   const canReviewDecide = !closed && g.review.state?.phase === 'REVIEW_IN_PROGRESS'
     && g.review.state.permissions.can_review_decide;
@@ -135,9 +143,10 @@ export function GatePanel({
     retainOnChange: true,
     content: ({ outdated, originalContext }) => <GateInlineReviewThread comment={comment} controller={g.comments}
       outdated={outdated} originalContext={originalContext} /> }));
-  const jumpToComment = (context: CodeSelectionContext) => {
+  const jumpToComment = (context: FileSelectionContext) => {
     setActiveActionPanel(null);
     setShowHistoricalDiff(true);
+    setShowDiscussionHistory(false);
     setJumpTo({ ...context, range: { ...context.range } });
   };
   const reviewerRoles = Array.isArray(gate?.payload?.reviewers)
@@ -166,6 +175,10 @@ export function GatePanel({
     takeoverPanelMode,
     takeoverCompletionMode,
   );
+
+  if (gate?.gate_kind === 'ai_clarification' && gate.gate_id === gateId) {
+    return <GateClarificationPanel runId={runId} gateId={gate.gate_id} active={active} />;
+  }
 
   return (
     <ConfigProvider getPopupContainer={getPopupContainer}>
@@ -197,7 +210,8 @@ export function GatePanel({
           canReviewDecide={canReviewDecide}
           onReviewApproveOpen={() => setReviewerVerdict('APPROVE')}
           onReviewReworkOpen={() => setReviewerVerdict('REWORK')}
-          reworkComments={isApproval ? g.reworkComments : undefined}
+          reworkComments={g.reworkComments}
+          reworkInstructionPreview={g.reworkInstructionPreview}
           onJumpToComment={jumpToComment}
           canApprove={g.canApprove}
           canRework={g.canRework}
@@ -272,18 +286,21 @@ export function GatePanel({
         {isApproval && <GateReviewPanel display="feedback" review={g.review} activeVerdict={reviewerVerdict}
           onVerdictChange={setReviewerVerdict} decisionComment={decisionComment}
           onDecisionCommentChange={setDecisionComment} getContainer={portalContainer || document.body} />}
-        {isApproval && g.comments.loadError && <Alert type="error" showIcon message={t('gate.review.comments.loadFailed')}
+        {g.comments.rebinding && <Alert type="info" message={t('gate.review.comments.reselectSource')}
+          action={<Button onClick={g.comments.cancelRebind}>{t('common.cancel')}</Button>} />}
+        {g.comments.loadError && <Alert type="error" showIcon message={t('gate.review.comments.loadFailed')}
           description={g.comments.loadError.message} action={<Button onClick={() => void g.comments.reload()}>{t('common.refresh')}</Button>} />}
+        {codeComments.length > 0 && !showDiscussionHistory && <Button onClick={() => setShowDiscussionHistory(true)}>{t('gate.review.comments.history')}</Button>}
         <Row gutter={[16, 16]} className="human-gate-main-row">
           <Col xs={24} lg={24} className="human-gate-main-col">
             <Card className="human-gate-main-card" styles={{ body: { padding: 0, height: '100%', display: 'flex', minHeight: 0 } }}>
               <div className="gate-code-workspace">
-              {!gate || (isApproval && !g.review.state) ? null : closed && !showHistoricalDiff ? (
+              {(!gate && codeComments.length === 0) || (isApproval && !g.review.state) ? null : (showDiscussionHistory || (closed && !showHistoricalDiff)) ? (
                 <div style={{ padding: 16 }}>
-                  <Button onClick={() => setShowHistoricalDiff(true)}>{t('gate.review.showDiff')}</Button>
+                  <Button onClick={() => { setShowHistoricalDiff(true); setShowDiscussionHistory(false); }}>{t('gate.review.showDiff')}</Button>
                   {codeComments.map((comment) => <div key={comment.id} className="gate-comment-history">
                     <a href={`#gate-comment-${comment.id}`} onClick={(event) => { event.preventDefault(); jumpToComment(commentSelection(comment)!); }}>
-                      {comment.repository_alias}/{comment.file_path} · {comment.diff_side} · {comment.range?.start_line}
+                      {selectionLabel(commentSelection(comment)!)} · {comment.range?.start_line}
                     </a>
                     <pre>{comment.selected_text}</pre>
                     <GateInlineReviewThread comment={comment} controller={g.comments} />
@@ -307,11 +324,11 @@ export function GatePanel({
               ) : (
                 <div style={{ height: '100%', minHeight: 0 }}>
                   <CodeChangesWorkbench
-                    key={gateId}
+                    key={isInput ? g.inputBufferKey : gateId}
                     dataSource={gateDataSource}
                     refreshKey={workbenchRefreshKey}
                     showFullTree={false}
-                    runScopeTab={isApproval}
+                    runScopeTab
                     editMode={isInput && g.canSubmitInput ? 'buffered' : 'readonly'}
                     actionPaths={isInput ? requiredPaths : null}
                     editablePaths={isInput && g.canSubmitInput ? editablePaths : []}
@@ -320,15 +337,19 @@ export function GatePanel({
                     viewedTracking
                     onViewedChange={handleViewedChange}
                     onSelectPath={setSelectedPath}
+                    onSourceReloadReady={onSourceReloadReady}
                     onBufferChange={handleBufferChange}
+                    initialBuffer={isInput ? g.gateBuffer : undefined}
                     forms={isInput}
                     decorations={isInput ? reworkDecorations : undefined}
-                    inlineThreads={isApproval ? inlineThreads : undefined}
-                    commentContexts={isApproval ? codeComments.map((comment) => commentSelection(comment)!) : undefined}
+                    inlineThreads={inlineThreads}
+                    commentContexts={codeComments.map((comment) => commentSelection(comment)!)}
                     jumpTo={jumpTo}
-                    contextMenuLabel={isApproval ? t('gate.review.comments.add') : undefined}
-                    contextMenu={isInput ? (canUseRework ? inputRework?.openFromContext : undefined) : g.comments.canCreate ? (ctx) => { if (ctx.selectionContext) g.comments.open(ctx.selectionContext); } : undefined}
-                    focusPath={defaultFocusPath || (codeComments[0] ? `${codeComments[0].repository_alias}/${codeComments[0].file_path}` : undefined)}
+                    contextMenuLabel={g.comments.canCreate ? t('gate.review.comments.add') : undefined}
+                    fullFileContextMenuLabel={isInput && canUseRework ? t('gate.requestReworkTitle') : undefined}
+                    contextMenu={g.comments.canCreate || (isInput && canUseRework) ? (ctx) => { if (g.comments.canCreate && ctx.selectionContext) g.comments.open(ctx.selectionContext);
+                      else if (isInput && canUseRework && !ctx.selectedText) inputRework?.openFromContext(ctx); } : undefined}
+                    focusPath={defaultFocusPath || (codeComments[0] ? selectionPath(commentSelection(codeComments[0])!) : undefined)}
                     defaultPanel={defaultWorkbenchPanel}
                     resolveChangeOpenMode={({ change, panel }) => {
                       if (panel === 'editable') {
@@ -351,7 +372,7 @@ export function GatePanel({
           onDraftChange={inputRework.setDraft} onOk={inputRework.add} onCancel={() => {
             inputRework.setOpen(false); inputRework.setDraft({ ...EMPTY_REQUEST_DRAFT });
           }} getContainer={portalContainer || document.body} />}
-        {isApproval && <GateReviewCommentModal comments={g.comments} getContainer={portalContainer || document.body} />}
+        {<GateReviewCommentModal comments={g.comments} getContainer={portalContainer || document.body} />}
 
         <GateTakeoverPanel
           panelConfig={takeoverPanelConfig}

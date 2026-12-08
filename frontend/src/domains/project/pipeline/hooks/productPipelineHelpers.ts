@@ -5,7 +5,7 @@
  */
 import { parse as parseYaml } from 'yaml';
 
-export const HUMAN_GATE_KINDS = ['human_input', 'human_approval'];
+export const HUMAN_GATE_KINDS = ['human_input', 'human_approval', 'ai_clarification'];
 
 export interface FlowNodeMeta {
   titleById: Record<string, string>;

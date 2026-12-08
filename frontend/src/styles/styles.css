@@ -1225,7 +1225,8 @@ body {
   overflow: hidden;
 }
 
-.hg-breadcrumbs button {
+.hg-breadcrumbs button,
+.hg-breadcrumbs a {
   border: none;
   background: transparent;
   color: var(--text-muted);
@@ -1239,7 +1240,8 @@ body {
   white-space: nowrap;
 }
 
-.hg-breadcrumbs button:hover {
+.hg-breadcrumbs button:hover,
+.hg-breadcrumbs a:hover {
   background: var(--surface-2);
   color: var(--text);
 }
@@ -5935,6 +5937,18 @@ textarea.ant-input.instruction-textarea {
   margin-top: 2px;
 }
 
+.flow-node-clarification-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 18px;
+  color: var(--autonomy-clarification);
+  font-size: 16px;
+  position: relative;
+  z-index: 3;
+}
+
 .flow-node-id {
   margin-top: 6px;
   color: var(--text-muted);
@@ -5946,6 +5960,7 @@ textarea.ant-input.instruction-textarea {
   background: var(--success);
   color: var(--text-inverse);
   font-size: 10px;
+  line-height: 14px;
   padding: 2px 8px;
   border-radius: var(--radius-sm);
   font-weight: 600;
@@ -6584,6 +6599,26 @@ textarea.ant-input.instruction-textarea {
 
 .markdown-preview {
   padding: 12px 16px;
+  overflow-wrap: anywhere;
+}
+
+.markdown-preview table {
+  border-collapse: collapse;
+  width: max-content;
+}
+
+.markdown-preview th,
+.markdown-preview td {
+  border: 1px solid var(--border);
+  padding: 4px 8px;
+  text-align: left;
+}
+
+/* Scroll-контейнер широких таблиц: панель сохраняет ширину, таблица доступна
+   целиком через горизонтальную прокрутку (MarkdownTable оборачивает table). */
+.markdown-table-scroll {
+  overflow-x: auto;
+  max-width: 100%;
 }
 
 .markdown-preview h1,
@@ -6667,19 +6702,9 @@ textarea.ant-input.instruction-textarea {
   white-space: pre;
 }
 
-.assistant-message-markdown table {
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
-  border-collapse: collapse;
-}
-
-.assistant-message-markdown th,
-.assistant-message-markdown td {
-  padding: 4px 8px;
-  border: 1px solid var(--border);
-  text-align: left;
-}
+/* Рамки ячеек и горизонтальный скролл широких таблиц даёт базовый скоуп
+   .markdown-preview + обёртка .markdown-table-scroll; локальные дубли убраны,
+   отступы ячеек (4px 8px) сохранены базовым правилом. */
 
 .assistant-message-markdown a {
   overflow-wrap: anywhere;
@@ -8872,6 +8897,7 @@ a.publish-cube:hover {
 .human-gate-markdown-code {
   margin: 8px 0;
   padding: 10px 12px;
+  max-width: 100%;
   overflow: auto;
   border-radius: 6px;
   border: 1px solid var(--border);
@@ -10886,6 +10912,32 @@ a.publish-cube:hover {
   background-clip: padding-box;
 }
 
+/* ── Run code editor: changed-files list row (name left + package right) ─ */
+/* Узкая панель (гейт 180–320px): имя и package усекваются многоточием без
+   переноса и без растягивания панели; полный путь — в title строки. */
+.code-changed-file-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-changed-file-package {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary, #8c8c8c);
+  font-size: 11px;
+}
+/* Полный путь строки: не виден (показываются имя и package), но остаётся в DOM —
+   текстовые селекторы существующих тестов/автоматизации продолжают работать. */
+.code-changed-file-path {
+  display: none;
+}
+
 /* ─── Flow Outline (node overview + click-to-select) — порт из v1 ─── */
 .flow-outline {
   flex: 1 1 auto;
@@ -11044,6 +11096,95 @@ a.publish-cube:hover {
 .gate-review-summary > .ant-card-body { padding: 10px 16px; }
 .gate-review-summary .ant-space { gap: 6px !important; }
 .gate-workbench-controls { display: flex; gap: 8px; flex: 0 0 auto; }
+
+.human-form-viewer {
+  padding-block: 4px;
+}
+
+.human-form-viewer .ant-form-item {
+  margin-block-end: 16px;
+}
+
+.human-form-viewer__value {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.gate-clarification {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--surface);
+}
+
+.gate-clarification__header {
+  flex: 0 0 auto;
+  padding: 12px 12px 0;
+}
+
+.gate-clarification__header .human-approval-summary-row {
+  flex-wrap: wrap;
+  column-gap: 12px;
+  row-gap: 0;
+}
+
+.gate-clarification__context {
+  min-width: 0;
+  padding-block: 10px;
+  overflow-wrap: anywhere;
+}
+
+.gate-clarification__header .human-approval-summary-actions {
+  margin-inline-start: auto;
+  max-width: 100%;
+}
+
+.gate-clarification__header .ant-btn {
+  max-width: 100%;
+  height: auto;
+  min-height: 32px;
+  white-space: normal;
+}
+
+.gate-clarification__submit-error {
+  margin: 12px 16px 0;
+}
+
+.gate-clarification__body {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-height: 0;
+  padding: 16px;
+}
+
+.gate-clarification__body > * {
+  min-width: 0;
+  width: 100%;
+  max-width: 44rem;
+}
+
+.gate-clarification .human-form-viewer {
+  padding: 0;
+}
+
+.gate-clarification .human-form-viewer .ant-form-item {
+  margin-block-end: 20px;
+}
+
+.gate-clarification .human-form-viewer .ant-form-item:last-child {
+  margin-block-end: 0;
+}
+
+.run-console-clarification,
+.run-console-clarification > .gate-clarification {
+  height: 100%;
+}
+
+.run-console-clarification .gate-clarification__body {
+  overflow-y: auto;
+}
+
 .gate-code-workspace { flex: 1 1 0; min-width: 0; min-height: 0; overflow: hidden; }
 .gate-discussions-pane { flex: 0 0 auto; min-height: 0; overflow: auto; padding: 12px; border-left: 1px solid var(--border); }
 .gate-discussion-resizer { width: 5px; cursor: col-resize; flex: 0 0 auto; background: var(--border); }
@@ -11249,4 +11390,32 @@ button.gate-inline-thread-line:focus-visible { outline: 2px solid var(--primary)
   .gate-review-decision-drawer .human-gate-drawer-body { padding: 17px; }
   .gate-rework-drawer-content > .gate-rework-policy-panel { padding: 0 17px 17px; }
   .gate-review-decision-drawer .human-gate-drawer-footer { padding: 16px 17px; }
+}
+
+/* Navigation retains the surrounding UI's typography and visible keyboard focus. */
+.hg-object-link {
+  color: inherit;
+}
+.hg-object-link:hover {
+  color: var(--primary, #4f46e5);
+}
+a:focus-visible {
+  outline: 2px solid var(--primary, #4f46e5);
+  outline-offset: 2px;
+}
+
+/* Stretch navigation labels over Dropdown item icons and padding. */
+.ant-dropdown-menu-item:has(.hg-menu-link) {
+  position: relative;
+}
+.hg-menu-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+/* AntD hides the collapsed label, so draw its anchor focus on the visible item. */
+.hg-sider .ant-menu-item:has(a:focus-visible) {
+  outline: 2px solid var(--focus-ring-primary);
+  outline-offset: -2px;
 }

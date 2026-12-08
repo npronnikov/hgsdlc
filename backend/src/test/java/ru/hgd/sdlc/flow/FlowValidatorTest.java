@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import ru.hgd.sdlc.application.catalog.CatalogTextLength;
 import ru.hgd.sdlc.application.catalog.workflow.FlowValidator;
 import ru.hgd.sdlc.application.catalog.workflow.result.ExecutionContextEntry;
@@ -734,6 +736,30 @@ class FlowValidatorTest {
 
         List<String> errors = validator.validate(flow);
         Assertions.assertTrue(errors.stream().anyMatch((err) -> err.contains("glob in file name is forbidden")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"step-summary.json", "./step-summary.json", "reports/../step-summary.json",
+            "STEP-SUMMARY.JSON", "**/step-summary.json"})
+    void producedArtifactsRejectsPathsTargetingTheAttemptSummary(String path) {
+        FlowModel flow = flowWithExpectedMutation(null);
+        flow.getNodes().getFirst().setProducedArtifacts(List.of(
+                PathRequirement.builder().scope("run").path(path).required(true).build()));
+
+        Assertions.assertEquals(List.of("produced_artifacts path conflicts with reserved run file step-summary.json: mutate -> "
+                + path), validator.validate(flow));
+    }
+
+    @Test
+    void producedArtifactsAllowsSummaryNameOutsideTheAttemptRoot() {
+        FlowModel flow = flowWithExpectedMutation(null);
+        flow.getNodes().getFirst().setProducedArtifacts(List.of(
+                PathRequirement.builder().scope("project").path("step-summary.json").required(true).build(),
+                PathRequirement.builder().scope("run").path("reports/step-summary.json").required(true).build(),
+                PathRequirement.builder().scope("run").path("reports/**/step-summary.json").required(true).build(),
+                PathRequirement.builder().scope("run").path("clarification/spec.md").required(true).build()));
+
+        Assertions.assertEquals(List.of(), validator.validate(flow));
     }
 
     @Test

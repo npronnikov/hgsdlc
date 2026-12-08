@@ -49,6 +49,7 @@ export interface RunRecord {
   started_at?: string | null;
   created_at?: string | null;
   current_node_id?: string | null;
+  queued_gate_id?: string | null;
   current_gate?: {
     gate_id?: string;
     gate_kind?: string;

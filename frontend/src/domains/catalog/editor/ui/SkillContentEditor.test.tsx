@@ -3,6 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { useState } from 'react';
 import { SkillContentEditor } from './SkillContentEditor';
+import { SubagentContentEditor } from './SubagentContentEditor';
 
 // Поведенческий мок @monaco-editor/react, faithfully зеркалящий управление моделями в реальной
 // библиотеке (v4.7.0):
@@ -76,7 +77,8 @@ vi.mock('@monaco-editor/react', () => {
   return { __esModule: true, default: MockEditor };
 });
 
-vi.mock('@shared/index', () => ({
+vi.mock('@shared/index', async () => ({
+  MarkdownTable: (await import('@shared/ui/MarkdownTable')).MarkdownTable,
   useThemeMode: (): { isDark: boolean } => ({ isDark: false }),
   configureMonacoThemes: (): void => {},
   getMonacoThemeName: (): string => 'vs',
@@ -108,6 +110,44 @@ const type = (value: string): void => {
 const undo = (): void => {
   fireEvent.keyDown(editor(), { key: 'z', ctrlKey: true });
 };
+
+describe.each([false, true])('catalog Markdown tables (isEditing=%s)', (isEditing) => {
+  const markdown = 'Before table\n\n| Name | Value |\n| --- | --- |\n| alpha | beta |\n\nAfter table';
+
+  function expectTableScrollContainer(): void {
+    const table = screen.getByRole('table');
+    const scrollContainer = table.closest('.markdown-table-scroll');
+    expect(scrollContainer).not.toBeNull();
+    expect(scrollContainer?.closest('.markdown-preview')).not.toBeNull();
+    expect(scrollContainer).not.toContainElement(screen.getByText('Before table'));
+    expect(scrollContainer).not.toContainElement(screen.getByText('After table'));
+  }
+
+  it('isolates the SKILL.md table from the surrounding preview text', () => {
+    render(
+      <SkillContentEditor
+        isEditing={isEditing}
+        editorValue={markdown}
+        selectedFilePath="SKILL.md"
+        onEditorValueChange={vi.fn()}
+      />,
+    );
+    expectTableScrollContainer();
+  });
+
+  it('isolates the subagent table from the surrounding preview text', () => {
+    render(
+      <SubagentContentEditor
+        isEditing={isEditing}
+        codingAgent="claude"
+        subagentId="reviewer"
+        definitionContent={markdown}
+        onDefinitionContentChange={vi.fn()}
+      />,
+    );
+    expectTableScrollContainer();
+  });
+});
 
 describe('SkillContentEditor — Monaco model per file (P1: shared undo-stack)', () => {
   beforeEach((): void => {

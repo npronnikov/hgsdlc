@@ -47,7 +47,9 @@ public class GateReviewController {
         return mapper.comment(reviews.createComment(gateId, new CreateGateReviewCommentCommand(body.expectedSlotVersion(),
                 body.reviewerRole(), body.repositoryAlias(), body.filePath(), body.diffSide(), body.baseSha(), body.headSha(),
                 range == null ? null : new CreateGateReviewCommentCommand.SelectionRange(range.startLine(), range.startColumn(), range.endLine(), range.endColumn()),
-                body.selectedText(), body.body(), commandKey(body.clientRequestId(), header)), actor));
+                body.selectedText(), body.body(), commandKey(body.clientRequestId(), header),
+                body.artifactContext() == null ? null : new CreateGateReviewCommentCommand.ArtifactContext(
+                        body.artifactContext().workspacePath(), body.artifactContext().contentSha256())), actor));
     }
 
     @PostMapping("/review-comments/{commentId}/replies")
@@ -91,5 +93,8 @@ public class GateReviewController {
     public record Range(Integer startLine, Integer startColumn, Integer endLine, Integer endColumn) {}
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record CommentRequest(Long expectedSlotVersion, TeamRole reviewerRole, String repositoryAlias, String filePath,
-            String diffSide, String baseSha, String headSha, Range range, String selectedText, String body, String clientRequestId) {}
+            String diffSide, String baseSha, String headSha, Range range, String selectedText, String body, String clientRequestId,
+            ArtifactContextRequest artifactContext) {}
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record ArtifactContextRequest(String workspacePath, String contentSha256) {}
 }

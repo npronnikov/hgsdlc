@@ -1,3 +1,4 @@
+import { RouterButton } from '@shared/index';
 /**
  * ScheduleColumns — определение колонок таблицы расписаний.
  * Порт 1:1 из frontend/src/pages/Schedule.jsx:570-668.
@@ -36,7 +37,6 @@ interface BuildColumnsArgs {
 
 export function ScheduleColumns({
   projectById,
-  navigate,
   runAction,
   t,
 }: BuildColumnsArgs): ColumnsType<ScheduleRecord> {
@@ -110,9 +110,9 @@ export function ScheduleColumns({
           return (
             <Space direction="vertical" size={4}>
               {row.last_run_id && row.last_run_status !== 'failed_to_create' && (
-                <Button type="link" size="small" onClick={() => navigate(`/run-console?runId=${row.last_run_id}`)}>
+                <RouterButton type="link" size="small" to={`/run-console?runId=${row.last_run_id}`}>
                   {row.last_run_status || t('common.unknown')}
-                </Button>
+                </RouterButton>
               )}
               <Tag color={blocked ? 'warning' : 'error'}>
                 {blocked ? t('schedule.parallelismBlocked') : row.last_launch_error_code || 'SCHEDULE_RUN_CREATE_FAILED'}
@@ -127,13 +127,13 @@ export function ScheduleColumns({
         }
         if (!row.last_run_id) return '—';
         return (
-          <Button
+          <RouterButton
             type="link"
             size="small"
-            onClick={() => navigate(`/run-console?runId=${row.last_run_id}`)}
+            to={`/run-console?runId=${row.last_run_id}`}
           >
             {row.last_run_status || t('common.unknown')}
-          </Button>
+          </RouterButton>
         );
       },
     },

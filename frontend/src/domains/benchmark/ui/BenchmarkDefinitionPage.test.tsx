@@ -73,7 +73,7 @@ it('groups configuration and cases above runs, and launches from the actions men
   expect(container.querySelectorAll('.bm-definition-grid > .ant-card')).toHaveLength(2);
   expect(screen.getByRole('button', { name: 'Actions' }).querySelector('.anticon-holder')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Actions' }));
-  expect(await screen.findByRole('menuitem', { name: 'Edit settings' })).toBeInTheDocument();
+  expect(await screen.findByRole('link', { name: 'Edit settings' })).toHaveAttribute('href', '/benchmark/new?benchmarkId=benchmark-id');
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Launch' }));
   await waitFor(() => expect(launchBenchmark).toHaveBeenCalledWith('benchmark-id', 3, 2));
   expect(await screen.findByText('Run details')).toBeInTheDocument();

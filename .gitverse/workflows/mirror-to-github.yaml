@@ -1,0 +1,78 @@
+name: Mirror to GitHub
+
+on:
+  push:
+    branches:
+      - '**'
+    tags:
+      - '**'
+  delete:
+  release:
+    types: [published, edited]
+  workflow_dispatch:
+  schedule:
+    - cron: '0 * * * *'
+
+# One destination is shared by every branch, tag and scheduled run.
+# Finish the current sync before starting another; cancellation can interrupt an asset replacement.
+concurrency:
+  group: mirror-to-github
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      GH_TOKEN: ${{ secrets.GH_MIRROR_TOKEN }}
+      GH_REPO: ${{ secrets.GH_MIRROR_ACTOR }}/${{ secrets.GH_MIRROR_REPO }}
+      GV_TOKEN: ${{ secrets.GV_MIRROR_TOKEN }}
+      GV_REPO: ${{ gitverse.repository }}
+
+    steps:
+      - name: Checkout mirror scripts
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # Manual runs use the selected ref to test scripts before merging.
+          # Other events may refer to old tags/branches without mirror scripts.
+          ref: ${{ gitverse.event_name == 'workflow_dispatch' && gitverse.ref || 'master' }}
+          fetch-depth: 0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+
+      - name: Check mirror runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          for tool in python3 git bash base64; do
+            command -v "$tool" >/dev/null || missing+=("$tool")
+          done
+          if [ "${#missing[@]}" -ne 0 ]; then
+            echo "Missing commands in runner image: ${missing[*]}" >&2
+            exit 1
+          fi
+
+      - name: Check mirror scripts
+        shell: bash
+        run: python3 -B -m unittest discover -s .gitverse/scripts/tests -v
+
+      - name: Validate mirror configuration
+        shell: bash
+        run: python3 -B .gitverse/scripts/mirror-releases.py --check-config
+
+      - name: Mirror branches and tags
+        shell: bash
+        run: |
+          bash .gitverse/scripts/mirror-refs.sh
+
+      - name: Sync releases and assets
+        shell: bash
+        run: python3 -B .gitverse/scripts/mirror-releases.py

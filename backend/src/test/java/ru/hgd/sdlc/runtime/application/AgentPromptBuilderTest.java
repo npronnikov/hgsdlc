@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.runtime.application;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -7,28 +8,125 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 import org.springframework.core.io.ClassPathResource;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
+import ru.hgd.sdlc.application.catalog.workflow.result.AiClarificationConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 import ru.hgd.sdlc.application.execution.AgentPromptBuilder;
 import ru.hgd.sdlc.application.execution.service.RunUserFileService;
+import ru.hgd.sdlc.application.execution.support.AiClarificationForm;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.shared.content.JsonSchemaValidator;
+import ru.hgd.sdlc.domain.execution.RunGateMode;
 
 class AgentPromptBuilderTest {
 
     @TempDir
     Path tempDir;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"en", "ru"})
+    void clarificationPromptUsesAttemptPathsAndIncludesParseableExamples(String language) throws IOException {
+        SettingsService settings = Mockito.mock(SettingsService.class);
+        Mockito.when(settings.getPromptLanguage()).thenReturn(language);
+        AgentPromptBuilder builder = clarificationPromptBuilder(settings);
+        RunWorkspacePaths paths = new RunWorkspacePaths(settings, new WorkspaceFs(new DefaultWorkspaceAdapter()));
+        RunEntity run = RunEntity.builder().workspaceRoot(tempDir.toString()).build();
+        FlowModel flow = FlowModel.builder().startNodeId("implement").build();
+        ObjectMapper mapper = new ObjectMapper();
+        JsonSchemaValidator schemas = new JsonSchemaValidator(mapper);
+        var jsonBlocks = Pattern.compile("```json\\n(.*?)\\n```", Pattern.DOTALL);
+        for (int attempt : List.of(1, 2)) {
+            String routing = attempt == 1 ? "static" : "dynamic";
+            NodeModel node = NodeModel.builder().id("implement").type("ai").routingType(routing)
+                    .clarification(new AiClarificationConfig(true, null)).build();
+            NodeExecutionEntity execution = NodeExecutionEntity.builder().nodeId("implement").attemptNo(attempt).build();
+            String prompt = builder.build(run, flow, node, execution, List.of(), List.of()).prompt();
+
+            var examples = jsonBlocks.matcher(prompt);
+            Assertions.assertTrue(examples.find());
+            var clarification = mapper.readTree(examples.group(1));
+            schemas.validate(clarification, "schemas/step-summary-ai.schema.json");
+            var form = clarification.at("/clarification/form");
+            AiClarificationForm.validate(form);
+            Assertions.assertTrue(form.at("/fields/0/value").isNull());
+            Assertions.assertEquals("implement", clarification.path("step_id").textValue());
+            Assertions.assertEquals("needs_input", clarification.path("status").textValue());
+            Assertions.assertEquals(attempt, clarification.path("attempt").intValue());
+            Assertions.assertFalse(clarification.has("route"));
+            Assertions.assertTrue(examples.find());
+            var done = mapper.readTree(examples.group(1));
+            schemas.validate(done, "schemas/step-summary-ai.schema.json");
+            Assertions.assertEquals("done", done.path("status").textValue());
+            Assertions.assertEquals("dynamic".equals(routing), done.has("route"));
+            Assertions.assertFalse(done.has("clarification"));
+            Assertions.assertFalse(examples.find());
+
+            String summaryPath = ".hgsdlc/nodes/implement/attempt-" + attempt + "/step-summary.json";
+            var pathsInPrompt = Pattern.compile("`(\\.hgsdlc/[^`]+)`").matcher(prompt).results()
+                    .map(match -> match.group(1)).toList();
+            Assertions.assertEquals(List.of(summaryPath, summaryPath), pathsInPrompt);
+            Assertions.assertFalse(prompt.contains("{step_summary_path}"));
+            Path agentSummary = paths.resolveAgentWorkingDirectory(run).resolve(summaryPath);
+            Path runtimeSummary = paths.resolveNodeExecutionRoot(run, execution).resolve("step-summary.json");
+            Assertions.assertEquals(runtimeSummary, agentSummary);
+            Files.writeString(agentSummary, clarification.toString());
+            Assertions.assertEquals(form, mapper.readTree(Files.readString(runtimeSummary)).at("/clarification/form"));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"en", "ru"})
+    void clarificationPromptMatchesRunGateMode(String language) {
+        SettingsService settings = Mockito.mock(SettingsService.class);
+        Mockito.when(settings.getPromptLanguage()).thenReturn(language);
+        AgentPromptBuilder builder = clarificationPromptBuilder(settings);
+        FlowModel flow = FlowModel.builder().startNodeId("implement").build();
+        NodeExecutionEntity execution = NodeExecutionEntity.builder().nodeId("implement").attemptNo(1).build();
+        for (RunGateMode mode : RunGateMode.values()) {
+            RunEntity run = RunEntity.builder().workspaceRoot(tempDir.toString()).gateMode(mode).build();
+            NodeModel node = NodeModel.builder().id("implement").type("ai").routingType("static").build();
+            String ordinary = builder.build(run, flow, node, execution, List.of(), List.of()).prompt();
+            Assertions.assertFalse(ordinary.contains("needs_input"));
+            node.setClarification(new AiClarificationConfig(false, "PRODUCT_OWNER"));
+            Assertions.assertEquals(ordinary, builder.build(run, flow, node, execution, List.of(), List.of()).prompt());
+            for (var config : List.of(new AiClarificationConfig(true, "PRODUCT_OWNER"),
+                    new AiClarificationConfig(true, "TEAM_MEMBER"), new AiClarificationConfig(true, null))) {
+                node.setClarification(config);
+                String prompt = builder.build(run, flow, node, execution, List.of(), List.of()).prompt();
+                boolean available = mode == RunGateMode.REQUIRE_ALL_GATES
+                        || mode == RunGateMode.REQUIRE_PO_GATES_ONLY && "PRODUCT_OWNER".equals(config.assignee());
+                Assertions.assertEquals(available, prompt.contains("needs_input"), mode + " " + config);
+                String missingDataFallback = "ru".equals(language)
+                        ? "сформируйте минимально возможный результат" : "produce the safest minimal result";
+                Assertions.assertEquals(!available, prompt.contains(missingDataFallback), mode + " " + config);
+                Assertions.assertFalse(prompt.contains("{missing_data_rule}"));
+                if (!available) {
+                    Assertions.assertEquals(ordinary, prompt);
+                }
+            }
+        }
+    }
+
+    private AgentPromptBuilder clarificationPromptBuilder(SettingsService settings) {
+        return new AgentPromptBuilder(new ClassPathResource("runtime/prompt-template.md"),
+                new ClassPathResource("runtime/prompt-texts.en.yaml"), new ClassPathResource("runtime/prompt-texts.ru.yaml"),
+                settings, runUserFileService(settings));
+    }
 
     @Test
     void buildConvertsAbsoluteInputPathToWorkspaceRelativePath() {

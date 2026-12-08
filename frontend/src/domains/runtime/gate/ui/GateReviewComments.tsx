@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import type { UseGateReviewCommentsResult } from '../hooks/useGateReviewComments';
 import { Alert, Button, Card, Checkbox, Input, Space, Spin, Tag, Typography } from 'antd';
 import { useTranslation } from 'react-i18next';
-import type { CodeDiffContext, CodeSelectionContext } from '@domains/runtime/code';
-import { matchesSelection } from '@domains/runtime/code';
+import type { FileDiffContext, FileSelectionContext } from '@domains/runtime/code';
+import { matchesSelection, sameFile, selectionLabel } from '@domains/runtime/code';
 import { commentSelection } from '../model/commentTypes';
 import type { GateReviewComment } from '../model/commentTypes';
 export interface GateReviewCommentsProps {
@@ -11,15 +11,14 @@ export interface GateReviewCommentsProps {
   replyController?: UseGateReviewCommentsResult;
   loading?: boolean;
   error?: Error | null;
-  currentContext?: CodeDiffContext | null;
-  onJump?: (context: CodeSelectionContext) => void;
+  currentContext?: FileDiffContext | null;
+  onJump?: (context: FileSelectionContext) => void;
 }
 export function GateReviewComments({ comments, loading, error, currentContext, onJump, replyController }: GateReviewCommentsProps) {
   const { t } = useTranslation();
   const [selectedOnly, setSelectedOnly] = useState(false);
   useEffect(() => { setSelectedOnly(false); }, [replyController?.generalSavedVersion]);
-  const visible = selectedOnly ? comments.filter((root) => !commentSelection(root) || (!!currentContext
-    && root.repository_alias === currentContext.repositoryAlias && root.file_path === currentContext.filePath)) : comments;
+  const visible = selectedOnly ? comments.filter((root) => { const context = commentSelection(root); return !context || sameFile(context, currentContext); }) : comments;
   return <section aria-label={t('gate.review.comments.title')}>
     <Typography.Title level={5}>{t('gate.review.comments.title')}</Typography.Title>
     {loading && <Spin size="small" />}
@@ -30,17 +29,16 @@ export function GateReviewComments({ comments, loading, error, currentContext, o
       {visible.map((comment) => {
         const selection = commentSelection(comment);
         const exact = !!selection && matchesSelection(selection, currentContext);
-        const historical = !!selection && !exact && (!currentContext || (selection.repositoryAlias === currentContext.repositoryAlias
-          && selection.filePath === currentContext.filePath));
+        const historical = !!selection && !exact && (!currentContext || sameFile(selection, currentContext));
         return <Card key={comment.id} id={`gate-comment-${comment.id}`} size="small" data-comment-id={comment.id} className="gate-discussion-thread">
           <header className="gate-discussion-author"><Typography.Text strong>{comment.author_display_name?.trim() ? comment.author_display_name : comment.author_username}</Typography.Text><Tag>{comment.author_role}</Tag>
             <time dateTime={comment.created_at}>{comment.created_at}</time></header>
           {selection && <>
             <div className="gate-discussion-context">{onJump
               ? <a className="gate-discussion-file-link" href={`#gate-comment-${comment.id}`} onClick={(event) => { event.preventDefault(); onJump(selection); }}>
-                {selection.repositoryAlias}/{selection.filePath} · {selection.diffSide} · {selection.range.startLineNumber}:{selection.range.startColumn}–{selection.range.endLineNumber}:{selection.range.endColumn}
+                {selectionLabel(selection)} · {selection.range.startLineNumber}:{selection.range.startColumn}–{selection.range.endLineNumber}:{selection.range.endColumn}
               </a>
-              : <Typography.Text className="gate-discussion-file-label">{selection.repositoryAlias}/{selection.filePath} · {selection.diffSide} · {selection.range.startLineNumber}:{selection.range.startColumn}–{selection.range.endLineNumber}:{selection.range.endColumn}</Typography.Text>}
+              : <Typography.Text className="gate-discussion-file-label">{selectionLabel(selection)} · {selection.range.startLineNumber}:{selection.range.startColumn}–{selection.range.endLineNumber}:{selection.range.endColumn}</Typography.Text>}
               {historical && <Typography.Text type="secondary" className="gate-discussion-historical">{t('gate.review.comments.historical')}</Typography.Text>}
             </div>
             <pre className="gate-discussion-code"><code>{selection.selectedText}</code></pre>

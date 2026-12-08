@@ -9,7 +9,8 @@
  * Из NodeEditPanel.jsx (lines 187-502, частично).
  */
 
-import { Alert, Button, Input, Select, Typography } from 'antd';
+import { Alert, Button, Checkbox, Input, Select, Typography } from 'antd';
+import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 import { NODE_KIND_META } from '../../flow-graph';
 
@@ -26,6 +27,7 @@ export interface NodeBasicFieldsProps {
 
 export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
   const { t } = useTranslation();
+  const clarificationDescriptionId = useId();
   const {
     selectedNode, selectedNodeKind,
     nodeIdDraft, setNodeIdDraft, canEditNodeId,
@@ -38,6 +40,7 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
   const metadataUnavailable = !roleCatalog || roleCatalogLoading || Boolean(roleCatalogError);
   const optionsFor = (ids: string[] = []) => ids.map(id => ({ value: id, label: roleCatalog?.roles.find(role => role.id === id)?.label ?? id }));
   const normalized = editor.normalizedAssignments?.[selectedNode?.id ?? ''];
+  const clarification = selectedNode?.data?.clarification;
   const defaultAssigneeRoles = roleCatalog?.defaults.approval_assignee_roles;
   const assignee = typeof data.assignee === 'string'
     ? (normalized?.assignee ?? data.assignee)
@@ -54,7 +57,8 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
 
   return (
     <>
-      {(selectedNodeKind === 'human_input' || selectedNodeKind === 'human_approval') && metadataUnavailable && (
+      {(selectedNodeKind === 'human_input' || selectedNodeKind === 'human_approval'
+        || (selectedNodeKind === 'ai' && clarification?.enabled)) && metadataUnavailable && (
         <div data-inspector-tab-section="general">
           <Alert type={roleCatalogError ? 'error' : 'info'}
             message={roleCatalogError ?? t('flowEditor.loadingRoles', { defaultValue: 'Loading roles…' })}
@@ -210,6 +214,44 @@ export function NodeBasicFields({ editor }: NodeBasicFieldsProps): JSX.Element {
 
       {selectedNodeKind === 'ai' && (
         <>
+          <div data-inspector-tab-section="general">
+            <Checkbox
+              aria-describedby={clarificationDescriptionId}
+              data-testid="flow-ai-clarification-enabled"
+              checked={clarification?.enabled === true}
+              disabled={isReadOnly}
+              onChange={(event) => updateSelectedNode({
+                clarification: { ...clarification, enabled: event.target.checked },
+              })}
+            >
+              {t('clarification.allow')}
+            </Checkbox>
+            <Text id={clarificationDescriptionId} type="secondary" style={{ display: 'block', marginTop: 4 }}>
+              {t('clarification.description')}
+            </Text>
+            {invalidValue(selectedNode?.data?.rawNode?.clarification, clarification !== undefined)}
+          </div>
+          {clarification?.enabled && (
+            <div data-inspector-tab-section="general">
+              <Text className="muted">{t('clarification.assignee')}</Text>
+              <div className="field-control">
+                <Select
+                  aria-label={t('clarification.assignee')}
+                  data-testid="flow-ai-clarification-assignee"
+                  value={clarification.assignee === undefined ? undefined : normalized?.assignee ?? clarification.assignee}
+                  options={optionsFor(roleCatalog?.assignments.team_roles)}
+                  disabled={isReadOnly || metadataUnavailable}
+                  allowClear
+                  placeholder={t('clarification.defaultAssignee', {
+                    roles: optionsFor(['TEAM_MEMBER', 'DEV', 'QA', 'SA']).map(option => option.label).join(', '),
+                  })}
+                  onChange={(assignee: string | undefined) => updateSelectedNode({
+                    clarification: { enabled: true, ...(assignee === undefined ? {} : { assignee }) },
+                  })}
+                />
+              </div>
+            </div>
+          )}
           <div className="node-inspector-instruction-field" data-inspector-tab-section="instruction">
             <Text className="muted">{t('flowEditor.fieldInstruction')}</Text>
             <div className="field-control">

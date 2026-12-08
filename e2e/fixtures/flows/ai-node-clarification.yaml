@@ -1,0 +1,25 @@
+id: ai-node-clarification
+version: "0.1"
+canonical_name: ai-node-clarification@0.1
+title: AI node clarification
+start_node_id: implement
+failure_node_id: done
+fail_on_missing_declared_output: true
+nodes:
+  - id: implement
+    title: Implement
+    type: ai
+    routing_type: static
+    instruction: E2E_SCENARIO_TWO_CLARIFICATIONS
+    skill_refs: []
+    execution_context: []
+    produced_artifacts:
+      - scope: run
+        path: clarification-result.txt
+        required: true
+    on_success:
+      transition: done
+  - id: done
+    title: Done
+    type: terminal
+    execution_context: []

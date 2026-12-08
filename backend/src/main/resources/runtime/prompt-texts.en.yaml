@@ -17,7 +17,7 @@ sections:
     1. The primary task is always the "Node Instruction".
     2. Use only the provided "Input Files". Do not invent or assume missing data.
     3. Produce only the listed "Output Files" and "Project Changes" — no extra files.
-    4. If required data is missing: note it in the "Step Summary" and produce the safest minimal result.
+    4. {missing_data_rule}
     5. Important! Write all textual step outputs (docs/markdown/descriptions/comments in artifacts) in English. Do not translate code, file names, API/identifiers, or quotes.
 
   # Inserted when previous AI steps have saved summaries.
@@ -39,6 +39,58 @@ sections:
   output_files_header: "Output files:"
   # Inserted when required expected_mutations or project-scope produced_artifacts exist.
   project_changes_header: "Expected files to create in project:"
+
+  missing_data_rule: 'If required data is missing: note it in the "Step Summary" and produce the safest minimal result.'
+  clarification_rule: "If the task requires clarification of the user request, requirements, or a material risk, request a human decision using the clarification protocol. When the available information is sufficient, complete the task and save the regular step summary."
+  clarification: |-
+    Clarification during the task
+
+    Follow the node instruction using the user request and the provided context. If information needed to continue correctly is missing, requirements have materially different interpretations, or a risk requires a human decision, formulate questions about that uncertainty. Determine the content and number of questions from the current task and the answers already received.
+
+    When the available information is sufficient, continue the work and save a `done` summary using the regular template below after completing it. Clarification is available on any turn as questions arise.
+
+    When a human answer is needed, write the current turn summary with status `needs_input` and the embedded `clarification.form` to `{step_summary_path}`. This path is relative to the Run workspace root. Output files may remain incomplete while waiting for the answer.
+
+    The example below includes free-text and choice fields. Choose the field types and number of fields needed for the current task. Replace the text in angle brackets with your title, questions, and answer choices. List the actions already taken in `actions`. Leave the array empty if no actions have been taken yet.
+
+    ```json
+    {
+      "step_id": "{step_id}",
+      "attempt": {attempt_no},
+      "status": "needs_input",
+      "actions": [],
+      "clarification": {
+        "form": {
+          "kind": "human-form",
+          "version": "1",
+          "title": "<title of the task clarification>",
+          "fields": [
+            {
+              "id": "question_1",
+              "type": "text",
+              "label": "<question requiring a human answer>",
+              "required": true,
+              "value": null
+            },
+            {
+              "id": "question_2",
+              "type": "radio",
+              "label": "<question with a single choice>",
+              "required": true,
+              "options": ["<answer choice 1>", "<answer choice 2>"],
+              "value": null
+            }
+          ]
+        }
+      }
+    }
+    ```
+
+    Give each field a unique `id` and set `value` to `null`. Put the question in `label`. Use `text` or `textarea` for free text, `radio` or `select` for one choice, and `checkbox` for multiple choices.
+
+    For `radio`, `select`, and `checkbox`, `options` is required and contains a nonempty array of unique, nonempty JSON strings. Each string serves as both the displayed label and the answer value. Omit `options` for `text` and `textarea`. After a human answer, `value` contains a string for free text or a single selected choice, an array of selected strings for `checkbox`, or `null` for an unanswered optional field.
+
+    Wait for any child tasks you started, save the `needs_input` summary, and finish this turn. The next message in this conversation will contain the answer. Incorporate it and continue the same task with the accumulated context. For each further question, write a fresh `needs_input` summary with a new form at the same path. Once the task is complete, write the regular step summary with status `done` to the same path, including `route` if the regular summary calls for it.
 
   # Always inserted before footer. Placeholders: {step_id}, {attempt_no}, {step_summary_path}
   structured_output: "After completing your work, save a step summary to `{step_summary_path}` in JSON format:\n\n```json\n{\n  \"step_id\": \"{step_id}\",\n  \"attempt\": {attempt_no},\n  \"status\": \"done\"{route_json_line},\n  \"actions\": [\"describe each main action taken\"]\n}\n```\n\nWrite only the JSON object to the file with no extra text."

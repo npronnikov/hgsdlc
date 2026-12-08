@@ -61,6 +61,18 @@ public enum RunStatus {
             FAILED,
             PUBLISH_FAILED
     );
+    // PUBLISH_FAILED сюда не входит: работа рана завершена, публикация ждёт повтора,
+    // поэтому такой ран не удерживает следующее окно расписания
+    private static final List<RunStatus> SCHEDULE_OVERLAP_BLOCKING_STATUSES = List.of(
+            CREATED,
+            RUNNING,
+            QUEUED,
+            WAITING_GATE,
+            HUMAN_TAKEOVER,
+            WAITING_PUBLISH,
+            AWAITING_MERGE,
+            WAITING_EXTERNAL_GATE
+    );
 
     public static List<RunStatus> activeStatuses() {
         return ACTIVE_STATUSES;
@@ -74,8 +86,12 @@ public enum RunStatus {
         return ACTIVE_STATUSES;
     }
 
+    public static List<RunStatus> parallelBlockingStatuses(RunLaunchSource launchSource) {
+        return launchSource == RunLaunchSource.SCHEDULE ? SCHEDULE_OVERLAP_BLOCKING_STATUSES : ACTIVE_STATUSES;
+    }
+
     public static List<RunStatus> scheduleOverlapBlockingStatuses() {
-        return ACTIVE_STATUSES;
+        return SCHEDULE_OVERLAP_BLOCKING_STATUSES;
     }
 
     public static List<RunStatus> restartRecoveryStatuses() {

@@ -13,6 +13,7 @@ import ru.hgd.sdlc.domain.execution.TokenUsage;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.nio.file.Files;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -54,10 +55,17 @@ public class TokenUsageCaptureService {
             Path stderrPath,
             Integer exitCode
     ) {
+        captureAfterAiTurn(run, execution, codingAgent, stdoutPath, stderrPath, exitCode, 1, 0, 0);
+    }
+
+    public void captureAfterAiTurn(
+            RunEntity run, NodeExecutionEntity execution, String codingAgent,
+            Path stdoutPath, Path stderrPath, Integer exitCode, int turnNo, long stdoutOffset, long stderrOffset
+    ) {
         String normalizedAgent = TextUtil.normalize(codingAgent);
         try {
-            ReadLogResult stdout = readLog(stdoutPath, "stdout");
-            ReadLogResult stderr = readLog(stderrPath, "stderr");
+            ReadLogResult stdout = readLog(stdoutPath, "stdout", stdoutOffset);
+            ReadLogResult stderr = readLog(stderrPath, "stderr", stderrOffset);
             AgentTokenUsageParseResult acpUsage = parseAcpNormalizedUsage(stdout.content(), stderr.content());
             AgentTokenUsageParseResult parsed;
             if (acpUsage.usage().known()) {
@@ -76,12 +84,12 @@ public class TokenUsageCaptureService {
             warnings.addAll(stdout.warnings());
             warnings.addAll(stderr.warnings());
             warnings.addAll(parsed.warnings());
-            tokenUsageTxService.persistCapturedUsage(
-                    run.getId(),
-                    execution.getId(),
-                    normalizedAgent,
-                    new AgentTokenUsageParseResult(parsed.usage(), parsed.source(), warnings)
-            );
+            AgentTokenUsageParseResult result = new AgentTokenUsageParseResult(parsed.usage(), parsed.source(), warnings);
+            if (turnNo == 1) {
+                tokenUsageTxService.persistCapturedUsage(run.getId(), execution.getId(), normalizedAgent, result);
+            } else {
+                tokenUsageTxService.persistTurnUsage(run.getId(), execution.getId(), normalizedAgent, result, turnNo);
+            }
         } catch (Exception ex) {
             try {
                 tokenUsageTxService.persistCaptureFailure(run.getId(), execution.getId(), normalizedAgent, ex.getMessage());
@@ -120,7 +128,9 @@ public class TokenUsageCaptureService {
                 }
                 TokenUsage usage = TokenUsageParserSupport.parseOpenAiUsage(usageNode);
                 if (usage.known()) {
-                    lastKnown = new AgentTokenUsageParseResult(usage, sourceName + ":acp.token_usage", List.of());
+                    String usageScope = usageNode.path("details").path("cumulative").asBoolean() ? ":cumulative" : "";
+                    lastKnown = new AgentTokenUsageParseResult(
+                            usage, sourceName + ":acp.token_usage" + usageScope, List.of());
                 }
             } catch (Exception ignored) {
             }
@@ -158,12 +168,13 @@ public class TokenUsageCaptureService {
         throw new IllegalStateException("Fallback token usage parser is not configured");
     }
 
-    private ReadLogResult readLog(Path path, String label) {
+    private ReadLogResult readLog(Path path, String label, long offset) {
         if (path == null || !Files.exists(path)) {
             return new ReadLogResult("", List.of());
         }
-        try {
-            return new ReadLogResult(Files.readString(path), List.of());
+        try (var stream = Files.newInputStream(path)) {
+            stream.skipNBytes(offset);
+            return new ReadLogResult(new String(stream.readAllBytes(), StandardCharsets.UTF_8), List.of());
         } catch (Exception ex) {
             return new ReadLogResult("", List.of(label + "_unreadable:" + ex.getMessage()));
         }

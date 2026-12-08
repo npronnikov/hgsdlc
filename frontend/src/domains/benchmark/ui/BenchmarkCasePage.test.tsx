@@ -41,6 +41,7 @@ async function openCase(detail = base) {
     <Route path="/benchmark/runs/:runId/cases/:caseId" element={<BenchmarkCasePage />} />
   </Routes></MemoryRouter>);
   await screen.findByRole('heading', { name: i18n.t('benchRebuild.caseView.title', { caseNumber: 1 }) });
+  await screen.findByRole('tabpanel', { name: i18n.t('benchRebuild.caseView.comparison') });
 }
 
 function cell(region: HTMLElement, name: string) {

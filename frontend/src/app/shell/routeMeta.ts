@@ -29,6 +29,7 @@ export const routeMeta: Record<string, RouteMetaEntry> = {
   '/human-gate': { title: 'route.humanGate', menuKey: '/run-console' },
   '/gate-input': { title: 'route.gateInput', menuKey: '/run-console' },
   '/gate-approval': { title: 'route.gateApproval', menuKey: '/run-console' },
+  '/gate-clarification': { title: 'clarification.title', menuKey: '/run-console' },
   '/audit-runtime': { title: 'route.auditRuntime', menuKey: '/run-console' },
   '/audit-agent': { title: 'route.auditAgent', menuKey: '/run-console' },
   '/audit-review': { title: 'route.auditReview', menuKey: '/run-console' },

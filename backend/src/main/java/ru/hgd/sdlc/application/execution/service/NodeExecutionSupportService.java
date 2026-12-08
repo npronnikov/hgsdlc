@@ -83,10 +83,11 @@ public class NodeExecutionSupportService {
             NodeExecutionEntity execution,
             String nodeKind,
             CommandResult commandResult,
-            Map<String, String> beforeExplicitProduced
+            Map<String, String> beforeExplicitProduced,
+            AttemptArtifactPolicy attemptArtifactPolicy
     ) {
         artifactMaterializer.materializeDeclaredArtifacts(
-                run, node, execution, nodeKind, commandResult, beforeExplicitProduced);
+                run, node, execution, nodeKind, commandResult, beforeExplicitProduced, attemptArtifactPolicy);
     }
 
     public void validateNodeOutputs(
@@ -109,6 +110,35 @@ public class NodeExecutionSupportService {
                 attemptArtifactPolicy,
                 shouldFailOnMissingDeclaredOutput(flowModel),
                 shouldFailOnMissingExpectedMutation(flowModel));
+    }
+
+    /**
+     * @param producedFailures сюда собираются все невыполненные produced-требования
+     *        ({@code path}, {@code scope}, {@code expected}, {@code message}); проверка не
+     *        останавливается на первом сбое
+     */
+    public void validateNodeOutputsCollectingFailures(
+            RunEntity run,
+            NodeModel node,
+            NodeExecutionEntity execution,
+            Map<String, Map<String, String>> beforeMutations,
+            Map<String, Map<String, String>> beforeGlobProduced,
+            Map<String, String> beforeExplicitProduced,
+            AttemptArtifactPolicy attemptArtifactPolicy,
+            List<Map<String, Object>> producedFailures
+    ) {
+        FlowModel flowModel = parseFlowSnapshot(run);
+        artifactMaterializer.validateNodeOutputs(
+                run,
+                node,
+                execution,
+                beforeMutations,
+                beforeGlobProduced,
+                beforeExplicitProduced,
+                attemptArtifactPolicy,
+                shouldFailOnMissingDeclaredOutput(flowModel),
+                shouldFailOnMissingExpectedMutation(flowModel),
+                producedFailures);
     }
 
     public Map<String, Map<String, String>> snapshotMutations(RunEntity run, List<PathRequirement> mutations) {
@@ -237,6 +267,10 @@ public class NodeExecutionSupportService {
 
     public String extractStepSummary(RunEntity run, NodeExecutionEntity execution, String stdout) {
         return stepSummaryService.extractStepSummary(run, execution, stdout);
+    }
+
+    public String extractStepSummaryFromStdout(String stdout) {
+        return stepSummaryService.extractStepSummaryFromStdout(stdout);
     }
 
     public Path resolveStepSummaryPath(RunEntity run, NodeExecutionEntity execution) {

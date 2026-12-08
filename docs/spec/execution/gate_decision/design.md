@@ -1,6 +1,6 @@
 ---
 version: "1.0"
-last_updated: 2026-09-07
+last_updated: 2026-11-22
 ---
 
 # Дизайн: Gate Decision (Решение гейта)
@@ -37,13 +37,14 @@ last_updated: 2026-09-07
 | `run_id` | UUID | FK → runs |
 | `node_execution_id` | UUID | FK → node_executions |
 | `node_id` | VARCHAR | ID ноды в flow |
-| `gate_kind` | ENUM | `HUMAN_INPUT` / `HUMAN_APPROVAL` |
+| `gate_kind` | ENUM | `HUMAN_INPUT` / `HUMAN_APPROVAL` / `AI_CLARIFICATION` |
 | `status` | ENUM | GateStatus |
 | `assignee_role` | VARCHAR | Роль, требуемая для принятия решения по гейту |
 | `payload_json` | JSONB | Результат решения, комментарий, инструкция доработки |
 | `opened_at` | TIMESTAMP | Когда гейт был открыт |
 | `closed_at` | TIMESTAMP | Когда гейт был разрешён |
 | `resource_version` | BIGINT | Оптимистическая блокировка |
+| `clarification_turn` | INTEGER | Номер хода уточнения. Вместе с `node_execution_id` уникален |
 
 ---
 
@@ -117,6 +118,20 @@ GateDecisionService.submitInput(gateId, SubmitInputCommand, user)
        при конфликте откатить всё; устаревший или отменённый submit → Conflict
   5. После commit и освобождения workflow-блокировок отправить GATE_DECIDED
 ```
+
+---
+
+## Уточнение действующей AI-попытки
+
+`AiClarificationPolicy` применяет режим Run к конфигурации ноды из snapshot. `AgentPromptBuilder` подставляет единый путь `.hgsdlc/nodes/<nodeId>/attempt-<attemptNo>/step-summary.json`. `AiClarificationPaths` читает файл текущей попытки без перехода по симлинкам. Лимит обычного итога составляет 1,5 МиБ, лимит `needs_input` со встроенной `clarification.form` — 3 МиБ. Для `needs_input` runtime сверяет `step_id` и `attempt` и проверяет форму.
+
+Валидатор Flow резервирует `step-summary.json` в корне попытки и отклоняет `produced_artifacts` с `scope: run`, если путь или glob указывает на этот файл. При rework перенос пропускает служебный файл. Перед ACP-ходом runtime очищает итог текущей попытки для записи нового результата.
+
+`AiClarificationGateService` сериализует открытие, принятие ответа и захват продолжения через блокировку Run. Гейт хранит `original_form`, `summary` хода, `filled_form` и автора ответа. Уникальность пары исполнения и номера хода предотвращает повторное создание гейта. Доступность ответа и продолжения определяется состоянием Run, гейта и текущей попытки в БД с учётом `cleared_at`. Продолжение получает ответ из `filled_form` гейта по `runs.queued_gate_id`. Сессия, исходное состояние файлов и длительность активных ходов относятся к исходному исполнению ноды.
+
+При завершении AI-ноды runtime проверяет выходы и маршрут, затем сохраняет итог в `node_execution.step_summary_json`. Run-scope ревью использует границы гейтов графа, поэтому включает итоговые артефакты AI-попытки с уточнениями.
+
+Новые столбцы допускают `NULL` для существующих Run, попыток и гейтов. Применение схемы не преобразует их данные.
 
 ---
 

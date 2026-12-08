@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import i18n from 'i18next';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -87,4 +87,14 @@ describe('project card navigation', () => {
 
     expect(vi.mocked(useProjects).mock.results.at(-1)?.value.restore).toHaveBeenCalledWith(archived);
   });
+});
+
+it('opens the project background in another tab and exposes its destination link', () => {
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  renderProjects({ project_settings_edit: true });
+  expect(screen.getByRole('link', { name: 'Alpha' })).toHaveAttribute('href', '/projects/project-1/settings');
+  fireEvent.click(screen.getByTestId(TESTIDS.project.card), { ctrlKey: true });
+  expect(open).toHaveBeenCalledWith('/projects/project-1/settings', '_blank', 'noopener');
+  expect(screen.queryByText('Project settings page')).not.toBeInTheDocument();
+  open.mockRestore();
 });

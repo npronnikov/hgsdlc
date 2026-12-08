@@ -11,7 +11,9 @@ import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 
 public class AcpFileLogTurnListener implements AcpTurnListener, AutoCloseable {
     private final AcpTurnPolicy turnPolicy;
@@ -19,13 +21,21 @@ public class AcpFileLogTurnListener implements AcpTurnListener, AutoCloseable {
     private final BufferedWriter writer;
 
     public AcpFileLogTurnListener(AcpTurnPolicy turnPolicy, Path logPath, ObjectMapper objectMapper) {
+        this(turnPolicy, logPath, objectMapper, false);
+    }
+
+    public AcpFileLogTurnListener(AcpTurnPolicy turnPolicy, Path logPath, ObjectMapper objectMapper, boolean append) {
         this.turnPolicy = turnPolicy;
         this.objectMapper = objectMapper;
         try {
             if (logPath.getParent() != null) {
                 Files.createDirectories(logPath.getParent());
             }
-            this.writer = Files.newBufferedWriter(logPath, StandardCharsets.UTF_8);
+            this.writer = append
+                    ? Files.newBufferedWriter(logPath, StandardCharsets.UTF_8,
+                            StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND,
+                            LinkOption.NOFOLLOW_LINKS)
+                    : Files.newBufferedWriter(logPath, StandardCharsets.UTF_8);
         } catch (IOException ex) {
             throw new IllegalStateException("Failed to open ACP log file: " + logPath, ex);
         }

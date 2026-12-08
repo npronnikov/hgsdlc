@@ -31,12 +31,14 @@ import {
   PlusOutlined,
   UploadOutlined,
 } from '@ant-design/icons';
-import { useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 
 import {
   useFullscreen,
+  RouterButton,
+  followMenuLinkOnEnter,
   configureMonacoThemes,
   message,
 } from '@shared/index';
@@ -52,9 +54,11 @@ import { NODE_KIND_META, nodeTypes } from '../../flow-graph/FlowNode';
 import { FlowMetaPanel, FlowVersionPanel } from './FlowMetaPanel';
 import { NodeEditPanel } from './NodeEditPanel';
 import { FlowOutline } from './FlowOutline';
+import { FlowEditorLeaveDialog } from './FlowEditorLeaveDialog';
 import { FlowValidationStatus } from './FlowValidationStatus';
 import { useFlowEditor } from '../hooks/useFlowEditor';
 import { useFlowEditProposal } from '../hooks/useFlowEditProposal';
+import { editorDraftFields } from '../model/flowModel';
 import { canOpenDebugRun } from '../model/canOpenDebugRun';
 import { getExistingRouteKeys, getRouteTarget } from '../model/connectionUx';
 import { findFlowYamlNodeIdAtOffset, type FlowGraphNode, type ValidationIssue } from '../../lib';
@@ -143,6 +147,7 @@ interface DraftSaveCoordinator {
   token: SaveContextToken;
   routeToken: SaveContextToken;
   latestContent: string;
+  latestFields: string;
   queuedContent: string | null;
   completion: Promise<boolean>;
 }
@@ -208,7 +213,6 @@ export function FlowEditorPage(): JSX.Element {
   const permissionVisible = usePermissionVisibility();
   const { flowId } = useParams<{ flowId?: string }>();
   const location = useLocation();
-  const navigate = useNavigate();
   const isCreateMode = flowId === 'create' || location.pathname.endsWith('/flows/create');
   const [startedInCreateMode] = useState<boolean>(isCreateMode);
   const editor = useFlowEditor({ flowId, isCreateMode });
@@ -324,7 +328,9 @@ export function FlowEditorPage(): JSX.Element {
     isEditing,
     token: {},
   });
+  const fields = editorDraftFields(flowMeta, nodes);
   const saveRuntimeRef = useRef({
+    fields,
     showYaml,
     isEditing,
     isReadOnly,
@@ -366,6 +372,7 @@ export function FlowEditorPage(): JSX.Element {
       };
     }
     saveRuntimeRef.current = {
+      fields,
       showYaml,
       isEditing,
       isReadOnly,
@@ -376,6 +383,7 @@ export function FlowEditorPage(): JSX.Element {
       contextToken: saveContextRef.current.token,
     };
   }, [
+    fields,
     buildFlowYaml,
     importFlowYaml,
     isEditing,
@@ -516,13 +524,21 @@ export function FlowEditorPage(): JSX.Element {
     return ok;
   };
 
+  const currentDraftContent = (): string => {
+    const runtime = saveRuntimeRef.current;
+    return runtime.showYaml
+      ? (yamlEditorRef.current?.getValue() ?? yamlEditorValueRef.current)
+      : runtime.buildFlowYaml();
+  };
+
   const enqueuePreparedDraftSave = useCallback((
     content: string,
     token: SaveContextToken,
   ): Promise<boolean> => {
     const existing = saveCoordinatorRef.current;
     if (existing?.token === token) {
-      if (existing.latestContent !== content) {
+      if (existing.latestContent !== content || existing.latestFields !== saveRuntimeRef.current.fields) {
+        existing.latestFields = saveRuntimeRef.current.fields;
         existing.latestContent = content;
         existing.queuedContent = content;
       }
@@ -533,6 +549,7 @@ export function FlowEditorPage(): JSX.Element {
       token,
       routeToken: saveRouteContextRef.current.token,
       latestContent: content,
+      latestFields: saveRuntimeRef.current.fields,
       queuedContent: null,
       completion: Promise.resolve(false),
     };
@@ -544,6 +561,10 @@ export function FlowEditorPage(): JSX.Element {
           return false;
         }
         const executingContent = nextContent;
+        const executingFields = saveRuntimeRef.current.fields;
+        let confirmedContent = executingContent;
+        let confirmedFields = executingFields;
+        let finalizing = false;
         let ok = false;
         let didFail = false;
         let failure: unknown;
@@ -563,13 +584,16 @@ export function FlowEditorPage(): JSX.Element {
                 return false;
               }
               const runtime = saveRuntimeRef.current;
-              const currentContent = runtime.showYaml
-                ? (yamlEditorRef.current?.getValue() ?? yamlEditorValueRef.current)
-                : runtime.buildFlowYaml();
-              return currentContent === executingContent && runtime.contextToken === token;
+              finalizing = currentDraftContent() === executingContent && runtime.fields === executingFields;
+              return finalizing;
             },
             applyResultState: (apply) => {
               flushSync(apply);
+              if (finalizing) {
+                // The server can normalize the submitted catalog or graph fields.
+                confirmedContent = currentDraftContent();
+                confirmedFields = saveRuntimeRef.current.fields;
+              }
             },
           });
         } catch (error) {
@@ -583,18 +607,16 @@ export function FlowEditorPage(): JSX.Element {
         }
         const queuedContent = coordinator.queuedContent;
         coordinator.queuedContent = null;
-        if (queuedContent !== null && queuedContent !== nextContent) {
+        if (queuedContent !== null && (queuedContent !== nextContent || coordinator.latestFields !== executingFields)) {
           nextContent = queuedContent;
           continue;
         }
         if (didFail) throw failure;
         if (ok && coordinator.latestContent === nextContent) {
           const runtime = saveRuntimeRef.current;
-          const currentContent = runtime.showYaml
-            ? (yamlEditorRef.current?.getValue() ?? yamlEditorValueRef.current)
-            : runtime.buildFlowYaml();
           if (
-            currentContent === nextContent
+            currentDraftContent() === confirmedContent
+            && runtime.fields === confirmedFields
             && runtime.contextToken === token
             && runtime.isEditing
             && !runtime.isReadOnly
@@ -618,11 +640,9 @@ export function FlowEditorPage(): JSX.Element {
     if (!runtime.isEditing || runtime.isReadOnly) {
       return false;
     }
-    const content = runtime.showYaml
-      ? (yamlEditorRef.current?.getValue() ?? yamlEditorValueRef.current)
-      : runtime.buildFlowYaml();
+    const content = currentDraftContent();
     const existing = saveCoordinatorRef.current;
-    if (existing?.token === runtime.contextToken && existing.latestContent === content) {
+    if (existing?.token === runtime.contextToken && existing.latestContent === content && existing.latestFields === runtime.fields) {
       return existing.completion;
     }
 
@@ -645,6 +665,7 @@ export function FlowEditorPage(): JSX.Element {
         const coordinator = saveCoordinatorRef.current;
         if (coordinator?.token === runtime.contextToken) {
           coordinator.latestContent = content;
+          coordinator.latestFields = runtime.fields;
           coordinator.queuedContent = null;
         }
         return false;
@@ -837,7 +858,6 @@ export function FlowEditorPage(): JSX.Element {
   const singleFlowAction = flowActions.length === 1 ? flowActions[0] : undefined;
   const onFlowAction = (key: string): void => {
     if (key === 'edit') beginEditDraft();
-    else if (key === 'debug') navigate(`/flow-debug?flowId=${encodeURIComponent(debugFlowTarget)}`);
     else if (key === 'publish') {
       if (flowMeta.scope === 'team') void publishTeamDraft();
       else openPublishDialog();
@@ -1135,10 +1155,18 @@ export function FlowEditorPage(): JSX.Element {
 
   return (
     <div className={`flow-editor-page${flowMeta.scope === 'team' ? ' team-scope-page' : ''}`}>
+      {permissionVisible && (
+        <FlowEditorLeaveDialog dirty={editor.hasUnsavedChanges(showYaml || yamlDirtyRef.current ? yamlEditorValue : undefined)} />
+      )}
       <HeaderActionsPortal>
         <div className="page-header page-header-controls">
           <Space>
-            {singleFlowAction ? (
+            {singleFlowAction?.key === 'debug' ? (
+              <RouterButton type="primary" icon={singleFlowAction.icon} disabled={singleFlowAction.disabled}
+                to={`/flow-debug?flowId=${encodeURIComponent(debugFlowTarget)}`}>
+                {singleFlowAction.label}
+              </RouterButton>
+            ) : singleFlowAction ? (
               <Button
                 type="primary"
                 icon={singleFlowAction.icon}
@@ -1148,7 +1176,7 @@ export function FlowEditorPage(): JSX.Element {
                 {singleFlowAction.label}
               </Button>
             ) : flowActions.length > 1 && (
-              <Dropdown trigger={['click']} menu={{ items: flowActions, onClick: ({ key }) => onFlowAction(key) }}>
+              <Dropdown trigger={['click']} menu={{ items: flowActions.map((action) => action.key === 'debug' ? { ...action, onClick: followMenuLinkOnEnter, label: <Link className="hg-menu-link" to={`/flow-debug?flowId=${encodeURIComponent(debugFlowTarget)}`}>{action.label}</Link> } : action), onClick: ({ key }) => onFlowAction(key) }}>
                 <Button type="primary" icon={<HolderOutlined aria-hidden="true" />}>
                   {t('common.actions')} <DownOutlined />
                 </Button>

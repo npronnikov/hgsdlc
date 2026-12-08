@@ -117,6 +117,16 @@ public class RevisitWorkspaceService {
         return prepareRollbackToExecution(run, targetExecution, sourceNodeExecutionId, targetNodeId, keepChanges);
     }
 
+    /** Input closure owns a transaction; restore audit must join its run/gate locks. */
+    public PreparedRevisit prepareInputGateRework(RunEntity run, UUID sourceNodeExecutionId,
+            String targetNodeId, boolean keepChanges) {
+        NodeExecutionEntity target = selectTarget(run, targetNodeId);
+        if (run.usesPerAttemptCheckpoints()) {
+            return preparePerAttempt(run, target, sourceNodeExecutionId, targetNodeId, keepChanges, null);
+        }
+        return prepareRollbackToExecution(run, target, sourceNodeExecutionId, targetNodeId, keepChanges, null, true);
+    }
+
     /** Freeze the checkpoint identity before the gate reservation commits; this only reads Git. */
     public RevisitCheckpoint freezeRevisit(RunEntity run, String targetNodeId, boolean keepChanges) {
         var target = selectTarget(run, targetNodeId);
@@ -448,6 +458,11 @@ public class RevisitWorkspaceService {
 
     private PreparedRevisit prepareRollbackToExecution(RunEntity run, NodeExecutionEntity targetExecution,
             UUID sourceNodeExecutionId, String targetNodeId, boolean keepChanges, RevisitCheckpoint frozen) {
+        return prepareRollbackToExecution(run, targetExecution, sourceNodeExecutionId, targetNodeId, keepChanges, frozen, false);
+    }
+
+    private PreparedRevisit prepareRollbackToExecution(RunEntity run, NodeExecutionEntity targetExecution,
+            UUID sourceNodeExecutionId, String targetNodeId, boolean keepChanges, RevisitCheckpoint frozen, boolean joinAuditTransaction) {
         if (keepChanges) {
             return new PreparedRevisit(null, null, List.of(), List.of());
         }
@@ -480,7 +495,7 @@ public class RevisitWorkspaceService {
                 invalidatedNodeIds.add(downstreamExecution.getNodeId());
             }
         }
-        if (frozen == null) appendRestoreAudit(run, targetExecution.getId(), targetNodeId, restoredRepositories);
+        if (frozen == null) appendRestoreAudit(run, targetExecution.getId(), targetNodeId, restoredRepositories, joinAuditTransaction);
 
         return new PreparedRevisit(
                 preAttemptSha,
@@ -630,7 +645,16 @@ public class RevisitWorkspaceService {
             String targetNodeId,
             List<java.util.Map<String, Object>> repositories
     ) {
-        if (auditTxService == null) {
+        appendRestoreAudit(run, executionId, targetNodeId, repositories, false);
+    }
+
+    private void appendRestoreAudit(RunEntity run, UUID executionId, String targetNodeId,
+            List<java.util.Map<String, Object>> repositories, boolean joinTransaction) {
+        if (auditTxService == null) return;
+        Object payload = jsonPayloads.mapOf("target_node_id", targetNodeId, "repositories", repositories);
+        if (joinTransaction) {
+            auditTxService.appendAuditInCurrentTransaction(run.getId(), executionId, null,
+                    "revisit_workspace_restored", ActorType.SYSTEM, "runtime", payload);
             return;
         }
         auditTxService.appendAudit(

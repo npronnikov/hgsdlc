@@ -103,6 +103,185 @@ class AcpCompletionBarrierTest {
     }
 
     @Test
+    void failedBackgroundTaskWaitsForTheParentAndDoesNotFailTheAttempt() throws Exception {
+        var barrier = new AcpCompletionBarrier("root", Duration.ofSeconds(3));
+        barrier.baseline(json("""
+                {"v":1,"sessionId":"root","tasks":[]}
+                """));
+        // The agent stopped its own background poller: the helper failed, the task itself is done
+        var failed = json("""
+                {"v":1,"sessionId":"root","tasks":[{"id":"bg_poll","kind":"shell","status":"failed","isBackgrounded":true,"startTime":1,"endTime":2}]}
+                """);
+        assertFalse(barrier.tasksComplete(failed));
+        barrier.update("root", json("""
+                {"_meta":{"source":"background_notification","backgroundTask":{"taskId":"bg_poll"}}}
+                """));
+        assertFalse(barrier.tasksComplete(failed));
+        barrier.notificationEnd(json("""
+                {"sessionId":"root","source":"background_notification","reason":"end_turn"}
+                """));
+        assertTrue(barrier.tasksComplete(failed));
+        // the failed helper may be unregistered from the registry once it is settled
+        assertTrue(barrier.tasksComplete(json("""
+                {"v":1,"sessionId":"root","tasks":[]}
+                """)));
+    }
+
+    @Test
+    void failedBackgroundTaskSettlesAfterGraceWhenNoNotificationEverComes() throws Exception {
+        var barrier = new AcpCompletionBarrier("root", Duration.ofSeconds(3), 60);
+        barrier.baseline(json("""
+                {"v":1,"sessionId":"root","tasks":[]}
+                """));
+        var killed = json("""
+                {"v":1,"sessionId":"root","tasks":[{"id":"bg_poll","kind":"shell","status":"cancelled","isBackgrounded":true,"startTime":1,"endTime":2}]}
+                """);
+        assertFalse(barrier.tasksComplete(killed));
+        Thread.sleep(100);
+        assertTrue(barrier.tasksComplete(killed));
+    }
+
+    @Test
+    void failedHelperWithoutResultProcessingSettlesImmediately() throws Exception {
+        var barrier = new AcpCompletionBarrier("root", Duration.ofSeconds(3), 60_000);
+        barrier.baseline(json("""
+                {"v":1,"sessionId":"root","tasks":[]}
+                """));
+        // foreground subagent: its result is consumed inline by the parent
+        assertTrue(barrier.tasksComplete(json("""
+                {"v":1,"sessionId":"root","tasks":[{"id":"fg","kind":"agent","status":"failed","isBackgrounded":false,"startTime":1,"endTime":2}]}
+                """)));
+        // owned by a child session: confirmed by that child's own completion
+        assertTrue(barrier.tasksComplete(json("""
+                {"v":1,"sessionId":"root","tasks":[
+                    {"id":"fg","kind":"agent","status":"failed","isBackgrounded":false,"startTime":1,"endTime":2},
+                    {"id":"bg","kind":"shell","status":"cancelled","isBackgrounded":true,"startTime":1,"endTime":2,"ownerAgentId":"child-1"}]}
+                """)));
+    }
+
+    @Test
+    void shellAndMonitorRegistryEntriesAreBackgroundWork() throws Exception {
+        // Qwen 0.21.1 carries isBackgrounded only on agent-kind entries: shell and monitor
+        // entries without the field are background work whose result needs a notification
+        // turn — a missing field must not read as "foreground"
+        var shell = new AcpCompletionBarrier("root", Duration.ofSeconds(3), 60_000);
+        shell.baseline(json("""
+                {"v":1,"sessionId":"root","tasks":[]}
+                """));
+        assertFalse(shell.tasksComplete(json("""
+                {"v":1,"sessionId":"root","tasks":[{"id":"sh","kind":"shell","status":"completed","startTime":1,"endTime":2}]}
+                """)));
+        shell.update("root", json("""
+                {"_meta":{"source":"background_notification","backgroundTask":{"taskId":"sh"}}}
+                """));
+        shell.notificationEnd(json("""
+                {"sessionId":"root","source":"background_notification","reason":"end_turn"}
+                """));
+        assertTrue(shell.tasksComplete(json("""
+                {"v":1,"sessionId":"root","tasks":[{"id":"sh","kind":"shell","status":"completed","startTime":1,"endTime":2}]}
+                """)));
+
+        var monitor = new AcpCompletionBarrier("root", Duration.ofSeconds(3), 60_000);
+        monitor.baseline(json("""
+                {"v":1,"sessionId":"root","tasks":[]}
+                """));
+        assertFalse(monitor.tasksComplete(json("""
+                {"v":1,"sessionId":"root","tasks":[{"id":"m","kind":"monitor","status":"failed","startTime":1,"endTime":2}]}
+                """)));
+    }
+
+    @Test
+    void relaunchedRunningTaskVanishingFailsObservationLost() throws Exception {
+        var barrier = new AcpCompletionBarrier("root", Duration.ofSeconds(3), 60_000);
+        barrier.baseline(json("""
+                {"v":1,"sessionId":"root","tasks":[]}
+                """));
+        assertFalse(barrier.tasksComplete(json("""
+                {"v":1,"sessionId":"root","tasks":[{"id":"p","kind":"shell","status":"failed","startTime":1,"endTime":10}]}
+                """)));
+        // the same id relaunched and observed running
+        assertFalse(barrier.tasksComplete(json("""
+                {"v":1,"sessionId":"root","tasks":[{"id":"p","kind":"shell","status":"running","startTime":20}]}
+                """)));
+        // the relaunched launch vanished mid-flight: the settled state of the previous
+        // launch must not mask the loss
+        assertEquals("ACP_COMPLETION_OBSERVATION_LOST",
+                assertThrows(AcpRuntimeException.class, () -> barrier.tasksComplete(json("""
+                        {"v":1,"sessionId":"root","tasks":[]}
+                        """))).getErrorCode());
+    }
+
+    @Test
+    void consumedFailedResultProducesNoWarningWhenUnregistered() throws Exception {
+        ch.qos.logback.classic.Logger barrierLog = (ch.qos.logback.classic.Logger)
+                org.slf4j.LoggerFactory.getLogger(AcpCompletionBarrier.class);
+        var appender = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        appender.start();
+        barrierLog.addAppender(appender);
+        try {
+            var barrier = new AcpCompletionBarrier("root", Duration.ofSeconds(3));
+            barrier.baseline(json("""
+                    {"v":1,"sessionId":"root","tasks":[]}
+                    """));
+            var failed = json("""
+                    {"v":1,"sessionId":"root","tasks":[{"id":"bg_poll","kind":"shell","status":"failed","startTime":1,"endTime":2}]}
+                    """);
+            assertFalse(barrier.tasksComplete(failed));
+            barrier.update("root", json("""
+                    {"_meta":{"source":"background_notification","backgroundTask":{"taskId":"bg_poll"}}}
+                    """));
+            barrier.notificationEnd(json("""
+                    {"sessionId":"root","source":"background_notification","reason":"end_turn"}
+                    """));
+            assertTrue(barrier.tasksComplete(failed));
+            assertTrue(barrier.tasksComplete(json("""
+                    {"v":1,"sessionId":"root","tasks":[]}
+                    """)));
+            assertTrue(appender.list.stream()
+                            .noneMatch(event -> event.getLevel() == ch.qos.logback.classic.Level.WARN),
+                    () -> "no warning expected for a consumed result: " + appender.list);
+        } finally {
+            barrierLog.detachAppender(appender);
+        }
+    }
+
+    @Test
+    void relaunchedTaskFailureGetsAFreshGraceWindow() throws Exception {
+        var barrier = new AcpCompletionBarrier("root", Duration.ofSeconds(3), 200);
+        barrier.baseline(json("""
+                {"v":1,"sessionId":"root","tasks":[]}
+                """));
+        var first = json("""
+                {"v":1,"sessionId":"root","tasks":[{"id":"p","kind":"shell","status":"failed","startTime":1,"endTime":10}]}
+                """);
+        var relaunched = json("""
+                {"v":1,"sessionId":"root","tasks":[{"id":"p","kind":"shell","status":"failed","startTime":20,"endTime":30}]}
+                """);
+        assertFalse(barrier.tasksComplete(first));
+        Thread.sleep(250);
+        assertTrue(barrier.tasksComplete(first));
+        // the same task id relaunched and failed again (a new endTime): the grace window
+        // restarts instead of settling instantly on the first failure's expired stamp
+        assertFalse(barrier.tasksComplete(relaunched));
+        Thread.sleep(250);
+        assertTrue(barrier.tasksComplete(relaunched));
+        // a bridge that omits endTime on killed tasks: the relaunch identity falls back to
+        // startTime, so the restarted window works without endTime too
+        var noEndFirst = json("""
+                {"v":1,"sessionId":"root","tasks":[{"id":"q","kind":"shell","status":"failed","startTime":1}]}
+                """);
+        var noEndRelaunched = json("""
+                {"v":1,"sessionId":"root","tasks":[{"id":"q","kind":"shell","status":"failed","startTime":50}]}
+                """);
+        assertFalse(barrier.tasksComplete(noEndFirst));
+        Thread.sleep(250);
+        assertTrue(barrier.tasksComplete(noEndFirst));
+        assertFalse(barrier.tasksComplete(noEndRelaunched));
+        Thread.sleep(250);
+        assertTrue(barrier.tasksComplete(noEndRelaunched));
+    }
+
+    @Test
     void childOwnedMonitorCompletionNeedsNoRootNotification() throws Exception {
         var barrier = new AcpCompletionBarrier("root", Duration.ofSeconds(3));
         barrier.baseline(json("""

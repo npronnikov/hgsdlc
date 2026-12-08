@@ -37,6 +37,8 @@ Set a schedule when you need the same process regularly. For example, you can ru
 
 Global parallel-run restrictions take precedence. When the same project and target branch are occupied, `SKIP` consumes the window, `QUEUE_ONE` waits, and `START_ANYWAY` reports a block. Manual Runs and other schedules also count. When parallel Runs are allowed, `SKIP` and `QUEUE_ONE` still account for active Runs from their own schedule.
 
+A Run in `publish_failed` does not count as an overlap: its work is finished and only the publication waits for a retry, so the schedule keeps launching. For manual Runs under the parallel-run restriction such a Run still occupies the branch.
+
 The form warns when `START_ANYWAY` is selected while parallel Runs are disabled. The schedule list shows the error code and reason, including the blocking Run ID and status. “Run now” makes an immediate attempt without queuing it and also respects the global restriction.
 
 ## Things to consider

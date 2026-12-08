@@ -41,6 +41,9 @@ public class GateInstanceEntity {
     @Column(name = "payload_json", columnDefinition = "TEXT")
     private String payloadJson;
 
+    @Column(name = "clarification_turn")
+    private Integer clarificationTurn;
+
     @Column(name = "opened_at", nullable = false)
     private Instant openedAt;
 

@@ -7,6 +7,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.PathRequirement;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.domain.catalog.workflow.StepSummaryFile;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -72,7 +73,8 @@ public class RunArtifactCarryForwardService {
             if (requirement == null || requirement.getPath() == null || requirement.getPath().isBlank()) {
                 continue;
             }
-            if ("project".equals(artifactPathResolver.defaultScope(requirement.getScope()))) {
+            if ("project".equals(artifactPathResolver.defaultScope(requirement.getScope()))
+                    || StepSummaryFile.isReservedPath(requirement.getPath())) {
                 continue;
             }
             if (runWorkspacePaths.isGlobPattern(requirement.getPath())) {
@@ -109,7 +111,11 @@ public class RunArtifactCarryForwardService {
             );
         }
         for (Path match : matches) {
-            Path target = currentBase.resolve(previousBase.relativize(match)).normalize();
+            Path relativePath = previousBase.relativize(match);
+            if (StepSummaryFile.isReservedPath(relativePath.toString())) {
+                continue;
+            }
+            Path target = currentBase.resolve(relativePath).normalize();
             copy(match, target);
         }
     }

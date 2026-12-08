@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.execution;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
@@ -235,6 +236,39 @@ public class NodeExecutionTxService {
                 )
         );
         return execution;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean saveClarificationState(UUID runId, UUID executionId, String stateJson, long activeMillis) {
+        RunEntity run = runRepository.findByIdForUpdate(runId)
+                .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+        NodeExecutionEntity execution = getNodeExecution(runId, executionId);
+        if (run.getStatus() != RunStatus.RUNNING || execution.getStatus() != NodeExecutionStatus.RUNNING) {
+            return false;
+        }
+        execution.setClarificationStateJson(stateJson);
+        execution.setClarificationActiveMillis(activeMillis);
+        nodeExecutionRepository.save(execution);
+        return true;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void rememberAgentSession(UUID runId, UUID executionId, AiSessionMode sessionMode, String sessionId) {
+        RunEntity run = runRepository.findByIdForUpdate(runId)
+                .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+        NodeExecutionEntity execution = getNodeExecution(runId, executionId);
+        if (run.getStatus() != RunStatus.RUNNING || execution.getStatus() != NodeExecutionStatus.RUNNING) {
+            throw new AcpRuntimeException("RUN_CANCELLED", "The AI execution is no longer running");
+        }
+        if (sessionMode == AiSessionMode.SHARED_RUN_SESSION
+                && TextUtil.trimToNull(run.getRunSessionId()) == null) {
+            run.setRunSessionId(sessionId);
+            runRepository.save(run);
+        }
+        if (!java.util.Objects.equals(sessionId, execution.getAgentSessionId())) {
+            execution.setAgentSessionId(sessionId);
+            nodeExecutionRepository.save(execution);
+        }
     }
 
     private AuditEventEntity appendAuditInternal(

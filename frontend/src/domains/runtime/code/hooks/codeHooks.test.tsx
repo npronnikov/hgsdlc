@@ -62,6 +62,25 @@ function makeDataSource(overrides: Partial<DataSourceAdapter> = {}): DataSourceA
 }
 
 describe('useCodeWorkbench', () => {
+  it('reloads the selected Source explicitly and rejects failed reloads while retaining drafts', async () => {
+    const source = makeDataSource();
+    const { result } = renderHook(() => useCodeWorkbench({ dataSource: source, editMode: 'buffered', backgroundRefreshEnabled: false }));
+    await act(async () => { await result.current.openFile('README.md'); });
+    act(() => result.current.onEdit('retained draft'));
+    let resolve!: (data: FileData) => void;
+    vi.mocked(source.loadFile).mockImplementationOnce(() => new Promise<FileData>(done => { resolve = done; }));
+    let reload!: Promise<unknown>;
+    act(() => { reload = result.current.reloadSource(); });
+    expect(result.current.viewLoading).toBe(true);
+    await act(async () => { resolve({ content: 'fresh Source' }); await reload; });
+    expect(result.current.viewData?.content).toBe('fresh Source');
+    expect(result.current.editedByPath).toEqual({ 'README.md': 'retained draft' });
+    vi.mocked(source.loadFile).mockRejectedValueOnce(new Error('Source unavailable'));
+    await act(async () => { await expect(result.current.reloadSource()).rejects.toThrow('Source unavailable'); });
+    expect(result.current.viewError).toBe('Source unavailable');
+    expect(result.current.viewData).toBeNull();
+    expect(result.current.editedByPath).toEqual({ 'README.md': 'retained draft' });
+  });
   it('keeps the changes loaded after Save when the older initial request fails', async () => {
     let failInitial!: (error: Error) => void;
     const source = makeDataSource({

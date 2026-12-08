@@ -247,6 +247,22 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
       if (isStaleResponse()) return;
       if (!currentGate) throw new Error(t('gate.gateNotFound'));
       setRun(runData);
+      if (currentGate.gate_kind === 'human_input' && !['awaiting_input', 'failed_validation'].includes(currentGate.status || '')) {
+        // Explicitly selected closed input remains readable without publishing its editable form.
+        try {
+          const permissions = await loadInputGatePermissions(gateId);
+          if (isStaleResponse()) return;
+          if (permissions.gate_id !== gateId || permissions.run_id !== runId || permissions.gate_kind !== 'human_input') throw new Error(t('gate.loadGateFailed'));
+          readableContext.current = permissions.permissions?.can_view_code === true ? selection : '';
+          setPermissionRead({ context: selection, epoch, value: permissions });
+          setGate({ ...currentGate, status: permissions.phase, resource_version: permissions.gate_version });
+          setChanges([]); setRunScopeChanges([]); setSummary({ ...EMPTY_SUMMARY });
+          return;
+        } catch {
+          if (isStaleResponse()) return;
+          // An unreadable historical gate follows the existing resolution path below.
+        }
+      }
       if (currentGate.gate_kind === 'human_input' && (current?.gate_id !== gateId
           || !['awaiting_input', 'failed_validation'].includes(currentGate.status || '') || currentGate.closed_at != null)) {
         // Do not publish an obsolete form, including while onResolved is asynchronous/absent.
@@ -261,6 +277,7 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
         return;
       }
       setGate(currentGate);
+      if (currentGate.gate_kind === 'ai_clarification') return;
       if (currentGate.gate_kind === 'human_input') {
         try {
           const permissions = await loadInputGatePermissions(gateId);
@@ -271,6 +288,9 @@ export function useGateRun({ runId, gateId, onResolved }: UseGateRunArgs): UseGa
           setPermissionRead({ context: selection, epoch, value: permissions });
           setGate({ ...currentGate, status: permissions.phase, resource_version: permissions.gate_version });
           if (permissions.permissions?.can_view_code !== true) return;
+          if (!['awaiting_input', 'failed_validation'].includes(permissions.phase.toLowerCase())) {
+            setChanges([]); setRunScopeChanges([]); setSummary({ ...EMPTY_SUMMARY }); return;
+          }
         } catch (err) {
           if (!isStaleResponse()) {
             setInputPermissionsError(err as Error);

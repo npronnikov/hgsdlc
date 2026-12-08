@@ -6,6 +6,7 @@ import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
@@ -86,6 +87,8 @@ public class RuntimeCommandService implements
     private RunWorkflowLockService workflowLocks;
     private ExecutionRunRepository runs;
     private RunStateTxService runStateTxService;
+    private AiClarificationGateService clarifications;
+    private AcpProcessLifecyclePort acpProcesses;
 
     public RuntimeCommandService(
             RunLifecycleService runLifecycleService,
@@ -139,6 +142,12 @@ public class RuntimeCommandService implements
     void setQueuedRunCoordination(ExecutionRunRepository runs, RunStateTxService runStateTxService) {
         this.runs = runs;
         this.runStateTxService = runStateTxService;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setClarificationCoordination(AiClarificationGateService clarifications, AcpProcessLifecyclePort acpProcesses) {
+        this.clarifications = clarifications;
+        this.acpProcesses = acpProcesses;
     }
 
     @org.springframework.context.event.EventListener
@@ -410,11 +419,16 @@ public class RuntimeCommandService implements
                 || run.getDebugContinuationEpoch() != capturedEpoch || !workerEpochs.isQuiescent(runId)) return false;
         long version = run.getResourceVersion();
         String nodeId = run.getCurrentNodeId();
+        UUID gateId = run.getQueuedGateId();
         // Count executor-queued tasks too, so timer/event wakeups cannot submit the same run twice.
         workerEpochs.register(runId);
         try {
             executeRunTask(runId, () -> {
                 try {
+                    if (gateId != null) {
+                        continueQueuedClarification(runId, gateId, capturedEpoch);
+                        return;
+                    }
                     boolean claimed = workflowLocks.withLock(runId,
                             () -> runStateTxService.markRunResumed(runId, capturedEpoch, version, nodeId));
                     // The REQUIRES_NEW transaction has committed before the first step can run.
@@ -434,6 +448,33 @@ public class RuntimeCommandService implements
         } catch (RuntimeException ex) {
             workerEpochs.complete(runId);
             throw ex;
+        }
+    }
+
+    private void continueQueuedClarification(UUID runId, UUID gateId, long epoch) {
+        if (!acpProcesses.reserveRunSlot(runId)) {
+            return;
+        }
+        try {
+            var claimed = workflowLocks.withLock(runId, () -> clarifications.claim(runId, gateId, epoch));
+            if (claimed.isEmpty()) {
+                return;
+            }
+            var continuation = claimed.get();
+            try {
+                runStepService.continueClarification(runId, continuation.executionId(),
+                        continuation.answeredTurnNo(), continuation.reply());
+            } catch (RuntimeException ex) {
+                log.error("async_run_failed operation=continue_clarification run_id={} gate_id={} execution_id={}",
+                        runId, gateId, continuation.executionId(), ex);
+                workflowLocks.withLock(runId, () -> {
+                    if (runStateTxService.failClaimedClarification(runId, continuation.executionId(), gateId, epoch)) {
+                        acpProcesses.stop(runId, "clarification continuation failed");
+                    }
+                });
+            }
+        } finally {
+            acpProcesses.releaseRunSlot(runId);
         }
     }
 

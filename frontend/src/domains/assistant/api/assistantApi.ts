@@ -356,11 +356,11 @@ export async function fetchCurrentGateId(
   runId: string,
   signal?: AbortSignal,
 ): Promise<string | null> {
-  const gate = await apiRequest<{ gate_id?: string } | null>(
+  const gate = await apiRequest<{ gate_id?: string; gate_kind?: string } | null>(
     `/runs/${runId}/gates/current`,
     { signal },
   );
-  return gate?.gate_id ?? null;
+  return gate?.gate_kind === 'ai_clarification' ? null : gate?.gate_id ?? null;
 }
 
 /** Row of GET /runs/{runId}/gates; chat_* fields are null until the gate has

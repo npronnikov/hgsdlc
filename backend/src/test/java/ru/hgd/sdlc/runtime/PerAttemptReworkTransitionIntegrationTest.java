@@ -72,9 +72,14 @@ class PerAttemptReworkTransitionIntegrationTest {
         NodeExecutionEntity first = successful(run, "2", 1, "first-sha");
         NodeExecutionEntity target = successful(run, "2", 2, "second-sha");
         Path firstArtifact = workspacePaths.resolveNodeExecutionRoot(run, first).resolve("artifact.txt");
-        Path targetArtifact = workspacePaths.resolveNodeExecutionRoot(run, target).resolve("artifact.txt");
+        Path targetRoot = workspacePaths.resolveNodeExecutionRoot(run, target);
+        Path targetArtifact = targetRoot.resolve("artifact.txt");
         Files.writeString(firstArtifact, "first");
         Files.writeString(targetArtifact, "second");
+        Files.writeString(targetRoot.resolve("step-summary.json"), "attempt summary");
+        Path nestedSummary = targetRoot.resolve("reports/step-summary.json");
+        Files.createDirectories(nestedSummary.getParent());
+        Files.writeString(nestedSummary, "Flow artifact");
         NodeExecutionEntity source = nodeTx.createNodeExecution(run.getId(), "source", "command", 1);
         var selection = new RevisitWorkspaceService.RevisitSelection(target.getId(), target.getResourceVersion(),
                 List.of(target.getId(), source.getId()));
@@ -99,14 +104,20 @@ class PerAttemptReworkTransitionIntegrationTest {
         NodeExecutionEntity next = nodeTx.createNodeExecution(run.getId(), "2", "ai", 3);
         assertEquals(target.getId(), reworkSources.forAttempt(run.getId(), "2", next.getId())
                 .orElseThrow().targetExecutionId());
+        // A pinned Flow snapshot can predate validation of the reserved path.
         NodeModel node = NodeModel.builder().id("2")
-                .producedArtifacts(List.of(PathRequirement.builder().scope("run")
-                        .path("artifact.txt").required(true).build())).build();
+                .producedArtifacts(List.of(
+                        PathRequirement.builder().scope("run").path("artifact.txt").required(true).build(),
+                        PathRequirement.builder().scope("run").path("./step-summary.json").required(true).build(),
+                        PathRequirement.builder().scope("run").path("**/step-summary.json").required(true).build()))
+                .build();
         var policy = policyResolver.resolve(run, node, next);
         assertTrue(policy.reworkKeepChanges());
         carryForward.carryForwardRunScopedProducedArtifacts(run, node, next, policy);
-        assertEquals("second", Files.readString(workspacePaths.resolveNodeExecutionRoot(run, next)
-                .resolve("artifact.txt")));
+        Path nextRoot = workspacePaths.resolveNodeExecutionRoot(run, next);
+        assertEquals("second", Files.readString(nextRoot.resolve("artifact.txt")));
+        assertEquals("Flow artifact", Files.readString(nextRoot.resolve("reports/step-summary.json")));
+        assertFalse(Files.exists(nextRoot.resolve("step-summary.json")));
     }
 
     @Test

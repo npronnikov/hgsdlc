@@ -8,12 +8,16 @@ import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.config.AiRetryContinuationProperties;
 import ru.hgd.sdlc.application.execution.AgentInvocationContext;
 import ru.hgd.sdlc.application.execution.AgentPromptBuilder;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.ExecutionTraceBuilder;
+import ru.hgd.sdlc.application.execution.support.AiClarificationForm;
+import ru.hgd.sdlc.application.execution.support.AiClarificationPaths;
+import ru.hgd.sdlc.application.execution.support.AiClarificationPolicy;
 import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
@@ -48,6 +52,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -79,6 +84,20 @@ public class AiNodeExecutionService {
     private final McpWorkspaceMaterializer mcpWorkspaceMaterializer;
     private final Map<String, CodingAgentPort> codingAgentStrategiesByAgentId;
     private ReworkAuditSourceResolver reworkSources;
+    private AiClarificationPaths clarificationPaths;
+    private AiClarificationGateService clarificationGates;
+    private AiRetryContinuationProperties retryContinuationProperties = new AiRetryContinuationProperties();
+
+    @Autowired
+    void setClarificationSupport(AiClarificationPaths paths, AiClarificationGateService gates) {
+        this.clarificationPaths = paths;
+        this.clarificationGates = gates;
+    }
+
+    @Autowired
+    public void setRetryContinuationProperties(AiRetryContinuationProperties retryContinuationProperties) {
+        this.retryContinuationProperties = retryContinuationProperties;
+    }
 
     @Autowired
     public void setReworkSources(ReworkAuditSourceResolver reworkSources) {
@@ -180,9 +199,11 @@ public class AiNodeExecutionService {
     public boolean execute(RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
         FlowModel flowModel = parseFlowSnapshot(run);
         renderAiNodeInstructionTemplate(run, flowModel, node);
+        boolean clarificationAvailable = AiClarificationPolicy.isAvailable(run, node);
         ReworkContext reworkContext = resolveReworkContext(run, node, flowModel, execution);
         AttemptArtifactPolicy attemptArtifactPolicy = nodeExecutionSupportService.resolveAttemptArtifactPolicy(run, node, execution);
         nodeExecutionSupportService.carryForwardRunScopedProducedArtifacts(run, node, execution, attemptArtifactPolicy);
+        prepareTurn(run, execution, clarificationAvailable);
         List<Map<String, Object>> resolvedContext = nodeExecutionSupportService.resolveExecutionContext(run, node);
         List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress = loadWorkflowProgress(run);
         CodingAgentPort strategy = resolveCodingAgentStrategy(flowModel);
@@ -204,7 +225,8 @@ public class AiNodeExecutionService {
                     workingRoot,
                     runWorkspacePaths.resolveNodeExecutionRoot(run, execution),
                     workflowProgress,
-                    node.getModel()));
+                    node.getModel(),
+                    clarificationAvailable));
         } catch (ru.hgd.sdlc.application.execution.exception.CodingAgentException ex) {
             throw new RunStepService.NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
         }
@@ -240,26 +262,366 @@ public class AiNodeExecutionService {
                         agentSessionSelection.resumeStrategy(),
                         agentSessionSelection.sessionLookup()));
 
-        Map<String, Map<String, String>> beforeMutations = nodeExecutionSupportService.snapshotMutations(run, node.getExpectedMutations());
-        Map<String, Map<String, String>> beforeGlobProduced = nodeExecutionSupportService.snapshotGlobProducedArtifacts(
-                run,
-                execution,
-                node.getProducedArtifacts());
-        Map<String, String> beforeExplicitProduced = nodeExecutionSupportService.snapshotExplicitProducedArtifacts(
-                run,
-                execution,
-                node.getProducedArtifacts());
+        AttemptState baseline = new AttemptState(
+                nodeExecutionSupportService.snapshotMutations(run, node.getExpectedMutations()),
+                nodeExecutionSupportService.snapshotGlobProducedArtifacts(run, execution, node.getProducedArtifacts()),
+                nodeExecutionSupportService.snapshotExplicitProducedArtifacts(run, execution, node.getProducedArtifacts()),
+                attemptArtifactPolicy, 0
+        );
+        if (clarificationAvailable && !persistAttemptState(run, execution, baseline)) {
+            return false;
+        }
+        return executeTurn(stepService, run, node, execution, strategy.codingAgent(), agentSessionSelection,
+                runWorkspaceRoot, agentInvocationContext.promptPath(), agentInvocationContext.stdoutPath(),
+                agentInvocationContext.stderrPath(), agentInvocationContext.promptPackage().promptChecksum(),
+                mcpConfig, baseline, clarificationAvailable, 1, null);
+    }
+
+    public boolean continueClarification(
+            RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution,
+            int answeredTurnNo, String reply
+    ) {
+        if (!AiClarificationForm.hasAnswerText(reply)) {
+            throw clarificationFailure("Saved clarification answer is empty");
+        }
+        if (!AiClarificationPolicy.isAvailable(run, node)) {
+            throw clarificationFailure("Clarification is disabled for this node");
+        }
+        String sessionId = TextUtil.trimToNull(execution.getAgentSessionId());
+        if (sessionId == null) {
+            throw clarificationFailure("AI attempt session is missing");
+        }
+        AttemptState baseline;
+        try {
+            baseline = objectMapper.readValue(execution.getClarificationStateJson(), AttemptState.class);
+        } catch (JsonProcessingException | IllegalArgumentException ex) {
+            throw clarificationFailure("AI attempt baseline is unavailable");
+        }
+        prepareTurn(run, execution, true);
+        FlowModel flow = parseFlowSnapshot(run);
+        String codingAgent = resolveCodingAgentStrategy(flow).codingAgent();
+        Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
+        Path attempt = runWorkspacePaths.nodeExecutionRoot(run, execution);
+        Path workingRoot = runWorkspacePaths.resolveAgentWorkingDirectory(run);
+        RenderedMcpConfig mcpConfig = materializeMcpConfig(
+                run, flow, node, runWorkspacePaths.resolveProjectRoot(run), workingRoot);
+        AiSessionMode mode = run.getAiSessionMode() == null
+                ? AiSessionMode.ISOLATED_ATTEMPT_SESSIONS : run.getAiSessionMode();
+        AgentSessionSelection selection = new AgentSessionSelection(
+                mode, AcpSessionOperation.LOAD_SESSION, sessionId, "explicit", "ai_clarification");
+        auditTxService.appendAudit(run.getId(), execution.getId(), null, "agent_invocation_started",
+                ActorType.SYSTEM, "runtime", jsonPayloads.mapOf(
+                        "node_id", node.getId(), "session_id", sessionId, "turn_no", answeredTurnNo + 1));
+        return executeTurn(stepService, run, node, execution, codingAgent, selection,
+                runWorkspaceRoot, null, attempt.resolve("agent.stdout.log"), attempt.resolve("agent.stderr.log"),
+                null, mcpConfig, baseline, true, answeredTurnNo + 1, reply);
+    }
+
+    private boolean executeTurn(
+            RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution,
+            String codingAgent, AgentSessionSelection agentSessionSelection, Path runWorkspaceRoot,
+            Path promptPath, Path stdoutPath, Path stderrPath, String promptChecksum, RenderedMcpConfig mcpConfig,
+            AttemptState baseline, boolean clarificationAvailable, int turnNo, String reply
+    ) {
+        AgentSessionSelection currentSelection = agentSessionSelection;
+        AttemptState currentBaseline = baseline;
+        int currentTurnNo = turnNo;
+        String currentReply = reply;
+        // Сессия считается живой, только если агент создал или загрузил её в этой попытке:
+        // одного запроса сессии (например, общей сессии рана) для продолжения мало
+        java.util.concurrent.atomic.AtomicReference<String> liveSession = new java.util.concurrent.atomic.AtomicReference<>();
+        int continuations = 0;
+        // Ошибка, которую агенту предложено устранить продолжением; если продолжение не помогло
+        // или само упало, попытка падает именно ею — по ней работают retry_policy и повтор ноды
+        RunStepService.NodeFailureException pendingFailure = null;
+        JsonNode previousFileSummary = null;
+        String previousStepSummaryJson = null;
+
+        while (true) {
+            TurnOutcome outcome = null;
+            Continuation continuation = null;
+            long turnStartedNanos = System.nanoTime();
+            try {
+                outcome = invokeAgentTurn(run, node, execution, codingAgent, currentSelection, runWorkspaceRoot,
+                        promptPath, stdoutPath, stderrPath, promptChecksum, mcpConfig, currentBaseline,
+                        clarificationAvailable, currentTurnNo, currentReply, pendingFailure != null, liveSession);
+            } catch (CapacityUnavailableException ex) {
+                // Нехватка ёмкости ACP — не ошибка попытки: рун ждёт свободный слот в очереди,
+                // даже если продолжение уже было запланировано
+                throw ex;
+            } catch (RuntimeException ex) {
+                // Время упавшего turn-а расходует общий бюджет активного времени, как и успешного
+                currentBaseline = currentBaseline.withActiveNanos(
+                        currentBaseline.activeNanos() + (System.nanoTime() - turnStartedNanos));
+                if (pendingFailure != null) {
+                    auditContinuationFailed(run, execution, node, currentTurnNo, continuations, pendingFailure, ex);
+                    throw pendingFailure;
+                }
+                if (!(ex instanceof RunStepService.NodeFailureException failure)) {
+                    throw ex;
+                }
+                // Сам turn упал (таймаут, неподтверждённое завершение): продолжаем ту же сессию
+                continuation = planContinuation(run, node, execution, agentSessionSelection.sessionMode(), failure,
+                        liveSession.get(), currentTurnNo, continuations, null);
+                if (continuation == null) {
+                    throw ex;
+                }
+            }
+            if (continuation != null) {
+                currentSelection = continuation.selection();
+                currentReply = continuation.reply();
+                currentTurnNo++;
+                continuations++;
+                pendingFailure = continuation.failure();
+                continue;
+            }
+            if (outcome == null) {
+                return false;
+            }
+            currentBaseline = currentBaseline.withActiveNanos(outcome.activeNanos());
+            AcpTurnResult agentResult = outcome.result();
+
+            JsonNode currentFileSummary = null;
+            String stepSummaryJson = null;
+            String resolvedHandler = null;
+            List<Map<String, Object>> unsatisfied = new ArrayList<>();
+            try {
+                TurnPreparation prepared = prepareTurnResult(run, execution, clarificationAvailable, agentResult,
+                        previousFileSummary, previousStepSummaryJson);
+                currentFileSummary = prepared.fileSummary();
+                stepSummaryJson = prepared.stepSummaryJson();
+                JsonNode summary = currentFileSummary == null ? readSummary(stepSummaryJson) : currentFileSummary;
+                if (summary != null && "needs_input".equals(summary.path("status").textValue())) {
+                    if (clarificationAvailable) {
+                        try {
+                            openClarification(run, node, execution, currentTurnNo, currentFileSummary, stepSummaryJson);
+                        } catch (RuntimeException ex) {
+                            // Некорректный запрос уточнения на продолжающем turn-е не подменяет
+                            // исходную ошибку попытки: по ней работают retry_policy и повтор ноды
+                            if (pendingFailure != null) {
+                                auditContinuationFailed(run, execution, node, currentTurnNo, continuations,
+                                        pendingFailure, ex);
+                                throw pendingFailure;
+                            }
+                            throw ex;
+                        }
+                        return false;
+                    }
+                    if (summary.path("clarification").has("form")) {
+                        RunStepService.NodeFailureException disabled =
+                                clarificationFailure("Clarification is disabled for this node");
+                        if (pendingFailure != null) {
+                            auditContinuationFailed(run, execution, node, currentTurnNo, continuations,
+                                    pendingFailure, disabled);
+                            throw pendingFailure;
+                        }
+                        throw disabled;
+                    }
+                }
+
+                nodeExecutionSupportService.validateNodeOutputsCollectingFailures(
+                        run, node, execution, currentBaseline.mutations(), currentBaseline.globProduced(),
+                        currentBaseline.explicitProduced(), currentBaseline.policy(), unsatisfied);
+                resolvedHandler = resolveRoute(run, node, execution, stepSummaryJson);
+            } catch (RunStepService.NodeFailureException ex) {
+                continuation = planContinuation(run, node, execution, agentSessionSelection.sessionMode(), ex,
+                        agentResult.sessionId(), currentTurnNo, continuations, unsatisfied);
+                if (continuation == null) {
+                    throw ex;
+                }
+                // Summary предыдущего turn-а сохраняется только когда он не предмет ошибки: при
+                // проблемах маршрута или схемы summary продолжающий turn обязан записать его заново
+                if ("NODE_VALIDATION_FAILED".equals(ex.getErrorCode())) {
+                    previousFileSummary = currentFileSummary;
+                    previousStepSummaryJson = stepSummaryJson;
+                } else {
+                    previousFileSummary = null;
+                    previousStepSummaryJson = null;
+                }
+                currentSelection = continuation.selection();
+                currentReply = continuation.reply();
+                currentTurnNo++;
+                continuations++;
+                pendingFailure = continuation.failure();
+                continue;
+            }
+            if (continuations > 0) {
+                auditTxService.appendAudit(
+                        run.getId(), execution.getId(), null,
+                        "ai_retry_continuation_succeeded", ActorType.SYSTEM, "runtime",
+                        jsonPayloads.mapOf(
+                                "node_id", node.getId(),
+                                "turn_no", currentTurnNo,
+                                "continuation_no", continuations,
+                                "error_code", pendingFailure.getErrorCode()));
+            }
+            return completeTurn(stepService, run, node, execution, stepSummaryJson, resolvedHandler);
+        }
+    }
+
+    private record TurnPreparation(JsonNode fileSummary, String stepSummaryJson) {
+    }
+
+    /** Summary попытки после turn-а: файл, затем stdout; на продолжении — summary предыдущего turn-а. */
+    private TurnPreparation prepareTurnResult(
+            RunEntity run, NodeExecutionEntity execution, boolean clarificationAvailable, AcpTurnResult agentResult,
+            JsonNode previousFileSummary, String previousStepSummaryJson
+    ) {
+        JsonNode currentFileSummary = readTurnSummary(run, execution, clarificationAvailable);
+        String stepSummaryJson = currentFileSummary == null
+                ? nodeExecutionSupportService.extractStepSummaryFromStdout(agentResult.text())
+                : currentFileSummary.toString();
+        if (stepSummaryJson == null && previousStepSummaryJson != null) {
+            // Продолжающий turn не обязан повторять summary: итог попытки уже определён
+            return new TurnPreparation(previousFileSummary, previousStepSummaryJson);
+        }
+        return new TurnPreparation(currentFileSummary, stepSummaryJson);
+    }
+
+    private record Continuation(
+            RunStepService.NodeFailureException failure,
+            AgentSessionSelection selection,
+            String reply
+    ) {
+    }
+
+    /**
+     * Ретрай-продолжение: если код ошибки входит в настроенные и сессия попытки известна, агенту
+     * отправляется короткий запрос с описанием ошибки в той же сессии (без отката workspace).
+     * Возвращает {@code null}, когда продолжение неприменимо.
+     */
+    private Continuation planContinuation(
+            RunEntity run,
+            NodeModel node,
+            NodeExecutionEntity execution,
+            AiSessionMode sessionMode,
+            RunStepService.NodeFailureException failure,
+            String sessionId,
+            int turnNo,
+            int continuations,
+            List<Map<String, Object>> unsatisfied
+    ) {
+        if (sessionId == null || continuations >= retryContinuationProperties.getMaxAttempts()
+                || !retryContinuationProperties.continuesOn(failure.getErrorCode())) {
+            return null;
+        }
+        // NODE_VALIDATION_FAILED без собранных требований не имеет ремедиации: продолжать нечем
+        if (AiRetryContinuationProperties.NODE_VALIDATION_FAILED.equals(failure.getErrorCode())
+                && (unsatisfied == null || unsatisfied.isEmpty())) {
+            return null;
+        }
+        String reply;
+        switch (failure.getErrorCode()) {
+            case AiRetryContinuationProperties.NODE_VALIDATION_FAILED -> reply = AiRetryContinuationPrompts.unsatisfiedRequirements(node.getId(), unsatisfied);
+            case AiRetryContinuationProperties.NODE_SUMMARY_VALIDATION_FAILED -> reply = AiRetryContinuationPrompts.invalidSummary(
+                    node.getId(), nodeExecutionSupportService.resolveStepSummaryPath(run, execution).toString(),
+                    failure.getMessage());
+            case AiRetryContinuationProperties.TRANSITION_NOT_FOUND -> reply = routePrompt(run, node, execution, failure);
+            case AiRetryContinuationProperties.ACP_TIMEOUT -> reply = AiRetryContinuationPrompts.interruptedTurn(node.getId(), "timeout");
+            default -> reply = AiRetryContinuationPrompts.interruptedTurn(node.getId(),
+                    "completion could not be confirmed: " + failure.getErrorCode());
+        }
+        int continuationNo = continuations + 1;
+        auditTxService.appendAudit(
+                run.getId(), execution.getId(), null,
+                "ai_retry_continuation_requested", ActorType.SYSTEM, "runtime",
+                jsonPayloads.mapOf(
+                        "node_id", node.getId(),
+                        "turn_no", turnNo,
+                        "continuation_no", continuationNo,
+                        "max_attempts", retryContinuationProperties.getMaxAttempts(),
+                        "session_id", sessionId,
+                        "error_code", failure.getErrorCode(),
+                        "error_message", TextUtil.truncate(failure.getMessage(), 1000),
+                        "unsatisfied_outputs", unsatisfied == null ? List.of() : List.copyOf(unsatisfied)));
+        return new Continuation(
+                failure,
+                new AgentSessionSelection(sessionMode, AcpSessionOperation.LOAD_SESSION, sessionId, "explicit",
+                        AiRetryContinuationPrompts.SESSION_LOOKUP),
+                reply);
+    }
+    private String routePrompt(RunEntity run, NodeModel node, NodeExecutionEntity execution,
+                               RunStepService.NodeFailureException failure) {
+        String summaryPath = nodeExecutionSupportService.resolveStepSummaryPath(run, execution).toString();
+        List<String> availableRoutes = new ArrayList<>(node.getHandlers() == null ? List.<String>of() : node.getHandlers().keySet());
+        if (failure.getDetails() != null && failure.getDetails().get("requested_route") instanceof String requested) {
+            return AiRetryContinuationPrompts.unknownRoute(node.getId(), requested, summaryPath, availableRoutes);
+        }
+        return AiRetryContinuationPrompts.missingRoute(node.getId(), summaryPath, availableRoutes);
+    }
+
+    private void auditContinuationFailed(
+            RunEntity run, NodeExecutionEntity execution, NodeModel node, int turnNo, int continuations,
+            RunStepService.NodeFailureException pendingFailure, RuntimeException cause) {
+        // Продолжающий turn не удался (агент, сессия, таймаут): попытка падает исходной ошибкой
+        log.warn("AI retry continuation failed for node {} turn {}", node.getId(), turnNo, cause);
+        auditTxService.appendAudit(
+                run.getId(), execution.getId(), null,
+                "ai_retry_continuation_failed", ActorType.SYSTEM, "runtime",
+                jsonPayloads.mapOf(
+                        "node_id", node.getId(),
+                        "turn_no", turnNo,
+                        "continuation_no", continuations,
+                        "error_code", pendingFailure.getErrorCode(),
+                        "reason", TextUtil.truncate(cause.getMessage(), 1000)));
+    }
+
+    /**
+     * Один turn агента попытки. Возвращает {@code null}, если run отменён во время turn-а.
+     *
+     * @param continuing turn ретрай-продолжения: {@code reply} — запрос платформы, отправляется
+     *        в сессию попытки; для ноды без уточнения — с полным бюджетом {@code aiTimeoutSeconds}
+     * @param liveSession сюда запоминается id сессии попытки, как только агент её создал или загрузил:
+     *        он нужен, чтобы продолжить сессию после падения самого turn-а
+     */
+    private TurnOutcome invokeAgentTurn(
+            RunEntity run, NodeModel node, NodeExecutionEntity execution, String codingAgent,
+            AgentSessionSelection agentSessionSelection, Path runWorkspaceRoot, Path promptPath,
+            Path stdoutPath, Path stderrPath, String promptChecksum, RenderedMcpConfig mcpConfig,
+            AttemptState baseline, boolean clarificationAvailable, int turnNo, String reply,
+            boolean continuing, java.util.concurrent.atomic.AtomicReference<String> liveSession
+    ) {
+        boolean resuming = reply != null;
+        long stdoutOffset = resuming ? logSize(stdoutPath) : 0;
+        long stderrOffset = resuming ? logSize(stderrPath) : 0;
+        long startedNanos = System.nanoTime();
+        // Продолжение передаётся всегда: оно запоминает сессию попытки до первого промпта. Общий
+        // бюджет активного времени действует только на нодах с уточнением и делится между всеми
+        // turn-ами попытки; на нодах без уточнения каждый turn (первый и продолжающий) живёт по
+        // полному таймауту адаптера — deadlineNanos = Long.MAX_VALUE означает «общего дедлайна нет»
+        boolean sharedBudget = clarificationAvailable || continuing;
+        int timeoutSeconds = settingsService.getAiTimeoutSeconds();
+        AcpRuntimePort.TurnContinuation clarificationTurn = null;
+        if (clarificationAvailable || timeoutSeconds > 0) {
+            long deadlineNanos = Long.MAX_VALUE;
+            if (clarificationAvailable) {
+                long remaining = Duration.ofSeconds(timeoutSeconds).toNanos() - baseline.activeNanos();
+                if (remaining <= 0) {
+                    throw new RunStepService.NodeFailureException("ACP_TIMEOUT", "The AI attempt has exhausted its active timeout", false);
+                }
+                deadlineNanos = startedNanos + remaining;
+            }
+            clarificationTurn = new AcpRuntimePort.TurnContinuation(
+                    turnNo, deadlineNanos, reply,
+                    sessionId -> {
+                        liveSession.set(sessionId);
+                        if (sharedBudget) {
+                            nodeExecutionTxService.rememberAgentSession(
+                                    run.getId(), execution.getId(), agentSessionSelection.sessionMode(), sessionId);
+                        }
+                    });
+        }
         AcpTurnResult agentResult;
         try {
             agentResult = acpRuntimePort.executeNodeTurn(new AcpRuntimePort.NodeTurnRequest(
                     run,
                     node,
                     execution,
-                    strategy.codingAgent(),
+                    codingAgent,
                     runWorkspaceRoot,
-                    agentInvocationContext.promptPath(),
-                    agentInvocationContext.stdoutPath(),
-                    agentInvocationContext.stderrPath(),
+                    promptPath,
+                    stdoutPath,
+                    stderrPath,
                     node.getModel(),
                     agentSessionSelection.sessionMode(),
                     agentSessionSelection.operation(),
@@ -268,21 +630,28 @@ public class AiNodeExecutionService {
                     agentSessionSelection.sessionLookup(),
                     mcpConfig.additionalCliArgs(),
                     mcpConfig.environment(),
-                    mcpConfig.fingerprint()
+                    mcpConfig.fingerprint(),
+                    List.of(),
+                    clarificationTurn
             ));
         } catch (AcpProcessLimitReachedException ex) {
+            // На continuation-ходе нет пользовательского ввода, который стоило бы терять:
+            // нехватка слота обрабатывается как на первом ходе — рун уходит в очередь
+            if (resuming && !continuing) {
+                throw new RunStepService.NodeFailureException("ACP_CAPACITY_UNAVAILABLE", ex.getMessage(), false, ex.getDetails());
+            }
             throw new CapacityUnavailableException(ex.getMessage(), ex.getDetails());
         } catch (AcpRuntimeException ex) {
-            tokenUsageCaptureService.captureAfterAiInvocation(
-                    run,
-                    execution,
-                    strategy.codingAgent(),
-                    agentInvocationContext.stdoutPath(),
-                    agentInvocationContext.stderrPath(),
-                    null
-            );
+            if (clarificationAvailable) {
+                persistAttemptState(run, execution, baseline.withActiveNanos(
+                        baseline.activeNanos() + (System.nanoTime() - startedNanos)));
+            }
+            captureTurnUsage(run, execution, codingAgent, stdoutPath, stderrPath, null, turnNo, stdoutOffset, stderrOffset);
+            if (isRunCancelled(run.getId())) {
+                return null;
+            }
             if ("RUN_MODEL_UNAVAILABLE".equals(ex.getErrorCode())) {
-                runModelResolutionService.invalidateModels(strategy.codingAgent());
+                runModelResolutionService.invalidateModels(codingAgent);
                 throw new RunStepService.NodeFailureException(
                         ex.getErrorCode(),
                         ex.getMessage(),
@@ -293,7 +662,8 @@ public class AiNodeExecutionService {
             if (ex.getErrorCode().startsWith("ACP_COMPLETION_")) {
                 throw new RunStepService.NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
             }
-            if (agentSessionSelection.operation() == AcpSessionOperation.LOAD_SESSION) {
+            boolean replyTimeout = resuming && "ACP_TIMEOUT".equals(ex.getErrorCode());
+            if (agentSessionSelection.operation() == AcpSessionOperation.LOAD_SESSION && !replyTimeout) {
                 auditTxService.appendAudit(
                         run.getId(),
                         execution.getId(),
@@ -312,6 +682,20 @@ public class AiNodeExecutionService {
                 throw new RunStepService.NodeFailureException("AGENT_SESSION_RESUME_FAILED", ex.getMessage(), false, ex.getDetails());
             }
             throw new RunStepService.NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
+        } catch (RuntimeException ex) {
+            if (!resuming) {
+                throw ex;
+            }
+            log.warn("AI clarification continuation failed for execution {}", execution.getId(), ex);
+            if (clarificationAvailable) {
+                persistAttemptState(run, execution, baseline.withActiveNanos(
+                        baseline.activeNanos() + (System.nanoTime() - startedNanos)));
+            }
+            throw new RunStepService.NodeFailureException("AGENT_INVOCATION_FAILED", "Cannot execute the AI continuation", false);
+        }
+        long activeNanos = baseline.activeNanos() + (System.nanoTime() - startedNanos);
+        if (isRunCancelled(run.getId())) {
+            return null;
         }
         nodeExecutionTxService.assignAgentSessionAndModel(
                 run.getId(),
@@ -322,27 +706,10 @@ public class AiNodeExecutionService {
                 agentResult.modelSelection() == null ? node.getModel() : agentResult.modelSelection().effectiveModel(),
                 agentResult.modelSelection() == null ? null : agentResult.modelSelection().selectionReason()
         );
-        tokenUsageCaptureService.captureAfterAiInvocation(
-                run,
-                execution,
-                strategy.codingAgent(),
-                agentInvocationContext.stdoutPath(),
-                agentInvocationContext.stderrPath(),
-                0
-        );
+        captureTurnUsage(run, execution, codingAgent, stdoutPath, stderrPath, 0, turnNo, stdoutOffset, stderrOffset);
         if (isRunCancelled(run.getId())) {
-            nodeExecutionTxService.markNodeExecutionCancelled(run.getId(), execution.getId(), "Run cancelled by user");
-            return false;
+            return null;
         }
-        nodeExecutionSupportService.validateNodeOutputs(
-                run,
-                node,
-                execution,
-                beforeMutations,
-                beforeGlobProduced,
-                beforeExplicitProduced,
-                attemptArtifactPolicy
-        );
 
         auditTxService.appendAudit(
                 run.getId(),
@@ -350,18 +717,37 @@ public class AiNodeExecutionService {
                 null,
                 "agent_invocation_finished",
                 ActorType.AGENT,
-                strategy.codingAgent(),
+                codingAgent,
                 jsonPayloads.mapOf(
                         "node_id", node.getId(),
-                        "prompt_checksum", agentInvocationContext.promptPackage().promptChecksum(),
+                        "prompt_checksum", promptChecksum,
                         "status", "ok",
+                        "turn_no", turnNo,
+                        "active_duration_ms", Duration.ofNanos(activeNanos - baseline.activeNanos()).toMillis(),
                         "stop_reason", agentResult.stopReason(),
-                        "stdout_path", agentInvocationContext.stdoutPath().toString(),
-                        "stderr_path", agentInvocationContext.stderrPath().toString(),
+                        "stdout_path", stdoutPath.toString(),
+                        "stderr_path", stderrPath.toString(),
                         "stdout", TextUtil.truncate(agentResult.text(), 12000),
                         "stderr", ""));
 
-        String stepSummaryJson = nodeExecutionSupportService.extractStepSummary(run, execution, agentResult.text());
+        if (clarificationAvailable && !persistAttemptState(run, execution, baseline.withActiveNanos(activeNanos))) {
+            return null;
+        }
+        return new TurnOutcome(agentResult, activeNanos);
+    }
+
+    private long logSize(Path path) {
+        return clarificationPaths == null ? 0 : clarificationPaths.logSize(path);
+    }
+
+    private record TurnOutcome(AcpTurnResult result, long activeNanos) {
+    }
+
+    /**
+     * Проверка step summary и выбор маршрута ноды. Бросает {@code NODE_SUMMARY_VALIDATION_FAILED}
+     * или {@code TRANSITION_NOT_FOUND} — оба лечатся продолжением в той же сессии.
+     */
+    private String resolveRoute(RunEntity run, NodeModel node, NodeExecutionEntity execution, String stepSummaryJson) {
         if (stepSummaryJson == null) {
             auditTxService.appendAudit(
                     run.getId(), execution.getId(), null,
@@ -434,6 +820,14 @@ public class AiNodeExecutionService {
                     jsonPayloads.mapOf("requested_route", handlerName, "available_routes", availableRoutes)
             );
         }
+        return handlerName;
+    }
+
+    /** Хвост попытки после всех проверок: фиксация summary и переход. */
+    private boolean completeTurn(
+            RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution,
+            String stepSummaryJson, String handlerName) {
+        HandlerConfig handler = node.getHandler(handlerName);
         nodeExecutionTxService.markNodeExecutionSucceeded(run.getId(), execution.getId(), node.getId(), stepSummaryJson);
         Integer maxLoopCount = handler.getMaxLoopCount();
             if (maxLoopCount != null) {
@@ -502,6 +896,96 @@ public class AiNodeExecutionService {
             throw new RunStepService.NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
         } catch (RuntimeException ex) {
             throw new RunStepService.NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
+        }
+    }
+
+    private void prepareTurn(RunEntity run, NodeExecutionEntity execution, boolean clarificationAvailable) {
+        try {
+            clarificationPaths.prepareTurn(run, execution);
+        } catch (ValidationException ex) {
+            throw clarificationAvailable ? clarificationFailure(ex.getMessage())
+                    : new RunStepService.NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
+        }
+    }
+
+    private JsonNode readTurnSummary(RunEntity run, NodeExecutionEntity execution, boolean clarificationAvailable) {
+        try {
+            return clarificationPaths.readSummaryIfPresent(run, execution);
+        } catch (ValidationException ex) {
+            throw clarificationAvailable ? clarificationFailure(ex.getMessage())
+                    : new RunStepService.NodeFailureException("NODE_SUMMARY_VALIDATION_FAILED", ex.getMessage(), false);
+        }
+    }
+
+    private void openClarification(RunEntity run, NodeModel node, NodeExecutionEntity execution, int turnNo,
+                                   JsonNode summary, String stepSummaryJson) {
+        if (summary == null) {
+            throw clarificationFailure("Clarification must be written to the current step-summary.json");
+        }
+        JsonNode attempt = summary.path("attempt");
+        if (!node.getId().equals(summary.path("step_id").textValue()) || !attempt.isIntegralNumber()
+                || !attempt.canConvertToInt() || execution.getAttemptNo() != attempt.intValue()) {
+            throw clarificationFailure("The summary must identify this AI attempt");
+        }
+        JsonNode form = summary.path("clarification").path("form");
+        try {
+            AiClarificationForm.validate(form);
+        } catch (ValidationException ex) {
+            throw clarificationFailure(ex.getMessage());
+        }
+        nodeExecutionSupportService.validateStepSummaryOrThrow(
+                stepSummaryJson, NodeKind.AI, node.getId(), execution.getAttemptNo());
+        var assignee = AiClarificationPolicy.assignee(node);
+        clarificationGates.open(run.getId(), execution.getId(), turnNo,
+                assignee == null ? null : assignee.name(), form, summary);
+    }
+
+    private boolean persistAttemptState(RunEntity run, NodeExecutionEntity execution, AttemptState state) {
+        try {
+            return nodeExecutionTxService.saveClarificationState(
+                    run.getId(), execution.getId(), objectMapper.writeValueAsString(state),
+                    Duration.ofNanos(state.activeNanos()).toMillis());
+        } catch (JsonProcessingException ex) {
+            throw clarificationFailure("Cannot save the AI attempt baseline");
+        }
+    }
+
+    private JsonNode readSummary(String summary) {
+        if (summary == null) {
+            return null;
+        }
+        try {
+            return objectMapper.readTree(summary);
+        } catch (JsonProcessingException ex) {
+            return null;
+        }
+    }
+
+    private RunStepService.NodeFailureException clarificationFailure(String reason) {
+        return new RunStepService.NodeFailureException("AI_CLARIFICATION_INVALID", reason, false);
+    }
+
+    private void captureTurnUsage(
+            RunEntity run, NodeExecutionEntity execution, String codingAgent, Path stdout, Path stderr,
+            Integer exitCode, int turnNo, long stdoutOffset, long stderrOffset
+    ) {
+        if (turnNo == 1) {
+            tokenUsageCaptureService.captureAfterAiInvocation(run, execution, codingAgent, stdout, stderr, exitCode);
+        } else {
+            tokenUsageCaptureService.captureAfterAiTurn(
+                    run, execution, codingAgent, stdout, stderr, exitCode, turnNo, stdoutOffset, stderrOffset);
+        }
+    }
+
+    private record AttemptState(
+            Map<String, Map<String, String>> mutations,
+            Map<String, Map<String, String>> globProduced,
+            Map<String, String> explicitProduced,
+            AttemptArtifactPolicy policy,
+            long activeNanos
+    ) {
+        AttemptState withActiveNanos(long value) {
+            return new AttemptState(mutations, globProduced, explicitProduced, policy, value);
         }
     }
 

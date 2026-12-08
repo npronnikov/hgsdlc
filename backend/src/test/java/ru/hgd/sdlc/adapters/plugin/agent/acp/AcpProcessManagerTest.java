@@ -115,6 +115,34 @@ class AcpProcessManagerTest {
     }
 
     @Test
+    void reservedContinuationKeepsItsSlotIfItsIdleProcessExitsBeforeResume() throws Exception {
+        var settings = Mockito.mock(SettingsService.class);
+        var runs = Mockito.mock(ExecutionRunRepository.class);
+        var manager = new AcpProcessManager(settings, Mockito.mock(RunWorkspacePaths.class), runs, new ObjectMapper(),
+                Mockito.mock(ApplicationEventPublisher.class), Mockito.mock(AcpProcessLauncher.class),
+                java.time.Duration.ofMillis(300));
+        Mockito.when(settings.getAcpCapacityLimits())
+                .thenReturn(new ru.hgd.sdlc.application.settings.AcpCapacityLimits(1, 1, 1));
+        var run = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.QUEUED).build();
+        Mockito.when(runs.findById(run.getId())).thenReturn(java.util.Optional.of(run));
+        Process process = Mockito.mock(Process.class);
+        Mockito.when(process.isAlive()).thenReturn(true);
+        putProcess(manager, new AcpRunProcess(run.getId(), "codex", "codex-acp", process,
+                Mockito.mock(AcpClientSideConnection.class), tempDir, Instant.EPOCH,
+                new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.EPOCH)));
+
+        Assertions.assertTrue(manager.reserveRunSlot(run.getId()));
+        Assertions.assertEquals(1, manager.liveCount());
+
+        Mockito.when(process.isAlive()).thenReturn(false);
+        Assertions.assertFalse(manager.hasCapacity(UUID.randomUUID()));
+        Assertions.assertEquals(1, manager.liveCount());
+
+        manager.releaseRunSlot(run.getId());
+        Assertions.assertTrue(manager.hasCapacity(UUID.randomUUID()));
+    }
+
+    @Test
     void hasCapacitySuspendsLeastRecentlySeenIdleGateProcessWhenLimitIsReached() throws Exception {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);

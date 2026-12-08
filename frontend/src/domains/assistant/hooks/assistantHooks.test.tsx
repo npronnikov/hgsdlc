@@ -573,8 +573,12 @@ describe('useAssistantThreads send() contract', () => {
 
   it('consumes the model pick after a completed turn, adopting the session model', async () => {
     const out = renderThreads();
-    await waitFor(() => expect(out.hook.modelsReady).toBe(true));
-    expect(out.hook.model).toBe('qwen-max');
+    await waitFor(() => {
+      expect(out.messages).toHaveLength(1);
+      expect(out.isTyping).toBe(false);
+      expect(out.hook.modelsReady).toBe(true);
+      expect(out.hook.model).toBe('qwen-max');
+    });
     act(() => out.hook.setModel('qwen-plus'));
     await sendTurn(out, 'hello');
     expect(vi.mocked(streamAssistantMessage).mock.calls[0]?.[1].model).toBe('qwen-plus');

@@ -56,6 +56,33 @@ An operator must confirm the remaining processes have stopped before recovery;
 restarting the backend alone is not proof of cleanup. This change does not add a
 cross-JVM workspace lease or solve crash recovery/exactly-once execution (TP-001).
 
+## AI clarification turns
+
+When an AI node requests clarification, the runtime finishes the ACP turn under
+the provider's completion contract, then records the question form. The idle ACP
+process can stop during the wait. When the queued answer gets an ACP slot, the
+runtime loads the original session and sends the answer as the next prompt. Only
+active turns consume the AI timeout budget.
+
+An ACP timeout in a clarification reply turn keeps the error code
+`ACP_TIMEOUT`. For an ordinary turn with `LOAD_SESSION`, the runtime records
+`agent_session_load_failed` and reports `AGENT_SESSION_RESUME_FAILED` on a
+timeout. This includes turns that use a shared Run session and turns after
+rework with `resume_previous_session`. Flow retry rules match the reported code.
+
+The 2026-11-22 real protocol check used Codex CLI 0.146.0 and
+`@agentclientprotocol/codex-acp` 2.6.0 over ACP v1 with default TLS. The first process
+wrote a synthetic question form and stopped. The second process loaded the same
+session, received a one-word answer and wrote a file combining that answer with
+the original prompt's nonce. Platform orchestration has separate integration and
+Playwright coverage with scripted ACP responses.
+
+Continuation requires a provider that restores sessions in a new process. The
+real clarification check covers the Codex combination above. Other providers
+require separate verification.
+
+## Human-takeover completion
+
 Human-takeover completion uses the same documented deployment scope: a per-run
 JVM lock serializes remote Git fetch/reset work through the final version-checked
 database transaction. Multi-instance completion coordination likewise requires

@@ -2,6 +2,8 @@ package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
 import java.util.HashMap;
@@ -11,22 +13,42 @@ import java.util.Set;
 
 /** Attempt-scoped activity, updated by the RPC reader; waiting happens on the caller. */
 final class AcpCompletionBarrier {
+
+    private static final Logger log = LoggerFactory.getLogger(AcpCompletionBarrier.class);
+
+    /**
+     * How long the parent agent has to consume the result of a helper that ended as
+     * {@code failed} or {@code cancelled}. A killed background shell may never produce a
+     * notification turn, so the wait for it cannot be open-ended.
+     */
+    static final long FAILED_RESULT_GRACE_MILLIS = 30_000;
+
     private final String root;
     private final long deadline;
+    private final long failedResultGraceMillis;
+    private final long failedResultGraceNanos;
     private final Map<String, String> parents = new HashMap<>();
     private final Map<String, JsonNode> states = new HashMap<>();
     private final Map<String, String> baselineTasks = new HashMap<>();
     private final Map<String, Long> processedTasks = new HashMap<>();
-    private final Set<String> observedTasks = new HashSet<>();
-    private final Set<String> settledTasks = new HashSet<>();
+    private final Map<String, FailedResultGrace> failedResultGraces = new HashMap<>();
+    /** id → последний наблюдённый запуск (fingerprint); id → запуск, прошедший проверки. */
+    private final Map<String, String> observedTasks = new HashMap<>();
+    private final Map<String, String> settledTasks = new HashMap<>();
     private String processingTask;
     private RuntimeException failure;
     private long workRevision;
     private long finalizedRevision;
 
     AcpCompletionBarrier(String root, Duration timeout) {
+        this(root, timeout, FAILED_RESULT_GRACE_MILLIS);
+    }
+
+    AcpCompletionBarrier(String root, Duration timeout, long failedResultGraceMillis) {
         this.root = root;
         deadline = timeout == null ? Long.MAX_VALUE : System.nanoTime() + timeout.toNanos();
+        this.failedResultGraceMillis = Math.max(0, failedResultGraceMillis);
+        this.failedResultGraceNanos = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(this.failedResultGraceMillis);
     }
 
     synchronized void inherit(AcpCompletionBarrier previous) {
@@ -119,27 +141,65 @@ final class AcpCompletionBarrier {
         for (JsonNode task : snapshot.path("tasks")) {
             String id = task.path("id").asText();
             present.add(id);
-            if (fingerprint(task).equals(baselineTasks.get(id))) continue;
-            observedTasks.add(id);
+            String fingerprint = fingerprint(task);
+            if (fingerprint.equals(baselineTasks.get(id))) continue;
+            observedTasks.put(id, fingerprint);
             String status = task.path("status").asText();
             if (!terminal(status)) {
                 complete = false;
             } else if (!"completed".equals(status)) {
-                throw error("CHILD_FAILED", "Background task did not finish successfully: " + id);
+                // A failed or cancelled helper is finished work, not a failed attempt: the parent
+                // agent receives its result and decides whether it matters (e.g. it stops its own
+                // poller). As with a completed task the result must reach the parent, but a
+                // notification is not guaranteed for a killed task, so that wait is bounded.
+                settledTasks.put(id, fingerprint);
+                if (requiresResultProcessing(task, id)) {
+                    FailedResultGrace grace = failedResultGrace(task, id);
+                    if (failedResultConsumed(grace)) {
+                        // consumed: nothing to wait for
+                    } else if (System.nanoTime() - grace.seenNanos >= failedResultGraceNanos) {
+                        warnUnconsumed(grace, id, "grace of {}ms expired");
+                    } else {
+                        complete = false;
+                    }
+                }
             } else if (requiresResultProcessing(task, id) && !resultProcessed(task, id)) {
                 complete = false;
             } else {
-                settledTasks.add(id);
+                settledTasks.put(id, fingerprint);
             }
         }
-        // Qwen unregisters a finished foreground (synchronous) task from the
-        // registry; only a task that already passed all checks may vanish.
-        for (String observed : observedTasks) {
-            if (!present.contains(observed) && !settledTasks.contains(observed)) {
+        // Qwen unregisters a finished task from the registry; only the launch that was last
+        // observed — and already passed all checks — may vanish.
+        for (Map.Entry<String, String> observed : observedTasks.entrySet()) {
+            String id = observed.getKey();
+            if (present.contains(id)) {
+                continue;
+            }
+            if (!observed.getValue().equals(settledTasks.get(id))) {
+                // the last observed launch never settled: a relaunched task vanished mid-flight
                 throw error("OBSERVATION_LOST", "A tracked background task disappeared from the registry");
+            }
+            // a failed task unregistered before its grace window expired: the window closed
+            // by unregistration, not by time — the trace must still be left, unless the
+            // parent already consumed the result
+            FailedResultGrace grace = failedResultGraces.get(id);
+            if (grace != null && observed.getValue().equals(grace.fingerprint)
+                    && !failedResultConsumed(grace)) {
+                warnUnconsumed(grace, id, "unregistered before the {}ms grace expired");
             }
         }
         return complete;
+    }
+
+    private void warnUnconsumed(FailedResultGrace grace, String id, String reason) {
+        if (grace.warned) {
+            return;
+        }
+        grace.warned = true;
+        log.warn("acp_failed_task_result_unconsumed sessionId={} taskId={}: " + reason
+                        + ", completing without the parent consuming the failed result",
+                root, id, failedResultGraceMillis);
     }
 
     /**
@@ -150,6 +210,10 @@ final class AcpCompletionBarrier {
      */
     private boolean requiresResultProcessing(JsonNode task, String id) {
         if (!(task.path("isBackgrounded").asBoolean() || !"agent".equals(task.path("kind").asText()))) {
+            // Only agent-kind registry entries carry isBackgrounded (Qwen 0.21.1 serializer):
+            // a synchronous subagent is consumed inline by the parent. Shell and monitor
+            // entries are background work — their result arrives with a notification turn,
+            // with or without the field — so only the owner check can exempt them.
             return false;
         }
         String owner = task.path("ownerAgentId").asText("");
@@ -160,6 +224,47 @@ final class AcpCompletionBarrier {
         String owner = task.path("ownerAgentId").asText(id);
         return processedTasks.containsKey(owner)
                 && processedTasks.get(owner) >= task.path("endTime").asLong(task.path("startTime").asLong());
+    }
+
+    /**
+     * The grace window of a failed result runs on the monotonic clock, like the overall
+     * deadline: a backward wall-clock step (NTP correction, VM pause) must not extend it.
+     * The window restarts when the same task id is relaunched — the relaunch identity is
+     * the task fingerprint (startTime:endTime:status), the same notion the baseline uses,
+     * so a repeated failure of a relaunched helper gets a full window again even when the
+     * registry record omits endTime.
+     */
+    private FailedResultGrace failedResultGrace(JsonNode task, String id) {
+        String fingerprint = fingerprint(task);
+        FailedResultGrace grace = failedResultGraces.get(id);
+        if (grace == null || !grace.fingerprint.equals(fingerprint)) {
+            grace = new FailedResultGrace(fingerprint,
+                    task.path("ownerAgentId").asText(id),
+                    task.path("endTime").asLong(task.path("startTime").asLong()));
+            failedResultGraces.put(id, grace);
+        }
+        return grace;
+    }
+
+    /** Результат этого сбоя потреблён родителем: владельцу доставлено не раньше конца задачи. */
+    private boolean failedResultConsumed(FailedResultGrace grace) {
+        return processedTasks.containsKey(grace.owner)
+                && processedTasks.get(grace.owner) >= grace.endTime;
+    }
+
+    /** Grace-окно непотреблённого сбоя: запуск, владелец/конец и штамп старта. */
+    private static final class FailedResultGrace {
+        final String fingerprint;
+        final String owner;
+        final long endTime;
+        final long seenNanos = System.nanoTime();
+        boolean warned;
+
+        FailedResultGrace(String fingerprint, String owner, long endTime) {
+            this.fingerprint = fingerprint;
+            this.owner = owner;
+            this.endTime = endTime;
+        }
     }
 
     private void validateSnapshot(JsonNode snapshot) {

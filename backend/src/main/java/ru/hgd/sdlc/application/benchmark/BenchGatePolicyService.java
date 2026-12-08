@@ -62,6 +62,22 @@ public class BenchGatePolicyService {
         return statuses.contains("ASSISTANCE_REQUIRED");
     }
 
+    public boolean isClarificationAllowed(RunEntity run, UUID gateId, User actor) {
+        if (run.getLaunchSource() != RunLaunchSource.BENCHMARK) {
+            return true;
+        }
+        if (actor == null || isSystemDecision(run, actor)) {
+            return false;
+        }
+        return !jdbc.query("""
+                SELECT bc.id FROM benchmark_run_cases bc
+                JOIN benchmark_runs br ON br.id = bc.benchmark_run_id
+                WHERE bc.candidate_run_id = ? AND br.status = 'RUNNING'
+                  AND (br.gate_mode = 'MANUAL' AND bc.status = 'RUNNING'
+                    OR bc.status = 'ASSISTANCE_REQUIRED' AND bc.assistance_gate_id = ?)
+                """, (rs, row) -> rs.getObject(1, UUID.class), run.getId(), gateId).isEmpty();
+    }
+
     /**
      * Approval and takeover in a benchmark candidate require MANUAL gates.
      * Assisted input has a separate, narrower rule below.

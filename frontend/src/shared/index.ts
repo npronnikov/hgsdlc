@@ -47,6 +47,7 @@ export {
 export { StatusTag, formatStatusLabel, type StatusTagProps } from '@shared/ui/StatusTag';
 
 export { MarkdownPreview, type MarkdownPreviewProps } from '@shared/ui/MarkdownPreview';
+export { MarkdownTable } from '@shared/ui/MarkdownTable';
 export { MonacoEditor, MonacoDiffEditor } from '@shared/ui/MonacoEditor';
 
 export {
@@ -157,3 +158,6 @@ export { toRussianError } from '@shared/lib/errorMessages';
 export { ensureCryptoRandomUUID } from '@shared/lib/ensureCryptoRandomUUID';
 
 export { TESTIDS, type TestIds } from '@shared/testids';
+
+export { usePageNavigation, followMenuLinkOnEnter } from '@shared/lib/pageNavigation';
+export { RouterButton, type RouterButtonProps } from '@shared/ui/RouterButton';
