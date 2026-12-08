@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.runtime.application;
 
+import ru.hgd.sdlc.runtime.support.RunRepositoryWorkspaceFixture;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -1224,7 +1225,9 @@ class RunPublishServiceTest {
                 scmPrService,
                 runWorkspacePaths,
                 runBranchSyncService,
-                runRepositoryWorkspaceService,
+                runRepositoryWorkspaceService == null
+                        ? RunRepositoryWorkspaceFixture.singleRepository(runWorkspacePaths)
+                        : runRepositoryWorkspaceService,
                 runRepositoryRepository,
                 new WorkspaceFs(new DefaultWorkspaceAdapter()),
                 projectPublicationTemplateService,

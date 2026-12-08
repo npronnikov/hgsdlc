@@ -189,7 +189,7 @@ public class ProjectAutonomyService implements ProjectAutonomyQueryUseCase {
         long reworkRequestedCount = gates.stream()
                 .filter((gate) -> gate.getStatus() == GateStatus.REWORK_REQUESTED)
                 .count();
-        boolean bypassed = run.isSkipGates() || run.getGateMode() != RunGateMode.REQUIRE_ALL_GATES;
+        boolean bypassed = run.getGateMode() != RunGateMode.REQUIRE_ALL_GATES;
 
         return new RunFacts(
                 run.getFlowCanonicalName(),

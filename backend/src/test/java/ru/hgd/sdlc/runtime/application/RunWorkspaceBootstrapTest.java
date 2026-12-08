@@ -7,7 +7,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.execution.AuditTxService;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RepositoryRulesBootstrapSection;
@@ -55,7 +54,6 @@ class RunWorkspaceBootstrapTest {
                 workspaceFs,
                 workspacePort,
                 Mockito.mock(ProjectRepository.class),
-                Mockito.mock(RunStateTxService.class),
                 Mockito.mock(AuditTxService.class),
                 new JsonPayloads(new ObjectMapper()),
                 new ObjectMapper(),
@@ -107,7 +105,6 @@ class RunWorkspaceBootstrapTest {
                 workspaceFs,
                 workspacePort,
                 Mockito.mock(ProjectRepository.class),
-                Mockito.mock(RunStateTxService.class),
                 auditTxService,
                 new JsonPayloads(new ObjectMapper()),
                 new ObjectMapper(),
@@ -152,7 +149,6 @@ class RunWorkspaceBootstrapTest {
         RunWorkspacePaths runWorkspacePaths = new RunWorkspacePaths(settingsService, workspaceFs);
         WorkBranchService workBranchService = Mockito.mock(WorkBranchService.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
-        RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
         RunRepositoryRepository runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
         RunRepositoryWorkspaceService runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
         RunWorkspaceBootstrap bootstrap = new RunWorkspaceBootstrap(
@@ -161,7 +157,6 @@ class RunWorkspaceBootstrapTest {
                 workspaceFs,
                 workspacePort,
                 projectRepository,
-                runStateTxService,
                 Mockito.mock(AuditTxService.class),
                 new JsonPayloads(new ObjectMapper()),
                 new ObjectMapper(),
@@ -224,7 +219,6 @@ class RunWorkspaceBootstrapTest {
         Assertions.assertTrue(qwenRules.contains("main/GIGACODE.md"));
         Assertions.assertFalse(Files.exists(runWorkspaceRoot.resolve(".qwen/settings.json")));
         // Run diff baseline is captured from HEAD right after checkout, before any node runs.
-        Mockito.verify(runStateTxService).recordBaseHeadSha(run.getId(), "abc123");
     }
 
     @Test
@@ -237,7 +231,6 @@ class RunWorkspaceBootstrapTest {
         RunWorkspacePaths runWorkspacePaths = new RunWorkspacePaths(settingsService, workspaceFs);
         WorkBranchService workBranchService = Mockito.mock(WorkBranchService.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
-        RunStateTxService runStateTxService = Mockito.mock(RunStateTxService.class);
         AuditTxService auditTxService = Mockito.mock(AuditTxService.class);
         RunRepositoryWorkspaceService runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
         RunRepositoryRepository runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
@@ -247,7 +240,6 @@ class RunWorkspaceBootstrapTest {
                 workspaceFs,
                 workspacePort,
                 projectRepository,
-                runStateTxService,
                 auditTxService,
                 new JsonPayloads(new ObjectMapper()),
                 new ObjectMapper(),
@@ -318,7 +310,6 @@ class RunWorkspaceBootstrapTest {
         Assertions.assertFalse(qwenRules.contains("- backend:"));
         Mockito.verify(runRepositoryRepository).recordBaseHeadSha(run.getId(), "main", "main-head");
         Mockito.verify(runRepositoryRepository).recordBaseHeadSha(run.getId(), "frontend", "frontend-head");
-        Mockito.verify(runStateTxService).recordBaseHeadSha(run.getId(), "main-head");
         Mockito.verify(auditTxService).appendAudit(
                 Mockito.eq(run.getId()),
                 Mockito.isNull(),
@@ -342,7 +333,6 @@ class RunWorkspaceBootstrapTest {
                 workspaceFs,
                 workspacePort,
                 Mockito.mock(ProjectRepository.class),
-                Mockito.mock(RunStateTxService.class),
                 Mockito.mock(AuditTxService.class),
                 new JsonPayloads(new ObjectMapper()),
                 new ObjectMapper(),

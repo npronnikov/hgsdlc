@@ -152,7 +152,7 @@ class HumanTakeoverServiceTest {
                             "https://example.com/main.git",
                             run.getTargetBranch(),
                             run.getWorkBranch(),
-                            run.getBaseHeadSha()
+                            "abc123"
                     ));
                 });
         identityPort = Mockito.mock(IdentityPort.class);
@@ -2174,7 +2174,6 @@ class HumanTakeoverServiceTest {
                 .status(RunStatus.HUMAN_TAKEOVER)
                 .targetBranch("main")
                 .workBranch("run/" + runId)
-                .baseHeadSha("abc123")
                 .flowSnapshotJson("{}")
                 .build();
         GateInstanceEntity gate = GateInstanceEntity.builder()

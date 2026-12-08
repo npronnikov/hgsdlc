@@ -59,29 +59,6 @@ public class CheckpointService {
         this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
     }
 
-    public CheckpointService(
-            RunGitCommandRunner gitCommandRunner,
-            NodeExecutionTxService nodeExecutionTxService,
-            AuditTxService auditTxService,
-            RunWorkspacePaths runWorkspacePaths,
-            SettingsService settingsService,
-            GitOperationProperties gitOperationProperties,
-            ClockPort clockPort,
-            JsonPayloads jsonPayloads
-    ) {
-        this(
-                gitCommandRunner,
-                nodeExecutionTxService,
-                auditTxService,
-                runWorkspacePaths,
-                settingsService,
-                gitOperationProperties,
-                clockPort,
-                jsonPayloads,
-                null
-        );
-    }
-
     public void takePreAttemptCheckpoint(RunEntity run, NodeExecutionEntity execution) {
         String nodeKind = TextUtil.normalize(TextUtil.trimToNull(execution.getNodeKind()));
         if (!"ai".equals(nodeKind) && !"command".equals(nodeKind)) {
@@ -93,7 +70,7 @@ public class CheckpointService {
             String primaryCheckpointSha = null;
             String primaryCheckpointRef = null;
             boolean anyCreatedNow = false;
-            List<RunRepositoryWorkspace> runRepositories = repositoriesForRun(run);
+            List<RunRepositoryWorkspace> runRepositories = runRepositoryWorkspaceService.repositoriesForRun(run);
             for (RunRepositoryWorkspace repository : runRepositories) {
                 Path operationRoot = nodeOperationRoot.resolve("checkpoint-" + repository.alias());
                 Path workingDirectory = repository.root();
@@ -151,21 +128,6 @@ public class CheckpointService {
         return "refs/hgdlc/checkpoints/" + run.getId() + "/" + execution.getNodeId()
                 + "/" + repositoryAlias + "/"
                 + (run.usesPerAttemptCheckpoints() ? "attempt-" + execution.getId() : "base");
-    }
-
-    private List<RunRepositoryWorkspace> repositoriesForRun(RunEntity run) {
-        if (runRepositoryWorkspaceService != null) {
-            return runRepositoryWorkspaceService.repositoriesForRun(run);
-        }
-        return List.of(new RunRepositoryWorkspace(
-                run.getId(),
-                RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG,
-                runWorkspacePaths.resolveProjectRoot(run),
-                null,
-                run.getTargetBranch(),
-                run.getWorkBranch(),
-                run.getBaseHeadSha()
-        ));
     }
 
     private void ensureOperationRoot(Path operationRoot) {

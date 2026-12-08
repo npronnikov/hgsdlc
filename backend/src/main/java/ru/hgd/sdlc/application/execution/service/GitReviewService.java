@@ -171,7 +171,7 @@ public class GitReviewService {
         }
         String primaryReviewBaseHeadSha = reviewBaseHeadSha(
                 metadata,
-                repositoriesForRun(run).getFirst()
+                runRepositoryWorkspaceService.repositoriesForRun(run).getFirst()
         );
         return new GateChangesResult(
                 gate.getId(),
@@ -462,14 +462,14 @@ public class GitReviewService {
 
     public Map<String, String> captureReviewBaseHeadShas(RunEntity run) {
         Map<String, String> result = new LinkedHashMap<>();
-        for (RunRepositoryWorkspace repository : repositoriesForRun(run)) {
+        for (RunRepositoryWorkspace repository : runRepositoryWorkspaceService.repositoriesForRun(run)) {
             result.put(repository.alias(), runBranchSyncService.resolveHead(run, repository));
         }
         return result;
     }
 
     public String primaryRepositoryAlias(RunEntity run) {
-        return repositoriesForRun(run).getFirst().alias();
+        return runRepositoryWorkspaceService.repositoriesForRun(run).getFirst().alias();
     }
 
     private List<RepositoryChangesResult> collectRepositoryChanges(RunEntity run, RunGitReviewCore.DiffBase base) {
@@ -480,7 +480,7 @@ public class GitReviewService {
             RunEntity run,
             Function<RunRepositoryWorkspace, RunGitReviewCore.DiffBase> baseResolver
     ) {
-        return repositoriesForRun(run).stream()
+        return runRepositoryWorkspaceService.repositoriesForRun(run).stream()
                 .map(repository -> RepositoryChangesResult.from(
                         repository.alias(),
                         gitReviewCore.listChanges(run, repository, baseResolver.apply(repository))
@@ -521,21 +521,6 @@ public class GitReviewService {
                 || comparable.contains("/.hgsdlc/ask/");
     }
 
-    private List<RunRepositoryWorkspace> repositoriesForRun(RunEntity run) {
-        if (runRepositoryWorkspaceService != null) {
-            return runRepositoryWorkspaceService.repositoriesForRun(run);
-        }
-        return List.of(new RunRepositoryWorkspace(
-                run.getId(),
-                RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG,
-                resolveProjectRoot(run),
-                null,
-                run.getTargetBranch(),
-                run.getWorkBranch(),
-                run.getBaseHeadSha()
-        ));
-    }
-
     private RepositoryPath resolveRepositoryPath(RunEntity run, String path) {
         ProjectWorkspacePathResolution resolution;
         try {
@@ -543,18 +528,10 @@ public class GitReviewService {
         } catch (RunStepService.NodeFailureException ex) {
             throw new ValidationException(ex.getMessage());
         }
-        RunRepositoryWorkspace repository = repositoriesForRun(run).stream()
+        RunRepositoryWorkspace repository = runRepositoryWorkspaceService.repositoriesForRun(run).stream()
                 .filter(candidate -> candidate.alias().equals(resolution.repoSlug()))
                 .findFirst()
-                .orElseGet(() -> new RunRepositoryWorkspace(
-                        run.getId(),
-                        resolution.repoSlug(),
-                        resolution.repoRoot(),
-                        null,
-                        run.getTargetBranch(),
-                        run.getWorkBranch(),
-                        run.getBaseHeadSha()
-                ));
+                .orElseThrow(() -> new ValidationException("Run repository binding is missing: " + resolution.repoSlug()));
         return new RepositoryPath(repository, resolution.repoRelativePath());
     }
 
@@ -938,7 +915,7 @@ public class GitReviewService {
 
     private Map<String, TakeoverReviewState> fetchTakeoverReviewStates(RunEntity run, TakeoverMetadata metadata) {
         Map<String, TakeoverReviewState> states = new LinkedHashMap<>();
-        List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
+        List<RunRepositoryWorkspace> repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
         String defaultRepositoryAlias = repositories.getFirst().alias();
         for (RunRepositoryWorkspace repository : repositories) {
             String branchName = repository.alias().equals(defaultRepositoryAlias)
@@ -1012,7 +989,7 @@ public class GitReviewService {
     }
 
     private String defaultRepositoryAlias(RunEntity run) {
-        return repositoriesForRun(run).getFirst().alias();
+        return runRepositoryWorkspaceService.repositoriesForRun(run).getFirst().alias();
     }
 
     private String takeoverBranchName(TakeoverMetadata metadata, RunRepositoryWorkspace repository) {
@@ -1044,7 +1021,7 @@ public class GitReviewService {
             throw new ValidationException("Primary review baseline is invalid");
         }
 
-        List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
+        List<RunRepositoryWorkspace> repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
         if (repositories.isEmpty()) {
             throw new ValidationException("Run has no repository workspaces");
         }

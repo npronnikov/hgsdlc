@@ -302,7 +302,7 @@ class PerAttemptReworkTransitionIntegrationTest {
                 RunLaunchSource.RUN_CONSOLE, AiSessionMode.ISOLATED_ATTEMPT_SESSIONS, null,
                 RunPublishMode.LOCAL, "work", RunPublishStatus.PENDING, RunPublishStatus.PENDING,
                 RunPublishStatus.PENDING, currentNodeId, "test", null, null, "[]", null,
-                "tester", Instant.now(), RunGateMode.REQUIRE_ALL_GATES, false, false, null,
+                "tester", Instant.now(), RunGateMode.REQUIRE_ALL_GATES, false, null,
                 null, null, null, null, Map.of(), null);
     }
 

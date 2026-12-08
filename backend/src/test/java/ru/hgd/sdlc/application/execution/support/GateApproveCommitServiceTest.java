@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.support;
 
+import ru.hgd.sdlc.runtime.support.RunRepositoryWorkspaceFixture;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
@@ -34,7 +35,7 @@ class GateApproveCommitServiceTest {
         GateApproveCommitService service = new GateApproveCommitService(git,
                 Mockito.mock(RunWorkspacePaths.class), Mockito.mock(SettingsService.class), gitProperties(30),
                 Mockito.mock(ProjectPublicationTemplateService.class), Mockito.mock(StepContextResolver.class),
-                new ObjectMapper(), new InstructionTemplateRenderer());
+                new ObjectMapper(), new InstructionTemplateRenderer(), RunRepositoryWorkspaceFixture.singleRepository(Mockito.mock(RunWorkspacePaths.class)));
         UUID runId = UUID.randomUUID();
         RunEntity run = RunEntity.builder().id(runId).projectId(UUID.randomUUID()).build();
         GateInstanceEntity gate = GateInstanceEntity.builder().id(UUID.randomUUID()).runId(runId).build();
@@ -66,7 +67,7 @@ class GateApproveCommitServiceTest {
         Mockito.when(runtime.localGitEmail()).thenReturn("technical@example.com");
         GateApproveCommitService service = new GateApproveCommitService(git, paths, settings, gitProperties(30),
                 Mockito.mock(ProjectPublicationTemplateService.class), Mockito.mock(StepContextResolver.class),
-                new ObjectMapper(), new InstructionTemplateRenderer());
+                new ObjectMapper(), new InstructionTemplateRenderer(), RunRepositoryWorkspaceFixture.singleRepository(paths));
         UUID runId = UUID.randomUUID();
         RunEntity run = RunEntity.builder().id(runId).projectId(UUID.randomUUID()).build();
         GateInstanceEntity gate = GateInstanceEntity.builder().id(UUID.randomUUID()).runId(runId).build();
@@ -163,7 +164,7 @@ class GateApproveCommitServiceTest {
                 stepContextResolver,
                 new ObjectMapper(),
                 new InstructionTemplateRenderer()
-        );
+        , RunRepositoryWorkspaceFixture.singleRepository(runWorkspacePaths));
 
         service.commitApprove(run, gate, "Looks good", "legacy-user");
 

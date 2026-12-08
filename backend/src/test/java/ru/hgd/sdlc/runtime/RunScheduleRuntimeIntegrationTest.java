@@ -320,7 +320,6 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
                 .createdBy("test")
                 .createdAt(now.minusSeconds(30))
                 .gateMode(RunGateMode.REQUIRE_ALL_GATES)
-                .skipGates(false)
                 .debugMode(false)
                 .build();
     }

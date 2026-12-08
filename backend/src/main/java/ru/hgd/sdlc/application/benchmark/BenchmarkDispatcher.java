@@ -198,16 +198,13 @@ public class BenchmarkDispatcher {
             }
             Path sourceRoot = paths.resolveRunWorkspaceRoot(source);
             Path candidateRoot = paths.resolveRunWorkspaceRoot(candidate);
-            int ordinal = 0;
             for (String alias : aliases) {
-                ordinal++;
                 String base = manifest.path("repositories").path(alias).path("base_sha").asText(null);
                 if (base == null) throw new IOException("B[" + alias + "] is missing from frozen manifest");
                 Path sourceRepo = sourceRoot.resolve(alias);
                 Path candidateRepo = candidateRoot.resolve(alias);
                 prepareAlias(sourceRepo, candidateRepo, base, branch(item.id()));
                 repositories.recordBaseHeadSha(candidateId, alias, base);
-                if (ordinal == 1) runState.recordBaseHeadSha(candidateId, base);
             }
             int released = jdbc.update("UPDATE benchmark_run_cases SET status='RUNNING', candidate_status='CREATED', started_at=?, dispatch_lease_until=NULL, resource_version=resource_version+1 WHERE id=? AND dispatch_token=? AND status='PREPARING'",
                     Timestamp.from(Instant.now()), item.id(), token);

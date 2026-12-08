@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
@@ -38,7 +37,6 @@ public class RunWorkspaceBootstrap {
     private final WorkspaceFs workspaceFs;
     private final WorkspacePort workspacePort;
     private final ProjectRepository projectRepository;
-    private final RunStateTxService runStateTxService;
     private final AuditTxService auditTxService;
     private final JsonPayloads jsonPayloads;
     private final ObjectMapper objectMapper;
@@ -53,7 +51,6 @@ public class RunWorkspaceBootstrap {
             WorkspaceFs workspaceFs,
             WorkspacePort workspacePort,
             ProjectRepository projectRepository,
-            RunStateTxService runStateTxService,
             AuditTxService auditTxService,
             JsonPayloads jsonPayloads,
             ObjectMapper objectMapper,
@@ -67,7 +64,6 @@ public class RunWorkspaceBootstrap {
         this.workspaceFs = workspaceFs;
         this.workspacePort = workspacePort;
         this.projectRepository = projectRepository;
-        this.runStateTxService = runStateTxService;
         this.auditTxService = auditTxService;
         this.jsonPayloads = jsonPayloads;
         this.objectMapper = objectMapper;
@@ -120,11 +116,6 @@ public class RunWorkspaceBootstrap {
                 CommandResult checkoutResult = workBranchService.runGitCheckout(run, repository);
                 String baseHeadSha = workBranchService.readGitHead(run, repository.root());
                 runRepositoryRepository.recordBaseHeadSha(run.getId(), repository.alias(), baseHeadSha);
-                // Capture the run diff baseline: HEAD right after the work branch is prepared,
-                // before any node runs. Idempotent in RunStateTxService; used by the run code editor.
-                if (repository.alias().equals(repositories.getFirst().alias())) {
-                    runStateTxService.recordBaseHeadSha(run.getId(), baseHeadSha);
-                }
                 checkoutDetails.add(jsonPayloads.mapOf(
                         "alias", repository.alias(),
                         "project_root", repository.root().toString(),

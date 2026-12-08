@@ -709,7 +709,7 @@ public class RunGitReviewCore {
                 null,
                 run.getTargetBranch(),
                 run.getWorkBranch(),
-                run.getBaseHeadSha()
+                null
         );
     }
 

@@ -192,7 +192,6 @@ class RunCodeEditorEndpointTest {
                 .currentNodeId("node-1")
                 .featureRequest("editor test")
                 .workspaceRoot(repo.getParent().toAbsolutePath().toString())
-                .baseHeadSha(baseSha)
                 .createdBy("test")
                 .createdAt(Instant.now())
                 .build();
@@ -561,7 +560,6 @@ class RunCodeEditorEndpointTest {
                 .currentNodeId("node-1")
                 .featureRequest("editor test")
                 .workspaceRoot(repositoryRoot.getParent().toAbsolutePath().toString())
-                .baseHeadSha(baseHeadSha)
                 .createdBy("test")
                 .createdAt(Instant.now())
                 .build();
@@ -606,7 +604,6 @@ class RunCodeEditorEndpointTest {
                 .currentNodeId("node-1")
                 .featureRequest("editor test")
                 .workspaceRoot(repositoryRoot.getParent().toAbsolutePath().toString())
-                .baseHeadSha(baseHeadSha)
                 .createdBy("test")
                 .createdAt(Instant.now())
                 .build();

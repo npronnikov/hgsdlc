@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.runtime.application.service;
 
+import ru.hgd.sdlc.runtime.support.RunRepositoryWorkspaceFixture;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
@@ -148,7 +149,7 @@ class GitReviewServiceRunScopeDiffTest {
                 artifactRepository,
                 core,
                 workspacePort
-        , null, null,
+        , RunRepositoryWorkspaceFixture.singleRepository(paths), null,
                 new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
                         org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
@@ -226,7 +227,7 @@ class GitReviewServiceRunScopeDiffTest {
                 artifactRepository,
                 core,
                 workspacePort,
-                null,
+                RunRepositoryWorkspaceFixture.singleRepository(paths),
                 runScopeSnapshotService
         ,
                 new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
@@ -312,7 +313,7 @@ class GitReviewServiceRunScopeDiffTest {
                 artifactRepository,
                 core,
                 workspacePort,
-                null,
+                RunRepositoryWorkspaceFixture.singleRepository(paths),
                 runScopeSnapshotService
         ,
                 new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
@@ -1354,7 +1355,7 @@ class GitReviewServiceRunScopeDiffTest {
                 artifactRepository,
                 core,
                 workspacePort,
-                null,
+                RunRepositoryWorkspaceFixture.singleRepository(paths),
                 runScopeSnapshotService
         ,
                 new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,

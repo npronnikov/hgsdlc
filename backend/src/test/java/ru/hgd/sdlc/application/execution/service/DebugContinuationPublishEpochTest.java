@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import ru.hgd.sdlc.runtime.support.RunRepositoryWorkspaceFixture;
 import org.junit.jupiter.api.Test;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
@@ -28,7 +29,7 @@ class DebugContinuationPublishEpochTest {
         List<Runnable> queue = new ArrayList<>();
         RunWorkflowLockService locks = new RunWorkflowLockService();
         RunPublishService publish = new RunPublishService(runs, null, pipeline, null, null,
-                queue::add, null, null, null, null, null, null, null, null, null,
+                queue::add, null, null, null, null, RunRepositoryWorkspaceFixture.singleRepository(null), null, null, null, null,
                 null, null, null, null, locks);
         DebugWorkerEpochService epochs = new DebugWorkerEpochService(runs);
         publish.setEpochCoordination(epochs);

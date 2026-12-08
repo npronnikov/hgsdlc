@@ -67,29 +67,6 @@ public class GateApproveCommitService {
         this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
     }
 
-    public GateApproveCommitService(
-            RunGitCommandRunner gitCommandRunner,
-            RunWorkspacePaths runWorkspacePaths,
-            SettingsService settingsService,
-            GitOperationProperties gitOperationProperties,
-            ProjectPublicationTemplateService projectPublicationTemplateService,
-            StepContextResolver stepContextResolver,
-            ObjectMapper objectMapper,
-            InstructionTemplateRenderer templateRenderer
-    ) {
-        this(
-                gitCommandRunner,
-                runWorkspacePaths,
-                settingsService,
-                gitOperationProperties,
-                projectPublicationTemplateService,
-                stepContextResolver,
-                objectMapper,
-                templateRenderer,
-                null
-        );
-    }
-
     String commitApprove(RunEntity run, GateInstanceEntity gate, String comment, String approverUsername) {
         GateCommitIdentityResolver.requireSafeApproverUsername(approverUsername);
         return commitApprove(run, gate, comment, approverUsername, technicalIdentityFromSettings());
@@ -179,7 +156,7 @@ public class GateApproveCommitService {
         List<RepositoryCommitResult> results = new ArrayList<>();
         List<RepositoryInspection> inspections = new ArrayList<>();
         Path operationRoot = operationRoot(run, gate);
-        List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
+        List<RunRepositoryWorkspace> repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
         for (RunRepositoryWorkspace repository : repositories) {
             Path repositoryOperationRoot = operationRoot.resolve(repository.alias());
             Path workingDirectory = repository.root();
@@ -312,21 +289,6 @@ public class GateApproveCommitService {
                 allowEmpty ? "committed_empty" : "committed",
                 commitSha.split("\\R", 2)[0].trim()
         );
-    }
-
-    private List<RunRepositoryWorkspace> repositoriesForRun(RunEntity run) {
-        if (runRepositoryWorkspaceService != null) {
-            return runRepositoryWorkspaceService.repositoriesForRun(run);
-        }
-        return List.of(new RunRepositoryWorkspace(
-                run.getId(),
-                RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG,
-                runWorkspacePaths.resolveProjectRoot(run),
-                null,
-                run.getTargetBranch(),
-                run.getWorkBranch(),
-                run.getBaseHeadSha()
-        ));
     }
 
     private Path operationRoot(RunEntity run, GateInstanceEntity gate) {

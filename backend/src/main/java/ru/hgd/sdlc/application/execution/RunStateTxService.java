@@ -114,7 +114,6 @@ public class RunStateTxService {
             String createdBy,
             Instant createdAt,
             RunGateMode gateMode,
-            boolean skipGates,
             boolean debugMode,
             UUID scheduleId,
             Instant scheduledFor,
@@ -154,7 +153,6 @@ public class RunStateTxService {
                 .createdBy(createdBy)
                 .createdAt(createdAt)
                 .gateMode(gateMode)
-                .skipGates(skipGates)
                 .debugMode(debugMode)
                 .build();
         runRepository.save(entity);
@@ -260,25 +258,6 @@ public class RunStateTxService {
         run.setQueuedAt(now);
         appendAuditInternal(run.getId(), null, null, AuditEvent.RUN_QUEUED,
                 ActorType.SYSTEM, "runtime", jsonPayloads.mapOf("reason", run.getQueuedReason()));
-    }
-
-    /**
-     * Records the base HEAD SHA captured at workspace bootstrap (state of the work branch
-     * before the first node runs). Idempotent: only set once, never overwritten, so re-entry
-     * of {@code ensureWorkspacePrepared} keeps the original run baseline used for run-level diff.
-     */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void recordBaseHeadSha(UUID runId, String baseHeadSha) {
-        String value = baseHeadSha == null ? null : baseHeadSha.trim();
-        if (value == null || value.isEmpty()) {
-            return;
-        }
-        RunEntity run = getRun(runId);
-        if (run.getBaseHeadSha() != null) {
-            return;
-        }
-        run.setBaseHeadSha(value);
-        runRepository.save(run);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

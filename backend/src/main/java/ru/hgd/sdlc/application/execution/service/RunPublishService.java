@@ -200,7 +200,7 @@ public class RunPublishService {
         if (run == null) return;
         try {
             run = getRun(runId);
-            List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
+            List<RunRepositoryWorkspace> repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
             if (run.getPublishMode() == RunPublishMode.LOCAL) {
                 GitWorkspaceCheck workspaceCheck = checkGitWorkspaces(run, repositories);
                 if (workspaceCheck.validAliases().isEmpty()) {
@@ -661,7 +661,7 @@ public class RunPublishService {
      */
     private void markRepositoryPublishFailed(UUID runId, String step) {
         RunEntity run = getRun(runId);
-        List<RunRepositoryWorkspace> repositories = repositoriesForRun(run);
+        List<RunRepositoryWorkspace> repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
         boolean failureReached = false;
         for (RunRepositoryWorkspace repository : repositories) {
             Optional<RunRepositoryEntity> existing = Optional
@@ -945,7 +945,7 @@ public class RunPublishService {
     }
 
     private List<String> buildPushCommand(RunEntity run, List<String> pushArgs) {
-        return buildPushCommand(run, repositoriesForRun(run).getFirst(), pushArgs);
+        return buildPushCommand(run, runRepositoryWorkspaceService.repositoriesForRun(run).getFirst(), pushArgs);
     }
 
     private List<String> buildPushCommand(RunEntity run, RunRepositoryWorkspace repository, List<String> pushArgs) {
@@ -1023,21 +1023,6 @@ public class RunPublishService {
     private Project resolveProject(UUID projectId) {
         return projectRepository.findById(projectId)
                 .orElseThrow(() -> new NotFoundException("Project not found: " + projectId));
-    }
-
-    private List<RunRepositoryWorkspace> repositoriesForRun(RunEntity run) {
-        if (runRepositoryWorkspaceService != null) {
-            return runRepositoryWorkspaceService.repositoriesForRun(run);
-        }
-        return List.of(new RunRepositoryWorkspace(
-                run.getId(),
-                RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG,
-                resolveProjectRoot(run),
-                null,
-                run.getTargetBranch(),
-                run.getWorkBranch(),
-                run.getBaseHeadSha()
-        ));
     }
 
     private Path resolveProjectRoot(RunEntity run) {

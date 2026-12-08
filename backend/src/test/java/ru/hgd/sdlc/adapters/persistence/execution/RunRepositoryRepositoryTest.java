@@ -30,13 +30,19 @@ class RunRepositoryRepositoryTest {
     }
 
     @Test
-    void runRepositoryBaseHeadCanBeRecordedOnce() {
-        RunRepositoryEntity repo = saveRunRepository("main");
-        repository.recordBaseHeadSha(repo.getRunId(), "main", "abc123");
-        repository.recordBaseHeadSha(repo.getRunId(), "main", "def456");
+    void firstBaseHeadIsRetainedIndependentlyForEachAlias() {
+        UUID runId = UUID.randomUUID();
+        saveRunRepository(runId, "web", 0);
+        saveRunRepository(runId, "api", 1);
 
-        RunRepositoryEntity loaded = repository.findByRunIdAndAlias(repo.getRunId(), "main").orElseThrow();
-        Assertions.assertEquals("abc123", loaded.getBaseHeadSha());
+        repository.recordBaseHeadSha(runId, "web", "abc123");
+        repository.recordBaseHeadSha(runId, "api", "def456");
+        repository.recordBaseHeadSha(runId, "web", "changed");
+        repository.recordBaseHeadSha(runId, "api", "changed");
+
+        Assertions.assertEquals(List.of("abc123", "def456"),
+                repository.findByRunIdOrderBySelectionOrderAscAliasAsc(runId).stream()
+                        .map(RunRepositoryEntity::getBaseHeadSha).toList());
     }
 
     @Test
@@ -48,10 +54,6 @@ class RunRepositoryRepositoryTest {
         List<RunRepositoryEntity> loaded = repository.findByRunIdOrderBySelectionOrderAscAliasAsc(runId);
 
         Assertions.assertEquals(List.of("web", "api"), loaded.stream().map(RunRepositoryEntity::getAlias).toList());
-    }
-
-    private RunRepositoryEntity saveRunRepository(String alias) {
-        return saveRunRepository(UUID.randomUUID(), alias, 0);
     }
 
     private RunRepositoryEntity saveRunRepository(UUID runId, String alias, int selectionOrder) {

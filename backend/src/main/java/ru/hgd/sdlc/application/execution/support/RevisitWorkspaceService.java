@@ -73,24 +73,6 @@ public class RevisitWorkspaceService {
                 auditTxService, runRepositoryWorkspaceService, null, null);
     }
 
-    public RevisitWorkspaceService(
-            ExecutionNodeExecutionRepository nodeExecutionRepository,
-            RunGitCommandRunner gitCommandRunner,
-            RunWorkspacePaths runWorkspacePaths,
-            JsonPayloads jsonPayloads
-    ) {
-        this(
-                nodeExecutionRepository,
-                gitCommandRunner,
-                runWorkspacePaths,
-                jsonPayloads,
-                null,
-                null,
-                null,
-                null
-        );
-    }
-
     public RevisitWorkspaceResult apply(
             RunEntity run,
             UUID sourceNodeExecutionId,
@@ -175,7 +157,7 @@ public class RevisitWorkspaceService {
         if (!Files.isDirectory(runWorkspacePaths.resolveRunWorkspaceRoot(run))) {
             throw new ConflictException("WORKSPACE_MISSING: run workspace is absent");
         }
-        for (var repository : repositoriesForRun(run)) {
+        for (var repository : runRepositoryWorkspaceService.repositoriesForRun(run)) {
             if (!Files.isDirectory(repository.root())) {
                 throw new ConflictException("WORKSPACE_MISSING: repository is absent: " + repository.alias());
             }
@@ -192,7 +174,7 @@ public class RevisitWorkspaceService {
                         ? new ConflictException("PRE_ATTEMPT_SHA_NOT_FOUND: target checkpoint is missing")
                         : new ValidationException("PRE_ATTEMPT_SHA_NOT_FOUND: target checkpoint is missing");
             }
-            var repositories = repositoriesForRun(run);
+            var repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
             var checkpointEvidence = run.usesPerAttemptCheckpoints() && !repositories.isEmpty()
                     ? authoritativeCheckpoint(run.getId(), target.getId()) : java.util.Map.<String, RepositoryEvidence>of();
             for (var repository : repositories) {
@@ -327,7 +309,7 @@ public class RevisitWorkspaceService {
 
     private void verifyFrozenRepositories(RunEntity run, String targetNodeId, RevisitCheckpoint frozen) {
         var evidence = authoritativeCheckpoint(run.getId(), frozen.executionId());
-        if (repositoriesForRun(run).size() != frozen.repositories().size()) {
+        if (runRepositoryWorkspaceService.repositoriesForRun(run).size() != frozen.repositories().size()) {
             throw new ConflictException("Selected repositories changed after checkpoint freeze");
         }
         for (var expected : frozen.repositories()) {
@@ -336,7 +318,7 @@ public class RevisitWorkspaceService {
                     || !expected.checkpointRef().equals(recorded.ref())) {
                 throw new ConflictException("Frozen repository checkpoint differs from audit: " + expected.alias());
             }
-            var repository = repositoriesForRun(run).stream()
+            var repository = runRepositoryWorkspaceService.repositoriesForRun(run).stream()
                     .filter(item -> item.alias().equals(expected.alias())).findFirst()
                     .orElseThrow(() -> new ConflictException("Frozen repository is missing"));
             if (!repository.root().toString().equals(expected.projectRoot())) {
@@ -521,7 +503,7 @@ public class RevisitWorkspaceService {
             NodeExecutionEntity targetExecution, String primaryPreAttemptSha, String primaryCheckpointRef,
             Path operationRoot, String targetNodeId, RevisitCheckpoint frozen) {
         List<java.util.Map<String, Object>> result = new ArrayList<>();
-        List<RunRepositoryWorkspace> runRepositories = repositoriesForRun(run);
+        List<RunRepositoryWorkspace> runRepositories = runRepositoryWorkspaceService.repositoriesForRun(run);
         for (RunRepositoryWorkspace repository : runRepositories) {
             Path repositoryOperationRoot = operationRoot.resolve(repository.alias());
             ensureOperationRoot(repositoryOperationRoot);
@@ -576,28 +558,13 @@ public class RevisitWorkspaceService {
         return result;
     }
 
-    private List<RunRepositoryWorkspace> repositoriesForRun(RunEntity run) {
-        if (runRepositoryWorkspaceService != null) {
-            return runRepositoryWorkspaceService.repositoriesForRun(run);
-        }
-        return List.of(new RunRepositoryWorkspace(
-                run.getId(),
-                RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG,
-                runWorkspacePaths.resolveProjectRoot(run),
-                null,
-                run.getTargetBranch(),
-                run.getWorkBranch(),
-                run.getBaseHeadSha()
-        ));
-    }
-
     private String checkpointRefFor(
             RunEntity run,
             NodeExecutionEntity execution,
             RunRepositoryWorkspace repository,
             String primaryCheckpointRef
     ) {
-        RunRepositoryWorkspace defaultRepository = repositoriesForRun(run).getFirst();
+        RunRepositoryWorkspace defaultRepository = runRepositoryWorkspaceService.repositoriesForRun(run).getFirst();
         String expectedAttemptRef = "refs/hgdlc/checkpoints/" + run.getId() + "/" + execution.getNodeId()
                 + "/" + repository.alias() + "/attempt-" + execution.getId();
         if (run.usesPerAttemptCheckpoints()) {
@@ -621,7 +588,7 @@ public class RevisitWorkspaceService {
             String preAttemptSha,
             String targetNodeId
     ) {
-        for (RunRepositoryWorkspace repository : repositoriesForRun(run)) {
+        for (RunRepositoryWorkspace repository : runRepositoryWorkspaceService.repositoriesForRun(run)) {
             String downstreamRef = checkpointRefFor(
                     run,
                     downstreamExecution,
@@ -773,7 +740,7 @@ public class RevisitWorkspaceService {
         String branchName = TextUtil.trimToNull(branchResult.stdout());
         String expectedBranch = run.getWorkBranch();
         if (run.usesPerAttemptCheckpoints()) {
-            expectedBranch = repositoriesForRun(run).stream()
+            expectedBranch = runRepositoryWorkspaceService.repositoriesForRun(run).stream()
                     .filter(repository -> repository.root().equals(workingDirectory))
                     .map(RunRepositoryWorkspace::workBranch)
                     .findFirst()

@@ -921,7 +921,6 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.anyBoolean(),
-                Mockito.anyBoolean(),
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
@@ -962,7 +961,6 @@ class RunLifecycleServiceTest {
                 Mockito.eq("system"),
                 Mockito.eq(Instant.parse("2026-07-11T00:00:00Z")),
                 Mockito.eq(RunGateMode.REQUIRE_ALL_GATES),
-                Mockito.eq(false),
                 Mockito.eq(false),
                 Mockito.isNull(),
                 Mockito.isNull(),
@@ -1044,7 +1042,6 @@ class RunLifecycleServiceTest {
                 Mockito.eq("system"),
                 Mockito.eq(Instant.parse("2026-07-11T00:00:00Z")),
                 Mockito.eq(RunGateMode.REQUIRE_ALL_GATES),
-                Mockito.eq(false),
                 Mockito.eq(false),
                 Mockito.isNull(),
                 Mockito.isNull(),
@@ -1192,7 +1189,6 @@ class RunLifecycleServiceTest {
                 Mockito.eq("system"),
                 Mockito.eq(Instant.parse("2026-07-11T00:00:00Z")),
                 Mockito.eq(RunGateMode.REQUIRE_ALL_GATES),
-                Mockito.eq(false),
                 Mockito.eq(false),
                 Mockito.isNull(),
                 Mockito.isNull(),
@@ -1389,7 +1385,6 @@ class RunLifecycleServiceTest {
                 Mockito.eq(Instant.parse("2026-07-11T00:00:00Z")),
                 Mockito.eq(RunGateMode.REQUIRE_ALL_GATES),
                 Mockito.eq(false),
-                Mockito.eq(false),
                 Mockito.isNull(),
                 Mockito.isNull(),
                 Mockito.any(),
@@ -1448,8 +1443,7 @@ class RunLifecycleServiceTest {
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
-                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
-                Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyBoolean(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
@@ -1719,7 +1713,6 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.anyBoolean(),
-                Mockito.anyBoolean(),
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
@@ -1761,7 +1754,6 @@ class RunLifecycleServiceTest {
                 Mockito.eq(Instant.parse("2026-07-11T00:00:00Z")),
                 Mockito.eq(RunGateMode.REQUIRE_ALL_GATES),
                 Mockito.eq(false),
-                Mockito.eq(false),
                 Mockito.isNull(),
                 Mockito.isNull(),
                 Mockito.any(),
@@ -1794,8 +1786,7 @@ class RunLifecycleServiceTest {
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
-                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
-                Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyBoolean(), Mockito.any(), Mockito.any(),
                 Mockito.argThat(repositoriesMatcher), Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
@@ -1809,8 +1800,7 @@ class RunLifecycleServiceTest {
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
-                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(),
-                Mockito.anyBoolean(), Mockito.anyBoolean(), Mockito.any(), Mockito.any(),
+                Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyBoolean(), Mockito.any(), Mockito.any(),
                 Mockito.any(), Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
@@ -1820,7 +1810,7 @@ class RunLifecycleServiceTest {
             return RunEntity.builder()
                     .id(invocation.getArgument(0))
                     .status(RunStatus.CREATED)
-                    .mcpSnapshotJson(invocation.getArgument(28))
+                    .mcpSnapshotJson(invocation.getArgument(27))
                     .build();
         });
         return captured;
@@ -1882,7 +1872,7 @@ class RunLifecycleServiceTest {
 
         service.createRun(command, null);
 
-        String baseline = (String) captured.get()[31];
+        String baseline = (String) captured.get()[30];
         Assertions.assertEquals("original", objectMapper.readTree(baseline).path("nodes").get(0).path("model").asText());
         Mockito.verify(flowYamlParser).parseNormalizedTree("id: my-flow\n");
     }
@@ -1994,7 +1984,6 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.anyBoolean(),
-                Mockito.anyBoolean(),
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
@@ -2005,7 +1994,7 @@ class RunLifecycleServiceTest {
         )).thenAnswer((invocation) -> RunEntity.builder()
                 .id(invocation.getArgument(0))
                 .status(RunStatus.CREATED)
-                .mcpSnapshotJson(invocation.getArgument(28))
+                .mcpSnapshotJson(invocation.getArgument(27))
                 .build());
     }
 

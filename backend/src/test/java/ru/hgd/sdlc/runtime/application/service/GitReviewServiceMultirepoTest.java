@@ -71,7 +71,6 @@ class GitReviewServiceMultirepoTest {
                 .flowSnapshotJson(objectMapper.writeValueAsString(Map.of(
                         "nodes", List.of(Map.of("id", "review-node"))
                 )))
-                .baseHeadSha("base")
                 .build();
         GateInstanceEntity gate = GateInstanceEntity.builder()
                 .id(gateId)
@@ -930,7 +929,6 @@ class GitReviewServiceMultirepoTest {
                 .flowSnapshotJson(objectMapper.writeValueAsString(Map.of(
                         "nodes", List.of(Map.of("id", "review-node"))
                 )))
-                .baseHeadSha("main-run-base")
                 .build();
     }
 

@@ -676,7 +676,6 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                 Instant.now(),
                 RunGateMode.REQUIRE_ALL_GATES,
                 false,
-                false,
                 null,
                 null,
                 null,

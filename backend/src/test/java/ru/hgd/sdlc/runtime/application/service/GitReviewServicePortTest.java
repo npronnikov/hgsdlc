@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.runtime.application.service;
 
+import ru.hgd.sdlc.runtime.support.RunRepositoryWorkspaceFixture;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.List;
@@ -70,7 +71,7 @@ class GitReviewServicePortTest {
                 artifactVersionRepository,
                 gitReviewCore,
                 workspacePort
-        , null, null,
+        , RunRepositoryWorkspaceFixture.singleRepository(new RunWorkspacePaths(settingsService, workspaceFs)), null,
                 new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
                         org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
@@ -167,7 +168,7 @@ class GitReviewServicePortTest {
                 artifactVersionRepository,
                 gitReviewCore,
                 workspacePort
-        , null, null,
+        , RunRepositoryWorkspaceFixture.singleRepository(new RunWorkspacePaths(settingsService, workspaceFs)), null,
                 new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
                         org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
@@ -267,7 +268,7 @@ class GitReviewServicePortTest {
                 artifactVersionRepository,
                 gitReviewCore,
                 workspacePort
-        , null, null,
+        , RunRepositoryWorkspaceFixture.singleRepository(new RunWorkspacePaths(settingsService, workspaceFs)), null,
                 new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
                         org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
@@ -360,7 +361,7 @@ class GitReviewServicePortTest {
                 artifactVersionRepository,
                 gitReviewCore,
                 workspacePort
-        , null, null,
+        , RunRepositoryWorkspaceFixture.singleRepository(new RunWorkspacePaths(settingsService, workspaceFs)), null,
                 new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
                         org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
@@ -484,7 +485,7 @@ class GitReviewServicePortTest {
                 artifactVersionRepository,
                 gitReviewCore,
                 workspacePort
-        , null, null,
+        , RunRepositoryWorkspaceFixture.singleRepository(new RunWorkspacePaths(settingsService, workspaceFs)), null,
                 new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
                         org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
@@ -603,7 +604,7 @@ class GitReviewServicePortTest {
                 artifactVersionRepository,
                 gitReviewCore,
                 workspacePort
-        , null, null,
+        , RunRepositoryWorkspaceFixture.singleRepository(new RunWorkspacePaths(settingsService, workspaceFs)), null,
                 new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
                         org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
@@ -703,7 +704,7 @@ class GitReviewServicePortTest {
                 artifactVersionRepository,
                 gitReviewCore,
                 workspacePort
-        , null, null,
+        , RunRepositoryWorkspaceFixture.singleRepository(new RunWorkspacePaths(settingsService, workspaceFs)), null,
                 new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
                         org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 
@@ -819,7 +820,7 @@ class GitReviewServicePortTest {
                 artifactVersionRepository,
                 gitReviewCore,
                 workspacePort
-        , null, null,
+        , RunRepositoryWorkspaceFixture.singleRepository(new RunWorkspacePaths(settingsService, workspaceFs)), null,
                 new ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService(objectMapper,
                         org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository.class)));
 

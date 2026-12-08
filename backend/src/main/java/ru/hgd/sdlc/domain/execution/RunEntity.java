@@ -96,9 +96,6 @@ public class RunEntity {
     @Column(name = "publish_error_step", length = 64)
     private String publishErrorStep;
 
-    @Column(name = "base_head_sha", length = 64)
-    private String baseHeadSha;
-
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 32)
     private RunStatus status;
@@ -152,10 +149,6 @@ public class RunEntity {
     @Column(name = "debug_mode", nullable = false)
     @Builder.Default
     private boolean debugMode = false;
-
-    @Column(name = "skip_gates", nullable = false)
-    @Builder.Default
-    private boolean skipGates = false;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "gate_mode", nullable = false, length = 32)

@@ -198,7 +198,6 @@ class CreateRunAtomicityIntegrationTest extends RuntimeIntegrationTestBase {
                 now,
                 RunGateMode.REQUIRE_ALL_GATES,
                 false,
-                false,
                 null,
                 null,
                 List.of(RunRepositoryEntity.builder()

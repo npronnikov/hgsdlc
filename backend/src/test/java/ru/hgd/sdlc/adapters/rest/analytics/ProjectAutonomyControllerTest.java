@@ -59,9 +59,7 @@ class ProjectAutonomyControllerTest extends RuntimeIntegrationTestBase {
                                   {"id":"approve","type":"human_approval"},
                                   {"id":"done","type":"terminal"}
                                 ]}
-                                """,
-                        false,
-                        RunGateMode.REQUIRE_ALL_GATES,
+                                """, RunGateMode.REQUIRE_ALL_GATES,
                         RunStatus.COMPLETED
                 )
         );
@@ -81,9 +79,7 @@ class ProjectAutonomyControllerTest extends RuntimeIntegrationTestBase {
                                   {"id":"package","type":"command"},
                                   {"id":"done","type":"terminal"}
                                 ]}
-                                """,
-                        true,
-                        RunGateMode.SKIP_ALL_GATES,
+                                """, RunGateMode.SKIP_ALL_GATES,
                         RunStatus.COMPLETED
                 )
         );
@@ -99,9 +95,7 @@ class ProjectAutonomyControllerTest extends RuntimeIntegrationTestBase {
                                   {"id":"verify","type":"command"},
                                   {"id":"done","type":"terminal"}
                                 ]}
-                                """,
-                        false,
-                        RunGateMode.REQUIRE_ALL_GATES,
+                                """, RunGateMode.REQUIRE_ALL_GATES,
                         RunStatus.COMPLETED
                 )
         );
@@ -116,27 +110,24 @@ class ProjectAutonomyControllerTest extends RuntimeIntegrationTestBase {
                                   {"id":"clarify","type":"human_input"},
                                   {"id":"done","type":"terminal"}
                                 ]}
-                                """,
-                        false,
-                        RunGateMode.REQUIRE_ALL_GATES,
+                                """, RunGateMode.REQUIRE_ALL_GATES,
                         RunStatus.COMPLETED
                 )
         );
         saveGate(previousGone, "clarify", GateKind.HUMAN_INPUT, GateStatus.APPROVED, previousRunTime.plusSeconds(3 * 60 * 60L), previousRunTime.plusSeconds(3 * 60 * 60L + 10 * 60L));
 
-        saveRun("benchmark:ignored@1.0", currentRunTime, completedSnapshot("{\"nodes\":[]}", false, RunGateMode.REQUIRE_ALL_GATES, RunStatus.COMPLETED));
+        saveRun("benchmark:ignored@1.0", currentRunTime, completedSnapshot("{\"nodes\":[]}", RunGateMode.REQUIRE_ALL_GATES, RunStatus.COMPLETED));
         // Benchmark candidates use production flow names; their gates must not affect either period.
         for (Instant finishedAt : java.util.List.of(currentRunTime, previousRunTime)) {
             RunEntity benchmark = completedSnapshot(
-                    "{\"nodes\":[{\"id\":\"clarify\",\"type\":\"human_input\"},{\"id\":\"done\",\"type\":\"terminal\"}]}",
-                    false, RunGateMode.REQUIRE_ALL_GATES, RunStatus.COMPLETED);
+                    "{\"nodes\":[{\"id\":\"clarify\",\"type\":\"human_input\"},{\"id\":\"done\",\"type\":\"terminal\"}]}", RunGateMode.REQUIRE_ALL_GATES, RunStatus.COMPLETED);
             benchmark.setLaunchSource(RunLaunchSource.BENCHMARK);
             benchmark = saveRun("flow-a@1.0", finishedAt, benchmark);
             saveGate(benchmark, "clarify", GateKind.HUMAN_INPUT, GateStatus.REWORK_REQUESTED,
                     finishedAt.minusSeconds(60 * 60L), finishedAt);
         }
         saveRun("flow-debug@1.0", currentRunTime, debugSnapshot("{\"nodes\":[]}", RunStatus.COMPLETED));
-        saveRun("flow-failed@1.0", currentRunTime, completedSnapshot("{\"nodes\":[]}", false, RunGateMode.REQUIRE_ALL_GATES, RunStatus.FAILED));
+        saveRun("flow-failed@1.0", currentRunTime, completedSnapshot("{\"nodes\":[]}", RunGateMode.REQUIRE_ALL_GATES, RunStatus.FAILED));
         saveRunWithoutFinishedAt("flow-open@1.0", currentRunTime);
 
         mockMvc.perform(get("/api/analytics/projects/{projectId}/autonomy", project.getId())
@@ -187,7 +178,7 @@ class ProjectAutonomyControllerTest extends RuntimeIntegrationTestBase {
         return runRepository.save(run);
     }
 
-    private RunEntity completedSnapshot(String flowSnapshotJson, boolean skipGates, RunGateMode gateMode, RunStatus status) {
+    private RunEntity completedSnapshot(String flowSnapshotJson, RunGateMode gateMode, RunStatus status) {
         return RunEntity.builder()
                 .id(UUID.randomUUID())
                 .projectId(project.getId())
@@ -201,7 +192,6 @@ class ProjectAutonomyControllerTest extends RuntimeIntegrationTestBase {
                 .currentNodeId("done")
                 .featureRequest("autonomy test")
                 .debugMode(false)
-                .skipGates(skipGates)
                 .gateMode(gateMode)
                 .createdBy("tester")
                 .workspaceRoot("/tmp/autonomy")
@@ -222,7 +212,6 @@ class ProjectAutonomyControllerTest extends RuntimeIntegrationTestBase {
                 .currentNodeId("done")
                 .featureRequest("autonomy debug test")
                 .debugMode(true)
-                .skipGates(false)
                 .gateMode(RunGateMode.REQUIRE_ALL_GATES)
                 .createdBy("tester")
                 .workspaceRoot("/tmp/autonomy")
@@ -243,7 +232,6 @@ class ProjectAutonomyControllerTest extends RuntimeIntegrationTestBase {
                 .currentNodeId("running")
                 .featureRequest("unfinished autonomy test")
                 .debugMode(false)
-                .skipGates(false)
                 .gateMode(RunGateMode.REQUIRE_ALL_GATES)
                 .createdBy("tester")
                 .workspaceRoot("/tmp/autonomy")

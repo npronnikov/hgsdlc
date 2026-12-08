@@ -384,7 +384,6 @@ public class RunLifecycleService {
                         createdBy,
                         createdAt,
                         gateMode,
-                        gateMode == RunGateMode.SKIP_ALL_GATES,
                         debugMode,
                         command.scheduleId(),
                         command.scheduledFor(),
