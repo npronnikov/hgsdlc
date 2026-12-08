@@ -7,10 +7,27 @@ COPY backend/src ./src
 
 RUN chmod +x ./gradlew && ./gradlew --no-daemon clean bootJar -PskipFrontend=true
 
-FROM eclipse-temurin:21-jre-jammy AS runtime
+FROM eclipse-temurin:21-jre-noble AS backend-base
 
 LABEL org.hgsdlc.auth-initialization="explicit-v1"
 LABEL org.hgsdlc.ai-clarification="v1"
+
+ENV HOME=/home/app
+ENV SPRING_PROFILES_ACTIVE=prod
+
+RUN useradd --create-home --uid 10001 --shell /bin/bash app \
+    && install -d -o app -g app /app
+WORKDIR /app
+COPY --from=builder /workspace/build/libs/*.jar /app/app.jar
+EXPOSE 8080
+
+FROM backend-base AS api-runtime
+ENV HGSDLC_APPLICATION_ROLE=api
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75.0 -XX:+UseContainerSupport"
+USER app
+ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+
+FROM backend-base AS agent-runtime
 
 ARG QWEN_CLI_VERSION=0.14.0
 ARG NODE_VERSION=23.5.0
@@ -31,21 +48,17 @@ RUN apt-get update \
     && npm cache clean --force \
     && rm -rf /var/lib/apt/lists/*
 
-RUN useradd --create-home --uid 10001 --shell /bin/bash app \
-    && mkdir -p /app /tmp/workspace /home/app/.qwen \
-    && chown -R app:app /app /tmp/workspace /home/app
+RUN mkdir -p /tmp/workspace /home/app/.qwen \
+    && chown app:app /tmp/workspace /home/app/.qwen
 
-COPY --from=builder /workspace/build/libs/*.jar /app/app.jar
-COPY deploy/backend-entrypoint.sh /app/backend-entrypoint.sh
+COPY --chmod=755 deploy/backend-entrypoint.sh /app/backend-entrypoint.sh
 
-RUN chmod +x /app/backend-entrypoint.sh
-
-ENV HOME=/home/app
-ENV SPRING_PROFILES_ACTIVE=prod
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:+UseContainerSupport"
-
-WORKDIR /app
 USER app
-EXPOSE 8080
-
 ENTRYPOINT ["/usr/bin/tini", "--", "/app/backend-entrypoint.sh"]
+
+FROM agent-runtime AS worker-runtime
+ENV HGSDLC_APPLICATION_ROLE=worker
+
+# Keep the combined runtime as the default for existing builds.
+FROM agent-runtime AS runtime
