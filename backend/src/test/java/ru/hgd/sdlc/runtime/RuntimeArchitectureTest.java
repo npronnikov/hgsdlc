@@ -61,7 +61,8 @@ class RuntimeArchitectureTest {
                         || input.getName().startsWith("ru.hgd.sdlc.application.execution.port.in.ExecutionClarificationUseCase$")
                         || "ExecutionDebugContinuationUseCase".equals(simpleName)
                         || "ExecutionDebugContinuationQueryUseCase".equals(simpleName)
-                        || "RunMcpPreflightUseCase".equals(simpleName))) {
+                        || "RunMcpPreflightUseCase".equals(simpleName)
+                        || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase"))) {
                     return true;
                 }
                 if (packageName.startsWith("ru.hgd.sdlc.application.execution.result")) {

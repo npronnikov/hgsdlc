@@ -12,10 +12,12 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.service.RunScheduleService;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleOverlapStrategy;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -39,6 +41,7 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     @Autowired PlatformTransactionManager transactionManager;
     @SpyBean ExecutionRunScheduleRepository schedulePort;
     @SpyBean RuntimeCommandService commands;
+    @SpyBean RunWorkerAdapter workerTransport;
 
     @Override
     protected void resetRuntimeData() {
@@ -155,6 +158,7 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
         assertEquals(auditsBefore, jdbcTemplate.queryForObject("select count(*) from audit_events", Integer.class));
         assertNull(schedulePort.findById(schedule.getId()).orElseThrow().getLastRunId());
         verify(commands, never()).dispatchStartRun(any());
+        verify(workerTransport, never()).wake(any());
     }
 
     @Test
@@ -235,9 +239,32 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
             });
             return null;
         }).when(commands).dispatchStartRun(any());
-        schedules.triggerNow(schedule.getId());
-        verify(commands).dispatchStartRun(any());
+        RunScheduleEntity triggered = schedules.triggerNow(schedule.getId());
+        verify(commands).dispatchStartRun(triggered.getLastRunId());
+        verify(workerTransport).wake(triggered.getLastRunId());
         assertEquals(schedule.getNextFireAt(), schedulePort.findById(schedule.getId()).orElseThrow().getNextFireAt());
+    }
+
+    @Test
+    void httpCreationWakesTheWorkerAfterTheRunAndAliasAreVisible() throws Exception {
+        var schedule = createActiveDueSchedule(RunScheduleOverlapStrategy.SKIP);
+        var read = new TransactionTemplate(transactionManager);
+        read.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        doAnswer(call -> {
+            var id = call.getArgument(0, java.util.UUID.class);
+            read.executeWithoutResult(status -> {
+                assertEquals(RunStatus.CREATED, runRepository.findById(id).orElseThrow().getStatus());
+                assertEquals(1, jdbcTemplate.queryForObject("SELECT count(*) FROM run_repositories WHERE run_id = ?",
+                        Integer.class, id));
+            });
+            return null;
+        }).when(commands).dispatchStartRun(any());
+
+        var runId = createRunViaApi(loginFresh("admin", "admin"), schedule.getProjectId(), schedule.getFlowCanonicalName(),
+                "verify committed worker wake", "isolated_attempt_sessions", "require_all_gates");
+
+        verify(workerTransport).wake(runId);
+        verify(commands).dispatchStartRun(runId);
     }
 
     @Test

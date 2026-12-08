@@ -6,14 +6,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.scheduling.support.CronExpression;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.command.CreateRunScheduleCommand;
 import ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry;
 import ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
+import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
@@ -61,6 +60,7 @@ public class RunScheduleService {
     private final ExecutionRunScheduleRepository scheduleRepository;
     private final ExecutionRunRepository runRepository;
     private final ExecutionStartUseCase executionStartUseCase;
+    private final RunWakeUseCase runWorkers;
     private final CreateRunValidator createRunValidator;
     private final JsonPayloads jsonPayloads;
     private final ObjectMapper objectMapper;
@@ -85,11 +85,13 @@ public class RunScheduleService {
             ProjectRepository projectRepository,
             ScmProviderUsageService scmProviderUsageService,
             ExternalGateScheduleBindingService externalGateBindings,
-            org.springframework.transaction.PlatformTransactionManager transactionManager
+            org.springframework.transaction.PlatformTransactionManager transactionManager,
+            RunWakeUseCase runWorkers
     ) {
         this.scheduleRepository = scheduleRepository;
         this.runRepository = runRepository;
         this.executionStartUseCase = executionStartUseCase;
+        this.runWorkers = runWorkers;
         this.createRunValidator = createRunValidator;
         this.jsonPayloads = jsonPayloads;
         this.objectMapper = objectMapper;
@@ -352,7 +354,7 @@ public class RunScheduleService {
             schedule.setLastRunStatus(run.getStatus().name().toLowerCase(Locale.ROOT));
             schedule.setLastLaunchErrorCode(null);
             schedule.setLastLaunchErrorMessage(null);
-            dispatchRunAfterCommit(run.getId());
+            runWorkers.wakeAfterCommit(run.getId());
             return LaunchResult.CREATED;
         } catch (RunParallelismConflictException ex) {
             if (reportBlock) {
@@ -390,19 +392,6 @@ public class RunScheduleService {
             message = ex.getClass().getSimpleName();
         }
         return message.length() > 2000 ? message.substring(0, 2000) : message;
-    }
-
-    private void dispatchRunAfterCommit(UUID runId) {
-        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
-            executionStartUseCase.dispatchStartRun(runId);
-            return;
-        }
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                executionStartUseCase.dispatchStartRun(runId);
-            }
-        });
     }
 
     private CreateRunCommand toCreateRunCommand(RunScheduleEntity schedule, Instant scheduledFor) {

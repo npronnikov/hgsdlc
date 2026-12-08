@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.RunScheduleService;
+import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
@@ -60,7 +61,8 @@ class RunScheduleDispatchJobTest {
                 Mockito.mock(ProjectRepository.class),
                 Mockito.mock(ScmProviderUsageService.class),
                 Mockito.mock(ru.hgd.sdlc.application.externalgate.service.ExternalGateScheduleBindingService.class),
-                Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class)
+                Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class),
+                new RunWorkerApplicationService(executionStartUseCase::dispatchStartRun)
         );
         job = new RunScheduleDispatchJob(scheduleRepository, runScheduleService, clockPort);
     }

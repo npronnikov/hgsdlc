@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.service.RunScheduleService;
+import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -87,7 +88,8 @@ class RunScheduleServiceTest {
                 projectRepository,
                 scmProviderUsageService,
                 bindingService,
-                Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class)
+                Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class),
+                new RunWorkerApplicationService(executionStartUseCase::dispatchStartRun)
         );
     }
 

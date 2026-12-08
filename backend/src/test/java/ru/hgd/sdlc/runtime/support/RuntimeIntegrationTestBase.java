@@ -214,6 +214,12 @@ public abstract class RuntimeIntegrationTestBase {
         if (cached != null) {
             return cached;
         }
+        String token = loginFresh(username, password);
+        LOGIN_TOKEN_CACHE.put(username, token);
+        return token;
+    }
+
+    protected String loginFresh(String username, String password) throws Exception {
         String loginPayload = objectMapper.writeValueAsString(Map.of(
                 "username", username,
                 "password", password
@@ -225,9 +231,7 @@ public abstract class RuntimeIntegrationTestBase {
                 .andReturn()
                 .getResponse()
                 .getContentAsString();
-        String token = objectMapper.readTree(response).path("data").path("token").asText();
-        LOGIN_TOKEN_CACHE.put(username, token);
-        return token;
+        return objectMapper.readTree(response).path("data").path("token").asText();
     }
 
     protected Project createProject(String repoUrl) {

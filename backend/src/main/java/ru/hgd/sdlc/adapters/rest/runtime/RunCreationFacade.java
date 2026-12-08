@@ -2,11 +2,10 @@ package ru.hgd.sdlc.adapters.rest.runtime;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController.RunCreateRequest;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController.RunCreateResponse;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
+import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
@@ -19,6 +18,7 @@ import java.util.UUID;
 public class RunCreationFacade {
     private final ExecutionCommandUseCase commands;
     private final RuntimeRestMapper mapper;
+    private final RunWakeUseCase runWorkers;
 
     public RunCreateResponse create(RunCreateRequest request, UUID projectId,
             RunLaunchSource launchSource, User actor) {
@@ -27,17 +27,7 @@ public class RunCreationFacade {
         }
         RunEntity run = commands.createRun(mapper.toCreateRunCommand(request, projectId, launchSource), actor);
         RunCreateResponse created = mapper.toRunCreateResponse(run);
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            UUID runId = run.getId();
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    commands.dispatchStartRun(runId);
-                }
-            });
-        } else {
-            commands.dispatchStartRun(run.getId());
-        }
+        runWorkers.wakeAfterCommit(run.getId());
         return created;
     }
 }
