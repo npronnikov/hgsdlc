@@ -117,6 +117,53 @@ class OwnedRunQueuePostgresTest {
     }
 
     @Test
+    void launchInputRetainsOriginalBytesUntilItsRunIsDeleted() {
+        var owner = ready("worker-a", 3);
+        var run = insertRun(owner.workerId(), "CREATED", "PENDING", "RUN_CONSOLE", CREATED, false);
+        assertThat(jdbc.queryForList("""
+                SELECT column_name FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'run_input_files' ORDER BY ordinal_position
+                """, String.class)).containsExactly("run_id", "source_id", "file_no", "gate_id", "file_name", "content");
+        assertThat(jdbc.queryForObject("""
+                SELECT data_type FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'run_input_files' AND column_name = 'content'
+                """, String.class)).isEqualTo("bytea");
+
+        byte[] binary = {0, 1, (byte) 0xff, 13, 10};
+        String insert = """
+                INSERT INTO run_input_files(run_id, source_id, file_no, file_name, content)
+                VALUES (?, ?, ?, 'original.docx', ?)
+                """;
+        jdbc.update(insert, run, run, 0, binary);
+        assertThat(jdbc.queryForObject("SELECT content FROM run_input_files WHERE run_id = ?", byte[].class, run))
+                .containsExactly(binary);
+        assertThatThrownBy(() -> jdbc.update(insert, run, run, 0, binary))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update(insert, run, run, -1, binary))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> jdbc.update(insert, run, UUID.randomUUID(), 1, binary))
+                .isInstanceOf(DataIntegrityViolationException.class);
+
+        var rejected = UUID.randomUUID();
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+            insertRun(owner.workerId(), "CREATED", "PENDING", "RUN_CONSOLE", CREATED, false, rejected);
+            jdbc.update(insert, rejected, rejected, 0, binary);
+            jdbc.update(insert, rejected, rejected, -1, binary);
+        })).isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM runs WHERE id = ?", Long.class, rejected))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM run_input_files WHERE run_id = ?", Long.class, rejected))
+                .isZero();
+
+        jdbc.update("UPDATE runs SET cleared_at = ? WHERE id = ?", CREATED, run);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM run_input_files WHERE run_id = ?", Long.class, run))
+                .isEqualTo(1);
+        jdbc.update("DELETE FROM runs WHERE id = ?", run);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM run_input_files WHERE run_id = ?", Long.class, run))
+                .isZero();
+    }
+
+    @Test
     void workerClaimIsBoundToOneOwnerIncarnationVersionNodeAndAttempt() {
         var first = ready("worker-a", 3);
         var second = ready("worker-b", 3);

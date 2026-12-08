@@ -25,3 +25,17 @@ ALTER TABLE idempotency_keys ADD COLUMN response_status integer;
 --changeset hgd:138-add-run-worker dbms:postgresql labels:run-owner
 ALTER TABLE runs ADD COLUMN worker_id varchar(160) NOT NULL REFERENCES run_workers(worker_id);
 CREATE INDEX idx_runs_worker_dispatch ON runs(worker_id, status, created_at);
+
+--changeset hgd:138-create-run-input-files dbms:postgresql,h2 labels:run-input-files
+CREATE TABLE run_input_files (
+    run_id uuid NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+    source_id uuid NOT NULL,
+    file_no integer NOT NULL CHECK (file_no >= 0),
+    gate_id uuid REFERENCES gate_instances(id) ON DELETE CASCADE,
+    file_name varchar(1024) NOT NULL,
+    content bytea NOT NULL,
+    PRIMARY KEY (run_id, source_id, file_no),
+    CHECK (gate_id IS NOT NULL OR source_id = run_id)
+);
+CREATE INDEX idx_run_input_files_gate ON run_input_files(gate_id);
+--rollback DROP TABLE run_input_files;
