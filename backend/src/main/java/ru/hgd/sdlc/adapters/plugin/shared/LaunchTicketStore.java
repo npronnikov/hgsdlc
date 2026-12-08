@@ -8,10 +8,12 @@ import java.nio.channels.FileChannel;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 public class LaunchTicketStore {
@@ -37,7 +39,29 @@ public class LaunchTicketStore {
 
     public void persist(LaunchTicket ticket) throws IOException {
         requireOwnTicket(ticket);
-        var buffer = ByteBuffer.wrap(mapper.writeValueAsBytes(ticket));
+        publish(path(ticket.launchId()), mapper.writeValueAsBytes(ticket));
+    }
+
+    void recordProcessIdentity(LaunchTicket ticket, PosixProcessIdentity identity) throws IOException {
+        requireStored(ticket);
+        publish(identityPath(ticket.launchId()), mapper.writeValueAsBytes(identity));
+    }
+
+    Optional<PosixProcessIdentity> readProcessIdentity(LaunchTicket ticket) throws IOException {
+        requireStored(ticket);
+        try (var input = Files.newInputStream(identityPath(ticket.launchId()), LinkOption.NOFOLLOW_LINKS)) {
+            var identity = mapper.readValue(input, PosixProcessIdentity.class);
+            if (identity == null) {
+                throw new IOException("Empty process identity in the launch store");
+            }
+            return Optional.of(identity);
+        } catch (NoSuchFileException notRecorded) {
+            return Optional.empty();
+        }
+    }
+
+    private void publish(Path destination, byte[] bytes) throws IOException {
+        var buffer = ByteBuffer.wrap(bytes);
         Path pending = Files.createTempFile(directory, ".launch-", ".pending");
         try {
             try (var file = FileChannel.open(pending, StandardOpenOption.WRITE)) {
@@ -47,7 +71,7 @@ public class LaunchTicketStore {
                 file.force(true);
             }
             // Publishing a link is atomic and refuses to replace an existing launch ID.
-            Files.createLink(path(ticket.launchId()), pending);
+            Files.createLink(destination, pending);
             flushDirectory(directory);
         } finally {
             Files.deleteIfExists(pending);
@@ -74,6 +98,7 @@ public class LaunchTicketStore {
 
     void retire(LaunchTicket ticket) throws IOException {
         requireStored(ticket);
+        Files.deleteIfExists(identityPath(ticket.launchId()));
         Files.delete(path(ticket.launchId()));
         flushDirectory(directory);
     }
@@ -97,6 +122,10 @@ public class LaunchTicketStore {
 
     private Path path(UUID launchId) {
         return directory.resolve(launchId + ".json");
+    }
+
+    private Path identityPath(UUID launchId) {
+        return directory.resolve(launchId + ".identity");
     }
 
     private void flushDirectory(Path directory) throws IOException {
