@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.adapters.internal.worker;
 
-import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
 import ru.hgd.sdlc.application.execution.port.out.WorkerWakeSender;
@@ -34,8 +33,8 @@ public class WorkerWakeHttpClient implements WorkerWakeSender {
         }
         try {
             var identity = destination.identity();
-            var payload = new WakeRequest(identity.workerId(), identity.incarnationId());
-            var request = HttpRequest.newBuilder(endpoint.resolve("/internal/worker/runs/" + runId + "/wake"))
+            var payload = new WorkerWakeRequest(identity.workerId(), identity.incarnationId());
+            var request = HttpRequest.newBuilder(endpoint.resolve(WorkerWakeRequest.PATH.replace("{runId}", runId.toString())))
                     .timeout(REQUEST_TIMEOUT)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(payload)))
@@ -52,7 +51,4 @@ public class WorkerWakeHttpClient implements WorkerWakeSender {
             return Outcome.UNAVAILABLE;
         }
     }
-
-    record WakeRequest(@JsonProperty("worker_id") String workerId,
-                       @JsonProperty("incarnation_id") UUID incarnationId) {}
 }
