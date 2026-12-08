@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.execution.port.out;
 import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -56,6 +57,9 @@ public interface WorkerRegistryRepository {
     boolean beginDrain(Identity identity);
 
     boolean markStale(Identity identity, Instant observedHeartbeat, Duration timeout);
+
+    /** Locks the registry for placement in the caller's PostgreSQL READ COMMITTED transaction. */
+    List<Identity> lockAssignableWorkers(String executionProfileKey, long settingsRevision, Duration timeout);
 
     Optional<Entry> findByWorkerId(String workerId);
 }

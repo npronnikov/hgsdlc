@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.persistence.execution;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 
 import java.net.URI;
@@ -10,6 +11,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -74,10 +76,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
 
     @Override
     public boolean markStale(Identity identity, Instant observedHeartbeat, Duration timeout) {
-        long timeoutMillis = timeout.toMillis();
-        if (timeoutMillis <= 0) {
-            throw new IllegalArgumentException("worker heartbeat timeout must be at least one millisecond");
-        }
+        long timeoutMillis = timeoutMillis(timeout);
         return jdbc.update("""
                 UPDATE run_workers SET state = 'UNREACHABLE'
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId AND state = 'READY'
@@ -86,6 +85,31 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                 """, parameters(identity)
                 .addValue("observedHeartbeat", observedHeartbeat.atOffset(ZoneOffset.UTC))
                 .addValue("timeoutMillis", timeoutMillis)) == 1;
+    }
+
+    @Override
+    public List<Identity> lockAssignableWorkers(String executionProfileKey, long settingsRevision, Duration timeout) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Worker placement requires a transaction");
+        }
+        long timeoutMillis = timeoutMillis(timeout);
+        var lockedIds = jdbc.queryForList("""
+                SELECT worker_id FROM run_workers ORDER BY worker_id FOR UPDATE
+                """, Map.of(), String.class);
+        if (lockedIds.isEmpty()) {
+            return List.of();
+        }
+
+        // READ COMMITTED takes a fresh snapshot after the locks. Restrict it to the rows we locked.
+        return jdbc.query("""
+                SELECT worker_id, incarnation_id FROM run_workers
+                WHERE worker_id IN (:lockedIds) AND state = 'READY' AND capacity > 0
+                    AND execution_profile_key = :profile AND settings_applied_revision = :revision
+                    AND last_heartbeat_at > clock_timestamp() - (:timeoutMillis * interval '1 millisecond')
+                ORDER BY worker_id
+                """, Map.of("lockedIds", lockedIds, "profile", executionProfileKey,
+                        "revision", settingsRevision, "timeoutMillis", timeoutMillis),
+                (row, index) -> new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class)));
     }
 
     @Override
@@ -104,6 +128,14 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                     row.getLong("settings_applied_revision"), row.getBoolean("schedule_leader"),
                     row.getBoolean("catalog_owner"), row.getString("settings_apply_json"));
         }).stream().findFirst();
+    }
+
+    private long timeoutMillis(Duration timeout) {
+        long millis = timeout.toMillis();
+        if (millis <= 0) {
+            throw new IllegalArgumentException("worker heartbeat timeout must be at least one millisecond");
+        }
+        return millis;
     }
 
     private MapSqlParameterSource parameters(Registration registration) {

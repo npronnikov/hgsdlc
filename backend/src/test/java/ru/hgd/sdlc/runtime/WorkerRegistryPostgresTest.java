@@ -11,8 +11,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -23,6 +26,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 
+import javax.sql.DataSource;
 import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
@@ -217,6 +221,74 @@ class WorkerRegistryPostgresTest {
         }
         assertThat(entry(worker.identity()).state()).isEqualTo(State.READY);
         assertThat(entry(worker.identity()).registration().capacity()).isEqualTo(2);
+    }
+
+    @Test
+    void placementLocksAndFiltersCompatibleFreshWorkers() {
+        var first = readyWorker("worker-0", 2, "qwen", 7);
+        var second = readyWorker("worker-1", 4, "qwen", 7);
+        readyWorker("worker-2", 0, "qwen", 7);
+        readyWorker("worker-3", 2, "other-profile", 7);
+        readyWorker("worker-4", 2, "qwen", 6);
+        var stale = readyWorker("worker-5", 2, "qwen", 7);
+        ageHeartbeat(stale);
+        var draining = readyWorker("worker-6", 2, "qwen", 7);
+        assertThat(registry.beginDrain(draining)).isTrue();
+        assertThat(registry.insertStarting(registration("worker-7", 2))).isTrue();
+        Duration timeout = Duration.ofSeconds(120);
+
+        assertThatThrownBy(() -> registry.lockAssignableWorkers("qwen", 7, timeout))
+                .isInstanceOf(IllegalStateException.class);
+        var eligible = placementTransaction(dataSource).execute(
+                status -> registry.lockAssignableWorkers("qwen", 7, timeout));
+        assertThat(eligible).containsExactly(first, second);
+    }
+
+    @Test
+    void placementRereadsAfterTheLockAndExcludesRowsItDidNotLock() throws Exception {
+        var holder = readyWorker("worker-0", 2, "qwen", 7);
+        ageHeartbeat(holder);
+        try (var renewalConnection = dataSource.getConnection();
+             var placementConnection = dataSource.getConnection();
+             var executor = Executors.newSingleThreadExecutor()) {
+            renewalConnection.setAutoCommit(false);
+            var renewalSource = new SingleConnectionDataSource(renewalConnection, true);
+            var placementSource = new SingleConnectionDataSource(placementConnection, true);
+            var renewal = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(renewalSource));
+            var placement = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(placementSource));
+            int placementPid = new JdbcTemplate(placementSource).queryForObject("SELECT pg_backend_pid()", Integer.class);
+            try {
+                assertThat(renewal.heartbeat(holder, 2)).isTrue();
+                var candidates = executor.submit(() -> placementTransaction(placementSource).execute(
+                        status -> placement.lockAssignableWorkers("qwen", 7, Duration.ofSeconds(120))));
+                await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(jdbc.queryForObject(
+                        "SELECT wait_event_type FROM pg_stat_activity WHERE pid = ?", String.class, placementPid))
+                        .isEqualTo("Lock"));
+                var newWorker = readyWorker("worker-1", 2, "qwen", 7);
+                renewalConnection.commit();
+                assertThat(candidates.get(10, TimeUnit.SECONDS)).containsExactly(holder);
+                var next = placementTransaction(dataSource).execute(
+                        status -> registry.lockAssignableWorkers("qwen", 7, Duration.ofSeconds(120)));
+                assertThat(next).containsExactly(holder, newWorker);
+            } finally {
+                renewalConnection.rollback();
+            }
+        }
+    }
+
+    private TransactionTemplate placementTransaction(DataSource source) {
+        var transaction = new TransactionTemplate(new DataSourceTransactionManager(source));
+        transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        return transaction;
+    }
+
+    private Identity readyWorker(String workerId, int capacity, String profile, long revision) {
+        var registration = new Registration(new Identity(workerId, UUID.randomUUID()), URI.create("http://worker:8080"),
+                "/tmp/workspace", profile, capacity);
+        assertThat(registry.insertStarting(registration)).isTrue();
+        applySettings(registration.identity(), revision);
+        assertThat(registry.markReady(registration.identity(), revision)).isTrue();
+        return registration.identity();
     }
 
     private Registration registration(String workerId, int capacity) {
