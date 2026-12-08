@@ -1,5 +1,7 @@
 # Локальная установка из исходников
 
+Для standalone-разработки используйте `deploy/compose.dev.yaml` и `deploy/standalone.dev.env.example`. Для разработки в Kubernetes используйте отдельные манифесты и инструкцию стенда. [Kubernetes для разработки](../../../deploy/k8s/README.md)
+
 ## Оглавление
 
 - [Получить код](#получить-код)
@@ -9,7 +11,6 @@
 - [Запустить frontend](#запустить-frontend)
 - [Проверить установку](#проверить-установку)
 - [Остановить систему](#остановить-систему)
-- [Быстрый режим H2](#быстрый-режим-h2)
 
 ## Получить код
 
@@ -65,9 +66,15 @@ export HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL='http://127.0.0.1:8080'
 
 ## Запустить backend
 
+Скопируйте `deploy/standalone.dev.env.example` в отдельный файл вне репозитория. Укажите адрес, пользователя и пароль вашей PostgreSQL. Если ключ шифрования уже задан в окружении, сохраните его значение в этом файле.
+
 ```bash
+HGSDLC_STANDALONE_ENV_FILE=/absolute/path/to/standalone.dev.env
+set -a
+source "$HGSDLC_STANDALONE_ENV_FILE"
+set +a
 cd backend
-SPRING_PROFILES_ACTIVE=local,postgres ./gradlew bootRun
+./gradlew bootRun
 ```
 
 Профиль `local` включает development seed, профиль `postgres` — постоянную БД. Liquibase применит миграции автоматически. Backend доступен на `http://localhost:8080`.
@@ -105,17 +112,5 @@ docker compose -f deploy/compose.dev.yaml down
 ```
 
 Команда `down -v` дополнительно удаляет данные PostgreSQL и подходит только для осознанного сброса локального окружения.
-
-## Быстрый режим H2
-
-Для краткой проверки backend можно не запускать PostgreSQL:
-
-```bash
-cd backend
-export HGSDLC_SECRET_STORE_ENCRYPTION_KEY='<сохранённый ключ Base64>'
-./gradlew bootRun
-```
-
-Локальный профиль включается автоматически. H2 хранит данные в памяти; созданные проекты, настройки и Runs не следует считать постоянными.
 
 [Назад: требования](prerequisites.md) · [Далее: пользовательский CLI](cli-installation.md)

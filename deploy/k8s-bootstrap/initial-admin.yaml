@@ -1,0 +1,27 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: hgsdlc
+spec:
+  template:
+    spec:
+      containers:
+        - name: backend
+          env:
+            - name: INITIAL_ADMIN_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: hgsdlc-initial-admin
+                  key: username
+            - name: INITIAL_ADMIN_PASSWORD_FILE
+              value: /run/hgsdlc-bootstrap/password
+          volumeMounts:
+            - name: initial-admin
+              mountPath: /run/hgsdlc-bootstrap
+              readOnly: true
+      volumes:
+        - name: initial-admin
+          secret:
+            secretName: hgsdlc-initial-admin
+            defaultMode: 0440
