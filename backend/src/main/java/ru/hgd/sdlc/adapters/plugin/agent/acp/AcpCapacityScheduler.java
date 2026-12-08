@@ -55,19 +55,19 @@ public class AcpCapacityScheduler {
     void promote() {
         // Gate continuations may lead to non-ACP nodes; ACP saturation must not block them.
         for (UUID runId : runRepository.findOldestQueuedRunIds("executor_capacity", 100)) {
-            runtimeCommandService.tryDispatchQueuedRunStep(runId);
+            runtimeCommandService.onWorkerWake(runId);
         }
         int maxLive = settingsService.getAcpMaxLiveProcesses();
         if (maxLive <= 0) {
             return;
         }
         for (UUID runId : runRepository.findOldestQueuedRunIds(AiClarificationGateService.QUEUE_REASON, 100)) {
-            if (processManager.hasCapacity(runId)) runtimeCommandService.tryDispatchQueuedRunStep(runId);
+            if (processManager.hasCapacity(runId)) runtimeCommandService.onWorkerWake(runId);
         }
         List<UUID> queuedRunIds = runRepository.findOldestQueuedRunIds("acp_capacity", maxLive);
         for (UUID runId : queuedRunIds) {
             // A benchmark at its sublimit must not block ordinary Runs later in the batch.
-            if (processManager.hasCapacity(runId)) runtimeCommandService.tryDispatchQueuedRunStep(runId);
+            if (processManager.hasCapacity(runId)) runtimeCommandService.onWorkerWake(runId);
         }
     }
 

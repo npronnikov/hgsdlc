@@ -300,6 +300,16 @@ public class RuntimeCommandService implements
         return true;
     }
 
+    public void onWorkerWake(UUID runId) {
+        RunStatus status = runs.findById(runId).map(RunEntity::getStatus).orElse(null);
+        // Each dispatch path rechecks eligibility under the workflow lock before submitting.
+        if (status == RunStatus.CREATED) {
+            dispatchStartRun(runId);
+        } else if (status == RunStatus.QUEUED) {
+            tryDispatchQueuedRunStep(runId);
+        }
+    }
+
     public void dispatchStartRun(UUID runId) {
         if (workflowLocks != null && workerEpochs != null) {
             workflowLocks.withLock(runId, () -> {

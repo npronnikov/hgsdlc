@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.task.TaskExecutor;
+import ru.hgd.sdlc.adapters.plugin.executor.LocalRunWorkerAdapter;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.*;
@@ -101,7 +102,10 @@ class QueuedRunDispatchTest {
 
     @Test
     void acceptedJobStaysQueuedUntilWorkerClaimsItAndDuplicateWakeupsDoNotEnqueue() {
-        assertTrue(runtime.tryDispatchQueuedRunStep(run.getId()));
+        var worker = new LocalRunWorkerAdapter(runtime);
+        worker.wake(run.getId());
+        assertEquals(1, tasks.size());
+        worker.wake(run.getId());
         runtime.dispatchProcessRunStep(run.getId(), 2);
         assertFalse(runtime.tryDispatchQueuedRunStep(run.getId()));
         assertEquals(1, tasks.size());

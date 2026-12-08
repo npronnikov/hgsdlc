@@ -23,15 +23,14 @@ class AcpCapacitySchedulerTest {
         when(settings.getAcpMaxLiveProcesses()).thenReturn(3);
         when(processes.liveCount()).thenReturn(1);
         when(runs.findOldestQueuedRunIds("acp_capacity", 3)).thenReturn(List.of(oldest, next, third));
-        when(runtime.tryDispatchQueuedRunStep(any())).thenReturn(true);
         when(processes.hasCapacity(oldest)).thenReturn(true);
         when(processes.hasCapacity(next)).thenReturn(true);
 
         scheduler.promote();
 
-        verify(runtime).tryDispatchQueuedRunStep(oldest);
-        verify(runtime).tryDispatchQueuedRunStep(next);
-        verify(runtime, never()).tryDispatchQueuedRunStep(third);
+        verify(runtime).onWorkerWake(oldest);
+        verify(runtime).onWorkerWake(next);
+        verify(runtime, never()).onWorkerWake(third);
     }
 
     @Test
@@ -45,19 +44,18 @@ class AcpCapacitySchedulerTest {
         scheduler.promote();
 
         verify(processes).hasCapacity(queued);
-        verify(runtime).tryDispatchQueuedRunStep(queued);
+        verify(runtime).onWorkerWake(queued);
     }
 
     @Test
-    void rejectedSubmissionCanRetryOnNextTick() {
+    void anUnchangedQueueEntryIsWokenAgainOnTheNextTick() {
         UUID queued = UUID.randomUUID();
         when(runs.findOldestQueuedRunIds("executor_capacity", 100)).thenReturn(List.of(queued));
-        when(runtime.tryDispatchQueuedRunStep(queued)).thenReturn(false, true);
 
         scheduler.promoteOnReady(null);
         scheduler.promoteOnTick();
 
-        verify(runtime, times(2)).tryDispatchQueuedRunStep(queued);
+        verify(runtime, times(2)).onWorkerWake(queued);
     }
 
     @Test
@@ -70,8 +68,8 @@ class AcpCapacitySchedulerTest {
 
         scheduler.promote();
 
-        verify(runtime).tryDispatchQueuedRunStep(gateRun);
-        verify(runtime, never()).tryDispatchQueuedRunStep(acpRun);
+        verify(runtime).onWorkerWake(gateRun);
+        verify(runtime, never()).onWorkerWake(acpRun);
     }
 
     @Test
@@ -83,23 +81,24 @@ class AcpCapacitySchedulerTest {
         scheduler.promoteOnSlotFreed(null);
         verifyNoInteractions(runtime);
         scheduler.promoteOnReady(null);
-        verify(runtime).tryDispatchQueuedRunStep(queued);
+        verify(runtime).onWorkerWake(queued);
     }
 
     @Test
-    void alreadySubmittedRunDoesNotConsumeAnotherCapacitySlot() {
+    void wakesEachEligibleQueueEntryInTheBatch() {
         UUID submitted = UUID.randomUUID(), next = UUID.randomUUID();
         when(settings.getAcpMaxLiveProcesses()).thenReturn(2);
         when(processes.liveCount()).thenReturn(1);
         when(runs.findOldestQueuedRunIds("acp_capacity", 2)).thenReturn(List.of(submitted, next));
         when(processes.hasCapacity(submitted)).thenReturn(true);
         when(processes.hasCapacity(next)).thenReturn(true);
-        when(runtime.tryDispatchQueuedRunStep(submitted)).thenReturn(false);
 
         scheduler.promote();
 
-        verify(runtime).tryDispatchQueuedRunStep(next);
+        verify(runtime).onWorkerWake(submitted);
+        verify(runtime).onWorkerWake(next);
     }
+
     @Test
     void saturatedBenchmarkDoesNotBlockAnOrdinaryRunLaterInTheBatch() {
         UUID benchmark = UUID.randomUUID(), ordinary = UUID.randomUUID();
@@ -108,8 +107,8 @@ class AcpCapacitySchedulerTest {
         when(processes.hasCapacity(benchmark)).thenReturn(false);
         when(processes.hasCapacity(ordinary)).thenReturn(true);
         scheduler.promote();
-        verify(runtime, never()).tryDispatchQueuedRunStep(benchmark);
-        verify(runtime).tryDispatchQueuedRunStep(ordinary);
+        verify(runtime, never()).onWorkerWake(benchmark);
+        verify(runtime).onWorkerWake(ordinary);
     }
 
 }
