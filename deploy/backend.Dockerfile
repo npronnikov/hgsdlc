@@ -17,7 +17,7 @@ ARG NODE_VERSION=23.5.0
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl bash git xz-utils \
+    && apt-get install -y --no-install-recommends ca-certificates curl bash git tini xz-utils \
     && arch="$(dpkg --print-architecture)" \
     && case "${arch}" in \
         amd64) node_arch='x64' ;; \
@@ -48,4 +48,4 @@ WORKDIR /app
 USER app
 EXPOSE 8080
 
-ENTRYPOINT ["/app/backend-entrypoint.sh"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/app/backend-entrypoint.sh"]
