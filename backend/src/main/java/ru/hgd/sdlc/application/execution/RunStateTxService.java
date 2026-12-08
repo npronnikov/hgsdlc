@@ -500,8 +500,8 @@ public class RunStateTxService {
             String transitionLabel,
             Map<String, Object> payloadDetails
     ) {
-        RunEntity run = getRun(runId);
-        if (run.getStatus() == RunStatus.CANCELLED) {
+        RunEntity run = lockRunForStatusChange(runId);
+        if (isStoppingOrCancelled(run)) {
             return run;
         }
         if (TransitionName.IMPLICIT_FAILURE.equals(transitionLabel)) {
@@ -965,8 +965,8 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity completeRun(UUID runId, UUID executionId, String nodeId, RunStatus terminalStatus) {
-        RunEntity run = getRun(runId);
-        if (run.getStatus() == RunStatus.CANCELLED) {
+        RunEntity run = lockRunForStatusChange(runId);
+        if (isStoppingOrCancelled(run)) {
             return run;
         }
         NodeExecutionEntity execution = getNodeExecution(runId, executionId);
@@ -1510,15 +1510,24 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity failRun(UUID runId, String errorCode, String message) {
+        RunEntity run = lockRunForStatusChange(runId);
+        if (!isStoppingOrCancelled(run)) {
+            recordRunFailure(run, null, null, errorCode, message, Map.of());
+        }
+        return run;
+    }
+
+    private boolean isStoppingOrCancelled(RunEntity run) {
+        return run.getStatus() == RunStatus.STOPPING || run.getStatus() == RunStatus.CANCELLED;
+    }
+
+    private RunEntity lockRunForStatusChange(UUID runId) {
         var scheduleId = runRepository.findScheduleId(runId);
         scheduleId.ifPresent(runScheduleRepository::findByIdForUpdate);
         RunEntity run = runRepository.findByIdForUpdate(runId)
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
         if (!Objects.equals(scheduleId.orElse(null), run.getScheduleId())) {
             throw new ConflictException("Run schedule changed concurrently");
-        }
-        if (run.getStatus() != RunStatus.CANCELLED && run.getStatus() != RunStatus.STOPPING) {
-            recordRunFailure(run, null, null, errorCode, message, Map.of());
         }
         return run;
     }

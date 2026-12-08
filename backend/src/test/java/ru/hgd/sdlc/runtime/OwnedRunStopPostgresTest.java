@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.runtime;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -9,6 +11,8 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -22,6 +26,7 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopHandler;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
@@ -30,8 +35,13 @@ import java.net.URI;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -61,30 +71,16 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired WorkerRegistryRepository registry;
     @Autowired RunWorkerQueueRepository queue;
     @Autowired RunStateTxService state;
+    @Autowired PlatformTransactionManager transactions;
 
     @Test
     void workerUsesDurableStopOnlyAfterEveryWriterExitsAndClosesGateAndAttemptInOneCommit() {
-        var worker = new Identity("worker-a", UUID.randomUUID());
-        assertTrue(registry.insertStarting(new Registration(worker, URI.create("http://worker-a:8080"),
-                tempDir.toString(), "qwen", 1)));
-        jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = 7 WHERE worker_id = ?", worker.workerId());
-        assertTrue(registry.markReady(worker, 7));
-
+        var worker = registerWorker();
         var run = UUID.randomUUID();
         var attempt = UUID.randomUUID();
         var gate = UUID.randomUUID();
+        insertRun(worker, run, attempt, RunStatus.STOPPING, "WAITING_GATE");
         var now = OffsetDateTime.now();
-        jdbcTemplate.update("""
-                INSERT INTO runs(id, worker_id, project_id, target_branch, flow_canonical_name, flow_snapshot_json,
-                    status, current_node_id, feature_request, created_by, created_at, work_branch, gate_mode,
-                    launch_source, publish_status)
-                VALUES (?, ?, ?, 'main', 'fixture@1', '{}', 'STOPPING', 'input', 'fixture', 'test', ?, 'work',
-                    'REQUIRE_ALL_GATES', 'RUN_CONSOLE', 'PENDING')
-                """, run, worker.workerId(), UUID.randomUUID(), now);
-        jdbcTemplate.update("""
-                INSERT INTO node_executions(id, run_id, node_id, node_kind, attempt_no, status, started_at)
-                VALUES (?, ?, 'input', 'human_input', 1, 'WAITING_GATE', ?)
-                """, attempt, run, now);
         jdbcTemplate.update("""
                 INSERT INTO gate_instances(id, run_id, node_execution_id, node_id, gate_kind, status, opened_at)
                 VALUES (?, ?, ?, 'input', 'HUMAN_INPUT', 'AWAITING_INPUT', ?)
@@ -128,5 +124,105 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(1, jdbcTemplate.queryForObject("""
                 SELECT count(*) FROM audit_events WHERE run_id = ? AND event_type = 'run_cancelled'
                 """, Integer.class, run));
+    }
+
+    @ParameterizedTest
+    @EnumSource(LateNodeResult.class)
+    void resultArrivingAfterStopCannotAdvanceTheRun(LateNodeResult result) {
+        var worker = registerWorker();
+        var run = UUID.randomUUID();
+        var attempt = UUID.randomUUID();
+        insertRun(worker, run, attempt, RunStatus.RUNNING, "RUNNING");
+
+        stops.requestStop(run, null, locked -> {});
+
+        assertEquals(RunStatus.STOPPING, result.apply(state, run, attempt).getStatus());
+        assertRunStillStopping(run, attempt);
+    }
+
+    @ParameterizedTest
+    @EnumSource(LateNodeResult.class)
+    void resultWaitingForTheStopTransactionCannotAdvanceTheRun(LateNodeResult result) throws Exception {
+        var worker = registerWorker();
+        var run = UUID.randomUUID();
+        var attempt = UUID.randomUUID();
+        insertRun(worker, run, attempt, RunStatus.RUNNING, "RUNNING");
+
+        var stopRecorded = new CompletableFuture<Integer>();
+        var releaseStop = new CountDownLatch(1);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var stop = pool.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(status -> {
+                stops.requestStop(run, null, locked -> {});
+                stopRecorded.complete(jdbcTemplate.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                try {
+                    assertTrue(releaseStop.await(10, TimeUnit.SECONDS));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(interrupted);
+                }
+            }));
+            try {
+                int stopPid = stopRecorded.get(5, TimeUnit.SECONDS);
+                var outcome = pool.submit(() -> result.apply(state, run, attempt));
+                await().atMost(Duration.ofSeconds(5)).until(() -> Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                        SELECT EXISTS (
+                            SELECT FROM pg_stat_activity activity
+                            WHERE ? = ANY(pg_blocking_pids(activity.pid))
+                        )
+                        """, Boolean.class, stopPid)));
+                releaseStop.countDown();
+                stop.get(5, TimeUnit.SECONDS);
+
+                assertEquals(RunStatus.STOPPING, outcome.get(5, TimeUnit.SECONDS).getStatus());
+                assertRunStillStopping(run, attempt);
+            } finally {
+                releaseStop.countDown();
+            }
+        }
+    }
+
+    private void assertRunStillStopping(UUID run, UUID attempt) {
+        var current = runRepository.findById(run).orElseThrow();
+        assertEquals(RunStatus.STOPPING, current.getStatus());
+        assertEquals("input", current.getCurrentNodeId());
+        assertEquals("RUNNING", jdbcTemplate.queryForObject(
+                "SELECT status FROM node_executions WHERE id = ?", String.class, attempt));
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM audit_events WHERE run_id = ?", Integer.class, run));
+    }
+
+    private Identity registerWorker() {
+        var worker = new Identity("worker-" + UUID.randomUUID(), UUID.randomUUID());
+        assertTrue(registry.insertStarting(new Registration(worker,
+                URI.create("http://" + worker.workerId() + ":8080"), tempDir.toString(), "qwen", 1)));
+        jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = 7 WHERE worker_id = ?", worker.workerId());
+        assertTrue(registry.markReady(worker, 7));
+        return worker;
+    }
+
+    private void insertRun(Identity worker, UUID runId, UUID attemptId, RunStatus status, String attemptStatus) {
+        var now = OffsetDateTime.now();
+        jdbcTemplate.update("""
+                INSERT INTO runs(id, worker_id, project_id, target_branch, flow_canonical_name, flow_snapshot_json,
+                    status, current_node_id, feature_request, created_by, created_at, work_branch, gate_mode,
+                    launch_source, publish_status)
+                VALUES (?, ?, ?, 'main', 'fixture@1', '{}', ?, 'input', 'fixture', 'test', ?, 'work',
+                    'REQUIRE_ALL_GATES', 'RUN_CONSOLE', 'PENDING')
+                """, runId, worker.workerId(), UUID.randomUUID(), status.name(), now);
+        jdbcTemplate.update("""
+                INSERT INTO node_executions(id, run_id, node_id, node_kind, attempt_no, status, started_at)
+                VALUES (?, ?, 'input', 'human_input', 1, ?, ?)
+                """, attemptId, runId, attemptStatus, now);
+    }
+
+    private enum LateNodeResult {
+        TRANSITION, COMPLETION;
+
+        RunEntity apply(RunStateTxService state, UUID runId, UUID attemptId) {
+            return switch (this) {
+                case TRANSITION -> state.applyTransition(runId, attemptId, null, "next", "on_success");
+                case COMPLETION -> state.completeRun(runId, attemptId, "input", RunStatus.COMPLETED);
+            };
+        }
     }
 }
