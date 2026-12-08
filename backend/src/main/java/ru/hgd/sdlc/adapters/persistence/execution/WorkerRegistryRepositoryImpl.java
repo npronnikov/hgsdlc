@@ -103,7 +103,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
         return !jdbc.queryForList("""
                 SELECT worker_id FROM run_workers
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId
-                FOR UPDATE
+                FOR SHARE
                 """, parameters(identity), String.class).isEmpty();
     }
 

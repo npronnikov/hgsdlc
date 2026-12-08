@@ -294,6 +294,20 @@ class WorkerRegistryPostgresTest {
     }
 
     @Test
+    void unrelatedRunWritesCanShareTheSameWorkerRegistrationLock() {
+        var current = readyWorker("worker-0", 3, "qwen", 7);
+        try (var writer = Executors.newSingleThreadExecutor()) {
+            placementTransaction(dataSource).executeWithoutResult(status -> {
+                assertThat(registry.lockCurrentIncarnation(current)).isTrue();
+                var otherRun = writer.submit(() -> placementTransaction(dataSource).execute(
+                        second -> registry.lockCurrentIncarnation(current)));
+                assertThat(org.junit.jupiter.api.Assertions.assertDoesNotThrow(
+                        () -> otherRun.get(3, TimeUnit.SECONDS))).isTrue();
+            });
+        }
+    }
+
+    @Test
     void workerCommitWaitingForReplacementCannotUseThePreviousIncarnation() throws Exception {
         var original = readyWorker("worker-0", 3, "qwen", 7);
         var replacement = registration(original.workerId(), 2);

@@ -63,7 +63,7 @@ public interface WorkerRegistryRepository {
 
     boolean markStale(Identity identity, Instant observedHeartbeat, Duration timeout);
 
-    /** Checks and locks the current incarnation before the caller locks or changes its Run. */
+    /** Takes a shared lock on the current incarnation before the caller locks or changes its Run. */
     boolean lockCurrentIncarnation(Identity identity);
 
     /** Locks the registry for placement in the caller's PostgreSQL READ COMMITTED transaction. */
