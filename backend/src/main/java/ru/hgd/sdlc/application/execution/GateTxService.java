@@ -77,11 +77,7 @@ public class GateTxService {
             String assigneeRole,
             String payloadJson
     ) {
-        var run = runRepository.findByIdForUpdate(runId)
-                .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
-        if (run.getStatus().isStoppingOrCancelled()) {
-            throw new ConflictException("Cannot open a Gate for a stopping or cancelled Run");
-        }
+        var run = lockRunForGateChange(runId);
         if (gateKind == GateKind.HUMAN_APPROVAL) {
             approvalContract.requireRun(run);
             approvalContract.requireGate(GateInstanceEntity.builder().payloadJson(payloadJson).assigneeRole(assigneeRole).build());
@@ -132,7 +128,13 @@ public class GateTxService {
             String comment,
             List<String> validationErrors
     ) {
-        GateInstanceEntity gate = getGate(gateId);
+        lockRunForGateChange(runId);
+        var gate = gateInstanceRepository.findByIdForUpdate(gateId)
+                .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
+        if (!runId.equals(gate.getRunId()) || !nodeExecutionId.equals(gate.getNodeExecutionId())
+                || (gate.getStatus() != GateStatus.AWAITING_INPUT && gate.getStatus() != GateStatus.FAILED_VALIDATION)) {
+            throw new ConflictException("Gate is no longer accepting input for this attempt");
+        }
         Map<String, Object> payload = jsonPayloads.parseMap(gate.getPayloadJson());
         payload.put("comment", comment);
         payload.put("validation_errors", validationErrors);
@@ -411,6 +413,15 @@ public class GateTxService {
             String comment,
             List<UUID> reviewedArtifactVersionIds
     ) {
+    }
+
+    private RunEntity lockRunForGateChange(UUID runId) {
+        var run = runRepository.findByIdForUpdate(runId)
+                .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+        if (run.getStatus().isStoppingOrCancelled()) {
+            throw new ConflictException("Gate changes are unavailable after Stop");
+        }
+        return run;
     }
 
     private RunEntity getRun(UUID runId) {

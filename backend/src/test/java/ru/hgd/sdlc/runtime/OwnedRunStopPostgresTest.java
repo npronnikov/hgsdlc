@@ -44,8 +44,9 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 import java.net.URI;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Map;
 import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -254,6 +255,29 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(0, jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM gate_instances WHERE run_id = ?", Integer.class, run));
         assertRunStillStopping(run, attempt);
+    }
+
+    @Test
+    void validationFinishedAfterStopKeepsTheOriginalGateOpenForFinalization() {
+        var worker = registerWorker();
+        var run = UUID.randomUUID();
+        var attempt = UUID.randomUUID();
+        var gate = UUID.randomUUID();
+        insertRun(worker, run, attempt, RunStatus.WAITING_GATE, "WAITING_GATE");
+        jdbcTemplate.update("""
+                INSERT INTO gate_instances(id, run_id, node_execution_id, node_id, gate_kind, status, opened_at)
+                VALUES (?, ?, ?, 'input', 'HUMAN_INPUT', 'AWAITING_INPUT', ?)
+                """, gate, run, attempt, OffsetDateTime.now());
+        stops.requestStop(run, null, locked -> {});
+
+        assertThrows(ConflictException.class, () -> gates.markGateValidationFailed(
+                run, gate, attempt, null, List.of("Late validation")));
+        assertEquals(RunStatus.STOPPING, state.cancelRun(run, "late-legacy-cancel").getStatus());
+        assertEquals("AWAITING_INPUT", jdbcTemplate.queryForObject(
+                "SELECT status FROM gate_instances WHERE id = ?", String.class, gate));
+        assertEquals(RunStatus.STOPPING, runRepository.findStatusById(run).orElseThrow());
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM audit_events WHERE run_id = ?", Integer.class, run));
     }
 
     private void assertRunStillStopping(UUID run, UUID attempt) {

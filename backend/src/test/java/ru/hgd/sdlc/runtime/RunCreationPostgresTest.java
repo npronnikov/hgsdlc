@@ -537,7 +537,10 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
     private enum ScheduledWorkerTransition {
         START(RunStatus.CREATED),
         WAIT_FOR_CAPACITY(RunStatus.RUNNING),
-        RESUME(RunStatus.QUEUED);
+        RESUME(RunStatus.QUEUED),
+        CRASH_DURING_START(RunStatus.CREATED),
+        CRASH(RunStatus.RUNNING),
+        INTERRUPTED_EXTERNAL_GATE(RunStatus.WAITING_EXTERNAL_GATE);
 
         private final RunStatus initialStatus;
 
@@ -552,6 +555,11 @@ class RunCreationPostgresTest extends RunScheduleRuntimeIntegrationTest {
                         == RunStatus.QUEUED;
                 case RESUME -> state.markRunResumed(snapshot.getId(), snapshot.getDebugContinuationEpoch(),
                         snapshot.getResourceVersion(), snapshot.getCurrentNodeId());
+                case CRASH_DURING_START -> state.markRunStartCrashed(snapshot.getId(), "ABORTED_START",
+                        "Worker restarted").getStatus() == RunStatus.CRASHED;
+                case CRASH -> state.markRunCrashed(snapshot.getId(), "Worker restarted").getStatus() == RunStatus.CRASHED;
+                case INTERRUPTED_EXTERNAL_GATE -> state.markExternalGateTransitionCrashed(snapshot.getId(),
+                        UUID.randomUUID(), "Interrupted external Gate").getStatus() == RunStatus.CRASHED;
             };
         }
     }

@@ -274,18 +274,12 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity cancelRun(UUID runId, String actorId) {
-        var currentGate = gateInstanceRepository.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, OPEN_GATE_STATUSES)
-                .filter(candidate -> candidate.getGateKind() != GateKind.AI_CLARIFICATION)
-                .flatMap(candidate -> gateInstanceRepository.findByIdForUpdate(candidate.getId()));
-        RunEntity run = runRepository.findByIdForUpdate(runId)
-                .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
-        if (run.getStatus() == RunStatus.COMPLETED || run.getStatus() == RunStatus.FAILED || run.getStatus() == RunStatus.CANCELLED) {
+        RunEntity run = RunStatusChangeLock.lock(runRepository, runScheduleRepository, runId);
+        if (run.getStatus().isStoppingOrCancelled()
+                || run.getStatus() == RunStatus.COMPLETED || run.getStatus() == RunStatus.FAILED) {
             return run;
         }
-        var gateToClose = currentGate.or(() -> gateInstanceRepository
-                .findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, OPEN_GATE_STATUSES)
-                .filter(gate -> gate.getGateKind() == GateKind.AI_CLARIFICATION));
-        return completeCancellation(run, gateToClose, ActorType.HUMAN, actorId);
+        return completeCancellation(run, lockOpenGate(runId), ActorType.HUMAN, actorId);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -293,10 +287,13 @@ public class RunStateTxService {
         if (run.getStatus() != RunStatus.STOPPING) {
             throw new ConflictException("Run is no longer stopping");
         }
-        var gate = gateInstanceRepository.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(run.getId(), OPEN_GATE_STATUSES)
+        completeCancellation(run, lockOpenGate(run.getId()), ActorType.SYSTEM, workerId);
+    }
+
+    private Optional<GateInstanceEntity> lockOpenGate(UUID runId) {
+        return gateInstanceRepository.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, OPEN_GATE_STATUSES)
                 .flatMap(candidate -> gateInstanceRepository.findByIdForUpdate(candidate.getId()))
                 .filter(candidate -> OPEN_GATE_STATUSES.contains(candidate.getStatus()));
-        completeCancellation(run, gate, ActorType.SYSTEM, workerId);
     }
 
     private RunEntity completeCancellation(RunEntity run, Optional<GateInstanceEntity> gateToClose,
@@ -1375,7 +1372,7 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markRunStartCrashed(UUID runId, String errorCode, String message) {
-        RunEntity run = runRepository.findByIdForUpdate(runId).orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+        RunEntity run = RunStatusChangeLock.lock(runRepository, runScheduleRepository, runId);
         if ((run.getStatus() != RunStatus.CREATED && run.getStatus() != RunStatus.RUNNING)
                 || !nodeExecutionRepository.findByRunIdOrderByStartedAtAsc(runId).isEmpty()) return run;
         RunStatus previous = run.getStatus();
@@ -1405,7 +1402,7 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markRunCrashed(UUID runId, String reason) {
-        RunEntity run = getRun(runId);
+        RunEntity run = RunStatusChangeLock.lock(runRepository, runScheduleRepository, runId);
         if (run.getStatus() != RunStatus.RUNNING) {
             return run;
         }
@@ -1451,7 +1448,7 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markExternalGateTransitionCrashed(UUID runId, UUID nodeExecutionId, String reason) {
-        RunEntity run = getRun(runId);
+        RunEntity run = RunStatusChangeLock.lock(runRepository, runScheduleRepository, runId);
         if (run.getStatus() != RunStatus.WAITING_EXTERNAL_GATE) {
             return run;
         }
