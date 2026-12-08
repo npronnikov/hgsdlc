@@ -16,7 +16,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
@@ -26,13 +28,18 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopHandler;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.domain.execution.AiSessionMode;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 import java.net.URI;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -44,6 +51,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -71,6 +80,7 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired WorkerRegistryRepository registry;
     @Autowired RunWorkerQueueRepository queue;
     @Autowired RunStateTxService state;
+    @Autowired NodeExecutionTxService nodeExecutions;
     @Autowired PlatformTransactionManager transactions;
 
     @Test
@@ -179,6 +189,30 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
                 releaseStop.countDown();
             }
         }
+    }
+
+    @Test
+    void attemptCallbacksLeaveStopFinalizationToTheOwner() {
+        var worker = registerWorker();
+        var run = UUID.randomUUID();
+        var attempt = UUID.randomUUID();
+        insertRun(worker, run, attempt, RunStatus.RUNNING, "RUNNING");
+        stops.requestStop(run, null, locked -> {});
+
+        assertEquals(NodeExecutionStatus.RUNNING,
+                nodeExecutions.markNodeExecutionSucceeded(run, attempt, "input", "{}").getStatus());
+        assertEquals(NodeExecutionStatus.RUNNING, nodeExecutions.markNodeExecutionFailed(
+                run, attempt, "LATE_ERROR", "Late result", "node_execution_failed", Map.of()).getStatus());
+        assertEquals(NodeExecutionStatus.RUNNING,
+                nodeExecutions.markNodeExecutionCancelled(run, attempt, "capacity_requeue").getStatus());
+        assertNull(nodeExecutions.markNodeExecutionPreAttempt(
+                run, attempt, "a".repeat(40), "refs/checkpoints/late", Instant.now()).getCheckpointRef());
+        assertThrows(ConflictException.class, () -> nodeExecutions.createNodeExecution(run, "input", "shell", 2));
+        var stopped = assertThrows(AcpRuntimeException.class, () -> nodeExecutions.assignAgentSessionAndModel(
+                run, attempt, AiSessionMode.SHARED_RUN_SESSION, "late-session", "default", "qwen", "default"));
+        assertEquals("RUN_CANCELLED", stopped.getErrorCode());
+        assertNull(runRepository.findById(run).orElseThrow().getRunSessionId());
+        assertRunStillStopping(run, attempt);
     }
 
     private void assertRunStillStopping(UUID run, UUID attempt) {

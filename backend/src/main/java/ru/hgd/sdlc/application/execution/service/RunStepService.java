@@ -34,6 +34,7 @@ import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -204,6 +205,9 @@ public class RunStepService {
         try {
             execution = createNodeExecution(run, node, nodeKind);
         } catch (RuntimeException ex) {
+            if (ex instanceof ConflictException && isRunCancelled(run.getId())) {
+                return false;
+            }
             if (!afterTransition) {
                 throw ex;
             }
@@ -463,7 +467,7 @@ public class RunStepService {
 
     boolean isRunCancelled(UUID runId) {
         return runRepository.findById(runId)
-                .map(runEntity -> runEntity.getStatus() == RunStatus.CANCELLED)
+                .map(runEntity -> runEntity.getStatus().isStoppingOrCancelled())
                 .orElse(false);
     }
 

@@ -1237,7 +1237,7 @@ public class AiNodeExecutionService {
 
     private boolean isRunCancelled(UUID runId) {
         return runRepository.findById(runId)
-                .map(runEntity -> runEntity.getStatus() == RunStatus.CANCELLED)
+                .map(runEntity -> runEntity.getStatus().isStoppingOrCancelled())
                 .orElse(false);
     }
 

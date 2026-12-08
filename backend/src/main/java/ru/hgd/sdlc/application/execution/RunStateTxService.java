@@ -501,7 +501,7 @@ public class RunStateTxService {
             Map<String, Object> payloadDetails
     ) {
         RunEntity run = lockRunForStatusChange(runId);
-        if (isStoppingOrCancelled(run)) {
+        if (run.getStatus().isStoppingOrCancelled()) {
             return run;
         }
         if (TransitionName.IMPLICIT_FAILURE.equals(transitionLabel)) {
@@ -966,7 +966,7 @@ public class RunStateTxService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity completeRun(UUID runId, UUID executionId, String nodeId, RunStatus terminalStatus) {
         RunEntity run = lockRunForStatusChange(runId);
-        if (isStoppingOrCancelled(run)) {
+        if (run.getStatus().isStoppingOrCancelled()) {
             return run;
         }
         NodeExecutionEntity execution = getNodeExecution(runId, executionId);
@@ -1511,14 +1511,10 @@ public class RunStateTxService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity failRun(UUID runId, String errorCode, String message) {
         RunEntity run = lockRunForStatusChange(runId);
-        if (!isStoppingOrCancelled(run)) {
+        if (!run.getStatus().isStoppingOrCancelled()) {
             recordRunFailure(run, null, null, errorCode, message, Map.of());
         }
         return run;
-    }
-
-    private boolean isStoppingOrCancelled(RunEntity run) {
-        return run.getStatus() == RunStatus.STOPPING || run.getStatus() == RunStatus.CANCELLED;
     }
 
     private RunEntity lockRunForStatusChange(UUID runId) {

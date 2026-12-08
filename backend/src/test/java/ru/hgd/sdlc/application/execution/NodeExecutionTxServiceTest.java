@@ -12,6 +12,8 @@ import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -41,6 +43,8 @@ class NodeExecutionTxServiceTest {
                 .status(NodeExecutionStatus.RUNNING)
                 .startedAt(Instant.now())
                 .build();
+        Mockito.when(runRepository.findByIdForUpdate(runId)).thenReturn(Optional.of(
+                RunEntity.builder().id(runId).status(RunStatus.RUNNING).build()));
         Mockito.when(nodeExecutionRepository.findByIdAndRunId(executionId, runId))
                 .thenReturn(Optional.of(execution));
         Mockito.when(auditEventRepository.save(Mockito.any()))

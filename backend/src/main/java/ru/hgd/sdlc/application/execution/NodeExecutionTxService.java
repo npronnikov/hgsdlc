@@ -17,6 +17,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -49,10 +50,9 @@ public class NodeExecutionTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public NodeExecutionEntity createNodeExecution(UUID runId, String nodeId, String nodeKind, int attemptNo) {
-        RunEntity run = getRun(runId);
-        if (run.usesPerAttemptCheckpoints()) {
-            run = runRepository.findByIdForUpdate(runId)
-                    .orElseThrow(() -> new ru.hgd.sdlc.domain.shared.NotFoundException("Run not found"));
+        RunEntity run = lockRun(runId);
+        if (run.getStatus().isStoppingOrCancelled()) {
+            throw new ConflictException("Cannot create an attempt for a stopping or cancelled Run");
         }
         NodeExecutionEntity execution = NodeExecutionEntity.builder()
                 .id(UUID.randomUUID())
@@ -89,7 +89,11 @@ public class NodeExecutionTxService {
             String checkpointRef,
             Instant preAttemptCreatedAt
     ) {
+        RunEntity run = lockRun(runId);
         NodeExecutionEntity execution = getNodeExecution(runId, executionId);
+        if (run.getStatus().isStoppingOrCancelled()) {
+            return execution;
+        }
         execution.setPreAttemptSha(preAttemptSha);
         execution.setCheckpointRef(checkpointRef);
         execution.setPreAttemptCreatedAt(preAttemptCreatedAt);
@@ -105,8 +109,11 @@ public class NodeExecutionTxService {
             String auditEventType,
             Map<String, Object> details
     ) {
-        RunEntity run = getRun(runId);
+        RunEntity run = lockRun(runId);
         NodeExecutionEntity execution = getNodeExecution(runId, executionId);
+        if (run.getStatus() == RunStatus.STOPPING) {
+            return execution;
+        }
         if (run.getStatus() == RunStatus.CANCELLED || execution.getStatus() == NodeExecutionStatus.CANCELLED) {
             if (execution.getStatus() != NodeExecutionStatus.CANCELLED) {
                 execution.setStatus(NodeExecutionStatus.CANCELLED);
@@ -145,8 +152,11 @@ public class NodeExecutionTxService {
             String nodeId,
             String stepSummaryJson
     ) {
-        RunEntity run = getRun(runId);
+        RunEntity run = lockRun(runId);
         NodeExecutionEntity execution = getNodeExecution(runId, executionId);
+        if (run.getStatus() == RunStatus.STOPPING) {
+            return execution;
+        }
         if (run.getStatus() == RunStatus.CANCELLED || execution.getStatus() == NodeExecutionStatus.CANCELLED) {
             if (execution.getStatus() != NodeExecutionStatus.CANCELLED) {
                 execution.setStatus(NodeExecutionStatus.CANCELLED);
@@ -173,8 +183,9 @@ public class NodeExecutionTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public NodeExecutionEntity markNodeExecutionCancelled(UUID runId, UUID executionId, String reason) {
+        RunEntity run = lockRun(runId);
         NodeExecutionEntity execution = getNodeExecution(runId, executionId);
-        if (execution.getStatus() == NodeExecutionStatus.CANCELLED) {
+        if (run.getStatus() == RunStatus.STOPPING || execution.getStatus() == NodeExecutionStatus.CANCELLED) {
             return execution;
         }
         String trimmedReason = TextUtil.trimToNull(reason);
@@ -207,7 +218,10 @@ public class NodeExecutionTxService {
             String effectiveModel,
             String selectionReason
     ) {
-        RunEntity run = getRun(runId);
+        RunEntity run = lockRun(runId);
+        if (run.getStatus().isStoppingOrCancelled()) {
+            throw new AcpRuntimeException("RUN_CANCELLED", "The AI execution is no longer running");
+        }
         if (sessionMode == AiSessionMode.SHARED_RUN_SESSION
                 && TextUtil.trimToNull(sessionId) != null
                 && TextUtil.trimToNull(run.getRunSessionId()) == null) {
@@ -240,8 +254,7 @@ public class NodeExecutionTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean saveClarificationState(UUID runId, UUID executionId, String stateJson, long activeMillis) {
-        RunEntity run = runRepository.findByIdForUpdate(runId)
-                .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+        RunEntity run = lockRun(runId);
         NodeExecutionEntity execution = getNodeExecution(runId, executionId);
         if (run.getStatus() != RunStatus.RUNNING || execution.getStatus() != NodeExecutionStatus.RUNNING) {
             return false;
@@ -254,8 +267,7 @@ public class NodeExecutionTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void rememberAgentSession(UUID runId, UUID executionId, AiSessionMode sessionMode, String sessionId) {
-        RunEntity run = runRepository.findByIdForUpdate(runId)
-                .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+        RunEntity run = lockRun(runId);
         NodeExecutionEntity execution = getNodeExecution(runId, executionId);
         if (run.getStatus() != RunStatus.RUNNING || execution.getStatus() != NodeExecutionStatus.RUNNING) {
             throw new AcpRuntimeException("RUN_CANCELLED", "The AI execution is no longer running");
@@ -310,8 +322,8 @@ public class NodeExecutionTxService {
         );
     }
 
-    private RunEntity getRun(UUID runId) {
-        return runRepository.findById(runId)
+    private RunEntity lockRun(UUID runId) {
+        return runRepository.findByIdForUpdate(runId)
                 .orElseThrow(() -> new NotFoundException("Run not found: " + runId));
     }
 

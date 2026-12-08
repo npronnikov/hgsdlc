@@ -118,6 +118,10 @@ public enum RunStatus {
         return ACTIVE_STATUSES.contains(this);
     }
 
+    public boolean isStoppingOrCancelled() {
+        return this == STOPPING || this == CANCELLED;
+    }
+
     public boolean isTerminal() {
         return TERMINAL_STATUSES.contains(this);
     }
