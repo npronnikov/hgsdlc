@@ -49,6 +49,7 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.function.Consumer;
 
 @Service
 public class RunPublishService {
@@ -190,20 +191,32 @@ public class RunPublishService {
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public void publishRun(UUID runId) {
+        publish(new PublishExecution(runId, null));
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void publishOwned(RunWork work) {
+        publish(new PublishExecution(work.runId(), work));
+    }
+
+    private void publish(PublishExecution execution) {
+        UUID runId = execution.runId;
         Object lock = publishLocks.computeIfAbsent(runId, (ignored) -> new Object());
         synchronized (lock) {
             try {
-                publishRunInternal(runId);
+                publishRunInternal(execution);
             } finally {
                 publishLocks.remove(runId, lock);
             }
         }
     }
 
-    private void publishRunInternal(UUID runId) {
-        RunEntity run = runWorkflowLockService.withLock(runId, () -> beginPublishLocked(runId));
-        if (run == null) return;
+    private void publishRunInternal(PublishExecution execution) {
+        UUID runId = execution.runId;
         try {
+            RunEntity run = runWorkflowLockService.withLock(runId, () -> beginPublishLocked(execution));
+            if (run == null) return;
+            execution.requireCurrent();
             run = getRun(runId);
             if (run.getStatus().isStoppingOrCancelled()) {
                 return;
@@ -212,8 +225,8 @@ public class RunPublishService {
             if (run.getPublishMode() == RunPublishMode.LOCAL) {
                 GitWorkspaceCheck workspaceCheck = checkGitWorkspaces(run, repositories);
                 if (workspaceCheck.validAliases().isEmpty()) {
-                    publishPipelineTxService.markPublishCommitSkipped(runId, "workspace_not_git_repository");
-                    markPublishCompletedAndStop(runId);
+                    execution.record(tx -> tx.markPublishCommitSkipped(runId, "workspace_not_git_repository"));
+                    markPublishCompletedAndStop(execution);
                     return;
                 }
                 if (!workspaceCheck.invalidAliases().isEmpty()) {
@@ -224,18 +237,25 @@ public class RunPublishService {
                     );
                 }
             }
-            publishRunAfterWorkspaceCheck(runId, run, repositories);
+            publishRunAfterWorkspaceCheck(execution, run, repositories);
         } catch (PublishException ex) {
-            markRepositoryPublishFailed(runId, ex.step());
-            markPublishFailedAndStop(runId, ex.step(), ex.errorCode(), ex.getMessage());
+            if (!execution.owned()) {
+                markRepositoryPublishFailed(runId, ex.step());
+            }
+            markPublishFailedAndStop(execution, ex.step(), ex.errorCode(), ex.getMessage());
         } catch (Exception ex) {
-            markPublishFailedAndStop(runId, "publish", "PUBLISH_FAILED", ex.getMessage());
+            markPublishFailedAndStop(execution, "publish", "PUBLISH_FAILED", ex.getMessage());
             log.error("Publish failed for run {}", runId, ex);
         }
     }
 
-    private RunEntity beginPublishLocked(UUID runId) {
+    private RunEntity beginPublishLocked(PublishExecution execution) {
+        UUID runId = execution.runId;
         RunEntity run = getRun(runId);
+        if (execution.owned() && (run.getStatus() != RunStatus.WAITING_PUBLISH
+                || run.getPublishStatus() != RunPublishStatus.PENDING)) {
+            return null;
+        }
         if (run.isBenchmarkProtected() && run.getLaunchSource() != ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK) {
             return null;
         }
@@ -246,17 +266,18 @@ public class RunPublishService {
             return null;
         }
         if (run.getClearedAt() != null) {
-            markPublishFailedAndStop(runId, "publish", "WORKSPACE_CLEARED",
+            markPublishFailedAndStop(execution, "publish", "WORKSPACE_CLEARED",
                     "Run workspace was cleaned: publish continuation is unavailable, restart the whole flow instead");
             return null;
         }
 
-        publishPipelineTxService.markPublishRunning(runId);
+        execution.record(tx -> tx.markPublishRunning(runId));
         return run;
     }
 
-    private void publishRunAfterWorkspaceCheck(UUID runId, RunEntity run,
+    private void publishRunAfterWorkspaceCheck(PublishExecution execution, RunEntity run,
             List<RunRepositoryWorkspace> repositories) {
+        UUID runId = execution.runId;
         List<RunRepositoryWorkspace> changed = new ArrayList<>();
         PrResult primaryPr = null;
         ensureOnWorkBranch(run, repositories);
@@ -264,11 +285,11 @@ public class RunPublishService {
 
         ProjectPublicationTemplatesResult templates = projectPublicationTemplateService.resolveEffectiveTemplates(run.getProjectId());
         Map<String, PreviousPr> previousPrs = new HashMap<>();
-        Map<String, String> publishCommitShas = createFinalCommits(run, repositories, templates, previousPrs);
-        publishPipelineTxService.markPublishCommitSucceeded(runId, publishCommitShas.values().stream().findFirst().orElse(null));
+        Map<String, String> publishCommitShas = createFinalCommits(execution, run, repositories, templates, previousPrs);
+        execution.record(tx -> tx.markPublishCommitSucceeded(runId, publishCommitShas.values().stream().findFirst().orElse(null)));
 
         if (run.getPublishMode() == RunPublishMode.LOCAL) {
-            markPublishCompletedAndStop(runId);
+            markPublishCompletedAndStop(execution);
             return;
         }
         for (RunRepositoryWorkspace repository : repositories) {
@@ -276,13 +297,15 @@ public class RunPublishService {
             PreviousPr previous = previousPrs.get(repository.alias());
             boolean publishChanges;
             try {
-                publishChanges = (previous == null || !previous.coversHead()) && hasPublishChanges(run, repository, sha);
+                execution.requireCurrent();
+                boolean reserved = execution.owned() && runRepositoryRepository.findPushIntent(runId, repository.alias()).isPresent();
+                publishChanges = reserved || ((previous == null || !previous.coversHead()) && hasPublishChanges(run, repository, sha));
             } catch (PublishException ex) {
                 var existing = runRepositoryRepository.findByRunIdAndAlias(runId, repository.alias());
-                runRepositoryRepository.updatePublishState(runId, repository.alias(), RunPublishStatus.FAILED,
+                execution.record(tx -> runRepositoryRepository.updatePublishState(runId, repository.alias(), RunPublishStatus.FAILED,
                         RunPublishStatus.SKIPPED, RunPublishStatus.SKIPPED, sha,
                         existing.map(RunRepositoryEntity::getPrUrl).orElse(null),
-                        existing.map(RunRepositoryEntity::getPrNumber).orElse(null));
+                        existing.map(RunRepositoryEntity::getPrNumber).orElse(null)));
                 throw ex;
             }
             if (publishChanges) {
@@ -291,59 +314,66 @@ public class RunPublishService {
             }
             boolean trackPr = previous != null && previous.reusable();
             boolean keepPr = trackPr || (previous != null && previous.coversHead());
-            runRepositoryRepository.updatePublishState(runId, repository.alias(), RunPublishStatus.SUCCEEDED,
+            execution.record(tx -> runRepositoryRepository.updatePublishState(runId, repository.alias(), RunPublishStatus.SUCCEEDED,
                     RunPublishStatus.SKIPPED, trackPr ? RunPublishStatus.SUCCEEDED : RunPublishStatus.SKIPPED,
-                    sha, keepPr ? previous.pr().url() : null, keepPr ? previous.pr().number() : null);
+                    sha, keepPr ? previous.pr().url() : null, keepPr ? previous.pr().number() : null));
             if (trackPr && primaryPr == null) {
                 primaryPr = previous.pr();
             }
         }
         if (changed.isEmpty() && primaryPr == null) {
-            markPublishCompletedAndStop(runId);
+            markPublishCompletedAndStop(execution);
             return;
         }
-        if (run.getPublishMode() == RunPublishMode.DIRECT_PUSH) {
+        if (!changed.isEmpty()) {
             run = getRun(runId);
-            pushTargetBranchDirect(run, changed);
-            markRepositoryPushSucceeded(run.getId(), changed, publishCommitShas, RunPublishStatus.SKIPPED, null);
-            publishPipelineTxService.markPublishPushSucceeded(runId);
-        } else if (!changed.isEmpty()) {
-            run = getRun(runId);
-            pushWorkBranch(run, changed);
-            markRepositoryPushSucceeded(run.getId(), changed, publishCommitShas, RunPublishStatus.PENDING, null);
-            publishPipelineTxService.markPublishPushSucceeded(runId);
+            boolean direct = run.getPublishMode() == RunPublishMode.DIRECT_PUSH;
+            if (execution.owned()) {
+                for (RunRepositoryWorkspace repository : changed) {
+                    reconcileOwnedPush(execution.fence, run, repository, publishCommitShas.get(repository.alias()));
+                }
+            } else if (direct) {
+                pushTargetBranchDirect(run, changed);
+            } else {
+                pushWorkBranch(run, changed);
+            }
+            var prStatus = direct ? RunPublishStatus.SKIPPED : RunPublishStatus.PENDING;
+            markRepositoryPushSucceeded(execution, changed, publishCommitShas, prStatus, null);
+            execution.record(tx -> tx.markPublishPushSucceeded(runId));
         }
 
         if (run.getPublishMode() == RunPublishMode.PR) {
             run = getRun(runId);
             for (RunRepositoryWorkspace repository : changed) {
                 PreviousPr previous = previousPrs.get(repository.alias());
+                execution.requireCurrent();
                 PrResult pr = previous != null && previous.reusable()
                         ? previous.pr() : createOrFindPullRequest(run, repository, templates);
                 if (previous != null && previous.closedWithoutMerge()) {
-                    publishPipelineTxService.appendPublishAuditEvent(runId, "publish_stale_pr_recreated",
-                            Map.of("stale_pr_url", previous.pr().url()));
+                    execution.record(tx -> tx.appendPublishAuditEvent(runId, "publish_stale_pr_recreated",
+                            Map.of("stale_pr_url", previous.pr().url())));
                 }
-                markRepositoryPushSucceeded(run.getId(), List.of(repository), publishCommitShas, RunPublishStatus.SUCCEEDED, pr);
+                markRepositoryPushSucceeded(execution, List.of(repository), publishCommitShas, RunPublishStatus.SUCCEEDED, pr);
                 if (primaryPr == null) {
                     primaryPr = pr;
                 }
             }
-            publishPipelineTxService.markPublishPrSucceeded(runId, primaryPr.url(), primaryPr.number());
+            PrResult groupPr = primaryPr;
+            execution.record(tx -> tx.markPublishPrSucceeded(runId, groupPr.url(), groupPr.number()));
             // PR-группа (1 или N репозиториев) открыта: мёрдж выполняют люди в SCM-хосте —
             // ран ждёт в AWAITING_MERGE, RunPrStateService завершит его (COMPLETED),
             // когда все PR группы будут смёрджены
-            publishPipelineTxService.markPublishAwaitingMerge(runId);
+            execution.record(tx -> tx.markPublishAwaitingMerge(runId));
             stopProcessQuietly(runId, "run published");
             return;
         }
 
-        markPublishCompletedAndStop(runId);
+        markPublishCompletedAndStop(execution);
     }
 
-    private void markPublishCompletedAndStop(UUID runId) {
-        publishPipelineTxService.markPublishCompleted(runId);
-        stopProcessQuietly(runId, "run completed");
+    private void markPublishCompletedAndStop(PublishExecution execution) {
+        execution.record(tx -> tx.markPublishCompleted(execution.runId));
+        stopProcessQuietly(execution.runId, "run completed");
     }
 
     /**
@@ -352,9 +382,14 @@ public class RunPublishService {
      * recovery при рестарте. Retry-publish не страдает — ensureRunProcess пересоздаёт
      * процесс, когда ран снова дойдёт до выполнения.
      */
-    private void markPublishFailedAndStop(UUID runId, String step, String errorCode, String errorMessage) {
-        publishPipelineTxService.markPublishFailed(runId, step, errorCode, errorMessage);
-        stopProcessQuietly(runId, "publish failed");
+    private void markPublishFailedAndStop(PublishExecution execution, String step, String errorCode, String errorMessage) {
+        try {
+            execution.record(tx -> tx.markPublishFailed(execution.runId, step, errorCode, errorMessage));
+        } catch (ConflictException revoked) {
+            if (!execution.owned()) throw revoked;
+            return;
+        }
+        stopProcessQuietly(execution.runId, "publish failed");
     }
 
     /**
@@ -398,7 +433,7 @@ public class RunPublishService {
     }
 
     private Map<String, String> createFinalCommits(
-            RunEntity run, List<RunRepositoryWorkspace> repositories, ProjectPublicationTemplatesResult templates,
+            PublishExecution execution, RunEntity run, List<RunRepositoryWorkspace> repositories, ProjectPublicationTemplatesResult templates,
             Map<String, PreviousPr> previousPrs
     ) {
         Map<String, String> commitShas = new LinkedHashMap<>();
@@ -406,8 +441,17 @@ public class RunPublishService {
             RunRepositoryEntity stored = runRepositoryRepository.findByRunIdAndAlias(run.getId(), repository.alias())
                     .orElse(null);
             String storedSha = stored == null ? null : TextUtil.trimToNull(stored.getPublishCommitSha());
-            boolean retry = storedSha != null && stored.getPublishStatus() == RunPublishStatus.SUCCEEDED;
-            String sha = retry ? readRetryHead(run, repository) : createFinalCommit(run, repository, templates);
+            var intent = execution.owned() && run.getPublishMode() != RunPublishMode.LOCAL
+                    ? runRepositoryRepository.findPushIntent(run.getId(), repository.alias()) : Optional.<PushIntent>empty();
+            boolean retry = intent.isPresent() || (storedSha != null && stored.getPublishStatus() == RunPublishStatus.SUCCEEDED);
+            execution.requireCurrent();
+            String sha;
+            if (intent.isPresent()) {
+                sha = intent.get().commitSha();
+            } else {
+                sha = retry ? (execution.owned() ? storedSha : readRetryHead(run, repository))
+                        : createFinalCommit(run, repository, templates);
+            }
             commitShas.put(repository.alias(), sha);
             String url = stored == null ? null : TextUtil.trimToNull(stored.getPrUrl());
             Integer number = stored == null ? null : stored.getPrNumber();
@@ -429,10 +473,12 @@ public class RunPublishService {
                 }
             }
             if (!retry || !sha.equalsIgnoreCase(storedSha)) {
-                runRepositoryRepository.updatePublishState(run.getId(), repository.alias(), RunPublishStatus.SUCCEEDED,
+                String prUrl = url;
+                Integer prNumber = number;
+                execution.record(tx -> runRepositoryRepository.updatePublishState(run.getId(), repository.alias(), RunPublishStatus.SUCCEEDED,
                         retry && stored.getPushStatus() != null ? stored.getPushStatus() : RunPublishStatus.PENDING,
                         retry && stored.getPrStatus() != null ? stored.getPrStatus() : RunPublishStatus.PENDING,
-                        sha, url, number);
+                        sha, prUrl, prNumber));
             }
         }
         return commitShas;
@@ -685,17 +731,18 @@ public class RunPublishService {
     }
 
     private void markRepositoryPushSucceeded(
-            UUID runId,
+            PublishExecution execution,
             List<RunRepositoryWorkspace> repositories,
             Map<String, String> commitShas,
             RunPublishStatus prStatus,
             PrResult pr
     ) {
+        UUID runId = execution.runId;
         for (RunRepositoryWorkspace repository : repositories) {
             Optional<RunRepositoryEntity> existing = Optional
                     .ofNullable(runRepositoryRepository.findByRunIdAndAlias(runId, repository.alias()))
                     .flatMap((value) -> value);
-            runRepositoryRepository.updatePublishState(
+            execution.record(tx -> runRepositoryRepository.updatePublishState(
                     runId,
                     repository.alias(),
                     RunPublishStatus.SUCCEEDED,
@@ -707,7 +754,7 @@ public class RunPublishService {
                     ),
                     pr == null ? existing.map(RunRepositoryEntity::getPrUrl).orElse(null) : pr.url(),
                     pr == null ? existing.map(RunRepositoryEntity::getPrNumber).orElse(null) : pr.number()
-            );
+            ));
         }
     }
 
@@ -1257,6 +1304,36 @@ public class RunPublishService {
     }
 
     private record GitWorkspaceCheck(List<String> validAliases, List<String> invalidAliases) {}
+
+    private final class PublishExecution {
+        private final UUID runId;
+        private RunWork fence;
+
+        private PublishExecution(UUID runId, RunWork fence) {
+            this.runId = runId;
+            this.fence = fence;
+        }
+
+        private boolean owned() {
+            return fence != null;
+        }
+
+        private void record(Consumer<PublishPipelineTxService> update) {
+            if (!owned()) {
+                update.accept(publishPipelineTxService);
+                return;
+            }
+            var current = publishPipelineTxService.applyOwnedPublishStep(fence, update);
+            fence = new RunWork(runId, fence.workerId(), fence.incarnationId(), current.getResourceVersion(),
+                    fence.nodeId(), fence.attemptId());
+        }
+
+        private void requireCurrent() {
+            if (owned()) {
+                requireCurrentPush(fence);
+            }
+        }
+    }
 
     private static class PublishException extends RuntimeException {
         private final String step;

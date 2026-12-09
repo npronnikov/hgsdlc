@@ -35,6 +35,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 @Service
 public class PublishPipelineTxService {
@@ -300,6 +301,17 @@ public class PublishPipelineTxService {
         appendAuditInternal(work.runId(), null, null, "publish_push_reconciled", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf("alias", alias, "commit_sha", intent.commitSha(), "status", outcome.name()));
         return true;
+    }
+
+    /** Commits a database-only publication step together with its owner guard. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity applyOwnedPublishStep(RunWork work, Consumer<PublishPipelineTxService> update) {
+        if (!workerQueue.lockForTransition(work, RunStatus.WAITING_PUBLISH)) {
+            throw new ConflictException("The Run changed before the publication step");
+        }
+        update.accept(this);
+        runRepository.flush();
+        return runRepository.findById(work.runId()).orElseThrow(() -> new NotFoundException("Run not found: " + work.runId()));
     }
 
     private RunEntity recordPublishFailure(RunEntity run, String step, String errorCode, String errorMessage) {

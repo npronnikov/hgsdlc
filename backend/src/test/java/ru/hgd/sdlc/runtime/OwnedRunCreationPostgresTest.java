@@ -2349,13 +2349,41 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(RunPublishStatus.PENDING, recovered.getPublishStatus());
         assertTrue(registry.markReady(replacement, 17));
         var resumed = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
-        runPublication.reconcileOwnedPush(resumed, recovered, repo, newHead);
+        runPublication.publishOwned(resumed);
+        assertEquals(RunStatus.COMPLETED, runRepository.findById(runId).orElseThrow().getStatus());
         assertEquals("SUCCEEDED", jdbcTemplate.queryForObject("""
                 SELECT push_status FROM run_repositories WHERE run_id = ? AND alias = 'main'
                 """, String.class, runId));
         assertEquals(Optional.of(reservedSha), branchSync.readRemoteHead(run, repo, "origin", repo.workBranch()));
         verify(branchSync, times(1)).pushCommitWithLease(any(), eq(repo), eq("origin"), eq(repo.workBranch()), anyString(),
                 nullable(String.class), eq(false));
+    }
+
+    @Test
+    void ownedPublicationCompletesThroughItsPersistedPushIntent() throws Exception {
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit(Map.of("publish_mode", "branch"))).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        var run = runRepository.findById(runId).orElseThrow();
+        var repo = publicationWorkspaces.repositoriesForRun(run).getFirst();
+        Files.writeString(repo.root().resolve("result.txt"), "owner publication");
+        jdbcTemplate.update("UPDATE runs SET status = 'WAITING_PUBLISH', publish_status = 'PENDING' WHERE id = ?", runId);
+        var work = queue.findDispatchable(worker, runId).orElseThrow().fence();
+
+        runPublication.publishOwned(work);
+
+        var completed = runRepository.findById(runId).orElseThrow();
+        assertEquals(RunStatus.COMPLETED, completed.getStatus());
+        var saved = jdbcTemplate.queryForMap("""
+                SELECT publish_commit_sha, push_expected_remote_sha, push_status
+                FROM run_repositories WHERE run_id = ? AND alias = 'main'
+                """, runId);
+        assertEquals("SUCCEEDED", saved.get("push_status"));
+        assertNull(saved.get("push_expected_remote_sha"));
+        assertEquals(Optional.of(saved.get("publish_commit_sha")), branchSync.readRemoteHead(completed, repo, "origin", repo.workBranch()));
+        assertEquals(1, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE run_id = ? AND event_type = 'publish_push_reserved'
+                """, Integer.class, runId));
     }
 
     private Identity replaceOwnedInputWorker(Identity worker) {
