@@ -31,7 +31,7 @@ public class GateReviewController {
         return mapper.state(reviews.startReview(gateId, new StartGateReviewCommand(body.expectedGateVersion(),
                 body.initialVerdict(), body.comment(), rework == null ? null : new ReworkGateCommand(body.expectedGateVersion(),
                         body.comment(), rework.instruction(), rework.keepChanges(), rework.sessionPolicy(),
-                        rework.reviewedArtifactVersionIds(), rework.reviewCommentsIncluded()), key), actor));
+                        rework.reviewedArtifactVersionIds(), rework.reviewCommentsIncluded(), rework.expectedDiscussionVersion()), key), actor));
     }
     @PostMapping("/review-decision") public Map<String,Object> decide(@PathVariable UUID gateId, @RequestBody DecisionRequest body,
             @RequestHeader(name = "Idempotency-Key", required = false) String header, @AuthenticationPrincipal User actor) {
@@ -87,9 +87,9 @@ public class GateReviewController {
     public record StartRequest(Long expectedGateVersion, GateReviewVerdict initialVerdict, String comment, ReworkRequest rework, String clientRequestId) {}
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record ReworkRequest(String instruction, Boolean keepChanges, String sessionPolicy,
-            List<UUID> reviewedArtifactVersionIds, Boolean reviewCommentsIncluded) {
+            List<UUID> reviewedArtifactVersionIds, Boolean reviewCommentsIncluded, String expectedDiscussionVersion) {
         public ReworkRequest(String instruction, Boolean keepChanges, String sessionPolicy, List<UUID> reviewedArtifactVersionIds) {
-            this(instruction, keepChanges, sessionPolicy, reviewedArtifactVersionIds, null);
+            this(instruction, keepChanges, sessionPolicy, reviewedArtifactVersionIds, null, null);
         }
     }
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)

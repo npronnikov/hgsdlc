@@ -15,6 +15,7 @@ import ru.hgd.sdlc.application.execution.port.out.GateReviewCycleRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewSlotRepository;
 import ru.hgd.sdlc.application.execution.result.GateReviewStateResult;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
+import ru.hgd.sdlc.application.execution.support.GateReviewDiscussionSnapshot;
 import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateReviewRequestReceiptService;
 import ru.hgd.sdlc.application.execution.support.GateTransitionService;
@@ -41,6 +42,7 @@ public class GateReviewService {
     private final GateReviewCycleRepository cycles;
     private final GateReviewSlotRepository slots;
     private final GateReviewCommentRepository reviewComments;
+    private final GateReviewDiscussionSnapshot discussionSnapshot;
     private final GateReviewPolicyService policy;
     private final GateDecisionPolicyService decisions;
     private final GateTransitionService transitions;
@@ -54,12 +56,14 @@ public class GateReviewService {
             GateReviewSlotRepository slots, GateReviewCommentRepository reviewComments,
             GateReviewPolicyService policy, GateDecisionPolicyService decisions, GateTransitionService transitions,
             GateReviewRequestReceiptService receipts, RunWorkflowLockService workflowLocks, ObjectMapper mapper, GateReviewFinalizationService finalizer,
-            GateReviewStateResultAssembler stateResults, HumanApprovalContract approvalContract) {
+            GateReviewStateResultAssembler stateResults, HumanApprovalContract approvalContract,
+            GateReviewDiscussionSnapshot discussionSnapshot) {
         this.approvalContract = approvalContract;
         this.gates = gates;
         this.cycles = cycles;
         this.slots = slots;
         this.reviewComments = reviewComments;
+        this.discussionSnapshot = discussionSnapshot;
         this.policy = policy;
         this.decisions = decisions;
         this.transitions = transitions;
@@ -112,11 +116,15 @@ public class GateReviewService {
             var rework = command.rework();
             // Nested REST data need not repeat expected_gate_version. Persist the existing executor's command.
             var effective = new ReworkGateCommand(command.expectedGateVersion(), command.comment(), rework.instruction(),
-                    rework.keepChanges(), rework.sessionPolicy(), rework.reviewedArtifactVersionIds(), rework.reviewCommentsIncluded());
+                    rework.keepChanges(), rework.sessionPolicy(), rework.reviewedArtifactVersionIds(),
+                    rework.reviewCommentsIncluded(), rework.expectedDiscussionVersion());
             decisions.validateReworkCommand(effective);
             decisions.validateReworkGateState(gate, effective.expectedGateVersion());
-            decisions.requireKeepChangesForFileComments(effective,
-                    reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gateId));
+            var discussion = reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gateId);
+            if (effective.expectedDiscussionVersion() != null) {
+                discussionSnapshot.requireVersion(gateId, discussion, effective.expectedDiscussionVersion());
+            }
+            decisions.requireKeepChangesForFileComments(effective, discussion);
             String target = node.getHandlerTransition(TransitionName.ON_REWORK);
             transitions.validateTransition(run, target, TransitionName.ON_REWORK);
             decisions.resolveReworkPlan(run, flow, target, effective);

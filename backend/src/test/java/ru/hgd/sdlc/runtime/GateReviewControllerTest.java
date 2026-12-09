@@ -786,6 +786,38 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         assertTrue(data(read(poToken, "review-comments")).isArray());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void reworkRejectsAStaleDiscussionEvenWhenTheGateVersionMatches(boolean startReview) throws Exception {
+        var sha = prepareGit();
+        executions.save(NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(run.getId()).nodeId("work")
+                .nodeKind("command").attemptNo(1).status(NodeExecutionStatus.SUCCEEDED)
+                .startedAt(Instant.now().minusSeconds(60)).finishedAt(Instant.now().minusSeconds(50))
+                .preAttemptSha(sha).checkpointRef("refs/test/work/base").build());
+        var old = readDiscussion().path("discussion_version").asText();
+        var message = Map.<String, Object>of("body", "A later remark", "client_request_id", UUID.randomUUID().toString());
+        assertEquals(200, write(poToken, "review-comments", message, null).getResponse().getStatus());
+
+        var parameters = new LinkedHashMap<String, Object>(Map.of("instruction", "fix", "keep_changes", true,
+                "session_policy", "new_session", "expected_discussion_version", old));
+        UUID key = UUID.randomUUID();
+        var body = startReview ? startBody(key) : parameters;
+        if (startReview) {
+            body.put("initial_verdict", "REWORK");
+            body.put("rework", parameters);
+        } else {
+            body.put("expected_gate_version", gate.getResourceVersion());
+        }
+        String endpoint = startReview ? "start-review" : "request-rework";
+        assertEquals(409, write(poToken, endpoint, body, key.toString()).getResponse().getStatus());
+        var unchanged = gateInstanceRepository.findById(gate.getId()).orElseThrow();
+        assertEquals(gate.getResourceVersion(), unchanged.getResourceVersion());
+        assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, unchanged.getStatus());
+
+        parameters.put("expected_discussion_version", readDiscussion().path("discussion_version").asText());
+        assertEquals(200, write(poToken, endpoint, body, key.toString()).getResponse().getStatus());
+    }
+
     private JsonNode readDiscussion() throws Exception {
         var response = mockMvc.perform(get("/api/runtime/gates/{gateId}/review-comments", gate.getId())
                 .queryParam("include_version", "true").header("Authorization", "Bearer " + poToken)).andReturn();

@@ -1614,11 +1614,12 @@ public class RuntimeController {
             @JsonProperty("keep_changes") Boolean keepChanges,
             @JsonProperty("session_policy") String sessionPolicy,
             @JsonProperty("reviewed_artifact_version_ids") List<UUID> reviewedArtifactVersionIds,
-            @JsonProperty("review_comments_included") Boolean reviewCommentsIncluded
+            @JsonProperty("review_comments_included") Boolean reviewCommentsIncluded,
+            @JsonProperty("expected_discussion_version") String expectedDiscussionVersion
     ) {
         public GateReworkRequest(Long expectedGateVersion, String comment, String instruction, Boolean keepChanges,
                 String sessionPolicy, List<UUID> reviewedArtifactVersionIds) {
-            this(expectedGateVersion, comment, instruction, keepChanges, sessionPolicy, reviewedArtifactVersionIds, null);
+            this(expectedGateVersion, comment, instruction, keepChanges, sessionPolicy, reviewedArtifactVersionIds, null, null);
         }
     }
 

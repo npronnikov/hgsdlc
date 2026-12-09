@@ -48,6 +48,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import java.util.List;
 import java.util.Objects;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
+import ru.hgd.sdlc.application.execution.support.GateReviewDiscussionSnapshot;
 import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateReviewOutcomeTxService;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -83,6 +84,7 @@ public class GateDecisionService {
     private final GateReviewPolicyService gateReviewPolicyService;
     private final GateReviewOutcomeTxService reviewOutcomeTxService;
     private final GateReviewCommentRepository reviewComments;
+    private final GateReviewDiscussionSnapshot discussionSnapshot;
     private final GateReworkInstructionService reworkInstructions;
     private final GateReviewRequestReceiptService reviewReceipts;
     private final org.springframework.context.ApplicationEventPublisher events;
@@ -111,7 +113,8 @@ public class GateDecisionService {
             GateReworkInstructionService reworkInstructions,
             GateReviewRequestReceiptService reviewReceipts,
             org.springframework.context.ApplicationEventPublisher events,
-            HumanApprovalContract approvalContract
+            HumanApprovalContract approvalContract,
+            GateReviewDiscussionSnapshot discussionSnapshot
     ) {
         this.approvalContract = approvalContract;
         this.runRepository = runRepository;
@@ -134,6 +137,7 @@ public class GateDecisionService {
         this.gateReviewPolicyService = gateReviewPolicyService;
         this.reviewOutcomeTxService = reviewOutcomeTxService;
         this.reviewComments = reviewComments;
+        this.discussionSnapshot = discussionSnapshot;
         this.reworkInstructions = reworkInstructions;
         this.reviewReceipts = reviewReceipts;
         this.events = events;
@@ -437,8 +441,12 @@ public class GateDecisionService {
                             else gateDecisionPolicyService.validateReworkGateState(candidate, ((ReworkGateCommand) command).expectedGateVersion());
                         });
                         if (verdict == GateReviewVerdict.REWORK) {
-                            gateDecisionPolicyService.requireKeepChangesForFileComments((ReworkGateCommand) command,
-                                    reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gateId));
+                            var rework = (ReworkGateCommand) command;
+                            var discussion = reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gateId);
+                            if (rework.expectedDiscussionVersion() != null) {
+                                discussionSnapshot.requireVersion(gateId, discussion, rework.expectedDiscussionVersion());
+                            }
+                            gateDecisionPolicyService.requireKeepChangesForFileComments(rework, discussion);
                         }
                         approvalContract.requireNoFinalizationIntent(locked);
                         var attribution = directExecution(ctx.run(), user);
@@ -477,7 +485,7 @@ public class GateDecisionService {
             var plan = gateDecisionPolicyService.resolveReworkPlan(ctx.run(), ctx.flowModel(), target, command);
             reworkCommandJson = jsonPayloads.toJson(new ReworkGateCommand(command.expectedGateVersion(), command.comment(),
                     command.instruction(), plan.keepChanges(), plan.sessionPolicyEffective().apiValue(),
-                    command.reviewedArtifactVersionIds(), command.reviewCommentsIncluded()));
+                    command.reviewedArtifactVersionIds(), command.reviewCommentsIncluded(), command.expectedDiscussionVersion()));
             instruction = reworkInstructions.build(ctx.gate(), command, actor, included);
             checkpoint = revisitOrchestrationService.freezeRework(ctx.run(), target, plan.keepChanges());
         }

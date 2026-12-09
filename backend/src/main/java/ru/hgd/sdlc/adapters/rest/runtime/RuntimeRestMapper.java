@@ -287,7 +287,8 @@ public class RuntimeRestMapper {
                 request.keepChanges(),
                 request.sessionPolicy(),
                 request.reviewedArtifactVersionIds(),
-                request.reviewCommentsIncluded()
+                request.reviewCommentsIncluded(),
+                request.expectedDiscussionVersion()
         );
     }
 
