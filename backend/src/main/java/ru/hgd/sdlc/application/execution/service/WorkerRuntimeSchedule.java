@@ -50,7 +50,16 @@ public class WorkerRuntimeSchedule {
     }
 
     public void registerRouteRefresh(ScheduledTaskRegistrar tasks) {
-        tasks.addTriggerTask(routes::refresh, delayAfterCompletion(Interval.ROUTE_REFRESH));
+        tasks.addTriggerTask(this::refreshRoutes, delayAfterCompletion(Interval.ROUTE_REFRESH));
+    }
+
+    private void refreshRoutes() {
+        try {
+            routes.refresh();
+        } catch (DataAccessException failure) {
+            log.warn("Worker route refresh deferred because the registry could not be read ({})",
+                    failure.getClass().getSimpleName());
+        }
     }
 
     private void sweepStaleHeartbeats() {
