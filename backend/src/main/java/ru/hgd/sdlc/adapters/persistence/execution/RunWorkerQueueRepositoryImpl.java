@@ -7,6 +7,7 @@ import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.time.OffsetDateTime;
@@ -78,6 +79,15 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
 
     @Override
     public boolean lockForTransition(RunWork fence, RunStatus expectedStatus) {
+        return lockForTransition(fence, expectedStatus, false);
+    }
+
+    @Override
+    public boolean lockForStartupTransition(RunWork fence, RunStatus expectedStatus) {
+        return lockForTransition(fence, expectedStatus, true);
+    }
+
+    private boolean lockForTransition(RunWork fence, RunStatus expectedStatus, boolean startup) {
         var parameters = new MapSqlParameterSource("runId", fence.runId())
                 .addValue("workerId", fence.workerId())
                 .addValue("version", fence.resourceVersion())
@@ -87,6 +97,9 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
                 "SELECT schedule_id FROM runs WHERE id = :runId", parameters, UUID.class);
         if (!registry.lockCurrentIncarnation(new Identity(fence.workerId(), fence.incarnationId()))
                 || scheduleIds.isEmpty()) {
+            return false;
+        }
+        if (startup && registry.findByWorkerId(fence.workerId()).filter(entry -> entry.state() == State.STARTING).isEmpty()) {
             return false;
         }
         UUID scheduleId = scheduleIds.getFirst();
@@ -113,6 +126,22 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
 
     @Override
     public List<OwnedRun> findInterruptedRuns(Identity owner, UUID afterRunId, int limit) {
+        return findStartingWorkerRuns(owner, afterRunId, limit, """
+                (r.status IN ('RUNNING', 'STOPPING', 'WAITING_PUBLISH')
+                    OR (r.status = 'FAILED' AND r.external_gate_retry_reserved_at IS NOT NULL))
+                """);
+    }
+
+    @Override
+    public List<OwnedRun> findInterruptedDebugRestores(Identity owner, UUID afterRunId, int limit) {
+        return findStartingWorkerRuns(owner, afterRunId, limit, """
+                r.status IN ('FAILED', 'CRASHED', 'CANCELLED') AND EXISTS (
+                    SELECT 1 FROM debug_continuations d WHERE d.run_id = r.id AND d.status = 'RESTORING'
+                )
+                """);
+    }
+
+    private List<OwnedRun> findStartingWorkerRuns(Identity owner, UUID afterRunId, int limit, String candidates) {
         var parameters = new MapSqlParameterSource("workerId", owner.workerId())
                 .addValue("incarnationId", owner.incarnationId())
                 .addValue("afterRunId", afterRunId, java.sql.Types.OTHER)
@@ -122,12 +151,11 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
                 FROM runs r
                 JOIN run_workers w ON w.worker_id = r.worker_id
                 WHERE r.worker_id = :workerId AND w.incarnation_id = :incarnationId AND w.state = 'STARTING'
-                  AND (r.status IN ('RUNNING', 'STOPPING', 'WAITING_PUBLISH')
-                       OR (r.status = 'FAILED' AND r.external_gate_retry_reserved_at IS NOT NULL))
+                  AND %s
                   AND (CAST(:afterRunId AS uuid) IS NULL OR r.id > :afterRunId)
                 ORDER BY r.id
                 LIMIT :limit
-                """.formatted(CURRENT_ATTEMPT), parameters, (row, index) -> new OwnedRun(
+                """.formatted(CURRENT_ATTEMPT, candidates), parameters, (row, index) -> new OwnedRun(
                 new RunWork(row.getObject("id", UUID.class), owner.workerId(), owner.incarnationId(),
                         row.getLong("resource_version"), row.getString("current_node_id"),
                         row.getObject("attempt_id", UUID.class)), RunStatus.valueOf(row.getString("status"))));

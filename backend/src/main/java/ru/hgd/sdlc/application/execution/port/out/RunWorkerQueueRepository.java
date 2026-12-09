@@ -29,7 +29,12 @@ public interface RunWorkerQueueRepository {
     /** Locks the worker, optional schedule and Run in the caller's transaction. */
     boolean lockForTransition(RunWork fence, RunStatus expectedStatus);
 
+    /** Locks the same transition fence while requiring the current worker to remain STARTING. */
+    boolean lockForStartupTransition(RunWork fence, RunStatus expectedStatus);
+
     List<OwnedRun> findInterruptedRuns(Identity owner, UUID afterRunId, int limit);
+
+    List<OwnedRun> findInterruptedDebugRestores(Identity owner, UUID afterRunId, int limit);
 
     List<RunWork> findOwnedAwaitingMerge(Identity owner, UUID afterRunId, int limit);
 

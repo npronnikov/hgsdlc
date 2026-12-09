@@ -130,6 +130,26 @@ public class DebugContinuationTxService {
         DebugContinuationEntity operation = requireOperation(runId, operationId);
         if (operation.getStatus() == DebugContinuationStatus.COMMITTED
                 || operation.getStatus() == DebugContinuationStatus.NEEDS_DISPATCH) return operation;
+        return recordNeedsRestore(operation, failureCode);
+    }
+
+    /** Verified startup can report an interrupted restore without changing the Run or touching Git. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean reconcileInterruptedRestore(RunWork work, RunStatus status) {
+        if (!queue.lockForStartupTransition(work, status)) {
+            return false;
+        }
+        if (eligible(lockedRun(work.runId()))) {
+            for (var operation : continuations.findByRunIdAndStatusNot(work.runId(), DebugContinuationStatus.COMMITTED)) {
+                if (operation.getStatus() == DebugContinuationStatus.RESTORING) {
+                    recordNeedsRestore(operation, "RESTORE_INTERRUPTED");
+                }
+            }
+        }
+        return true;
+    }
+
+    private DebugContinuationEntity recordNeedsRestore(DebugContinuationEntity operation, String failureCode) {
         operation.setStatus(DebugContinuationStatus.NEEDS_RESTORE);
         operation.setFailureCode(failureCode);
         operation.setUpdatedAt(Instant.now());

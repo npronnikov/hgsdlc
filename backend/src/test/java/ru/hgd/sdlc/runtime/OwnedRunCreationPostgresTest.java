@@ -85,6 +85,7 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunStopHandler;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationService;
+import ru.hgd.sdlc.application.execution.service.DebugContinuationTxService;
 import ru.hgd.sdlc.application.execution.result.DebugContinuationOperation;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
@@ -2499,6 +2500,90 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(interrupted.getId(), receipt.getId());
         assertEquals(DebugContinuationStatus.COMMITTED, receipt.getStatus());
         assertEquals(2, attempts.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "prepare").size());
+    }
+
+    @Test
+    void ownedStartupKeepsInterruptedDebugRestoreForExplicitRetry() throws Exception {
+        var owner = registerWorker("worker-1", "compatible", 17);
+        var draft = createDraftFlow("owned-debug-startup", """
+                id: owned-debug-startup
+                version: "1.0"
+                canonical_name: owned-debug-startup@1.0
+                title: Owned debug startup
+                status: draft
+                start_node_id: prepare
+                failure_node_id: complete
+                nodes:
+                  - id: prepare
+                    title: Prepare
+                    type: command
+                    instruction: printf 'work' > debug.txt
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success: {transition: complete}
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """, "prepare", PublicationStatus.DRAFT);
+        flow = draft.getCanonicalName();
+        long draftVersion = draft.getResourceVersion();
+        UUID runId = UUID.fromString(createdData(submit(Map.of("debug_mode", true,
+                "expected_draft_resource_version", draftVersion))).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
+        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence(), null, null));
+        var anchor = attempts.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "prepare").getFirst();
+        Path repository = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot(), "main");
+        Path output = repository.resolve("debug.txt");
+        String pin = runFixtureCommand(repository, "git", "rev-parse", anchor.getCheckpointRef());
+
+        var actor = userRepository.findByUsername("admin").orElseThrow();
+        stops.requestStop(runId, actor, ignored -> {});
+        assertTrue(stops.finishStop(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
+        var stopped = queue.findOwnedRun(owner, runId).orElseThrow();
+        var continuation = beans.getBean(DebugContinuationService.class);
+        doThrow(new AssertionError("owner interrupted after marking RESTORING")).doCallRealMethod()
+                .when(revisitWorkspace).restoreCheckpoint(any(), any());
+        String key = UUID.randomUUID().toString();
+        assertThrows(AssertionError.class, () -> continuation.continueOwned(stopped.fence(), stopped.status(),
+                key, anchor.getId(), draftVersion, stopped.fence().resourceVersion(), actor));
+        var interrupted = continuation.current(runId, actor);
+        assertEquals(DebugContinuationStatus.RESTORING, interrupted.getStatus());
+        var debugTx = beans.getBean(DebugContinuationTxService.class);
+        assertFalse(debugTx.reconcileInterruptedRestore(stopped.fence(), stopped.status()));
+
+        var registration = registry.findByWorkerId(owner.workerId()).orElseThrow().registration();
+        var replacement = new Identity(owner.workerId(), UUID.randomUUID());
+        var session = new WorkerRegistrationSession(replacement, registration.endpoint(), registration.workspaceRoot(),
+                registration.executionProfileKey(), registry, () -> 2, () -> true, () -> true);
+        session.registerStarting();
+        jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = 17 WHERE worker_id = ?",
+                replacement.workerId());
+        assertTrue(startupRecovery.reconcileBeforeReady(owner));
+        assertEquals(DebugContinuationStatus.RESTORING, continuation.current(runId, actor).getStatus());
+        assertTrue(session.publishReady(17, startupRecovery::reconcileBeforeReady));
+
+        var recovered = continuation.current(runId, actor);
+        assertEquals(DebugContinuationStatus.NEEDS_RESTORE, recovered.getStatus());
+        assertEquals("RESTORE_INTERRUPTED", recovered.getFailureCode());
+        assertEquals(interrupted.getId(), recovered.getId());
+        assertEquals(key, recovered.getRequestKey());
+        assertEquals(anchor.getId(), recovered.getCheckpointNodeExecutionId());
+        assertEquals(interrupted.getFrozenPayloadJson(), recovered.getFrozenPayloadJson());
+        assertEquals(pin, runFixtureCommand(repository, "git", "rev-parse", anchor.getCheckpointRef()));
+        assertEquals("work", Files.readString(output));
+        verify(revisitWorkspace).restoreCheckpoint(any(), any());
+        var current = queue.findOwnedRun(replacement, runId).orElseThrow();
+        assertEquals(RunStatus.CANCELLED, current.status());
+        assertEquals(stopped.fence().resourceVersion(), current.fence().resourceVersion());
+
+        var retry = continuation.retryOwned(current.fence(), current.status(), recovered.getId(), actor);
+        assertEquals(recovered.getId(), retry.operationId());
+        assertEquals(DebugContinuationStatus.NEEDS_DISPATCH, retry.status());
+        assertFalse(Files.exists(output));
     }
 
     @Test

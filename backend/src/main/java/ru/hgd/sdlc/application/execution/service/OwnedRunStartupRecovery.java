@@ -6,7 +6,6 @@ import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
-import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.util.UUID;
 
@@ -20,6 +19,7 @@ public class OwnedRunStartupRecovery {
     private final PublishPipelineTxService publish;
     private final OwnedGateInputApplier gateInputs;
     private final OwnedGateInputTransitions gateInputTransitions;
+    private final DebugContinuationTxService debugContinuations;
 
     /** Invoked by the registration session after the previous generation's writers have exited. */
     public boolean reconcileBeforeReady(Identity worker) {
@@ -34,6 +34,22 @@ public class OwnedRunStartupRecovery {
                     default -> state.reconcileInterruptedOwnedExecution(run.fence(), run.status());
                 };
                 if (!reconciled) {
+                    return false;
+                }
+            }
+            if (runs.size() < PAGE_SIZE) {
+                return reconcileInterruptedDebugRestores(worker);
+            }
+            afterRunId = runs.getLast().fence().runId();
+        }
+    }
+
+    private boolean reconcileInterruptedDebugRestores(Identity worker) {
+        UUID afterRunId = null;
+        while (true) {
+            var runs = queue.findInterruptedDebugRestores(worker, afterRunId, PAGE_SIZE);
+            for (var run : runs) {
+                if (!debugContinuations.reconcileInterruptedRestore(run.fence(), run.status())) {
                     return false;
                 }
             }
