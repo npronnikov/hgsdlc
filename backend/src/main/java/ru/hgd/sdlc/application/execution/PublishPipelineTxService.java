@@ -259,16 +259,6 @@ public class PublishPipelineTxService {
         if (run.getPublishStatus() == RunPublishStatus.PENDING) {
             return true;
         }
-        var intents = runRepositoryRepository.findByRunIdOrderBySelectionOrderAscAliasAsc(work.runId()).stream()
-                .map(repository -> runRepositoryRepository.findPushIntent(work.runId(), repository.getAlias()))
-                .flatMap(Optional::stream).toList();
-        if (!intents.isEmpty() && intents.stream().noneMatch(intent -> intent.status() == RunPublishStatus.FAILED)) {
-            run.setPublishStatus(RunPublishStatus.PENDING);
-            runRepository.save(run);
-            appendAuditInternal(run.getId(), null, null, "publish_reconciliation_queued", ActorType.SYSTEM, "runtime",
-                    jsonPayloads.mapOf("worker_id", work.workerId()));
-            return true;
-        }
         recordPublishFailure(run, "publish", "PUBLISH_INTERRUPTED",
                 "Publish interrupted by worker restart reconciliation; retry publish manually");
         return true;

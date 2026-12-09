@@ -414,7 +414,11 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(RunStatus.PUBLISH_FAILED, runRepository.findStatusById(publishing).orElseThrow());
         assertEquals("PUBLISH_INTERRUPTED", runRepository.findById(publishing).orElseThrow().getErrorCode());
 
-        assertEquals(RunStatus.PUBLISH_FAILED, runRepository.findStatusById(pendingPublish).orElseThrow());
+        var pending = runRepository.findById(pendingPublish).orElseThrow();
+        assertEquals(RunStatus.WAITING_PUBLISH, pending.getStatus());
+        assertEquals(RunPublishStatus.PENDING, pending.getPublishStatus());
+        assertNull(pending.getErrorCode());
+        assertTrue(queue.findDispatchable(replacement, pendingPublish).isPresent());
         assertEquals(RunStatus.QUEUED, runRepository.findStatusById(queued).orElseThrow());
         assertEquals(RunStatus.WAITING_GATE, runRepository.findStatusById(waiting).orElseThrow());
         assertEquals(RunStatus.RUNNING, runRepository.findStatusById(unrelated).orElseThrow());

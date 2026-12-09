@@ -2636,7 +2636,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
-    void ownedPushReconcilesACommitAlreadySentBeforeTheScmReplyWasLost() throws Exception {
+    void manualRetryReconcilesThePinnedPushAfterRestartAndLostScmReply() throws Exception {
         var worker = registerWorker("worker-1", "compatible", 17);
         UUID runId = UUID.fromString(createdData(submit(Map.of("publish_mode", "branch"))).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
@@ -2676,10 +2676,25 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var replacement = startOwnedInputWorker(worker);
         assertTrue(startupRecovery.reconcileBeforeReady(replacement));
         var recovered = runRepository.findById(runId).orElseThrow();
-        assertEquals(RunStatus.WAITING_PUBLISH, recovered.getStatus());
-        assertEquals(RunPublishStatus.PENDING, recovered.getPublishStatus());
+        assertEquals(RunStatus.PUBLISH_FAILED, recovered.getStatus());
+        assertEquals(RunPublishStatus.FAILED, recovered.getPublishStatus());
+        assertEquals("PUBLISH_INTERRUPTED", recovered.getErrorCode());
+        var savedIntent = jdbcTemplate.queryForMap("""
+                SELECT publish_commit_sha, push_expected_remote_sha, push_status
+                FROM run_repositories WHERE run_id = ? AND alias = 'main'
+                """, runId);
+        assertEquals(reservedSha, savedIntent.get("publish_commit_sha"));
+        assertNull(savedIntent.get("push_expected_remote_sha"));
+        assertEquals("UNKNOWN", savedIntent.get("push_status"));
         assertTrue(registry.markReady(replacement, 17));
-        var resumed = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
+        assertTrue(queue.findDispatchable(replacement, runId).isEmpty());
+
+        var failed = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
+        var admin = userRepository.findByUsername("admin").orElseThrow();
+        var retried = runtimeCommands.retryOwnedPublish(failed, admin);
+        assertEquals(RunStatus.WAITING_PUBLISH, retried.getStatus());
+        assertEquals(RunPublishStatus.PENDING, retried.getPublishStatus());
+        var resumed = queue.findDispatchable(replacement, runId).orElseThrow().fence();
         runPublication.publishOwned(resumed);
         assertEquals(RunStatus.COMPLETED, runRepository.findById(runId).orElseThrow().getStatus());
         assertEquals("SUCCEEDED", jdbcTemplate.queryForObject("""
