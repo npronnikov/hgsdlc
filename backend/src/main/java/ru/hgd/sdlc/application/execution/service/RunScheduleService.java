@@ -44,6 +44,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 @Service
 public class RunScheduleService {
@@ -289,19 +290,20 @@ public class RunScheduleService {
         try {
             return finalization.execute(status -> {
                 projectRepository.lockById(snapshot.getProjectId());
+                var persistRun = creation == null ? null : creation.persistenceWithLockedWorkers();
                 RunScheduleEntity schedule = scheduleRepository.findByIdForUpdate(scheduleId).orElse(null);
                 if (schedule == null) { return null; }
                 if (schedule.getResourceVersion() != snapshot.getResourceVersion()
                         || schedule.getStatus() != RunScheduleStatus.ACTIVE) { return schedule; }
                 if (trigger) {
-                    launchAndMark(schedule, creation, failure, true);
+                    launchAndMark(schedule, persistRun, failure, true);
                     schedule.setUpdatedAt(now);
                     return scheduleRepository.save(schedule);
                 }
                 boolean blocked = wait || (schedule.getOverlapStrategy() != RunScheduleOverlapStrategy.START_ANYWAY
                         && hasActiveRun(scheduleId));
                 LaunchResult result = blocked ? LaunchResult.BLOCKED
-                        : launchAndMark(schedule, creation, failure,
+                        : launchAndMark(schedule, persistRun, failure,
                                 schedule.getOverlapStrategy() == RunScheduleOverlapStrategy.START_ANYWAY);
                 boolean pending = schedule.getOverlapStrategy() == RunScheduleOverlapStrategy.QUEUE_ONE
                         && result == LaunchResult.BLOCKED;
@@ -345,11 +347,11 @@ public class RunScheduleService {
 
     private enum LaunchResult { CREATED, BLOCKED, FAILED }
 
-    private LaunchResult launchAndMark(RunScheduleEntity schedule, PreparedRunCreation creation,
+    private LaunchResult launchAndMark(RunScheduleEntity schedule, Supplier<RunEntity> persistRun,
             RuntimeException failure, boolean reportBlock) {
         try {
             if (failure != null) { throw failure; }
-            RunEntity run = creation.persist();
+            RunEntity run = persistRun.get();
             schedule.setLastRunId(run.getId());
             schedule.setLastRunStatus(run.getStatus().name().toLowerCase(Locale.ROOT));
             schedule.setLastLaunchErrorCode(null);

@@ -10,6 +10,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import java.time.Duration;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /** Installed by the owned runtime once its registry and shared settings are available. */
 @RequiredArgsConstructor
@@ -24,22 +25,30 @@ public class OwnedRunAdmission {
         return requirements.current();
     }
 
-    public Consumer<RunEntity> prepareInsert(Requirements preflight, List<RunUserFileService.PreparedUserFile> files) {
+    public Supplier<Consumer<RunEntity>> prepareInsert(Requirements preflight,
+            List<RunUserFileService.PreparedUserFile> files) {
         var preparedFiles = List.copyOf(files);
-        return run -> {
-            if (!preflight.equals(requirements.current())) {
-                throw new RunWorkerUnavailableException("Worker settings changed during launch preparation");
-            }
-            var owner = placement.select(preflight.profileKey(), preflight.settingsRevision(), preflight.heartbeatTimeout())
-                    .orElseThrow(() -> new RunWorkerUnavailableException("No compatible ready worker"));
-            var registration = registry.findByWorkerId(owner.workerId()).orElseThrow().registration();
-            run.setWorkspaceRoot(paths.resolveRunWorkspaceRoot(registration.workspaceRoot(), run.getId()).toString());
-            repository.insertRun(run, owner.workerId());
-            for (int ordinal = 0; ordinal < preparedFiles.size(); ordinal++) {
-                var file = preparedFiles.get(ordinal);
-                repository.insertLaunchFile(run.getId(), ordinal, file.name(), file.originalBytes());
-            }
+        return () -> {
+            var candidates = placement.lockCandidates(preflight.profileKey(), preflight.settingsRevision(),
+                    preflight.heartbeatTimeout());
+            return run -> insert(run, preflight, candidates, preparedFiles);
         };
+    }
+
+    private void insert(RunEntity run, Requirements preflight, List<WorkerRegistryRepository.Identity> candidates,
+            List<RunUserFileService.PreparedUserFile> files) {
+        if (!preflight.equals(requirements.current())) {
+            throw new RunWorkerUnavailableException("Worker settings changed during launch preparation");
+        }
+        var owner = placement.selectLocked(candidates)
+                .orElseThrow(() -> new RunWorkerUnavailableException("No compatible ready worker"));
+        var registration = registry.findByWorkerId(owner.workerId()).orElseThrow().registration();
+        run.setWorkspaceRoot(paths.resolveRunWorkspaceRoot(registration.workspaceRoot(), run.getId()).toString());
+        repository.insertRun(run, owner.workerId());
+        for (int ordinal = 0; ordinal < files.size(); ordinal++) {
+            var file = files.get(ordinal);
+            repository.insertLaunchFile(run.getId(), ordinal, file.name(), file.originalBytes());
+        }
     }
 
     public interface PlacementRequirements {

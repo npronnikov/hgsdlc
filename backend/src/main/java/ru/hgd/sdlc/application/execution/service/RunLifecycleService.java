@@ -304,7 +304,7 @@ public class RunLifecycleService {
         var runWorkspaceRoot = admission == null
                 ? runWorkspacePaths.resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), runId)
                 : null;
-        var insertOwnedRun = admission == null ? null : admission.prepareInsert(preflight,
+        var lockWorkerCandidates = admission == null ? null : admission.prepareInsert(preflight,
                 runUserFileService.prepareUserFiles(command.userFiles()));
         List<RunUserFileService.StoredUserFile> storedUserFiles = List.of();
         McpRunSnapshot mcpSnapshot;
@@ -380,7 +380,7 @@ public class RunLifecycleService {
             FlowModel preparedFlow = flowModel;
             String preparedModelResolution = modelResolutionJson;
             List<RunUserFileService.StoredUserFile> preparedUserFiles = storedUserFiles;
-            return new PreparedRunCreation(runId, () -> {
+            return new PreparedRunCreation(runId, insertOwnedRun -> {
                 RunEntity run = runStateTxService.createRun(
                         runId,
                         project.getId(),
@@ -441,7 +441,7 @@ public class RunLifecycleService {
                 } catch (RuntimeException ex) {
                     log.warn("Cannot establish creation outcome for run_id={}; keeping workspace", runId, ex);
                 }
-            });
+            }, lockWorkerCandidates);
         } catch (RuntimeException e) {
             if (admission == null) {
                 bestEffortDeleteRunWorkspace(runWorkspaceRoot);

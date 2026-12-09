@@ -52,6 +52,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -264,6 +265,53 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         profiles.setProductOwnerAccess(projectId, profile.id(), false, null, edited.resourceVersion(), admin);
         mockMvc.perform(request).andExpect(status().isNotFound());
         assertEquals(1, count("runs"));
+        verify(workerTransport).wake(run);
+    }
+
+    @Test
+    void scheduleTriggerLocksWorkerBeforeScheduleAndWakesWithCommittedAssignment() throws Exception {
+        var worker = registerWorker("worker-1", "compatible", 17);
+        byte[] body = objectMapper.writeValueAsBytes(Map.of("project_id", projectId, "target_branch", "main",
+                "flow_canonical_name", flow, "feature_request", "schedule", "ai_session_mode",
+                "isolated_attempt_sessions", "publish_mode", "local", "cron_expr", "0 */30 * * * *",
+                "timezone", "UTC", "overlap_strategy", "skip"));
+        var result = mockMvc.perform(post("/api/run-schedules").header("Authorization", "Bearer " + token)
+                        .contentType("application/json").content(body))
+                .andExpect(status().isCreated()).andReturn().getResponse();
+        UUID scheduleId = UUID.fromString(objectMapper.readTree(result.getContentAsString()).path("data").path("id").asText());
+        var independentRead = new TransactionTemplate(transactions);
+        independentRead.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        doAnswer(call -> {
+            UUID run = call.getArgument(0);
+            independentRead.executeWithoutResult(status -> {
+                assertEquals(worker.workerId(), jdbcTemplate.queryForObject("SELECT worker_id FROM runs WHERE id = ?",
+                        String.class, run));
+                assertEquals(run, jdbcTemplate.queryForObject("SELECT last_run_id FROM run_schedules WHERE id = ?",
+                        UUID.class, scheduleId));
+            });
+            return null;
+        }).when(workerTransport).wake(any());
+        UUID run;
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var trigger = new TransactionTemplate(transactions).execute(status -> {
+                assertTrue(registry.lockCurrentIncarnation(worker));
+                var pending = pool.submit(() -> mockMvc.perform(post("/api/run-schedules/{scheduleId}/trigger", scheduleId)
+                                .header("Authorization", "Bearer " + token))
+                        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+
+                await().atMost(Duration.ofSeconds(10)).until(() -> Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                        SELECT EXISTS (
+                            SELECT 1 FROM pg_stat_activity
+                            WHERE wait_event_type = 'Lock' AND query LIKE 'SELECT worker_id FROM run_workers%'
+                        )
+                        """, Boolean.class)));
+                assertEquals(scheduleId, jdbcTemplate.queryForObject(
+                        "SELECT id FROM run_schedules WHERE id = ? FOR UPDATE NOWAIT", UUID.class, scheduleId));
+                return pending;
+            });
+            run = UUID.fromString(objectMapper.readTree(trigger.get(15, TimeUnit.SECONDS)).path("data").path("last_run_id").asText());
+        }
+        assertEquals(scheduleId, runRepository.findById(run).orElseThrow().getScheduleId());
         verify(workerTransport).wake(run);
     }
 

@@ -7,6 +7,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 
 import java.time.Duration;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Optional;
 
 @Service
@@ -21,7 +22,14 @@ public class WorkerPlacementService {
 
     /** Called after locking the project, in the same READ COMMITTED transaction that will insert the Run. */
     public Optional<Identity> select(String profileKey, long settingsRevision, Duration heartbeatTimeout) {
-        var eligible = registry.lockAssignableWorkers(profileKey, settingsRevision, heartbeatTimeout);
+        return selectLocked(lockCandidates(profileKey, settingsRevision, heartbeatTimeout));
+    }
+
+    List<Identity> lockCandidates(String profileKey, long settingsRevision, Duration heartbeatTimeout) {
+        return registry.lockAssignableWorkers(profileKey, settingsRevision, heartbeatTimeout);
+    }
+
+    Optional<Identity> selectLocked(List<Identity> eligible) {
         var counts = queue.countReadyByWorker(eligible.stream().map(Identity::workerId).toList());
         return eligible.stream().min(Comparator
                 .comparingLong((Identity identity) -> counts.getOrDefault(identity.workerId(), 0L))
