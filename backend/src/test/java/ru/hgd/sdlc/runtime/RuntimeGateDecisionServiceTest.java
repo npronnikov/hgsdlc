@@ -418,6 +418,11 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Collect details");
         waitForRunStatus(runId, Duration.ofSeconds(10), RunStatus.WAITING_GATE);
         GateInstanceEntity gate = waitForGateStatus(runId, Duration.ofSeconds(10), GateStatus.AWAITING_INPUT);
+        var payload = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(gate.getPayloadJson());
+        payload.putArray("worker_commands").addObject().put("command_id", "past-input").put("status", "CONFLICT");
+        payload.putObject("future_field").put("version", 1);
+        gate.setPayloadJson(objectMapper.writeValueAsString(payload));
+        gate = gateInstanceRepository.save(gate);
         List<String> observed = observeDecision(runId, gate.getId());
 
         gateDecisionService.submitInput(gate.getId(), new SubmitInputCommand(gate.getResourceVersion(),
@@ -426,6 +431,10 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
 
         verify(hookDispatchService, times(1)).dispatch(runId, WebhookEvent.GATE_DECIDED);
         Assertions.assertEquals(List.of("QUEUED", "SUBMITTED", "complete"), observed);
+        var closed = objectMapper.readTree(gateInstanceRepository.findById(gate.getId()).orElseThrow().getPayloadJson());
+        Assertions.assertEquals(payload.path("worker_commands"), closed.path("worker_commands"));
+        Assertions.assertEquals(payload.path("future_field"), closed.path("future_field"));
+        Assertions.assertEquals("Answered", closed.path("comment").asText());
     }
 
     @Test

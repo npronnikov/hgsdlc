@@ -36,6 +36,7 @@ class GateTxServiceTest {
                 .build();
         ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
         Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
+        Mockito.when(gateRepository.findByIdForUpdate(gateId)).thenReturn(Optional.of(gate));
         GateTxService service = service(gateRepository, new JsonPayloads(new ObjectMapper()));
         long postBaselineVersion = service.persistReviewBaseline(
                 gateId,
@@ -100,7 +101,7 @@ class GateTxServiceTest {
                 .payloadJson("{}")
                 .build();
         ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
-        Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
+        Mockito.when(gateRepository.findByIdForUpdate(gateId)).thenReturn(Optional.of(gate));
         GateTxService service = service(gateRepository, new JsonPayloads(new ObjectMapper()));
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("review_base_head_shas", Map.of("main", "original"));
@@ -125,7 +126,7 @@ class GateTxServiceTest {
                 .payloadJson("{}")
                 .build();
         ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
-        Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
+        Mockito.when(gateRepository.findByIdForUpdate(gateId)).thenReturn(Optional.of(gate));
         GateTxService service = service(gateRepository, new JsonPayloads(new ObjectMapper()));
 
         Assertions.assertThrows(
@@ -149,13 +150,34 @@ class GateTxServiceTest {
                 .payloadJson(jsonPayloads.toJson(payload))
                 .build();
         ExecutionGateInstanceRepository gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
-        Mockito.when(gateRepository.findById(gateId)).thenReturn(Optional.of(gate));
+        Mockito.when(gateRepository.findByIdForUpdate(gateId)).thenReturn(Optional.of(gate));
         GateTxService service = service(gateRepository, jsonPayloads);
 
         long result = service.persistReviewBaseline(gateId, 4L, payload);
 
         Assertions.assertEquals(4L, result);
         Mockito.verify(gateRepository, Mockito.never()).save(Mockito.any());
+    }
+
+    @Test
+    void reviewBaselineKeepsWorkerCommandHistoryAndUnknownPayloadFields() throws Exception {
+        UUID gateId = UUID.randomUUID();
+        var original = """
+                {"worker_commands":[{"command_id":"preserved","status":"CONFLICT"}],
+                 "future_field":{"version":3},"review_base_head_sha":"old"}
+                """;
+        var gate = GateInstanceEntity.builder().id(gateId).resourceVersion(4L).payloadJson(original).build();
+        var gateRepository = Mockito.mock(ExecutionGateInstanceRepository.class);
+        Mockito.when(gateRepository.findByIdForUpdate(gateId)).thenReturn(Optional.of(gate));
+        var mapper = new ObjectMapper();
+        var service = service(gateRepository, new JsonPayloads(mapper));
+
+        Assertions.assertEquals(5L, service.persistReviewBaseline(gateId, 4L, Map.of(
+                "review_base_head_sha", "new", "worker_commands", java.util.List.of())));
+        var result = mapper.readTree(gate.getPayloadJson());
+        Assertions.assertEquals(mapper.readTree(original).path("worker_commands"), result.path("worker_commands"));
+        Assertions.assertEquals(mapper.readTree(original).path("future_field"), result.path("future_field"));
+        Assertions.assertEquals("new", result.path("review_base_head_sha").asText());
     }
 
     private GateTxService service(

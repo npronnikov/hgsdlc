@@ -227,7 +227,11 @@ public class GateTxService {
 
     private String mergePayload(GateInstanceEntity gate, Map<String, Object> updates) {
         Map<String, Object> payload = new LinkedHashMap<>(jsonPayloads.parseMap(gate.getPayloadJson()));
-        payload.putAll(updates);
+        updates.forEach((key, value) -> {
+            if (!"worker_commands".equals(key)) {
+                payload.put(key, value);
+            }
+        });
         return jsonPayloads.toJson(payload);
     }
 
@@ -284,11 +288,12 @@ public class GateTxService {
             long expectedResourceVersion,
             Map<String, Object> payload
     ) {
-        GateInstanceEntity gate = getGate(gateId);
+        GateInstanceEntity gate = gateInstanceRepository.findByIdForUpdate(gateId)
+                .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
         if (gate.getResourceVersion() != expectedResourceVersion) {
             throw new ConflictException("expected_gate_version mismatch");
         }
-        String payloadJson = jsonPayloads.toJson(payload);
+        String payloadJson = mergePayload(gate, payload);
         if (Objects.equals(gate.getPayloadJson(), payloadJson)) {
             return expectedResourceVersion;
         }

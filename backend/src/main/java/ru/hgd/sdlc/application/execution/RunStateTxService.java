@@ -513,9 +513,10 @@ public class RunStateTxService {
             throw new ConflictException("Input submission transition target is missing");
         }
         try {
+            var payload = jsonPayloads.parseMap(gate.getPayloadJson());
+            payload.put("comment", command.comment());
             return completeGateInput(run, gate, execution, command.transitionTargetNodeId(), command.actorId(),
-                    command.comment(), command.stepSummaryJson(),
-                    jsonPayloads.toJson(jsonPayloads.mapOf("comment", command.comment())));
+                    command.comment(), command.stepSummaryJson(), jsonPayloads.toJson(payload));
         } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
             throw new ConflictException("Gate input submission conflicted with another update");
         }
