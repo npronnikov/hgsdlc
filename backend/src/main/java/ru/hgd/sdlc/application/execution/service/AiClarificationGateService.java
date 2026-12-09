@@ -17,6 +17,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.AiClarificationForm;
 import ru.hgd.sdlc.application.execution.support.AiClarificationPolicy;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
@@ -217,10 +218,24 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
         return claimAnswer(run, getGate(gateId), null);
     }
 
+    @Transactional(readOnly = true)
+    public Optional<OwnedReply> readOwnedReply(RunWork work, UUID gateId) {
+        var owner = new Identity(work.workerId(), work.incarnationId());
+        if (workerQueue.findOwnedRun(owner, work.runId())
+                .filter(row -> row.status() == RunStatus.QUEUED && row.fence().equals(work)).isEmpty()) {
+            return Optional.empty();
+        }
+        RunEntity run = getRun(work.runId());
+        if (!gateId.equals(run.getQueuedGateId()) || run.getClearedAt() != null) {
+            return Optional.empty();
+        }
+        return gates.findById(gateId).flatMap(gate -> readAnswer(run, gate)).map(ClaimableAnswer::ownedReply);
+    }
+
     /** The owner must have prepared a load of this attempt's saved ACP session before claiming it. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public Optional<Continuation> claimOwned(RunWork work, UUID gateId, String preparedSessionId) {
-        if (work.attemptId() == null || preparedSessionId == null || preparedSessionId.isBlank()
+    public Optional<Continuation> claimOwned(RunWork work, UUID gateId, OwnedReply expected, String preparedSessionId) {
+        if (work.attemptId() == null || !expected.sessionId().equals(preparedSessionId)
                 || !workerQueue.lockForTransition(work, RunStatus.QUEUED)) {
             return Optional.empty();
         }
@@ -228,30 +243,48 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
         if (!gateId.equals(run.getQueuedGateId()) || run.getClearedAt() != null) {
             return Optional.empty();
         }
-        return gates.findByIdForUpdate(gateId).flatMap(gate -> claimAnswer(run, gate, preparedSessionId));
+        return gates.findByIdForUpdate(gateId).flatMap(gate -> claimAnswer(run, gate, expected));
     }
 
-    private Optional<Continuation> claimAnswer(RunEntity run, GateInstanceEntity gate, String preparedSessionId) {
+    private Optional<ClaimableAnswer> readAnswer(RunEntity run, GateInstanceEntity gate) {
         if (gate.getGateKind() != GateKind.AI_CLARIFICATION || gate.getStatus() != GateStatus.SUBMITTED
                 || !run.getId().equals(gate.getRunId())) {
             return Optional.empty();
         }
         NodeExecutionEntity execution = executionFor(gate);
-        if (!matchesExecution(run, execution, NodeExecutionStatus.WAITING_GATE)
-                || (preparedSessionId != null && !preparedSessionId.equals(execution.getAgentSessionId()))) {
+        if (!matchesExecution(run, execution, NodeExecutionStatus.WAITING_GATE)) {
             return Optional.empty();
         }
         String reply = AiClarificationForm.reply(payload(gate).get("filled_form"));
-        execution.setStatus(NodeExecutionStatus.RUNNING);
-        executions.save(execution);
+        return Optional.of(new ClaimableAnswer(execution,
+                new Continuation(execution.getId(), gate.getClarificationTurn(), reply)));
+    }
+
+    private Optional<Continuation> claimAnswer(RunEntity run, GateInstanceEntity gate, OwnedReply expected) {
+        var current = readAnswer(run, gate)
+                .filter(answer -> expected == null || expected.equals(answer.ownedReply()));
+        if (current.isEmpty()) {
+            return Optional.empty();
+        }
+        var answer = current.get();
+        answer.execution().setStatus(NodeExecutionStatus.RUNNING);
+        executions.save(answer.execution());
         run.setStatus(RunStatus.RUNNING);
         run.setQueuedGateId(null);
         run.setQueuedAt(null);
         run.setQueuedReason(null);
         runState.saveClarificationRunState(run, gate, AuditEvent.RUN_RESUMED, ActorType.SYSTEM, "runtime",
                 Map.of("queued_reason", QUEUE_REASON, "turn_no", gate.getClarificationTurn()));
-        return Optional.of(new Continuation(execution.getId(), gate.getClarificationTurn(), reply));
+        return Optional.of(answer.continuation());
     }
+
+    private record ClaimableAnswer(NodeExecutionEntity execution, Continuation continuation) {
+        OwnedReply ownedReply() {
+            return new OwnedReply(continuation, execution.getAgentSessionId());
+        }
+    }
+
+    public record OwnedReply(Continuation answer, String sessionId) {}
 
     private boolean canAnswer(RunEntity run, GateInstanceEntity gate, User user) {
         NodeExecutionEntity execution = executionFor(gate);

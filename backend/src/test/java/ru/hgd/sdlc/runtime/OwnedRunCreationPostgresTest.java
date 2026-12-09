@@ -45,8 +45,11 @@ import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
 import ru.hgd.sdlc.application.execution.acp.AcpPreparedTurn;
+import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
@@ -54,6 +57,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
+import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
 import ru.hgd.sdlc.application.execution.service.AiClarificationGateService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
@@ -144,7 +148,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired OwnedRunWorkspacePreparation preparation;
     @Autowired OwnedRunStartupRecovery startupRecovery;
     @Autowired OwnedRunCrashRecovery crashRecovery;
-    @Autowired AiClarificationGateService clarifications;
+    @SpyBean AiClarificationGateService clarifications;
     @SpyBean RevisitWorkspaceService revisitWorkspace;
     @SpyBean NodeExecutionTxService nodeTransactions;
     @Autowired CheckpointService checkpoints;
@@ -705,8 +709,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         }
     }
 
-    @Test
-    void ownedClarificationContinuesTheSameAttemptOnlyWithThePreparedSession() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void ownedClarificationContinuesTheSameAttemptOnlyWithThePreparedSession(boolean losesCommitReply) throws Exception {
         flow = createOwnedAiFlow();
         var worker = registerWorker("worker-1", "compatible", 17);
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
@@ -738,13 +743,66 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 objectMapper.readTree("{\"answer\":\"use the existing configuration\"}"), admin);
         assertEquals("QUEUED", answer.runStatus().name());
         var answered = queue.findOwnedRun(worker, runId).orElseThrow().fence();
-        assertTrue(clarifications.claimOwned(answered, gate.getId(), "wrong-session").isEmpty());
+        var processes = mock(AcpProcessLifecyclePort.class);
+        var acp = mock(AcpRuntimePort.class);
+        var starter = new OwnedAcpClarification(clarifications, queue, processes, acp);
+        var resumedRun = runRepository.findById(runId).orElseThrow();
+        var node = objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class).getNodes().getFirst();
+        java.util.function.Function<AiClarificationGateService.OwnedReply, AcpRuntimePort.NodeTurnRequest> request =
+                reply -> new AcpRuntimePort.NodeTurnRequest(resumedRun, node, attempt, "qwen",
+                        Path.of(run.getWorkspaceRoot()), null, null, null, null, run.getAiSessionMode(),
+                        AcpSessionOperation.LOAD_SESSION, reply.sessionId(), null, "ai_clarification", List.of(),
+                        Map.of(), "", List.of(), new AcpRuntimePort.TurnContinuation(
+                        reply.answer().answeredTurnNo() + 1, 0, reply.answer().reply(), ignored -> {}));
+
+        doThrow(new AcpRuntimeException("ACP_STOP_UNCONFIRMED", "Previous process still owns the slot"))
+                .when(processes).stop(eq(runId), anyString());
+        assertThrows(AcpRuntimeException.class, () -> starter.resume(answered, gate.getId(), request));
+        verifyNoInteractions(acp);
+        reset(processes);
+
+        var discarded = new AtomicBoolean();
+        when(acp.prepareNodeTurn(any())).thenAnswer(call -> {
+            AcpRuntimePort.NodeTurnRequest preparedRequest = call.getArgument(0);
+            assertEquals(AcpSessionOperation.LOAD_SESSION, preparedRequest.sessionOperation());
+            assertEquals("exact-session", preparedRequest.sessionId());
+            assertEquals("use the existing configuration", preparedRequest.clarificationTurn().reply());
+            assertEquals(2, preparedRequest.clarificationTurn().turnNo());
+            return new AcpPreparedTurn("wrong-session", null, () -> fail("Wrong ACP session reached prompt"),
+                    () -> {}, () -> discarded.set(true));
+        });
+        assertTrue(starter.resume(answered, gate.getId(), request).isEmpty());
+        assertTrue(discarded.get());
         assertEquals("QUEUED", runRepository.findById(runId).orElseThrow().getStatus().name());
-        var continued = clarifications.claimOwned(answered, gate.getId(), "exact-session").orElseThrow();
-        assertEquals(attempt.getId(), continued.executionId());
-        assertEquals(1, continued.answeredTurnNo());
-        assertEquals("use the existing configuration", continued.reply());
-        assertTrue(clarifications.claimOwned(answered, gate.getId(), "exact-session").isEmpty());
+        verify(acp, never()).prompt(any());
+        clearInvocations(acp, processes);
+
+        doReturn(new AcpPreparedTurn("exact-session", null, () -> {
+            assertEquals("RUNNING", runRepository.findById(runId).orElseThrow().getStatus().name());
+            return new AcpTurnResult("exact-session", null, "end_turn", "done");
+        }, () -> {})).when(acp).prepareNodeTurn(any());
+        doCallRealMethod().when(acp).prompt(any());
+        if (losesCommitReply) {
+            AiClarificationGateService tx = AopTestUtils.getUltimateTargetObject(clarifications);
+            doAnswer(call -> {
+                Object result = call.callRealMethod();
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        throw new IllegalStateException("Lost clarification claim acknowledgement");
+                    }
+                });
+                return result;
+            }).when(tx).claimOwned(eq(answered), eq(gate.getId()), any(), eq("exact-session"));
+        }
+        var continued = starter.resume(answered, gate.getId(), request).orElseThrow();
+        assertEquals(attempt.getId(), continued.work().attemptId());
+        assertEquals("done", continued.result().text());
+        assertTrue(starter.resume(answered, gate.getId(), request).isEmpty());
+        var order = inOrder(processes, acp);
+        order.verify(processes).stop(eq(runId), anyString());
+        order.verify(acp).prepareNodeTurn(any());
+        order.verify(acp).prompt(any());
         assertEquals("RUNNING", runRepository.findById(runId).orElseThrow().getStatus().name());
         assertEquals(before, jdbcTemplate.queryForMap("""
                 SELECT started_at, pre_attempt_sha, checkpoint_ref, agent_session_id, attempt_no
