@@ -2302,6 +2302,16 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 SELECT character_maximum_length FROM information_schema.columns
                 WHERE table_name = 'run_repositories' AND column_name = 'push_expected_remote_sha'
                 """, Integer.class));
+
+        publication.markPublishFailed(runId, "create_pr", "PR_STATE_UNAVAILABLE", "Fixture failed after push");
+        var failed = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
+        var admin = userRepository.findByUsername("admin").orElseThrow();
+        var retried = runtimeCommands.retryOwnedPublish(failed, admin);
+        assertEquals(RunStatus.WAITING_PUBLISH, retried.getStatus());
+        assertEquals(RunPublishStatus.PENDING, retried.getPublishStatus());
+        assertEquals("SUCCEEDED", jdbcTemplate.queryForObject("""
+                SELECT push_status FROM run_repositories WHERE run_id = ? AND alias = 'main'
+                """, String.class, runId));
     }
 
     @Test

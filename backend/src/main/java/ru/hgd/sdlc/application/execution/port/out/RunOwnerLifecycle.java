@@ -8,4 +8,6 @@ public interface RunOwnerLifecycle {
     void recover(UUID runId, long expectedRunVersion, String authorization);
 
     void resume(UUID runId, long expectedRunVersion, String authorization);
+
+    void retryPublish(UUID runId, long expectedRunVersion, String authorization);
 }

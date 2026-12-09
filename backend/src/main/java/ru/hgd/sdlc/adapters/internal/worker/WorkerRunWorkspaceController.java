@@ -157,6 +157,17 @@ public class WorkerRunWorkspaceController {
         return ResponseEntity.noContent().build();
     }
 
+    @PostMapping(WorkerRunWorkspaceRequest.PATH + "retry-publish")
+    ResponseEntity<Void> retryPublish(@PathVariable UUID runId, @RequestBody WorkerRunControlRequest request,
+            @AuthenticationPrincipal User actor) {
+        var owned = findOwnedRun(runId, request.workerId(), request.incarnationId(), actor);
+        if (owned.isEmpty()) return staleOwner();
+        var work = requireExpectedRun(owned.get(), request.expectedRunVersion());
+        commands.retryOwnedPublish(work, actor);
+        dispatcher.ifAvailable(owner -> owner.wake(new Identity(work.workerId(), work.incarnationId()), runId));
+        return ResponseEntity.noContent().build();
+    }
+
     private RunWork requireExpectedRun(OwnedRun row, Long version) {
         if (version == null) {
             throw new ValidationException("The expected Run version is required");

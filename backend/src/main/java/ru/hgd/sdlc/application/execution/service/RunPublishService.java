@@ -158,6 +158,11 @@ public class RunPublishService {
         return runWorkflowLockService.withLock(runId, () -> retryPublishLocked(runId, actorId));
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public RunEntity retryOwnedPublish(RunWork work, String actorId) {
+        return runWorkflowLockService.withLock(work.runId(), () -> publishPipelineTxService.resetOwnedPublishForRetry(work, actorId));
+    }
+
     private RunEntity retryPublishLocked(UUID runId, String actorId) {
         RunEntity run = getRun(runId);
         if (run.getStatus() == RunStatus.COMPLETED) {

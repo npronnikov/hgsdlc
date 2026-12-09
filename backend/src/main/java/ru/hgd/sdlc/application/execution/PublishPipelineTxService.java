@@ -462,6 +462,27 @@ public class PublishPipelineTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity resetOwnedPublishForRetry(RunWork work, String actorId) {
+        var run = runRepository.findById(work.runId())
+                .orElseThrow(() -> new NotFoundException("Run not found: " + work.runId()));
+        RunStatus status = run.getStatus();
+        if (status != RunStatus.PUBLISH_FAILED && status != RunStatus.WAITING_PUBLISH) {
+            throw new ConflictException("Retry publish is allowed only for PUBLISH_FAILED or WAITING_PUBLISH runs");
+        }
+        if (!workerQueue.lockForTransition(work, status)) {
+            throw new ConflictException("The Run changed before publish retry");
+        }
+        if (run.getClearedAt() != null) {
+            throw new ConflictException("Run workspace was cleaned: run continuation is unavailable, restart the whole flow instead");
+        }
+        if (status == RunStatus.WAITING_PUBLISH) {
+            if (run.getPublishStatus() == RunPublishStatus.PENDING) return run;
+            throw new ConflictException("Publication is already running");
+        }
+        return resetPublishForRetry(work.runId(), actorId);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity resetPublishForRetry(UUID runId, String actorId) {
         RunEntity run = lockRun(runId);
         if (run.getStatus() != RunStatus.PUBLISH_FAILED && run.getStatus() != RunStatus.WAITING_PUBLISH) {

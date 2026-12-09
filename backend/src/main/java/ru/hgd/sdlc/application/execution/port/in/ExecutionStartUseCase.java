@@ -38,6 +38,10 @@ public interface ExecutionStartUseCase {
 
     RunEntity retryPublish(UUID runId, User user);
 
+    RunEntity retryPublish(UUID runId, User user, String authorization);
+
+    RunEntity retryOwnedPublish(RunWork work, User user);
+
     CaptureFailureSnapshotOutcome captureFailureSnapshot(UUID runId, String requestKey, User user);
 
     FailureSnapshotResult retryFailureSnapshotPush(UUID runId, UUID operationId, User user);

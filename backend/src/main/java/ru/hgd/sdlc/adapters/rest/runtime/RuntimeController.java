@@ -445,9 +445,9 @@ public class RuntimeController {
     }
 
     @PostMapping("/runs/{runId}/publish/retry")
-    public RunResponse retryPublish(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
-        authorizationService.requireRunOperate(runId, user);
-        RunEntity run = executionCommandUseCase.retryPublish(runId, user);
+    public RunResponse retryPublish(@PathVariable UUID runId, @AuthenticationPrincipal User user,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        RunEntity run = executionCommandUseCase.retryPublish(runId, user, authorization);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
         List<RunRepositoryEntity> repositories = executionQueryUseCase.findRunRepositories(runId);

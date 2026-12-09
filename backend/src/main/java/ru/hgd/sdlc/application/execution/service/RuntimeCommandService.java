@@ -374,6 +374,24 @@ public class RuntimeCommandService implements
     }
 
     @Override
+    public RunEntity retryPublish(UUID runId, User user, String authorization) {
+        var before = authorizationService.requireRunOperate(runId, user);
+        if (ownerLifecycle == null) {
+            return retryPublish(runId, user);
+        }
+        if (before.getStatus() == RunStatus.COMPLETED) {
+            return before;
+        }
+        return observeOwnerTransition(before, user, () -> ownerLifecycle.retryPublish(runId, before.getResourceVersion(), authorization));
+    }
+
+    @Override
+    public RunEntity retryOwnedPublish(RunWork work, User user) {
+        authorizationService.requireRunOperate(work.runId(), user);
+        return runPublishService.retryOwnedPublish(work, user.getUsername());
+    }
+
+    @Override
     public CaptureFailureSnapshotOutcome captureFailureSnapshot(UUID runId, String requestKey, User user) {
         return failureSnapshotService.capture(runId, requestKey, user == null ? "system" : user.getUsername());
     }
