@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 @Repository
@@ -23,6 +24,31 @@ public class OwnedGateInputRepositoryImpl implements OwnedGateInputRepository {
         return !jdbc.queryForList("""
                 SELECT id FROM node_executions WHERE run_id = :runId AND id = :attemptId FOR UPDATE
                 """, Map.of("runId", runId, "attemptId", attemptId), UUID.class).isEmpty();
+    }
+
+    @Override
+    public Optional<UUID> pendingGateId(UUID runId) {
+        return jdbc.query("SELECT pending_gate_id FROM runs WHERE id = :runId", Map.of("runId", runId),
+                (row, index) -> Optional.ofNullable(row.getObject("pending_gate_id", UUID.class)))
+                .stream().findFirst().orElse(Optional.empty());
+    }
+
+    @Override
+    public List<AcceptedFile> findFiles(UUID runId, UUID gateId, UUID commandId) {
+        return jdbc.query("""
+                SELECT file_no, file_name, content FROM run_input_files
+                WHERE run_id = :runId AND gate_id = :gateId AND source_id = :commandId ORDER BY file_no
+                """, Map.of("runId", runId, "gateId", gateId, "commandId", commandId),
+                (row, index) -> new AcceptedFile(row.getInt("file_no"), row.getString("file_name"),
+                        row.getBytes("content")));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean clearPendingGate(UUID runId, UUID gateId) {
+        return jdbc.update("""
+                UPDATE runs SET pending_gate_id = NULL WHERE id = :runId AND pending_gate_id = :gateId
+                """, Map.of("runId", runId, "gateId", gateId)) == 1;
     }
 
     @Override

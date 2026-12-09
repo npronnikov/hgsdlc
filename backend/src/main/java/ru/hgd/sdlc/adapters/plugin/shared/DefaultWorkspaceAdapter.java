@@ -14,10 +14,14 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.Charset;
 import java.nio.file.*;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Comparator;
 import java.util.List;
 
 public class DefaultWorkspaceAdapter implements WorkspacePort {
+    private static final int ENOENT = 2;
     private static final int EINTR = 4;
     private static final int FILE_TYPE_MASK = 0170000;
     private static final int REGULAR_FILE_TYPE = 0100000;
@@ -43,8 +47,16 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
     }
     @Override
     public void writeAtomically(Path path, byte[] content) throws IOException {
-        Path parent = path.toAbsolutePath().normalize().getParent();
-        Path pending = Files.createTempFile(parent, ".hgsdlc-write-", ".pending");
+        try (var write = prepareAtomicWrite(path, content)) {
+            write.replace();
+        }
+    }
+
+    @Override
+    public PreparedAtomicWrite prepareAtomicWrite(Path path, byte[] content) throws IOException {
+        Path target = path.toAbsolutePath().normalize();
+        Path pending = Files.createTempFile(target.getParent(), ".hgsdlc-write-", ".pending");
+        boolean prepared = false;
         try {
             try (var file = FileChannel.open(pending, StandardOpenOption.WRITE)) {
                 var bytes = ByteBuffer.wrap(content);
@@ -53,11 +65,26 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
                 }
                 file.force(true);
             }
-            Files.move(pending, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            try (var directory = FileChannel.open(parent, StandardOpenOption.READ)) {
+            prepared = true;
+        } finally {
+            if (!prepared) {
+                Files.deleteIfExists(pending);
+            }
+        }
+        return new PreparedReplacement(pending, target);
+    }
+
+    private record PreparedReplacement(Path pending, Path target) implements PreparedAtomicWrite {
+        @Override
+        public void replace() throws IOException {
+            Files.move(pending, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            try (var directory = FileChannel.open(target.getParent(), StandardOpenOption.READ)) {
                 directory.force(true);
             }
-        } finally {
+        }
+
+        @Override
+        public void close() throws IOException {
             Files.deleteIfExists(pending);
         }
     }
@@ -141,6 +168,15 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
 
     @Override
     public SecureReadResult readFileSecurely(Path trustedRoot, Path path, long maxBytes) throws IOException {
+        return readSecurely(trustedRoot, path, descriptor -> readNative(descriptor, maxBytes));
+    }
+
+    @Override
+    public String checksumFileSecurely(Path trustedRoot, Path path) throws IOException {
+        return readSecurely(trustedRoot, path, this::checksumNative);
+    }
+
+    private <T> T readSecurely(Path trustedRoot, Path path, NativeFileReader<T> reader) throws IOException {
         Path normalizedRoot = trustedRoot.toAbsolutePath().normalize();
         Path normalizedPath = path.toAbsolutePath().normalize();
         if (!normalizedPath.startsWith(normalizedRoot)) {
@@ -150,10 +186,11 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
         if (relative.getNameCount() == 0 || relative.startsWith("..")) {
             throw new IOException("Path escapes trusted root");
         }
-        return readFileSecurelyNative(normalizedRoot, relative, maxBytes);
+        return readFileSecurelyNative(normalizedRoot, relative, reader);
     }
 
-    private SecureReadResult readFileSecurelyNative(Path trustedRoot, Path relative, long maxBytes) throws IOException {
+    private <T> T readFileSecurelyNative(Path trustedRoot, Path relative, NativeFileReader<T> reader)
+            throws IOException {
         NativeOpenFlags flags = nativeOpenFlags();
         List<Integer> descriptors = new java.util.ArrayList<>();
         try {
@@ -174,7 +211,7 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
             );
             descriptors.add(fileFd);
             requireRegularFile(fileFd, flags);
-            return readNative(fileFd, maxBytes);
+            return reader.read(fileFd);
         } finally {
             for (int index = descriptors.size() - 1; index >= 0; index--) {
                 LibC.INSTANCE.close(descriptors.get(index));
@@ -220,10 +257,40 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
             if (descriptor >= 0) {
                 return descriptor;
             }
-            if (Native.getLastError() != EINTR) {
+            int error = Native.getLastError();
+            if (error == ENOENT) {
+                throw new NoSuchFileException(name);
+            }
+            if (error != EINTR) {
                 throw secureReadFailure();
             }
         }
+    }
+
+    private String checksumNative(int descriptor) throws IOException {
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException unavailable) {
+            throw new IllegalStateException("SHA-256 is unavailable", unavailable);
+        }
+        byte[] buffer = new byte[READ_CHUNK_BYTES];
+        while (true) {
+            long read = LibC.INSTANCE.read(descriptor, buffer, buffer.length);
+            if (read == 0) {
+                return HexFormat.of().formatHex(digest.digest());
+            }
+            if (read > 0) {
+                digest.update(buffer, 0, Math.toIntExact(read));
+            } else if (Native.getLastError() != EINTR) {
+                throw secureReadFailure();
+            }
+        }
+    }
+
+    @FunctionalInterface
+    private interface NativeFileReader<T> {
+        T read(int descriptor) throws IOException;
     }
 
     private SecureReadResult readNative(int descriptor, long maxBytes) throws IOException {

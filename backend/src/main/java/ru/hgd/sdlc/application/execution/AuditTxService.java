@@ -112,6 +112,14 @@ public class AuditTxService {
                 path, scope, kind, checksum, sizeBytes);
     }
 
+    @Transactional(propagation = Propagation.MANDATORY)
+    public ArtifactVersionEntity recordArtifactVersionInCurrentTransaction(UUID runId, UUID nodeExecutionId,
+            String nodeId, String artifactKey, String path, ArtifactScope scope, ArtifactKind kind,
+            String checksum, long sizeBytes) {
+        return recordArtifactVersionInTransaction(runId, java.util.Objects.requireNonNull(nodeExecutionId),
+                nodeId, artifactKey, path, scope, kind, checksum, sizeBytes);
+    }
+
     private ArtifactVersionEntity recordArtifactVersionInTransaction(
             UUID runId,
             UUID nodeExecutionId,

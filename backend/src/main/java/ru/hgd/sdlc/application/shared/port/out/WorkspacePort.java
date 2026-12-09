@@ -19,6 +19,20 @@ public interface WorkspacePort {
     /** Same-filesystem replacement with both file contents and directory entry flushed. */
     void writeAtomically(Path path, byte[] content) throws IOException;
 
+    /** Flushes a temporary file beside the target so a group of writes can be prepared before any replacement. */
+    PreparedAtomicWrite prepareAtomicWrite(Path path, byte[] content) throws IOException;
+
+    /** Reads only a regular file beneath the trusted root and does not follow symlinks. */
+    String checksumFileSecurely(Path trustedRoot, Path path) throws IOException;
+
+    interface PreparedAtomicWrite extends AutoCloseable {
+        void replace() throws IOException;
+
+        @Override
+        void close() throws IOException;
+    }
+
+
     void writeString(Path path, String content, Charset charset, OpenOption... options) throws IOException;
 
     String readString(Path path, Charset charset) throws IOException;

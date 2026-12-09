@@ -500,34 +500,43 @@ public class RunStateTxService {
             throw new ConflictException("Input submission transition target is missing");
         }
         try {
-            Instant now = clockPort.now();
-            gate.setStatus(GateStatus.SUBMITTED);
-            gate.setClosedAt(now);
-            gate.setPayloadJson(jsonPayloads.toJson(jsonPayloads.mapOf("comment", command.comment())));
-            gateInstanceRepository.save(gate);
-            execution.setStatus(NodeExecutionStatus.SUCCEEDED);
-            execution.setFinishedAt(now);
-            execution.setStepSummaryJson(command.stepSummaryJson());
-            nodeExecutionRepository.save(execution);
-            queueForExecutor(run, now);
-            run.setCurrentNodeId(command.transitionTargetNodeId());
-            runRepository.save(run);
-            syncScheduleLastRunStatus(run);
-            appendAuditInternal(command.runId(), command.nodeExecutionId(), command.gateId(),
-                    AuditEvent.GATE_INPUT_SUBMITTED, ActorType.HUMAN, command.actorId(),
-                    jsonPayloads.mapOf("comment", command.comment()));
-            appendAuditInternal(command.runId(), command.nodeExecutionId(), null,
-                    "node_execution_succeeded", ActorType.SYSTEM, "runtime",
-                    Map.of("node_id", execution.getNodeId(), "node_kind", execution.getNodeKind()));
-            appendAuditInternal(command.runId(), null, command.gateId(),
-                    "transition_applied", ActorType.SYSTEM, "runtime",
-                    jsonPayloads.mapOf("transition", TransitionName.ON_SUBMIT,
-                            "target_node_id", command.transitionTargetNodeId()));
-            runRepository.flush();
-            return new GateActionResult(gate, run);
+            return completeGateInput(run, gate, execution, command.transitionTargetNodeId(), command.actorId(),
+                    command.comment(), command.stepSummaryJson(),
+                    jsonPayloads.toJson(jsonPayloads.mapOf("comment", command.comment())));
         } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
             throw new ConflictException("Gate input submission conflicted with another update");
         }
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void completeAcceptedGateInput(RunEntity run, GateInstanceEntity gate, NodeExecutionEntity execution,
+            String target, String actorId, String comment, String summary, String payload) {
+        completeGateInput(run, gate, execution, target, actorId, comment, summary, payload);
+    }
+
+    private GateActionResult completeGateInput(RunEntity run, GateInstanceEntity gate, NodeExecutionEntity execution,
+            String target, String actorId, String comment, String summary, String payload) {
+        Instant now = clockPort.now();
+        gate.setStatus(GateStatus.SUBMITTED);
+        gate.setClosedAt(now);
+        gate.setPayloadJson(payload);
+        gateInstanceRepository.save(gate);
+        execution.setStatus(NodeExecutionStatus.SUCCEEDED);
+        execution.setFinishedAt(now);
+        execution.setStepSummaryJson(summary);
+        nodeExecutionRepository.save(execution);
+        queueForExecutor(run, now);
+        run.setCurrentNodeId(target);
+        runRepository.save(run);
+        syncScheduleLastRunStatus(run);
+        appendAuditInternal(run.getId(), execution.getId(), gate.getId(), AuditEvent.GATE_INPUT_SUBMITTED,
+                ActorType.HUMAN, actorId, jsonPayloads.mapOf("comment", comment));
+        appendAuditInternal(run.getId(), execution.getId(), null, "node_execution_succeeded", ActorType.SYSTEM,
+                "runtime", Map.of("node_id", execution.getNodeId(), "node_kind", execution.getNodeKind()));
+        appendAuditInternal(run.getId(), null, gate.getId(), "transition_applied", ActorType.SYSTEM, "runtime",
+                jsonPayloads.mapOf("transition", TransitionName.ON_SUBMIT, "target_node_id", target));
+        runRepository.flush();
+        return new GateActionResult(gate, run);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

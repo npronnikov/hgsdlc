@@ -85,6 +85,13 @@ public class RunStepService {
 
     private RunWorkerQueueRepository workerQueue;
     private OwnedRunWorkspacePreparation ownedWorkspace;
+    private OwnedGateInputApplier ownedGateInputs;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setOwnedGateInputs(OwnedGateInputApplier ownedGateInputs) {
+        this.ownedGateInputs = ownedGateInputs;
+    }
+
 
     @org.springframework.beans.factory.annotation.Autowired
     void setOwnedWorkspace(OwnedRunWorkspacePreparation ownedWorkspace) {
@@ -358,6 +365,10 @@ public class RunStepService {
     }
 
     private boolean processOwnedInputGate(RunWork work, RunEntity run, NodeModel node, NodeExecutionEntity attempt) {
+        Optional<Boolean> pending = ownedGateInputs.applyIfPending(work);
+        if (pending.isPresent()) {
+            return pending.get();
+        }
         ownedWorkspace.requireInitialReady(work);
         var plan = new AttemptPlan(attempt.getId(), attempt.getNodeKind(), attempt.getAttemptNo(), null);
         var started = commitOwnedAttempt(nodeExecutionTxService, work, plan, null);

@@ -213,7 +213,7 @@ public class GateSubmissionValidator {
         }
     }
 
-    private String artifactCompositeKey(String artifactKey, String path, String scope) {
+    public String artifactCompositeKey(String artifactKey, String path, String scope) {
         String key = artifactKey == null ? "" : artifactKey.trim().isEmpty() ? "" : artifactKey.trim();
         String p = path == null ? "" : path.trim().isEmpty() ? "" : path.trim();
         return String.join("::", key, p, artifactPathResolver.defaultScope(scope));

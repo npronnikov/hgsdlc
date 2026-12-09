@@ -1245,6 +1245,27 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(expectedSha, commands.get(0).path("files").get(0).path("expected_previous_sha").asText());
         submission.put("comment", "modified body");
         assertEquals(409, submitInput.call().getResponse().getStatus());
+
+        var prior = registry.findByWorkerId(worker.workerId()).orElseThrow().registration();
+        var replacement = new Identity(worker.workerId(), UUID.randomUUID());
+        assertTrue(registry.replaceStarting(new Registration(replacement, prior.endpoint(), prior.workspaceRoot(),
+                prior.executionProfileKey(), prior.capacity()), worker.incarnationId()));
+        jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = 17 WHERE worker_id = ?", worker.workerId());
+        assertTrue(registry.markReady(replacement, 17));
+        var pending = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
+        assertTrue(steps.processOwnedExecutionStep(pending, null, null));
+        assertFalse(steps.processOwnedExecutionStep(pending, null, null));
+        assertEquals(answer, Files.readString(path));
+        assertNull(jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, runId));
+        assertEquals("complete", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
+        var applied = jdbcTemplate.queryForMap("SELECT status, payload_json FROM gate_instances WHERE id = ?", gateId);
+        assertEquals("SUBMITTED", applied.get("status"));
+        var history = objectMapper.readTree((String) applied.get("payload_json")).path("worker_commands");
+        assertEquals(commandId.toString(), history.get(0).path("command_id").asText());
+        assertEquals("APPLIED", history.get(0).path("status").asText());
+        assertEquals("SUCCEEDED", jdbcTemplate.queryForObject("""
+                SELECT status FROM node_executions WHERE run_id = ? AND node_id = 'input'
+                """, String.class, runId));
     }
 
     @Test
