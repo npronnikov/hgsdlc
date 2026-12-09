@@ -71,12 +71,11 @@ class WorkerRuntimeCompositionTest {
         var settings = mock(SystemSettingStore.class);
         var startupRecovery = mock(OwnedRunStartupRecovery.class);
         var platform = mock(ManagedProcessController.PlatformProcessGroups.class);
-        when(settings.getAcpMaxLiveProcesses()).thenReturn(2);
         when(settings.findSetting(REVISION_SETTING)).thenReturn(setting("17"));
         when(registry.insertStarting(any())).thenReturn(true);
         when(registry.markReady(identity, 17)).thenReturn(true);
         when(startupRecovery.reconcileBeforeReady(identity)).thenReturn(true);
-        var registration = new Registration(identity, ENDPOINT, volume.toRealPath().toString(), PROFILE, 2);
+        var registration = new Registration(identity, ENDPOINT, volume.toRealPath().toString(), PROFILE, 0);
         var applied = new AtomicLong(-1);
         when(registry.findByWorkerId(identity.workerId())).thenAnswer(call -> Optional.of(
                 new Entry(registration, State.STARTING, Instant.now(), applied.get(), false, false, null)));
@@ -90,8 +89,8 @@ class WorkerRuntimeCompositionTest {
             var processes = new WorkerRunProcesses(lease, volumeId, identity, new ManagedProcessController(tickets, platform));
             var resources = new WorkerProcessConfiguration.WorkerProcessResources(volume.toRealPath(), lease, processes);
             var wiring = new WorkerRuntimeConfiguration();
-            var session = wiring.workerRegistrationSession(resources, ENDPOINT, PROFILE, registry, settings);
-            var lifecycle = wiring.workerRuntimeLifecycle(session, processes, startupRecovery, registry, settings);
+            var session = wiring.workerRegistrationSession(resources, ENDPOINT, PROFILE, registry);
+            var lifecycle = wiring.workerRuntimeLifecycle(session, processes, startupRecovery, registry, settings, mock(WorkerSettingsApplier.class));
             var tasks = new ArrayDeque<Runnable>();
             var workspace = mock(OwnedRunWorkspacePreparation.class);
             var steps = mock(RunStepService.class);

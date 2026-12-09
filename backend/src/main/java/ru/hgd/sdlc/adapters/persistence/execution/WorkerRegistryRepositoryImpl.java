@@ -55,6 +55,28 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     }
 
     @Override
+    public boolean recordSettingsApplied(Identity identity, long revision, int capacity) {
+        return jdbc.update("""
+                UPDATE run_workers SET settings_applied_revision = :revision, capacity = :capacity,
+                    settings_apply_json = jsonb_build_object('schema_version', 1,
+                        'revision', CAST(:revision AS bigint), 'applied_at', clock_timestamp())::text
+                WHERE worker_id = :workerId AND incarnation_id = :incarnationId
+                    AND settings_applied_revision < :revision
+                """, parameters(identity).addValue("revision", revision).addValue("capacity", capacity)) == 1;
+    }
+
+    @Override
+    public boolean recordSettingsApplyFailure(Identity identity, long revision) {
+        return jdbc.update("""
+                UPDATE run_workers SET settings_apply_json = jsonb_build_object('schema_version', 1,
+                    'revision', CAST(:revision AS bigint), 'failed_at', clock_timestamp(),
+                    'error', 'SETTINGS_APPLY_FAILED')::text
+                WHERE worker_id = :workerId AND incarnation_id = :incarnationId
+                    AND settings_applied_revision < :revision
+                """, parameters(identity).addValue("revision", revision)) == 1;
+    }
+
+    @Override
     public boolean markReady(Identity identity, long revision) {
         return jdbc.update("""
                 UPDATE run_workers SET state = 'READY', last_heartbeat_at = clock_timestamp()

@@ -37,6 +37,7 @@ class OwnedRunApiConfiguration {
     }
 
     @Bean
+    @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "api")
     ApplicationListener<ApplicationReadyEvent> apiLaunchAdmission(RuntimeStartupAdmission admission) {
         return event -> admission.applicationReady();
     }
@@ -44,7 +45,7 @@ class OwnedRunApiConfiguration {
     static final class ApiRole implements Condition {
         @Override
         public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
-            return ApplicationRole.read(context.getEnvironment()) == ApplicationRole.API;
+            return ApplicationRole.read(context.getEnvironment()) != ApplicationRole.WORKER;
         }
     }
 }

@@ -19,15 +19,19 @@ final class WorkerRuntimeLifecycle implements ApplicationRunner {
     private final OwnedRunStartupRecovery recovery;
     private final WorkerRegistryRepository registry;
     private final WorkerExecutionSettings settings;
+    private final WorkerSettingsApplier applier;
     private boolean starting;
+    private volatile boolean registered;
 
     WorkerRuntimeLifecycle(WorkerRegistrationSession registration, WorkerRunProcesses processes,
-            OwnedRunStartupRecovery recovery, WorkerRegistryRepository registry, WorkerExecutionSettings settings) {
+            OwnedRunStartupRecovery recovery, WorkerRegistryRepository registry, WorkerExecutionSettings settings,
+            WorkerSettingsApplier applier) {
         this.registration = registration;
         this.processes = processes;
         this.recovery = recovery;
         this.registry = registry;
         this.settings = settings;
+        this.applier = applier;
     }
 
     @Override
@@ -35,7 +39,15 @@ final class WorkerRuntimeLifecycle implements ApplicationRunner {
         registration.registerStarting();
         processes.recoverPreviousLaunches(PROCESS_STOP_TIMEOUT);
         starting = true;
-        publishReadyIfSettingsApplied();
+        registered = true;
+        refreshSettings();
+    }
+
+    void refreshSettings() {
+        if (registered) {
+            applier.refresh();
+            publishReadyIfSettingsApplied();
+        }
     }
 
     synchronized void publishReadyIfSettingsApplied() {
@@ -56,6 +68,7 @@ final class WorkerRuntimeLifecycle implements ApplicationRunner {
     @EventListener(ContextClosedEvent.class)
     synchronized void beginDrain() {
         starting = false;
+        registered = false;
         registration.beginShutdown();
     }
 }

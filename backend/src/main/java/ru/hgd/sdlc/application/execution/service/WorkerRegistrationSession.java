@@ -22,6 +22,7 @@ public class WorkerRegistrationSession {
     private final BooleanSupplier ownsWorkspace;
     private final BooleanSupplier previousWritersGone;
     private Phase phase = Phase.NEW;
+    private Integer appliedCapacity;
 
     public WorkerRegistrationSession(String workerId, URI endpoint, String workspaceRoot, String executionProfileKey,
             WorkerRegistryRepository registry, IntSupplier capacity, BooleanSupplier ownsWorkspace,
@@ -85,11 +86,25 @@ public class WorkerRegistrationSession {
         return true;
     }
 
+    public synchronized boolean acknowledgeSettings(long revision, int newCapacity) {
+        if ((phase != Phase.STARTING && phase != Phase.ACTIVE) || !checkWorkspace()) {
+            return false;
+        }
+        if (!registry.recordSettingsApplied(identity(), revision, newCapacity)) {
+            var current = registry.findByWorkerId(identity().workerId()).orElse(null);
+            if (!isCurrent(current) || current.settingsAppliedRevision() != revision) {
+                return false;
+            }
+        }
+        appliedCapacity = newCapacity;
+        return true;
+    }
+
     public synchronized boolean heartbeat() {
         if (phase == Phase.NEW || phase == Phase.LOST || !checkWorkspace()) {
             return false;
         }
-        if (registry.heartbeat(identity(), capacity.getAsInt())) {
+        if (registry.heartbeat(identity(), appliedCapacity == null ? capacity.getAsInt() : appliedCapacity)) {
             return true;
         }
         phase = Phase.LOST;

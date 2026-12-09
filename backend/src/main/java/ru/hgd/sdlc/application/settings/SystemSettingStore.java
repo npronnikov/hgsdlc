@@ -16,6 +16,8 @@ import java.util.stream.Collectors;
 @Component
 @RequiredArgsConstructor
 public class SystemSettingStore {
+    public static final String SETTINGS_REVISION_KEY = "_internal.settings_revision";
+    public static final String EXECUTION_PROFILES_KEY = "_internal.execution_profiles";
 
     private static final String DEFAULT_WORKSPACE_ROOT = "/tmp/workspace";
     private static final String DEFAULT_CODING_AGENT = "qwen";
@@ -516,8 +518,22 @@ public class SystemSettingStore {
         return repository.save(setting);
     }
 
+    SystemSetting lockExecutionRevision() {
+        return repository.lockById(SETTINGS_REVISION_KEY)
+                .orElseThrow(() -> new IllegalStateException("Execution settings revision is unavailable"));
+    }
+
+    void advanceExecutionRevision(SystemSetting revision, String actorId) {
+        long next = Math.incrementExact(ExecutionSettingsRevisions.parse(revision));
+        revision.setSettingValue(Long.toString(next));
+        revision.setUpdatedAt(Instant.now());
+        revision.setUpdatedBy(actorId == null || actorId.isBlank() ? "system" : actorId);
+        repository.save(revision);
+    }
+
     public Map<String, SystemSetting> loadAll() {
         return repository.findAll().stream()
+                .filter(setting -> !setting.getSettingKey().startsWith("_internal."))
                 .collect(Collectors.toMap(SystemSetting::getSettingKey, s -> s));
     }
 

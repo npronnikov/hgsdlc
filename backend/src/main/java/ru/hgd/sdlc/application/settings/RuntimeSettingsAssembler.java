@@ -1,8 +1,10 @@
 package ru.hgd.sdlc.application.settings;
 
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import lombok.RequiredArgsConstructor;
 
@@ -21,6 +23,12 @@ public class RuntimeSettingsAssembler {
     private final AgentTemplateLoader agentTemplateLoader;
     private final ScmProviderConfigService scmProviderConfigService;
     private final ApplicationEventPublisher eventPublisher;
+    @Value("${hgsdlc.worker.enabled:false}")
+    private boolean ownedWorkerEnabled;
+
+    @Value("${hgsdlc.application.role:standalone}")
+    private String applicationRole;
+
     private final java.util.concurrent.locks.ReentrantLock runtimeUpdateLock = new java.util.concurrent.locks.ReentrantLock();
 
     /** Like ACP admission, runtime coordination is local to this application instance. */
@@ -225,6 +233,7 @@ public class RuntimeSettingsAssembler {
     ) {
         Runnable unlock = lockRuntimeUpdate();
         try {
+            SystemSetting revision = lockRevisionInTransaction();
             SettingsService.RuntimeSettings before = readRuntimeSettingsSnapshot();
             int total = acpMaxLiveProcesses == null ? before.acpMaxLiveProcesses() : normalizer.normalizeAcpMaxLiveProcesses(acpMaxLiveProcesses);
             int assistant = assistantMaxSessions == null ? before.assistantMaxSessions() : normalizer.normalizeAssistantMaxSessions(assistantMaxSessions);
@@ -370,9 +379,10 @@ public class RuntimeSettingsAssembler {
                     loginShellEnabledSetting, benchJudgeFlowSetting
             );
 
+            advanceRevision(revision, actorId);
             SettingsService.RuntimeSettings updated = readRuntimeSettingsSnapshot();
             boolean modelCatalogChanged = !modelCatalogBefore.equals(ModelCatalogFingerprint.from(updated));
-            if (eventPublisher != null) {
+            if (eventPublisher != null && (!ownedWorkerEnabled || "api".equalsIgnoreCase(applicationRole.trim()))) {
                 eventPublisher.publishEvent(new RuntimeSettingsUpdatedEvent(modelCatalogChanged,
                         new AcpCapacityLimits(updated.acpMaxLiveProcesses(), updated.assistantMaxSessions(), updated.benchmarkMaxSessions())));
             }
@@ -398,6 +408,7 @@ public class RuntimeSettingsAssembler {
             String localGitEmail,
             String actorId
     ) {
+        SystemSetting revision = lockRevisionInTransaction();
         String resolvedCatalogRepoUrl = catalogRepoUrl == null
                 ? currentSettingValue(SettingsService.CATALOG_REPO_URL_KEY)
                 : catalogRepoUrl.trim();
@@ -472,7 +483,20 @@ public class RuntimeSettingsAssembler {
         systemSettingStore.upsert(SettingsService.GIT_LOCAL_IDENTITY_EMAIL_KEY,
                 resolvedLocalGitEmail, actorId);
 
+        advanceRevision(revision, actorId);
         return readRuntimeSettingsSnapshot();
+    }
+
+    private SystemSetting lockRevisionInTransaction() {
+        return TransactionSynchronizationManager.isActualTransactionActive()
+                ? systemSettingStore.lockExecutionRevision() : null;
+    }
+
+    private void advanceRevision(SystemSetting revision, String actorId) {
+        if (revision != null) {
+            systemSettingStore.advanceExecutionRevision(revision, actorId);
+            eventPublisher.publishEvent(new ExecutionSettingsChangedEvent());
+        }
     }
 
     private UUID uuidOrNull(String value) {

@@ -71,7 +71,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
                 "hgsdlc.worker.execution-profile-key=split-http"})
 class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
     private static final String SCHEMA = "classpath:db/changelog/test-worker-execution-v2-schema.yaml";
-    private static final long SETTINGS_REVISION = 17;
     private static final String OWNER_FILE = "main/owner.txt";
 
     @Container
@@ -104,7 +103,6 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         String remote = initGitRemoteRepoOnce().toUri().toString();
         Path apiWorkspace = tempDir.resolve("api-workspace");
         configureRuntime(apiWorkspace, remote);
-        setting("_internal.settings_revision", Long.toString(SETTINGS_REVISION));
         setting("runtime.worker.queue-poll-interval", "1h");
         setting("runtime.worker.registry-refresh-interval", "1d");
         var team = createTeam("split worker");
@@ -276,17 +274,15 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                             "--hgsdlc.worker.execution-profile-key=split-http",
                             "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port);
             var registration = context.getBean(WorkerRegistrationSession.class);
-            assertThat(registry.findByWorkerId(name).orElseThrow().state()).isEqualTo(State.STARTING);
-            assertThat(registration.acceptsWork()).isFalse();
             assertThat(context.getBean(RunActivityRegistry.class)).isSameAs(processes.activities());
-            // Supply the F1 acknowledgement explicitly in this fixture, for this incarnation only.
-            assertThat(jdbcTemplate.update("""
-                    UPDATE run_workers SET settings_applied_revision = ?
-                    WHERE worker_id = ? AND incarnation_id = ? AND state = 'STARTING'
-                    """, SETTINGS_REVISION, name, identity.incarnationId())).isEqualTo(1);
-            context.getBean(WorkerRuntimeLifecycle.class).publishReadyIfSettingsApplied();
             assertThat(registration.acceptsWork()).isTrue();
-            assertThat(registry.findByWorkerId(name).orElseThrow().state()).isEqualTo(State.READY);
+            var registered = registry.findByWorkerId(name).orElseThrow();
+            assertThat(registered.state()).isEqualTo(State.READY);
+            assertThat(registered.settingsAppliedRevision()).isEqualTo(jdbcTemplate.queryForObject("""
+                    SELECT CAST(setting_value AS BIGINT) FROM system_settings
+                    WHERE setting_key = '_internal.settings_revision'
+                    """, Long.class));
+            assertThat(registered.settingsApplyJson()).contains("applied_at");
             return new WorkerNode(context, identity, root, lease);
         } catch (Exception | Error failure) {
             if (context != null) {

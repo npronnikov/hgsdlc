@@ -17,6 +17,10 @@ public class SettingsRepositoryImpl implements SettingsRepository {
         return repository.findById(key);
     }
     @Override
+    public Optional<SystemSetting> lockById(String key) {
+        return repository.lockById(key);
+    }
+    @Override
     public boolean existsById(String key) {
         return repository.existsById(key);
     }

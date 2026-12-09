@@ -8,6 +8,8 @@ import java.util.Optional;
 public interface SettingsRepository {
     Optional<SystemSetting> findById(String key);
 
+    Optional<SystemSetting> lockById(String key);
+
     boolean existsById(String key);
 
     SystemSetting save(SystemSetting setting);

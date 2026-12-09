@@ -1,0 +1,151 @@
+package ru.hgd.sdlc.bootstrap;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationContext;
+import org.springframework.http.MediaType;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpCapacityScheduler;
+import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
+import ru.hgd.sdlc.application.execution.RuntimeRecoveryInitializer;
+import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
+import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupJob;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@EnabledOnOs(OS.MAC)
+@Testcontainers(disabledWithoutDocker = true)
+@ActiveProfiles("test")
+@AutoConfigureMockMvc
+@DirtiesContext
+@SpringBootTest(classes = HgdSdlcApplication.class, properties = {
+        "hgsdlc.worker.enabled=true", "hgsdlc.worker.id=standalone-test",
+        "hgsdlc.worker.execution-profile-key=local", "hgsdlc.worker.endpoint=http://127.0.0.1:8080"
+})
+class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
+    private static final UUID VOLUME_ID = UUID.randomUUID();
+
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    @TempDir
+    static Path volume;
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) throws IOException {
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), VOLUME_ID.toString());
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.liquibase.change-log",
+                () -> "classpath:db/changelog/test-worker-execution-v2-schema.yaml");
+        registry.add("hgsdlc.worker.workspace-root", volume::toString);
+        registry.add("hgsdlc.worker.workspace-volume-id", VOLUME_ID::toString);
+    }
+
+    @Autowired
+    WorkerRegistryRepository registry;
+
+    @Autowired
+    WorkerProcessConfiguration.WorkerProcessResources resources;
+
+    @Autowired
+    ApplicationContext context;
+
+    @Test
+    void publicLaunchAndStopUseTheEmbeddedOwnerAndManagedProcess() throws Exception {
+        assertThat(context.getBeansOfType(RuntimeRecoveryInitializer.class)).isEmpty();
+        assertThat(context.getBeansOfType(AcpCapacityScheduler.class)).isEmpty();
+        assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).isEmpty();
+        assertThat(context.getBeansOfType(RunWorkspaceCleanupJob.class)).isEmpty();
+        var identity = resources.processes().identity();
+        assertThat(registry.findByWorkerId(identity.workerId()).orElseThrow().state()).isEqualTo(State.READY);
+        var remote = initGitRemoteRepoOnce().toUri().toString();
+        configureRuntime(volume, remote);
+        Long desired = jdbcTemplate.queryForObject("""
+                SELECT CAST(setting_value AS BIGINT) FROM system_settings
+                WHERE setting_key = '_internal.settings_revision'
+                """, Long.class);
+        await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(registry.findByWorkerId(identity.workerId()).orElseThrow().settingsAppliedRevision())
+                        .isEqualTo(desired));
+        var project = createProject(remote);
+        var flow = createPublishedFlow("owned-standalone", runningCommandFlow(), "command");
+        String token = "Bearer " + loginFresh("admin", "admin");
+        String response = mockMvc.perform(post("/api/runs").header("Authorization", token)
+                        .header("Idempotency-Key", UUID.randomUUID())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("project_id", project.getId(),
+                                "flow_canonical_name", flow.getCanonicalName(), "feature_request", "Exercise owned Stop",
+                                "ai_session_mode", "isolated_attempt_sessions", "publish_mode", "local"))))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        UUID runId = UUID.fromString(objectMapper.readTree(response).path("data").path("run_id").asText());
+        var tickets = new LaunchTicketStore(resources.lease().launchDirectory(), VOLUME_ID,
+                identity.workerId(), objectMapper);
+
+        try {
+            await().atMost(Duration.ofSeconds(15)).until(() -> tickets.readAll().stream()
+                    .anyMatch(ticket -> ticket.runId().equals(runId) && ticket.incarnationId().equals(identity.incarnationId())
+                            && ticket.workingDirectory().startsWith(resources.root())));
+            assertThat(jdbcTemplate.queryForObject("SELECT worker_id FROM runs WHERE id = ?", String.class, runId))
+                    .isEqualTo(identity.workerId());
+        } finally {
+            mockMvc.perform(post("/api/runs/{runId}/cancel", runId).header("Authorization", token))
+                    .andExpect(status().isAccepted());
+            waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.CANCELLED);
+        }
+        assertThat(tickets.readAll()).noneMatch(ticket -> ticket.runId().equals(runId));
+    }
+
+    private String runningCommandFlow() {
+        return """
+                id: owned-standalone
+                version: "1.0"
+                canonical_name: owned-standalone@1.0
+                title: Owned standalone test
+                status: published
+                start_node_id: command
+                failure_node_id: complete
+                nodes:
+                  - id: command
+                    title: Run until Stop
+                    type: command
+                    instruction: exec sleep 120
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success: {transition: complete}
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """;
+    }
+}

@@ -1,18 +1,22 @@
 package ru.hgd.sdlc.bootstrap;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Condition;
 import org.springframework.context.annotation.ConditionContext;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.scheduling.config.ScheduledTaskRegistrar;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
@@ -31,6 +35,7 @@ import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.service.WorkerRuntimeSchedule;
+import ru.hgd.sdlc.application.settings.ExecutionSettingsRevisions;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.bootstrap.WorkerProcessConfiguration.WorkerProcessResources;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -43,25 +48,34 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
+
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "hgsdlc.worker.enabled", havingValue = "true")
-@Conditional(WorkerRuntimeConfiguration.WorkerRole.class)
+@Conditional(WorkerRuntimeConfiguration.RuntimeRole.class)
 @Import(OwnedRunStopService.class)
 class WorkerRuntimeConfiguration {
     @Bean
     WorkerRegistrationSession workerRegistrationSession(WorkerProcessResources resources,
             @Value("${hgsdlc.worker.endpoint}") URI endpoint,
             @Value("${hgsdlc.worker.execution-profile-key}") String executionProfile,
-            WorkerRegistryRepository registry, SystemSettingStore settings) {
+            WorkerRegistryRepository registry) {
         return new WorkerRegistrationSession(resources.processes().identity(), endpoint, resources.root().toString(),
-                executionProfile, registry, settings::getAcpMaxLiveProcesses, resources.lease()::isHeld,
+                executionProfile, registry, () -> 0, resources.lease()::isHeld,
                 resources.processes()::previousWritersGone);
     }
 
     @Bean
     WorkerRuntimeLifecycle workerRuntimeLifecycle(WorkerRegistrationSession session, WorkerRunProcesses processes,
-            OwnedRunStartupRecovery recovery, WorkerRegistryRepository registry, SystemSettingStore settings) {
-        return new WorkerRuntimeLifecycle(session, processes, recovery, registry, new WorkerExecutionSettings(settings));
+            OwnedRunStartupRecovery recovery, WorkerRegistryRepository registry, SystemSettingStore settings,
+            WorkerSettingsApplier applier) {
+        return new WorkerRuntimeLifecycle(session, processes, recovery, registry, new WorkerExecutionSettings(settings),
+                applier);
+    }
+
+    @Bean
+    WorkerSettingsApplier workerSettingsApplier(ExecutionSettingsRevisions revisions, WorkerRegistrationSession session,
+            WorkerRegistryRepository registry, ApplicationEventPublisher listeners) {
+        return new WorkerSettingsApplier(revisions, session, registry, listeners);
     }
 
     @Bean
@@ -91,6 +105,12 @@ class WorkerRuntimeConfiguration {
     }
 
     @Bean
+    @Primary
+    RunWorkerAdapter localOwnedRunWakeAdapter(ObjectProvider<OwnedRunDispatcher> dispatchers) {
+        return runId -> dispatchers.getObject().wake(runId);
+    }
+
+    @Bean
     WorkerRouteDirectory workerRouteDirectory(WorkerRegistryRepository registry) {
         return new WorkerRouteDirectory(registry);
     }
@@ -105,20 +125,26 @@ class WorkerRuntimeConfiguration {
 
     @Bean
     ScheduledTaskRegistrar ownedWorkerTimers(SystemSettingStore settings, WorkerRegistryRepository registry,
-            WorkerRegistrationSession session, OwnedRunDispatcher dispatcher, WorkerRuntimeLifecycle lifecycle,
-            WorkerRouteDirectory routes, FailureSnapshotOwnerRecovery snapshots) {
+            WorkerRegistrationSession session, OwnedRunDispatcher dispatcher, WorkerRouteDirectory routes,
+            FailureSnapshotOwnerRecovery snapshots) {
         var tasks = new OwnedWorkerTimers();
         var schedule = new WorkerRuntimeSchedule(settings, registry, routes);
-        schedule.registerWorkerTasks(tasks, session, dispatcher, lifecycle::publishReadyIfSettingsApplied);
+        schedule.registerWorkerTasks(tasks, session, dispatcher);
         schedule.registerFailureSnapshotRecovery(tasks, snapshots::recover);
         schedule.registerRouteRefresh(tasks);
         return tasks;
     }
 
-    static final class WorkerRole implements Condition {
+    @Bean
+    WorkerSettingsPolling workerSettingsPolling(WorkerRuntimeLifecycle lifecycle, SystemSettingStore settings,
+            @Value("${hgsdlc.worker.settings-poll-interval:60s}") String pollInterval) {
+        return new WorkerSettingsPolling(lifecycle::refreshSettings, settings, pollInterval);
+    }
+
+    static final class RuntimeRole implements Condition {
         @Override
         public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
-            return ApplicationRole.read(context.getEnvironment()) == ApplicationRole.WORKER;
+            return ApplicationRole.read(context.getEnvironment()) != ApplicationRole.API;
         }
     }
 

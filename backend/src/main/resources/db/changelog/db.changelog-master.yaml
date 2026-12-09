@@ -267,3 +267,5 @@ databaseChangeLog:
       file: db/changelog/136-run-artifact-review-comments.sql
   - include:
       file: db/changelog/137-run-execution-column-cleanup.sql
+  - include:
+      file: db/changelog/139-execution-settings-revision.sql

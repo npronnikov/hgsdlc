@@ -1,0 +1,98 @@
+package ru.hgd.sdlc.bootstrap;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.InitializingBean;
+import org.springframework.boot.convert.DurationStyle;
+import org.springframework.transaction.event.TransactionalEventListener;
+import ru.hgd.sdlc.application.settings.ExecutionSettingsChangedEvent;
+import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.domain.settings.SystemSetting;
+
+import java.time.Duration;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+final class WorkerSettingsPolling implements InitializingBean, AutoCloseable {
+    private static final Logger log = LoggerFactory.getLogger(WorkerSettingsPolling.class);
+    private static final String POLL_INTERVAL_KEY = "runtime.worker.settings-poll-interval";
+
+    private final Runnable refresh;
+    private final SystemSettingStore settings;
+    private final Duration defaultInterval;
+    private final ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(
+            1, Thread.ofPlatform().name("owned-worker-settings-", 0).factory());
+    private final AtomicBoolean refreshQueued = new AtomicBoolean();
+    private ScheduledFuture<?> nextPoll;
+
+    WorkerSettingsPolling(Runnable refresh, SystemSettingStore settings, String defaultInterval) {
+        this.refresh = refresh;
+        this.settings = settings;
+        this.defaultInterval = DurationStyle.detectAndParse(defaultInterval);
+        if (this.defaultInterval.toMillis() <= 0) {
+            throw new IllegalArgumentException("Worker settings poll interval must be positive");
+        }
+        timer.setRemoveOnCancelPolicy(true);
+    }
+
+    @Override
+    public void afterPropertiesSet() {
+        requestRefresh();
+    }
+
+    @TransactionalEventListener
+    void refreshAfterCommit(ExecutionSettingsChangedEvent event) {
+        requestRefresh();
+    }
+
+    void requestRefresh() {
+        if (refreshQueued.compareAndSet(false, true)) {
+            try {
+                timer.execute(() -> {
+                    refreshQueued.set(false);
+                    if (nextPoll != null) {
+                        nextPoll.cancel(false);
+                    }
+                    poll();
+                });
+            } catch (RejectedExecutionException stopped) {
+                refreshQueued.set(false);
+            }
+        }
+    }
+
+    private void poll() {
+        try {
+            refresh.run();
+        } catch (RuntimeException failure) {
+            log.warn("Worker settings refresh deferred ({})", failure.getClass().getSimpleName());
+        } finally {
+            if (!timer.isShutdown()) {
+                nextPoll = timer.schedule(this::poll, interval().toMillis(), TimeUnit.MILLISECONDS);
+            }
+        }
+    }
+
+    private Duration interval() {
+        try {
+            return settings.findSetting(POLL_INTERVAL_KEY)
+                    .map(SystemSetting::getSettingValue)
+                    .map(String::trim)
+                    .filter(value -> !value.isEmpty())
+                    .map(DurationStyle::detectAndParse)
+                    .filter(duration -> duration.toMillis() > 0)
+                    .orElse(defaultInterval);
+        } catch (RuntimeException failure) {
+            log.warn("Using default duration for {} ({})", POLL_INTERVAL_KEY, failure.getClass().getSimpleName());
+            return defaultInterval;
+        }
+    }
+
+    @Override
+    public void close() {
+        timer.shutdownNow();
+    }
+}

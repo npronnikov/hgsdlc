@@ -57,6 +57,10 @@ public interface WorkerRegistryRepository {
     /** The caller must already hold the exclusive workspace lease for the replacement. */
     boolean replaceStarting(Registration registration, UUID expectedIncarnationId);
 
+    boolean recordSettingsApplied(Identity identity, long revision, int capacity);
+
+    boolean recordSettingsApplyFailure(Identity identity, long revision);
+
     boolean markReady(Identity identity, long revision);
 
     boolean heartbeat(Identity identity, int capacity);

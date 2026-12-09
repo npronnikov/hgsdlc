@@ -20,7 +20,6 @@ public class WorkerRuntimeSchedule {
         HEARTBEAT("heartbeat-interval", 60),
         QUEUE_POLL("queue-poll-interval", 30),
         STALE_AFTER("heartbeat-stale-after", 120),
-        SETTINGS_POLL("settings-poll-interval", 60),
         ROUTE_REFRESH("registry-refresh-interval", 60);
 
         private final String key;
@@ -45,17 +44,9 @@ public class WorkerRuntimeSchedule {
 
     public void registerWorkerTasks(ScheduledTaskRegistrar tasks, WorkerRegistrationSession session,
             OwnedRunDispatcher dispatcher) {
-        registerWorkerTasks(tasks, session, dispatcher, null);
-    }
-
-    public void registerWorkerTasks(ScheduledTaskRegistrar tasks, WorkerRegistrationSession session,
-            OwnedRunDispatcher dispatcher, Runnable checkReadiness) {
         tasks.addTriggerTask(session::heartbeat, delayAfterCompletion(Interval.HEARTBEAT));
         tasks.addTriggerTask(() -> dispatcher.poll(PAGE_SIZE), delayAfterCompletion(Interval.QUEUE_POLL));
         tasks.addTriggerTask(this::sweepStaleHeartbeats, delayAfterCompletion(Interval.HEARTBEAT));
-        if (checkReadiness != null) {
-            tasks.addTriggerTask(checkReadiness, delayAfterCompletion(Interval.SETTINGS_POLL));
-        }
     }
 
     public void registerFailureSnapshotRecovery(ScheduledTaskRegistrar tasks, Runnable recover) {

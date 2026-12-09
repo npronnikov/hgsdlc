@@ -5,10 +5,8 @@ import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import java.util.OptionalLong;
 
 record WorkerExecutionSettings(SystemSettingStore settings) {
-    private static final String SETTINGS_REVISION = "_internal.settings_revision";
-
     OptionalLong revision() {
-        var setting = settings.findSetting(SETTINGS_REVISION);
+        var setting = settings.findSetting(SystemSettingStore.SETTINGS_REVISION_KEY);
         if (setting.isEmpty()) {
             return OptionalLong.empty();
         }

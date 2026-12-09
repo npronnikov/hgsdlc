@@ -168,7 +168,7 @@ public abstract class RuntimeIntegrationTestBase {
                 "DELETE FROM projects",
                 "DELETE FROM scm_providers",
                 "DELETE FROM idempotency_keys",
-                "DELETE FROM system_settings"
+                "DELETE FROM system_settings WHERE setting_key NOT IN ('_internal.settings_revision', '_internal.execution_profiles')"
         );
         jdbcTemplate.batchUpdate(statements.toArray(new String[0]));
     }
