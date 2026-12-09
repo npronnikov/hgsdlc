@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
@@ -302,6 +303,37 @@ public class RunStepService {
         }
         failRun(run, ex.errorCode, ex.getMessage());
         return false;
+    }
+
+    /** Advances an AI position from the dispatcher's per-Run writer registration. */
+    @Transactional(propagation = Propagation.NEVER)
+    public boolean processOwnedAiStep(RunWork work, OwnedAcpAttemptStart starter, OwnedAcpClarification clarification) {
+        var owned = workerQueue.findOwnedRun(new Identity(work.workerId(), work.incarnationId()), work.runId());
+        if (owned.filter(row -> row.status() == RunStatus.QUEUED && work.equals(row.fence())).isEmpty()) {
+            return false;
+        }
+        var run = getRunEntity(work.runId());
+        if (run.getResourceVersion() != work.resourceVersion()) {
+            return false;
+        }
+        var node = requireNode(parseFlowSnapshot(run), work.nodeId());
+        if (!NodeKind.AI.equals(normalizeNodeKind(node))) {
+            return false;
+        }
+        try {
+            if (run.getQueuedGateId() != null) {
+                var attempt = nodeExecutionRepository.findByIdAndRunId(work.attemptId(), work.runId()).orElseThrow();
+                return aiNodeExecutionService.continueOwned(this, clarification, work, run.getQueuedGateId(), run,
+                        node, attempt);
+            }
+            int nextAttempt = nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(),
+                    node.getId()).map(NodeExecutionEntity::getAttemptNo).orElse(0) + 1;
+            var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(run.getId())
+                    .nodeId(node.getId()).nodeKind(NodeKind.AI).attemptNo(nextAttempt).build();
+            return aiNodeExecutionService.executeOwned(this, starter, work, run, node, attempt);
+        } catch (AcpProcessLimitReachedException | CapacityUnavailableException capacity) {
+            return false;
+        }
     }
 
     /** Resolves retry on the owner while its per-Run writer registration is held. */

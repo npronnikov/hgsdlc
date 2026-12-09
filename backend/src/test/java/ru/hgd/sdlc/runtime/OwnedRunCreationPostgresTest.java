@@ -1319,9 +1319,11 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Test
     @EnabledOnOs(OS.MAC)
     void nativeAcpPeerReceivesPromptOnlyAfterItsAttemptCommits() throws Exception {
+        settingsService.updateRuntimeCodingAgent("qwen", "test");
         flow = createNativeAdjacentAiFlow();
         Path peer = tempDir.resolve("acp-commit-peer");
-        settingsService.updateRuntimeAgentLaunchCommand("qwen", AcpShellFixture.command(peer, "prompt-ok"), "test");
+        settingsService.updateRuntimeAgentLaunchCommand("qwen",
+                AcpShellFixture.command(peer, "prompt-ok", "e2e-default"), "test");
 
         var worker = new Identity("worker-1", UUID.randomUUID());
         UUID instanceId = UUID.randomUUID();
@@ -1357,10 +1359,6 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             WorkerRunProcesses processes, AcpProcessManager manager, UUID runId) throws Exception {
         var created = queue.findOwnedRun(worker, runId).orElseThrow().fence();
         assertTrue(preparation.prepare(created));
-        var run = runRepository.findById(runId).orElseThrow();
-        var flow = objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class);
-        var root = Path.of(run.getWorkspaceRoot());
-        Path prompt = Files.writeString(root.resolve(".hgsdlc/fixture-prompt.md"), "Check this change.");
         var adapter = spy(new AcpRuntimeAdapter(manager, settingsService, objectMapper));
         doAnswer(call -> {
             List<String> methods = acpMethods(peer);
@@ -1373,29 +1371,21 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         }).when(adapter).prompt(any());
 
         var starter = new OwnedAcpAttemptStart(adapter, nodeTransactions, preparation, checkpoints);
+        var clarification = new OwnedAcpClarification(clarifications, queue, manager, adapter);
         var executor = new ArrayDeque<Runnable>();
         List<UUID> completed = new java.util.ArrayList<>();
         var dispatcher = new OwnedRunDispatcher(worker, queue, registration::acceptsWork, executor::add, dispatch -> {
             var work = dispatch.fence();
-            var node = flow.getNodes().stream().filter(candidate -> candidate.getId().equals(work.nodeId()))
-                    .findFirst().orElseThrow();
-            var current = runRepository.findById(runId).orElseThrow();
-            boolean firstNode = "build".equals(node.getId());
-            if (!firstNode) {
+            if (!"build".equals(work.nodeId())) {
+                var current = runRepository.findById(runId).orElseThrow();
                 var drift = assertThrows(AcpRuntimeException.class, () -> manager.ensureRunProcess(
                         current, "qwen", List.of(), Map.of(), "different-mcp", null));
                 assertEquals("ACP_SECTION_CONFIGURATION_CHANGED", drift.getErrorCode());
             }
-            var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
-                    .nodeId(node.getId()).nodeKind("ai").attemptNo(1).build();
-            var request = new AcpRuntimePort.NodeTurnRequest(current, node, attempt, "qwen", root, prompt,
-                    root.resolve(".hgsdlc/logs/agent.stdout.log"), root.resolve(".hgsdlc/logs/agent.stderr.log"),
-                    "fixture-model", current.getAiSessionMode(), firstNode ? AcpSessionOperation.NEW_SESSION
-                            : AcpSessionOperation.LOAD_SESSION, current.getRunSessionId(), null, null, List.of(), Map.of(), "");
-            var result = starter.execute(work, request).orElseThrow();
-            assertEquals("end_turn", result.result().stopReason());
-            assertTrue(state.completeOwnedNode(result.work(), "on_success", null));
-            completed.add(result.work().attemptId());
+            assertTrue(steps.processOwnedAiStep(work, starter, clarification));
+            completed.add(jdbcTemplate.queryForObject("""
+                    SELECT id FROM node_executions WHERE run_id = ? AND node_id = ? AND status = 'SUCCEEDED'
+                    """, UUID.class, runId, work.nodeId()));
         }, stopped -> fail("Run was not stopped"), processes.activities(), steps::continuesOwnedAiSection);
 
         dispatcher.wake(runId);
@@ -1403,6 +1393,12 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         executor.removeFirst().run();
         assertEquals(2, completed.size());
         assertNotEquals(completed.getFirst(), completed.getLast());
+        assertEquals(2, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE run_id = ? AND event_type = 'agent_invocation_finished'
+                """, Integer.class, runId));
+        String requests = Files.readString(peer.resolve("requests.jsonl"));
+        assertTrue(requests.contains("Prepare the change."));
+        assertTrue(requests.contains("Verify the change."));
         assertEquals(1, executor.size());
         assertEquals("complete", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
         assertEquals(List.of("initialize", "session/new", "qwen/status/session/tasks", "session/prompt",
@@ -1416,6 +1412,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 version: "1.0"
                 canonical_name: native-adjacent-ai@1.0
                 title: Native adjacent AI nodes
+                coding_agent: qwen
                 status: published
                 start_node_id: build
                 nodes:
@@ -1445,7 +1442,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     execution_context: []
                     produced_artifacts: []
                     expected_mutations: []
-                """, "build").getCanonicalName();
+                """, "build", "qwen").getCanonicalName();
     }
 
     private List<String> acpMethods(Path peer) throws Exception {

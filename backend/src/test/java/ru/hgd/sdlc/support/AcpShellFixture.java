@@ -11,6 +11,13 @@ public final class AcpShellFixture {
     }
 
     public static String command(Path directory, String mode) throws IOException {
+        return command(directory, mode, "fixture-model");
+    }
+
+    public static String command(Path directory, String mode, String model) throws IOException {
+        if (!model.matches("[a-zA-Z0-9._/-]+")) {
+            throw new IllegalArgumentException("Invalid fixture model ID");
+        }
         Files.createDirectories(directory);
         Path script = directory.resolve("agent.sh");
         Files.writeString(script, """
@@ -73,7 +80,8 @@ public final class AcpShellFixture {
                 """.formatted(
                 quote(directory.resolve("bash.txt")), quote(directory.resolve("environment.txt")),
                 quote(directory.resolve("pid.txt")), quote(directory.resolve("requests.jsonl")),
-                quote(mode), quote(directory.resolve("release-initialize")), quote(mode), quote(mode)));
+                quote(mode), quote(directory.resolve("release-initialize")), quote(mode), quote(mode))
+                .replace("fixture-model", model));
         return ". " + quote(script);
     }
 

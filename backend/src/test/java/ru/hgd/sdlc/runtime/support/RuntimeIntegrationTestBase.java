@@ -327,14 +327,19 @@ public abstract class RuntimeIntegrationTestBase {
     }
 
     protected FlowVersion createPublishedFlow(String flowId, String flowYaml, String startNodeId) {
-        return createFlowVersion(flowId, flowYaml, startNodeId, FlowStatus.PUBLISHED);
+        return createPublishedFlow(flowId, flowYaml, startNodeId, "codex");
+    }
+
+    protected FlowVersion createPublishedFlow(String flowId, String flowYaml, String startNodeId, String codingAgent) {
+        return createFlowVersion(flowId, flowYaml, startNodeId, FlowStatus.PUBLISHED, codingAgent);
     }
 
     protected FlowVersion createDraftFlow(String flowId, String flowYaml, String startNodeId) {
-        return createFlowVersion(flowId, flowYaml, startNodeId, FlowStatus.DRAFT);
+        return createFlowVersion(flowId, flowYaml, startNodeId, FlowStatus.DRAFT, "codex");
     }
 
-    private FlowVersion createFlowVersion(String flowId, String flowYaml, String startNodeId, FlowStatus status) {
+    private FlowVersion createFlowVersion(String flowId, String flowYaml, String startNodeId, FlowStatus status,
+            String codingAgent) {
         String normalizedFlowYaml = normalizeLegacyFlowYaml(flowYaml, startNodeId);
         String version = "1.0";
         Instant now = Instant.now();
@@ -349,7 +354,7 @@ public abstract class RuntimeIntegrationTestBase {
                 .title(flowId)
                 .description("runtime test flow")
                 .startNodeId(startNodeId)
-                .codingAgent("codex")
+                .codingAgent(codingAgent)
                 .flowYaml(normalizedFlowYaml)
                 .checksum(null)
                 .teamCode("qa")
