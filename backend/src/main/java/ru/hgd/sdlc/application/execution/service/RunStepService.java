@@ -363,6 +363,14 @@ public class RunStepService {
         return runStateTxService.completeOwnedNode(work, handler, summary);
     }
 
+    boolean completeOwnedRevisit(RunWork work, RunEntity run, RevisitDecision decision, String summary) {
+        acpProcessLifecyclePort.stop(run.getId(), "prepare owned AI revisit");
+        if (!isCurrentOwnedRun(work)) {
+            return false;
+        }
+        return revisitOrchestrationService.revisitOwned(work, run, decision, summary);
+    }
+
     boolean isCurrentOwnedRun(RunWork work) {
         return workerQueue.findOwnedRun(new Identity(work.workerId(), work.incarnationId()), work.runId())
                 .filter(row -> row.status() == RunStatus.RUNNING && work.equals(row.fence())).isPresent();

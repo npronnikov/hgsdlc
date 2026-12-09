@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -97,6 +98,25 @@ public class RevisitWorkspaceService {
             return preparePerAttempt(run, targetExecution, sourceNodeExecutionId, targetNodeId, keepChanges, null);
         }
         return prepareRollbackToExecution(run, targetExecution, sourceNodeExecutionId, targetNodeId, keepChanges);
+    }
+
+    /** Prepares an owner transition while its source attempt is still running. */
+    public PreparedRevisit prepareOwnedRevisit(RunEntity run, UUID sourceExecutionId, String targetNodeId,
+            boolean keepChanges) {
+        if (!run.usesPerAttemptCheckpoints()) {
+            throw new ConflictException("Per-attempt checkpoint is required");
+        }
+        var source = nodeExecutionRepository.findByIdAndRunId(sourceExecutionId, run.getId())
+                .orElseThrow(() -> new ConflictException("Revisit source is not in this run"));
+        if (source.getStatus() != NodeExecutionStatus.RUNNING || !source.getNodeId().equals(run.getCurrentNodeId())
+                || !Boolean.TRUE.equals(source.getCurrentLine())) {
+            throw new ConflictException("Revisit source is no longer the running attempt");
+        }
+        boolean selfRevisit = targetNodeId.equals(source.getNodeId());
+        var target = selfRevisit ? source : selectTarget(run, targetNodeId);
+        var frozen = freezeCheckpoint(run, target, targetNodeId, keepChanges);
+        return preparePerAttempt(run, target, sourceExecutionId, targetNodeId, keepChanges, frozen,
+                selfRevisit ? NodeExecutionStatus.RUNNING : NodeExecutionStatus.SUCCEEDED);
     }
 
     /** Input closure owns a transaction; restore audit must join its run/gate locks. */
@@ -280,9 +300,15 @@ public class RevisitWorkspaceService {
 
     private PreparedRevisit preparePerAttempt(RunEntity run, NodeExecutionEntity target,
             UUID sourceExecutionId, String targetNodeId, boolean keepChanges, RevisitCheckpoint frozen) {
-        if (target.getStatus() != ru.hgd.sdlc.domain.execution.NodeExecutionStatus.SUCCEEDED
-                || !Boolean.TRUE.equals(target.getCurrentLine())) {
-            throw new ConflictException("Revisit target is no longer active and successful");
+        return preparePerAttempt(run, target, sourceExecutionId, targetNodeId, keepChanges, frozen,
+                NodeExecutionStatus.SUCCEEDED);
+    }
+
+    private PreparedRevisit preparePerAttempt(RunEntity run, NodeExecutionEntity target,
+            UUID sourceExecutionId, String targetNodeId, boolean keepChanges, RevisitCheckpoint frozen,
+            NodeExecutionStatus expectedTargetStatus) {
+        if (target.getStatus() != expectedTargetStatus || !Boolean.TRUE.equals(target.getCurrentLine())) {
+            throw new ConflictException("Revisit target is no longer active in the expected state");
         }
         if (TextUtil.trimToNull(target.getPreAttemptSha()) == null
                 || TextUtil.trimToNull(target.getCheckpointRef()) == null) {

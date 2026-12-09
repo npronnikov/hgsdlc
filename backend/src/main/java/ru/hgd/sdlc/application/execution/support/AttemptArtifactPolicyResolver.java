@@ -48,7 +48,7 @@ public class AttemptArtifactPolicyResolver {
             return AttemptArtifactPolicy.strict(AttemptTriggerType.NORMAL);
         }
         if (run.usesPerAttemptCheckpoints() && reworkSources != null) {
-            var source = reworkSources.forAttempt(run.getId(), node.getId(), execution.getId());
+            var source = reworkSources.forAttempt(run, node.getId(), execution);
             if (source.isPresent()) {
                 return source.get().keepChanges() ? AttemptArtifactPolicy.reworkKeep()
                         : AttemptArtifactPolicy.strict(AttemptTriggerType.REWORK_DISCARD);

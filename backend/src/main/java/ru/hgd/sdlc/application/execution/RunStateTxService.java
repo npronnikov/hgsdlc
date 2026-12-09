@@ -39,6 +39,8 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RevisitDecision;
+import ru.hgd.sdlc.domain.execution.ReworkSessionPolicy;
 import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
@@ -587,13 +589,80 @@ public class RunStateTxService {
             throw new ConflictException("Attempt route exceeded its loop limit");
         }
 
+        markOwnedAttemptSucceeded(attempt, stepSummaryJson);
+        moveToNode(run, attempt.getId(), null, target, route, null, RunStatus.QUEUED);
+        return true;
+    }
+
+    private void markOwnedAttemptSucceeded(NodeExecutionEntity attempt, String stepSummaryJson) {
         attempt.setStatus(NodeExecutionStatus.SUCCEEDED);
         attempt.setFinishedAt(clockPort.now());
         attempt.setStepSummaryJson(stepSummaryJson);
         nodeExecutionRepository.save(attempt);
-        appendAuditInternal(run.getId(), attempt.getId(), null, "node_execution_succeeded", ActorType.SYSTEM,
+        appendAuditInternal(attempt.getRunId(), attempt.getId(), null, "node_execution_succeeded", ActorType.SYSTEM,
                 "runtime", Map.of("node_id", attempt.getNodeId(), "node_kind", attempt.getNodeKind()));
-        moveToNode(run, attempt.getId(), null, target, route, null, RunStatus.QUEUED);
+    }
+
+    /** Completes the owned source attempt and commits its prepared revisit as one transition. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean completeOwnedRevisit(RunWork work, RevisitDecision decision, String targetNodeKind,
+            RevisitWorkspaceService.PreparedRevisit prepared, String stepSummaryJson) {
+        if (work.attemptId() == null || !workerQueue.lockForTransition(work, RunStatus.RUNNING)) {
+            return false;
+        }
+        var run = getRun(work.runId());
+        var source = getNodeExecution(work.runId(), work.attemptId());
+        if (!run.usesPerAttemptCheckpoints() || source.getStatus() != NodeExecutionStatus.RUNNING
+                || !NodeKind.AI.equals(source.getNodeKind()) || !work.nodeId().equals(decision.sourceNodeId())) {
+            return false;
+        }
+        var flow = jsonPayloads.parse(run.getFlowSnapshotJson(), FlowModel.class);
+        var node = flow.getNodes().stream().filter(candidate -> work.nodeId().equals(candidate.getId()))
+                .findFirst().orElseThrow(() -> new ConflictException("Current node is absent from the Flow snapshot"));
+        var handler = node.getHandler(decision.sourceRoute());
+        if (handler == null || !decision.targetNodeId().equals(handler.getTransition())
+                || (!TransitionName.ON_REWORK.equals(decision.sourceRoute()) && handler.getKeepChanges() == null
+                        && handler.getSessionPolicy() == null)
+                || decision.keepChanges() != !Boolean.FALSE.equals(handler.getKeepChanges())) {
+            throw new ConflictException("Prepared revisit differs from the Flow snapshot");
+        }
+        String configuredPolicy = TextUtil.trimToNull(handler.getSessionPolicy());
+        var policy = configuredPolicy == null ? ReworkSessionPolicy.NEW_SESSION
+                : ReworkSessionPolicy.fromApiValue(configuredPolicy);
+        if (decision.sessionPolicy() != policy) {
+            throw new ConflictException("Prepared revisit session policy differs from the Flow snapshot");
+        }
+        Integer maxLoopCount = handler.getMaxLoopCount();
+        if (maxLoopCount != null && nodeExecutionRepository.countByRunIdAndNodeIdAndStatus(
+                run.getId(), node.getId(), NodeExecutionStatus.SUCCEEDED) >= maxLoopCount) {
+            throw new ConflictException("Attempt route exceeded its loop limit");
+        }
+
+        boolean selfRevisit = work.nodeId().equals(decision.targetNodeId());
+        var selection = prepared.selection();
+        if (selfRevisit && (selection == null || !source.getId().equals(selection.targetExecutionId()))) {
+            throw new ConflictException("Self-revisit did not select the current attempt");
+        }
+        validateAndExcludeReworkSelection(run.getId(), decision.targetNodeId(), source.getId(), selection,
+                prepared.preAttemptSha(), prepared.checkpointRef(),
+                selfRevisit ? NodeExecutionStatus.RUNNING : NodeExecutionStatus.SUCCEEDED);
+        markOwnedAttemptSucceeded(source, stepSummaryJson);
+        appendAuditInternal(run.getId(), source.getId(), null, "ai_rework_requested", ActorType.SYSTEM,
+                "runtime", Map.of("node_id", source.getNodeId(), "handler", decision.sourceRoute(),
+                        "transition", decision.targetNodeId()));
+        var effectivePolicy = policy;
+        if (run.getAiSessionMode() == AiSessionMode.SHARED_RUN_SESSION) {
+            if (configuredPolicy == null) {
+                effectivePolicy = ReworkSessionPolicy.RESUME_PREVIOUS_SESSION;
+            } else if (policy == ReworkSessionPolicy.NEW_SESSION) {
+                run.setRunSessionId(null);
+            }
+        }
+        applyPreparedRevisit(run, source.getId(), null, decision.targetNodeId(), decision.sourceRoute(),
+                decision.keepChanges(), prepared.preAttemptSha(), prepared.checkpointRef(), selection,
+                jsonPayloads.mapOf("source_node_id", decision.sourceNodeId(), "target_node_kind", targetNodeKind,
+                        "session_policy", effectivePolicy.apiValue(), "rework_instruction", decision.reworkInstruction()),
+                RunStatus.QUEUED);
         return true;
     }
 
@@ -734,6 +803,14 @@ public class RunStateTxService {
         }
         validateAndExcludeReworkSelection(runId, targetNodeId, sourceExecutionId, selection,
                 preAttemptSha, checkpointRef);
+        return applyPreparedRevisit(run, sourceExecutionId, gateId, targetNodeId, sourceRoute, keepChanges,
+                preAttemptSha, checkpointRef, selection, details, RunStatus.RUNNING);
+    }
+
+    private RunEntity applyPreparedRevisit(RunEntity run, UUID sourceExecutionId, UUID gateId,
+            String targetNodeId, String sourceRoute, boolean keepChanges, String preAttemptSha, String checkpointRef,
+            RevisitWorkspaceService.RevisitSelection selection, Map<String, Object> details, RunStatus nextStatus) {
+        UUID runId = run.getId();
         if (!keepChanges) {
             appendPerAttemptRestoreAudit(runId, gateId, targetNodeId, selection);
             appendAuditInternal(runId, sourceExecutionId, gateId, "workspace_rollback_applied",
@@ -744,10 +821,6 @@ public class RunStateTxService {
                             "target_execution_id", selection.targetExecutionId(),
                             "excluded_execution_ids", selection.excludedExecutionIds()));
         }
-        run.setCurrentNodeId(targetNodeId);
-        run.setStatus(RunStatus.RUNNING);
-        runRepository.save(run);
-        syncScheduleLastRunStatus(run);
         Map<String, Object> payload = new java.util.LinkedHashMap<>();
         if (details != null) payload.putAll(details);
         payload.put("transition", sourceRoute);
@@ -758,8 +831,7 @@ public class RunStateTxService {
         payload.put("checkpoint_ref", checkpointRef);
         payload.put("target_execution_id", selection.targetExecutionId());
         payload.put("excluded_execution_ids", selection.excludedExecutionIds());
-        appendAuditInternal(runId, sourceExecutionId, gateId, "transition_applied", ActorType.SYSTEM,
-                "runtime", payload);
+        moveToNode(run, sourceExecutionId, gateId, targetNodeId, sourceRoute, payload, nextStatus);
         appendAuditInternal(runId, sourceExecutionId, gateId, "revisit_requested", ActorType.SYSTEM,
                 "runtime", payload);
         return run;
@@ -825,13 +897,20 @@ public class RunStateTxService {
 
     private void validateAndExcludeReworkSelection(UUID runId, String targetNodeId, UUID sourceExecutionId,
             RevisitWorkspaceService.RevisitSelection selection, String preAttemptSha, String checkpointRef) {
+        validateAndExcludeReworkSelection(runId, targetNodeId, sourceExecutionId, selection, preAttemptSha,
+                checkpointRef, NodeExecutionStatus.SUCCEEDED);
+    }
+
+    private void validateAndExcludeReworkSelection(UUID runId, String targetNodeId, UUID sourceExecutionId,
+            RevisitWorkspaceService.RevisitSelection selection, String preAttemptSha, String checkpointRef,
+            NodeExecutionStatus expectedTargetStatus) {
         if (selection == null || selection.excludedExecutionIds().isEmpty()
                 || !selection.excludedExecutionIds().getFirst().equals(selection.targetExecutionId())
                 || !selection.excludedExecutionIds().contains(sourceExecutionId)) {
             throw new ConflictException("Revisit selection is incomplete");
         }
         NodeExecutionEntity target = getNodeExecution(runId, selection.targetExecutionId());
-        if (!targetNodeId.equals(target.getNodeId()) || target.getStatus() != NodeExecutionStatus.SUCCEEDED
+        if (!targetNodeId.equals(target.getNodeId()) || target.getStatus() != expectedTargetStatus
                 || !Boolean.TRUE.equals(target.getCurrentLine())
                 || target.getResourceVersion() != selection.targetVersion()
                 || !Objects.equals(target.getPreAttemptSha(), preAttemptSha)

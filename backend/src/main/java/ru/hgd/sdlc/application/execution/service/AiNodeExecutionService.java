@@ -253,8 +253,14 @@ public class AiNodeExecutionService {
             }
             nodeExecutionSupportService.validateNodeOutputs(run, node, execution, baseline.mutations(),
                     baseline.globProduced(), baseline.explicitProduced(), baseline.policy());
-            String handler = resolveRoute(run, node, execution, summary);
-            return steps.completeOwnedNode(completed.work(), handler, summary);
+            String handlerName = resolveRoute(run, node, execution, summary);
+            var handler = node.getHandler(handlerName);
+            enforceLoopLimit(run, node, execution, handlerName, handler, 1);
+            if (requiresRevisit(handler, handlerName)) {
+                return steps.completeOwnedRevisit(completed.work(), run, revisitDecision(node, handlerName, summary),
+                        summary);
+            }
+            return steps.completeOwnedNode(completed.work(), handlerName, summary);
         } catch (RunStepService.NodeFailureException ex) {
             return steps.finishOwnedFailure(completed.work(), ex);
         }
@@ -934,34 +940,7 @@ public class AiNodeExecutionService {
             String stepSummaryJson, String handlerName) {
         HandlerConfig handler = node.getHandler(handlerName);
         nodeExecutionTxService.markNodeExecutionSucceeded(run.getId(), execution.getId(), node.getId(), stepSummaryJson);
-        Integer maxLoopCount = handler.getMaxLoopCount();
-            if (maxLoopCount != null) {
-                int completedCount = nodeExecutionRepository
-                        .countByRunIdAndNodeIdAndStatus(run.getId(), node.getId(), NodeExecutionStatus.SUCCEEDED);
-                if (completedCount > maxLoopCount) {
-                    auditTxService.appendAudit(
-                        run.getId(), execution.getId(), null,
-                        "ai_rework_loop_exhausted", ActorType.SYSTEM, "runtime",
-                        jsonPayloads.mapOf(
-                                "node_id", node.getId(),
-                                "handler", handlerName,
-                                "completed_count", completedCount,
-                                "max_loop_count", maxLoopCount
-                        )
-                );
-                throw new RunStepService.NodeFailureException(
-                        "MAX_LOOP_COUNT_EXCEEDED",
-                        "Max loop count exceeded for handler " + handlerName + " on node " + node.getId(),
-                        false,
-                        jsonPayloads.mapOf(
-                                "node_id", node.getId(),
-                                "handler", handlerName,
-                                "completed_count", completedCount,
-                                "max_loop_count", maxLoopCount
-                        )
-                );
-            }
-        }
+        enforceLoopLimit(run, node, execution, handlerName, handler, 0);
         if (!TransitionName.ON_SUCCESS.equals(handlerName) && !TransitionName.ON_FAILURE.equals(handlerName)) {
             auditTxService.appendAudit(
                     run.getId(), execution.getId(), null,
@@ -973,21 +952,9 @@ public class AiNodeExecutionService {
                     )
             );
         }
-        boolean revisitRoute = TransitionName.ON_REWORK.equals(handlerName)
-                || handler.getKeepChanges() != null
-                || handler.getSessionPolicy() != null;
-        if (revisitRoute) {
-            ReworkSessionPolicy sessionPolicy = resolveReworkSessionPolicy(handler, node.getId(), handlerName);
-            RevisitDecision decision = new RevisitDecision(
-                    node.getId(),
-                    handlerName,
-                    handler.getTransition(),
-                    !Boolean.FALSE.equals(handler.getKeepChanges()),
-                    sessionPolicy,
-                    nodeExecutionSupportService.extractStringFromJson(stepSummaryJson, "rework_instruction"),
-                    null
-            );
-            revisitOrchestrationService.revisit(run, execution.getId(), null, decision);
+        if (requiresRevisit(handler, handlerName)) {
+            revisitOrchestrationService.revisit(run, execution.getId(), null,
+                    revisitDecision(node, handlerName, stepSummaryJson));
             return true;
         }
         stepService.applyTransition(run, execution, null, handler.getTransition(), handlerName);
@@ -1002,6 +969,38 @@ public class AiNodeExecutionService {
         } catch (RuntimeException ex) {
             throw new RunStepService.NodeFailureException("AGENT_WORKSPACE_FAILED", ex.getMessage(), false);
         }
+    }
+
+    private void enforceLoopLimit(RunEntity run, NodeModel node, NodeExecutionEntity execution,
+            String handlerName, HandlerConfig handler, int additionalCompletions) {
+        Integer maxLoopCount = handler.getMaxLoopCount();
+        if (maxLoopCount == null) {
+            return;
+        }
+        int completedCount = nodeExecutionRepository.countByRunIdAndNodeIdAndStatus(
+                run.getId(), node.getId(), NodeExecutionStatus.SUCCEEDED) + additionalCompletions;
+        if (completedCount <= maxLoopCount) {
+            return;
+        }
+        var details = jsonPayloads.mapOf("node_id", node.getId(), "handler", handlerName,
+                "completed_count", completedCount, "max_loop_count", maxLoopCount);
+        auditTxService.appendAudit(run.getId(), execution.getId(), null, "ai_rework_loop_exhausted",
+                ActorType.SYSTEM, "runtime", details);
+        throw new RunStepService.NodeFailureException("MAX_LOOP_COUNT_EXCEEDED",
+                "Max loop count exceeded for handler " + handlerName + " on node " + node.getId(), false, details);
+    }
+
+    private boolean requiresRevisit(HandlerConfig handler, String handlerName) {
+        return TransitionName.ON_REWORK.equals(handlerName)
+                || handler.getKeepChanges() != null || handler.getSessionPolicy() != null;
+    }
+
+    private RevisitDecision revisitDecision(NodeModel node, String handlerName, String summary) {
+        var handler = node.getHandler(handlerName);
+        return new RevisitDecision(node.getId(), handlerName, handler.getTransition(),
+                !Boolean.FALSE.equals(handler.getKeepChanges()),
+                resolveReworkSessionPolicy(handler, node.getId(), handlerName),
+                nodeExecutionSupportService.extractStringFromJson(summary, "rework_instruction"), null);
     }
 
     private void prepareTurn(RunEntity run, NodeExecutionEntity execution, boolean clarificationAvailable) {
@@ -1138,7 +1137,7 @@ public class AiNodeExecutionService {
     ) {
         String currentNodeId = node.getId();
         if (run.usesPerAttemptCheckpoints() && reworkSources != null) {
-            return reworkSources.forAttempt(run.getId(), currentNodeId, execution.getId())
+            return reworkSources.forAttempt(run, currentNodeId, execution)
                     .map(source -> new ReworkContext(source.sessionPolicy(), source.targetExecutionId()))
                     .orElse(null);
         }

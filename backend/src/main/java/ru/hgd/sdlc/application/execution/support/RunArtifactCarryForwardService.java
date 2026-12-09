@@ -56,7 +56,7 @@ public class RunArtifactCarryForwardService {
             return;
         }
         NodeExecutionEntity previousSuccessfulAttempt = (run.usesPerAttemptCheckpoints()
-                ? reworkSources.forAttempt(run.getId(), node.getId(), execution.getId())
+                ? reworkSources.forAttempt(run, node.getId(), execution)
                         .flatMap(source -> nodeExecutionRepository.findById(source.targetExecutionId()))
                         .filter(candidate -> run.getId().equals(candidate.getRunId())
                                 && node.getId().equals(candidate.getNodeId())

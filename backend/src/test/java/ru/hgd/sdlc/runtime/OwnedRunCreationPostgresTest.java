@@ -854,6 +854,114 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(AiReworkPolicy.class)
+    void ownedAiSelfReworkUsesItsCurrentAttemptAndSelectedSession(AiReworkPolicy policy) throws Exception {
+        boolean keepChanges = policy != AiReworkPolicy.ISOLATED_RESTORE_REUSE;
+        String sessionPolicy = switch (policy) {
+            case ISOLATED_KEEP_NEW, SHARED_KEEP_RESET -> "session_policy: new_session";
+            case ISOLATED_RESTORE_REUSE -> "session_policy: resume_previous_session";
+            case SHARED_KEEP_SESSION -> "";
+        };
+        flow = createPublishedFlow("owned-ai-rework", """
+                id: owned-ai-rework
+                version: "1.0"
+                canonical_name: owned-ai-rework@1.0
+                title: Owned AI rework
+                status: published
+                start_node_id: build
+                failure_node_id: complete
+                nodes:
+                  - id: build
+                    title: Build
+                    type: ai
+                    routing_type: dynamic
+                    instruction: Prepare the change.
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success: {transition: complete}
+                    on_failure: {transition: complete}
+                    on_rework:
+                      transition: build
+                      max_loop_count: 2
+                      keep_changes: %s
+                      %s
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(keepChanges, sessionPolicy),
+                "build").getCanonicalName();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        boolean shared = policy == AiReworkPolicy.SHARED_KEEP_SESSION || policy == AiReworkPolicy.SHARED_KEEP_RESET;
+        String sessionMode = shared ? "shared_run_session" : "isolated_attempt_sessions";
+        UUID runId = UUID.fromString(createdData(submit(Map.of("ai_session_mode", sessionMode))).path("run_id").asText());
+        boolean reuseSession = policy == AiReworkPolicy.SHARED_KEEP_SESSION || policy == AiReworkPolicy.ISOLATED_RESTORE_REUSE;
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        var run = runRepository.findById(runId).orElseThrow();
+        var node = objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class).getNodes().getFirst();
+        var readme = Path.of(run.getWorkspaceRoot()).resolve("main/README.md");
+        String original = Files.readString(readme);
+        var acp = mock(AcpRuntimePort.class);
+        when(acp.prepareNodeTurn(any())).thenAnswer(call -> {
+            AcpRuntimePort.NodeTurnRequest request = call.getArgument(0);
+            boolean initial = request.execution().getAttemptNo() == 1;
+            var expectedOp = initial || !reuseSession ? AcpSessionOperation.NEW_SESSION : AcpSessionOperation.LOAD_SESSION;
+            assertEquals(expectedOp, request.sessionOperation());
+            assertEquals(expectedOp == AcpSessionOperation.LOAD_SESSION ? "original-session" : null, request.sessionId());
+            String session = initial || reuseSession ? "original-session" : "new-session";
+            int attemptNo = request.execution().getAttemptNo();
+            return new AcpPreparedTurn(session, null, () -> {
+                if (initial) {
+                    try {
+                        Files.writeString(readme, "first attempt edit");
+                    } catch (java.io.IOException ex) {
+                        throw new java.io.UncheckedIOException(ex);
+                    }
+                }
+                return new AcpTurnResult(session, null, "end_turn", """
+                        STEP_SUMMARY:
+                        ```json
+                        {"step_id":"build","attempt":%d,"status":"success","actions":[],"route":"%s",
+                         "rework_instruction":"Refine the result"}
+                        ```
+                        """.formatted(attemptNo, initial ? "on_rework" : "on_success"));
+            }, () -> {});
+        });
+        doCallRealMethod().when(acp).prompt(any());
+        var starter = new OwnedAcpAttemptStart(acp, nodeTransactions, preparation, checkpoints);
+
+        for (int attemptNo = 1; attemptNo <= 2; attemptNo++) {
+            var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+            assertEquals("build", queued.nodeId());
+            var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                    .nodeId(queued.nodeId()).nodeKind("ai").attemptNo(attemptNo).build();
+            assertTrue(aiNodes.executeOwned(steps, starter, queued, runRepository.findById(runId).orElseThrow(),
+                    node, attempt));
+            var recorded = attempts.findByIdAndRunId(attempt.getId(), runId).orElseThrow();
+            assertEquals("SUCCEEDED", recorded.getStatus().name());
+            assertEquals(attemptNo == 2, recorded.getCurrentLine());
+            if (attemptNo == 1) {
+                assertEquals(keepChanges ? "first attempt edit" : original, Files.readString(readme));
+                assertEquals(1, jdbcTemplate.queryForObject("""
+                        SELECT count(*) FROM audit_events WHERE node_execution_id = ? AND event_type = 'revisit_requested'
+                        """, Integer.class, attempt.getId()));
+            }
+        }
+        var after = runRepository.findById(runId).orElseThrow();
+        assertEquals("complete", after.getCurrentNodeId());
+        if (shared) {
+            assertEquals(reuseSession ? "original-session" : "new-session", after.getRunSessionId());
+        }
+    }
+
+    private enum AiReworkPolicy {
+        ISOLATED_KEEP_NEW, ISOLATED_RESTORE_REUSE, SHARED_KEEP_SESSION, SHARED_KEEP_RESET
+    }
+
     @Test
     void ownedAiRetryRestoresItsCheckpointAndUsesTheConfiguredRetryLimit() throws Exception {
         flow = createOwnedAiFlow();

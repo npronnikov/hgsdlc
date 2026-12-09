@@ -578,7 +578,7 @@ class AiNodeExecutionServiceTest {
             UUID previousExecutionId = UUID.randomUUID();
             ReworkAuditSourceResolver sources = Mockito.mock(ReworkAuditSourceResolver.class);
             service.setReworkSources(sources);
-            Mockito.when(sources.forAttempt(runId, node.getId(), executionId)).thenReturn(Optional.of(
+            Mockito.when(sources.forAttempt(run, node.getId(), execution)).thenReturn(Optional.of(
                     new ReworkAuditSourceResolver.Source(previousExecutionId, true, "resume_previous_session")));
             Mockito.when(nodeExecutionRepository.findById(previousExecutionId)).thenReturn(Optional.of(
                     NodeExecutionEntity.builder().id(previousExecutionId).runId(runId).nodeId(node.getId())

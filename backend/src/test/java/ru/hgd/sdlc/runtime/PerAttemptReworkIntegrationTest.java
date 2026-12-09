@@ -271,7 +271,7 @@ class PerAttemptReworkIntegrationTest {
         WorkspacePort workspace = mock(WorkspacePort.class);
         Path targetPath = tempDir.resolve("target-artifact.txt");
         Path newPath = tempDir.resolve("new-artifact.txt");
-        when(source.forAttempt(run.getId(), "2", next.getId()))
+        when(source.forAttempt(run, "2", next))
                 .thenReturn(Optional.of(new ReworkAuditSourceResolver.Source(targetId, true, "new_session")));
         when(executions.findById(targetId)).thenReturn(Optional.of(target));
         when(artifactPaths.defaultScope("run")).thenReturn("run");
