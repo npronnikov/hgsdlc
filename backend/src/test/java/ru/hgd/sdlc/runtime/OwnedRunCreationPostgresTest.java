@@ -1063,6 +1063,95 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(1, count("node_executions"));
     }
 
+    @Test
+    void ownedAiClarificationPreservesActiveTimeAndCompletesItsOriginalAttempt() throws Exception {
+        flow = createOwnedAiFlow();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        var run = runRepository.findById(runId).orElseThrow();
+        var node = objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class).getNodes().getFirst();
+        var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                .nodeId(queued.nodeId()).nodeKind("ai").attemptNo(1).build();
+        var acp = mock(AcpRuntimePort.class);
+        when(acp.prepareNodeTurn(any())).thenAnswer(call -> {
+            AcpRuntimePort.NodeTurnRequest request = call.getArgument(0);
+            assertEquals(1, request.clarificationTurn().turnNo());
+            var summary = workspacePaths.nodeExecutionRoot(run, attempt).resolve("step-summary.json");
+            return new AcpPreparedTurn("clarification-session", null, () -> {
+                try {
+                    Files.writeString(summary, """
+                            {"step_id":"build","attempt":1,"status":"needs_input","actions":[],
+                             "clarification":{"form":{"kind":"human-form","version":"1","title":"Question",
+                             "fields":[{"id":"answer","type":"text","label":"What should change?",
+                                        "required":true,"value":null}]}}}
+                            """);
+                    Thread.sleep(25);
+                } catch (Exception ex) {
+                    throw new AssertionError(ex);
+                }
+                return new AcpTurnResult("clarification-session", null, "end_turn", "question written");
+            }, () -> {});
+        });
+        doCallRealMethod().when(acp).prompt(any());
+        var starter = new OwnedAcpAttemptStart(acp, nodeTransactions, preparation, checkpoints);
+
+        assertTrue(aiNodes.executeOwned(steps, starter, queued, run, node, attempt));
+        var waitingRun = runRepository.findById(runId).orElseThrow();
+        assertEquals("WAITING_GATE", waitingRun.getStatus().name());
+        var waitingAttempt = attempts.findByIdAndRunId(attempt.getId(), runId).orElseThrow();
+        assertNotNull(waitingAttempt.getClarificationActiveMillis());
+        assertTrue(waitingAttempt.getClarificationActiveMillis() >= 25);
+        var gate = jdbcTemplate.queryForMap("""
+                SELECT id, resource_version FROM gate_instances WHERE node_execution_id = ?
+                """, attempt.getId());
+        var gateId = (UUID) gate.get("id");
+        var answer = objectMapper.createObjectNode()
+                .put("expected_gate_version", ((Number) gate.get("resource_version")).longValue())
+                .put("request_id", UUID.randomUUID().toString());
+        answer.putObject("answers").put("answer", "reuse the configuration");
+        mockMvc.perform(post("/api/gates/{gateId}/answer-clarification", gateId)
+                        .header("Authorization", "Bearer " + token)
+                        .contentType("application/json").content(answer.toString()))
+                .andExpect(status().isOk());
+
+        var answered = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        assertEquals(attempt.getId(), answered.attemptId());
+        reset(acp);
+        var processes = mock(AcpProcessLifecyclePort.class);
+        var continuation = new OwnedAcpClarification(clarifications, queue, processes, acp);
+        when(acp.prepareNodeTurn(any())).thenAnswer(call -> {
+            AcpRuntimePort.NodeTurnRequest request = call.getArgument(0);
+            verify(processes).stop(eq(runId), anyString());
+            assertEquals(AcpSessionOperation.LOAD_SESSION, request.sessionOperation());
+            assertEquals("clarification-session", request.sessionId());
+            assertEquals(2, request.clarificationTurn().turnNo());
+            assertEquals("reuse the configuration", request.clarificationTurn().reply());
+            return new AcpPreparedTurn("clarification-session", null, () ->
+                    new AcpTurnResult("clarification-session", null, "end_turn", """
+                            STEP_SUMMARY:
+                            ```json
+                            {"step_id":"build","attempt":1,"status":"success","actions":["reused configuration"]}
+                            ```
+                            """), () -> {});
+        });
+        doCallRealMethod().when(acp).prompt(any());
+        var answeredRun = runRepository.findById(runId).orElseThrow();
+        assertTrue(aiNodes.continueOwned(steps, continuation, answered, gateId, answeredRun, node, waitingAttempt));
+        var finished = attempts.findByIdAndRunId(attempt.getId(), runId).orElseThrow();
+        assertEquals("SUCCEEDED", finished.getStatus().name());
+        assertEquals(waitingAttempt.getStartedAt(), finished.getStartedAt());
+        assertEquals(waitingAttempt.getCheckpointRef(), finished.getCheckpointRef());
+        assertEquals(waitingAttempt.getAgentSessionId(), finished.getAgentSessionId());
+        assertTrue(finished.getClarificationActiveMillis() >= waitingAttempt.getClarificationActiveMillis());
+        assertEquals("complete", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
+        assertEquals(1, count("node_executions"));
+        assertEquals(2, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE node_execution_id = ? AND event_type = 'agent_invocation_finished'
+                """, Integer.class, finished.getId()));
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void ownedClarificationContinuesTheSameAttemptOnlyWithThePreparedSession(boolean losesCommitReply) throws Exception {

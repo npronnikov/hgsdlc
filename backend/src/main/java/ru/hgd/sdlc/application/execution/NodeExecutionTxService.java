@@ -374,6 +374,26 @@ public class NodeExecutionTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean recordOwnedTurnFinished(RunWork work, String clarificationState, long activeMillis,
+            String codingAgent, Object auditDetails) {
+        if (work.attemptId() == null || !workerQueue.lockForTransition(work, RunStatus.RUNNING)) {
+            return false;
+        }
+        var attempt = getNodeExecution(work.runId(), work.attemptId());
+        if (attempt.getStatus() != NodeExecutionStatus.RUNNING) {
+            return false;
+        }
+        if (clarificationState != null) {
+            attempt.setClarificationStateJson(clarificationState);
+            attempt.setClarificationActiveMillis(activeMillis);
+            nodeExecutionRepository.save(attempt);
+        }
+        appendAuditInternal(work.runId(), work.attemptId(), null, "agent_invocation_finished", ActorType.AGENT,
+                codingAgent, auditDetails);
+        return true;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void rememberAgentSession(UUID runId, UUID executionId, AiSessionMode sessionMode, String sessionId) {
         RunEntity run = lockRun(runId);
         NodeExecutionEntity execution = getNodeExecution(runId, executionId);

@@ -60,6 +60,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 @Service
 public class AiNodeExecutionService {
@@ -219,21 +220,59 @@ public class AiNodeExecutionService {
         var turn = prepareInitialTurn(run, node, attempt);
         var baseline = snapshotBeforeTurn(run, node, attempt, turn.artifactPolicy());
         var invocation = prepareOwnedInvocation(run, node, attempt, turn, baseline);
+        var paths = turn.invocation();
+        var context = new OwnedTurnContext(run, node, turn.codingAgent(), paths.stdoutPath(), paths.stderrPath(),
+                paths.promptPackage().promptChecksum(), turn.clarificationAvailable(), 1, baseline);
+        return executeOwnedTurn(steps, context, () -> starter.execute(preparedAttempt, invocation));
+    }
+
+    public boolean continueOwned(RunStepService steps, OwnedAcpClarification starter, RunWork queued, UUID gateId,
+            RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+        if (!AiClarificationPolicy.isAvailable(run, node)) {
+            throw clarificationFailure("Clarification is disabled for this node");
+        }
+        var pending = clarificationGates.readOwnedReply(queued, gateId);
+        if (pending.isEmpty()) {
+            return false;
+        }
+        var reply = pending.get();
+        AttemptState baseline = readAttemptState(execution);
+        var flow = parseFlowSnapshot(run);
+        String codingAgent = resolveCodingAgentStrategy(flow).codingAgent();
+        Path attemptRoot = runWorkspacePaths.nodeExecutionRoot(run, execution);
+        int turnNo = reply.answer().answeredTurnNo() + 1;
+        var context = new OwnedTurnContext(run, node, codingAgent, attemptRoot.resolve("agent.stdout.log"),
+                attemptRoot.resolve("agent.stderr.log"), null, true, turnNo, baseline);
+        return executeOwnedTurn(steps, context, () -> starter.resume(queued, gateId, reply, saved -> {
+            prepareTurn(run, execution, true);
+            Path workingRoot = runWorkspacePaths.resolveAgentWorkingDirectory(run);
+            var mcp = materializeMcpConfig(run, flow, node, runWorkspacePaths.resolveProjectRoot(run), workingRoot);
+            return new AcpRuntimePort.NodeTurnRequest(run, node, execution, codingAgent,
+                    runWorkspacePaths.resolveRunWorkspaceRoot(run), null, context.stdout(), context.stderr(),
+                    execution.getRequestedModel(), run.getAiSessionMode(), AcpSessionOperation.LOAD_SESSION,
+                    saved.sessionId(), "explicit", "ai_clarification", mcp.additionalCliArgs(), mcp.environment(),
+                    mcp.fingerprint(), List.of(), ownedContinuation(turnNo, saved.answer().reply(), baseline));
+        }));
+    }
+
+    private boolean executeOwnedTurn(RunStepService steps, OwnedTurnContext context,
+            Supplier<Optional<OwnedAcpAttemptStart.StartedTurn>> invoke) {
+        long stdoutOffset = context.turnNo() == 1 ? 0 : logSize(context.stdout());
+        long stderrOffset = context.turnNo() == 1 ? 0 : logSize(context.stderr());
         Optional<OwnedAcpAttemptStart.StartedTurn> started;
         try {
-            started = starter.execute(preparedAttempt, invocation);
+            started = invoke.get();
         } catch (OwnedAcpAttemptStart.PromptFailure failure) {
             var work = failure.work();
             if (!steps.isCurrentOwnedRun(work)) {
                 return false;
             }
             var execution = nodeExecutionRepository.findByIdAndRunId(work.attemptId(), work.runId()).orElseThrow();
-            var logs = turn.invocation();
-            tokenUsageCaptureService.captureOwnedAiTurn(work, execution, turn.codingAgent(),
-                    logs.stdoutPath(), logs.stderrPath(), null, 1, 0, 0);
+            tokenUsageCaptureService.captureOwnedAiTurn(work, execution, context.codingAgent(),
+                    context.stdout(), context.stderr(), null, context.turnNo(), stdoutOffset, stderrOffset);
             var error = failure.error();
             if ("RUN_MODEL_UNAVAILABLE".equals(error.getErrorCode())) {
-                runModelResolutionService.invalidateModels(turn.codingAgent());
+                runModelResolutionService.invalidateModels(context.codingAgent());
             }
             return steps.finishOwnedFailure(work, new RunStepService.NodeFailureException(error.getErrorCode(),
                     error.getMessage(), false, error.getDetails()));
@@ -242,48 +281,74 @@ public class AiNodeExecutionService {
             return false;
         }
         var completed = started.get();
-        var execution = nodeExecutionRepository.findByIdAndRunId(attempt.getId(), run.getId()).orElseThrow();
-        var logs = turn.invocation();
-        tokenUsageCaptureService.captureOwnedAiTurn(completed.work(), execution, turn.codingAgent(),
-                logs.stdoutPath(), logs.stderrPath(), 0, 1, 0, 0);
-        if (!steps.isCurrentOwnedRun(completed.work())) {
+        var work = completed.work();
+        var execution = nodeExecutionRepository.findByIdAndRunId(work.attemptId(), work.runId()).orElseThrow();
+        tokenUsageCaptureService.captureOwnedAiTurn(work, execution, context.codingAgent(),
+                context.stdout(), context.stderr(), 0, context.turnNo(), stdoutOffset, stderrOffset);
+        var baseline = context.baseline().withActiveNanos(context.baseline().activeNanos() + completed.activeNanos());
+        String clarificationState = context.clarificationAvailable() ? jsonPayloads.toJson(baseline) : null;
+        if (!nodeExecutionTxService.recordOwnedTurnFinished(work, clarificationState,
+                Duration.ofNanos(baseline.activeNanos()).toMillis(), context.codingAgent(),
+                finishedInvocationPayload(context.node(), context.promptChecksum(), context.stdout(),
+                        context.stderr(), context.turnNo(), completed.result(), completed.activeNanos()))) {
             return false;
         }
         try {
-            var result = prepareTurnResult(run, execution, turn.clarificationAvailable(), completed.result(), null, null);
-            String summary = result.stepSummaryJson();
-            JsonNode parsed = result.fileSummary() == null ? readSummary(summary) : result.fileSummary();
-            if (parsed != null && "needs_input".equals(parsed.path("status").textValue())) {
-                if (turn.clarificationAvailable()) {
-                    if (result.fileSummary() == null) {
-                        throw clarificationFailure("Clarification must be written to the current step-summary.json");
-                    }
-                    nodeExecutionSupportService.validateStepSummaryOrThrow(summary, NodeKind.AI,
-                            node.getId(), execution.getAttemptNo());
-                    try {
-                        return clarificationGates.openOwned(completed.work(), 1, result.fileSummary()).isPresent();
-                    } catch (ValidationException ex) {
-                        throw clarificationFailure(ex.getMessage());
-                    }
-                }
-                if (parsed.path("clarification").has("form")) {
-                    throw clarificationFailure("Clarification is disabled for this node");
-                }
-            }
-            nodeExecutionSupportService.validateNodeOutputs(run, node, execution, baseline.mutations(),
-                    baseline.globProduced(), baseline.explicitProduced(), baseline.policy());
-            String handlerName = resolveRoute(run, node, execution, summary);
-            var handler = node.getHandler(handlerName);
-            enforceLoopLimit(run, node, execution, handlerName, handler, 1);
-            if (requiresRevisit(handler, handlerName)) {
-                return steps.completeOwnedRevisit(completed.work(), run, revisitDecision(node, handlerName, summary),
-                        summary);
-            }
-            return steps.completeOwnedNode(completed.work(), handlerName, summary);
+            return completeOwnedTurn(steps, context, execution, completed);
         } catch (RunStepService.NodeFailureException ex) {
-            return steps.finishOwnedFailure(completed.work(), ex);
+            return steps.finishOwnedFailure(work, ex);
         }
     }
+
+    private boolean completeOwnedTurn(RunStepService steps, OwnedTurnContext turn, NodeExecutionEntity execution,
+            OwnedAcpAttemptStart.StartedTurn completed) {
+        var run = turn.run();
+        var node = turn.node();
+        var work = completed.work();
+        var result = prepareTurnResult(run, execution, turn.clarificationAvailable(), completed.result(), null, null);
+        String summary = result.stepSummaryJson();
+        JsonNode parsed = result.fileSummary() == null ? readSummary(summary) : result.fileSummary();
+        if (parsed != null && "needs_input".equals(parsed.path("status").textValue())) {
+            if (turn.clarificationAvailable()) {
+                return openOwnedClarification(steps, turn, execution, work, result);
+            }
+            if (parsed.path("clarification").has("form")) {
+                throw clarificationFailure("Clarification is disabled for this node");
+            }
+        }
+        var baseline = turn.baseline();
+        nodeExecutionSupportService.validateNodeOutputs(run, node, execution, baseline.mutations(),
+                baseline.globProduced(), baseline.explicitProduced(), baseline.policy());
+        String handlerName = resolveRoute(run, node, execution, summary);
+        var handler = node.getHandler(handlerName);
+        enforceLoopLimit(run, node, execution, handlerName, handler, 1);
+        if (requiresRevisit(handler, handlerName)) {
+            return steps.completeOwnedRevisit(work, run, revisitDecision(node, handlerName, summary), summary);
+        }
+        return steps.completeOwnedNode(work, handlerName, summary);
+    }
+
+    private boolean openOwnedClarification(RunStepService steps, OwnedTurnContext turn, NodeExecutionEntity execution,
+            RunWork work, TurnPreparation result) {
+        if (result.fileSummary() == null) {
+            throw clarificationFailure("Clarification must be written to the current step-summary.json");
+        }
+        nodeExecutionSupportService.validateStepSummaryOrThrow(result.stepSummaryJson(), NodeKind.AI,
+                turn.node().getId(), execution.getAttemptNo());
+        try {
+            if (clarificationGates.openOwned(work, turn.turnNo(), result.fileSummary()).isEmpty()) {
+                return false;
+            }
+        } catch (ValidationException ex) {
+            throw clarificationFailure(ex.getMessage());
+        }
+        steps.closeOwnedAiSection(work.runId(), "wait for AI clarification answer");
+        return true;
+    }
+
+    private record OwnedTurnContext(RunEntity run, NodeModel node, String codingAgent, Path stdout, Path stderr,
+                                    String promptChecksum, boolean clarificationAvailable, int turnNo,
+                                    AttemptState baseline) {}
 
     /** Builds the normal prompt package after the owner has frozen the attempt checkpoint. */
     public OwnedAcpAttemptStart.PreparedInvocation prepareOwnedTurn(RunEntity run, NodeModel node,
@@ -301,13 +366,8 @@ public class AiNodeExecutionService {
         String baseline = null;
         AcpRuntimePort.TurnContinuation continuation = null;
         if (turn.clarificationAvailable()) {
-            int timeoutSeconds = settingsService.getAiTimeoutSeconds();
-            if (timeoutSeconds <= 0) {
-                throw new RunStepService.NodeFailureException("ACP_TIMEOUT", "The AI attempt has no active timeout", false);
-            }
             baseline = jsonPayloads.toJson(attemptBaseline);
-            continuation = new AcpRuntimePort.TurnContinuation(1,
-                    System.nanoTime() + Duration.ofSeconds(timeoutSeconds).toNanos(), null, ignored -> {});
+            continuation = ownedContinuation(1, null, attemptBaseline);
         }
         var request = new AcpRuntimePort.NodeTurnRequest(run, node, execution, turn.codingAgent(),
                 turn.runWorkspaceRoot(), invocation.promptPath(), invocation.stdoutPath(), invocation.stderrPath(),
@@ -316,6 +376,14 @@ public class AiNodeExecutionService {
                 mcp.fingerprint(), List.of(), continuation);
         return new OwnedAcpAttemptStart.PreparedInvocation(request, baseline,
                 () -> traceInitialTurn(run, node, execution, turn));
+    }
+
+    private AcpRuntimePort.TurnContinuation ownedContinuation(int turnNo, String reply, AttemptState baseline) {
+        long remaining = Duration.ofSeconds(settingsService.getAiTimeoutSeconds()).toNanos() - baseline.activeNanos();
+        if (remaining <= 0) {
+            throw new RunStepService.NodeFailureException("ACP_TIMEOUT", "The AI attempt has no active timeout", false);
+        }
+        return new AcpRuntimePort.TurnContinuation(turnNo, System.nanoTime() + remaining, reply, ignored -> {});
     }
 
     private InitialTurn prepareInitialTurn(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
@@ -421,12 +489,7 @@ public class AiNodeExecutionService {
         if (sessionId == null) {
             throw clarificationFailure("AI attempt session is missing");
         }
-        AttemptState baseline;
-        try {
-            baseline = objectMapper.readValue(execution.getClarificationStateJson(), AttemptState.class);
-        } catch (JsonProcessingException | IllegalArgumentException ex) {
-            throw clarificationFailure("AI attempt baseline is unavailable");
-        }
+        AttemptState baseline = readAttemptState(execution);
         prepareTurn(run, execution, true);
         FlowModel flow = parseFlowSnapshot(run);
         String codingAgent = resolveCodingAgentStrategy(flow).codingAgent();
@@ -445,6 +508,14 @@ public class AiNodeExecutionService {
         return executeTurn(stepService, run, node, execution, codingAgent, selection,
                 runWorkspaceRoot, null, attempt.resolve("agent.stdout.log"), attempt.resolve("agent.stderr.log"),
                 null, mcpConfig, baseline, true, answeredTurnNo + 1, reply);
+    }
+
+    private AttemptState readAttemptState(NodeExecutionEntity execution) {
+        try {
+            return objectMapper.readValue(execution.getClarificationStateJson(), AttemptState.class);
+        } catch (JsonProcessingException | IllegalArgumentException ex) {
+            throw clarificationFailure("AI attempt baseline is unavailable");
+        }
     }
 
     private boolean executeTurn(
@@ -848,22 +919,22 @@ public class AiNodeExecutionService {
                 "agent_invocation_finished",
                 ActorType.AGENT,
                 codingAgent,
-                jsonPayloads.mapOf(
-                        "node_id", node.getId(),
-                        "prompt_checksum", promptChecksum,
-                        "status", "ok",
-                        "turn_no", turnNo,
-                        "active_duration_ms", Duration.ofNanos(activeNanos - baseline.activeNanos()).toMillis(),
-                        "stop_reason", agentResult.stopReason(),
-                        "stdout_path", stdoutPath.toString(),
-                        "stderr_path", stderrPath.toString(),
-                        "stdout", TextUtil.truncate(agentResult.text(), 12000),
-                        "stderr", ""));
+                finishedInvocationPayload(node, promptChecksum, stdoutPath, stderrPath, turnNo, agentResult,
+                        activeNanos - baseline.activeNanos()));
 
         if (clarificationAvailable && !persistAttemptState(run, execution, baseline.withActiveNanos(activeNanos))) {
             return null;
         }
         return new TurnOutcome(agentResult, activeNanos);
+    }
+
+    private Object finishedInvocationPayload(NodeModel node, String promptChecksum, Path stdout, Path stderr,
+            int turnNo, AcpTurnResult result, long activeNanos) {
+        return jsonPayloads.mapOf(
+                "node_id", node.getId(), "prompt_checksum", promptChecksum, "status", "ok", "turn_no", turnNo,
+                "active_duration_ms", Duration.ofNanos(activeNanos).toMillis(), "stop_reason", result.stopReason(),
+                "stdout_path", stdout.toString(), "stderr_path", stderr.toString(),
+                "stdout", TextUtil.truncate(result.text(), 12000), "stderr", "");
     }
 
     private long logSize(Path path) {

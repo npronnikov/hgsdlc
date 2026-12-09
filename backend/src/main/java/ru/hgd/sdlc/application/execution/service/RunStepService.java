@@ -363,6 +363,10 @@ public class RunStepService {
         return runStateTxService.completeOwnedNode(work, handler, summary);
     }
 
+    void closeOwnedAiSection(UUID runId, String reason) {
+        acpProcessLifecyclePort.stop(runId, reason);
+    }
+
     boolean completeOwnedRevisit(RunWork work, RunEntity run, RevisitDecision decision, String summary) {
         acpProcessLifecyclePort.stop(run.getId(), "prepare owned AI revisit");
         if (!isCurrentOwnedRun(work)) {

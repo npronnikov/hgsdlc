@@ -27,16 +27,16 @@ public class OwnedAcpClarification {
     /** Called under the owner's per-Run writer registration. */
     public Optional<StartedTurn> resume(RunWork work, UUID gateId,
             Function<OwnedReply, AcpRuntimePort.NodeTurnRequest> requestForReply) {
-        var pending = gates.readOwnedReply(work, gateId);
-        if (pending.isEmpty()) {
-            return Optional.empty();
-        }
-        OwnedReply reply = pending.get();
-        var request = requestForReply.apply(reply);
-        validateRequest(work, reply, request);
+        return gates.readOwnedReply(work, gateId)
+                .flatMap(reply -> resume(work, gateId, reply, requestForReply));
+    }
 
+    Optional<StartedTurn> resume(RunWork work, UUID gateId, OwnedReply reply,
+            Function<OwnedReply, AcpRuntimePort.NodeTurnRequest> requestForReply) {
         // Managed stop throws if the previous process group has not exited.
         processes.stop(work.runId(), "replace ACP process for answered clarification");
+        var request = requestForReply.apply(reply);
+        validateRequest(work, reply, request);
         try (var prepared = acp.prepareNodeTurn(request)) {
             var claimed = claimAndConfirm(work, gateId, reply, prepared.sessionId());
             return claimed.map(current -> OwnedAcpAttemptStart.prompt(acp, prepared, current));
