@@ -2,6 +2,7 @@ package ru.hgd.sdlc.adapters.rest.external;
 
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -10,11 +11,13 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import org.springframework.web.bind.annotation.*;
 import ru.hgd.sdlc.adapters.rest.ApiError;
 import ru.hgd.sdlc.adapters.rest.auth.ApiKeyAuthFilter.ApiKeyPrincipal;
+import ru.hgd.sdlc.adapters.rest.idempotency.IdempotencyAspect;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
+import ru.hgd.sdlc.application.execution.port.in.RunCreationUseCase;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.domain.project.Project;
@@ -30,24 +33,17 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/external/v1")
+@RequiredArgsConstructor
 public class ExternalRuntimeController {
     private final ExecutionCommandUseCase executionCommandUseCase;
     private final ProjectRepository projectRepository;
     private final ProjectRepositoryRefRepository projectRepositoryRefRepository;
     private final RuntimeRestMapper mapper;
 
-    public ExternalRuntimeController(ExecutionCommandUseCase executionCommandUseCase,
-                                     ProjectRepository projectRepository,
-                                     ProjectRepositoryRefRepository projectRepositoryRefRepository,
-                                     RuntimeRestMapper mapper) {
-        this.executionCommandUseCase = executionCommandUseCase;
-        this.projectRepository = projectRepository;
-        this.projectRepositoryRefRepository = projectRepositoryRefRepository;
-        this.mapper = mapper;
-    }
+    private final RunCreationUseCase ownedCreation;
 
     @PostMapping("/runs/launch")
-    @Idempotent(scope = "runs.external.launch")
+    @Idempotent(scope = "runs.external.launch", runCreation = true)
     @ResponseStatus(HttpStatus.CREATED)
     public RuntimeController.RunCreateResponse launchRun(
             @RequestBody ExternalLaunchRequest request,
@@ -60,10 +56,38 @@ public class ExternalRuntimeController {
             throw new ValidationException("flow_canonical_name is required");
         }
 
-        if (!principal.allowedProjectIds().contains(request.projectId().toString())) {
-            throw new ForbiddenException("This API key is not authorized for project: " + request.projectId());
+        if (request.projectId() == null) {
+            throw new ValidationException("project_id is required");
+        }
+        Runnable requireAccess = () -> {
+            if (!principal.allowedProjectIds().contains(request.projectId().toString())) {
+                throw new ForbiddenException("This API key is not authorized for project: " + request.projectId());
+            }
+        };
+        var receipt = IdempotencyAspect.delegatedRequest(RuntimeController.RunCreateResponse.class);
+        if (receipt != null) {
+            return ownedCreation.createWithReceipt(receipt, request.projectId(), null, requireAccess,
+                    () -> prepareCommand(request), mapper::toRunCreateResponse);
         }
 
+        requireAccess.run();
+        RunEntity run = executionCommandUseCase.createRun(prepareCommand(request), null);
+        RuntimeController.RunCreateResponse created = mapper.toRunCreateResponse(run);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            UUID createdRunId = run.getId();
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    executionCommandUseCase.dispatchStartRun(createdRunId);
+                }
+            });
+        } else {
+            executionCommandUseCase.dispatchStartRun(run.getId());
+        }
+        return created;
+    }
+
+    private CreateRunCommand prepareCommand(ExternalLaunchRequest request) {
         Project project = projectRepository.findById(request.projectId())
                 .orElseThrow(() -> new NotFoundException("Project not found: " + request.projectId()));
 
@@ -75,7 +99,7 @@ public class ExternalRuntimeController {
         String publishMode = request.publishMode() != null ? request.publishMode() : "branch";
         String aiSessionMode = request.aiSessionMode() != null ? request.aiSessionMode() : "isolated_attempt_sessions";
 
-        CreateRunCommand command = new CreateRunCommand(
+        return new CreateRunCommand(
                 request.projectId(),
                 targetBranch,
                 request.flowCanonicalName(),
@@ -101,21 +125,6 @@ public class ExternalRuntimeController {
                 java.util.List.of(),
                 java.util.List.of(),
                 request.externalGateBindings() == null ? Map.of() : request.externalGateBindings());
-
-        RunEntity run = executionCommandUseCase.createRun(command, null);
-        RuntimeController.RunCreateResponse created = mapper.toRunCreateResponse(run);
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            UUID createdRunId = run.getId();
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    executionCommandUseCase.dispatchStartRun(createdRunId);
-                }
-            });
-        } else {
-            executionCommandUseCase.dispatchStartRun(run.getId());
-        }
-        return created;
     }
 
     record ExternalLaunchRequest(

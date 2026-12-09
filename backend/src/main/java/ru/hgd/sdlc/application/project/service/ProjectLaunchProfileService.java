@@ -308,13 +308,15 @@ public class ProjectLaunchProfileService {
         }
     }
 
+    public void requireProductOwnerProfileAccess(UUID projectId, UUID profileId, User actor) {
+        authorizationService.requireLaunchFromProductUi(projectId, actor);
+        requireSharedProfile(projectId, profileId);
+    }
+
     public ProductOwnerRunValues prepareProductOwnerRun(UUID projectId, UUID profileId,
             long expectedResourceVersion, User actor) {
         Project project = authorizationService.requireLaunchFromProductUi(projectId, actor);
-        ProjectLaunchProfileEntity profile = requireProfile(projectId, profileId);
-        if (!profile.isSharedWithProductOwner()) {
-            throw new NotFoundException("Launch profile not found: " + profileId);
-        }
+        ProjectLaunchProfileEntity profile = requireSharedProfile(projectId, profileId);
         if (profile.getResourceVersion() != expectedResourceVersion) {
             throw new ConflictException("Launch profile changed: reload and retry (resource_version mismatch)");
         }
@@ -371,6 +373,14 @@ public class ProjectLaunchProfileService {
     private Project requireProject(UUID projectId) {
         return projectRepository.findById(projectId)
                 .orElseThrow(() -> new NotFoundException("Project not found: " + projectId));
+    }
+
+    private ProjectLaunchProfileEntity requireSharedProfile(UUID projectId, UUID profileId) {
+        ProjectLaunchProfileEntity profile = requireProfile(projectId, profileId);
+        if (!profile.isSharedWithProductOwner()) {
+            throw new NotFoundException("Launch profile not found: " + profileId);
+        }
+        return profile;
     }
 
     private ProjectLaunchProfileEntity requireProfile(UUID projectId, UUID profileId) {

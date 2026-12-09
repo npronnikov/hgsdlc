@@ -16,7 +16,6 @@ import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController.RunCreateRequest;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController.RunCreateResponse;
 import ru.hgd.sdlc.application.project.service.ProjectLaunchProfileService;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.List;
@@ -35,20 +34,25 @@ public class ProductOwnerProfileRunController {
     }
 
     @PostMapping
-    @Idempotent(scope = "runs.product-owner-profile.create")
+    @Idempotent(scope = "runs.product-owner-profile.create", runCreation = true)
     @ResponseStatus(HttpStatus.CREATED)
     public RunCreateResponse create(@PathVariable UUID projectId, @PathVariable UUID profileId,
             @RequestBody Request request, @AuthenticationPrincipal User actor) {
         if (request == null || request.expectedResourceVersion() == null) {
             throw new ValidationException("expected_resource_version is required");
         }
+        return runCreationFacade.createFromProfile(projectId, actor,
+                () -> launchProfiles.requireProductOwnerProfileAccess(projectId, profileId, actor),
+                () -> prepareRequest(projectId, profileId, request, actor));
+    }
+
+    private RunCreateRequest prepareRequest(UUID projectId, UUID profileId, Request request, User actor) {
         var profile = launchProfiles.prepareProductOwnerRun(projectId, profileId,
                 request.expectedResourceVersion(), actor);
-        RunCreateRequest command = new RunCreateRequest(projectId, profile.flowCanonicalName(),
+        return new RunCreateRequest(projectId, profile.flowCanonicalName(),
                 request.featureRequest(), "isolated_attempt_sessions", profile.publishMode(),
                 profile.gateMode(), null, Map.of(), List.of(), false,
                 List.of(profile.repositoryAlias()), Map.of(), profile.flowRepositoryAlias(), Map.of(),
                 null, false, List.of(), List.of(), profile.externalGateBindings());
-        return runCreationFacade.create(command, projectId, RunLaunchSource.PRODUCT_UI, actor);
     }
 }

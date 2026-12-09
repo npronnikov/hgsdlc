@@ -6,6 +6,7 @@ import ru.hgd.sdlc.adapters.rest.idempotency.IdempotencyAspect;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController.RunCreateRequest;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController.RunCreateResponse;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.RunCreationUseCase;
 import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
@@ -15,6 +16,7 @@ import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.UUID;
+import java.util.function.Supplier;
 
 @Component
 @RequiredArgsConstructor
@@ -30,22 +32,33 @@ public class RunCreationFacade {
         if (request == null) {
             throw new ValidationException("Request body is required");
         }
+        Runnable requireAccess = () -> {
+            if (projectId == null) {
+                throw new ValidationException("project_id is required");
+            }
+            if (launchSource == RunLaunchSource.PRODUCT_UI) {
+                authorization.requireLaunchFromProductUi(projectId, actor);
+            } else {
+                authorization.requireLaunchFromRunConsole(projectId, actor);
+            }
+        };
+        return create(projectId, actor, requireAccess, () -> mapper.toCreateRunCommand(request, projectId, launchSource));
+    }
+
+    public RunCreateResponse createFromProfile(UUID projectId, User actor, Runnable requireAccess,
+            Supplier<RunCreateRequest> prepareRequest) {
+        return create(projectId, actor, requireAccess,
+                () -> mapper.toCreateRunCommand(prepareRequest.get(), projectId, RunLaunchSource.PRODUCT_UI));
+    }
+
+    private RunCreateResponse create(UUID projectId, User actor, Runnable requireAccess,
+            Supplier<CreateRunCommand> prepareCommand) {
         var receipt = IdempotencyAspect.delegatedRequest(RunCreateResponse.class);
         if (receipt != null) {
-            Runnable requireAccess = () -> {
-                if (projectId == null) {
-                    throw new ValidationException("project_id is required");
-                }
-                if (launchSource == RunLaunchSource.PRODUCT_UI) {
-                    authorization.requireLaunchFromProductUi(projectId, actor);
-                } else {
-                    authorization.requireLaunchFromRunConsole(projectId, actor);
-                }
-            };
             return ownedCreation.createWithReceipt(receipt, projectId, actor, requireAccess,
-                    () -> mapper.toCreateRunCommand(request, projectId, launchSource), mapper::toRunCreateResponse);
+                    prepareCommand, mapper::toRunCreateResponse);
         }
-        RunEntity run = commands.createRun(mapper.toCreateRunCommand(request, projectId, launchSource), actor);
+        RunEntity run = commands.createRun(prepareCommand.get(), actor);
         RunCreateResponse created = mapper.toRunCreateResponse(run);
         runWorkers.wakeAfterCommit(run.getId());
         return created;

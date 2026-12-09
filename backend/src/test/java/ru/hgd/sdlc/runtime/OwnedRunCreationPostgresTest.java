@@ -23,13 +23,17 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
+import ru.hgd.sdlc.application.project.service.ProjectLaunchProfileService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.domain.auth.TeamRole;
+import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
@@ -37,9 +41,11 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -49,6 +55,7 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
@@ -80,6 +87,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     @Autowired WorkerRegistryRepository registry;
     @Autowired PlatformTransactionManager transactions;
+    @Autowired ApiKeyCommandUseCase apiKeys;
+    @Autowired ProjectLaunchProfileService profiles;
     @SpyBean OwnedRunCreationRepository ownedCreation;
     @MockBean RunWorkerAdapter workerTransport;
     private UUID projectId;
@@ -198,6 +207,75 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(2, count("run_input_files"));
         assertEquals(1, count("idempotency_keys"));
         verify(workerTransport, times(1)).wake(any());
+    }
+
+    @Test
+    void externalLaunchCreatesOwnedRunAndRechecksKeyScopeBeforeReplay() throws Exception {
+        var worker = registerWorker("worker-1", "compatible", 17);
+        var apiKey = apiKeys.createApiKey("C3 test", Instant.now().plus(Duration.ofHours(1)),
+                Set.of(projectId.toString()), "test");
+        byte[] body = objectMapper.writeValueAsBytes(Map.of("project_id", projectId, "flow_canonical_name", flow,
+                "feature_request", "start from external API", "publish_mode", "local"));
+        var request = post("/api/external/v1/runs/launch")
+                .header("Authorization", "ApiKey " + apiKey.plaintext())
+                .header("Idempotency-Key", key).contentType("application/json").content(body);
+        var accepted = createdData(mockMvc.perform(request));
+        var run = UUID.fromString(accepted.path("run_id").asText());
+        assertEquals(worker.workerId(), jdbcTemplate.queryForObject("SELECT worker_id FROM runs WHERE id = ?",
+                String.class, run));
+        assertEquals("external_api", runRepository.findById(run).orElseThrow().getLaunchSource().apiValue());
+        assertEquals(201, receiptStatus());
+
+        assertTrue(registry.beginDrain(worker));
+        assertEquals(accepted, createdData(mockMvc.perform(request)));
+
+        apiKeys.updateApiKeyProjects(apiKey.key().getId(), Set.of(UUID.randomUUID().toString()));
+        mockMvc.perform(request).andExpect(status().isForbidden());
+        assertEquals(1, count("runs"));
+        verify(workerTransport).wake(run);
+    }
+
+    @Test
+    void profileLaunchReplaysWithCurrentShareAccessAfterVersionChanges() throws Exception {
+        var worker = registerWorker("worker-1", "compatible", 17);
+        var admin = userRepository.findByUsername("admin").orElseThrow();
+        var profile = profiles.upsert(projectId, new ProjectLaunchProfileService.UpsertCommand(
+                "Product profile", flow, "main", "local", "require_all_gates", Map.of(), null), admin);
+        var shared = profiles.setProductOwnerAccess(projectId, profile.id(), true, "main",
+                profile.resourceVersion(), admin);
+        var owner = createTeamUser("c3-profile-" + UUID.randomUUID(), "test", TeamRole.PRODUCT_OWNER,
+                Project.DEFAULT_TEAM_ID);
+        var request = post("/api/projects/{projectId}/launch-profiles/{profileId}/runs", projectId, profile.id())
+                .header("Authorization", "Bearer " + loginFresh(owner.getUsername(), "test"))
+                .header("Idempotency-Key", key).contentType("application/json")
+                .content(objectMapper.writeValueAsBytes(Map.of("feature_request", "launch profile",
+                        "expected_resource_version", shared.resourceVersion())));
+        var accepted = createdData(mockMvc.perform(request));
+        UUID run = UUID.fromString(accepted.path("run_id").asText());
+        assertEquals("product_ui", runRepository.findById(run).orElseThrow().getLaunchSource().apiValue());
+        assertEquals(201, receiptStatus());
+
+        assertTrue(registry.beginDrain(worker));
+        var edited = profiles.setProductOwnerAccess(projectId, profile.id(), true, "main",
+                shared.resourceVersion(), admin);
+        assertNotEquals(shared.resourceVersion(), edited.resourceVersion());
+        assertEquals(accepted, createdData(mockMvc.perform(request)));
+
+        profiles.setProductOwnerAccess(projectId, profile.id(), false, null, edited.resourceVersion(), admin);
+        mockMvc.perform(request).andExpect(status().isNotFound());
+        assertEquals(1, count("runs"));
+        verify(workerTransport).wake(run);
+    }
+
+    private JsonNode createdData(ResultActions response) throws Exception {
+        String body = response.andExpect(status().isCreated()).andExpect(jsonPath("$.data.status").value("created"))
+                .andReturn().getResponse().getContentAsString();
+        return objectMapper.readTree(body).path("data");
+    }
+
+    private Integer receiptStatus() {
+        return jdbcTemplate.queryForObject(
+                "SELECT response_status FROM idempotency_keys WHERE idempotency_key = ?", Integer.class, key);
     }
 
     private ResultActions submit() throws Exception {
