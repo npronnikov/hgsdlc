@@ -429,6 +429,19 @@ public class RunStateTxService {
             throw new ConflictException("Approval transition target is missing");
         }
 
+        return finishGateApproval(run, gate, execution, command, actor);
+    }
+
+    /** The caller has locked and verified the owner, Run, pending Gate and exact accepted command. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void completeAcceptedGateApproval(RunEntity run, GateInstanceEntity gate, NodeExecutionEntity execution,
+            GateApprovalTransitionCommand command, GateDecisionExecution actor, String payload) {
+        gate.setPayloadJson(payload);
+        finishGateApproval(run, gate, execution, command, actor);
+    }
+
+    private GateActionResult finishGateApproval(RunEntity run, GateInstanceEntity gate, NodeExecutionEntity execution,
+            GateApprovalTransitionCommand command, GateDecisionExecution actor) {
         try {
             Instant now = clockPort.now();
             gate.setStatus(GateStatus.APPROVED);

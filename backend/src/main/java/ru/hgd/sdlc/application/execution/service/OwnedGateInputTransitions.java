@@ -89,16 +89,18 @@ public class OwnedGateInputTransitions {
             if (captured.isEmpty()) {
                 return false;
             }
-            finishStoppedInput(run, captured.get());
+            finishStoppedCommand(run, captured.get());
         }
         state.completeOwnedStop(run, work.workerId());
         return true;
     }
 
-    private void finishStoppedInput(RunEntity run, StoppedInput observation) {
+    private void finishStoppedCommand(RunEntity run, StoppedInput observation) {
         var gate = gates.findByIdForUpdate(observation.gateId())
-                .filter(row -> run.getId().equals(row.getRunId()) && row.getGateKind() == GateKind.HUMAN_INPUT)
+                .filter(row -> run.getId().equals(row.getRunId())
+                        && (row.getGateKind() == GateKind.HUMAN_INPUT || row.getGateKind() == GateKind.HUMAN_APPROVAL))
                 .orElseThrow(() -> new ConflictException("The pending Gate no longer matches the Run"));
+        boolean input = gate.getGateKind() == GateKind.HUMAN_INPUT;
         var snapshot = readPayload(gate);
         if (snapshot.isPresent()) {
             var payload = snapshot.get();
@@ -107,9 +109,13 @@ public class OwnedGateInputTransitions {
                         || observation.commandId().equals(entry.path("command_id").asText(null))) {
                     entry.put("status", "CANCELLED");
                     entry.put("finished_at", Instant.now().toString());
-                    entry.set("file_outcomes", fileOutcomes(observation.files()));
-                    if (observation.issue() != null) {
-                        entry.put("file_outcomes_issue", observation.issue());
+                    if (input) {
+                        entry.set("file_outcomes", fileOutcomes(observation.files()));
+                        if (observation.issue() != null) {
+                            entry.put("file_outcomes_issue", observation.issue());
+                        }
+                    } else {
+                        entry.put("repository_outcomes_issue", "GATE_APPROVAL_OUTCOMES_UNAVAILABLE");
                     }
                 }
             }
@@ -118,8 +124,9 @@ public class OwnedGateInputTransitions {
         }
         clearPending(run, gate);
         audit.appendAuditInCurrentTransaction(run.getId(), gate.getNodeExecutionId(), gate.getId(),
-                "gate_input_cancelled", ActorType.SYSTEM, "runtime",
-                json.mapOf("command_id", observation.commandId(), "file_outcomes_issue", observation.issue()));
+                input ? "gate_input_cancelled" : "gate_approval_cancelled", ActorType.SYSTEM, "runtime",
+                input ? json.mapOf("command_id", observation.commandId(), "file_outcomes_issue", observation.issue())
+                        : json.mapOf("repository_outcomes_issue", "GATE_APPROVAL_OUTCOMES_UNAVAILABLE"));
     }
 
     public boolean isCurrent(RunWork work, UUID gateId) {

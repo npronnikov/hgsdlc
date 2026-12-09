@@ -149,6 +149,17 @@ public class GateApproveCommitService {
             String approverUsername,
             GateCommitIdentityResolver.ApprovalIdentity approvalIdentity
     ) {
+        return commitApproveRepositories(run, gate, comment, approverUsername, approvalIdentity, () -> true);
+    }
+
+    public List<RepositoryCommitResult> commitApproveRepositories(
+            RunEntity run,
+            GateInstanceEntity gate,
+            String comment,
+            String approverUsername,
+            GateCommitIdentityResolver.ApprovalIdentity approvalIdentity,
+            java.util.function.BooleanSupplier current
+    ) {
         GateCommitIdentityResolver.requireSafeApproverUsername(approverUsername);
         Objects.requireNonNull(approvalIdentity, "Approval Git identity is required");
         String normalizedComment = normalizeGateComment(comment);
@@ -212,6 +223,9 @@ public class GateApproveCommitService {
                         operationMarker, effectiveIdentity.mode())
                 : reusableMessage;
         for (RepositoryInspection inspection : inspections) {
+            if (!current.getAsBoolean()) {
+                throw new ru.hgd.sdlc.domain.shared.ConflictException("Approval is no longer current");
+            }
             if (inspection.reusableSha().isPresent()) {
                 results.add(new RepositoryCommitResult(inspection.repository().alias(), "reused",
                         inspection.reusableSha().get()));

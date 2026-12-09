@@ -1232,6 +1232,100 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         submitApproval(gateId, UUID.randomUUID().toString(), request).andExpect(status().isConflict());
     }
 
+    @Test
+    void replacementWorkerFinishesApprovalAfterGitCommitAndLostTransition() throws Exception {
+        flow = createOwnedApprovalFlow();
+        var originalWorker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(originalWorker, runId).orElseThrow().fence()));
+        for (String phase : List.of("prepare", "review")) {
+            var work = queue.findOwnedRun(originalWorker, runId).orElseThrow().fence();
+            assertEquals(phase, work.nodeId());
+            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+        }
+        var gate = jdbcTemplate.queryForMap("SELECT id, resource_version FROM gate_instances WHERE run_id = ?", runId);
+        UUID gateId = (UUID) gate.get("id");
+        var request = objectMapper.writeValueAsString(Map.of("expected_gate_version", gate.get("resource_version"),
+                "comment", "Accepted approval"));
+        String key = UUID.randomUUID().toString();
+        String accepted = submitApproval(gateId, key, request).andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString();
+        var pending = queue.findOwnedRun(originalWorker, runId).orElseThrow().fence();
+        Path repo = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot(), "main");
+        String before = runFixtureCommand(repo, "git", "rev-parse", "HEAD");
+        var attempted = new AtomicBoolean();
+        doAnswer(call -> {
+            if (!attempted.getAndSet(true)) {
+                throw new IllegalStateException("Simulated failure before the approval transition");
+            }
+            return call.callRealMethod();
+        }).when(AopTestUtils.<RunStateTxService>getUltimateTargetObject(state))
+                .completeAcceptedGateApproval(any(), any(), any(), any(), any(), anyString());
+
+        assertThrows(IllegalStateException.class, () -> steps.processOwnedExecutionStep(pending, null, null));
+        String committed = runFixtureCommand(repo, "git", "rev-parse", "HEAD");
+        assertNotEquals(before, committed);
+        assertEquals(before, runFixtureCommand(repo, "git", "rev-parse", "HEAD^"));
+        assertEquals("ACCEPTED", gatePayload(gateId).path("worker_commands").get(0).path("status").asText());
+
+        var replacement = replaceOwnedInputWorker(originalWorker);
+        assertFalse(steps.processOwnedExecutionStep(pending, null, null));
+        var resumed = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
+        assertTrue(steps.processOwnedExecutionStep(resumed, null, null));
+
+        assertEquals(committed, runFixtureCommand(repo, "git", "rev-parse", "HEAD"));
+        assertEquals("APPROVED", jdbcTemplate.queryForObject("SELECT status FROM gate_instances WHERE id = ?",
+                String.class, gateId));
+        assertNull(jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, runId));
+        var run = runRepository.findById(runId).orElseThrow();
+        assertEquals("QUEUED", run.getStatus().name());
+        assertEquals("complete", run.getCurrentNodeId());
+        var applied = gatePayload(gateId).path("worker_commands").get(0);
+        assertEquals("APPLIED", applied.path("status").asText());
+        var replay = submitApproval(gateId, key, request).andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString();
+        assertEquals(objectMapper.readTree(accepted).path("data"), objectMapper.readTree(replay).path("data"));
+    }
+
+    @Test
+    void stopBeforeApprovalApplicationCancelsTheCommandAndKeepsTheReceipt() throws Exception {
+        flow = createOwnedApprovalFlow();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        for (String phase : List.of("prepare", "review")) {
+            var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+            assertEquals(phase, work.nodeId());
+            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+        }
+        var gate = jdbcTemplate.queryForMap("SELECT id, resource_version FROM gate_instances WHERE run_id = ?", runId);
+        UUID gateId = (UUID) gate.get("id");
+        var request = objectMapper.writeValueAsString(Map.of("expected_gate_version", gate.get("resource_version"),
+                "comment", "Accepted approval"));
+        String key = UUID.randomUUID().toString();
+        String accepted = submitApproval(gateId, key, request).andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString();
+        var pending = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        Path repo = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot(), "main");
+        String before = runFixtureCommand(repo, "git", "rev-parse", "HEAD");
+
+        mockMvc.perform(post("/api/runs/{runId}/cancel", runId).header("Authorization", "Bearer " + token))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("stopping"));
+        assertFalse(steps.processOwnedExecutionStep(pending, null, null));
+        var stopping = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        assertTrue(stops.finishStop(stopping));
+
+        assertEquals(before, runFixtureCommand(repo, "git", "rev-parse", "HEAD"));
+        assertEquals("CANCELLED", runRepository.findById(runId).orElseThrow().getStatus().name());
+        assertEquals("CANCELLED", jdbcTemplate.queryForObject("SELECT status FROM gate_instances WHERE id = ?",
+                String.class, gateId));
+        assertNull(jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, runId));
+        assertEquals("CANCELLED", gatePayload(gateId).path("worker_commands").get(0).path("status").asText());
+        String replay = submitApproval(gateId, key, request).andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString();
+        assertEquals(objectMapper.readTree(accepted).path("data"), objectMapper.readTree(replay).path("data"));
+    }
+
     private ResultActions submitApproval(UUID gateId, String requestKey, String body) throws Exception {
         return mockMvc.perform(post("/api/gates/{gateId}/approve", gateId)
                 .header("Authorization", "Bearer " + token).header("Idempotency-Key", requestKey)

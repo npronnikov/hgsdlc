@@ -232,16 +232,20 @@ public class GateDecisionService {
         requireRunWorkspaceNotCleared(ctx);
         requireCurrentExecution(ctx);
         NodeExecutionEntity gateExecution = loadGateExecution(ctx.gate().getNodeExecutionId());
-        String transitionTarget = ctx.node().getHandlerTransition(TransitionName.ON_APPROVE);
-        gateTransitionService.validateTransition(ctx.run(), transitionTarget, TransitionName.ON_APPROVE);
+        return runStateTxService.approveGateDecision(prepareApproval(ctx.run(), ctx.gate(), ctx.node(), gateExecution,
+                command, actor, approvalIdentity, null), actor);
+    }
+
+    RunStateTxService.GateApprovalTransitionCommand prepareApproval(RunEntity run, GateInstanceEntity gate, NodeModel node,
+            NodeExecutionEntity gateExecution, ApproveGateCommand command, GateDecisionExecution actor,
+            GateCommitIdentityResolver.ApprovalIdentity approvalIdentity, java.util.function.BooleanSupplier current) {
+        String transitionTarget = node.getHandlerTransition(TransitionName.ON_APPROVE);
+        gateTransitionService.validateTransition(run, transitionTarget, TransitionName.ON_APPROVE);
         String approverUsername = approvalLogin(actor);
-        List<GateApproveCommitService.RepositoryCommitResult> approveCommits = gateApproveCommitService.commitApproveRepositories(
-                ctx.run(),
-                ctx.gate(),
-                command.comment(),
-                approverUsername == null ? actor.actorId() : approverUsername,
-                approvalIdentity
-        );
+        String commitActor = approverUsername == null ? actor.actorId() : approverUsername;
+        var approveCommits = current == null
+                ? gateApproveCommitService.commitApproveRepositories(run, gate, command.comment(), commitActor, approvalIdentity)
+                : gateApproveCommitService.commitApproveRepositories(run, gate, command.comment(), commitActor, approvalIdentity, current);
         String approveCommitSha = approveCommits.stream()
                 .filter(result -> TextUtil.trimToNull(result.commitSha()) != null)
                 .map(GateApproveCommitService.RepositoryCommitResult::commitSha)
@@ -258,18 +262,18 @@ public class GateDecisionService {
                         .toList()
         );
         var summary = gateStepSummaryBuilder.buildGateApproveStepSummary(
-                ctx.node(), gateExecution, TextUtil.trimToNull(command.comment()));
+                node, gateExecution, TextUtil.trimToNull(command.comment()));
         actor.appendAudit(summary);
         if (actor.actorType() == ActorType.SYSTEM) summary.put("actions", List.of("system_approved"));
-        return runStateTxService.approveGateDecision(new RunStateTxService.GateApprovalTransitionCommand(
-                ctx.run().getId(),
-                ctx.gate().getId(),
-                ctx.gate().getNodeExecutionId(),
-                ctx.gate().getNodeId(),
+        return new RunStateTxService.GateApprovalTransitionCommand(
+                run.getId(),
+                gate.getId(),
+                gate.getNodeExecutionId(),
+                gate.getNodeId(),
                 command.expectedGateVersion(),
-                ctx.gate().getStatus(),
-                ctx.gate().getGateKind(),
-                ctx.run().getResourceVersion(),
+                gate.getStatus(),
+                gate.getGateKind(),
+                run.getResourceVersion(),
                 gateExecution.getResourceVersion(),
                 gateExecution.getNodeKind(),
                 actor.actorId(),
@@ -278,7 +282,7 @@ public class GateDecisionService {
                 approveCommitAuditPayload,
                 jsonPayloads.toJson(summary),
                 transitionTarget
-        ), actor);
+        );
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
