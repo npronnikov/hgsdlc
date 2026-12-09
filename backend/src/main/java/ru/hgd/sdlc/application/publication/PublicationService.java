@@ -93,6 +93,7 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
                 flow.setPublicationStatus(PublicationStatus.PUBLISHED);
                 flow.setStatus(FlowStatus.PUBLISHED);
                 flow.setApprovalStatus(FlowApprovalStatus.PUBLISHED);
+                PublicationTxService.recordFlowChecksum(flow);
                 if (flow.getApprovedBy() == null) flow.setApprovedBy(actorId);
                 if (flow.getApprovedAt() == null) flow.setApprovedAt(Instant.now());
                 if (flow.getPublishedAt() == null) flow.setPublishedAt(Instant.now());

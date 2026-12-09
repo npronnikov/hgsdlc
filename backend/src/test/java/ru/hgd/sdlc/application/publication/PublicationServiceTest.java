@@ -29,6 +29,7 @@ import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import java.time.Instant;
 import java.util.List;
@@ -142,6 +143,25 @@ class PublicationServiceTest {
                 () -> service.approveSkillPublication("skill-a", "1.0", approver)
         );
         Assertions.assertEquals("Publication request is not pending approval", ex.getMessage());
+    }
+
+    @Test
+    void directFlowPublicationStoresChecksumForOwnedLaunch() throws Exception {
+        FlowVersion flow = teamScopeFlow("direct-flow", "1.0");
+        var pipeline = Mockito.mock(PublicationPipeline.class);
+        var directService = new PublicationService(publicationRepository, skillRepository, subagentRepository,
+                workflowRepository, flowYamlParser, mcpFlowReferenceValidator, pipeline, publicationTxService);
+        Mockito.when(flowYamlParser.parse(flow.getFlowYaml()))
+                .thenReturn(FlowModel.builder().id("direct-flow").nodes(List.of()).build());
+        Mockito.when(mcpFlowReferenceValidator.validate(Mockito.any())).thenReturn(List.of());
+        Mockito.when(pipeline.publishFlow(Mockito.eq(flow), Mockito.any()))
+                .thenReturn(new PublicationPipeline.PublishResult("commit", null, null, "main", false));
+        Mockito.when(workflowRepository.save(flow)).thenReturn(flow);
+
+        FlowVersion published = directService.directPublishFlow(flow, "operator");
+
+        Assertions.assertEquals(FlowStatus.PUBLISHED, published.getStatus());
+        Assertions.assertEquals("sha256:" + ChecksumUtil.sha256(published.getFlowYaml()), published.getChecksum());
     }
 
     @Test

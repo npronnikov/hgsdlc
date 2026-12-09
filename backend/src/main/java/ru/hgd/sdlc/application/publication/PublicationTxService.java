@@ -379,7 +379,7 @@ public class PublicationTxService {
         return workflowRepository.save(persistedFlow);
     }
 
-    private static void recordFlowChecksum(FlowVersion flow) {
+    static void recordFlowChecksum(FlowVersion flow) {
         if ((flow.getChecksum() == null || flow.getChecksum().isBlank()) && flow.getFlowYaml() != null) {
             flow.setChecksum("sha256:" + ChecksumUtil.sha256(flow.getFlowYaml()));
         }
