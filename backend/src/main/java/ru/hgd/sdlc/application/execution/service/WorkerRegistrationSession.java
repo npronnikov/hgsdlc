@@ -46,6 +46,10 @@ public class WorkerRegistrationSession {
         return configuration.identity();
     }
 
+    public String executionProfileKey() {
+        return configuration.executionProfileKey();
+    }
+
     public synchronized void registerStarting() {
         if (phase != Phase.NEW || !ownsWorkspace.getAsBoolean()) {
             throw new IllegalStateException("Registration requires exclusive ownership of the verified workspace");

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.bootstrap;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
@@ -74,8 +75,8 @@ class WorkerRuntimeConfiguration {
 
     @Bean
     WorkerSettingsApplier workerSettingsApplier(ExecutionSettingsRevisions revisions, WorkerRegistrationSession session,
-            WorkerRegistryRepository registry, ApplicationEventPublisher listeners) {
-        return new WorkerSettingsApplier(revisions, session, registry, listeners);
+            WorkerRegistryRepository registry, ApplicationEventPublisher listeners, ObjectMapper mapper) {
+        return new WorkerSettingsApplier(revisions, session, registry, listeners, mapper);
     }
 
     @Bean

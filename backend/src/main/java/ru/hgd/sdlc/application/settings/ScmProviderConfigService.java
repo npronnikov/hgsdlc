@@ -7,6 +7,7 @@ import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.application.settings.result.ScmProviderConfigResult;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
+import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -115,9 +116,10 @@ public class ScmProviderConfigService {
 
     @Transactional
     public void delete(UUID id, String actorId) {
+        var revision = systemSettingStore.lockExecutionRevision();
         ScmProviderConfig entity = getStored(id);
         projectRepository.clearScmProviderId(entity.getId());
-        clearCatalogProviderIfSelected(entity.getId(), actorId);
+        clearCatalogProviderIfSelected(entity.getId(), actorId, revision);
         repository.delete(entity);
     }
 
@@ -142,15 +144,14 @@ public class ScmProviderConfigService {
         return normalized == null ? "" : normalized;
     }
 
-    private void clearCatalogProviderIfSelected(UUID providerId, String actorId) {
+    private void clearCatalogProviderIfSelected(UUID providerId, String actorId, SystemSetting revision) {
         systemSettingStore.findSetting(SettingsService.CATALOG_SCM_PROVIDER_ID_KEY)
                 .map(setting -> TextUtil.trimToNull(setting.getSettingValue()))
                 .filter(value -> providerId.toString().equalsIgnoreCase(value))
-                .ifPresent(value -> systemSettingStore.upsert(
-                        SettingsService.CATALOG_SCM_PROVIDER_ID_KEY,
-                        "",
-                        actorId
-                ));
+                .ifPresent(value -> {
+                    systemSettingStore.upsert(SettingsService.CATALOG_SCM_PROVIDER_ID_KEY, "", actorId);
+                    systemSettingStore.advanceExecutionRevision(revision, actorId);
+                });
     }
 
     private ScmProviderConfigResult toResult(ScmProviderConfig provider) {

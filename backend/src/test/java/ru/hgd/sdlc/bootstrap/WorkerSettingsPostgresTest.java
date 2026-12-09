@@ -1,11 +1,13 @@
 package ru.hgd.sdlc.bootstrap;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.config.ScheduledTaskRegistrar;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -23,6 +25,7 @@ import ru.hgd.sdlc.application.settings.ExecutionSettingsChangedEvent;
 import ru.hgd.sdlc.application.settings.ExecutionSettingsRevisions;
 import ru.hgd.sdlc.application.settings.RuntimeSettingsUpdatedEvent;
 import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.application.settings.command.UpdateCatalogSettingsCommand;
@@ -44,6 +47,7 @@ import static org.mockito.Mockito.when;
 
 @Testcontainers(disabledWithoutDocker = true)
 @ActiveProfiles("test")
+@DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class)
 class WorkerSettingsPostgresTest {
     @Container
@@ -63,6 +67,9 @@ class WorkerSettingsPostgresTest {
 
     @Autowired
     JdbcTemplate jdbc;
+
+    @Autowired
+    ScmProviderConfigService providers;
 
     @Autowired
     PlatformTransactionManager transactions;
@@ -125,7 +132,7 @@ class WorkerSettingsPostgresTest {
                 Thread.currentThread().interrupt();
                 throw new IllegalStateException(interrupted);
             }
-        });
+        }, new ObjectMapper());
 
         try (var executor = Executors.newSingleThreadExecutor()) {
             var applying = executor.submit(applier::refresh);
@@ -153,7 +160,7 @@ class WorkerSettingsPostgresTest {
     void failingSettingsApplyIsIneligibleUntilAWorkerAppliesTheRevision() {
         var session = registerWorker("failing-settings", "/failing-settings");
         var identity = session.identity();
-        new WorkerSettingsApplier(revisions, session, registry, ignored -> {}).refresh();
+        new WorkerSettingsApplier(revisions, session, registry, ignored -> {}, new ObjectMapper()).refresh();
         long previous = revision();
         assertThat(session.publishReady(previous, ignored -> true)).isTrue();
 
@@ -161,7 +168,7 @@ class WorkerSettingsPostgresTest {
         long desired = revision();
         new WorkerSettingsApplier(revisions, session, registry, event -> {
             throw new IllegalArgumentException("credential-like value");
-        }).refresh();
+        }, new ObjectMapper()).refresh();
 
         var failed = registry.findByWorkerId(identity.workerId()).orElseThrow();
         assertThat(failed.settingsAppliedRevision()).isEqualTo(previous);
@@ -170,7 +177,7 @@ class WorkerSettingsPostgresTest {
                 assertThat(registry.lockAssignableWorkers("settings-profile", desired, Duration.ofMinutes(2)))
                         .doesNotContain(identity));
 
-        new WorkerSettingsApplier(revisions, session, registry, ignored -> {}).refresh();
+        new WorkerSettingsApplier(revisions, session, registry, ignored -> {}, new ObjectMapper()).refresh();
         assertThat(registry.findByWorkerId(identity.workerId()).orElseThrow().settingsAppliedRevision())
                 .isEqualTo(desired);
     }
@@ -231,6 +238,61 @@ class WorkerSettingsPostgresTest {
                 release.countDown();
             }
         }
+    }
+
+    @Test
+    void malformedMandatoryManifestLeavesWorkerStarting() {
+        var session = registerWorker("bad-manifest", "/bad-manifest");
+        long desired = revision();
+        jdbc.update("""
+                INSERT INTO system_settings (setting_key, setting_value, updated_at, updated_by)
+                VALUES ('_internal.execution_profiles', '{"schema_version":2}', CURRENT_TIMESTAMP, 'test')
+                """);
+        try {
+            var applier = new WorkerSettingsApplier(revisions, session, registry, ignored -> {}, new ObjectMapper());
+            applier.refresh();
+            assertThat(session.publishReady(desired, ignored -> true)).isFalse();
+            var current = registry.findByWorkerId(session.identity().workerId()).orElseThrow();
+            assertThat(current.settingsAppliedRevision()).isEqualTo(-1);
+            assertThat(current.settingsApplyJson()).contains("SETTINGS_APPLY_FAILED");
+        } finally {
+            jdbc.update("DELETE FROM system_settings WHERE setting_key = '_internal.execution_profiles'");
+        }
+    }
+
+    @Test
+    void snapshotReadFailureRecordsTheDesiredRevision() throws Exception {
+        var session = registerWorker("bad-values", "/bad-values");
+        long desired = revision();
+        new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
+            jdbc.update("""
+                    INSERT INTO system_settings (setting_key, setting_value, updated_at, updated_by)
+                    VALUES ('runtime.acp_max_live_processes', 'broken', CURRENT_TIMESTAMP, 'test')
+                    ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value
+                    """);
+        });
+        try {
+            new WorkerSettingsApplier(revisions, session, registry, ignored -> {}, new ObjectMapper()).refresh();
+            var current = registry.findByWorkerId(session.identity().workerId()).orElseThrow();
+            assertThat(current.settingsAppliedRevision()).isEqualTo(-1);
+            assertThat(current.settingsApplyJson()).contains("SETTINGS_APPLY_FAILED");
+            assertThat(new ObjectMapper().readTree(current.settingsApplyJson()).path("revision").asLong(-1))
+                    .isEqualTo(desired);
+        } finally {
+            jdbc.update("DELETE FROM system_settings WHERE setting_key = 'runtime.acp_max_live_processes'");
+        }
+    }
+
+    @Test
+    void deletingTheSelectedCatalogProviderAdvancesTheRevision() {
+        var provider = providers.create("Catalog settings test", "github", "https://api.github.com",
+                "test", "provider-test-token");
+        settings.updateCatalogSettings(new UpdateCatalogSettingsCommand(null, null, null, null, null,
+                null, null, null, null, provider.id(), null, null, "test"));
+        long before = revision();
+        providers.delete(provider.id(), "test");
+        assertThat(settings.getRuntimeSettings().catalogScmProviderId()).isNull();
+        assertThat(revision()).isEqualTo(before + 1);
     }
 
     private WorkerRegistrationSession registerWorker(String id, String workspace) {

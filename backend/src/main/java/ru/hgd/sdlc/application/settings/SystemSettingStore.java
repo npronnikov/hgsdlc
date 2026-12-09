@@ -1,6 +1,9 @@
 package ru.hgd.sdlc.application.settings;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
@@ -39,6 +42,9 @@ public class SystemSettingStore {
     private final SettingsRepository repository;
     private final SettingsNormalizer normalizer;
     private final AgentTemplateLoader agentTemplateLoader;
+
+    @Autowired
+    private ApplicationEventPublisher eventPublisher;
 
     public Optional<SystemSetting> findSetting(String key) {
         return repository.findById(key);
@@ -519,16 +525,23 @@ public class SystemSettingStore {
     }
 
     SystemSetting lockExecutionRevision() {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            return null;
+        }
         return repository.lockById(SETTINGS_REVISION_KEY)
                 .orElseThrow(() -> new IllegalStateException("Execution settings revision is unavailable"));
     }
 
     void advanceExecutionRevision(SystemSetting revision, String actorId) {
+        if (revision == null) {
+            return;
+        }
         long next = Math.incrementExact(ExecutionSettingsRevisions.parse(revision));
         revision.setSettingValue(Long.toString(next));
         revision.setUpdatedAt(Instant.now());
         revision.setUpdatedBy(actorId == null || actorId.isBlank() ? "system" : actorId);
         repository.save(revision);
+        eventPublisher.publishEvent(new ExecutionSettingsChangedEvent());
     }
 
     public Map<String, SystemSetting> loadAll() {
