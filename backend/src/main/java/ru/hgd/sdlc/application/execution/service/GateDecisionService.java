@@ -300,12 +300,12 @@ public class GateDecisionService {
         var comments = reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(ctx.gate().getId());
         gateDecisionPolicyService.requireKeepChangesForFileComments(command, comments);
         String instruction = reworkInstructions.build(ctx.gate(), command, actor, comments);
-        return executeRework(ctx, command, actor, instruction);
+        return executeRework(ctx, command, actor, instruction, TextUtil.trimToNull(command.sessionPolicy()));
     }
 
     // One executor also accepts an already assembled instruction, for the durable reservation consumer.
     private GateActionResult executeRework(GateContext ctx, ReworkGateCommand command,
-            GateDecisionExecution actor, String reworkInstruction) {
+            GateDecisionExecution actor, String reworkInstruction, String sessionPolicyRequested) {
         requireRunWorkspaceNotCleared(ctx);
         requireCurrentExecution(ctx);
         String transitionTarget = ctx.node().getHandlerTransition(TransitionName.ON_REWORK);
@@ -337,7 +337,7 @@ public class GateDecisionService {
                 decision,
                 actor.actorId(),
                 reworkPlan.effectiveMode(),
-                reworkPlan.sessionPolicyRequested(),
+                sessionPolicyRequested,
                 command.reviewedArtifactVersionIds(),
                 jsonPayloads.toJson(summary),
                 command.expectedGateVersion(),
@@ -454,6 +454,7 @@ public class GateDecisionService {
         String route = verdict == GateReviewVerdict.APPROVE ? TransitionName.ON_APPROVE : TransitionName.ON_REWORK;
         gateTransitionService.validateTransition(ctx.run(), ctx.node().getHandlerTransition(route), route);
         var included = reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(ctx.gate().getId());
+        String reworkCommandJson = null;
         String instruction = null;
         ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.RevisitCheckpoint checkpoint = null;
         if (verdict == GateReviewVerdict.REWORK) {
@@ -461,13 +462,18 @@ public class GateDecisionService {
             // but apply its rework with changes retained once those comments exist.
             var command = gateDecisionPolicyService.keepChangesForFileComments(
                     jsonPayloads.parse(commandJson, ReworkGateCommand.class), included);
-            gateDecisionPolicyService.resolveReworkPlan(ctx.run(), ctx.flowModel(), ctx.node().getHandlerTransition(route), command);
+            String target = ctx.node().getHandlerTransition(route);
+            var plan = gateDecisionPolicyService.resolveReworkPlan(ctx.run(), ctx.flowModel(), target, command);
+            reworkCommandJson = jsonPayloads.toJson(new ReworkGateCommand(command.expectedGateVersion(), command.comment(),
+                    command.instruction(), plan.keepChanges(), plan.sessionPolicyEffective().apiValue(),
+                    command.reviewedArtifactVersionIds(), command.reviewCommentsIncluded()));
             instruction = reworkInstructions.build(ctx.gate(), command, actor, included);
-            checkpoint = revisitOrchestrationService.freezeRework(ctx.run(), ctx.node().getHandlerTransition(route), command.keepChanges());
+            checkpoint = revisitOrchestrationService.freezeRework(ctx.run(), target, plan.keepChanges());
         }
         var approvalIdentity = verdict == GateReviewVerdict.APPROVE
                 ? gateCommitIdentityResolver.resolve(ctx.run().getProjectId(), approvalLogin(actor)) : null;
-        var intent = new GateFinalizationIntent(ctx.gate().getId(), ctx.gate().getStatus(), verdict, commandJson, instruction,
+        var intent = new GateFinalizationIntent(ctx.gate().getId(), ctx.gate().getStatus(), verdict, commandJson,
+                reworkCommandJson, instruction,
                 included.stream().map(ru.hgd.sdlc.domain.execution.GateReviewCommentEntity::getId).toList(), actor,
                 ctx.run().getResourceVersion(), loadGateExecution(ctx.gate().getNodeExecutionId()).getResourceVersion(), checkpoint, java.time.Instant.now(), approvalIdentity);
         var payload = jsonPayloads.parseMap(ctx.gate().getPayloadJson());
@@ -521,12 +527,15 @@ public class GateDecisionService {
                     initial.reviewedArtifactVersionIds()), intent.execution(),
                     intent.approvalIdentity() == null ? gateCommitIdentityResolver.resolveTechnical() : intent.approvalIdentity());
         } else {
+            if (intent.reworkCommandJson() == null) {
+                throw new ConflictException("Reserved rework is missing its effective command");
+            }
             var initial = jsonPayloads.parse(intent.commandJson(), ReworkGateCommand.class);
-            var effective = gateDecisionPolicyService.keepChangesForFileComments(initial,
-                    reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gate.getId()));
-            result = executeRework(ctx, new ReworkGateCommand(gate.getResourceVersion(), effective.comment(), effective.instruction(),
-                effective.keepChanges(), effective.sessionPolicy(), effective.reviewedArtifactVersionIds(), effective.reviewCommentsIncluded()),
-                    intent.execution(), intent.instruction());
+            var effective = jsonPayloads.parse(intent.reworkCommandJson(), ReworkGateCommand.class);
+            result = executeRework(ctx, new ReworkGateCommand(gate.getResourceVersion(), effective.comment(),
+                    effective.instruction(), effective.keepChanges(), effective.sessionPolicy(),
+                    effective.reviewedArtifactVersionIds(), effective.reviewCommentsIncluded()), intent.execution(),
+                    intent.instruction(), TextUtil.trimToNull(initial.sessionPolicy()));
         }
         // Ordinary benchmark ticks dispatch themselves; recovery must continue the run after unlocking.
         // Completed receipt replays return above and never schedule execution again.

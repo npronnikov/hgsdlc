@@ -730,6 +730,41 @@ class RuntimeGateDecisionServiceTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void reservedReworkRecoversItsOriginalFilePolicyAndInstruction() throws Exception {
+        var gate = newReviewGate("frozen-rework-policy");
+        var run = runRepository.findById(gate.getRunId()).orElseThrow();
+        Path untracked = Path.of(run.getWorkspaceRoot(), "main", "unaccepted.txt");
+        Files.writeString(untracked, "must be discarded");
+        org.mockito.Mockito.doThrow(new ConflictException("pause after reservation")).doCallRealMethod()
+                .when(inputRevisitWorkspace).prepareRevisit(any(), any(), any(),
+                        org.mockito.ArgumentMatchers.anyBoolean(), any());
+        String key = UUID.randomUUID().toString();
+        String body = objectMapper.writeValueAsString(Map.of("expected_gate_version", gate.getResourceVersion(),
+                "instruction", "Original instruction", "keep_changes", false, "session_policy", "new_session"));
+        mockMvc.perform(post("/api/gates/{gateId}/request-rework", gate.getId())
+                        .header("Idempotency-Key", key).header("Authorization", "Bearer " + token)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isConflict())
+                .andExpect(result -> Assertions.assertEquals("pause after reservation",
+                        result.getResolvedException().getMessage()));
+        Assertions.assertTrue(Files.exists(untracked));
+
+        // Simulate a change to the live discussion after the intent has committed.
+        persistInline(gate, null, "Unaccepted discussion edit", 1);
+
+        var result = gateDecisionService.recoverFinalization(gate.getId());
+        Assertions.assertEquals(GateStatus.REWORK_REQUESTED, result.gate().getStatus());
+        Assertions.assertFalse(Files.exists(untracked), "Discard policy must come from the accepted intent");
+        var summary = objectMapper.readTree(nodeExecutionRepository.findById(gate.getNodeExecutionId())
+                .orElseThrow().getStepSummaryJson());
+        Assertions.assertEquals("Original instruction", summary.path("rework_instruction").asText());
+        mockMvc.perform(post("/api/gates/{gateId}/request-rework", gate.getId())
+                        .header("Idempotency-Key", key).header("Authorization", "Bearer " + token)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void requestReworkDiscardResetsWorkspaceToCheckpoint() throws Exception {
         String marker = "DISCARD_MARKER_" + UUID.randomUUID().toString().substring(0, 8);
         var flow = createPublishedFlow(
