@@ -594,6 +594,12 @@ public class RuntimeController {
         return executionQueryUseCase.findGateInbox(user).stream().map(mapper::toGateSummaryResponse).toList();
     }
 
+    @GetMapping("/gates/{gateId}/commands/{commandId}")
+    public ru.hgd.sdlc.application.execution.result.GateCommandStatusResult gateCommandStatus(
+            @PathVariable UUID gateId, @PathVariable UUID commandId, @AuthenticationPrincipal User user) {
+        return executionQueryUseCase.findGateCommandStatus(gateId, commandId, user);
+    }
+
     @PostMapping("/gates/{gateId}/submit-input")
     public ResponseEntity<?> submitInput(
             @PathVariable UUID gateId,

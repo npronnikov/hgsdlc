@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -27,9 +29,11 @@ import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -71,6 +75,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final GateReviewPolicyService reviewPolicy;
     private final HumanApprovalContract approvalContract;
     private final AiClarificationGateService clarifications;
+    private final JsonPayloads json;
 
     @Override
     @Transactional(readOnly = true)
@@ -246,7 +251,31 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
         return gitReviewService.buildGateDiff(gateId, path, reviewHeadSha, user);
     }
 
-    private void requireGateView(UUID gateId, User user) {
+    @Override
+    @Transactional(readOnly = true)
+    public GateCommandStatusResult findGateCommandStatus(UUID gateId, UUID commandId, User user) {
+        var gate = requireGateView(gateId, user);
+        if (gate.getPayloadJson() != null && !gate.getPayloadJson().isBlank()) {
+            var payload = json.parse(gate.getPayloadJson(), JsonNode.class);
+            if (payload != null) {
+                for (var entry : payload.path("worker_commands")) {
+                    if (commandId.toString().equals(entry.path("command_id").asText())) {
+                        return new GateCommandStatusResult(gateId, gate.getRunId(), commandId,
+                                entry.path("status").asText().toLowerCase(Locale.ROOT),
+                                readCommandTime(entry, "accepted_at"), readCommandTime(entry, "finished_at"));
+                    }
+                }
+            }
+        }
+        throw new NotFoundException("Gate command not found");
+    }
+
+    private Instant readCommandTime(JsonNode command, String field) {
+        String value = command.path(field).asText(null);
+        return value == null ? null : Instant.parse(value);
+    }
+
+    private GateInstanceEntity requireGateView(UUID gateId, User user) {
         var gate = gateInstanceRepository.findById(gateId)
                 .orElseThrow(() -> new ru.hgd.sdlc.domain.shared.NotFoundException("Gate not found: " + gateId));
         var run = authorizationService.requireRunView(gate.getRunId(), user);
@@ -254,6 +283,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
             approvalContract.requireRun(run);
             approvalContract.requireGate(gate);
         }
+        return gate;
     }
 
     @Override

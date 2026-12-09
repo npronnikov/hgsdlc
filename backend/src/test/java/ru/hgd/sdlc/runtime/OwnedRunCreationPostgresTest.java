@@ -119,6 +119,7 @@ import java.util.zip.ZipOutputStream;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -1227,6 +1228,18 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertFalse(Files.exists(root));
         assertEquals("review content", Files.readString(unavailable.resolve("main/review.txt")));
 
+        mockMvc.perform(get("/api/gates/{gateId}/commands/{commandId}", gateId, commandId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("accepted"))
+                .andExpect(jsonPath("$.data.command_id").value(commandId.toString()))
+                .andExpect(jsonPath("$.data.request").doesNotExist())
+                .andExpect(jsonPath("$.data.approval_identity").doesNotExist());
+        mockMvc.perform(get("/api/gates/{gateId}/commands/{commandId}", gateId, UUID.randomUUID())
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/runs/{runId}", runId).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.current_gate.payload.worker_commands").doesNotExist());
+
         submitApproval(gateId, firstKey, request.replace("Accepted approval", "Changed response"))
                 .andExpect(status().isConflict());
         submitApproval(gateId, UUID.randomUUID().toString(), request).andExpect(status().isConflict());
@@ -1282,6 +1295,14 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals("complete", run.getCurrentNodeId());
         var applied = gatePayload(gateId).path("worker_commands").get(0);
         assertEquals("APPLIED", applied.path("status").asText());
+        UUID commandId = UUID.fromString(applied.path("command_id").asText());
+        mockMvc.perform(get("/api/gates/{gateId}/commands/{commandId}", gateId, commandId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("applied"))
+                .andExpect(jsonPath("$.data.finished_at").exists());
+        mockMvc.perform(get("/api/runtime/gates/{gateId}/review", gateId).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.final_decision.payload.worker_commands").doesNotExist());
         var replay = submitApproval(gateId, key, request).andExpect(status().isAccepted())
                 .andReturn().getResponse().getContentAsString();
         assertEquals(objectMapper.readTree(accepted).path("data"), objectMapper.readTree(replay).path("data"));

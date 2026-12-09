@@ -106,7 +106,9 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
         if (gate.getStatus() == GateStatus.APPROVED || gate.getStatus() == GateStatus.REWORK_REQUESTED) {
             var payload = json.parseMap(gate.getPayloadJson());
             // Expose decision details only, never internal finalization reservations/checkpoints/receipts.
-            payload.remove(HumanApprovalContract.KEY); payload.remove(GateFinalizationIntent.PAYLOAD_KEY);
+            payload.remove(HumanApprovalContract.KEY);
+            payload.remove(GateFinalizationIntent.PAYLOAD_KEY);
+            payload.remove("worker_commands");
             String actorType = (String) payload.get("decision_actor_type");
             String actorId = (String) payload.get("decision_actor_id");
             if (gate.getStatus() == GateStatus.APPROVED

@@ -8,6 +8,8 @@ import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
 import ru.hgd.sdlc.application.execution.result.RunLaunchParams;
 import ru.hgd.sdlc.application.execution.result.RunPrStateView;
 import ru.hgd.sdlc.application.execution.result.FailureSnapshotResult;
+import ru.hgd.sdlc.application.execution.result.GateCommandStatusResult;
+import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
@@ -19,6 +21,8 @@ import java.util.UUID;
 public interface ExecutionQueryUseCase extends ExecutionFindUseCase, ExecutionListUseCase, ExecutionAuditUseCase {
     ru.hgd.sdlc.application.execution.result.InputGatePermissionsResult findInputGatePermissions(
             UUID gateId, ru.hgd.sdlc.domain.auth.User user);
+
+    GateCommandStatusResult findGateCommandStatus(UUID gateId, UUID commandId, User user);
 
     List<RunRepositoryEntity> findRunRepositories(UUID runId);
 

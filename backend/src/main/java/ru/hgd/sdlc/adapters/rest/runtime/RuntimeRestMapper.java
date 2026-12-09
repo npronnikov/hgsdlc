@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.execution.service.RunUserFileService;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -229,7 +230,7 @@ public class RuntimeRestMapper {
                 gate.getStatus().name().toLowerCase(),
                 gate.getAssigneeRole(),
                 gate.getGateKind() == ru.hgd.sdlc.domain.execution.GateKind.AI_CLARIFICATION
-                        ? null : parseJson(gate.getPayloadJson()),
+                        ? null : publicGatePayload(gate.getPayloadJson()),
                 gate.getOpenedAt(),
                 gate.getClosedAt(),
                 gate.getResourceVersion(),
@@ -522,6 +523,16 @@ public class RuntimeRestMapper {
         } catch (Exception ex) {
             return rawJson;
         }
+    }
+
+    private Object publicGatePayload(String rawJson) {
+        if (parseJson(rawJson) instanceof Map<?, ?> stored) {
+            var payload = new LinkedHashMap<>(stored);
+            payload.remove("worker_commands");
+            payload.remove("finalization_intent");
+            return payload;
+        }
+        return null;
     }
 
     private Object mcpWarnings(String rawJson) {
