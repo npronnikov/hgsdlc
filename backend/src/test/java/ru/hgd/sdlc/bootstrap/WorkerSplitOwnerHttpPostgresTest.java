@@ -1,0 +1,395 @@
+package ru.hgd.sdlc.bootstrap;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.support.BeanDefinitionRegistry;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.web.context.WebServerApplicationContext;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceClient;
+import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
+import ru.hgd.sdlc.adapters.plugin.shared.MacOsProcessGroups;
+import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+import ru.hgd.sdlc.domain.auth.TeamRole;
+import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
+
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mockingDetails;
+
+@EnabledOnOs(OS.MAC)
+@Testcontainers(disabledWithoutDocker = true)
+@ActiveProfiles("test")
+@AutoConfigureMockMvc
+@SpringBootTest(classes = HgdSdlcApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {"server.address=127.0.0.1", "hgsdlc.application.role=api", "hgsdlc.worker.enabled=true",
+                "hgsdlc.worker.execution-profile-key=split-http"})
+class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
+    private static final String SCHEMA = "classpath:db/changelog/test-worker-execution-v2-schema.yaml";
+    private static final long SETTINGS_REVISION = 17;
+    private static final String OWNER_FILE = "main/owner.txt";
+
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.liquibase.change-log", () -> SCHEMA);
+    }
+
+    @LocalServerPort
+    int apiPort;
+
+    @Autowired
+    WorkerRouteDirectory routes;
+
+    @SpyBean
+    WorkerRegistryRepository registry;
+
+    @SpyBean
+    WorkerRunWorkspaceClient ownerHttp;
+
+    private final HttpClient http = HttpClient.newHttpClient();
+
+    @Test
+    void authenticatedApiRoutesToTwoOwnersAndRejectsRevokedAndUnavailableAccess() throws Exception {
+        String remote = initGitRemoteRepoOnce().toUri().toString();
+        Path apiWorkspace = tempDir.resolve("api-workspace");
+        configureRuntime(apiWorkspace, remote);
+        setting("_internal.settings_revision", Long.toString(SETTINGS_REVISION));
+        setting("runtime.worker.queue-poll-interval", "100ms");
+        setting("runtime.worker.registry-refresh-interval", "1d");
+        var team = createTeam("split worker");
+        var firstProject = createProject(remote, team.getId());
+        var secondProject = createProject(remote, team.getId());
+        var editor = createTeamUser("split-editor", "split-test-password", TeamRole.DEV, team.getId());
+        String adminToken = loginOverHttp("admin", "admin");
+        String editorToken = loginOverHttp(editor.getUsername(), "split-test-password");
+        var flow = createPublishedFlow("split-http", waitingInputFlow(), "prepare");
+
+        try (var first = startWorker("split-worker-0")) {
+            var runA = launch(adminToken, firstProject.getId(), flow.getCanonicalName());
+            Path rootA = awaitOwnedWorkspace(first, runA, "first worker only");
+            assertTree(adminToken, runA);
+            assertThat(file(adminToken, runA).path("content").asText()).isEqualTo("first worker only");
+            assertThat(registry.beginDrain(first.identity())).isTrue();
+            routes.refresh();
+            clearInvocations(registry);
+
+            try (var second = startWorker("split-worker-1"); var replica = startApiReplica()) {
+                int replicaPort = port(replica);
+                var runB = launch(adminToken, secondProject.getId(), flow.getCanonicalName());
+                Path rootB = awaitOwnedWorkspace(second, runB, "second worker only");
+                assertTree(adminToken, runB);
+                assertThat(file(adminToken, runB).path("content").asText()).isEqualTo("second worker only");
+                long afterMiss = routeReads();
+                assertThat(afterMiss).isPositive();
+                assertTree(adminToken, runA);
+                assertTree(adminToken, runB);
+                assertThat(routeReads()).isEqualTo(afterMiss);
+                assertThat(Files.exists(first.root().resolve(runB.toString()))).isFalse();
+                assertThat(Files.exists(second.root().resolve(runA.toString()))).isFalse();
+                assertReplicaRun(replicaPort, adminToken, runA, "first worker only");
+                assertReplicaRun(replicaPort, adminToken, runB, "second worker only");
+                assertAuthenticationRequired(replicaPort, first, runA);
+
+                String hash = file(editorToken, runA).path("hash").asText();
+                assertThat(edit(editorToken, runA, "edited by the owner", hash).statusCode()).isEqualTo(200);
+                assertThat(Files.readString(rootA.resolve(OWNER_FILE))).isEqualTo("edited by the owner");
+                assertThat(Files.readString(rootB.resolve(OWNER_FILE))).isEqualTo("second worker only");
+
+                doAnswer(call -> {
+                    // The API already authorized this actor. Revoke edit rights before the real worker request.
+                    jdbcTemplate.update("UPDATE users SET team_role = 'PRODUCT_OWNER' WHERE id = ?", editor.getId());
+                    return call.callRealMethod();
+                }).when(ownerHttp).saveFile(eq(runA), eq(OWNER_FILE), eq("forbidden change"), anyString(), anyString());
+                String latest = file(editorToken, runA).path("hash").asText();
+                assertThat(edit(editorToken, runA, "forbidden change", latest).statusCode()).isEqualTo(403);
+                assertThat(Files.readString(rootA.resolve(OWNER_FILE))).isEqualTo("edited by the owner");
+
+                first.context().close();
+                var unavailable = request("GET", filePath(runA), adminToken, null, null);
+                assertThat(unavailable.statusCode()).isEqualTo(503);
+                assertThat(request(replicaPort, "GET", filePath(runA), adminToken, null, null).statusCode()).isEqualTo(503);
+                assertThat(audit(replicaPort, adminToken, runA)).isEqualTo(audit(apiPort, adminToken, runA));
+                assertThat(file(adminToken, runB).path("content").asText()).isEqualTo("second worker only");
+                assertThat(file(replicaPort, adminToken, runB).path("content").asText()).isEqualTo("second worker only");
+                assertThat(Files.exists(apiWorkspace.resolve(runA.toString()))).isFalse();
+                assertThat(Files.exists(apiWorkspace.resolve(runB.toString()))).isFalse();
+            }
+        }
+    }
+
+    private ConfigurableApplicationContext startApiReplica() {
+        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+                .run("--server.address=127.0.0.1", "--server.port=0",
+                        "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
+                        "--spring.datasource.username=" + POSTGRES.getUsername(),
+                        "--spring.datasource.password=" + POSTGRES.getPassword(),
+                        "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
+                        "--hgsdlc.application.role=api", "--hgsdlc.worker.enabled=true",
+                        "--hgsdlc.worker.execution-profile-key=split-http");
+    }
+
+    private void assertReplicaRun(int replicaPort, String token, UUID runId, String content) throws Exception {
+        var history = audit(replicaPort, token, runId);
+        assertThat(history).anySatisfy(entry -> assertThat(entry.path("event_type").asText())
+                .isEqualTo("node_execution_succeeded"));
+        assertThat(history).isEqualTo(audit(apiPort, token, runId));
+        assertTree(replicaPort, token, runId);
+        assertThat(file(replicaPort, token, runId).path("content").asText()).isEqualTo(content);
+    }
+
+    private void assertAuthenticationRequired(int replicaPort, WorkerNode owner, UUID runId) throws Exception {
+        assertThat(request(replicaPort, "GET", filePath(runId), null, null, null).statusCode()).isEqualTo(401);
+        var identity = Map.of("worker_id", owner.identity().workerId(), "incarnation_id", owner.identity().incarnationId());
+        String workerPath = "/internal/worker/runs/" + runId;
+        int ownerPort = port(owner.context());
+        assertThat(request(ownerPort, "POST", workerPath + "/tree", null, identity, null).statusCode()).isEqualTo(401);
+        assertThat(request(ownerPort, "POST", workerPath + "/wake", null, identity, null).statusCode()).isEqualTo(401);
+    }
+
+    private JsonNode audit(int port, String token, UUID runId) throws Exception {
+        return data(request(port, "GET", "/api/runs/" + runId + "/audit", token, null, null), 200);
+    }
+
+    private int port(ConfigurableApplicationContext context) {
+        return ((WebServerApplicationContext) context).getWebServer().getPort();
+    }
+
+    private WorkerNode startWorker(String name) throws Exception {
+        Path root = Files.createDirectory(tempDir.resolve(name)).toRealPath();
+        UUID volumeId = UUID.randomUUID();
+        Files.writeString(root.resolve(".hgsdlc-volume-id"), volumeId.toString());
+        var identity = new Identity(name, UUID.randomUUID());
+        var lease = WorkerWorkspaceLease.acquire(root, volumeId, name);
+        ConfigurableApplicationContext context = null;
+        try {
+            var tickets = new LaunchTicketStore(lease.launchDirectory(), volumeId, name, new ObjectMapper());
+            var processes = new WorkerRunProcesses(lease, volumeId, identity,
+                    new ManagedProcessController(tickets, new MacOsProcessGroups(tickets)));
+            var resources = new WorkerProcessConfiguration.WorkerProcessResources(root, lease, processes);
+            int port;
+            try (var reservation = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
+                port = reservation.getLocalPort();
+            }
+            context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+                    .initializers(application -> application.addBeanFactoryPostProcessor(beans -> {
+                        ((BeanDefinitionRegistry) beans).removeBeanDefinition("workerProcessResources");
+                        beans.registerSingleton("workerProcessResources", resources);
+                    }))
+                    .run("--server.address=127.0.0.1", "--server.port=" + port,
+                            "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
+                            "--spring.datasource.username=" + POSTGRES.getUsername(),
+                            "--spring.datasource.password=" + POSTGRES.getPassword(),
+                            "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
+                            "--hgsdlc.application.role=worker", "--hgsdlc.worker.enabled=true",
+                            "--hgsdlc.worker.execution-profile-key=split-http",
+                            "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port);
+            var registration = context.getBean(WorkerRegistrationSession.class);
+            assertThat(registry.findByWorkerId(name).orElseThrow().state()).isEqualTo(State.STARTING);
+            assertThat(registration.acceptsWork()).isFalse();
+            assertThat(context.getBean(RunActivityRegistry.class)).isSameAs(processes.activities());
+            // Supply the F1 acknowledgement explicitly in this fixture, for this incarnation only.
+            assertThat(jdbcTemplate.update("""
+                    UPDATE run_workers SET settings_applied_revision = ?
+                    WHERE worker_id = ? AND incarnation_id = ? AND state = 'STARTING'
+                    """, SETTINGS_REVISION, name, identity.incarnationId())).isEqualTo(1);
+            context.getBean(WorkerRuntimeLifecycle.class).publishReadyIfSettingsApplied();
+            assertThat(registration.acceptsWork()).isTrue();
+            assertThat(registry.findByWorkerId(name).orElseThrow().state()).isEqualTo(State.READY);
+            return new WorkerNode(context, identity, root, lease);
+        } catch (Exception | Error failure) {
+            if (context != null) {
+                context.close();
+            }
+            lease.close();
+            throw failure;
+        }
+    }
+
+    private Path awaitOwnedWorkspace(WorkerNode worker, UUID runId, String content) throws IOException {
+        var ready = waitForRunStatus(runId, Duration.ofSeconds(15), RunStatus.WAITING_GATE);
+        Path root = Path.of(ready.getWorkspaceRoot());
+        assertThat(root.getParent()).isEqualTo(worker.root());
+        Files.writeString(root.resolve(OWNER_FILE), content);
+        return root;
+    }
+
+    private long routeReads() {
+        return mockingDetails(registry).getInvocations().stream()
+                .filter(call -> call.getMethod().getName().equals("findRoutes")).count();
+    }
+
+    private void setting(String key, String value) {
+        jdbcTemplate.update("""
+                INSERT INTO system_settings (setting_key, setting_value, updated_at, updated_by)
+                VALUES (?, ?, now(), 'split-test')
+                ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value
+                """, key, value);
+    }
+
+    private String loginOverHttp(String username, String password) throws Exception {
+        var result = request("POST", "/api/auth/login", null, Map.of("username", username, "password", password), null);
+        return data(result, 200).path("token").asText();
+    }
+
+    private UUID launch(String token, UUID project, String flowName) throws Exception {
+        var result = request("POST", "/api/runs", token, Map.of("project_id", project,
+                "flow_canonical_name", flowName, "feature_request", "Verify split owner I/O",
+                "ai_session_mode", "isolated_attempt_sessions", "publish_mode", "local"), UUID.randomUUID().toString());
+        return UUID.fromString(data(result, 201).path("run_id").asText());
+    }
+
+    private void assertTree(String token, UUID runId) throws Exception {
+        assertTree(apiPort, token, runId);
+    }
+
+    private void assertTree(int port, String token, UUID runId) throws Exception {
+        var tree = data(request(port, "GET", "/api/runs/" + runId + "/tree?path=main", token, null, null), 200);
+        assertThat(tree.path("workspace_ready").asBoolean()).isTrue();
+        assertThat(tree.path("nodes")).anySatisfy(node -> assertThat(node.path("name").asText()).isEqualTo("owner.txt"));
+    }
+
+    private JsonNode file(String token, UUID runId) throws Exception {
+        return file(apiPort, token, runId);
+    }
+
+    private JsonNode file(int port, String token, UUID runId) throws Exception {
+        return data(request(port, "GET", filePath(runId), token, null, null), 200);
+    }
+
+    private HttpResponse<String> edit(String token, UUID runId, String content, String hash) throws Exception {
+        return request("PUT", filePath(runId), token, Map.of("content", content, "base_hash", hash), null);
+    }
+
+    private String filePath(UUID runId) {
+        return "/api/runs/" + runId + "/file?path=" + OWNER_FILE;
+    }
+
+    private HttpResponse<String> request(String method, String path, String token, Map<String, ?> body, String key)
+            throws Exception {
+        return request(apiPort, method, path, token, body, key);
+    }
+
+    private HttpResponse<String> request(int port, String method, String path, String token, Map<String, ?> body,
+            String key) throws Exception {
+        var builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(10));
+        if (token != null) {
+            assertThat(token).isNotBlank();
+            builder.header("Authorization", "Bearer " + token);
+        }
+        if (key != null) {
+            builder.header("Idempotency-Key", key);
+        }
+        if (body != null) {
+            builder.header("Content-Type", "application/json");
+        }
+        return http.send(builder.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
+                : HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(body))).build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    private JsonNode data(HttpResponse<String> response, int status) throws IOException {
+        var envelope = objectMapper.readTree(response.body());
+        assertThat(response.statusCode()).as("%s %s\n%s", response.request().method(), response.uri(),
+                envelope.path("error").path("message").asText()).isEqualTo(status);
+        return envelope.path("data");
+    }
+
+    private String waitingInputFlow() {
+        return """
+                id: split-http
+                version: "1.0"
+                canonical_name: split-http@1.0
+                title: Split workspace test
+                status: published
+                start_node_id: prepare
+                failure_node_id: complete
+                nodes:
+                  - id: prepare
+                    title: Prepare answer
+                    type: command
+                    instruction: printf 'draft answer'
+                    execution_context: []
+                    produced_artifacts:
+                      - {scope: run, path: answer.txt, required: true}
+                    expected_mutations: []
+                    on_success: {transition: input}
+                  - id: input
+                    title: Wait for input
+                    type: human_input
+                    instruction: Await input.
+                    allowed_roles: [DEV]
+                    execution_context:
+                      - {type: artifact_ref, node_id: prepare, path: answer.txt, scope: run,
+                         required: true, modifiable: true, transfer_mode: by_ref}
+                    produced_artifacts:
+                      - {scope: run, path: answer.txt, required: true}
+                    expected_mutations: []
+                    on_submit: {transition: complete}
+                    on_rework: {transition: prepare}
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """;
+    }
+
+    private record WorkerNode(ConfigurableApplicationContext context, Identity identity, Path root,
+                              WorkerWorkspaceLease lease) implements AutoCloseable {
+        @Override
+        public void close() throws IOException {
+            try {
+                context.close();
+            } finally {
+                lease.close();
+            }
+        }
+    }
+}
