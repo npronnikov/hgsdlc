@@ -26,6 +26,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.MacOsProcessGroups;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
@@ -140,6 +141,15 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                 assertThat(Files.readString(rootA.resolve(OWNER_FILE))).isEqualTo("edited by the owner");
                 assertThat(Files.readString(rootB.resolve(OWNER_FILE))).isEqualTo("second worker only");
 
+                String beforeLostReply = file(editorToken, runA).path("hash").asText();
+                doAnswer(call -> {
+                    call.callRealMethod();
+                    throw new RunWorkerUnavailableException("Worker reply was lost after the write");
+                }).when(ownerHttp).saveFile(eq(runA), eq(OWNER_FILE), eq("written before lost reply"), anyString(), anyString());
+                assertThat(edit(editorToken, runA, "written before lost reply", beforeLostReply).statusCode()).isEqualTo(503);
+                assertThat(file(replicaPort, editorToken, runA).path("content").asText()).isEqualTo("written before lost reply");
+                assertThat(edit(editorToken, runA, "retry with the stale hash", beforeLostReply).statusCode()).isEqualTo(409);
+
                 doAnswer(call -> {
                     // The API already authorized this actor. Revoke edit rights before the real worker request.
                     jdbcTemplate.update("UPDATE users SET team_role = 'PRODUCT_OWNER' WHERE id = ?", editor.getId());
@@ -147,7 +157,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                 }).when(ownerHttp).saveFile(eq(runA), eq(OWNER_FILE), eq("forbidden change"), anyString(), anyString());
                 String latest = file(editorToken, runA).path("hash").asText();
                 assertThat(edit(editorToken, runA, "forbidden change", latest).statusCode()).isEqualTo(403);
-                assertThat(Files.readString(rootA.resolve(OWNER_FILE))).isEqualTo("edited by the owner");
+                assertThat(Files.readString(rootA.resolve(OWNER_FILE))).isEqualTo("written before lost reply");
 
                 first.context().close();
                 var unavailable = request("GET", filePath(runA), adminToken, null, null);
