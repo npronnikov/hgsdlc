@@ -8,8 +8,11 @@ public record RunModelPreflightResult(
         List<ModelOption> availableModels,
         String selectedModel,
         List<String> defaultedNodeIds,
-        List<UnavailableModelNode> unavailableModelNodes
+        List<UnavailableModelNode> unavailableModelNodes,
+        CatalogVersion catalog
 ) {
+    public record CatalogVersion(String profileKey, String executionProfileKey, String profileRevision,
+                                 long catalogRevision) {}
     public static RunModelPreflightResult from(RunModelResolution resolution) {
         return new RunModelPreflightResult(
                 resolution.availableModels().stream()
@@ -23,7 +26,10 @@ public record RunModelPreflightResult(
                                 replacement.configuredModel(),
                                 replacement.effectiveModel()
                         ))
-                        .toList()
+                        .toList(),
+                resolution.catalog() == null ? null : new CatalogVersion(resolution.catalog().profileKey(),
+                        resolution.catalog().executionProfileKey(), resolution.catalog().profileRevision(),
+                        resolution.catalog().catalogRevision())
         );
     }
 

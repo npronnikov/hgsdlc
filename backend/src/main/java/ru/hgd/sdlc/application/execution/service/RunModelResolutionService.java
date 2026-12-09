@@ -68,6 +68,11 @@ public class RunModelResolutionService {
             String requestedModel,
             boolean explicitConfirmation
     ) {
+        var shared = catalogPort.loadSharedSnapshot(codingAgent);
+        if (shared.isPresent()) {
+            var snapshot = shared.orElseThrow();
+            return resolve(flow, snapshot.models(), requestedModel, explicitConfirmation).withCatalog(snapshot);
+        }
         try {
             return resolve(flow, loadModels(codingAgent), requestedModel, explicitConfirmation);
         } catch (RunModelException ex) {

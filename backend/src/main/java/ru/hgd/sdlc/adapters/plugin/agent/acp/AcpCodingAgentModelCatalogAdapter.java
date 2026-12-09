@@ -45,6 +45,9 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
      */
     private static final int MODEL_CACHE_MAX_ENTRIES = 16;
 
+    @Value("${hgsdlc.application.role:standalone}")
+    private String applicationRole = "standalone";
+
     private final AcpProcessLauncher launcher;
     private final AcpProcessManager processManager;
     private final Path temporaryRoot;
@@ -341,7 +344,10 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
         }
     }
 
-    private List<AcpModelInfo> probeModels(String codingAgent) {
+    public List<AcpModelInfo> probeModels(String codingAgent) {
+        if ("api".equalsIgnoreCase(applicationRole.trim())) {
+            throw RunModelException.catalogUnavailable();
+        }
         Path workspace = null;
         AcpProcessLauncher.StartedAcpProcess started = null;
         UUID slot = null;

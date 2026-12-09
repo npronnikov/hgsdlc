@@ -9,11 +9,14 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.convert.ApplicationConversionService;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
+import ru.hgd.sdlc.application.execution.service.OwnedAcpProcessState;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 
 import java.io.IOException;
@@ -35,6 +38,28 @@ import java.util.stream.Stream;
 class AcpCodingAgentModelCatalogAdapterTest {
     @TempDir
     Path tempDir;
+
+    @Test
+    void apiRoleNeverFallsBackToAcpEvenWithoutSharedCatalog() {
+        var launcher = Mockito.mock(AcpProcessLauncher.class);
+        var manager = Mockito.mock(AcpProcessManager.class);
+        new ApplicationContextRunner()
+                .withInitializer(context -> context.getBeanFactory().setConversionService(
+                        ApplicationConversionService.getSharedInstance()))
+                .withUserConfiguration(AcpCodingAgentModelCatalogAdapter.class)
+                .withBean(AcpProcessLauncher.class, () -> launcher)
+                .withBean(AcpProcessManager.class, () -> manager)
+                .withBean(OwnedAcpProcessState.class, () -> Mockito.mock(OwnedAcpProcessState.class))
+                .withBean(RunWorkspaceBootstrap.class, () -> Mockito.mock(RunWorkspaceBootstrap.class))
+                .withPropertyValues("hgsdlc.application.role=api")
+                .run(context -> {
+                    var adapter = context.getBean(AcpCodingAgentModelCatalogAdapter.class);
+                    Mockito.clearInvocations(launcher, manager);
+                    Assertions.assertThrows(RunModelException.class,
+                            () -> adapter.loadModels("qwen"));
+                    Mockito.verifyNoInteractions(launcher, manager);
+                });
+    }
 
     @Test
     void reusesNonEmptyCatalogWithinTtl() {

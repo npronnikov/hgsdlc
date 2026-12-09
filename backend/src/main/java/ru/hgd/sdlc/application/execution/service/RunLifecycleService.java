@@ -208,6 +208,11 @@ public class RunLifecycleService {
                                 : command.confirmedModelReplacements()
                 );
             }
+            var catalog = modelResolution.catalog();
+            if (catalog != null && preflight != null && (catalog.settingsRevision() != preflight.settingsRevision()
+                    || !catalog.executionProfileKey().equals(preflight.profileKey()))) {
+                throw ru.hgd.sdlc.application.execution.exception.RunModelException.confirmationStale();
+            }
             flowModel = modelResolution.resolvedFlow();
             Map<String, Object> metadata = new LinkedHashMap<>();
             metadata.put("version", 1);
@@ -216,6 +221,13 @@ public class RunLifecycleService {
             metadata.put("defaulted_node_ids", modelResolution.defaultedNodeIds());
             metadata.put("replacements", modelResolution.replacements());
             metadata.put("confirmation", modelResolution.confirmation().name().toLowerCase(Locale.ROOT));
+            if (catalog != null) {
+                metadata.put("catalog", Map.of(
+                        "profile_key", catalog.profileKey(),
+                        "execution_profile_key", catalog.executionProfileKey(),
+                        "profile_revision", catalog.profileRevision(),
+                        "catalog_revision", catalog.catalogRevision()));
+            }
             modelResolutionJson = jsonPayloads.toJson(metadata);
         }
         Set<String> requiredEnvVars = aiInstructionEnvVarScanner.collectRequiredEnvVars(flowModel);

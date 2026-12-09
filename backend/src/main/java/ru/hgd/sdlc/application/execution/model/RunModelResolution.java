@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.execution.model;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.CatalogModels;
 
 import java.util.List;
 
@@ -12,8 +13,14 @@ public record RunModelResolution(
         String selectedModel,
         List<String> defaultedNodeIds,
         List<ModelReplacement> replacements,
-        Confirmation confirmation
+        Confirmation confirmation,
+        CatalogModels catalog
 ) {
+    public RunModelResolution(FlowModel resolvedFlow, List<AcpModelInfo> availableModels, String selectedModel,
+            List<String> defaultedNodeIds, List<ModelReplacement> replacements, Confirmation confirmation) {
+        this(resolvedFlow, availableModels, selectedModel, defaultedNodeIds, replacements, confirmation, null);
+    }
+
     public RunModelResolution {
         availableModels = availableModels == null ? List.of() : List.copyOf(availableModels);
         defaultedNodeIds = defaultedNodeIds == null ? List.of() : List.copyOf(defaultedNodeIds);
@@ -31,8 +38,14 @@ public record RunModelResolution(
                 selectedModel,
                 defaultedNodeIds,
                 replacements,
-                value
+                value,
+                catalog
         );
+    }
+
+    public RunModelResolution withCatalog(CatalogModels value) {
+        return new RunModelResolution(resolvedFlow, availableModels, selectedModel, defaultedNodeIds, replacements,
+                confirmation, value);
     }
 
     public enum Confirmation {

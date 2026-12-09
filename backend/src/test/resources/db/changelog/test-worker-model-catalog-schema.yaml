@@ -1,0 +1,5 @@
+databaseChangeLog:
+  - include:
+      file: db/changelog/test-worker-execution-v2-schema.yaml
+  - include:
+      file: db/changelog/test-worker-model-catalog-schema.sql

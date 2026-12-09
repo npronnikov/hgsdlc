@@ -102,7 +102,10 @@ public class RuntimeController {
                         .map(node -> new UnavailableModelNodeResponse(
                                 node.nodeId(), node.configuredModel(), node.effectiveModel()
                         ))
-                        .toList()
+                        .toList(),
+                result.catalog() == null ? null : new ModelCatalogVersionResponse(result.catalog().profileKey(),
+                        result.catalog().executionProfileKey(), result.catalog().profileRevision(),
+                        result.catalog().catalogRevision())
         );
     }
 
@@ -1234,7 +1237,16 @@ public class RuntimeController {
             @JsonProperty("available_models") List<RunModelResponse> availableModels,
             @JsonProperty("selected_model") String selectedModel,
             @JsonProperty("defaulted_node_ids") List<String> defaultedNodeIds,
-            @JsonProperty("unavailable_model_nodes") List<UnavailableModelNodeResponse> unavailableModelNodes
+            @JsonProperty("unavailable_model_nodes") List<UnavailableModelNodeResponse> unavailableModelNodes,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            @JsonProperty("catalog") ModelCatalogVersionResponse catalog
+    ) {}
+
+    public record ModelCatalogVersionResponse(
+            @JsonProperty("profile_key") String profileKey,
+            @JsonProperty("execution_profile_key") String executionProfileKey,
+            @JsonProperty("profile_revision") String profileRevision,
+            @JsonProperty("catalog_revision") long catalogRevision
     ) {}
 
     public record RunModelResponse(
