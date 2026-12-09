@@ -54,6 +54,7 @@ final class WorkerRuntimeLifecycle implements ApplicationRunner {
                 processes.rememberPredecessor(previous.registration().identity().incarnationId(),
                         previous.state() != State.STARTING);
             }
+            processes.recordPreparingGeneration();
             processes.onQuarantine(() -> registry.quarantine(identity));
         }
         registration.registerStarting();

@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from worker_recovery import RecoveryError, bind, publish
+from worker_recovery import publish_admission, RecoveryError, bind, publish
 
 
 INCARNATION = "22222222-2222-4222-8222-222222222222"
@@ -103,6 +103,23 @@ class WriterRecoveryTest(unittest.TestCase):
 
     def publish(self):
         return publish(self.node, INCARNATION, self.bindings, self.proofs)
+
+    def test_worker_admission_receipt_requires_a_durable_exact_live_binding(self):
+        admissions = self.root / "admissions"
+        admissions.mkdir()
+        with self.assertRaises(RecoveryError):
+            publish_admission(self.node, INCARNATION, self.bindings, admissions)
+        self.bind()
+        receipt = publish_admission(self.node, INCARNATION, self.bindings, admissions)
+        self.assertEqual(receipt, admissions / (INCARNATION + ".json"))
+        self.assertEqual(json.loads(receipt.read_text()), {
+            "version": 1, "kind": "LIVE_CONTAINER_BOUND",
+            "workerId": INTENT["workerId"], "volumeId": INTENT["volumeId"],
+            "incarnationId": INCARNATION, "podUid": POD_UID, "containerId": CONTAINER,
+        })
+        self.node.exit()
+        with self.assertRaises(RecoveryError):
+            publish_admission(self.node, INCARNATION, self.bindings, admissions)
 
     def assert_no_proof(self):
         self.assertEqual(list(self.proofs.iterdir()), [])

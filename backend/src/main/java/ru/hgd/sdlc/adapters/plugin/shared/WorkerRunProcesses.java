@@ -84,6 +84,13 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
         }
     }
 
+    public void recordPreparingGeneration() throws IOException {
+        requireWorkspace();
+        if (writerFence != null) {
+            writerFence.recordPreparing(worker.incarnationId());
+        }
+    }
+
     public synchronized boolean tryRecoverPreviousLaunches(Duration timeout) throws IOException, InterruptedException {
         requireWorkspace();
         if (recovered) {
@@ -103,6 +110,9 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
             publishingGeneration = true;
         } else if (!controller.readLaunches().isEmpty()
                 || writerFence.unresolvedGenerations().stream().anyMatch(id -> !id.equals(worker.incarnationId()))) {
+            return false;
+        }
+        if (!writerFence.allowsWriterAdmission(worker.incarnationId())) {
             return false;
         }
         // A retry can finish syncing this JVM's own marker. A new JVM must fence it.

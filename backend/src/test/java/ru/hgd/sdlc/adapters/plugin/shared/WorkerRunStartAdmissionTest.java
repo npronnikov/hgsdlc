@@ -40,6 +40,45 @@ class WorkerRunStartAdmissionTest {
     Path volume;
 
     @Test
+    void startupReceiptPrecedesAnActiveGenerationAndWriterAdmission() throws Exception {
+        UUID volumeId = UUID.randomUUID();
+        var worker = new Identity("worker-0", UUID.randomUUID());
+        UUID pod = UUID.randomUUID();
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), volumeId.toString());
+        try (var lease = WorkerWorkspaceLease.acquire(volume, volumeId, worker.workerId())) {
+            var mapper = new ObjectMapper();
+            var receipt = new AtomicReference<byte[]>();
+            var fence = new PreviousWriterFence(ignored -> null, ignored -> receipt.get(), pod,
+                    lease.launchDirectory().resolveSibling("generations"), volumeId, worker.workerId(), mapper);
+            var controller = mock(ManagedProcessController.class);
+            var processes = new WorkerRunProcesses(lease, volumeId, worker, controller, fence, null);
+
+            processes.recordPreparingGeneration();
+            assertTrue(fence.hasRecordedGenerations());
+            assertEquals(Set.of(), fence.unresolvedGenerations());
+            assertFalse(processes.tryRecoverPreviousLaunches(Duration.ofSeconds(1)));
+            assertFalse(processes.previousWritersGone());
+
+            var record = mapper.createObjectNode().put("version", 1).put("workerId", worker.workerId())
+                    .put("volumeId", volumeId.toString()).put("incarnationId", worker.incarnationId().toString())
+                    .put("kind", "LIVE_CONTAINER_BOUND").put("podUid", UUID.randomUUID().toString())
+                    .put("containerId", "a".repeat(64));
+            receipt.set(mapper.writeValueAsBytes(record));
+            assertFalse(processes.tryRecoverPreviousLaunches(Duration.ofSeconds(1)));
+            assertEquals(Set.of(), fence.unresolvedGenerations());
+
+            record.put("podUid", pod.toString()).put("containerId", "truncated");
+            receipt.set(mapper.writeValueAsBytes(record));
+            assertFalse(processes.tryRecoverPreviousLaunches(Duration.ofSeconds(1)));
+            record.put("containerId", "a".repeat(64));
+            receipt.set(mapper.writeValueAsBytes(record));
+            assertTrue(processes.tryRecoverPreviousLaunches(Duration.ofSeconds(1)));
+            assertTrue(processes.previousWritersGone());
+            assertEquals(Set.of(worker.incarnationId()), fence.unresolvedGenerations());
+        }
+    }
+
+    @Test
     void ticketOnlyPredecessorRemainsRecordedIfRetirementIsInterrupted() throws Exception {
         UUID volumeId = UUID.randomUUID();
         var worker = new Identity("worker-0", UUID.randomUUID());
@@ -81,6 +120,7 @@ class WorkerRunStartAdmissionTest {
             var fence = mock(PreviousWriterFence.class);
             when(fence.unresolvedGenerations()).thenReturn(Set.of(), Set.of(worker.incarnationId()));
             when(fence.allowsRecovery(Set.of())).thenReturn(true);
+            when(fence.allowsWriterAdmission(worker.incarnationId())).thenReturn(true);
             doThrow(new IOException("Directory sync failed after rename")).doNothing()
                     .when(fence).recordActive(worker.incarnationId());
             var processes = new WorkerRunProcesses(lease, volumeId, worker, controller, fence, null);

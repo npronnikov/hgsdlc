@@ -180,6 +180,31 @@ def bind(node, intent, bindings, now_ns=time.time_ns):
         return binding
 
 
+def publish_admission(node, incarnation, bindings, admissions):
+    require(canonical_uuid(incarnation), "invalid incarnation ID")
+    with trusted_directory(bindings) as (source, source_path), trusted_directory(admissions) as (target, target_path):
+        require(source_path != target_path and not source_path.is_relative_to(target_path)
+                and not target_path.is_relative_to(source_path), "binding and admission directories must be separate")
+        filename = incarnation + ".json"
+        binding = read_record(source, filename)
+        intent = check_saved_binding(binding, incarnation)
+        require(node.identity() == binding["nodeId"], "the trusted node instance changed")
+        status, _ = check_running(node, intent)
+        require(all(status[key] == binding[key] for key in ("createdAt", "startedAt", "imageRef")),
+                "live container does not match the saved binding")
+        receipt = {
+            "version": 1,
+            "workerId": intent["workerId"],
+            "incarnationId": incarnation,
+            "volumeId": intent["volumeId"],
+            "kind": "LIVE_CONTAINER_BOUND",
+            "podUid": intent["podUid"],
+            "containerId": intent["containerId"],
+        }
+        publish_once(target, filename, receipt, 0o444)
+        return target_path / filename
+
+
 def publish(node, incarnation, bindings, proofs):
     require(canonical_uuid(incarnation), "invalid incarnation ID")
     with trusted_directory(bindings) as (source, source_path), trusted_directory(proofs) as (target, target_path):
@@ -321,6 +346,7 @@ def main():
     commands = parser.add_subparsers(dest="action", required=True)
     authenticate = commands.add_parser("bind", help="record a live container before a separately controlled admission")
     authenticate.add_argument("--intent", required=True, type=Path)
+    authenticate.add_argument("--admissions", type=Path, help="export a receipt after the exact live binding is durable")
     authenticate.add_argument("--admission-held", required=True, action="store_true",
                               help="attest that a trusted authority still prevents this incarnation's writers")
     evidence = commands.add_parser("publish", help="publish exit evidence for an existing exact binding")
@@ -334,6 +360,8 @@ def main():
                 intent = read_record(directory, args.intent.name)
             binding = bind(node, intent, args.bindings)
             print(f"Bound {binding['intent']['incarnationId']} to {binding['intent']['containerId']}")
+            if args.admissions is not None:
+                print(publish_admission(node, binding["intent"]["incarnationId"], args.bindings, args.admissions))
         else:
             print(publish(node, args.incarnation, args.bindings, args.proofs))
         return 0

@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
@@ -36,6 +37,7 @@ import static java.nio.file.StandardOpenOption.WRITE;
 public final class PreviousWriterFence {
     private static final String VOLUME_MARKER = ".hgsdlc-volume-id";
     private static final String SUFFIX = ".json";
+    private static final Pattern CONTAINER_ID = Pattern.compile("[0-9a-f]{64}");
     private static final int VERSION = 1;
     private static final int MAX_BYTES = 4096;
     private static final int MAX_MOUNT_INFO_BYTES = 2 * 1024 * 1024;
@@ -48,16 +50,32 @@ public final class PreviousWriterFence {
     private final ObjectReader reader;
     private final ObjectWriter writer;
     private final ProofSource proofs;
+    private final ProofSource admissions;
+    private final UUID startupPodUid;
 
     public PreviousWriterFence(Path generationDirectory, UUID volumeId, String workerId, ObjectMapper mapper,
             Path optionalProofDirectory) throws IOException {
-        this(externalProofs(generationDirectory, optionalProofDirectory), generationDirectory, volumeId, workerId,
-                mapper);
+        this(generationDirectory, volumeId, workerId, mapper, optionalProofDirectory, null);
+    }
+
+    public PreviousWriterFence(Path generationDirectory, UUID volumeId, String workerId, ObjectMapper mapper,
+            Path optionalProofDirectory, UUID startupPodUid) throws IOException {
+        this(externalProofs(generationDirectory, optionalProofDirectory),
+                externalProofs(generationDirectory, startupPodUid == null ? null
+                        : Objects.requireNonNull(optionalProofDirectory, "proof directory").resolve("admissions")),
+                startupPodUid, generationDirectory, volumeId, workerId, mapper);
     }
 
     PreviousWriterFence(ProofSource proofs, Path generationDirectory, UUID volumeId, String workerId,
             ObjectMapper mapper) throws IOException {
+        this(proofs, ignored -> null, null, generationDirectory, volumeId, workerId, mapper);
+    }
+
+    PreviousWriterFence(ProofSource proofs, ProofSource admissions, UUID startupPodUid,
+            Path generationDirectory, UUID volumeId, String workerId, ObjectMapper mapper) throws IOException {
         this.proofs = Objects.requireNonNull(proofs);
+        this.admissions = Objects.requireNonNull(admissions);
+        this.startupPodUid = startupPodUid;
         this.directory = absolute(generationDirectory);
         this.volumeId = Objects.requireNonNull(volumeId, "workspace volume ID");
         if (workerId == null || workerId.isBlank()) {
@@ -110,14 +128,45 @@ public final class PreviousWriterFence {
 
     public synchronized Set<UUID> unresolvedGenerations() throws IOException {
         var active = readAll();
-        active.values().removeIf(state -> state == State.CLEAN);
+        active.values().removeIf(state -> state != State.ACTIVE);
         return Set.copyOf(active.keySet());
+    }
+
+    /** A gated generation can become visible in the registry before it can admit any writers. */
+    public synchronized void recordPreparing(UUID incarnation) throws IOException {
+        if (startupPodUid == null) {
+            return;
+        }
+        requireRealDirectory(directory);
+        if (readState(incarnation) == null) {
+            publish(incarnation, State.PREPARING);
+        }
+    }
+
+    public boolean allowsWriterAdmission(UUID incarnation) {
+        if (startupPodUid == null) {
+            return true;
+        }
+        try {
+            byte[] contents = admissions.read(incarnation);
+            if (contents == null) {
+                return false;
+            }
+            var record = parseBoundRecord(contents, incarnation, 7);
+            var container = record.path("containerId");
+            return sameText(record.path("kind"), "LIVE_CONTAINER_BOUND")
+                    && sameText(record.path("podUid"), startupPodUid.toString())
+                    && container.isTextual() && CONTAINER_ID.matcher(container.textValue()).matches();
+        } catch (IOException unavailable) {
+            return false;
+        }
     }
 
     /** Publish the intent to admit writers before any writer is admitted for this incarnation. */
     public synchronized void recordActive(UUID incarnation) throws IOException {
         requireRealDirectory(directory);
-        if (readState(incarnation) == null) {
+        var state = readState(incarnation);
+        if (state == null || state == State.PREPARING) {
             publish(incarnation, State.ACTIVE);
         } else {
             // Retry a prior publication that may have failed while forcing the directory.
@@ -166,8 +215,9 @@ public final class PreviousWriterFence {
     }
 
     private State parseState(UUID incarnation, byte[] contents) throws IOException {
-        var record = parseBoundRecord(contents, incarnation);
+        var record = parseBoundRecord(contents, incarnation, 5);
         return switch (record.path("state").asText()) {
+            case "PREPARING" -> State.PREPARING;
             case "ACTIVE" -> State.ACTIVE;
             case "CLEAN" -> State.CLEAN;
             default -> throw new IOException("Invalid previous writer generation state");
@@ -180,7 +230,7 @@ public final class PreviousWriterFence {
             if (contents == null) {
                 return false;
             }
-            String kind = parseBoundRecord(contents, incarnation).path("kind").asText();
+            String kind = parseBoundRecord(contents, incarnation, 5).path("kind").asText();
             return kind.equals("CONTAINER_TERMINATED") || kind.equals("STORAGE_FENCED");
         } catch (IOException unavailable) {
             // Missing, unreadable, malformed and misbound external files cannot authorize recovery.
@@ -188,7 +238,7 @@ public final class PreviousWriterFence {
         }
     }
 
-    private JsonNode parseBoundRecord(byte[] contents, UUID incarnation) throws IOException {
+    private JsonNode parseBoundRecord(byte[] contents, UUID incarnation, int fields) throws IOException {
         if (contents.length > MAX_BYTES) {
             throw new IOException("Previous writer record exceeded its size limit");
         }
@@ -198,7 +248,7 @@ public final class PreviousWriterFence {
         } catch (IOException invalid) {
             throw new IOException("Invalid previous writer record");
         }
-        if (node == null || !node.isObject() || node.size() != 5
+        if (node == null || !node.isObject() || node.size() != fields
                 || !node.path("version").isIntegralNumber() || !node.path("version").canConvertToInt()
                 || node.path("version").intValue() != VERSION
                 || !sameText(node.path("workerId"), workerId)
@@ -360,5 +410,5 @@ public final class PreviousWriterFence {
         byte[] read(UUID incarnation) throws IOException;
     }
 
-    private enum State { ACTIVE, CLEAN }
+    private enum State { PREPARING, ACTIVE, CLEAN }
 }

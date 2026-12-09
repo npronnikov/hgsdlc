@@ -45,6 +45,8 @@ class WorkerProcessConfiguration {
             @Value("${hgsdlc.process-supervisor.path:}") String supervisorPath,
             @Value("${hgsdlc.process-supervisor.control-root:}") String controlRoot,
             @Value("${hgsdlc.worker.previous-writer-proof-directory:}") String proofDirectory,
+            @Value("${hgsdlc.worker.startup-binding-required:false}") boolean startupBindingRequired,
+            @Value("${hgsdlc.worker.startup-binding-pod-uid:}") String startupBindingPodUid,
             ObjectMapper mapper, Environment environment) throws IOException, InterruptedException {
         var identity = new Identity(workerId, UUID.randomUUID());
         var root = Path.of(workspaceRoot).toRealPath();
@@ -56,9 +58,14 @@ class WorkerProcessConfiguration {
             if (proof != null && (proof.startsWith(root) || Files.exists(proof) && proof.toRealPath().startsWith(root))) {
                 throw new IllegalStateException("Previous writer evidence must be outside the worker workspace");
             }
+            if (startupBindingRequired && (recycle == null || proof == null || startupBindingPodUid.isBlank())) {
+                throw new IllegalStateException("Startup binding requires the Linux supervisor, proof mount and Pod UID");
+            }
+            UUID bindingPodUid = startupBindingRequired ? UUID.fromString(startupBindingPodUid) : null;
             var generationDirectory = lease.launchDirectory().resolveSibling("generations");
             var fence = recycle != null || !Files.notExists(generationDirectory, NOFOLLOW_LINKS)
-                    ? new PreviousWriterFence(generationDirectory, volumeId, workerId, mapper, proof) : null;
+                    ? new PreviousWriterFence(generationDirectory, volumeId, workerId, mapper, proof, bindingPodUid)
+                    : null;
             if (recycle == null && fence != null && !fence.unresolvedGenerations().isEmpty()) {
                 throw new IllegalStateException("Process adapter cannot bypass an unresolved supervisor generation");
             }
