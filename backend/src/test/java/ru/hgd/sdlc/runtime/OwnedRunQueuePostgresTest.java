@@ -88,6 +88,41 @@ class OwnedRunQueuePostgresTest {
     }
 
     @Test
+    void pendingGateReferenceClearsAndItsAcceptedBytesCascadeWhenGateIsRemoved() {
+        var owner = ready("worker-a", 3);
+        var run = insertRun(owner.workerId(), "WAITING_GATE", "PENDING", "RUN_CONSOLE", CREATED, false);
+        var execution = UUID.randomUUID();
+        var gate = UUID.randomUUID();
+        var command = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO node_executions(id, run_id, node_id, node_kind, attempt_no, status, started_at)
+                VALUES (?, ?, 'input', 'human_input', 1, 'WAITING_GATE', ?)
+                """, execution, run, CREATED);
+        jdbc.update("""
+                INSERT INTO gate_instances(id, run_id, node_execution_id, node_id, gate_kind, status, opened_at)
+                VALUES (?, ?, ?, 'input', 'HUMAN_INPUT', 'AWAITING_INPUT', ?)
+                """, gate, run, execution, CREATED);
+
+        assertThat(jdbc.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, run)).isNull();
+        assertThatThrownBy(() -> jdbc.update("UPDATE runs SET pending_gate_id = ? WHERE id = ?", UUID.randomUUID(), run))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        jdbc.update("UPDATE runs SET pending_gate_id = ? WHERE id = ?", gate, run);
+        jdbc.update("""
+                INSERT INTO run_input_files(run_id, source_id, file_no, gate_id, file_name, content)
+                VALUES (?, ?, 0, ?, 'answer.txt', ?)
+                """, run, command, gate, new byte[] {1, 2, 3});
+        assertThat(jdbc.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, run))
+                .isEqualTo(gate);
+        assertThat(jdbc.queryForObject("SELECT content FROM run_input_files WHERE source_id = ?", byte[].class, command))
+                .containsExactly(new byte[] {1, 2, 3});
+
+        jdbc.update("DELETE FROM gate_instances WHERE id = ?", gate);
+        assertThat(jdbc.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, run)).isNull();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM run_input_files WHERE source_id = ?", Long.class, command))
+                .isZero();
+    }
+
+    @Test
     void queueReadsOnlyTheOwnerAndPagesWithStopFirstAndStableOrder() {
         ready("worker-a", 3);
         ready("worker-b", 3);

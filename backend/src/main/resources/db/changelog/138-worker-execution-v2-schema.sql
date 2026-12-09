@@ -39,3 +39,7 @@ CREATE TABLE run_input_files (
 );
 CREATE INDEX idx_run_input_files_gate ON run_input_files(gate_id);
 --rollback DROP TABLE run_input_files;
+
+--changeset hgd:138-add-pending-gate-reference dbms:postgresql,h2 labels:run-pending-gate
+ALTER TABLE runs ADD COLUMN pending_gate_id uuid REFERENCES gate_instances(id) ON DELETE SET NULL;
+--rollback ALTER TABLE runs DROP COLUMN pending_gate_id;
