@@ -6,11 +6,14 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.dao.TransientDataAccessResourceException;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
+import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
@@ -26,9 +29,48 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class ApplicationRoleContextTest {
+    @Test
+    void apiWakeResolvesTheAssignedWorkerThroughTheRegistry() {
+        var registry = mock(WorkerRegistryRepository.class);
+        var queue = mock(RunWorkerQueueRepository.class);
+        var standalone = mock(RunWorkerAdapter.class);
+        UUID runId = UUID.randomUUID();
+        when(queue.findOwner(runId)).thenReturn(Optional.of("worker-0"));
+        new ApplicationContextRunner().withUserConfiguration(WorkerOwnerReadConfiguration.class, RunWorkerApplicationService.class)
+                .withPropertyValues("hgsdlc.application.role=api")
+                .withBean("standaloneWorker", RunWorkerAdapter.class, () -> standalone)
+                .withBean(WorkerRegistryRepository.class, () -> registry)
+                .withBean(RunWorkerQueueRepository.class, () -> queue)
+                .withBean(SystemSettingStore.class, () -> mock(SystemSettingStore.class))
+                .withBean(ObjectMapper.class, ObjectMapper::new)
+                .run(context -> {
+                    context.getBean(RunWorkerApplicationService.class).wakeAfterCommit(runId);
+                    verify(queue).findOwner(runId);
+                    verifyNoInteractions(standalone);
+                });
+    }
+
+    @Test
+    void workerWakeUsesItsOwnedDispatcher() {
+        UUID runId = UUID.randomUUID();
+        var dispatcher = mock(OwnedRunDispatcher.class);
+        var standalone = mock(RunWorkerAdapter.class);
+        new ApplicationContextRunner().withUserConfiguration(WorkerWakeConfiguration.class, RunWorkerApplicationService.class)
+                .withPropertyValues("hgsdlc.application.role=worker")
+                .withBean("standaloneWorker", RunWorkerAdapter.class, () -> standalone)
+                .withBean(OwnedRunDispatcher.class, () -> dispatcher)
+                .run(context -> {
+                    context.getBean(RunWorkerApplicationService.class).wakeAfterCommit(runId);
+                    verify(dispatcher).wake(runId);
+                    verifyNoInteractions(standalone);
+                });
+    }
+
     @Test
     void apiRefreshesWorkerRoutesWithoutTrafficAndRecoversAfterRegistryFailure() {
         var registry = mock(WorkerRegistryRepository.class);
