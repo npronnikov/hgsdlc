@@ -56,13 +56,17 @@ public class OwnedRunDispatcher implements RunWorkerAdapter {
         this.signalStop = signalStop;
     }
 
-    /** Rejects a signal addressed to a different generation before checking the queue. */
+    /** Accepts a signal for the current generation and a Run assigned to this worker. */
     public boolean wake(Identity destination, UUID runId) {
         if (!worker.equals(destination)) {
             return false;
         }
-        wake(runId);
-        return true;
+        var pending = queue.findDispatchable(worker, runId);
+        if (pending.isPresent()) {
+            dispatch(pending.get());
+            return true;
+        }
+        return queue.findOwnedRun(worker, runId).isPresent();
     }
 
     @Override

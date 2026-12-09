@@ -4,7 +4,7 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 
 import java.util.UUID;
 
-record WorkerWakeRequest(@JsonProperty("worker_id") String workerId,
+public record WorkerWakeRequest(@JsonProperty("worker_id") String workerId,
                          @JsonProperty("incarnation_id") UUID incarnationId) {
-    static final String PATH = "/internal/worker/runs/{runId}/wake";
+    public static final String PATH = "/internal/worker/runs/{runId}/wake";
 }

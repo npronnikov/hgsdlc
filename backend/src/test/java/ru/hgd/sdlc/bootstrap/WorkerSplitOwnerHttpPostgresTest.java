@@ -2,6 +2,7 @@ package ru.hgd.sdlc.bootstrap;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.Filter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
@@ -17,6 +18,8 @@ import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -56,6 +59,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mockingDetails;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @EnabledOnOs(OS.MAC)
 @Testcontainers(disabledWithoutDocker = true)
@@ -100,7 +105,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         Path apiWorkspace = tempDir.resolve("api-workspace");
         configureRuntime(apiWorkspace, remote);
         setting("_internal.settings_revision", Long.toString(SETTINGS_REVISION));
-        setting("runtime.worker.queue-poll-interval", "100ms");
+        setting("runtime.worker.queue-poll-interval", "1h");
         setting("runtime.worker.registry-refresh-interval", "1d");
         var team = createTeam("split worker");
         var firstProject = createProject(remote, team.getId());
@@ -110,7 +115,8 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         String editorToken = loginOverHttp(editor.getUsername(), "split-test-password");
         var flow = createPublishedFlow("split-http", waitingInputFlow(), "prepare");
 
-        try (var first = startWorker("split-worker-0")) {
+        try (var first = startWorker("split-worker-0", true)) {
+            assertThat(wake(first, UUID.randomUUID(), first.identity()).statusCode()).isEqualTo(409);
             var runA = launch(adminToken, firstProject.getId(), flow.getCanonicalName());
             Path rootA = awaitOwnedWorkspace(first, runA, "first worker only");
             assertTree(adminToken, runA);
@@ -119,7 +125,8 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
             routes.refresh();
             clearInvocations(registry);
 
-            try (var second = startWorker("split-worker-1"); var replica = startApiReplica()) {
+            setting("runtime.worker.queue-poll-interval", "100ms");
+            try (var second = startWorker("split-worker-1", false); var replica = startApiReplica()) {
                 int replicaPort = port(replica);
                 var runB = launch(adminToken, secondProject.getId(), flow.getCanonicalName());
                 Path rootB = awaitOwnedWorkspace(second, runB, "second worker only");
@@ -134,7 +141,12 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                 assertThat(Files.exists(second.root().resolve(runA.toString()))).isFalse();
                 assertReplicaRun(replicaPort, adminToken, runA, "first worker only");
                 assertReplicaRun(replicaPort, adminToken, runB, "second worker only");
-                assertAuthenticationRequired(replicaPort, first, runA);
+                assertAuthenticationRequired(replicaPort, second, runB);
+                assertThat(wake(first, runA, new Identity(first.identity().workerId(), UUID.randomUUID())).statusCode())
+                        .isEqualTo(409);
+                assertThat(wake(first, runB, first.identity()).statusCode()).isEqualTo(409);
+                assertThat(wake(first, runA, first.identity()).statusCode()).isEqualTo(202);
+                assertLoopbackWakeDoesNotTrustForwardedAddresses(first, runA);
 
                 String hash = file(editorToken, runA).path("hash").asText();
                 assertThat(edit(editorToken, runA, "edited by the owner", hash).statusCode()).isEqualTo(200);
@@ -201,6 +213,29 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         assertThat(request(ownerPort, "POST", workerPath + "/wake", null, identity, null).statusCode()).isEqualTo(401);
     }
 
+    private void assertLoopbackWakeDoesNotTrustForwardedAddresses(WorkerNode worker, UUID runId) throws Exception {
+        String path = "/internal/worker/runs/" + runId;
+        int ownerPort = port(worker.context());
+        var identity = Map.of("worker_id", worker.identity().workerId(), "incarnation_id", worker.identity().incarnationId());
+        assertThat(request(ownerPort, "POST", path + "/tree", null, identity, null).statusCode()).isEqualTo(401);
+        assertThat(request(ownerPort, "GET", path + "/wake", null, null, null).statusCode()).isEqualTo(401);
+
+        var context = (WebApplicationContext) worker.context();
+        var mvc = MockMvcBuilders.webAppContextSetup(context)
+                .addFilters(context.getBean("springSecurityFilterChain", Filter.class)).build();
+        mvc.perform(post(path + "/wake").with(request -> {
+                    request.setRemoteAddr("192.0.2.7");
+                    request.setLocalAddr("127.0.0.1");
+                    return request;
+                }).header("X-Forwarded-For", "127.0.0.1").contentType("application/json")
+                .content(objectMapper.writeValueAsString(identity))).andExpect(status().isUnauthorized());
+    }
+
+    private HttpResponse<String> wake(WorkerNode worker, UUID runId, Identity identity) throws Exception {
+        return request(port(worker.context()), "POST", "/internal/worker/runs/" + runId + "/wake", null,
+                Map.of("worker_id", identity.workerId(), "incarnation_id", identity.incarnationId()), null);
+    }
+
     private JsonNode audit(int port, String token, UUID runId) throws Exception {
         return data(request(port, "GET", "/api/runs/" + runId + "/audit", token, null, null), 200);
     }
@@ -209,7 +244,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         return ((WebServerApplicationContext) context).getWebServer().getPort();
     }
 
-    private WorkerNode startWorker(String name) throws Exception {
+    private WorkerNode startWorker(String name, boolean localWake) throws Exception {
         Path root = Files.createDirectory(tempDir.resolve(name)).toRealPath();
         UUID volumeId = UUID.randomUUID();
         Files.writeString(root.resolve(".hgsdlc-volume-id"), volumeId.toString());
@@ -236,6 +271,8 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                             "--spring.datasource.password=" + POSTGRES.getPassword(),
                             "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
                             "--hgsdlc.application.role=worker", "--hgsdlc.worker.enabled=true",
+                            "--hgsdlc.worker.local-wake-enabled=" + localWake,
+                            "--server.forward-headers-strategy=none",
                             "--hgsdlc.worker.execution-profile-key=split-http",
                             "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port);
             var registration = context.getBean(WorkerRegistrationSession.class);
