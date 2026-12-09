@@ -51,7 +51,9 @@ public class GateReviewFinalizationService {
         for (var gate : gates.findByStatusInOrderByOpenedAtAsc(List.of(GateStatus.AWAITING_ASSIGNEE_DECISION,
                 GateStatus.AWAITING_FINAL_ASSIGNEE_DECISION, GateStatus.REVIEW_IN_PROGRESS))) {
             try {
-                if (!json.parseMap(gate.getPayloadJson()).containsKey(GateFinalizationIntent.PAYLOAD_KEY)) continue;
+                var payload = json.parseMap(gate.getPayloadJson());
+                if (!(payload.get(GateFinalizationIntent.PAYLOAD_KEY) instanceof java.util.Map<?, ?> intent)
+                        || "worker_rework".equals(intent.get("kind"))) continue;
                 workflowLocks.withLock(gate.getRunId(), () -> {
                     var current = gates.findById(gate.getId()).orElseThrow();
                     if (current.getClosedAt() != null || current.getStatus() == GateStatus.CANCELLED) return;

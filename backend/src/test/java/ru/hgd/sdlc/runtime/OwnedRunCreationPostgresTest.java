@@ -1404,6 +1404,41 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var replay = submitRework(gateId, key, body).andExpect(status().isAccepted())
                 .andReturn().getResponse().getContentAsString();
         assertEquals(receipt, objectMapper.readTree(replay).path("data"));
+
+        jdbcTemplate.update("UPDATE gate_review_comments SET body = ? WHERE id = ?",
+                "modified live discussion", UUID.fromString(confirmed.path("id").asText()));
+        Files.move(unavailable, root);
+        var replacement = replaceOwnedInputWorker(worker);
+        var work = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
+        doThrow(new IllegalStateException("Simulated failure before the rework transition")).doCallRealMethod()
+                .when(AopTestUtils.<RunStateTxService>getUltimateTargetObject(state))
+                .completeAcceptedGateRework(any(), any(), any(), any(), any(), anyString());
+        assertThrows(IllegalStateException.class, () -> steps.processOwnedExecutionStep(work, null, null));
+        var interrupted = gatePayload(gateId);
+        assertEquals(receipt.path("command_id"), interrupted.path("finalization_intent").path("command_id"));
+        assertEquals(command.path("checkpoint"), interrupted.path("finalization_intent").path("checkpoint"));
+        assertEquals("ACCEPTED", interrupted.path("worker_commands").get(0).path("status").asText());
+        assertFalse(Files.exists(root.resolve("main/review.txt")));
+
+        var resumed = replaceOwnedInputWorker(replacement);
+        assertFalse(steps.processOwnedExecutionStep(work, null, null));
+        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(resumed, runId).orElseThrow().fence(), null, null));
+        assertEquals("QUEUED", runRepository.findById(runId).orElseThrow().getStatus().name());
+        assertEquals("prepare", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
+        assertNull(jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, runId));
+        assertFalse(Files.exists(root.resolve("main/review.txt")));
+
+        var applied = gatePayload(gateId);
+        assertEquals("APPLIED", applied.path("worker_commands").get(0).path("status").asText());
+        assertEquals("REWORK_REQUESTED", jdbcTemplate.queryForObject(
+                "SELECT status FROM gate_instances WHERE id = ?", String.class, gateId));
+        String instruction = applied.path("instruction").asText();
+        assertTrue(instruction.contains("confirmed remark"));
+        assertFalse(instruction.contains("modified live discussion"));
+        assertFalse(instruction.contains("excluded remark"));
+        var revisited = auditEventRepository.findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(runId, "revisit_requested")
+                .orElseThrow();
+        assertEquals(instruction, objectMapper.readTree(revisited.getPayloadJson()).path("rework_instruction").asText());
     }
 
     private JsonNode saveApprovalComment(UUID gateId, String message) throws Exception {

@@ -49,6 +49,7 @@ import java.util.List;
 import java.util.Objects;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
 import ru.hgd.sdlc.application.execution.support.GateReviewDiscussionSnapshot;
+import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateReviewOutcomeTxService;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -329,48 +330,34 @@ public class GateDecisionService {
             GateDecisionExecution actor, String reworkInstruction, String sessionPolicyRequested) {
         requireRunWorkspaceNotCleared(ctx);
         requireCurrentExecution(ctx);
-        String transitionTarget = ctx.node().getHandlerTransition(TransitionName.ON_REWORK);
-        if (transitionTarget == null) {
-            throw new ValidationException("on_rework transition is not configured for this gate node: " + ctx.node().getId());
-        }
-        GateDecisionPolicyService.ReworkPlan reworkPlan = gateDecisionPolicyService.resolveReworkPlan(
-                ctx.run(), ctx.flowModel(), transitionTarget, command);
+        var gateExecution = loadGateExecution(ctx.gate().getNodeExecutionId());
+        var checkpoint = actor.receipt() == null ? null : readIntent(ctx.gate()).checkpoint();
+        var transition = prepareRework(ctx.run(), ctx.gate(), ctx.node(), gateExecution, command, actor,
+                reworkInstruction, sessionPolicyRequested, checkpoint, null);
+        revisitOrchestrationService.commitGateRework(transition, actor);
+        return new GateActionResult(getGateEntity(ctx.gate().getId()), getRunEntity(ctx.run().getId()));
+    }
 
-        NodeExecutionEntity gateExecution = loadGateExecution(ctx.gate().getNodeExecutionId());
-        var summary = gateStepSummaryBuilder.buildGateReworkStepSummary(ctx.node(), gateExecution,
-                reworkPlan.keepChanges(), reworkPlan.sessionPolicyEffective().apiValue(),
-                reworkInstruction, TextUtil.trimToNull(command.comment()));
+    RunStateTxService.GateReworkTransitionCommand prepareRework(RunEntity run, GateInstanceEntity gate, NodeModel node,
+            NodeExecutionEntity execution, ReworkGateCommand command, GateDecisionExecution actor, String instruction,
+            String sessionPolicyRequested, RevisitWorkspaceService.RevisitCheckpoint checkpoint,
+            java.util.function.BooleanSupplier current) {
+        String target = node.getHandlerTransition(TransitionName.ON_REWORK);
+        if (target == null) {
+            throw new ValidationException("on_rework transition is not configured for this gate node: " + node.getId());
+        }
+        var plan = gateDecisionPolicyService.resolveReworkPlan(run, gateDecisionPolicyService.parseFlowSnapshot(run),
+                target, command);
+        var summary = gateStepSummaryBuilder.buildGateReworkStepSummary(node, execution,
+                plan.keepChanges(), plan.sessionPolicyEffective().apiValue(), instruction, TextUtil.trimToNull(command.comment()));
         actor.appendAudit(summary);
         if (actor.actorType() == ActorType.SYSTEM) summary.put("actions", List.of("system_requested_rework"));
-        RevisitDecision decision = new RevisitDecision(
-                ctx.gate().getNodeId(),
-                TransitionName.ON_REWORK,
-                transitionTarget,
-                reworkPlan.keepChanges(),
-                reworkPlan.sessionPolicyEffective(),
-                reworkInstruction,
-                TextUtil.trimToNull(command.comment())
-        );
-        revisitOrchestrationService.revisitGateRework(
-                ctx.run(),
-                ctx.gate().getNodeExecutionId(),
-                ctx.gate().getId(),
-                decision,
-                actor.actorId(),
-                reworkPlan.effectiveMode(),
-                sessionPolicyRequested,
-                command.reviewedArtifactVersionIds(),
-                jsonPayloads.toJson(summary),
-                command.expectedGateVersion(),
-                ctx.gate().getStatus(),
-                ctx.gate().getGateKind(),
-                ctx.run().getResourceVersion(),
-                gateExecution.getResourceVersion(),
-                gateExecution.getNodeKind(),
-                actor,
-                actor.receipt() == null ? null : readIntent(ctx.gate()).checkpoint()
-        );
-        return new GateActionResult(getGateEntity(ctx.gate().getId()), getRunEntity(ctx.run().getId()));
+        var decision = new RevisitDecision(gate.getNodeId(), TransitionName.ON_REWORK, target, plan.keepChanges(),
+                plan.sessionPolicyEffective(), instruction, TextUtil.trimToNull(command.comment()));
+        return revisitOrchestrationService.prepareGateRework(run, gate.getNodeExecutionId(), gate.getId(), decision,
+                actor.actorId(), plan.effectiveMode(), sessionPolicyRequested, command.reviewedArtifactVersionIds(),
+                jsonPayloads.toJson(summary), command.expectedGateVersion(), gate.getStatus(), gate.getGateKind(),
+                run.getResourceVersion(), execution.getResourceVersion(), execution.getNodeKind(), checkpoint, current);
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

@@ -1,18 +1,28 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
+import ru.hgd.sdlc.application.execution.command.OwnedGateApprovalCommand;
+import ru.hgd.sdlc.application.execution.command.OwnedGateReworkCommand;
+import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
+import ru.hgd.sdlc.application.execution.service.OwnedGateApprovalTransitions.PendingDecision;
 import ru.hgd.sdlc.application.execution.service.OwnedGateInputTransitions.BlockedCommand;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
+import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
+import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -23,6 +33,8 @@ public class OwnedGateApprovalApplier {
     private final OwnedGateApprovalTransitions transitions;
     private final OwnedGateInputTransitions guards;
     private final GateDecisionService decisions;
+    private final RevisitWorkspaceService revisit;
+    private final ObjectMapper objectMapper;
     private final RunWorkflowLockService workflowLocks;
 
     @Transactional(propagation = Propagation.NEVER)
@@ -37,16 +49,9 @@ public class OwnedGateApprovalApplier {
             if (pending.isEmpty()) {
                 return false;
             }
-            var approval = pending.get();
-            var command = approval.command();
-            var actor = new GateDecisionExecution(ActorType.HUMAN, command.actorUsername(), null, null,
-                    command.actorId(), command.actorUsername());
-            var original = command.request();
-            var effective = new ApproveGateCommand(approval.gate().getResourceVersion(), original.comment(),
-                    original.reviewedArtifactVersionIds());
-            var transition = decisions.prepareApproval(approval.run(), approval.gate(), approval.node(), approval.attempt(),
-                    effective, actor, command.approvalIdentity(), () -> guards.isCurrent(work, gateId));
-            return transitions.finishApplied(work, command, transition, actor);
+            var decision = pending.get();
+            return TransitionName.ON_APPROVE.equals(decision.route()) ? applyApproval(work, decision)
+                    : applyRework(work, decision);
         } catch (BlockedCommand blocked) {
             guards.reportBlocked(work, gateId, blocked);
             return false;
@@ -56,5 +61,66 @@ public class OwnedGateApprovalApplier {
             }
             throw conflict;
         }
+    }
+
+    private boolean applyApproval(RunWork work, PendingDecision approval) {
+        var command = decode(approval, OwnedGateApprovalCommand.class);
+        if (command.commandId() == null || command.actorId() == null || TextUtil.trimToNull(command.actorUsername()) == null
+                || command.approvalIdentity() == null
+                || !approval.payload().path("review_base_head_shas").equals(command.reviewBaseHeadShas())) {
+            throw invalid(approval);
+        }
+        var actor = actor(command.actorId(), command.actorUsername());
+        var original = command.request();
+        var effective = new ApproveGateCommand(approval.gate().getResourceVersion(), original.comment(),
+                original.reviewedArtifactVersionIds());
+        var transition = decisions.prepareApproval(approval.run(), approval.gate(), approval.node(), approval.attempt(),
+                effective, actor, command.approvalIdentity(), () -> guards.isCurrent(work, command.gateId()));
+        return transitions.finishApproval(work, approval, transition, actor);
+    }
+
+    private boolean applyRework(RunWork work, PendingDecision pending) {
+        var command = decode(pending, OwnedGateReworkCommand.class);
+        if (command.commandId() == null || command.actorId() == null || TextUtil.trimToNull(command.actorUsername()) == null
+                || command.checkpoint() == null || command.effectiveRequest() == null || command.discussion() == null
+                || TextUtil.trimToNull(command.discussion().instruction()) == null
+                || !command.discussion().instruction().equals(command.effectiveRequest().instruction())
+                || !command.targetNodeId().equals(command.checkpoint().targetNodeId())) {
+            throw invalid(pending);
+        }
+        var evidence = revisit.freezeRevisitEvidence(pending.run(), command.targetNodeId());
+        if (!evidence.checkpoint().equals(command.checkpoint())
+                || !Objects.equals(evidence.runSessionId(), command.runSessionId())
+                || !Objects.equals(evidence.targetAgentSessionId(), command.targetAgentSessionId())) {
+            throw new BlockedCommand(command.commandId().toString(), "GATE_REWORK_CHECKPOINT_CHANGED");
+        }
+        if (!transitions.armRework(work, pending, command)) return false;
+        var armed = transitions.read(work, command.gateId()).filter(row -> row.entry().equals(pending.entry()));
+        if (armed.isEmpty()) return false;
+        var ready = armed.get();
+        var actor = actor(command.actorId(), command.actorUsername());
+        var stored = command.effectiveRequest();
+        var effective = new ReworkGateCommand(ready.gate().getResourceVersion(), stored.comment(), stored.instruction(),
+                stored.keepChanges(), stored.sessionPolicy(), stored.reviewedArtifactVersionIds(), true);
+        var transition = decisions.prepareRework(ready.run(), ready.gate(), ready.node(), ready.attempt(), effective,
+                actor, stored.instruction(), TextUtil.trimToNull(command.request().sessionPolicy()), command.checkpoint(),
+                () -> guards.isCurrent(work, command.gateId()));
+        return transitions.finishRework(work, ready, transition, actor);
+    }
+
+    private GateDecisionExecution actor(UUID actorId, String username) {
+        return new GateDecisionExecution(ActorType.HUMAN, username, null, null, actorId, username);
+    }
+
+    private <T> T decode(PendingDecision pending, Class<T> commandType) {
+        try {
+            return objectMapper.treeToValue(pending.entry(), commandType);
+        } catch (JsonProcessingException malformed) {
+            throw invalid(pending);
+        }
+    }
+
+    private BlockedCommand invalid(PendingDecision pending) {
+        return new BlockedCommand(pending.entry().path("command_id").asText(null), "INVALID_GATE_COMMAND");
     }
 }

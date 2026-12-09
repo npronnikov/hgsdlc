@@ -1062,6 +1062,19 @@ public class RunStateTxService {
                 gateExecution,
                 "rework"
         );
+        return finishGateRework(run, gate, gateExecution, command, actor);
+    }
+
+    /** The caller has locked and verified the owner, Run, pending Gate and exact accepted command. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void completeAcceptedGateRework(RunEntity run, GateInstanceEntity gate, NodeExecutionEntity execution,
+            GateReworkTransitionCommand command, GateDecisionExecution actor, String payload) {
+        gate.setPayloadJson(payload);
+        finishGateRework(run, gate, execution, command, actor);
+    }
+
+    private RunEntity finishGateRework(RunEntity run, GateInstanceEntity gate, NodeExecutionEntity gateExecution,
+            GateReworkTransitionCommand command, GateDecisionExecution actor) {
         List<UUID> invalidatedExecutionIds = command.invalidatedExecutionIds() == null
                 ? List.of()
                 : command.invalidatedExecutionIds();

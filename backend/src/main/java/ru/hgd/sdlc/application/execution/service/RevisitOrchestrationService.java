@@ -229,6 +229,19 @@ public class RevisitOrchestrationService {
             String stepSummaryJson, long expectedGateVersion, GateStatus expectedGateStatus, GateKind expectedGateKind,
             long expectedRunVersion, long expectedNodeExecutionVersion, String expectedNodeKind, GateDecisionExecution actor,
             RevisitWorkspaceService.RevisitCheckpoint checkpoint) {
+        var transition = prepareGateRework(run, nodeExecutionId, gateId, decision, actorId, reworkMode,
+                sessionPolicyRequested, reviewedArtifactVersionIds, stepSummaryJson, expectedGateVersion,
+                expectedGateStatus, expectedGateKind, expectedRunVersion, expectedNodeExecutionVersion, expectedNodeKind,
+                checkpoint, null);
+        commitGateRework(transition, actor);
+    }
+
+    RunStateTxService.GateReworkTransitionCommand prepareGateRework(RunEntity run, UUID nodeExecutionId, UUID gateId,
+            RevisitDecision decision, String actorId, String reworkMode, String sessionPolicyRequested,
+            List<UUID> reviewedArtifactVersionIds, String stepSummaryJson, long expectedGateVersion,
+            GateStatus expectedGateStatus, GateKind expectedGateKind, long expectedRunVersion,
+            long expectedNodeExecutionVersion, String expectedNodeKind,
+            RevisitWorkspaceService.RevisitCheckpoint checkpoint, java.util.function.BooleanSupplier current) {
         String targetNodeId = TextUtil.trimToNull(decision.targetNodeId());
         if (targetNodeId == null) {
             throw new ValidationException("target_node_id is required for revisit");
@@ -239,10 +252,18 @@ public class RevisitOrchestrationService {
             throw new ValidationException("revisit target must be ai or command: " + targetNodeId);
         }
 
-        RevisitWorkspaceService.PreparedRevisit preparedRevisit = expectedGateKind == GateKind.HUMAN_INPUT
-                ? revisitWorkspaceService.prepareInputGateRework(run, nodeExecutionId, targetNodeId, decision.keepChanges())
-                : revisitWorkspaceService.prepareRevisit(run, nodeExecutionId, targetNodeId, decision.keepChanges(), checkpoint);
-        var transition = new RunStateTxService.GateReworkTransitionCommand(
+        RevisitWorkspaceService.PreparedRevisit preparedRevisit;
+        if (current != null) {
+            preparedRevisit = revisitWorkspaceService.prepareOwnedRevisit(run, nodeExecutionId, targetNodeId,
+                    decision.keepChanges(), checkpoint, current);
+        } else if (expectedGateKind == GateKind.HUMAN_INPUT) {
+            preparedRevisit = revisitWorkspaceService.prepareInputGateRework(run, nodeExecutionId, targetNodeId,
+                    decision.keepChanges());
+        } else {
+            preparedRevisit = revisitWorkspaceService.prepareRevisit(run, nodeExecutionId, targetNodeId,
+                    decision.keepChanges(), checkpoint);
+        }
+        return new RunStateTxService.GateReworkTransitionCommand(
                         run.getId(),
                         gateId,
                         nodeExecutionId,
@@ -271,7 +292,10 @@ public class RevisitOrchestrationService {
                         expectedNodeExecutionVersion,
                         expectedNodeKind
                 );
-        if (expectedGateKind == GateKind.HUMAN_INPUT) {
+    }
+
+    void commitGateRework(RunStateTxService.GateReworkTransitionCommand transition, GateDecisionExecution actor) {
+        if (transition.expectedGateKind() == GateKind.HUMAN_INPUT) {
             runStateTxService.commitInputGateReworkTransition(transition, actor);
         } else {
             runStateTxService.commitGateReworkTransition(transition, actor);
