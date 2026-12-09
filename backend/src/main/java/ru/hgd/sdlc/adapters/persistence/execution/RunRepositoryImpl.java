@@ -63,6 +63,11 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
     }
 
     @Override
+    public void recordOwnedTokenUsage(UUID runId, String tokenUsageJson) {
+        repository.recordOwnedTokenUsage(runId, tokenUsageJson);
+    }
+
+    @Override
     public Optional<RunEntity> findByIdForUpdate(UUID id) {
         return repository.findByIdForUpdate(id);
     }

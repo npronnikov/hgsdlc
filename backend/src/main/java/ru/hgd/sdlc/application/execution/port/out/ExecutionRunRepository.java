@@ -32,6 +32,9 @@ public interface ExecutionRunRepository {
     /** Clears PID while retaining the last known command and start time for diagnostics. */
     int clearAcpProcess(UUID runId, AcpProcessStatus status, Instant lastSeenAt);
 
+    /** Updates usage under the owned Run transition lock without advancing the work version. */
+    void recordOwnedTokenUsage(UUID runId, String tokenUsageJson);
+
     List<RunEntity> saveAll(List<RunEntity> runs);
 
     void flush();

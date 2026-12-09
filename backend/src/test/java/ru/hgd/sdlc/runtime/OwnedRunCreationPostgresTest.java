@@ -42,6 +42,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
 import ru.hgd.sdlc.application.execution.acp.AcpPreparedTurn;
@@ -159,6 +160,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired ExecutionNodeExecutionRepository attempts;
     @Autowired CommandNodeExecutionService commandNodes;
     @Autowired AiNodeExecutionService aiNodes;
+    @Autowired TokenUsageCaptureService tokenUsage;
     @Autowired RunStepService steps;
     @Autowired CheckpointService checkpoints;
     @Autowired RunWorkspacePaths workspacePaths;
@@ -770,7 +772,28 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var starter = new OwnedAcpAttemptStart(acp, nodeTransactions, preparation, checkpoints);
 
         var result = starter.execute(queued, run, attempt, () -> aiNodes.prepareOwnedTurn(run, node, attempt));
-        assertEquals("normal prompt", result.orElseThrow().result().text());
+        var started = result.orElseThrow();
+        assertEquals("normal prompt", started.result().text());
+        var stdout = Files.writeString(Path.of(run.getWorkspaceRoot()).resolve("usage.jsonl"), """
+                {"type":"token_usage","usage":{"input_tokens":8,"output_tokens":5,"total_tokens":13}}
+                """);
+        var recorded = attempts.findByIdAndRunId(attempt.getId(), runId).orElseThrow();
+        tokenUsage.captureOwnedAiTurn(started.work(), recorded, "qwen", stdout, null, 0, 1, 0, 0);
+        var withUsage = runRepository.findById(runId).orElseThrow();
+        assertEquals(13, objectMapper.readTree(withUsage.getTokenUsageJson()).path("total_tokens").asInt());
+        assertEquals(13, objectMapper.readTree(attempts.findByIdAndRunId(attempt.getId(), runId).orElseThrow()
+                .getTokenUsageJson()).path("total_tokens").asInt());
+        assertEquals(started.work(), queue.findOwnedRun(worker, runId).orElseThrow().fence());
+        assertTrue(state.completeOwnedNode(started.work(), "on_success", "{}"));
+        Files.writeString(stdout, """
+                {"type":"token_usage","usage":{"input_tokens":18,"output_tokens":5,"total_tokens":23}}
+                """);
+        tokenUsage.captureOwnedAiTurn(started.work(), recorded, "qwen", stdout, null, 0, 1, 0, 0);
+        assertEquals(13, objectMapper.readTree(runRepository.findById(runId).orElseThrow()
+                .getTokenUsageJson()).path("total_tokens").asInt());
+        assertEquals(1, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE node_execution_id = ? AND event_type = 'token_usage_captured'
+                """, Integer.class, attempt.getId()));
     }
 
     @Test

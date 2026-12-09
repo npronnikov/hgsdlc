@@ -64,27 +64,8 @@ public class TokenUsageCaptureService {
     ) {
         String normalizedAgent = TextUtil.normalize(codingAgent);
         try {
-            ReadLogResult stdout = readLog(stdoutPath, "stdout", stdoutOffset);
-            ReadLogResult stderr = readLog(stderrPath, "stderr", stderrOffset);
-            AgentTokenUsageParseResult acpUsage = parseAcpNormalizedUsage(stdout.content(), stderr.content());
-            AgentTokenUsageParseResult parsed;
-            if (acpUsage.usage().known()) {
-                parsed = acpUsage;
-            } else {
-                AgentTokenUsageParser parser = resolveParser(normalizedAgent);
-                parsed = parser.parse(new AgentTokenUsageParseRequest(
-                        normalizedAgent,
-                        stdout.content(),
-                        stderr.content(),
-                        exitCode,
-                        execution.getAgentSessionId()
-                ));
-            }
-            List<String> warnings = new ArrayList<>();
-            warnings.addAll(stdout.warnings());
-            warnings.addAll(stderr.warnings());
-            warnings.addAll(parsed.warnings());
-            AgentTokenUsageParseResult result = new AgentTokenUsageParseResult(parsed.usage(), parsed.source(), warnings);
+            AgentTokenUsageParseResult result = parseUsage(execution, normalizedAgent, stdoutPath, stderrPath,
+                    exitCode, stdoutOffset, stderrOffset);
             if (turnNo == 1) {
                 tokenUsageTxService.persistCapturedUsage(run.getId(), execution.getId(), normalizedAgent, result);
             } else {
@@ -96,6 +77,50 @@ public class TokenUsageCaptureService {
             } catch (Exception ignored) {
             }
         }
+    }
+
+    public void captureOwnedAiTurn(
+            RunWork work, NodeExecutionEntity execution, String codingAgent, Path stdoutPath, Path stderrPath,
+            Integer exitCode, int turnNo, long stdoutOffset, long stderrOffset
+    ) {
+        String normalizedAgent = TextUtil.normalize(codingAgent);
+        try {
+            AgentTokenUsageParseResult result = parseUsage(execution, normalizedAgent, stdoutPath, stderrPath,
+                    exitCode, stdoutOffset, stderrOffset);
+            tokenUsageTxService.persistOwnedTurnUsage(work, normalizedAgent, result, turnNo);
+        } catch (Exception ex) {
+            try {
+                tokenUsageTxService.persistOwnedCaptureFailure(work, normalizedAgent, ex.getMessage());
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private AgentTokenUsageParseResult parseUsage(
+            NodeExecutionEntity execution, String normalizedAgent, Path stdoutPath, Path stderrPath,
+            Integer exitCode, long stdoutOffset, long stderrOffset
+    ) {
+        ReadLogResult stdout = readLog(stdoutPath, "stdout", stdoutOffset);
+        ReadLogResult stderr = readLog(stderrPath, "stderr", stderrOffset);
+        AgentTokenUsageParseResult acpUsage = parseAcpNormalizedUsage(stdout.content(), stderr.content());
+        AgentTokenUsageParseResult parsed;
+        if (acpUsage.usage().known()) {
+            parsed = acpUsage;
+        } else {
+            AgentTokenUsageParser parser = resolveParser(normalizedAgent);
+            parsed = parser.parse(new AgentTokenUsageParseRequest(
+                    normalizedAgent,
+                    stdout.content(),
+                    stderr.content(),
+                    exitCode,
+                    execution.getAgentSessionId()
+            ));
+        }
+        List<String> warnings = new ArrayList<>();
+        warnings.addAll(stdout.warnings());
+        warnings.addAll(stderr.warnings());
+        warnings.addAll(parsed.warnings());
+        return new AgentTokenUsageParseResult(parsed.usage(), parsed.source(), warnings);
     }
 
     private AgentTokenUsageParseResult parseAcpNormalizedUsage(String stdout, String stderr) {

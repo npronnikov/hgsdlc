@@ -6,11 +6,13 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.usage.AgentTokenUsageParseResult;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.TokenUsage;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -22,6 +24,7 @@ import java.util.UUID;
 public class TokenUsageTxService {
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
+    private final RunWorkerQueueRepository workerQueue;
     private final AuditTxService auditTxService;
     private final JsonPayloads jsonPayloads;
     private final ObjectMapper objectMapper;
@@ -29,12 +32,14 @@ public class TokenUsageTxService {
     public TokenUsageTxService(
             ExecutionRunRepository runRepository,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
+            RunWorkerQueueRepository workerQueue,
             AuditTxService auditTxService,
             JsonPayloads jsonPayloads,
             ObjectMapper objectMapper
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
+        this.workerQueue = workerQueue;
         this.auditTxService = auditTxService;
         this.jsonPayloads = jsonPayloads;
         this.objectMapper = objectMapper;
@@ -56,6 +61,26 @@ public class TokenUsageTxService {
     ) {
         RunEntity run = getRun(runId);
         NodeExecutionEntity execution = getNodeExecution(runId, nodeExecutionId);
+        run.setTokenUsageJson(saveUsage(execution, result, turnNo));
+        runRepository.save(run);
+
+        auditTxService.appendAudit(runId, nodeExecutionId, null, usageEventType(result), ActorType.SYSTEM,
+                "runtime", buildAuditPayload(nodeExecutionId, execution.getNodeId(), codingAgent, result, turnNo));
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void persistOwnedTurnUsage(RunWork work, String codingAgent, AgentTokenUsageParseResult result, int turnNo) {
+        if (work.attemptId() == null || !workerQueue.lockForTransition(work, RunStatus.RUNNING)) {
+            return;
+        }
+        NodeExecutionEntity execution = getNodeExecution(work.runId(), work.attemptId());
+        runRepository.recordOwnedTokenUsage(work.runId(), saveUsage(execution, result, turnNo));
+        auditTxService.appendAuditInCurrentTransaction(work.runId(), work.attemptId(), null, usageEventType(result),
+                ActorType.SYSTEM, "runtime",
+                buildAuditPayload(work.attemptId(), execution.getNodeId(), codingAgent, result, turnNo));
+    }
+
+    private String saveUsage(NodeExecutionEntity execution, AgentTokenUsageParseResult result, int turnNo) {
         TokenUsage attempt = result.usage();
         if (turnNo > 1) {
             TokenUsage prior = deserializeOrUnknown(execution.getTokenUsageJson());
@@ -71,19 +96,12 @@ public class TokenUsageTxService {
         execution.setTokenUsageJson(jsonPayloads.toJson(TokenUsagePayload.from(attempt)));
         nodeExecutionRepository.save(execution);
 
-        TokenUsage aggregate = recomputeAggregate(runId);
-        run.setTokenUsageJson(jsonPayloads.toJson(TokenUsagePayload.from(aggregate)));
-        runRepository.save(run);
+        TokenUsage aggregate = recomputeAggregate(execution.getRunId());
+        return jsonPayloads.toJson(TokenUsagePayload.from(aggregate));
+    }
 
-        auditTxService.appendAudit(
-                runId,
-                nodeExecutionId,
-                null,
-                result.usage().known() ? "token_usage_captured" : "token_usage_unavailable",
-                ActorType.SYSTEM,
-                "runtime",
-                buildAuditPayload(nodeExecutionId, execution.getNodeId(), codingAgent, result, turnNo)
-        );
+    private String usageEventType(AgentTokenUsageParseResult result) {
+        return result.usage().known() ? "token_usage_captured" : "token_usage_unavailable";
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -100,11 +118,22 @@ public class TokenUsageTxService {
                 "token_usage_capture_failed",
                 ActorType.SYSTEM,
                 "runtime",
-                jsonPayloads.mapOf(
-                        "coding_agent", TextUtil.normalize(codingAgent),
-                        "message", TextUtil.truncate(TextUtil.trimToNull(message), 1000)
-                )
+                captureFailurePayload(codingAgent, message)
         );
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void persistOwnedCaptureFailure(RunWork work, String codingAgent, String message) {
+        if (work.attemptId() == null || !workerQueue.lockForTransition(work, RunStatus.RUNNING)) {
+            return;
+        }
+        auditTxService.appendAuditInCurrentTransaction(work.runId(), work.attemptId(), null,
+                "token_usage_capture_failed", ActorType.SYSTEM, "runtime", captureFailurePayload(codingAgent, message));
+    }
+
+    private Object captureFailurePayload(String codingAgent, String message) {
+        return jsonPayloads.mapOf("coding_agent", TextUtil.normalize(codingAgent),
+                "message", TextUtil.truncate(TextUtil.trimToNull(message), 1000));
     }
 
     private TokenUsage recomputeAggregate(UUID runId) {

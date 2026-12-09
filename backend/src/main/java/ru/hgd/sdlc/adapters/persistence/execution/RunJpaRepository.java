@@ -57,6 +57,10 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
             @Param("lastSeenAt") Instant lastSeenAt);
 
     @Modifying
+    @Query("update RunEntity r set r.tokenUsageJson = :usage where r.id = :runId")
+    void recordOwnedTokenUsage(@Param("runId") UUID runId, @Param("usage") String usage);
+
+    @Modifying
     @Query("""
             update RunEntity r
             set r.clearedAt = :clearedAt, r.resourceVersion = r.resourceVersion + 1
