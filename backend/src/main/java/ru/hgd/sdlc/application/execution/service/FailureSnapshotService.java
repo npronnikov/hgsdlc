@@ -36,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 
 /** Manual, run-scoped snapshot orchestration. No DB transaction surrounds Git I/O. */
 @Service
@@ -146,6 +147,58 @@ public class FailureSnapshotService {
     public FailureSnapshotResult retryPushOwned(OwnedRun owner, UUID operationId, String actorId) {
         UUID runId = owner.fence().runId();
         return locks.withLock(runId, () -> retryPushLocked(runId, operationId, actorId, owner));
+    }
+
+    /** Recovers capture metadata from durable local pins. Push remains an authenticated user operation. */
+    void recoverInterrupted(OwnedRun owner, UUID operationId, long expectedVersion, BooleanSupplier acceptsWork) {
+        UUID runId = owner.fence().runId();
+        locks.withLock(runId, () -> {
+            var operation = operations.findByIdAndRunId(operationId, runId).orElse(null);
+            if (!acceptsWork.getAsBoolean() || owner.status() != RunStatus.FAILED || operation == null
+                    || operation.getResourceVersion() != expectedVersion || operation.getStatus() != FailureSnapshotStatus.PENDING) {
+                return;
+            }
+            var states = parse(operation.getRepositoryStatesJson());
+            if (states.values().stream().noneMatch(RepositoryState::mayHaveInterruptedCapture)) {
+                return;
+            }
+            verifyOwner(owner);
+            RunEntity run = getRun(runId);
+            if (run.getStatus() != RunStatus.FAILED || run.getClearedAt() != null) {
+                return;
+            }
+            var repositories = repositories(run, bindings.findByRunIdOrderBySelectionOrderAscAliasAsc(runId));
+            for (var entry : states.entrySet()) {
+                if (!acceptsWork.getAsBoolean()) {
+                    return;
+                }
+                String alias = entry.getKey();
+                RepositoryState state = entry.getValue();
+                if (!state.mayHaveInterruptedCapture()) {
+                    continue;
+                }
+                if ("PENDING".equals(state.status)) {
+                    states.put(alias, RepositoryState.failed(null, "CAPTURE_INTERRUPTED"));
+                    operation = save(owner, operation, states);
+                } else {
+                    RunRepositoryWorkspace repository = repositories.get(alias);
+                    if (repository == null || !workspace.isDirectory(repository.root())) {
+                        continue;
+                    }
+                    verifyOwner(owner);
+                    var pin = git.findPinnedSnapshotLocally(run, repository, operationId);
+                    if (!acceptsWork.getAsBoolean()) {
+                        return;
+                    }
+                    if (pin.isPresent()) {
+                        operation = saveCaptured(owner, operation, states, alias, operation.getRequestedBy(), pin.get());
+                    } else {
+                        states.put(alias, RepositoryState.failed(null, "CAPTURE_INTERRUPTED"));
+                        operation = save(owner, operation, states);
+                    }
+                }
+            }
+        });
     }
 
     private FailureSnapshotResult retryPushLocked(UUID runId, UUID operationId, String actorId, OwnedRun owner) {
@@ -343,7 +396,7 @@ public class FailureSnapshotService {
             String alias = entry.getKey();
             RepositoryState state = entry.getValue();
             RunRepositoryWorkspace repository = repositories.get(alias);
-            if (state.snapshotSha == null && ("PENDING".equals(state.status) || "CAPTURING".equals(state.status))) {
+            if (state.mayHaveInterruptedCapture()) {
                 verifyOwner(owner);
                 Optional<FailureSnapshotGitService.CaptureResult> pin = repository == null
                         ? Optional.empty() : findPin(run, repository, operation.getId());
@@ -551,6 +604,10 @@ public class FailureSnapshotService {
 
     private record RepositoryState(String status, String sourceHeadSha, String snapshotSha,
                                    String remoteSha, String pushStatus, String errorCode) {
+        boolean mayHaveInterruptedCapture() {
+            return snapshotSha == null && ("PENDING".equals(status) || "CAPTURING".equals(status));
+        }
+
         static RepositoryState pending() { return new RepositoryState("PENDING", null, null, null, null, null); }
         static RepositoryState capturing() { return new RepositoryState("CAPTURING", null, null, null, null, null); }
         static RepositoryState captured(String source, String sha) {

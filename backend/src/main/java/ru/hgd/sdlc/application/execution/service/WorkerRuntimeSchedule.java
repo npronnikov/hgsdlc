@@ -58,6 +58,10 @@ public class WorkerRuntimeSchedule {
         }
     }
 
+    public void registerFailureSnapshotRecovery(ScheduledTaskRegistrar tasks, Runnable recover) {
+        tasks.addTriggerTask(recover, delayAfterCompletion(Interval.QUEUE_POLL));
+    }
+
     public static Duration heartbeatStaleAfter(SystemSettingStore settings) {
         return interval(settings, Interval.STALE_AFTER);
     }

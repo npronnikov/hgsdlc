@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotOperationEntity;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotStatus;
 
@@ -93,5 +94,11 @@ public class FailureSnapshotRepositoryImpl implements FailureSnapshotRepository 
     @Override
     public List<FailureSnapshotOperationEntity> findUnresolvedByRunId(UUID runId) {
         return repository.findByRunIdAndHasUnresolvedLocalSnapshotTrueOrderByCreatedAtDescIdDesc(runId);
+    }
+
+    @Override
+    public List<FailureSnapshotOperationEntity> findPendingOwned(Identity owner, long settingsRevision,
+                                                                  UUID afterOperationId, int limit) {
+        return repository.findPendingOwned(owner.workerId(), owner.incarnationId(), settingsRevision, afterOperationId, limit);
     }
 }

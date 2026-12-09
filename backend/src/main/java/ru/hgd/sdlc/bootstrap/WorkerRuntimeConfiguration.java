@@ -13,8 +13,11 @@ import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.scheduling.config.ScheduledTaskRegistrar;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
+import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.service.FailureSnapshotOwnerRecovery;
+import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
@@ -26,6 +29,7 @@ import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.service.WorkerRuntimeSchedule;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.bootstrap.WorkerProcessConfiguration.WorkerProcessResources;
@@ -87,11 +91,27 @@ class WorkerRuntimeConfiguration {
     }
 
     @Bean
+    WorkerRouteDirectory workerRouteDirectory(WorkerRegistryRepository registry) {
+        return new WorkerRouteDirectory(registry);
+    }
+
+    @Bean
+    FailureSnapshotOwnerRecovery failureSnapshotOwnerRecovery(WorkerRegistrationSession session,
+            SystemSettingStore settings, FailureSnapshotRepository operations, RunWorkerQueueRepository queue,
+            RunActivityRegistry activities, FailureSnapshotService snapshots) {
+        return new FailureSnapshotOwnerRecovery(session, new WorkerExecutionSettings(settings)::revision,
+                operations, queue, activities, snapshots);
+    }
+
+    @Bean
     ScheduledTaskRegistrar ownedWorkerTimers(SystemSettingStore settings, WorkerRegistryRepository registry,
-            WorkerRegistrationSession session, OwnedRunDispatcher dispatcher, WorkerRuntimeLifecycle lifecycle) {
+            WorkerRegistrationSession session, OwnedRunDispatcher dispatcher, WorkerRuntimeLifecycle lifecycle,
+            WorkerRouteDirectory routes, FailureSnapshotOwnerRecovery snapshots) {
         var tasks = new OwnedWorkerTimers();
-        new WorkerRuntimeSchedule(settings, registry, null).registerWorkerTasks(tasks, session, dispatcher,
-                lifecycle::publishReadyIfSettingsApplied);
+        var schedule = new WorkerRuntimeSchedule(settings, registry, routes);
+        schedule.registerWorkerTasks(tasks, session, dispatcher, lifecycle::publishReadyIfSettingsApplied);
+        schedule.registerFailureSnapshotRecovery(tasks, snapshots::recover);
+        schedule.registerRouteRefresh(tasks);
         return tasks;
     }
 
