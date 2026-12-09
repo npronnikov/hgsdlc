@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.execution.NodeExecutionTxService.SessionRef;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
+import ru.hgd.sdlc.application.execution.support.CheckpointService;
 
 import java.util.Optional;
 
@@ -17,14 +18,18 @@ public class OwnedAcpAttemptStart {
     private final AcpRuntimePort acp;
     private final NodeExecutionTxService transactions;
     private final OwnedRunWorkspacePreparation workspace;
+    private final CheckpointService checkpoints;
 
-    /** Called under the owner's per-Run writer registration, after preparing the pre-attempt checkpoint. */
-    public Optional<StartedTurn> execute(RunWork queued, AttemptPlan plan, AcpRuntimePort.NodeTurnRequest request) {
-        if (!queued.runId().equals(request.run().getId()) || !plan.attemptId().equals(request.execution().getId())
-                || !queued.nodeId().equals(request.execution().getNodeId()) || plan.attemptNo() != request.execution().getAttemptNo()) {
+    /** Called under the owner's per-Run writer registration. */
+    public Optional<StartedTurn> execute(RunWork queued, AcpRuntimePort.NodeTurnRequest request) {
+        var attempt = request.execution();
+        if (!queued.runId().equals(request.run().getId()) || !queued.runId().equals(attempt.getRunId())
+                || !queued.nodeId().equals(attempt.getNodeId()) || !"ai".equals(attempt.getNodeKind())) {
             throw new IllegalArgumentException("The prepared ACP request must match the attempt and Run");
         }
         workspace.requireInitialReady(queued);
+        var checkpoint = checkpoints.preparePreAttemptCheckpoint(request.run(), attempt);
+        var plan = new AttemptPlan(attempt.getId(), attempt.getNodeKind(), attempt.getAttemptNo(), checkpoint);
         try (var prepared = acp.prepareNodeTurn(request)) {
             var model = prepared.modelSelection();
             var session = new SessionRef(prepared.sessionId(), model == null ? request.requestedModel() : model.requestedModel(),

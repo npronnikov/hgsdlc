@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.support.CheckpointService.PreparedCheckpoint;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
@@ -75,8 +76,11 @@ public class NodeExecutionTxService {
                         || attempt.getStatus() == NodeExecutionStatus.WAITING_GATE).isPresent()) {
             return false;
         }
-        if (run.usesPerAttemptCheckpoints() && (TextUtil.trimToNull(plan.checkpointRef()) == null
-                || TextUtil.trimToNull(plan.preAttemptSha()) == null || plan.checkpointCreatedAt() == null)) {
+        var checkpoint = plan.checkpoint();
+        boolean needsCheckpoint = "ai".equals(plan.nodeKind()) || "command".equals(plan.nodeKind());
+        if (run.usesPerAttemptCheckpoints() && needsCheckpoint && (checkpoint == null
+                || TextUtil.trimToNull(checkpoint.ref()) == null || TextUtil.trimToNull(checkpoint.sha()) == null
+                || checkpoint.createdAt() == null)) {
             throw new ConflictException("Attempt checkpoint was not prepared");
         }
 
@@ -85,9 +89,12 @@ public class NodeExecutionTxService {
                 .id(plan.attemptId()).runId(run.getId()).nodeId(work.nodeId()).nodeKind(plan.nodeKind())
                 .attemptNo(plan.attemptNo()).currentLine(run.usesPerAttemptCheckpoints() ? Boolean.TRUE : null)
                 .startedAt(now).status(NodeExecutionStatus.RUNNING)
-                .preAttemptSha(plan.preAttemptSha()).checkpointRef(plan.checkpointRef())
-                .preAttemptCreatedAt(plan.checkpointCreatedAt())
                 .build();
+        if (checkpoint != null) {
+            attempt.setPreAttemptSha(checkpoint.sha());
+            attempt.setCheckpointRef(checkpoint.ref());
+            attempt.setPreAttemptCreatedAt(checkpoint.createdAt());
+        }
         if (session != null) {
             if (TextUtil.trimToNull(session.sessionId()) == null) {
                 throw new ConflictException("Attempt ACP session was not prepared");
@@ -122,6 +129,10 @@ public class NodeExecutionTxService {
             appendAuditInternal(run.getId(), null, null, AuditEvent.RUN_STARTED, ActorType.SYSTEM, "runtime", Map.of());
         }
         auditAttemptStarted(attempt);
+        if (checkpoint != null) {
+            appendAuditInternal(run.getId(), attempt.getId(), null, checkpoint.auditEvent(),
+                    ActorType.SYSTEM, "runtime", jsonPayloads.mapOf("repositories", checkpoint.repositories()));
+        }
         if (session != null) {
             auditSessionSelected(attempt, run.getAiSessionMode(), session.selectionReason());
         }
@@ -140,8 +151,7 @@ public class NodeExecutionTxService {
                         .filter(attempt -> attempt.getStatus() == NodeExecutionStatus.RUNNING
                                 && attempt.getAttemptNo() == plan.attemptNo()
                                 && plan.nodeKind().equals(attempt.getNodeKind())
-                                && Objects.equals(plan.checkpointRef(), attempt.getCheckpointRef())
-                                && Objects.equals(plan.preAttemptSha(), attempt.getPreAttemptSha())
+                                && containsPreparedCheckpoint(plan.checkpoint(), attempt)
                                 && (session == null || (session.sessionId().equals(attempt.getAgentSessionId())
                                         && Objects.equals(session.requestedModel(), attempt.getRequestedModel())
                                         && Objects.equals(session.effectiveModel(), attempt.getEffectiveModel()))))
@@ -150,8 +160,15 @@ public class NodeExecutionTxService {
                         .filter(row -> row.status() == RunStatus.RUNNING && row.fence().equals(work)).isPresent());
     }
 
-    public record AttemptPlan(UUID attemptId, String nodeKind, int attemptNo, String preAttemptSha,
-                              String checkpointRef, Instant checkpointCreatedAt) {}
+    private boolean containsPreparedCheckpoint(PreparedCheckpoint checkpoint, NodeExecutionEntity attempt) {
+        if (checkpoint == null) {
+            return attempt.getCheckpointRef() == null && attempt.getPreAttemptSha() == null;
+        }
+        return Objects.equals(checkpoint.ref(), attempt.getCheckpointRef())
+                && Objects.equals(checkpoint.sha(), attempt.getPreAttemptSha());
+    }
+
+    public record AttemptPlan(UUID attemptId, String nodeKind, int attemptNo, PreparedCheckpoint checkpoint) {}
 
     public record SessionRef(String sessionId, String requestedModel, String effectiveModel, String selectionReason) {}
 

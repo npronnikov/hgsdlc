@@ -48,6 +48,7 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
+import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.NodeFailureException;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.project.service.ProjectLaunchProfileService;
@@ -121,6 +122,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @SpyBean RunStateTxService state;
     @Autowired OwnedRunWorkspacePreparation preparation;
     @SpyBean NodeExecutionTxService nodeTransactions;
+    @Autowired CheckpointService checkpoints;
     @Autowired AutowireCapableBeanFactory beans;
     @Autowired PlatformTransactionManager transactions;
     @Autowired ApiKeyCommandUseCase apiKeys;
@@ -572,10 +574,6 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var root = Path.of(run.getWorkspaceRoot());
         var request = new AcpRuntimePort.NodeTurnRequest(run, node, next, "qwen", root, root.resolve("prompt.md"),
                 null, null, "requested", run.getAiSessionMode(), null, null, null, null, List.of(), Map.of(), "");
-        var sha = runFixtureCommand(root.resolve("main"), "git", "rev-parse", "HEAD");
-        String checkpoint = "refs/hgsdlc/checkpoints/" + attemptId;
-        runFixtureCommand(root.resolve("main"), "git", "update-ref", checkpoint, sha);
-        var plan = new NodeExecutionTxService.AttemptPlan(attemptId, "ai", 1, sha, checkpoint, Instant.now());
         var acp = mock(AcpRuntimePort.class);
         var selected = new AcpModelSelection("requested", "effective", "selected");
         var discarded = new AtomicBoolean();
@@ -589,18 +587,25 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             return new AcpPreparedTurn("session-1", selected, () -> {
                 assertEquals("RUNNING", runRepository.findById(runId).orElseThrow().getStatus().name());
                 var row = jdbcTemplate.queryForMap("""
-                        SELECT agent_session_id, effective_model, pre_attempt_sha
+                        SELECT agent_session_id, effective_model, pre_attempt_sha, checkpoint_ref
                         FROM node_executions WHERE id = ?
                         """, attemptId);
                 assertEquals("session-1", row.get("agent_session_id"));
                 assertEquals("effective", row.get("effective_model"));
-                assertEquals(sha, row.get("pre_attempt_sha"));
+                try {
+                    assertEquals(row.get("pre_attempt_sha"), runFixtureCommand(root.resolve("main"),
+                            "git", "rev-parse", (String) row.get("checkpoint_ref")));
+                    assertEquals("# Runtime integration test", runFixtureCommand(root.resolve("main"),
+                            "git", "show", row.get("pre_attempt_sha") + ":README.md"));
+                } catch (java.io.IOException exception) {
+                    throw new java.io.UncheckedIOException(exception);
+                }
                 return new AcpTurnResult("session-1", selected, "end_turn", "done");
             }, () -> {}, () -> discarded.set(true));
         });
         doCallRealMethod().when(acp).prompt(any());
 
-        var start = new OwnedAcpAttemptStart(acp, nodeTransactions, preparation);
+        var start = new OwnedAcpAttemptStart(acp, nodeTransactions, preparation, checkpoints);
         if (outcome == StartOutcome.ROLLED_BACK || outcome == StartOutcome.COMMIT_ACK_LOST) {
             NodeExecutionTxService tx = AopTestUtils.getUltimateTargetObject(nodeTransactions);
             doAnswer(call -> {
@@ -616,10 +621,10 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     }
                 });
                 return true;
-            }).when(tx).recordStart(eq(queued), eq(plan), any());
+            }).when(tx).recordStart(eq(queued), any(), any());
         }
         if (outcome == StartOutcome.ROLLED_BACK) {
-            assertThrows(IllegalStateException.class, () -> start.execute(queued, plan, request));
+            assertThrows(IllegalStateException.class, () -> start.execute(queued, request));
             assertEquals("QUEUED", runRepository.findById(runId).orElseThrow().getStatus().name());
             assertEquals(0, count("node_executions"));
             assertTrue(discarded.get());
@@ -627,7 +632,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             return;
         }
 
-        var result = start.execute(queued, plan, request);
+        var result = start.execute(queued, request);
         if (outcome == StartOutcome.STOPPED) {
             assertTrue(result.isEmpty());
             assertTrue(discarded.get());

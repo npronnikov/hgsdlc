@@ -18,6 +18,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -64,6 +65,15 @@ public class CheckpointService {
         if (!"ai".equals(nodeKind) && !"command".equals(nodeKind)) {
             return;
         }
+        var checkpoint = preparePreAttemptCheckpoint(run, execution);
+        nodeExecutionTxService.markNodeExecutionPreAttempt(run.getId(), execution.getId(), checkpoint.sha(),
+                checkpoint.ref(), checkpoint.createdAt());
+        auditTxService.appendAudit(run.getId(), execution.getId(), null, checkpoint.auditEvent(),
+                ActorType.SYSTEM, "runtime", jsonPayloads.mapOf("repositories", checkpoint.repositories()));
+    }
+
+    /** Creates the Git objects without requiring an existing attempt row or an open DB transaction. */
+    public PreparedCheckpoint preparePreAttemptCheckpoint(RunEntity run, NodeExecutionEntity execution) {
         try {
             Path nodeOperationRoot = runWorkspacePaths.resolveNodeExecutionRoot(run, execution);
             List<Map<String, Object>> repositories = new ArrayList<>();
@@ -99,24 +109,17 @@ public class CheckpointService {
                 ));
             }
 
-            nodeExecutionTxService.markNodeExecutionPreAttempt(
-                    run.getId(),
-                    execution.getId(),
-                    primaryCheckpointSha,
-                    primaryCheckpointRef,
-                    clockPort.now()
-            );
-            auditTxService.appendAudit(
-                    run.getId(),
-                    execution.getId(),
-                    null,
-                    anyCreatedNow ? "checkpoint_created" : "checkpoint_loaded",
-                    ActorType.SYSTEM,
-                    "runtime",
-                    jsonPayloads.mapOf("repositories", repositories)
-            );
+            return new PreparedCheckpoint(primaryCheckpointSha, primaryCheckpointRef, clockPort.now(),
+                    anyCreatedNow ? "checkpoint_created" : "checkpoint_loaded", repositories);
         } catch (ValidationException ex) {
             throw checkpointCreationFailure(ex.getMessage(), ex);
+        }
+    }
+
+    public record PreparedCheckpoint(String sha, String ref, Instant createdAt, String auditEvent,
+                                     List<Map<String, Object>> repositories) {
+        public PreparedCheckpoint {
+            repositories = List.copyOf(repositories);
         }
     }
 
