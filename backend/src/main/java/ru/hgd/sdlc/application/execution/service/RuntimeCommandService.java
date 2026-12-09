@@ -231,6 +231,20 @@ public class RuntimeCommandService implements
         return runLifecycleService.resumeRun(runId);
     }
 
+    @Override
+    public RunEntity resumeRun(UUID runId, User user, String authorization) {
+        var before = authorizationService.requireRunOperate(runId, user);
+        if (ownerLifecycle == null) {
+            return resumeRun(runId);
+        }
+        return observeOwnerTransition(before, user, () -> ownerLifecycle.resume(runId, before.getResourceVersion(), authorization));
+    }
+
+    @Override
+    public void validateOwnedResume(RunWork work, User user) {
+        runLifecycleService.validateOwnedResume(work, user);
+    }
+
     public RunEntity cancelRun(UUID runId, User user) {
         return runLifecycleService.cancelRun(runId, user);
     }

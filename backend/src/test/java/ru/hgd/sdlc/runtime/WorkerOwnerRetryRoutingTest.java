@@ -44,7 +44,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class WorkerOwnerRetryRoutingTest {
     @ParameterizedTest
-    @CsvSource({"retry, FAILED, false", "retry, FAILED, true", "recover, CRASHED, true"})
+    @CsvSource({"retry, FAILED, false", "retry, FAILED, true", "recover, CRASHED, true", "resume, CREATED, true"})
     void runtimeChecksTheDurableRunStateAfterItsOwnerLosesTheHttpReply(String action, RunStatus previous, boolean committed) throws Exception {
         UUID runId = UUID.randomUUID();
         UUID projectId = UUID.randomUUID();

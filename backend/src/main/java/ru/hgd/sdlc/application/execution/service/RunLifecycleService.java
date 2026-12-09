@@ -659,13 +659,7 @@ public class RunLifecycleService {
 
     private boolean prepareResumeLocked(UUID runId) {
         RunEntity run = getRunEntity(runId);
-        requireRecoverableStart(run);
-        if (run.isBenchmarkProtected() && run.getLaunchSource() != RunLaunchSource.BENCHMARK) {
-            throw new ConflictException("Protected benchmark source Run cannot be resumed");
-        }
-        if (run.getClearedAt() != null) {
-            throw new ConflictException("Run workspace was cleaned: run continuation is unavailable, restart the whole flow instead");
-        }
+        requireResumableRun(run);
         if (run.getStatus() == RunStatus.CREATED || run.getStatus() == RunStatus.RUNNING) {
             return workerEpochs.isQuiescent(runId) && prepareStartLocked(run);
         }
@@ -673,6 +667,25 @@ public class RunLifecycleService {
             runPublishService.dispatchPublish(runId);
         }
         return false;
+    }
+
+    @Transactional(readOnly = true)
+    public void validateOwnedResume(RunWork work, User user) {
+        var run = authorizationService.requireRunOperate(work.runId(), user);
+        if (run.getResourceVersion() != work.resourceVersion()) {
+            throw new ConflictException("Run changed before resume");
+        }
+        requireResumableRun(run);
+    }
+
+    private void requireResumableRun(RunEntity run) {
+        requireRecoverableStart(run);
+        if (run.isBenchmarkProtected() && run.getLaunchSource() != RunLaunchSource.BENCHMARK) {
+            throw new ConflictException("Protected benchmark source Run cannot be resumed");
+        }
+        if (run.getClearedAt() != null) {
+            throw new ConflictException("Run workspace was cleaned: run continuation is unavailable, restart the whole flow instead");
+        }
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

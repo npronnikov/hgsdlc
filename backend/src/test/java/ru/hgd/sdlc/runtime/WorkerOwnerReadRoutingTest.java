@@ -42,6 +42,7 @@ import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 import ru.hgd.sdlc.application.execution.service.RuntimeQueryService;
 import ru.hgd.sdlc.application.execution.service.RunCodeEditService;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
+import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
@@ -86,6 +87,7 @@ class WorkerOwnerReadRoutingTest {
     @Mock ExecutionGateInstanceRepository gates;
     @Mock GateReviewCommentService gateComments;
     @Mock OwnedRunCrashRecovery crashRecovery;
+    @Mock RunLifecycleService lifecycle;
     @InjectMocks RuntimeQueryService queries;
     @InjectMocks RuntimeCommandService commands;
     @InjectMocks GateReviewQueryService reviews;
@@ -267,7 +269,8 @@ class WorkerOwnerReadRoutingTest {
         when(session.identity()).thenReturn(current);
         when(session.canAccessOwnedWorkspace()).thenReturn(true);
         var writers = new RunActivityRegistry();
-        var registry = new StaticListableBeanFactory(Map.of("registration", session, "writers", writers));
+        var dispatcher = mock(OwnedRunDispatcher.class);
+        var registry = new StaticListableBeanFactory(Map.of("registration", session, "writers", writers, "dispatcher", dispatcher));
         var endpoint = new WorkerRunWorkspaceController(registry.getBeanProvider(WorkerRegistrationSession.class), queue,
                 queries, commands, registry.getBeanProvider(RunActivityRegistry.class), gates, reviews,
                 registry.getBeanProvider(OwnedRunDispatcher.class), crashRecovery);
@@ -331,6 +334,13 @@ class WorkerOwnerReadRoutingTest {
         mvc.perform(post("/internal/worker/runs/{runId}/recover", runId)
                         .contentType("application/json").content(recovery.formatted(current.incarnationId(), 1)))
                 .andExpect(status().isNoContent());
+        when(queue.findOwnedRun(current, runId)).thenReturn(Optional.of(new RunWorkerQueueRepository.OwnedRun(fence, RunStatus.CREATED)));
+        when(dispatcher.wake(current, runId)).thenReturn(true);
+        mvc.perform(post("/internal/worker/runs/{runId}/resume", runId)
+                        .contentType("application/json").content(recovery.formatted(current.incarnationId(), 1)))
+                .andExpect(status().isNoContent());
+        verify(lifecycle).validateOwnedResume(fence, actor);
+        verify(dispatcher).wake(current, runId);
     }
 
     @Test

@@ -127,6 +127,12 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
                 identity -> new WorkerRunControlRequest(identity.workerId(), identity.incarnationId(), expectedRunVersion));
     }
 
+    @Override
+    public void resume(UUID runId, long expectedRunVersion, String authorization) {
+        exchange(runId, "resume", authorization, Void.class,
+                identity -> new WorkerRunControlRequest(identity.workerId(), identity.incarnationId(), expectedRunVersion));
+    }
+
     private <T> T exchange(UUID runId, String operation, String authorization, Class<T> resultType,
             Function<Identity, ?> payloadFactory) {
         if (authorization == null || authorization.isBlank()) {

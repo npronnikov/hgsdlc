@@ -116,7 +116,10 @@ public class WorkerRunWorkspaceController {
             @AuthenticationPrincipal User actor) {
         var owned = findOwnedRun(runId, request.workerId(), request.incarnationId(), actor);
         if (owned.isEmpty()) return staleOwner();
-        var work = requireExpectedRun(owned.get(), request.expectedRunVersion(), RunStatus.FAILED);
+        var work = requireExpectedRun(owned.get(), request.expectedRunVersion());
+        if (owned.get().status() != RunStatus.FAILED) {
+            throw new ConflictException("Retry is allowed only for failed runs");
+        }
         withWriter(runId, () -> commands.retryOwnedRun(work, actor));
         dispatcher.ifAvailable(owner -> owner.wake(new Identity(work.workerId(), work.incarnationId()), runId));
         return ResponseEntity.noContent().build();
@@ -127,18 +130,38 @@ public class WorkerRunWorkspaceController {
             @AuthenticationPrincipal User actor) {
         var owned = findOwnedRun(runId, request.workerId(), request.incarnationId(), actor);
         if (owned.isEmpty()) return staleOwner();
-        var work = requireExpectedRun(owned.get(), request.expectedRunVersion(), RunStatus.CRASHED);
+        var work = requireExpectedRun(owned.get(), request.expectedRunVersion());
+        if (owned.get().status() != RunStatus.CRASHED) {
+            throw new ConflictException("Recovery is allowed only for crashed runs");
+        }
         if (!crashRecovery.recover(work, actor, requireWriters())) {
             throw new ConflictException("Run changed during recovery");
         }
         return ResponseEntity.noContent().build();
     }
 
-    private RunWork requireExpectedRun(OwnedRun row, Long version, RunStatus status) {
+    @PostMapping(WorkerRunWorkspaceRequest.PATH + "resume")
+    ResponseEntity<Void> resume(@PathVariable UUID runId, @RequestBody WorkerRunControlRequest request,
+            @AuthenticationPrincipal User actor) {
+        var owned = findOwnedRun(runId, request.workerId(), request.incarnationId(), actor);
+        if (owned.isEmpty()) return staleOwner();
+        var work = requireExpectedRun(owned.get(), request.expectedRunVersion());
+        var local = dispatcher.getIfAvailable();
+        if (local == null) {
+            throw new RunWorkerUnavailableException("Worker dispatch is unavailable");
+        }
+        commands.validateOwnedResume(work, actor);
+        if (!local.wake(new Identity(work.workerId(), work.incarnationId()), runId)) {
+            return staleOwner();
+        }
+        return ResponseEntity.noContent().build();
+    }
+
+    private RunWork requireExpectedRun(OwnedRun row, Long version) {
         if (version == null) {
             throw new ValidationException("The expected Run version is required");
         }
-        if (row.status() != status || row.fence().resourceVersion() != version) {
+        if (row.fence().resourceVersion() != version) {
             throw new ConflictException("Run changed before the request was applied");
         }
         return row.fence();

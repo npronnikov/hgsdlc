@@ -401,9 +401,9 @@ public class RuntimeController {
     }
 
     @PostMapping("/runs/{runId}/resume")
-    public RunResponse resumeRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
-        authorizationService.requireRunOperate(runId, user);
-        RunEntity run = executionCommandUseCase.resumeRun(runId);
+    public RunResponse resumeRun(@PathVariable UUID runId, @AuthenticationPrincipal User user,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        RunEntity run = executionCommandUseCase.resumeRun(runId, user, authorization);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
         List<RunRepositoryEntity> repositories = executionQueryUseCase.findRunRepositories(runId);
