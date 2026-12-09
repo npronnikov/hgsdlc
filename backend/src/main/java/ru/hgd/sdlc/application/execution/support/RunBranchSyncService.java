@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.regex.Pattern;
 
 @Service
@@ -130,6 +131,64 @@ public class RunBranchSyncService {
         }
         args.addAll(List.of("--set-upstream", remoteName, workBranch));
         return args;
+    }
+
+    public Optional<String> readRemoteHead(RunEntity run, RunRepositoryWorkspace repository, String remoteName, String branch) {
+        String ref = "refs/heads/" + branch;
+        var result = runGit(run, repository.root(), "read_publish_remote_ref",
+                buildRemoteCommand(run, repository, List.of("ls-remote", "--refs", "--exit-code", remoteName, ref)));
+        String output = TextUtil.trimToNull(result.stdout());
+        if (result.exitCode() == 2 && output == null) {
+            return Optional.empty();
+        }
+        if (result.exitCode() == 0 && output != null) {
+            String[] fields = output.split("\\s+", 2);
+            if (fields.length == 2 && ref.equals(fields[1]) && FULL_OBJECT_ID_PATTERN.matcher(fields[0]).matches()) {
+                return Optional.of(fields[0].toLowerCase(Locale.ROOT));
+            }
+        }
+        throw new BranchSyncException("remote_ref", "PUBLISH_REMOTE_REF_UNAVAILABLE", "The remote ref could not be verified");
+    }
+
+    public void pushCommitWithLease(RunEntity run, RunRepositoryWorkspace repository, String remoteName, String branch,
+            String commitSha, String expectedRemoteSha, boolean requireFastForward) {
+        if (commitSha == null || !FULL_OBJECT_ID_PATTERN.matcher(commitSha).matches()
+                || (expectedRemoteSha != null && !FULL_OBJECT_ID_PATTERN.matcher(expectedRemoteSha).matches())) {
+            throw new ValidationException("A publish lease requires full Git object IDs");
+        }
+        if (requireFastForward) {
+            if (expectedRemoteSha == null) {
+                throw new BranchSyncException("push", "PUBLISH_TARGET_MISSING", "The target ref must exist for direct push");
+            }
+            if (!isAncestor(run, repository, expectedRemoteSha, commitSha)) {
+                throw new BranchSyncException("push", "TARGET_NOT_ANCESTOR", "The publish commit does not fast-forward the target ref");
+            }
+        }
+        String ref = "refs/heads/" + branch;
+        String lease = "--force-with-lease=" + ref + ":" + (expectedRemoteSha == null ? "" : expectedRemoteSha);
+        var result = runGit(run, repository.root(), "push_publish_commit", buildRemoteCommand(run, repository,
+                List.of("push", lease, remoteName, commitSha + ":" + ref)));
+        if (result.exitCode() != 0) {
+            throw new BranchSyncException("push", "PUBLISH_PUSH_UNCONFIRMED", "The remote did not confirm the conditional push");
+        }
+    }
+
+    public void pinPublishCommit(RunEntity run, RunRepositoryWorkspace repository, String commitSha) {
+        if (commitSha == null || !FULL_OBJECT_ID_PATTERN.matcher(commitSha).matches()) {
+            throw new ValidationException("A publish pin requires a full Git object ID");
+        }
+        String ref = "refs/hgsdlc/publish/" + run.getId() + "/" + repository.alias();
+        Path root = repository.root();
+        var existing = runGit(run, root, "read_publish_pin",
+                List.of("git", "-C", root.toString(), "rev-parse", "--verify", "--quiet", ref));
+        if (existing.exitCode() == 0 && commitSha.equalsIgnoreCase(trimStdout(existing))) {
+            return;
+        }
+        if (existing.exitCode() != 1) {
+            throw new BranchSyncException("push", "PUBLISH_PIN_CONFLICT", "The local publish pin does not match the publish commit");
+        }
+        runGitOrThrow(run, root, "pin_publish_commit", List.of("git", "-C", root.toString(), "update-ref", "--no-deref",
+                ref, commitSha, "0".repeat(commitSha.length())));
     }
 
     public String resolveHead(RunEntity run, RunRepositoryWorkspace repository) {

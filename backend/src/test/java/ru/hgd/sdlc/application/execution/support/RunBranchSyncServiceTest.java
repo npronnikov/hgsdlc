@@ -35,6 +35,56 @@ class RunBranchSyncServiceTest {
     Path tempDir;
 
     @Test
+    void conditionalPushCreatesAnAbsentRefAndKeepsAConcurrentRemoteUpdate() throws Exception {
+        Path root = Files.createDirectories(tempDir.resolve("repository"));
+        Path remote = Files.createDirectories(tempDir.resolve("remote.git"));
+        git(remote, "init", "--bare");
+        git(root, "init", "-b", "main");
+        git(root, "config", "user.name", "fixture");
+        git(root, "config", "user.email", "fixture@example.com");
+        git(root, "remote", "add", "origin", remote.toString());
+        git(root, "commit", "--allow-empty", "-m", "first commit");
+        String first = git(root, "rev-parse", "HEAD").trim();
+        UUID runId = UUID.randomUUID();
+        RunEntity run = RunEntity.builder().id(runId).workspaceRoot(tempDir.toString()).build();
+        RunRepositoryWorkspace repository = new RunRepositoryWorkspace(runId, "main", root, remote.toUri().toString(),
+                "main", "run/test", first);
+        ExecutionRunRepository runs = Mockito.mock(ExecutionRunRepository.class);
+        Mockito.when(runs.findById(runId)).thenReturn(Optional.of(run));
+        RunWorkspacePaths paths = Mockito.mock(RunWorkspacePaths.class);
+        Mockito.when(paths.resolveRunWorkspaceRoot(run)).thenReturn(tempDir);
+        Mockito.when(paths.resolveRunScopeRoot(tempDir)).thenReturn(tempDir.resolve(".hgsdlc"));
+        var service = service(new RunGitCommandRunner(new DefaultProcessExecutionAdapter(runs), gitProperties(10)), paths);
+
+        Assertions.assertEquals(Optional.empty(), service.readRemoteHead(run, repository, "origin", "run/test"));
+        var missingTarget = Assertions.assertThrows(RunBranchSyncService.BranchSyncException.class,
+                () -> service.pushCommitWithLease(run, repository, "origin", "run/test", first, null, true));
+        Assertions.assertEquals("PUBLISH_TARGET_MISSING", missingTarget.errorCode());
+        service.pushCommitWithLease(run, repository, "origin", "run/test", first, null, false);
+        Assertions.assertEquals(Optional.of(first), service.readRemoteHead(run, repository, "origin", "run/test"));
+
+        git(root, "commit", "--allow-empty", "-m", "concurrent remote update");
+        String concurrent = git(root, "rev-parse", "HEAD").trim();
+        git(root, "push", "origin", concurrent + ":refs/heads/run/test");
+        git(root, "commit", "--allow-empty", "-m", "publication");
+        String publish = git(root, "rev-parse", "HEAD").trim();
+        service.pinPublishCommit(run, repository, publish);
+        service.pinPublishCommit(run, repository, publish);
+        Assertions.assertThrows(RunBranchSyncService.BranchSyncException.class,
+                () -> service.pinPublishCommit(run, repository, concurrent));
+        Assertions.assertEquals(publish, git(root, "rev-parse", "refs/hgsdlc/publish/" + runId + "/main").trim());
+        Assertions.assertThrows(RunBranchSyncService.BranchSyncException.class,
+                () -> service.pushCommitWithLease(run, repository, "origin", "run/test", publish, first, false));
+        Assertions.assertEquals(Optional.of(concurrent), service.readRemoteHead(run, repository, "origin", "run/test"));
+
+        Assertions.assertThrows(RunBranchSyncService.BranchSyncException.class,
+                () -> service.pushCommitWithLease(run, repository, "origin", "run/test", first, concurrent, true));
+        Assertions.assertEquals(Optional.of(concurrent), service.readRemoteHead(run, repository, "origin", "run/test"));
+        service.pushCommitWithLease(run, repository, "origin", "run/test", publish, concurrent, true);
+        Assertions.assertEquals(Optional.of(publish), service.readRemoteHead(run, repository, "origin", "run/test"));
+    }
+
+    @Test
     void takeoverEntrySnapshotKeepsTechnicalGitIdentity() throws Exception {
         Path repositoryRoot = Files.createDirectories(tempDir.resolve("takeover-entry"));
         Path runRoot = Files.createDirectories(tempDir.resolve("run"));
