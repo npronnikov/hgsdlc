@@ -24,6 +24,7 @@ import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
@@ -32,9 +33,13 @@ import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult;
 import ru.hgd.sdlc.application.execution.result.RunRawFileResult;
 import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
+import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 import ru.hgd.sdlc.application.execution.service.RuntimeQueryService;
+import ru.hgd.sdlc.application.execution.service.RunCodeEditService;
+import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
@@ -43,16 +48,23 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -62,7 +74,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class WorkerOwnerReadRoutingTest {
     @Mock AuthorizationService authorization;
     @Mock RunCodeViewService localFiles;
+    @Mock RunCodeEditService localEdits;
+    @Mock ExecutionGateInstanceRepository gates;
     @InjectMocks RuntimeQueryService queries;
+    @InjectMocks RuntimeCommandService commands;
 
     @AfterEach
     void clearAuthentication() {
@@ -112,6 +127,16 @@ class WorkerOwnerReadRoutingTest {
                     exchange.getResponseHeaders().set("Content-Type", "application/json");
                     exchange.sendResponseHeaders(found ? 200 : 404, response.length);
                     exchange.getResponseBody().write(response);
+                } else if ("save-file".equals(operation)) {
+                    assertEquals("main/sources/order.txt", path);
+                    assertEquals("replacement", request.path("content").asText());
+                    boolean currentBase = "previous-hash".equals(request.path("base_hash").asText());
+                    byte[] response = currentBase ? mapper.writeValueAsBytes(new SaveRunFileResult("updated-hash"))
+                            : "{\"error\":{\"code\":\"conflict\",\"message\":\"stale: file changed on disk\"}}"
+                                    .getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().set("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(currentBase ? 200 : 409, response.length);
+                    exchange.getResponseBody().write(response);
                 } else {
                     Object body;
                     if ("node-log".equals(operation)) {
@@ -139,9 +164,12 @@ class WorkerOwnerReadRoutingTest {
             when(queue.findOwner(runId)).thenReturn(Optional.of(current.workerId()));
             when(registry.findRoutes()).thenReturn(List.of(new Route(current, endpoint, State.READY)))
                     .thenReturn(List.of(new Route(replacement, endpoint, State.DRAINING)));
-            var controller = new RuntimeController(null, queries, new RuntimeRestMapper(mapper), authorization,
+            var controller = new RuntimeController(commands, queries, new RuntimeRestMapper(mapper), authorization,
                     mapper, null, null, null, null, null);
-            ReflectionTestUtils.setField(queries, "ownerWorkspaceReader", new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper));
+            var client = new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper);
+            ReflectionTestUtils.setField(queries, "ownerWorkspaceReader", client);
+            ReflectionTestUtils.setField(commands, "ownerWorkspaceWriter", client);
+            ReflectionTestUtils.setField(commands, "gates", gates);
             var mvc = MockMvcBuilders.standaloneSetup(controller)
                     .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                     .setControllerAdvice(new ApiResponseBodyAdvice(), new GlobalExceptionHandler()).build();
@@ -170,10 +198,20 @@ class WorkerOwnerReadRoutingTest {
                             .header("Authorization", "Bearer client-test-token"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.content").value("worker report"))
                     .andExpect(jsonPath("$.data.artifact_version_id").value(artifactId.toString()));
-            assertEquals(6, calls.get());
+            String edit = "{\"content\":\"replacement\",\"base_hash\":\"%s\"}";
+            mvc.perform(put("/api/runs/{runId}/file", runId).param("path", "main/sources/order.txt")
+                            .header("Authorization", "Bearer client-test-token").contentType("application/json")
+                            .content(edit.formatted("previous-hash")))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.hash").value("updated-hash"));
+            mvc.perform(put("/api/runs/{runId}/file", runId).param("path", "main/sources/order.txt")
+                            .header("Authorization", "Bearer client-test-token").contentType("application/json")
+                            .content(edit.formatted("stale-hash")))
+                    .andExpect(status().isConflict()).andExpect(jsonPath("$.error.message").value("stale: file changed on disk"));
+            assertEquals(8, calls.get());
             verify(authorization, times(6)).requireRunView(runId, actor);
+            verify(authorization, times(2)).requireRunOperate(runId, actor);
             verify(registry, times(2)).findRoutes();
-            verifyNoInteractions(localFiles);
+            verifyNoInteractions(localFiles, localEdits);
         } finally {
             worker.stop(0);
         }
@@ -185,9 +223,10 @@ class WorkerOwnerReadRoutingTest {
         var session = mock(WorkerRegistrationSession.class);
         var current = new Identity("worker-0", UUID.randomUUID());
         when(session.identity()).thenReturn(current);
-        when(session.canServeOwnedReads()).thenReturn(true);
+        when(session.canAccessOwnedWorkspace()).thenReturn(true);
         var registry = new StaticListableBeanFactory(Map.of("registration", session));
-        var endpoint = new WorkerRunWorkspaceController(registry.getBeanProvider(WorkerRegistrationSession.class), queue, queries);
+        var endpoint = new WorkerRunWorkspaceController(registry.getBeanProvider(WorkerRegistrationSession.class), queue,
+                queries, commands, registry.getBeanProvider(RunActivityRegistry.class));
         var mvc = MockMvcBuilders.standaloneSetup(endpoint)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
@@ -215,5 +254,67 @@ class WorkerOwnerReadRoutingTest {
         mvc.perform(post(uri).contentType("application/json").content(request.formatted(current.incarnationId())))
                 .andExpect(status().isForbidden());
         verify(localFiles, times(1)).listTree(runId, "main/sources");
+    }
+
+    @Test
+    void workerFileEditHoldsAWriterPermitUntilTheLocalWriteExits() throws Exception {
+        var queue = mock(RunWorkerQueueRepository.class);
+        var session = mock(WorkerRegistrationSession.class);
+        var writers = new RunActivityRegistry();
+        UUID runId = UUID.randomUUID();
+        var owner = new Identity("worker-0", UUID.randomUUID());
+        when(session.identity()).thenReturn(owner);
+        when(session.canAccessOwnedWorkspace()).thenReturn(true);
+        var fence = new RunWork(runId, owner.workerId(), owner.incarnationId(), 1L, "prepare", null);
+        when(queue.findOwnedRun(owner, runId)).thenReturn(Optional.of(new RunWorkerQueueRepository.OwnedRun(fence, RunStatus.WAITING_GATE)));
+        var registry = new StaticListableBeanFactory(Map.of("registration", session, "writers", writers));
+        ReflectionTestUtils.setField(commands, "gates", gates);
+        var endpoint = new WorkerRunWorkspaceController(registry.getBeanProvider(WorkerRegistrationSession.class), queue,
+                queries, commands, registry.getBeanProvider(RunActivityRegistry.class));
+        var mvc = MockMvcBuilders.standaloneSetup(endpoint)
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        String uri = "/internal/worker/runs/" + runId + "/save-file";
+        String edit = """
+                {"worker_id":"worker-0","incarnation_id":"%s","path":"main/order.txt","content":"update","base_hash":"old"}
+                """.formatted(owner.incarnationId());
+        var actor = mock(User.class);
+        var writing = new CountDownLatch(1);
+        var interrupted = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(localEdits.saveFile(runId, "main/order.txt", "update", "old")).thenAnswer(invocation -> {
+            writing.countDown();
+            try {
+                assertTrue(release.await(5, TimeUnit.SECONDS));
+            } catch (InterruptedException stopped) {
+                interrupted.countDown();
+                assertTrue(release.await(5, TimeUnit.SECONDS));
+            }
+            return new SaveRunFileResult("updated");
+        });
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var admitted = executor.submit(() -> {
+                SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
+                try {
+                    return mvc.perform(post(uri).contentType("application/json").content(edit)).andReturn().getResponse().getStatus();
+                } finally {
+                    SecurityContextHolder.clearContext();
+                }
+            });
+            try {
+                assertTrue(writing.await(5, TimeUnit.SECONDS));
+                var stop = writers.requestStop(runId);
+                assertTrue(interrupted.await(5, TimeUnit.SECONDS));
+                assertFalse(stop.awaitWriters(Duration.ZERO));
+                release.countDown();
+                assertEquals(200, admitted.get(5, TimeUnit.SECONDS));
+                assertTrue(stop.awaitWriters(Duration.ZERO));
+            } finally {
+                release.countDown();
+            }
+        }
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
+        mvc.perform(post(uri).contentType("application/json").content(edit)).andExpect(status().isConflict());
+        verify(localEdits).saveFile(runId, "main/order.txt", "update", "old");
     }
 }

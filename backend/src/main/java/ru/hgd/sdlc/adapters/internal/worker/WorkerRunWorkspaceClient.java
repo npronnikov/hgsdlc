@@ -7,6 +7,7 @@ import ru.hgd.sdlc.application.auth.exception.AuthException;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceReader;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceWriter;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
@@ -17,6 +18,8 @@ import ru.hgd.sdlc.application.execution.result.RunCodeChangesResult;
 import ru.hgd.sdlc.application.execution.result.RunFileContentResult;
 import ru.hgd.sdlc.application.execution.result.RunFileDiffResult;
 import ru.hgd.sdlc.application.execution.result.RunRawFileResult;
+import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -30,7 +33,7 @@ import java.time.Duration;
 import java.util.UUID;
 import java.util.function.Function;
 
-public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader {
+public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwnerWorkspaceWriter {
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
 
     private final RunWorkerQueueRepository queue;
@@ -47,43 +50,49 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader {
 
     @Override
     public RunCodeTreeResult readTree(UUID runId, String path, String authorization) {
-        return read(runId, "tree", authorization, RunCodeTreeResult.class, identity -> new WorkerRunWorkspaceRequest(identity, path));
+        return exchange(runId, "tree", authorization, RunCodeTreeResult.class, identity -> new WorkerRunWorkspaceRequest(identity, path));
     }
 
     @Override
     public RunCodeChangesResult readChanges(UUID runId, String authorization) {
-        return read(runId, "changes", authorization, RunCodeChangesResult.class, identity -> new WorkerRunWorkspaceRequest(identity, null));
+        return exchange(runId, "changes", authorization, RunCodeChangesResult.class, identity -> new WorkerRunWorkspaceRequest(identity, null));
     }
 
     @Override
     public RunFileDiffResult readDiff(UUID runId, String path, String authorization) {
-        return read(runId, "diff", authorization, RunFileDiffResult.class, identity -> new WorkerRunWorkspaceRequest(identity, path));
+        return exchange(runId, "diff", authorization, RunFileDiffResult.class, identity -> new WorkerRunWorkspaceRequest(identity, path));
     }
 
     @Override
     public RunFileContentResult readFile(UUID runId, String path, String authorization) {
-        return read(runId, "file", authorization, RunFileContentResult.class, identity -> new WorkerRunWorkspaceRequest(identity, path));
+        return exchange(runId, "file", authorization, RunFileContentResult.class, identity -> new WorkerRunWorkspaceRequest(identity, path));
     }
 
     @Override
     public RunRawFileResult readRawFile(UUID runId, String path, String authorization) {
-        return read(runId, "file-raw", authorization, RunRawFileResult.class, identity -> new WorkerRunWorkspaceRequest(identity, path));
+        return exchange(runId, "file-raw", authorization, RunRawFileResult.class, identity -> new WorkerRunWorkspaceRequest(identity, path));
     }
 
     @Override
     public ArtifactContentResult readArtifact(UUID runId, UUID versionId, String authorization) {
-        return read(runId, "artifact", authorization, ArtifactContentResult.class,
+        return exchange(runId, "artifact", authorization, ArtifactContentResult.class,
                 identity -> new WorkerRunWorkspaceRequest(identity, versionId, null, null));
     }
 
     @Override
     public NodeLogResult readNodeLog(UUID runId, UUID attemptId, long offset, NodeLogSource source, String authorization) {
-        return read(runId, "node-log", authorization, NodeLogResult.class,
+        return exchange(runId, "node-log", authorization, NodeLogResult.class,
                 identity -> new WorkerRunWorkspaceRequest(identity, attemptId, offset, source));
     }
 
-    private <T> T read(UUID runId, String operation, String authorization, Class<T> resultType,
-            Function<Identity, WorkerRunWorkspaceRequest> payloadFactory) {
+    @Override
+    public SaveRunFileResult saveFile(UUID runId, String path, String content, String baseHash, String authorization) {
+        return exchange(runId, "save-file", authorization, SaveRunFileResult.class,
+                identity -> new WorkerRunFileEditRequest(identity.workerId(), identity.incarnationId(), path, content, baseHash));
+    }
+
+    private <T> T exchange(UUID runId, String operation, String authorization, Class<T> resultType,
+            Function<Identity, ?> payloadFactory) {
         if (authorization == null || authorization.isBlank()) {
             throw new AuthException("A user credential is required for worker I/O");
         }
@@ -127,6 +136,7 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader {
             case 401 -> new AuthException("Worker session authorization expired");
             case 403 -> new AccessDeniedException("Worker denied access to the Run");
             case 404 -> new NotFoundException(readWorkerMessage(response));
+            case 409 -> new ConflictException(readWorkerMessage(response));
             default -> unavailable();
         };
     }

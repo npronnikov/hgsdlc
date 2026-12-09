@@ -34,4 +34,6 @@ public interface ExecutionCommandUseCase extends
     PurgeRunsBeforeResult purgeRunsBefore(PurgeRunsBeforeCommand command);
 
     SaveRunFileResult saveRunFile(UUID runId, String path, String content, String baseHash, User user);
+
+    SaveRunFileResult saveRunFile(UUID runId, String path, String content, String baseHash, User user, String authorization);
 }

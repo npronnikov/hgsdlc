@@ -29,7 +29,4 @@ record WorkerRunWorkspaceRequest(@JsonProperty("worker_id") String workerId,
         return itemId;
     }
 
-    Identity identity() {
-        return new Identity(workerId, incarnationId);
-    }
 }

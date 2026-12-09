@@ -957,13 +957,14 @@ public class RuntimeController {
             @PathVariable UUID runId,
             @RequestParam("path") String path,
             @RequestBody SaveFileRequest request,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @AuthenticationPrincipal User user
     ) {
         if (request == null || request.content() == null) {
             throw new ValidationException("content is required");
         }
         SaveRunFileResult result = executionCommandUseCase.saveRunFile(
-                runId, path, request.content(), request.baseHash(), user);
+                runId, path, request.content(), request.baseHash(), user, authorization);
         return new SaveFileResponse(result.contentHash());
     }
 

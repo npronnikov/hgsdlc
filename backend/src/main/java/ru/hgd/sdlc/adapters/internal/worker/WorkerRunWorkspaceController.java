@@ -10,11 +10,16 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.NodeLogSource;
+import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.UUID;
@@ -25,31 +30,24 @@ public class WorkerRunWorkspaceController {
     private final ObjectProvider<WorkerRegistrationSession> registration;
     private final RunWorkerQueueRepository queue;
     private final ExecutionQueryUseCase queries;
+    private final ExecutionCommandUseCase commands;
+    private final ObjectProvider<RunActivityRegistry> activities;
 
     public WorkerRunWorkspaceController(ObjectProvider<WorkerRegistrationSession> registration,
-            RunWorkerQueueRepository queue, ExecutionQueryUseCase queries) {
+            RunWorkerQueueRepository queue, ExecutionQueryUseCase queries, ExecutionCommandUseCase commands,
+            ObjectProvider<RunActivityRegistry> activities) {
         this.registration = registration;
         this.queue = queue;
         this.queries = queries;
+        this.commands = commands;
+        this.activities = activities;
     }
 
     @PostMapping(WorkerRunWorkspaceRequest.PATH + "{operation:tree|changes|diff|file|file-raw|artifact|node-log}")
     ResponseEntity<?> read(@PathVariable UUID runId, @PathVariable String operation, @RequestBody WorkerRunWorkspaceRequest request,
             @AuthenticationPrincipal User actor) {
-        if (actor == null) {
-            throw new AccessDeniedException("A user credential is required for worker I/O");
-        }
-        if (request.workerId() == null || request.workerId().isBlank() || request.incarnationId() == null) {
-            throw new ValidationException("Worker identity is required");
-        }
-        var session = registration.getIfAvailable();
-        if (session == null) {
-            throw new RunWorkerUnavailableException("The assigned Run worker is unavailable");
-        }
-        var identity = request.identity();
-        if (!identity.equals(session.identity()) || !session.canServeOwnedReads()
-                || queue.findOwnedRun(identity, runId).isEmpty()) {
-            return ResponseEntity.status(503).header(WorkerRunWorkspaceRequest.ROUTE_STATUS, WorkerRunWorkspaceRequest.STALE).build();
+        if (!isCurrentOwner(runId, request.workerId(), request.incarnationId(), actor)) {
+            return staleOwner();
         }
         return ResponseEntity.ok(switch (operation) {
             case "tree" -> queries.findRunCodeTree(runId, request.path(), actor);
@@ -62,5 +60,45 @@ public class WorkerRunWorkspaceController {
                     request.source() == null ? NodeLogSource.STDOUT : request.source(), actor, null);
             default -> throw new ValidationException("Unknown workspace operation");
         });
+    }
+
+    @PostMapping(WorkerRunWorkspaceRequest.PATH + "save-file")
+    ResponseEntity<SaveRunFileResult> saveFile(@PathVariable UUID runId, @RequestBody WorkerRunFileEditRequest request,
+            @AuthenticationPrincipal User actor) {
+        if (!isCurrentOwner(runId, request.workerId(), request.incarnationId(), actor)) {
+            return staleOwner();
+        }
+        if (request.content() == null) {
+            throw new ValidationException("content is required");
+        }
+        var writers = activities.getIfAvailable();
+        if (writers == null) {
+            throw new RunWorkerUnavailableException("The assigned Run worker is unavailable");
+        }
+        try (var writer = writers.enterWriter(runId)) {
+            return ResponseEntity.ok(commands.saveRunFile(runId, request.path(), request.content(), request.baseHash(), actor));
+        } catch (RunActivityRegistry.RunStoppingException stopped) {
+            throw new ConflictException("workspace_busy: Run is stopping");
+        }
+    }
+
+    private boolean isCurrentOwner(UUID runId, String workerId, UUID incarnationId, User actor) {
+        if (actor == null) {
+            throw new AccessDeniedException("A user credential is required for worker I/O");
+        }
+        if (workerId == null || workerId.isBlank() || incarnationId == null) {
+            throw new ValidationException("Worker identity is required");
+        }
+        var session = registration.getIfAvailable();
+        if (session == null) {
+            throw new RunWorkerUnavailableException("The assigned Run worker is unavailable");
+        }
+        var identity = new Identity(workerId, incarnationId);
+        return identity.equals(session.identity()) && session.canAccessOwnedWorkspace()
+                && queue.findOwnedRun(identity, runId).isPresent();
+    }
+
+    private <T> ResponseEntity<T> staleOwner() {
+        return ResponseEntity.status(503).header(WorkerRunWorkspaceRequest.ROUTE_STATUS, WorkerRunWorkspaceRequest.STALE).build();
     }
 }

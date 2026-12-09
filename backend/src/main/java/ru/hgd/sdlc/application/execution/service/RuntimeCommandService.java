@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceWriter;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionApproveUseCase;
@@ -81,6 +82,7 @@ public class RuntimeCommandService implements
 
     private final AuthorizationService authorizationService;
     private final RunCodeEditService runCodeEditService;
+    private RunOwnerWorkspaceWriter ownerWorkspaceWriter;
     private RunModelPreflightUseCase runModelPreflightUseCase;
     private FailureSnapshotService failureSnapshotService;
     private GateReviewFinalizationService gateFinalizationService;
@@ -530,6 +532,26 @@ public class RuntimeCommandService implements
 
     @Override
     public SaveRunFileResult saveRunFile(UUID runId, String path, String content, String baseHash, User user) {
+        requireFileEditAccess(runId, user);
+        return runCodeEditService.saveFile(runId, path, content, baseHash);
+    }
+
+    @Override
+    public SaveRunFileResult saveRunFile(UUID runId, String path, String content, String baseHash, User user,
+            String authorization) {
+        if (ownerWorkspaceWriter == null) {
+            return saveRunFile(runId, path, content, baseHash, user);
+        }
+        requireFileEditAccess(runId, user);
+        return ownerWorkspaceWriter.saveFile(runId, path, content, baseHash, authorization);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOwnerWorkspaceWriter(RunOwnerWorkspaceWriter writer) {
+        this.ownerWorkspaceWriter = writer;
+    }
+
+    private void requireFileEditAccess(UUID runId, User user) {
         authorizationService.requireRunOperate(runId, user);
         gates.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(runId, List.of(
                 ru.hgd.sdlc.domain.execution.GateStatus.AWAITING_ASSIGNEE_DECISION,
@@ -538,6 +560,5 @@ public class RuntimeCommandService implements
                 ru.hgd.sdlc.domain.execution.GateStatus.TAKEOVER_IN_PROGRESS))
                 .filter(gate -> gate.getGateKind() == ru.hgd.sdlc.domain.execution.GateKind.HUMAN_APPROVAL)
                 .ifPresent(gate -> reviewPolicy.requireAssignee(gate, user));
-        return runCodeEditService.saveFile(runId, path, content, baseHash);
     }
 }
