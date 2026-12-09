@@ -60,7 +60,7 @@ public class OwnedAcpAttemptStart {
             var model = prepared.modelSelection();
             var session = new SessionRef(prepared.sessionId(), model == null ? request.requestedModel() : model.requestedModel(),
                     model == null ? null : model.effectiveModel(), model == null ? null : model.selectionReason());
-            var started = recordAndConfirm(queued, plan, session);
+            var started = RunStepService.commitOwnedAttempt(transactions, queued, plan, session);
             if (started.isPresent() && invocation.traceStart() != null) {
                 invocation.traceStart().run();
                 started = transactions.findCommittedStart(queued, plan, session);
@@ -77,24 +77,6 @@ public class OwnedAcpAttemptStart {
         } catch (AcpRuntimeException failure) {
             throw new PromptFailure(work, failure);
         }
-    }
-
-    private Optional<RunWork> recordAndConfirm(RunWork queued, AttemptPlan plan, SessionRef session) {
-        try {
-            if (!transactions.recordStart(queued, plan, session)) {
-                return Optional.empty();
-            }
-        } catch (RuntimeException failure) {
-            Optional<RunWork> committed;
-            try {
-                committed = transactions.findCommittedStart(queued, plan, session);
-            } catch (RuntimeException readFailure) {
-                failure.addSuppressed(readFailure);
-                throw failure;
-            }
-            return Optional.of(committed.orElseThrow(() -> failure));
-        }
-        return transactions.findCommittedStart(queued, plan, session);
     }
 
     record PreparedAttempt(RunWork queued, NodeExecutionEntity attempt, PreparedCheckpoint checkpoint) {}

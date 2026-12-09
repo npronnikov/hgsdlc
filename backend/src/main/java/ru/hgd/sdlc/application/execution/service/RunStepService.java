@@ -16,6 +16,8 @@ import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.NodeExecutionTxService.AttemptPlan;
+import ru.hgd.sdlc.application.execution.NodeExecutionTxService.SessionRef;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
@@ -48,6 +50,7 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -81,6 +84,12 @@ public class RunStepService {
     }
 
     private RunWorkerQueueRepository workerQueue;
+    private OwnedRunWorkspacePreparation ownedWorkspace;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setOwnedWorkspace(OwnedRunWorkspacePreparation ownedWorkspace) {
+        this.ownedWorkspace = ownedWorkspace;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     void setWorkerQueue(RunWorkerQueueRepository workerQueue) {
@@ -305,9 +314,9 @@ public class RunStepService {
         return false;
     }
 
-    /** Advances an AI position from the dispatcher's per-Run writer registration. */
+    /** Advances an execution node from the dispatcher's per-Run writer registration. */
     @Transactional(propagation = Propagation.NEVER)
-    public boolean processOwnedAiStep(RunWork work, OwnedAcpAttemptStart starter, OwnedAcpClarification clarification) {
+    public boolean processOwnedExecutionStep(RunWork work, OwnedAcpAttemptStart starter, OwnedAcpClarification clarification) {
         var owned = workerQueue.findOwnedRun(new Identity(work.workerId(), work.incarnationId()), work.runId());
         if (owned.filter(row -> row.status() == RunStatus.QUEUED && work.equals(row.fence())).isEmpty()) {
             return false;
@@ -317,11 +326,15 @@ public class RunStepService {
             return false;
         }
         var node = requireNode(parseFlowSnapshot(run), work.nodeId());
-        if (!NodeKind.AI.equals(normalizeNodeKind(node))) {
+        String kind = normalizeNodeKind(node);
+        if (!NodeKind.AI.equals(kind) && !NodeKind.COMMAND.equals(kind)) {
             return false;
         }
         try {
             if (run.getQueuedGateId() != null) {
+                if (!NodeKind.AI.equals(kind) || work.attemptId() == null) {
+                    return false;
+                }
                 var attempt = nodeExecutionRepository.findByIdAndRunId(work.attemptId(), work.runId()).orElseThrow();
                 return aiNodeExecutionService.continueOwned(this, clarification, work, run.getQueuedGateId(), run,
                         node, attempt);
@@ -329,11 +342,54 @@ public class RunStepService {
             int nextAttempt = nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(),
                     node.getId()).map(NodeExecutionEntity::getAttemptNo).orElse(0) + 1;
             var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(run.getId())
-                    .nodeId(node.getId()).nodeKind(NodeKind.AI).attemptNo(nextAttempt).build();
+                    .nodeId(node.getId()).nodeKind(kind).attemptNo(nextAttempt).build();
+            if (NodeKind.COMMAND.equals(kind)) {
+                return processOwnedCommand(work, run, node, attempt);
+            }
             return aiNodeExecutionService.executeOwned(this, starter, work, run, node, attempt);
         } catch (AcpProcessLimitReachedException | CapacityUnavailableException capacity) {
             return false;
         }
+    }
+
+    private boolean processOwnedCommand(RunWork work, RunEntity run, NodeModel node, NodeExecutionEntity attempt) {
+        ownedWorkspace.requireInitialReady(work);
+        var checkpoint = checkpointService.preparePreAttemptCheckpoint(run, attempt);
+        var plan = new AttemptPlan(attempt.getId(), attempt.getNodeKind(), attempt.getAttemptNo(), checkpoint);
+        var started = commitOwnedAttempt(nodeExecutionTxService, work, plan, null);
+        if (started.isEmpty()) {
+            return false;
+        }
+        var active = started.get();
+        var current = getRunEntity(work.runId());
+        var execution = nodeExecutionRepository.findByIdAndRunId(attempt.getId(), run.getId()).orElseThrow();
+        try {
+            return commandNodeExecutionService.invokeOwned(active, current, node, execution)
+                    .map(output -> commandNodeExecutionService.completeOwned(this, active, current, node, execution,
+                            output))
+                    .orElse(false);
+        } catch (NodeFailureException failure) {
+            return finishOwnedFailure(active, failure);
+        }
+    }
+
+    static Optional<RunWork> commitOwnedAttempt(NodeExecutionTxService transactions, RunWork queued,
+            AttemptPlan plan, SessionRef session) {
+        try {
+            if (!transactions.recordStart(queued, plan, session)) {
+                return Optional.empty();
+            }
+        } catch (RuntimeException failure) {
+            Optional<RunWork> committed;
+            try {
+                committed = transactions.findCommittedStart(queued, plan, session);
+            } catch (RuntimeException readFailure) {
+                failure.addSuppressed(readFailure);
+                throw failure;
+            }
+            return Optional.of(committed.orElseThrow(() -> failure));
+        }
+        return transactions.findCommittedStart(queued, plan, session);
     }
 
     /** Resolves retry on the owner while its per-Run writer registration is held. */

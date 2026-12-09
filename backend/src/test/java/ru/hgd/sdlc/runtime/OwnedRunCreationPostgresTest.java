@@ -1049,17 +1049,39 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
         assertTrue(commandNodes.invokeOwned(queued, run, node, candidate).isEmpty());
         assertFalse(Files.exists(output));
-        var checkpoint = checkpoints.preparePreAttemptCheckpoint(run, candidate);
-        var plan = new NodeExecutionTxService.AttemptPlan(candidate.getId(), "command", 1, checkpoint);
-        assertTrue(nodeTransactions.recordStart(queued, plan, null));
-        var started = nodeTransactions.findCommittedStart(queued, plan, null).orElseThrow();
-        var persisted = attempts.findByIdAndRunId(candidate.getId(), runId).orElseThrow();
-        var result = commandNodes.invokeOwned(started, runRepository.findById(runId).orElseThrow(), node, persisted)
-                .orElseThrow();
+        var marker = Path.of(run.getWorkspaceRoot()).resolve(".hgsdlc/workspace-ready.json");
+        byte[] manifest = Files.readAllBytes(marker);
+        Files.writeString(marker, "{}");
+        var rejected = assertThrows(ru.hgd.sdlc.application.execution.support.NodeFailureException.class,
+                () -> steps.processOwnedExecutionStep(queued, null, null));
+        assertEquals("WORKSPACE_NOT_READY", rejected.getErrorCode());
+        assertFalse(Files.exists(output));
+        assertEquals(0, count("node_executions"));
+        Files.write(marker, manifest);
+        var failStart = new AtomicBoolean(true);
+        NodeExecutionTxService tx = AopTestUtils.getUltimateTargetObject(nodeTransactions);
+        doAnswer(call -> {
+            boolean recorded = (boolean) call.callRealMethod();
+            assertTrue(recorded);
+            if (failStart.getAndSet(false)) {
+                throw new IllegalStateException("Start transaction rolled back");
+            }
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    throw new IllegalStateException("Lost shell start acknowledgement");
+                }
+            });
+            return true;
+        }).when(tx).recordStart(eq(queued), any(), isNull());
+        assertThrows(IllegalStateException.class, () -> steps.processOwnedExecutionStep(queued, null, null));
+        assertFalse(Files.exists(output));
+        assertEquals(0, count("node_executions"));
+
+        assertTrue(steps.processOwnedExecutionStep(queued, null, null));
         assertEquals("worker command", Files.readString(output));
-        assertTrue(state.completeOwnedNode(started, result.route(), result.stepSummaryJson()));
         assertEquals("complete", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
-        assertTrue(commandNodes.invokeOwned(started, run, node, persisted).isEmpty());
+        assertFalse(steps.processOwnedExecutionStep(queued, null, null));
         assertEquals(1, count("node_executions"));
     }
 
@@ -1382,7 +1404,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                         current, "qwen", List.of(), Map.of(), "different-mcp", null));
                 assertEquals("ACP_SECTION_CONFIGURATION_CHANGED", drift.getErrorCode());
             }
-            assertTrue(steps.processOwnedAiStep(work, starter, clarification));
+            assertTrue(steps.processOwnedExecutionStep(work, starter, clarification));
             completed.add(jdbcTemplate.queryForObject("""
                     SELECT id FROM node_executions WHERE run_id = ? AND node_id = ? AND status = 'SUCCEEDED'
                     """, UUID.class, runId, work.nodeId()));

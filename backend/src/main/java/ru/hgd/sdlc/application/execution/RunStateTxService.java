@@ -580,10 +580,12 @@ public class RunStateTxService {
         if (target == null || flow.getNodes().stream().noneMatch(candidate -> target.equals(candidate.getId()))) {
             throw new ConflictException("Attempt route does not lead to a node in the Flow snapshot");
         }
-        if (TransitionName.ON_REWORK.equals(route) || handler.getKeepChanges() != null || handler.getSessionPolicy() != null) {
+        boolean applyHandlerPolicies = NodeKind.AI.equals(attempt.getNodeKind()) || stepSummaryJson != null;
+        if (applyHandlerPolicies && (TransitionName.ON_REWORK.equals(route) || handler.getKeepChanges() != null
+                || handler.getSessionPolicy() != null)) {
             throw new ConflictException("Attempt route requires a prepared revisit");
         }
-        Integer maxLoopCount = handler.getMaxLoopCount();
+        Integer maxLoopCount = applyHandlerPolicies ? handler.getMaxLoopCount() : null;
         if (maxLoopCount != null && nodeExecutionRepository.countByRunIdAndNodeIdAndStatus(
                 run.getId(), node.getId(), NodeExecutionStatus.SUCCEEDED) >= maxLoopCount) {
             throw new ConflictException("Attempt route exceeded its loop limit");
@@ -612,8 +614,10 @@ public class RunStateTxService {
         }
         var run = getRun(work.runId());
         var source = getNodeExecution(work.runId(), work.attemptId());
+        boolean ai = NodeKind.AI.equals(source.getNodeKind());
         if (!run.usesPerAttemptCheckpoints() || source.getStatus() != NodeExecutionStatus.RUNNING
-                || !NodeKind.AI.equals(source.getNodeKind()) || !work.nodeId().equals(decision.sourceNodeId())) {
+                || (!ai && !NodeKind.COMMAND.equals(source.getNodeKind()))
+                || !work.nodeId().equals(decision.sourceNodeId())) {
             return false;
         }
         var flow = jsonPayloads.parse(run.getFlowSnapshotJson(), FlowModel.class);
@@ -647,9 +651,11 @@ public class RunStateTxService {
                 prepared.preAttemptSha(), prepared.checkpointRef(),
                 selfRevisit ? NodeExecutionStatus.RUNNING : NodeExecutionStatus.SUCCEEDED);
         markOwnedAttemptSucceeded(source, stepSummaryJson);
-        appendAuditInternal(run.getId(), source.getId(), null, "ai_rework_requested", ActorType.SYSTEM,
-                "runtime", Map.of("node_id", source.getNodeId(), "handler", decision.sourceRoute(),
-                        "transition", decision.targetNodeId()));
+        if (ai) {
+            appendAuditInternal(run.getId(), source.getId(), null, "ai_rework_requested", ActorType.SYSTEM,
+                    "runtime", Map.of("node_id", source.getNodeId(), "handler", decision.sourceRoute(),
+                            "transition", decision.targetNodeId()));
+        }
         var effectivePolicy = policy;
         if (run.getAiSessionMode() == AiSessionMode.SHARED_RUN_SESSION) {
             if (configuredPolicy == null) {
