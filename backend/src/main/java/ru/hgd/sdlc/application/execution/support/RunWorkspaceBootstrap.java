@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.service.RunUserFileService;
@@ -13,6 +14,7 @@ import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -25,6 +27,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
 import java.util.UUID;
 
 @Component
@@ -71,6 +75,66 @@ public class RunWorkspaceBootstrap {
         this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
         this.runRepositoryRepository = runRepositoryRepository;
         this.repositoryRulesBootstrapSection = repositoryRulesBootstrapSection;
+    }
+
+    /** On the owner's writer registration, pin every repository before checking out any files. */
+    public RunCheckoutPlan prepareCheckoutPlan(RunWork work, RunEntity run) {
+        Path planPath = checkoutPlanPath(work, run);
+        var repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
+        if (workspacePort.exists(planPath)) {
+            return readCheckoutPlan(work, run, planPath, repositories);
+        }
+        workspaceFs.createDirectories(planPath.getParent());
+        Map<String, String> shas = new TreeMap<>();
+        for (var repository : repositories) {
+            shas.put(repository.alias(), workBranchService.pinLaunchBase(run, repository));
+        }
+        RunCheckoutPlan plan = new RunCheckoutPlan(1, run.getId(), work.workerId(), shas);
+        try {
+            workspacePort.writeAtomically(planPath, objectMapper.writeValueAsBytes(plan));
+        } catch (IOException ex) {
+            throw new NodeFailureException("CHECKOUT_FAILED", "Cannot persist the Run checkout plan");
+        }
+        return plan;
+    }
+
+    public void checkoutFromPlan(RunWork work, RunEntity run, RunCheckoutPlan plan) {
+        Path planPath = checkoutPlanPath(work, run);
+        var repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
+        if (!plan.equals(readCheckoutPlan(work, run, planPath, repositories))) {
+            throw new NodeFailureException("CHECKOUT_FAILED", "Checkout plan changed before checkout");
+        }
+        for (var repository : repositories) {
+            workBranchService.checkoutLaunchBase(run, repository, plan.baseShas().get(repository.alias()));
+        }
+    }
+
+    private Path checkoutPlanPath(RunWork work, RunEntity run) {
+        if (!work.runId().equals(run.getId()) || work.resourceVersion() != run.getResourceVersion()
+                || run.getStatus() != RunStatus.CREATED) {
+            throw new NodeFailureException("CHECKOUT_FAILED", "Checkout requires the current CREATED Run");
+        }
+        Path scope = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run));
+        return scope.resolve("checkout-plan.json");
+    }
+
+    private RunCheckoutPlan readCheckoutPlan(RunWork work, RunEntity run, Path path,
+            List<RunRepositoryWorkspace> repositories) {
+        RunCheckoutPlan plan;
+        try {
+            plan = objectMapper.readValue(workspacePort.readAllBytes(path), RunCheckoutPlan.class);
+        } catch (IOException ex) {
+            throw new NodeFailureException("CHECKOUT_FAILED", "Cannot read the Run checkout plan");
+        }
+        var aliases = repositories.stream().map(RunRepositoryWorkspace::alias).collect(Collectors.toSet());
+        if (plan == null || plan.schemaVersion() != 1 || !work.runId().equals(plan.runId())
+                || !work.workerId().equals(plan.workerId()) || !aliases.equals(plan.baseShas().keySet())) {
+            throw new NodeFailureException("CHECKOUT_FAILED", "Checkout plan does not match the Run and worker");
+        }
+        for (var repository : repositories) {
+            workBranchService.requireLaunchPin(run, repository, plan.baseShas().get(repository.alias()));
+        }
+        return plan;
     }
 
     public void ensureWorkspacePrepared(RunEntity run) {

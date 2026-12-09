@@ -485,25 +485,25 @@ public abstract class RuntimeIntegrationTestBase {
             // уникальность обеспечивает каталог класса в once-варианте
             Path remoteRepo = root.resolve("remote-repo.git");
             Files.createDirectories(seedRepo);
-            runCommand(root, "git", "init", seedRepo.toAbsolutePath().toString());
-            runCommand(seedRepo, "git", "config", "user.email", "runtime-test@example.com");
-            runCommand(seedRepo, "git", "config", "user.name", "Runtime Test");
+            runFixtureCommand(root, "git", "init", seedRepo.toAbsolutePath().toString());
+            runFixtureCommand(seedRepo, "git", "config", "user.email", "runtime-test@example.com");
+            runFixtureCommand(seedRepo, "git", "config", "user.name", "Runtime Test");
             Files.writeString(
                     seedRepo.resolve("README.md"),
                     "# Runtime integration test\n",
                     StandardCharsets.UTF_8
             );
-            runCommand(seedRepo, "git", "add", ".");
-            runCommand(seedRepo, "git", "commit", "-m", "Initial commit");
-            runCommand(seedRepo, "git", "branch", "-M", "main");
-            runCommand(root, "git", "init", "--bare", remoteRepo.toAbsolutePath().toString());
-            runCommand(seedRepo, "git", "remote", "add", "origin", remoteRepo.toAbsolutePath().toString());
-            runCommand(seedRepo, "git", "push", "-u", "origin", "main");
+            runFixtureCommand(seedRepo, "git", "add", ".");
+            runFixtureCommand(seedRepo, "git", "commit", "-m", "Initial commit");
+            runFixtureCommand(seedRepo, "git", "branch", "-M", "main");
+            runFixtureCommand(root, "git", "init", "--bare", remoteRepo.toAbsolutePath().toString());
+            runFixtureCommand(seedRepo, "git", "remote", "add", "origin", remoteRepo.toAbsolutePath().toString());
+            runFixtureCommand(seedRepo, "git", "push", "-u", "origin", "main");
             // Bare-репозиторий создаётся с HEAD → init.defaultBranch (на CI это часто
             // master). Без явного указания клон (например в commitFileToRemote) чекаутил
             // бы master и пушил фикстуры в неверную ветку, а run работает с main. Жёстко
             // выставляем HEAD удалёнки на main, чтобы клоны были детерминированы на любой ОС.
-            runCommand(remoteRepo, "git", "symbolic-ref", "HEAD", "refs/heads/main");
+            runFixtureCommand(remoteRepo, "git", "symbolic-ref", "HEAD", "refs/heads/main");
             return remoteRepo;
         } catch (IOException ex) {
             throw new IllegalStateException("Failed to initialize git fixture repository", ex);
@@ -682,7 +682,7 @@ public abstract class RuntimeIntegrationTestBase {
         }
     }
 
-    private void runCommand(Path workDir, String... command) throws IOException {
+    protected String runFixtureCommand(Path workDir, String... command) throws IOException {
         Process process = new ProcessBuilder(command)
                 .directory(workDir.toFile())
                 .redirectErrorStream(true)
@@ -700,6 +700,7 @@ public abstract class RuntimeIntegrationTestBase {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Command interrupted: " + String.join(" ", command), ex);
         }
+        return output.trim();
     }
 
     private void sleep(long millis) {

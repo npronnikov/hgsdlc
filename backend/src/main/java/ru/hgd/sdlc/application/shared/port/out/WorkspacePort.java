@@ -16,6 +16,9 @@ public interface WorkspacePort {
 
     void write(Path path, byte[] content) throws IOException;
 
+    /** Same-filesystem replacement with both file contents and directory entry flushed. */
+    void writeAtomically(Path path, byte[] content) throws IOException;
+
     void writeString(Path path, String content, Charset charset, OpenOption... options) throws IOException;
 
     String readString(Path path, Charset charset) throws IOException;

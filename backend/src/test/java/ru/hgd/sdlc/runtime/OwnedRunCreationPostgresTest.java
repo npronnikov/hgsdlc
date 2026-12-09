@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -26,10 +27,13 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
+import ru.hgd.sdlc.application.execution.support.NodeFailureException;
+import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.project.service.ProjectLaunchProfileService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.auth.TeamRole;
@@ -40,9 +44,12 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -87,6 +94,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Autowired WorkerRegistryRepository registry;
+    @Autowired RunWorkerQueueRepository queue;
+    @Autowired RunWorkspaceBootstrap bootstrap;
+    @Autowired AutowireCapableBeanFactory beans;
     @Autowired PlatformTransactionManager transactions;
     @Autowired ApiKeyCommandUseCase apiKeys;
     @Autowired ProjectLaunchProfileService profiles;
@@ -315,6 +325,57 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         verify(workerTransport).wake(run);
     }
 
+    @Test
+    void workerUsesAllPinnedCommitsAfterUpstreamRewriteAndRefusesAMissingPin() throws Exception {
+        Path main = initGitRemoteRepo(tempDir.resolve("upstream-main"));
+        Path second = initGitRemoteRepo(tempDir.resolve("upstream-other"));
+        projectId = createProject(main.toUri().toString()).getId();
+        var now = OffsetDateTime.now();
+        jdbcTemplate.update("""
+                INSERT INTO project_repositories
+                    (id, project_id, alias, repo_url, default_branch, created_at, updated_at, resource_version)
+                VALUES (?, ?, 'other', ?, 'main', ?, ?, 0)
+                """, UUID.randomUUID(), projectId, second.toUri().toString(), now, now);
+        var worker = registerWorker("worker-1", "compatible", 17);
+        var accepted = createdData(submit(Map.of(
+                "repository_aliases", List.of("other", "main"), "flow_repository_alias", "main")));
+        UUID runId = UUID.fromString(accepted.path("run_id").asText());
+        var run = runRepository.findById(runId).orElseThrow();
+        var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        Path root = Path.of(run.getWorkspaceRoot());
+        String mainSha = runFixtureCommand(main, "git", "rev-parse", "refs/heads/main");
+        String secondSha = runFixtureCommand(second, "git", "rev-parse", "refs/heads/main");
+
+        var plan = bootstrap.prepareCheckoutPlan(work, run);
+        assertEquals(Map.of("main", mainSha, "other", secondSha), plan.baseShas());
+        assertTrue(Files.isRegularFile(root.resolve(".hgsdlc/checkout-plan.json")));
+        assertFalse(Files.exists(root.resolve("main/README.md")));
+        assertFalse(Files.exists(root.resolve("other/README.md")));
+        rewriteBranch(main);
+        rewriteBranch(second);
+        Files.move(second, second.resolveSibling("offline.git"));
+
+        var restarted = beans.createBean(RunWorkspaceBootstrap.class);
+        assertEquals(plan, restarted.prepareCheckoutPlan(work, run));
+        Files.delete(root.resolve(".hgsdlc/checkout-plan.json"));
+        assertEquals(plan, restarted.prepareCheckoutPlan(work, run));
+        restarted.checkoutFromPlan(work, run, plan);
+        assertEquals(mainSha, runFixtureCommand(root.resolve("main"), "git", "rev-parse", "HEAD"));
+        assertEquals(secondSha, runFixtureCommand(root.resolve("other"), "git", "rev-parse", "HEAD"));
+        assertEquals("CREATED", runRepository.findById(runId).orElseThrow().getStatus().name());
+
+        runFixtureCommand(root.resolve("other"), "git", "update-ref", "-d", "refs/hgsdlc/launch-base");
+        assertThrows(NodeFailureException.class, () -> restarted.prepareCheckoutPlan(work, run));
+    }
+
+    private void rewriteBranch(Path remote) throws Exception {
+        var tree = runFixtureCommand(remote, "git", "rev-parse", "refs/heads/main^{tree}");
+        var replacement = runFixtureCommand(remote, "git", "-c", "user.name=Runtime test",
+                "-c", "user.email=runtime-test@example.com", "commit-tree", tree, "-m", "Unrelated upstream revision");
+        runFixtureCommand(remote, "git", "update-ref", "refs/heads/main", replacement);
+        assertEquals(replacement, runFixtureCommand(remote, "git", "rev-parse", "refs/heads/main"));
+    }
+
     private JsonNode createdData(ResultActions response) throws Exception {
         String body = response.andExpect(status().isCreated()).andExpect(jsonPath("$.data.status").value("created"))
                 .andReturn().getResponse().getContentAsString();
@@ -327,20 +388,26 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private ResultActions submit() throws Exception {
+        return submit(Map.of());
+    }
+
+    private ResultActions submit(Map<String, Object> options) throws Exception {
+        var body = new LinkedHashMap<String, Object>(Map.of(
+                "project_id", projectId,
+                "flow_canonical_name", flow,
+                "feature_request", "prepare on assigned worker",
+                "publish_mode", "local",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "user_files", List.of(
+                        Map.of("name", "first.txt", "content_base64", Base64.getEncoder().encodeToString(original)),
+                        Map.of("name", "second.txt", "content_base64", "c2Vjb25k")
+                )));
+        body.putAll(options);
         return mockMvc.perform(post("/api/runs")
                 .header("Authorization", "Bearer " + token)
                 .header("Idempotency-Key", key)
                 .contentType("application/json")
-                .content(objectMapper.writeValueAsBytes(Map.of(
-                        "project_id", projectId,
-                        "flow_canonical_name", flow,
-                        "feature_request", "prepare on assigned worker",
-                        "publish_mode", "local",
-                        "ai_session_mode", "isolated_attempt_sessions",
-                        "user_files", List.of(
-                                Map.of("name", "first.txt", "content_base64", Base64.getEncoder().encodeToString(original)),
-                                Map.of("name", "second.txt", "content_base64", "c2Vjb25k")
-                        )))));
+                .content(objectMapper.writeValueAsBytes(body)));
     }
 
     private Identity registerWorker(String id, String profile, int revision) {

@@ -10,6 +10,8 @@ import ru.hgd.sdlc.domain.shared.util.LogicalPathUtil;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.Charset;
 import java.nio.file.*;
 import java.util.Comparator;
@@ -39,6 +41,27 @@ public class DefaultWorkspaceAdapter implements WorkspacePort {
     public void write(Path path, byte[] content) throws IOException {
         Files.write(path, content);
     }
+    @Override
+    public void writeAtomically(Path path, byte[] content) throws IOException {
+        Path parent = path.toAbsolutePath().normalize().getParent();
+        Path pending = Files.createTempFile(parent, ".hgsdlc-write-", ".pending");
+        try {
+            try (var file = FileChannel.open(pending, StandardOpenOption.WRITE)) {
+                var bytes = ByteBuffer.wrap(content);
+                while (bytes.hasRemaining()) {
+                    file.write(bytes);
+                }
+                file.force(true);
+            }
+            Files.move(pending, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            try (var directory = FileChannel.open(parent, StandardOpenOption.READ)) {
+                directory.force(true);
+            }
+        } finally {
+            Files.deleteIfExists(pending);
+        }
+    }
+
     @Override
     public void writeString(Path path, String content, Charset charset, OpenOption... options) throws IOException {
         Files.writeString(path, content, charset, options);

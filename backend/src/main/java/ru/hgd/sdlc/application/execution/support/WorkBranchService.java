@@ -19,12 +19,14 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import java.io.IOException;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
 @Component
 @RequiredArgsConstructor
 public class WorkBranchService {
+    private static final String LAUNCH_BASE_REF = "refs/hgsdlc/launch-base";
     private final RunGitCommandRunner gitCommandRunner;
     private final RunWorkspacePaths runWorkspacePaths;
     private final GitOperationProperties gitOperationProperties;
@@ -230,6 +232,102 @@ public class WorkBranchService {
                     )
             );
         }
+    }
+
+    String pinLaunchBase(RunEntity run, RunRepositoryWorkspace repository) {
+        workspaceFs.createDirectories(repository.root());
+        if (!workspacePort.isDirectory(repository.root().resolve(".git"))) {
+            runCheckoutGit(run, repository, "init", false, List.of("init", "--quiet"));
+        }
+        String existing = readLaunchPin(run, repository);
+        if (existing != null) {
+            return existing;
+        }
+        if (run.isBenchmarkProtected()) {
+            String baseline = repository.baseHeadSha();
+            if (!validLaunchSha(baseline)) {
+                throw new NodeFailureException("CHECKOUT_FAILED", "Benchmark baseline is missing for " + repository.alias());
+            }
+            runCheckoutGit(run, repository, "pin_benchmark_base", false,
+                    List.of("update-ref", LAUNCH_BASE_REF, baseline));
+        } else {
+            ensureRemoteWorkBranchFree(run, repository.repoUrl(), repository.targetBranch(),
+                    repository.workBranch(), repository.root());
+            runCheckoutGit(run, repository, "configure_origin", false,
+                    List.of("config", "remote.origin.url", repository.repoUrl()));
+            String targetRef = "refs/heads/" + repository.targetBranch();
+            runCheckoutGit(run, repository, "configure_fetch", false, List.of("config",
+                    "remote.origin.fetch", "+" + targetRef + ":refs/remotes/origin/" + repository.targetBranch()));
+            runCheckoutGit(run, repository, "pin_launch_base", true, List.of("fetch", "--no-tags",
+                    "--no-write-fetch-head", "--no-recurse-submodules", "origin", targetRef + ":" + LAUNCH_BASE_REF));
+        }
+        String pinned = readLaunchPin(run, repository);
+        if (pinned == null) {
+            throw new NodeFailureException("CHECKOUT_FAILED", "Launch pin is missing for " + repository.alias());
+        }
+        return pinned;
+    }
+
+    void requireLaunchPin(RunEntity run, RunRepositoryWorkspace repository, String expectedSha) {
+        if (!validLaunchSha(expectedSha) || !expectedSha.equals(readLaunchPin(run, repository))) {
+            throw new NodeFailureException("CHECKOUT_FAILED", "Launch pin disagrees with checkout plan for " + repository.alias());
+        }
+    }
+
+    void checkoutLaunchBase(RunEntity run, RunRepositoryWorkspace repository, String sha) {
+        runCheckoutGit(run, repository, "checkout_launch_base", false,
+                List.of("checkout", "--force", "--no-track", "-B", repository.workBranch(), sha));
+        String actual = runCheckoutGit(run, repository, "verify_launch_head", false,
+                List.of("rev-parse", "--verify", "HEAD")).stdout().trim();
+        if (!sha.equals(actual)) {
+            throw new NodeFailureException("CHECKOUT_FAILED", "Checkout HEAD disagrees with plan for " + repository.alias());
+        }
+    }
+
+    private String readLaunchPin(RunEntity run, RunRepositoryWorkspace repository) {
+        if (!workspacePort.isDirectory(repository.root().resolve(".git"))) {
+            return null;
+        }
+        Path logs = runWorkspacePaths.resolveRuntimeLogsRoot(run);
+        String output = repository.alias() + ".check-launch-pin";
+        CommandResult exists;
+        try {
+            exists = executeGitCommand(run.getId(),
+                    List.of("git", "show-ref", "--verify", "--quiet", LAUNCH_BASE_REF),
+                    repository.root(), 30, logs.resolve(output + ".stdout.log"), logs.resolve(output + ".stderr.log"));
+        } catch (IOException ex) {
+            throw new NodeFailureException("CHECKOUT_FAILED", "Cannot read launch pin for " + repository.alias());
+        }
+        if (exists.exitCode() == 1) {
+            return null;
+        }
+        if (exists.exitCode() != 0) {
+            throw new NodeFailureException("CHECKOUT_FAILED", "Cannot read launch pin for " + repository.alias());
+        }
+        String sha = runCheckoutGit(run, repository, "resolve_launch_pin", false,
+                List.of("rev-parse", "--verify", LAUNCH_BASE_REF + "^{commit}")).stdout().trim();
+        if (!validLaunchSha(sha)) {
+            throw new NodeFailureException("CHECKOUT_FAILED", "Invalid launch pin for " + repository.alias());
+        }
+        return sha;
+    }
+
+    private boolean validLaunchSha(String sha) {
+        return sha != null && sha.matches("[0-9a-f]{40}(?:[0-9a-f]{24})?");
+    }
+
+    private CommandResult runCheckoutGit(RunEntity run, RunRepositoryWorkspace repository, String step,
+            boolean remote, List<String> arguments) {
+        Path logs = runWorkspacePaths.resolveRuntimeLogsRoot(run);
+        List<String> command = new ArrayList<>(List.of("git", "-c", "core.fsync=all", "-c", "core.fsyncMethod=fsync"));
+        command.addAll(arguments);
+        ScmProviderConfig provider = remote ? resolveRunScmProvider(run) : null;
+        if (provider != null) {
+            command = scmGitAuthService.applyHttpAuth(command, repository.repoUrl(), provider);
+        }
+        String logName = repository.alias() + "." + step;
+        return runGitOrThrow(run, repository.root(), command, step, repository.targetBranch(), repository.workBranch(),
+                logs.resolve(logName + ".stdout.log"), logs.resolve(logName + ".stderr.log"));
     }
 
     public void prepareWorkBranch(RunEntity run, Path projectRoot) {
