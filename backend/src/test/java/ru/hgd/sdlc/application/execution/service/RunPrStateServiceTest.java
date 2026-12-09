@@ -2,11 +2,16 @@ package ru.hgd.sdlc.application.execution.service;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
+import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.RunPrStateView;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
@@ -159,6 +164,38 @@ class RunPrStateServiceTest {
                 .markPublishCompleted(ArgumentMatchers.any(UUID.class));
         Mockito.verify(fx.publishPipelineTxService, Mockito.never())
                 .markPublishCompleted(ArgumentMatchers.any(UUID.class), ArgumentMatchers.anyString(), ArgumentMatchers.any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void workerPollOnlyFetchesScmForItsCurrentMergeWork(boolean current) throws Exception {
+        UUID runId = UUID.randomUUID();
+        var owner = new Identity("worker-1", UUID.randomUUID());
+        var work = new RunWork(runId, owner.workerId(), owner.incarnationId(), 1, null, null);
+        var queue = Mockito.mock(RunWorkerQueueRepository.class);
+        var registration = Mockito.mock(WorkerRegistrationSession.class);
+        Fixture fx = fixture(runId, List.of(repository(runId, "api", 7)));
+        Mockito.when(registration.identity()).thenReturn(owner);
+        Mockito.when(registration.canAccessOwnedWorkspace()).thenReturn(true);
+        Mockito.when(queue.findOwnedAwaitingMerge(ArgumentMatchers.eq(owner), ArgumentMatchers.isNull(),
+                ArgumentMatchers.anyInt())).thenReturn(List.of(work));
+        var latest = current ? work : new RunWork(runId, owner.workerId(), owner.incarnationId(), 2, null, null);
+        Mockito.when(queue.findOwnedRun(owner, runId)).thenReturn(Optional.of(
+                new RunWorkerQueueRepository.OwnedRun(latest, RunStatus.AWAITING_MERGE)));
+        var coordinates = new PrCoordinates("owner", "api", 7);
+        Mockito.when(fx.scmPrService.fetchPrState(coordinates, "token", "gitverse", "https://api", "user"))
+                .thenReturn(new PrState(true, true, "sha"));
+        fx.service.configurePolling(queue, Optional.of(registration), "worker");
+
+        fx.service.pollAwaitingMergeRuns();
+
+        if (current) {
+            Mockito.verify(fx.scmPrService).fetchPrState(coordinates, "token", "gitverse", "https://api", "user");
+            Mockito.verify(fx.publishPipelineTxService).completeOwnedMerge(work, 1);
+        } else {
+            Mockito.verifyNoInteractions(fx.scmPrService, fx.publishPipelineTxService);
+        }
+        Mockito.verifyNoMoreInteractions(fx.publishPipelineTxService);
     }
 
     private record Fixture(

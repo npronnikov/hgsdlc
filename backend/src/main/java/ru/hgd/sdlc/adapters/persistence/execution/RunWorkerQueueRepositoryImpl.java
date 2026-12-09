@@ -134,6 +134,26 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
     }
 
     @Override
+    public List<RunWork> findOwnedAwaitingMerge(Identity owner, UUID afterRunId, int limit) {
+        var parameters = new MapSqlParameterSource("workerId", owner.workerId())
+                .addValue("incarnationId", owner.incarnationId())
+                .addValue("afterRunId", afterRunId, java.sql.Types.OTHER)
+                .addValue("limit", limit);
+        return jdbc.query("""
+                SELECT r.id, r.resource_version, r.current_node_id, %s AS attempt_id
+                FROM runs r
+                JOIN run_workers w ON w.worker_id = r.worker_id
+                WHERE r.worker_id = :workerId AND w.incarnation_id = :incarnationId
+                  AND w.state IN ('READY', 'DRAINING') AND r.status = 'AWAITING_MERGE'
+                  AND (CAST(:afterRunId AS uuid) IS NULL OR r.id > :afterRunId)
+                ORDER BY r.id
+                LIMIT :limit
+                """.formatted(CURRENT_ATTEMPT), parameters, (row, index) -> new RunWork(
+                row.getObject("id", UUID.class), owner.workerId(), owner.incarnationId(), row.getLong("resource_version"),
+                row.getString("current_node_id"), row.getObject("attempt_id", UUID.class)));
+    }
+
+    @Override
     public List<DueRun> findDueOwned(String workerId, DueRun after, int limit) {
         if (limit < 1) {
             throw new IllegalArgumentException("Run queue page size must be positive");

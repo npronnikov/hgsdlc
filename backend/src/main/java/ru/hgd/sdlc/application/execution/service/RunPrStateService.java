@@ -3,11 +3,16 @@ package ru.hgd.sdlc.application.execution.service;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
+import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.RunPrStateView;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
@@ -25,6 +30,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -38,6 +44,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class RunPrStateService {
     private static final Logger log = LoggerFactory.getLogger(RunPrStateService.class);
+    private static final int MERGE_PAGE_SIZE = 50;
 
     private final ExecutionRunRepository runRepository;
     private final RunRepositoryRepository runRepositoryRepository;
@@ -47,11 +54,32 @@ public class RunPrStateService {
     private final ScmPrService scmPrService;
     private final PublishPipelineTxService publishPipelineTxService;
 
+    private RunWorkerQueueRepository workerQueue;
+    private WorkerRegistrationSession registration;
+    private boolean standalone = true;
+
+    @Autowired
+    void configurePolling(RunWorkerQueueRepository workerQueue, Optional<WorkerRegistrationSession> registration,
+            @Value("${hgsdlc.application.role:standalone}") String role) {
+        this.workerQueue = workerQueue;
+        this.registration = registration.orElse(null);
+        this.standalone = "standalone".equalsIgnoreCase(role.trim());
+    }
+
     @Scheduled(
             fixedDelayString = "${runtime.pr-state-poll-interval-ms:30000}",
             initialDelayString = "${runtime.pr-state-poll-initial-delay-ms:20000}"
     )
     public void pollAwaitingMergeRuns() {
+        if (registration != null) {
+            if (registration.canAccessOwnedWorkspace()) {
+                pollOwnedAwaitingMergeRuns(registration.identity());
+            }
+            return;
+        }
+        if (!standalone) {
+            return;
+        }
         List<RunEntity> awaiting = runRepository.findByStatusInOrderByCreatedAtAsc(List.of(RunStatus.AWAITING_MERGE));
         for (RunEntity run : awaiting) {
             try {
@@ -60,6 +88,28 @@ public class RunPrStateService {
                 log.warn("run_pr_state_poll_failed run_id={} error={}", run.getId(), ex.getMessage());
             }
         }
+    }
+
+    private void pollOwnedAwaitingMergeRuns(Identity owner) {
+        UUID after = null;
+        List<RunWork> page;
+        do {
+            page = workerQueue.findOwnedAwaitingMerge(owner, after, MERGE_PAGE_SIZE);
+            for (RunWork work : page) {
+                if (!registration.canAccessOwnedWorkspace() || Thread.currentThread().isInterrupted()) {
+                    return;
+                }
+                try {
+                    var current = workerQueue.findOwnedRun(owner, work.runId()).orElse(null);
+                    if (current != null && current.status() == RunStatus.AWAITING_MERGE && current.fence().equals(work)) {
+                        finalizeIfAllPrsMerged(work.runId(), work);
+                    }
+                } catch (Exception ex) {
+                    log.warn("run_pr_state_poll_failed run_id={} error={}", work.runId(), ex.getMessage());
+                }
+                after = work.runId();
+            }
+        } while (page.size() == MERGE_PAGE_SIZE);
     }
 
     /**
@@ -71,16 +121,20 @@ public class RunPrStateService {
      * ни другого.
      */
     void finalizeIfAllPrsMerged(RunEntity run) {
-        List<RunPrStateView> states = fetchPrStates(run.getId());
+        finalizeIfAllPrsMerged(run.getId(), null);
+    }
+
+    private void finalizeIfAllPrsMerged(UUID runId, RunWork work) {
+        List<RunPrStateView> states = fetchPrStates(runId);
         if (states.isEmpty() || states.stream().anyMatch(RunPrStateView::unavailable)) {
             return;
         }
         if (states.stream().allMatch((state) -> Boolean.TRUE.equals(state.merged()))) {
-            publishPipelineTxService.markPublishCompleted(
-                    run.getId(),
-                    "publish_pr_group_merged",
-                    Map.of("repositories", states.size())
-            );
+            if (work == null) {
+                publishPipelineTxService.markPublishCompleted(runId, "publish_pr_group_merged", Map.of("repositories", states.size()));
+            } else {
+                publishPipelineTxService.completeOwnedMerge(work, states.size());
+            }
             return;
         }
         List<String> rejectedAliases = states.stream()
@@ -88,7 +142,11 @@ public class RunPrStateService {
                 .map(RunPrStateView::alias)
                 .toList();
         if (!rejectedAliases.isEmpty()) {
-            publishPipelineTxService.markPublishPrRejected(run.getId(), rejectedAliases, states.size());
+            if (work == null) {
+                publishPipelineTxService.markPublishPrRejected(runId, rejectedAliases, states.size());
+            } else {
+                publishPipelineTxService.rejectOwnedMerge(work, rejectedAliases, states.size());
+            }
         }
     }
 

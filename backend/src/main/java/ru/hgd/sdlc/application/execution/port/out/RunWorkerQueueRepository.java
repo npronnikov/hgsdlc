@@ -31,6 +31,8 @@ public interface RunWorkerQueueRepository {
 
     List<OwnedRun> findInterruptedRuns(Identity owner, UUID afterRunId, int limit);
 
+    List<RunWork> findOwnedAwaitingMerge(Identity owner, UUID afterRunId, int limit);
+
     List<DueRun> findDueOwned(String workerId, DueRun after, int limit);
 
     Map<String, Long> countReadyByWorker(Collection<String> workerIds);

@@ -42,6 +42,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
@@ -2268,6 +2269,34 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class, () -> runtimeCommands.retryOwnedRun(failed, admin));
         assertEquals(1, jdbcTemplate.queryForObject("SELECT count(*) FROM audit_events WHERE run_id = ? AND event_type = 'run_retry_requested'",
                 Integer.class, runId));
+    }
+
+    @Test
+    void onlyCurrentOwnerCanRecordTheMergeOutcomeOnce() throws Exception {
+        var owner = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit(Map.of("publish_mode", "branch"))).path("run_id").asText());
+        var other = registerWorker("worker-2", "compatible", 17);
+        jdbcTemplate.update("UPDATE runs SET status = 'AWAITING_MERGE', publish_status = 'RUNNING' WHERE id = ?", runId);
+
+        var waiting = queue.findOwnedAwaitingMerge(owner, null, 1).getFirst();
+        assertEquals(runId, waiting.runId());
+        assertTrue(queue.findOwnedAwaitingMerge(owner, runId, 1).isEmpty());
+        assertTrue(queue.findOwnedAwaitingMerge(other, null, 1).isEmpty());
+        var foreign = new RunWork(runId, other.workerId(), other.incarnationId(), waiting.resourceVersion(),
+                waiting.nodeId(), waiting.attemptId());
+        assertFalse(publication.completeOwnedMerge(foreign, 2));
+
+        var replacement = replaceOwnedInputWorker(owner);
+        assertTrue(queue.findOwnedAwaitingMerge(owner, null, 1).isEmpty());
+        assertFalse(publication.completeOwnedMerge(waiting, 2));
+        var current = queue.findOwnedAwaitingMerge(replacement, null, 1).getFirst();
+        assertTrue(publication.completeOwnedMerge(current, 2));
+        assertFalse(publication.completeOwnedMerge(current, 2));
+        assertFalse(publication.rejectOwnedMerge(current, List.of("main"), 2));
+        assertEquals(RunStatus.COMPLETED, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals(1, jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM audit_events WHERE run_id = ? AND event_type = 'publish_pr_group_merged'
+                """, Integer.class, runId));
     }
 
     @Test

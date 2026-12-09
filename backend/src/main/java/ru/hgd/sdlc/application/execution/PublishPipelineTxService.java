@@ -32,6 +32,7 @@ import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -312,6 +313,24 @@ public class PublishPipelineTxService {
         update.accept(this);
         runRepository.flush();
         return runRepository.findById(work.runId()).orElseThrow(() -> new NotFoundException("Run not found: " + work.runId()));
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean completeOwnedMerge(RunWork work, int totalRepositories) {
+        if (!workerQueue.lockForTransition(work, RunStatus.AWAITING_MERGE)) {
+            return false;
+        }
+        markPublishCompleted(work.runId(), "publish_pr_group_merged", Map.of("repositories", totalRepositories));
+        return true;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean rejectOwnedMerge(RunWork work, List<String> rejectedAliases, int totalRepositories) {
+        if (!workerQueue.lockForTransition(work, RunStatus.AWAITING_MERGE)) {
+            return false;
+        }
+        markPublishPrRejected(work.runId(), rejectedAliases, totalRepositories);
+        return true;
     }
 
     private RunEntity recordPublishFailure(RunEntity run, String step, String errorCode, String errorMessage) {
