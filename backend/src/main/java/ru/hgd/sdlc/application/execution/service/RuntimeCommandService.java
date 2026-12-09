@@ -11,7 +11,7 @@ import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceWriter;
-import ru.hgd.sdlc.application.execution.port.out.RunOwnerRetry;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerLifecycle;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionApproveUseCase;
@@ -87,7 +87,7 @@ public class RuntimeCommandService implements
     private final AuthorizationService authorizationService;
     private final RunCodeEditService runCodeEditService;
     private RunOwnerWorkspaceWriter ownerWorkspaceWriter;
-    private RunOwnerRetry ownerRetry;
+    private RunOwnerLifecycle ownerLifecycle;
     private RunModelPreflightUseCase runModelPreflightUseCase;
     private FailureSnapshotService failureSnapshotService;
     private GateReviewFinalizationService gateFinalizationService;
@@ -292,6 +292,18 @@ public class RuntimeCommandService implements
         return run;
     }
 
+    @Override
+    public RunEntity recoverCrashedRun(UUID runId, User user, String authorization) {
+        var before = authorizationService.requireRunOperate(runId, user);
+        if (ownerLifecycle == null) {
+            return recoverCrashedRun(runId, user);
+        }
+        if (before.getStatus() != RunStatus.CRASHED) {
+            throw new ConflictException("Recovery is allowed only for crashed runs");
+        }
+        return observeOwnerTransition(before, user, () -> ownerLifecycle.recover(runId, before.getResourceVersion(), authorization));
+    }
+
     public PurgeRunsBeforeResult purgeRunsBefore(PurgeRunsBeforeCommand command) {
         return runCleanupService.purgeRunsBefore(command);
     }
@@ -307,7 +319,7 @@ public class RuntimeCommandService implements
     @Override
     public RunEntity retryRunAndDispatch(UUID runId, User user, String authorization) {
         var before = authorizationService.requireRunOperate(runId, user);
-        if (ownerRetry == null) {
+        if (ownerLifecycle == null) {
             var run = retryRun(runId, user);
             dispatchProcessRunStep(runId);
             return run;
@@ -315,11 +327,16 @@ public class RuntimeCommandService implements
         if (before.getStatus() != RunStatus.FAILED) {
             throw new ConflictException("Retry is allowed only for failed runs");
         }
+        return observeOwnerTransition(before, user, () -> ownerLifecycle.retry(runId, before.getResourceVersion(), authorization));
+    }
+
+    private RunEntity observeOwnerTransition(RunEntity before, User user, Runnable send) {
+        UUID runId = before.getId();
         try {
-            ownerRetry.retry(runId, before.getResourceVersion(), authorization);
+            send.run();
         } catch (RunWorkerUnavailableException unknown) {
             var current = authorizationService.requireRunOperate(runId, user);
-            if (current.getResourceVersion() > before.getResourceVersion() && current.getStatus() != RunStatus.FAILED) {
+            if (current.getResourceVersion() > before.getResourceVersion() && current.getStatus() != before.getStatus()) {
                 return current;
             }
             throw unknown;
@@ -334,8 +351,8 @@ public class RuntimeCommandService implements
     }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setOwnerRetry(RunOwnerRetry ownerRetry) {
-        this.ownerRetry = ownerRetry;
+    void setOwnerLifecycle(RunOwnerLifecycle ownerLifecycle) {
+        this.ownerLifecycle = ownerLifecycle;
     }
 
     public RunEntity retryPublish(UUID runId, User user) {

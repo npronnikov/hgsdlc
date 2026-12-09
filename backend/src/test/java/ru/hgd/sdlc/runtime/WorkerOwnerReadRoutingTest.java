@@ -44,6 +44,7 @@ import ru.hgd.sdlc.application.execution.service.RunCodeEditService;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
+import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
 import ru.hgd.sdlc.application.execution.service.GateReviewCommentService;
 import ru.hgd.sdlc.application.execution.service.GateReviewQueryService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
@@ -84,6 +85,7 @@ class WorkerOwnerReadRoutingTest {
     @Mock RunCodeEditService localEdits;
     @Mock ExecutionGateInstanceRepository gates;
     @Mock GateReviewCommentService gateComments;
+    @Mock OwnedRunCrashRecovery crashRecovery;
     @InjectMocks RuntimeQueryService queries;
     @InjectMocks RuntimeCommandService commands;
     @InjectMocks GateReviewQueryService reviews;
@@ -264,10 +266,11 @@ class WorkerOwnerReadRoutingTest {
         var current = new Identity("worker-0", UUID.randomUUID());
         when(session.identity()).thenReturn(current);
         when(session.canAccessOwnedWorkspace()).thenReturn(true);
-        var registry = new StaticListableBeanFactory(Map.of("registration", session));
+        var writers = new RunActivityRegistry();
+        var registry = new StaticListableBeanFactory(Map.of("registration", session, "writers", writers));
         var endpoint = new WorkerRunWorkspaceController(registry.getBeanProvider(WorkerRegistrationSession.class), queue,
                 queries, commands, registry.getBeanProvider(RunActivityRegistry.class), gates, reviews,
-                registry.getBeanProvider(OwnedRunDispatcher.class));
+                registry.getBeanProvider(OwnedRunDispatcher.class), crashRecovery);
         var mvc = MockMvcBuilders.standaloneSetup(endpoint)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
@@ -315,6 +318,19 @@ class WorkerOwnerReadRoutingTest {
         mvc.perform(post(uri).contentType("application/json").content(request.formatted(current.incarnationId())))
                 .andExpect(status().isForbidden());
         verify(localFiles, times(1)).listTree(runId, "main/sources");
+
+        when(queue.findOwnedRun(current, runId)).thenReturn(Optional.of(new RunWorkerQueueRepository.OwnedRun(fence, RunStatus.CRASHED)));
+        String recovery = """
+                {"worker_id":"worker-0","incarnation_id":"%s","expected_run_version":%d}
+                """;
+        mvc.perform(post("/internal/worker/runs/{runId}/recover", runId)
+                        .contentType("application/json").content(recovery.formatted(current.incarnationId(), 0)))
+                .andExpect(status().isConflict());
+        verifyNoInteractions(crashRecovery);
+        when(crashRecovery.recover(fence, actor, writers)).thenReturn(true);
+        mvc.perform(post("/internal/worker/runs/{runId}/recover", runId)
+                        .contentType("application/json").content(recovery.formatted(current.incarnationId(), 1)))
+                .andExpect(status().isNoContent());
     }
 
     @Test
@@ -332,7 +348,7 @@ class WorkerOwnerReadRoutingTest {
         ReflectionTestUtils.setField(commands, "gates", gates);
         var endpoint = new WorkerRunWorkspaceController(registry.getBeanProvider(WorkerRegistrationSession.class), queue,
                 queries, commands, registry.getBeanProvider(RunActivityRegistry.class), gates, reviews,
-                registry.getBeanProvider(OwnedRunDispatcher.class));
+                registry.getBeanProvider(OwnedRunDispatcher.class), crashRecovery);
         var mvc = MockMvcBuilders.standaloneSetup(endpoint)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler()).build();

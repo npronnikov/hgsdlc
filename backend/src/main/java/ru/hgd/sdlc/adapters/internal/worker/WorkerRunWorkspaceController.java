@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
@@ -21,6 +22,7 @@ import ru.hgd.sdlc.application.execution.result.NodeLogSource;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
+import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -43,11 +45,12 @@ public class WorkerRunWorkspaceController {
     private final ExecutionGateInstanceRepository gates;
     private final ExecutionGateReviewUseCase reviews;
     private final ObjectProvider<OwnedRunDispatcher> dispatcher;
+    private final OwnedRunCrashRecovery crashRecovery;
 
     public WorkerRunWorkspaceController(ObjectProvider<WorkerRegistrationSession> registration,
             RunWorkerQueueRepository queue, ExecutionQueryUseCase queries, ExecutionCommandUseCase commands,
             ObjectProvider<RunActivityRegistry> activities, ExecutionGateInstanceRepository gates,
-            ExecutionGateReviewUseCase reviews, ObjectProvider<OwnedRunDispatcher> dispatcher) {
+            ExecutionGateReviewUseCase reviews, ObjectProvider<OwnedRunDispatcher> dispatcher, OwnedRunCrashRecovery crashRecovery) {
         this.registration = registration;
         this.queue = queue;
         this.queries = queries;
@@ -56,6 +59,7 @@ public class WorkerRunWorkspaceController {
         this.gates = gates;
         this.reviews = reviews;
         this.dispatcher = dispatcher;
+        this.crashRecovery = crashRecovery;
     }
 
     @PostMapping(WorkerRunWorkspaceRequest.PATH + "{operation:tree|changes|diff|file|file-raw|artifact|node-log|gate-changes|gate-diff}")
@@ -108,28 +112,48 @@ public class WorkerRunWorkspaceController {
     }
 
     @PostMapping(WorkerRunWorkspaceRequest.PATH + "retry")
-    ResponseEntity<Void> retry(@PathVariable UUID runId, @RequestBody WorkerRunRetryRequest request,
+    ResponseEntity<Void> retry(@PathVariable UUID runId, @RequestBody WorkerRunControlRequest request,
             @AuthenticationPrincipal User actor) {
         var owned = findOwnedRun(runId, request.workerId(), request.incarnationId(), actor);
         if (owned.isEmpty()) return staleOwner();
-        var work = owned.get().fence();
-        if (request.expectedRunVersion() == null) {
-            throw new ValidationException("The expected Run version is required");
-        }
-        if (owned.get().status() != RunStatus.FAILED || work.resourceVersion() != request.expectedRunVersion()) {
-            throw new ConflictException("Run changed before manual retry");
-        }
+        var work = requireExpectedRun(owned.get(), request.expectedRunVersion(), RunStatus.FAILED);
         withWriter(runId, () -> commands.retryOwnedRun(work, actor));
         dispatcher.ifAvailable(owner -> owner.wake(new Identity(work.workerId(), work.incarnationId()), runId));
         return ResponseEntity.noContent().build();
     }
 
-    private <T> T withWriter(UUID runId, Supplier<T> action) {
+    @PostMapping(WorkerRunWorkspaceRequest.PATH + "recover")
+    ResponseEntity<Void> recover(@PathVariable UUID runId, @RequestBody WorkerRunControlRequest request,
+            @AuthenticationPrincipal User actor) {
+        var owned = findOwnedRun(runId, request.workerId(), request.incarnationId(), actor);
+        if (owned.isEmpty()) return staleOwner();
+        var work = requireExpectedRun(owned.get(), request.expectedRunVersion(), RunStatus.CRASHED);
+        if (!crashRecovery.recover(work, actor, requireWriters())) {
+            throw new ConflictException("Run changed during recovery");
+        }
+        return ResponseEntity.noContent().build();
+    }
+
+    private RunWork requireExpectedRun(OwnedRun row, Long version, RunStatus status) {
+        if (version == null) {
+            throw new ValidationException("The expected Run version is required");
+        }
+        if (row.status() != status || row.fence().resourceVersion() != version) {
+            throw new ConflictException("Run changed before the request was applied");
+        }
+        return row.fence();
+    }
+
+    private RunActivityRegistry requireWriters() {
         var writers = activities.getIfAvailable();
         if (writers == null) {
             throw new RunWorkerUnavailableException("The assigned Run worker is unavailable");
         }
-        try (var writer = writers.enterWriter(runId)) {
+        return writers;
+    }
+
+    private <T> T withWriter(UUID runId, Supplier<T> action) {
+        try (var writer = requireWriters().enterWriter(runId)) {
             return action.get();
         } catch (RunActivityRegistry.RunStoppingException stopped) {
             throw new ConflictException("workspace_busy: Run is stopping");

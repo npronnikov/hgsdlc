@@ -435,9 +435,9 @@ public class RuntimeController {
     }
 
     @PostMapping("/runs/{runId}/recover")
-    public RunResponse recoverRun(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
-        authorizationService.requireRunOperate(runId, user);
-        RunEntity run = executionCommandUseCase.recoverCrashedRun(runId, user);
+    public RunResponse recoverRun(@PathVariable UUID runId, @AuthenticationPrincipal User user,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        RunEntity run = executionCommandUseCase.recoverCrashedRun(runId, user, authorization);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
         List<RunRepositoryEntity> repositories = executionQueryUseCase.findRunRepositories(runId);

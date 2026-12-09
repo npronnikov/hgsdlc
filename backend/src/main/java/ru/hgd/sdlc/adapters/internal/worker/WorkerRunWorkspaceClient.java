@@ -10,7 +10,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceReader;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceWriter;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerGateContext;
-import ru.hgd.sdlc.application.execution.port.out.RunOwnerRetry;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerLifecycle;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
@@ -38,7 +38,7 @@ import java.time.Duration;
 import java.util.UUID;
 import java.util.function.Function;
 
-public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwnerWorkspaceWriter, RunOwnerGateContext, RunOwnerRetry {
+public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwnerWorkspaceWriter, RunOwnerGateContext, RunOwnerLifecycle {
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
 
     private final RunWorkerQueueRepository queue;
@@ -118,7 +118,13 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
     @Override
     public void retry(UUID runId, long expectedRunVersion, String authorization) {
         exchange(runId, "retry", authorization, Void.class,
-                identity -> new WorkerRunRetryRequest(identity.workerId(), identity.incarnationId(), expectedRunVersion));
+                identity -> new WorkerRunControlRequest(identity.workerId(), identity.incarnationId(), expectedRunVersion));
+    }
+
+    @Override
+    public void recover(UUID runId, long expectedRunVersion, String authorization) {
+        exchange(runId, "recover", authorization, Void.class,
+                identity -> new WorkerRunControlRequest(identity.workerId(), identity.incarnationId(), expectedRunVersion));
     }
 
     private <T> T exchange(UUID runId, String operation, String authorization, Class<T> resultType,

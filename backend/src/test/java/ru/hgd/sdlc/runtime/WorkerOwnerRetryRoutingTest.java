@@ -3,7 +3,7 @@ package ru.hgd.sdlc.runtime;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
@@ -44,17 +44,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class WorkerOwnerRetryRoutingTest {
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void runtimeChecksTheDurableRunStateAfterItsOwnerLosesTheHttpReply(boolean committed) throws Exception {
+    @CsvSource({"retry, FAILED, false", "retry, FAILED, true", "recover, CRASHED, true"})
+    void runtimeChecksTheDurableRunStateAfterItsOwnerLosesTheHttpReply(String action, RunStatus previous, boolean committed) throws Exception {
         UUID runId = UUID.randomUUID();
         UUID projectId = UUID.randomUUID();
         var stored = new AtomicReference<>(RunEntity.builder().id(runId).projectId(projectId)
-                .resourceVersion(5).status(RunStatus.FAILED).build());
+                .resourceVersion(5).status(previous).build());
         var calls = new AtomicInteger();
         var mapper = new ObjectMapper();
         var identity = new Identity("worker-0", UUID.randomUUID());
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/internal/worker/runs/" + runId + "/retry", exchange -> {
+        server.createContext("/internal/worker/runs/" + runId + "/" + action, exchange -> {
             try (exchange) {
                 calls.incrementAndGet();
                 var request = mapper.readTree(exchange.getRequestBody());
@@ -77,7 +77,7 @@ class WorkerOwnerRetryRoutingTest {
         when(queue.findOwner(runId)).thenReturn(Optional.of(identity.workerId()));
         when(registry.findRoutes()).thenReturn(List.of(new Route(identity,
                 URI.create("http://127.0.0.1:" + server.getAddress().getPort()), State.READY)));
-        ReflectionTestUtils.setField(commands, "ownerRetry", new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper));
+        ReflectionTestUtils.setField(commands, "ownerLifecycle", new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper));
         var queries = mock(ExecutionQueryUseCase.class);
         when(authorization.requireRunOperate(runId, actor)).thenAnswer(invocation -> stored.get());
         when(authorization.resolveProjectTeamRef(projectId)).thenReturn(new AuthorizationService.ProjectTeamRef(null, null));
@@ -88,7 +88,7 @@ class WorkerOwnerRetryRoutingTest {
                     .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                     .setControllerAdvice(new ApiResponseBodyAdvice(), new GlobalExceptionHandler()).build();
             SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
-            var response = mvc.perform(post("/api/runs/{runId}/retry", runId).header("Authorization", "Bearer retry-test-token"));
+            var response = mvc.perform(post("/api/runs/{runId}/" + action, runId).header("Authorization", "Bearer retry-test-token"));
             if (committed) {
                 response.andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value("queued"));
             } else {
