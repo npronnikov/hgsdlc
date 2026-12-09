@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
@@ -29,13 +30,20 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
+import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
+import ru.hgd.sdlc.application.execution.acp.AcpPreparedTurn;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
+import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
+import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
@@ -45,6 +53,7 @@ import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.project.service.ProjectLaunchProfileService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.auth.TeamRole;
+import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
@@ -111,6 +120,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @SpyBean RunWorkspaceBootstrap bootstrap;
     @SpyBean RunStateTxService state;
     @Autowired OwnedRunWorkspacePreparation preparation;
+    @SpyBean NodeExecutionTxService nodeTransactions;
     @Autowired AutowireCapableBeanFactory beans;
     @Autowired PlatformTransactionManager transactions;
     @Autowired ApiKeyCommandUseCase apiKeys;
@@ -518,6 +528,122 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertNull(jdbcTemplate.queryForObject("SELECT base_head_sha FROM run_repositories WHERE run_id = ?",
                 String.class, runId));
     }
+
+    @ParameterizedTest
+    @EnumSource(StartOutcome.class)
+    void acpPromptRequiresTheExactCommittedAttempt(StartOutcome outcome) throws Exception {
+        flow = createPublishedFlow("owned-ai-start", """
+                id: owned-ai-start
+                version: "1.0"
+                canonical_name: owned-ai-start@1.0
+                title: Owned AI start
+                status: published
+                start_node_id: build
+                nodes:
+                  - id: build
+                    title: Build
+                    type: ai
+                    routing_type: static
+                    instruction: Prepare the change.
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success:
+                      transition: complete
+                    on_failure:
+                      transition: complete
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """, "build").getCanonicalName();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        var created = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        assertTrue(preparation.prepare(created));
+        var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        var run = runRepository.findById(runId).orElseThrow();
+        var node = objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class).getNodes().getFirst();
+        var attemptId = UUID.randomUUID();
+        var next = NodeExecutionEntity.builder().id(attemptId).runId(runId).nodeId(queued.nodeId())
+                .nodeKind("ai").attemptNo(1).build();
+        var root = Path.of(run.getWorkspaceRoot());
+        var request = new AcpRuntimePort.NodeTurnRequest(run, node, next, "qwen", root, root.resolve("prompt.md"),
+                null, null, "requested", run.getAiSessionMode(), null, null, null, null, List.of(), Map.of(), "");
+        var sha = runFixtureCommand(root.resolve("main"), "git", "rev-parse", "HEAD");
+        String checkpoint = "refs/hgsdlc/checkpoints/" + attemptId;
+        runFixtureCommand(root.resolve("main"), "git", "update-ref", checkpoint, sha);
+        var plan = new NodeExecutionTxService.AttemptPlan(attemptId, "ai", 1, sha, checkpoint, Instant.now());
+        var acp = mock(AcpRuntimePort.class);
+        var selected = new AcpModelSelection("requested", "effective", "selected");
+        var discarded = new AtomicBoolean();
+        when(acp.prepareNodeTurn(request)).thenAnswer(call -> {
+            assertEquals("QUEUED", runRepository.findById(runId).orElseThrow().getStatus().name());
+            assertEquals(0, count("node_executions"));
+            if (outcome == StartOutcome.STOPPED) {
+                mockMvc.perform(post("/api/runs/{runId}/cancel", runId).header("Authorization", "Bearer " + token))
+                        .andExpect(status().isAccepted());
+            }
+            return new AcpPreparedTurn("session-1", selected, () -> {
+                assertEquals("RUNNING", runRepository.findById(runId).orElseThrow().getStatus().name());
+                var row = jdbcTemplate.queryForMap("""
+                        SELECT agent_session_id, effective_model, pre_attempt_sha
+                        FROM node_executions WHERE id = ?
+                        """, attemptId);
+                assertEquals("session-1", row.get("agent_session_id"));
+                assertEquals("effective", row.get("effective_model"));
+                assertEquals(sha, row.get("pre_attempt_sha"));
+                return new AcpTurnResult("session-1", selected, "end_turn", "done");
+            }, () -> {}, () -> discarded.set(true));
+        });
+        doCallRealMethod().when(acp).prompt(any());
+
+        var start = new OwnedAcpAttemptStart(acp, nodeTransactions, preparation);
+        if (outcome == StartOutcome.ROLLED_BACK || outcome == StartOutcome.COMMIT_ACK_LOST) {
+            NodeExecutionTxService tx = AopTestUtils.getUltimateTargetObject(nodeTransactions);
+            doAnswer(call -> {
+                boolean recorded = (boolean) call.callRealMethod();
+                assertTrue(recorded);
+                if (outcome == StartOutcome.ROLLED_BACK) {
+                    throw new IllegalStateException("Start transaction rolled back");
+                }
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        throw new IllegalStateException("Lost start acknowledgement");
+                    }
+                });
+                return true;
+            }).when(tx).recordStart(eq(queued), eq(plan), any());
+        }
+        if (outcome == StartOutcome.ROLLED_BACK) {
+            assertThrows(IllegalStateException.class, () -> start.execute(queued, plan, request));
+            assertEquals("QUEUED", runRepository.findById(runId).orElseThrow().getStatus().name());
+            assertEquals(0, count("node_executions"));
+            assertTrue(discarded.get());
+            verify(acp, never()).prompt(any());
+            return;
+        }
+
+        var result = start.execute(queued, plan, request);
+        if (outcome == StartOutcome.STOPPED) {
+            assertTrue(result.isEmpty());
+            assertTrue(discarded.get());
+            assertEquals("STOPPING", runRepository.findById(runId).orElseThrow().getStatus().name());
+            assertEquals(0, count("node_executions"));
+            verify(acp, never()).prompt(any());
+        } else {
+            assertEquals("done", result.orElseThrow().result().text());
+            assertEquals(attemptId, result.orElseThrow().work().attemptId());
+            verify(acp).prompt(any());
+            assertFalse(discarded.get());
+            assertEquals(1, count("node_executions"));
+        }
+    }
+
+    enum StartOutcome { COMMITTED, COMMIT_ACK_LOST, ROLLED_BACK, STOPPED }
 
     private byte[] officeFile(Map<String, String> entries) throws Exception {
         var bytes = new ByteArrayOutputStream();

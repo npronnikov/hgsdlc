@@ -135,7 +135,9 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                 if (isReplyTurn(request) && !request.sessionId().equals(session.sessionId())) {
                     throw new AcpRuntimeException("ACP_SESSION_MISMATCH", "ACP loaded a different session ID");
                 }
-                request.clarificationTurn().onSessionReady().accept(session.sessionId());
+                if (!checkTrackedProcess) {
+                    request.clarificationTurn().onSessionReady().accept(session.sessionId());
+                }
             }
 
             AcpModelSelection modelSelection = selectModel(
@@ -148,7 +150,12 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
             String prompt = isReplyTurn(request) ? request.clarificationTurn().reply() : readPrompt(request);
             return new AcpPreparedTurn(session.sessionId(), modelSelection,
                     () -> sendNodePrompt(request, process, session.sessionId(), modelSelection, prompt, checkTrackedProcess),
-                    () -> flushNodeStderr(request, connection));
+                    () -> flushNodeStderr(request, connection),
+                    () -> {
+                        if (checkTrackedProcess) {
+                            processManager.stopPreparedProcess(process, "ACP attempt start did not send a prompt");
+                        }
+                    });
         } catch (RuntimeException failure) {
             flushNodeStderr(request, connection);
             throw failure;

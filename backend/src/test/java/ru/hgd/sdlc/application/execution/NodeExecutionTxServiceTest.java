@@ -30,7 +30,9 @@ class NodeExecutionTxServiceTest {
                 runRepository,
                 nodeExecutionRepository,
                 auditEventRepository,
-                new JsonPayloads(new ObjectMapper())
+                new JsonPayloads(new ObjectMapper()),
+                Mockito.mock(ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.class),
+                Mockito.mock(ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository.class)
         );
         UUID runId = UUID.randomUUID();
         UUID executionId = UUID.randomUUID();

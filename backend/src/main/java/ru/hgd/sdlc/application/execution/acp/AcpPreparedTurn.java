@@ -11,13 +11,20 @@ public final class AcpPreparedTurn implements AutoCloseable {
     private final AcpModelSelection modelSelection;
     private Supplier<AcpTurnResult> sendPrompt;
     private Runnable cleanup;
+    private final Runnable discard;
 
     public AcpPreparedTurn(String sessionId, AcpModelSelection modelSelection, Supplier<AcpTurnResult> sendPrompt,
             Runnable cleanup) {
+        this(sessionId, modelSelection, sendPrompt, cleanup, () -> {});
+    }
+
+    public AcpPreparedTurn(String sessionId, AcpModelSelection modelSelection, Supplier<AcpTurnResult> sendPrompt,
+            Runnable cleanup, Runnable discard) {
         this.sessionId = Objects.requireNonNull(sessionId);
         this.modelSelection = modelSelection;
         this.sendPrompt = Objects.requireNonNull(sendPrompt);
         this.cleanup = Objects.requireNonNull(cleanup);
+        this.discard = Objects.requireNonNull(discard);
     }
 
     public String sessionId() {
@@ -39,11 +46,18 @@ public final class AcpPreparedTurn implements AutoCloseable {
 
     @Override
     public synchronized void close() {
+        boolean unsent = sendPrompt != null;
         sendPrompt = null;
         if (cleanup != null) {
             Runnable release = cleanup;
             cleanup = null;
-            release.run();
+            try {
+                if (unsent) {
+                    discard.run();
+                }
+            } finally {
+                release.run();
+            }
         }
     }
 }

@@ -9,9 +9,13 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
+import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -24,6 +28,8 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -35,18 +41,119 @@ public class NodeExecutionTxService {
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ExecutionAuditEventRepository auditEventRepository;
     private final JsonPayloads jsonPayloads;
+    private final RunWorkerQueueRepository workerQueue;
+    private final ExecutionRunScheduleRepository schedules;
 
     public NodeExecutionTxService(
             ExecutionRunRepository runRepository,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ExecutionAuditEventRepository auditEventRepository,
-            JsonPayloads jsonPayloads
+            JsonPayloads jsonPayloads,
+            RunWorkerQueueRepository workerQueue,
+            ExecutionRunScheduleRepository schedules
     ) {
         this.runRepository = runRepository;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.auditEventRepository = auditEventRepository;
         this.jsonPayloads = jsonPayloads;
+        this.workerQueue = workerQueue;
+        this.schedules = schedules;
     }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean recordStart(RunWork work, AttemptPlan plan, SessionRef session) {
+        if (!workerQueue.lockForTransition(work, RunStatus.QUEUED)) {
+            return false;
+        }
+        var run = lockRun(work.runId());
+        if (run.getClearedAt() != null || run.getQueuedGateId() != null) {
+            return false;
+        }
+        var latest = nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), work.nodeId());
+        if (plan.attemptNo() != latest.map(NodeExecutionEntity::getAttemptNo).orElse(0) + 1
+                || latest.filter(attempt -> attempt.getStatus() == NodeExecutionStatus.RUNNING
+                        || attempt.getStatus() == NodeExecutionStatus.WAITING_GATE).isPresent()) {
+            return false;
+        }
+        if (run.usesPerAttemptCheckpoints() && (TextUtil.trimToNull(plan.checkpointRef()) == null
+                || TextUtil.trimToNull(plan.preAttemptSha()) == null || plan.checkpointCreatedAt() == null)) {
+            throw new ConflictException("Attempt checkpoint was not prepared");
+        }
+
+        Instant now = Instant.now();
+        var attempt = NodeExecutionEntity.builder()
+                .id(plan.attemptId()).runId(run.getId()).nodeId(work.nodeId()).nodeKind(plan.nodeKind())
+                .attemptNo(plan.attemptNo()).currentLine(run.usesPerAttemptCheckpoints() ? Boolean.TRUE : null)
+                .startedAt(now).status(NodeExecutionStatus.RUNNING)
+                .preAttemptSha(plan.preAttemptSha()).checkpointRef(plan.checkpointRef())
+                .preAttemptCreatedAt(plan.checkpointCreatedAt())
+                .build();
+        if (session != null) {
+            if (TextUtil.trimToNull(session.sessionId()) == null) {
+                throw new ConflictException("Attempt ACP session was not prepared");
+            }
+            if (run.getAiSessionMode() == AiSessionMode.SHARED_RUN_SESSION) {
+                String saved = TextUtil.trimToNull(run.getRunSessionId());
+                if (saved != null && !saved.equals(session.sessionId())) {
+                    throw new ConflictException("Prepared ACP session differs from the shared Run session");
+                }
+                run.setRunSessionId(session.sessionId());
+            }
+            run.setDebugNewSessionPending(false);
+            attempt.setAgentSessionId(session.sessionId());
+            attempt.setRequestedModel(session.requestedModel());
+            attempt.setEffectiveModel(session.effectiveModel());
+        } else if ("ai".equals(plan.nodeKind())) {
+            throw new ConflictException("Attempt ACP session was not prepared");
+        }
+        nodeExecutionRepository.save(attempt);
+        boolean firstStart = run.getStartedAt() == null;
+        if (firstStart) {
+            run.setStartedAt(now);
+        }
+        run.setStatus(RunStatus.RUNNING);
+        run.setQueuedAt(null);
+        run.setQueuedReason(null);
+        runRepository.save(run);
+        if (run.getScheduleId() != null) {
+            schedules.updateLastRunStatusIfLastRunMatches(run.getScheduleId(), run.getId(), "running", now);
+        }
+        if (firstStart) {
+            appendAuditInternal(run.getId(), null, null, AuditEvent.RUN_STARTED, ActorType.SYSTEM, "runtime", Map.of());
+        }
+        auditAttemptStarted(attempt);
+        if (session != null) {
+            auditSessionSelected(attempt, run.getAiSessionMode(), session.selectionReason());
+        }
+        return true;
+    }
+
+    /** Reads the exact committed start from the primary and rechecks ownership before external I/O. */
+    public Optional<RunWork> findCommittedStart(RunWork queued, AttemptPlan plan, SessionRef session) {
+        var owner = new Identity(queued.workerId(), queued.incarnationId());
+        return workerQueue.findOwnedRun(owner, queued.runId())
+                .filter(row -> row.status() == RunStatus.RUNNING)
+                .map(RunWorkerQueueRepository.OwnedRun::fence)
+                .filter(work -> work.resourceVersion() == queued.resourceVersion() + 1
+                        && queued.nodeId().equals(work.nodeId()) && plan.attemptId().equals(work.attemptId()))
+                .filter(work -> nodeExecutionRepository.findByIdAndRunId(work.attemptId(), work.runId())
+                        .filter(attempt -> attempt.getStatus() == NodeExecutionStatus.RUNNING
+                                && attempt.getAttemptNo() == plan.attemptNo()
+                                && plan.nodeKind().equals(attempt.getNodeKind())
+                                && Objects.equals(plan.checkpointRef(), attempt.getCheckpointRef())
+                                && Objects.equals(plan.preAttemptSha(), attempt.getPreAttemptSha())
+                                && (session == null || (session.sessionId().equals(attempt.getAgentSessionId())
+                                        && Objects.equals(session.requestedModel(), attempt.getRequestedModel())
+                                        && Objects.equals(session.effectiveModel(), attempt.getEffectiveModel()))))
+                        .isPresent())
+                .filter(work -> workerQueue.findOwnedRun(owner, work.runId())
+                        .filter(row -> row.status() == RunStatus.RUNNING && row.fence().equals(work)).isPresent());
+    }
+
+    public record AttemptPlan(UUID attemptId, String nodeKind, int attemptNo, String preAttemptSha,
+                              String checkpointRef, Instant checkpointCreatedAt) {}
+
+    public record SessionRef(String sessionId, String requestedModel, String effectiveModel, String selectionReason) {}
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public NodeExecutionEntity createNodeExecution(UUID runId, String nodeId, String nodeKind, int attemptNo) {
@@ -69,15 +176,7 @@ public class NodeExecutionTxService {
             run.setDebugNewSessionPending(false);
             runRepository.save(run);
         }
-        appendAuditInternal(
-                runId,
-                execution.getId(),
-                null,
-                "node_execution_started",
-                ActorType.SYSTEM,
-                "runtime",
-                Map.of("node_id", nodeId, "node_kind", nodeKind, "attempt_no", attemptNo)
-        );
+        auditAttemptStarted(execution);
         return execution;
     }
 
@@ -233,22 +332,7 @@ public class NodeExecutionTxService {
         execution.setRequestedModel(requestedModel);
         execution.setEffectiveModel(effectiveModel);
         nodeExecutionRepository.save(execution);
-        appendAuditInternal(
-                runId,
-                nodeExecutionId,
-                null,
-                "agent_session_selected",
-                ActorType.SYSTEM,
-                "runtime",
-                jsonPayloads.mapOf(
-                        "node_execution_id", nodeExecutionId,
-                        "session_mode", sessionMode == null ? null : sessionMode.apiValue(),
-                        "session_id", sessionId,
-                        "requested_model", requestedModel,
-                        "effective_model", effectiveModel,
-                        "model_selection_reason", selectionReason
-                )
-        );
+        auditSessionSelected(execution, sessionMode, selectionReason);
         return execution;
     }
 
@@ -281,6 +365,20 @@ public class NodeExecutionTxService {
             execution.setAgentSessionId(sessionId);
             nodeExecutionRepository.save(execution);
         }
+    }
+
+    private void auditAttemptStarted(NodeExecutionEntity attempt) {
+        appendAuditInternal(attempt.getRunId(), attempt.getId(), null, "node_execution_started", ActorType.SYSTEM,
+                "runtime", Map.of("node_id", attempt.getNodeId(), "node_kind", attempt.getNodeKind(),
+                        "attempt_no", attempt.getAttemptNo()));
+    }
+
+    private void auditSessionSelected(NodeExecutionEntity attempt, AiSessionMode sessionMode, String reason) {
+        appendAuditInternal(attempt.getRunId(), attempt.getId(), null, "agent_session_selected", ActorType.SYSTEM,
+                "runtime", jsonPayloads.mapOf("node_execution_id", attempt.getId(),
+                        "session_mode", sessionMode == null ? null : sessionMode.apiValue(),
+                        "session_id", attempt.getAgentSessionId(), "requested_model", attempt.getRequestedModel(),
+                        "effective_model", attempt.getEffectiveModel(), "model_selection_reason", reason));
     }
 
     private AuditEventEntity appendAuditInternal(
