@@ -1392,6 +1392,7 @@
       "reloadState": "Reload current state",
       "retry": "Retry original request",
       "conflict": "Review changed. Refresh before submitting a new decision. Your draft is preserved.",
+      "reworkConflict": "The data has changed. Refresh the page.",
       "transportError": "The request outcome is unknown. Retry the original request to recover it.",
       "loadFailed": "Unable to load or update review",
       "closedHistory": "Closed review history",

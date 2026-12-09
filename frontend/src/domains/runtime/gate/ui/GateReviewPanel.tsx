@@ -37,7 +37,9 @@ export function GateReviewPanel({ display = 'full', activeVerdict, onVerdictChan
   const [localVerdict, setLocalVerdict] = useState<ReviewVerdict | null>(null);
   const verdict = activeVerdict === undefined ? localVerdict : activeVerdict;
   const setVerdict = onVerdictChange ?? setLocalVerdict;
-  const { state, error, conflict, canRetry, submitting } = review;
+  const { state, error, conflict, reworkConflict, canRetry, submitting } = review;
+  const errorTitle = conflict ? (reworkConflict ? 'gate.review.reworkConflict' : 'gate.review.conflict')
+    : canRetry ? 'gate.review.transportError' : 'gate.review.loadFailed';
   const assigneeLabel = state && (state.assignee_roles ?? [state.assignee_role]).join(', ');
   const closed = isReviewClosed(state?.phase);
   const initialActor = state?.cycle?.initiated_by_display_name?.trim()
@@ -49,7 +51,7 @@ export function GateReviewPanel({ display = 'full', activeVerdict, onVerdictChan
       {(display !== 'feedback' || error || canRetry) && <Space direction="vertical" size={12} style={{ width: '100%' }}>
         {display === 'participants' && review.loading && <Spin size="small" />}
         {display !== 'participants' && error && <Alert type={conflict ? 'warning' : 'error'} showIcon
-          message={t(conflict ? 'gate.review.conflict' : canRetry ? 'gate.review.transportError' : 'gate.review.loadFailed')}
+          message={t(errorTitle)}
           description={error.message}
           action={<Button size="small" onClick={() => void review.refresh()} disabled={!!submitting}>{t('gate.review.reloadState')}</Button>} />}
         {display !== 'participants' && canRetry && <Button onClick={() => void review.retry()} loading={!!submitting}>{t('gate.review.retry')}</Button>}

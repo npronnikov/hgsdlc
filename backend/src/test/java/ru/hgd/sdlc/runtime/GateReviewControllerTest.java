@@ -820,7 +820,7 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
 
     private JsonNode readDiscussion() throws Exception {
         var response = mockMvc.perform(get("/api/runtime/gates/{gateId}/review-comments", gate.getId())
-                .queryParam("include_version", "true").header("Authorization", "Bearer " + poToken)).andReturn();
+                .header("X-Include-Discussion-Version", "true").header("Authorization", "Bearer " + poToken)).andReturn();
         assertEquals(200, response.getResponse().getStatus());
         return data(response);
     }

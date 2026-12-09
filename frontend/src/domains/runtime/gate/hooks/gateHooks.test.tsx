@@ -576,6 +576,8 @@ describe('useGate', () => {
 describe('useGate.reworkComments.test', () => {
 let comments: GateReviewComment[];
 let review = reviewFixture();
+let discussionVersion: string | null;
+let reworkConflict: boolean;
 beforeEach(() => {
   authState.user = { id: 'owner', roles: ['PLATFORM_OPERATOR'] };
   authState.token = 'token';
@@ -590,12 +592,21 @@ beforeEach(() => {
     author_user_id: 'qa', author_username: 'qa', author_role: 'QA', body: 'omit this reply', created_at: 'now', client_request_id: 'omit-reply' }] }),
   commentFixture({ id: 'excluded', body: 'do not send' }), generalCommentFixture()];
   review = reviewFixture();
+  discussionVersion = null;
+  reworkConflict = false;
   review.permissions.can_start_review = true;
   vi.mocked(apiRequest).mockReset();
   vi.mocked(apiRequest).mockImplementation(async (path, opts) => {
-    if (path === '/runtime/gates/gate-1/review-comments') return comments;
+    if (path === '/runtime/gates/gate-1/review-comments') {
+      const headers = opts?.headers as Record<string, string> | undefined;
+      return discussionVersion && headers?.['X-Include-Discussion-Version']
+        ? { discussion_version: discussionVersion, comments } : comments;
+    }
     if (path === '/runtime/gates/gate-1/review') return review;
-    if (opts?.method === 'POST') return review;
+    if (opts?.method === 'POST') {
+      if (reworkConflict) throw Object.assign(new Error('Discussion changed'), { status: 409 });
+      return review;
+    }
     if (path === '/runs/run-1') return { run_id: 'run-1', status: 'waiting_gate', ai_session_mode: 'shared_run_session',
       current_gate: { gate_id: 'gate-1', run_id: 'run-1', gate_kind: 'human_approval', status: 'awaiting_assignee_decision', resource_version: 3, payload: {} } };
     if (path === '/gates/gate-1/changes') return { git_changes: [], git_summary: { files_changed: 0, added_lines: 0, removed_lines: 0 } };
@@ -649,6 +660,28 @@ describe('useGate selected comment rework payloads', () => {
     expect(kind === 'direct' ? body.instruction : body.rework.instruction).toBe(expected);
     expect(kind === 'direct' ? body.review_comments_included : body.rework.review_comments_included).toBe(true);
   });
+  it.each(['direct', 'start'] as const)('sends the displayed discussion version and clears a conflicting %s rework draft', async (kind) => {
+    discussionVersion = 'a'.repeat(64);
+    reworkConflict = true;
+    const { result } = await setup();
+    act(() => {
+      result.current.setReworkInstruction('draft based on the displayed discussion');
+      result.current.reworkComments.toggleAll(false);
+    });
+
+    await act(async () => { await (kind === 'direct' ? result.current.requestRework() : result.current.startReviewRework()); });
+
+    const post = vi.mocked(apiRequest).mock.calls.find(([, opts]) => opts?.method === 'POST');
+    const body = JSON.parse(String(post?.[1]?.body));
+    expect(kind === 'direct' ? body : body.rework).toMatchObject({
+      expected_discussion_version: discussionVersion,
+      instruction: 'draft based on the displayed discussion',
+    });
+    expect(result.current.reworkInstruction).toBe('');
+    expect(result.current.reworkComments.allSelected).toBe(true);
+    expect(result.current.review.reworkConflict).toBe(true);
+  });
+
   it('does not accept general or malformed code comments as an instruction', async () => {
     comments = [generalCommentFixture(), commentFixture({ id: 'invalid', file_path: null }), generalCommentFixture({ id: 'general-2' })];
     const { result } = await setup();
@@ -871,7 +904,7 @@ function args(): UseGateActionsArgs {
     takeoverComment: '', takeoverExpectedRemoteHeadSha: '', takeoverStartMode: 'local',
     setTakeoverPanelMode: vi.fn(), refresh: vi.fn().mockResolvedValue(undefined), onResolved: vi.fn(),
     approvalReview: {
-      state, permissions: state.permissions, loading: false, error: null, conflict: false,
+      state, permissions: state.permissions, loading: false, error: null, conflict: false, reworkConflict: false,
       canRetry: false, submitting: null, canSend: true,
       refresh: vi.fn().mockResolvedValue(reviewFixture({ phase: 'APPROVED' })),
       handleConflict: vi.fn(), approve: vi.fn(), rework: vi.fn(), start: vi.fn(), decide: vi.fn(), retry: vi.fn(),

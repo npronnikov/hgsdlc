@@ -70,6 +70,7 @@ export interface UseGateActionsArgs {
   reworkComment: string;
   reworkInstruction: string;
   reviewCommentsIncluded?: boolean;
+  expectedDiscussionVersion?: string;
   effectiveKeepChanges: boolean;
   effectiveSessionPolicy: string;
   reworkDiscardBlocked: boolean;
@@ -128,6 +129,7 @@ export function useGateActions({
   reworkComment,
   reworkInstruction,
   reviewCommentsIncluded,
+  expectedDiscussionVersion,
   effectiveKeepChanges,
   effectiveSessionPolicy,
   reworkDiscardBlocked,
@@ -199,6 +201,7 @@ export function useGateActions({
       comment: reworkComment,
       instruction: reworkInstruction,
       reviewCommentsIncluded,
+      expectedDiscussionVersion,
       keepChanges: effectiveKeepChanges,
       sessionPolicy: effectiveSessionPolicy,
       reviewedArtifactVersionIds: [],
@@ -229,6 +232,7 @@ export function useGateActions({
     canSubmitRework,
     effectiveKeepChanges,
     effectiveSessionPolicy,
+    expectedDiscussionVersion,
     gateExpectedVersion,
     gateId,
     onResolved,

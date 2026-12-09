@@ -59,13 +59,14 @@ function orderedUnique(comments: GateReviewComment[]): GateReviewComment[] {
     .sort(chronological);
 }
 export function useGateReviewComments({ gateId, actorId, enabled, review, input, canSend, onSaved, onRefresh, onSourceRefresh, onConflict }: UseGateReviewCommentsArgs) {
-  const [comments, setComments] = useState<GateReviewComment[]>([]);
+  const [discussion, setDiscussion] = useState<{ comments: GateReviewComment[]; version?: string }>({ comments: [] });
+  const comments = discussion.comments;
   const currentComments = useRef<GateReviewComment[]>([]);
   const readVersion = useRef(0);
   const fetchedAuthors = useRef(new Map<string, { version: number; name: string | null | undefined }>());
-  const publishComments = useCallback((list: GateReviewComment[]) => {
+  const publishComments = useCallback((list: GateReviewComment[], version?: string) => {
     currentComments.current = list;
-    setComments(list);
+    setDiscussion({ comments: list, version });
   }, []);
   const preserveFetchedAuthor = <T extends GateReviewComment | GateReviewReply>(message: T, startedAt: number): T => {
     const fetched = fetchedAuthors.current.get(message.id);
@@ -114,7 +115,7 @@ export function useGateReviewComments({ gateId, actorId, enabled, review, input,
     const selection = epoch.current;
     const request = ++sequence.current;
     try {
-      const list = await loadGateReviewComments(gateId, signal);
+      const { comments: list, discussion_version: discussionVersion } = await loadGateReviewComments(gateId, signal);
       if (signal?.aborted || !valid(selection, gateId) || request !== sequence.current) return false;
       const version = ++readVersion.current;
       for (const root of list) {
@@ -125,7 +126,10 @@ export function useGateReviewComments({ gateId, actorId, enabled, review, input,
       const acceptedIds = new Set(accepted.current.map((comment) => comment.id));
       const merged = orderedUnique([...accepted.current, ...list]);
       accepted.current = merged.filter((comment) => acceptedIds.has(comment.id));
-      publishComments(merged);
+      const messageCount = (items: GateReviewComment[]) => items.reduce(
+        (count, root) => count + 1 + (root.replies?.length ?? 0), 0);
+      // A local acknowledgment may be newer than the fetch. Its combined view has no server version yet.
+      publishComments(merged, messageCount(merged) === messageCount(list) ? discussionVersion : undefined);
       setLoadError(null);
       return true;
     } catch (failure) {
@@ -341,6 +345,6 @@ export function useGateReviewComments({ gateId, actorId, enabled, review, input,
       body: { body: generalDraft.current, client_request_id: idempotencyHeader() } });
   };
   const retryGeneral = async () => replayAvailable && generalPending.current ? execute(generalPending.current) : false;
-  return { generalBody, setGeneralBody, generalError, generalSubmitting, generalCanRetry, generalSavedVersion, canCreateGeneral, saveGeneral, retryGeneral, replyCanRetry, retryReply, replyDrafts, replyErrors, replySubmitting, setReplyBody, saveReply, canCreateReply: canCreateMessage, canReply: discussionAllowed, comments, draft, sourceConflict, rebinding, rebindSource, cancelRebind, loading, error, loadError, submitting, conflict, canRetry, canCreate, refreshing, refreshFailed, refreshReview, open, setBody, close, save, retry, refresh, reload: load };
+  return { generalBody, setGeneralBody, generalError, generalSubmitting, generalCanRetry, generalSavedVersion, canCreateGeneral, saveGeneral, retryGeneral, replyCanRetry, retryReply, replyDrafts, replyErrors, replySubmitting, setReplyBody, saveReply, canCreateReply: canCreateMessage, canReply: discussionAllowed, comments, discussionVersion: discussion.version, draft, sourceConflict, rebinding, rebindSource, cancelRebind, loading, error, loadError, submitting, conflict, canRetry, canCreate, refreshing, refreshFailed, refreshReview, open, setBody, close, save, retry, refresh, reload: load };
 }
 export type UseGateReviewCommentsResult = ReturnType<typeof useGateReviewComments>;

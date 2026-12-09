@@ -80,7 +80,8 @@ export interface StartGateReviewRequest {
   initial_verdict: ReviewVerdict;
   comment?: string;
   rework?: { instruction: string; keep_changes: boolean; session_policy: string;
-    reviewed_artifact_version_ids?: string[]; review_comments_included?: boolean };
+    reviewed_artifact_version_ids?: string[]; review_comments_included?: boolean;
+    expected_discussion_version?: string };
   client_request_id: string;
 }
 export interface GateReviewDecisionRequest {

@@ -945,7 +945,7 @@ it('does not label an unselected file historical merely because another file is 
 
 describe('GateReviewPanel.test', () => {
 function hook(state: GateReview): UseGateReviewResult {
-  return { state, permissions: state.permissions, error: null, conflict: false, canRetry: false,
+  return { state, permissions: state.permissions, error: null, conflict: false, reworkConflict: false, canRetry: false,
     loading: false, submitting: null, canSend: true, refresh: vi.fn(), handleConflict: vi.fn(),
     approve: vi.fn(), rework: vi.fn(), start: vi.fn(), decide: vi.fn(), retry: vi.fn() };
 }

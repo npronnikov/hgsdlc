@@ -38,12 +38,14 @@ export function useGate({ runId, gateId, onResolved, onRefreshComments, onSource
   const actorId = `${token || ''}:${typeof user?.id === 'string' ? user.id : user?.username || ''}`;
   const run = useGateRun({ runId, gateId, onResolved });
   const commentsRef = useRef<UseGateReviewCommentsResult | null>(null);
+  const resetRework = useRef<() => void>(() => {});
   const refreshComments = useCallback(async (clearConflict = false) => {
     const updated = clearConflict ? await commentsRef.current?.refresh() : await commentsRef.current?.reload();
     if (updated) await onRefreshComments?.();
     return updated ?? false;
   }, [onRefreshComments]);
-  const review = useGateReview({ gateId, actorId, enabled: run.isApproval, onResolved, onRefreshComments: refreshComments });
+  const review = useGateReview({ gateId, actorId, enabled: run.isApproval, onResolved,
+    onRefreshComments: refreshComments, onReworkConflict: () => resetRework.current() });
   const inputDiscussionRef = useRef<{ identity: string; permissions: InputGatePermissions } | null>(null);
   const discussionIdentity = JSON.stringify([gateId, actorId]);
   if (inputDiscussionRef.current?.identity !== discussionIdentity) inputDiscussionRef.current = null;
@@ -91,6 +93,11 @@ export function useGate({ runId, gateId, onResolved, onRefreshComments, onSource
   });
 
   const reworkComments = useReworkComments({ gateId, actorId, comments: comments.comments, reviewerSlots: review.state?.slots });
+  resetRework.current = () => {
+    buffer.setReworkInstruction('');
+    buffer.setReworkComment('');
+    reworkComments.reset();
+  };
   const reworkInstructionPreview = composeCommentReworkInstruction(run.isInput ? composeReworkInstruction(buffer.reworkInstruction, buffer.reworkRequests) : buffer.reworkInstruction, reworkComments.comments, reworkComments.selectedIds,
       reworkComments.reasons, reworkComments.selectedReasonIds);
   const canSubmitRework = run.isApproval
@@ -108,6 +115,7 @@ export function useGate({ runId, gateId, onResolved, onRefreshComments, onSource
     reworkComment: run.isApproval ? '' : buffer.reworkComment,
     reworkInstruction: reworkInstructionPreview,
     reviewCommentsIncluded: true,
+    expectedDiscussionVersion: comments.discussionVersion,
     effectiveKeepChanges: buffer.effectiveKeepChanges,
     effectiveSessionPolicy: buffer.effectiveSessionPolicy,
     reworkDiscardBlocked: buffer.reworkDiscardBlocked,
@@ -187,6 +195,7 @@ export function useGate({ runId, gateId, onResolved, onRefreshComments, onSource
       ? review.start('REWORK', '', {
         instruction: reworkInstructionPreview,
         review_comments_included: true,
+        expected_discussion_version: comments.discussionVersion,
         keep_changes: buffer.effectiveKeepChanges,
         session_policy: buffer.effectiveSessionPolicy,
         reviewed_artifact_version_ids: [],

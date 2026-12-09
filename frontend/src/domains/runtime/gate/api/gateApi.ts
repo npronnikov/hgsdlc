@@ -111,6 +111,7 @@ export interface ReworkRequest {
   sessionPolicy: string;
   reviewedArtifactVersionIds?: string[];
   reviewCommentsIncluded?: boolean;
+  expectedDiscussionVersion?: string;
 }
 
 export function reworkGate(gateId: string, params: ReworkRequest, requestId?: string): Promise<GateActionReceipt> {
@@ -125,6 +126,7 @@ export function reworkGate(gateId: string, params: ReworkRequest, requestId?: st
       session_policy: params.sessionPolicy,
       reviewed_artifact_version_ids: params.reviewedArtifactVersionIds ?? [],
       review_comments_included: params.reviewCommentsIncluded,
+      expected_discussion_version: params.expectedDiscussionVersion,
     }),
   });
 }
@@ -201,8 +203,17 @@ export function extractArtifacts(gate: Gate | null): GateArtifact[] {
   return Array.isArray(list) ? (list as GateArtifact[]) : [];
 }
 
-export function loadGateReviewComments(gateId: string, signal?: AbortSignal): Promise<GateReviewComment[]> {
-  return apiRequest(`/runtime/gates/${gateId}/review-comments`, { signal });
+interface GateReviewDiscussion {
+  discussion_version?: string;
+  comments: GateReviewComment[];
+}
+
+export async function loadGateReviewComments(gateId: string, signal?: AbortSignal): Promise<GateReviewDiscussion> {
+  const discussion = await apiRequest<GateReviewDiscussion | GateReviewComment[]>(`/runtime/gates/${gateId}/review-comments`, {
+    signal,
+    headers: { 'X-Include-Discussion-Version': 'true' },
+  });
+  return Array.isArray(discussion) ? { comments: discussion } : discussion;
 }
 export function createGateReviewComment(gateId: string, command: CreateGateReviewCommentRequest, requestId: string): Promise<GateReviewComment> {
   return apiRequest(`/runtime/gates/${gateId}/review-comments`, {

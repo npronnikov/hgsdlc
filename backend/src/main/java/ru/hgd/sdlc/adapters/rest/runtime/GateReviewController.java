@@ -40,7 +40,7 @@ public class GateReviewController {
     }
     @GetMapping("/review-comments")
     public Object comments(@PathVariable UUID gateId,
-            @RequestParam(name = "include_version", defaultValue = "false") boolean includeVersion,
+            @RequestHeader(name = "X-Include-Discussion-Version", defaultValue = "false") boolean includeVersion,
             @AuthenticationPrincipal User actor) {
         if (!includeVersion) {
             return reviews.listComments(gateId, actor).stream().map(mapper::comment).toList();
