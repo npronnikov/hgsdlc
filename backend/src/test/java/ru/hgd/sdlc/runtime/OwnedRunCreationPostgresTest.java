@@ -50,6 +50,7 @@ import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
@@ -59,6 +60,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Regis
 import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
 import ru.hgd.sdlc.application.execution.service.AiClarificationGateService;
+import ru.hgd.sdlc.application.execution.service.CommandNodeExecutionService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
@@ -151,6 +153,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @SpyBean AiClarificationGateService clarifications;
     @SpyBean RevisitWorkspaceService revisitWorkspace;
     @SpyBean NodeExecutionTxService nodeTransactions;
+    @Autowired ExecutionNodeExecutionRepository attempts;
+    @Autowired CommandNodeExecutionService commandNodes;
     @Autowired CheckpointService checkpoints;
     @Autowired RunWorkspacePaths workspacePaths;
     @Autowired AutowireCapableBeanFactory beans;
@@ -727,6 +731,58 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     AND event_type IN ('node_execution_succeeded', 'transition_applied')
                     """, Integer.class, runId, attemptId));
         }
+    }
+
+    @Test
+    void ownedShellUsesTheExistingCommandHandlerOnlyAfterItsAttemptCommits() throws Exception {
+        flow = createPublishedFlow("owned-command", """
+                id: owned-command
+                version: "1.0"
+                canonical_name: owned-command@1.0
+                title: Owned command
+                status: published
+                start_node_id: build
+                nodes:
+                  - id: build
+                    title: Build
+                    type: command
+                    routing_type: static
+                    instruction: printf 'worker command' > owned-output.txt
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success: {transition: complete}
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """, "build").getCanonicalName();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        var run = runRepository.findById(runId).orElseThrow();
+        var node = objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class).getNodes().getFirst();
+        var candidate = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                .nodeId(queued.nodeId()).nodeKind("command").attemptNo(1).build();
+        var output = Path.of(run.getWorkspaceRoot()).resolve("main/owned-output.txt");
+
+        assertTrue(commandNodes.invokeOwned(queued, run, node, candidate).isEmpty());
+        assertFalse(Files.exists(output));
+        var checkpoint = checkpoints.preparePreAttemptCheckpoint(run, candidate);
+        var plan = new NodeExecutionTxService.AttemptPlan(candidate.getId(), "command", 1, checkpoint);
+        assertTrue(nodeTransactions.recordStart(queued, plan, null));
+        var started = nodeTransactions.findCommittedStart(queued, plan, null).orElseThrow();
+        var persisted = attempts.findByIdAndRunId(candidate.getId(), runId).orElseThrow();
+        var result = commandNodes.invokeOwned(started, runRepository.findById(runId).orElseThrow(), node, persisted)
+                .orElseThrow();
+        assertEquals("worker command", Files.readString(output));
+        assertTrue(state.completeOwnedNode(started, result.route(), result.stepSummaryJson()));
+        assertEquals("complete", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
+        assertTrue(commandNodes.invokeOwned(started, run, node, persisted).isEmpty());
+        assertEquals(1, count("node_executions"));
     }
 
     @ParameterizedTest

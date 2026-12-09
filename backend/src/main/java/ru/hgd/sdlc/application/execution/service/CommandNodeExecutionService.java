@@ -3,11 +3,17 @@ package ru.hgd.sdlc.application.execution.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.HandlerConfig;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -22,6 +28,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RevisitDecision;
 import ru.hgd.sdlc.domain.execution.ReworkSessionPolicy;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -32,8 +39,10 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 
 @Service
 public class CommandNodeExecutionService {
@@ -51,6 +60,8 @@ public class CommandNodeExecutionService {
     private final WorkspaceFs workspaceFs;
     private final RevisitOrchestrationService revisitOrchestrationService;
     private final ObjectMapper objectMapper;
+    private final RunWorkerQueueRepository workerQueue;
+    private final AcpProcessLifecyclePort acpProcesses;
 
     public CommandNodeExecutionService(
             InstructionTemplateRenderer instructionTemplateRenderer,
@@ -65,7 +76,9 @@ public class CommandNodeExecutionService {
             RunRepositoryWorkspaceService runRepositoryWorkspaceService,
             WorkspaceFs workspaceFs,
             RevisitOrchestrationService revisitOrchestrationService,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            RunWorkerQueueRepository workerQueue,
+            AcpProcessLifecyclePort acpProcesses
     ) {
         this.instructionTemplateRenderer = instructionTemplateRenderer;
         this.stepContextResolver = stepContextResolver;
@@ -80,105 +93,22 @@ public class CommandNodeExecutionService {
         this.workspaceFs = workspaceFs;
         this.revisitOrchestrationService = revisitOrchestrationService;
         this.objectMapper = objectMapper;
+        this.workerQueue = workerQueue;
+        this.acpProcesses = acpProcesses;
     }
 
     public boolean execute(RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
-        AttemptArtifactPolicy attemptArtifactPolicy = nodeExecutionSupportService.resolveAttemptArtifactPolicy(run, node, execution);
-        nodeExecutionSupportService.carryForwardRunScopedProducedArtifacts(run, node, execution, attemptArtifactPolicy);
-        List<Map<String, Object>> resolvedContext = nodeExecutionSupportService.resolveExecutionContext(run, node);
-        FlowModel flowModel = parseFlowSnapshot(run);
-        renderCommandTemplate(run, flowModel, node);
-        Path nodeExecutionDir = runWorkspacePaths.resolveNodeExecutionRoot(run, execution);
-        Path stdoutPath = nodeExecutionDir.resolve("command.stdout.log");
-        Path stderrPath = nodeExecutionDir.resolve("command.stderr.log");
-        auditTxService.appendAudit(
-                run.getId(),
-                execution.getId(),
-                null,
-                "command_invocation_started",
-                ActorType.SYSTEM,
-                "runtime",
-                jsonPayloads.mapOf("node_id", node.getId(), "execution_context", resolvedContext));
-
-        Map<String, Map<String, String>> beforeMutations = nodeExecutionSupportService.snapshotMutations(run, node.getExpectedMutations());
-        Map<String, Map<String, String>> beforeGlobProduced = nodeExecutionSupportService.snapshotGlobProducedArtifacts(
-                run,
-                execution,
-                node.getProducedArtifacts());
-        Map<String, String> beforeExplicitProduced = nodeExecutionSupportService.snapshotExplicitProducedArtifacts(
-                run,
-                execution,
-                node.getProducedArtifacts());
-        List<String> command = resolveCommandArgs(node);
-        CommandResult commandResult;
+        CommandOutput output;
         try {
-            commandResult = executeCommand(run, flowModel, node, command, stdoutPath, stderrPath);
+            output = invoke(run, node, execution, () -> !stepService.isRunCancelled(run.getId()));
         } catch (RunCancelledException ex) {
             nodeExecutionTxService.markNodeExecutionCancelled(run.getId(), execution.getId(), ex.getMessage());
             return false;
         }
-        if (stepService.isRunCancelled(run.getId())) {
-            nodeExecutionTxService.markNodeExecutionCancelled(run.getId(), execution.getId(), "Run cancelled by user");
-            return false;
-        }
-        nodeExecutionSupportService.materializeDeclaredArtifacts(
-                run, node, execution, NodeKind.COMMAND, commandResult, beforeExplicitProduced, attemptArtifactPolicy);
-        nodeExecutionSupportService.validateNodeOutputs(
-                run,
-                node,
-                execution,
-                beforeMutations,
-                beforeGlobProduced,
-                beforeExplicitProduced,
-                attemptArtifactPolicy
-        );
-        auditTxService.appendAudit(
-                run.getId(),
-                execution.getId(),
-                null,
-                "command_invocation_finished",
-                ActorType.SYSTEM,
-                "runtime",
-                jsonPayloads.mapOf(
-                        "exit_code", commandResult.exitCode(),
-                        "stdout_path", commandResult.stdoutPath(),
-                        "stderr_path", commandResult.stderrPath(),
-                        "stdout", TextUtil.truncate(commandResult.stdout(), 12000),
-                        "stderr", TextUtil.truncate(commandResult.stderr(), 12000)));
-
-        String stepSummaryJson = nodeExecutionSupportService.extractStepSummary(run, execution, commandResult.stdout());
+        String stepSummaryJson = output.stepSummaryJson();
+        String route = output.route();
         if (stepSummaryJson != null) {
-            nodeExecutionSupportService.validateStepSummaryOrThrow(stepSummaryJson, NodeKind.COMMAND, node.getId(), execution.getAttemptNo());
-        }
-        String route = nodeExecutionSupportService.extractStepSummaryRoute(stepSummaryJson);
-        if (stepSummaryJson != null) {
-            if (route == null) {
-                throw new RunStepService.NodeFailureException(
-                        "NODE_SUMMARY_VALIDATION_FAILED",
-                        "step-summary route is required for command node: " + node.getId(),
-                        false,
-                        jsonPayloads.mapOf(
-                                "node_id", node.getId(),
-                                "attempt", execution.getAttemptNo(),
-                                "required_field", "route"
-                        )
-                );
-            }
             HandlerConfig handler = node.getHandler(route);
-            if (handler == null) {
-                List<String> availableRoutes = new ArrayList<>(node.getHandlers().keySet());
-                auditTxService.appendAudit(
-                        run.getId(), execution.getId(), null,
-                        "transition_not_found", ActorType.SYSTEM, "runtime",
-                        jsonPayloads.mapOf("node_id", node.getId(), "requested_route", route, "available_routes", availableRoutes)
-                );
-                throw new RunStepService.NodeFailureException(
-                        "TRANSITION_NOT_FOUND",
-                        "Requested route not declared in flow: " + route + " on node " + node.getId(),
-                        false,
-                        jsonPayloads.mapOf("requested_route", route, "available_routes", availableRoutes)
-                );
-            }
             nodeExecutionTxService.markNodeExecutionSucceeded(run.getId(), execution.getId(), node.getId(), stepSummaryJson);
             Integer maxLoopCount = handler.getMaxLoopCount();
             if (maxLoopCount != null) {
@@ -231,6 +161,131 @@ public class CommandNodeExecutionService {
         stepService.applyTransition(run, execution, null, node.getHandlerTransition(TransitionName.ON_SUCCESS), TransitionName.ON_SUCCESS);
         return true;
     }
+
+    /** Executes an already committed attempt on its owner. The caller publishes the selected route. */
+    @Transactional(propagation = Propagation.NEVER)
+    public Optional<CommandOutput> invokeOwned(RunWork work, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+        if (work.attemptId() == null || !work.attemptId().equals(execution.getId())
+                || !work.runId().equals(run.getId()) || !work.runId().equals(execution.getRunId())
+                || !work.nodeId().equals(node.getId()) || !work.nodeId().equals(execution.getNodeId())
+                || run.getResourceVersion() != work.resourceVersion()
+                || execution.getStatus() != NodeExecutionStatus.RUNNING
+                || !NodeKind.COMMAND.equals(execution.getNodeKind()) || !isCurrentOwnedAttempt(work)) {
+            return Optional.empty();
+        }
+        acpProcesses.stop(work.runId(), "leave AI section for shell command");
+        if (!isCurrentOwnedAttempt(work)) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(invoke(run, node, execution, () -> isCurrentOwnedAttempt(work)));
+        } catch (RunCancelledException stopped) {
+            return Optional.empty();
+        }
+    }
+
+    private boolean isCurrentOwnedAttempt(RunWork work) {
+        return workerQueue.findOwnedRun(new Identity(work.workerId(), work.incarnationId()), work.runId())
+                .filter(row -> row.status() == RunStatus.RUNNING && work.equals(row.fence())).isPresent();
+    }
+
+    private CommandOutput invoke(RunEntity run, NodeModel node, NodeExecutionEntity execution,
+            BooleanSupplier stillCurrent) {
+        AttemptArtifactPolicy attemptArtifactPolicy = nodeExecutionSupportService.resolveAttemptArtifactPolicy(run, node, execution);
+        nodeExecutionSupportService.carryForwardRunScopedProducedArtifacts(run, node, execution, attemptArtifactPolicy);
+        List<Map<String, Object>> resolvedContext = nodeExecutionSupportService.resolveExecutionContext(run, node);
+        FlowModel flowModel = parseFlowSnapshot(run);
+        renderCommandTemplate(run, flowModel, node);
+        Path nodeExecutionDir = runWorkspacePaths.resolveNodeExecutionRoot(run, execution);
+        Path stdoutPath = nodeExecutionDir.resolve("command.stdout.log");
+        Path stderrPath = nodeExecutionDir.resolve("command.stderr.log");
+        auditTxService.appendAudit(
+                run.getId(),
+                execution.getId(),
+                null,
+                "command_invocation_started",
+                ActorType.SYSTEM,
+                "runtime",
+                jsonPayloads.mapOf("node_id", node.getId(), "execution_context", resolvedContext));
+
+        Map<String, Map<String, String>> beforeMutations = nodeExecutionSupportService.snapshotMutations(run, node.getExpectedMutations());
+        Map<String, Map<String, String>> beforeGlobProduced = nodeExecutionSupportService.snapshotGlobProducedArtifacts(
+                run,
+                execution,
+                node.getProducedArtifacts());
+        Map<String, String> beforeExplicitProduced = nodeExecutionSupportService.snapshotExplicitProducedArtifacts(
+                run,
+                execution,
+                node.getProducedArtifacts());
+        List<String> command = resolveCommandArgs(node);
+        CommandResult commandResult = executeCommand(run, flowModel, node, command, stdoutPath, stderrPath);
+        if (!stillCurrent.getAsBoolean()) {
+            throw new RunCancelledException("Run cancelled by user");
+        }
+        nodeExecutionSupportService.materializeDeclaredArtifacts(
+                run, node, execution, NodeKind.COMMAND, commandResult, beforeExplicitProduced, attemptArtifactPolicy);
+        nodeExecutionSupportService.validateNodeOutputs(
+                run,
+                node,
+                execution,
+                beforeMutations,
+                beforeGlobProduced,
+                beforeExplicitProduced,
+                attemptArtifactPolicy
+        );
+        auditTxService.appendAudit(
+                run.getId(),
+                execution.getId(),
+                null,
+                "command_invocation_finished",
+                ActorType.SYSTEM,
+                "runtime",
+                jsonPayloads.mapOf(
+                        "exit_code", commandResult.exitCode(),
+                        "stdout_path", commandResult.stdoutPath(),
+                        "stderr_path", commandResult.stderrPath(),
+                        "stdout", TextUtil.truncate(commandResult.stdout(), 12000),
+                        "stderr", TextUtil.truncate(commandResult.stderr(), 12000)));
+
+        String stepSummaryJson = nodeExecutionSupportService.extractStepSummary(run, execution, commandResult.stdout());
+        if (stepSummaryJson != null) {
+            nodeExecutionSupportService.validateStepSummaryOrThrow(stepSummaryJson, NodeKind.COMMAND, node.getId(), execution.getAttemptNo());
+        }
+        if (stepSummaryJson == null) {
+            return new CommandOutput(TransitionName.ON_SUCCESS, null);
+        }
+        String route = nodeExecutionSupportService.extractStepSummaryRoute(stepSummaryJson);
+        if (route == null) {
+            throw new RunStepService.NodeFailureException(
+                    "NODE_SUMMARY_VALIDATION_FAILED",
+                    "step-summary route is required for command node: " + node.getId(),
+                    false,
+                    jsonPayloads.mapOf(
+                            "node_id", node.getId(),
+                            "attempt", execution.getAttemptNo(),
+                            "required_field", "route"
+                    )
+            );
+        }
+        HandlerConfig handler = node.getHandler(route);
+        if (handler == null) {
+            List<String> availableRoutes = new ArrayList<>(node.getHandlers().keySet());
+            auditTxService.appendAudit(
+                    run.getId(), execution.getId(), null,
+                    "transition_not_found", ActorType.SYSTEM, "runtime",
+                    jsonPayloads.mapOf("node_id", node.getId(), "requested_route", route, "available_routes", availableRoutes)
+            );
+            throw new RunStepService.NodeFailureException(
+                    "TRANSITION_NOT_FOUND",
+                    "Requested route not declared in flow: " + route + " on node " + node.getId(),
+                    false,
+                    jsonPayloads.mapOf("requested_route", route, "available_routes", availableRoutes)
+            );
+        }
+        return new CommandOutput(route, stepSummaryJson);
+    }
+
+    public record CommandOutput(String route, String stepSummaryJson) {}
 
     private List<String> resolveCommandArgs(NodeModel node) {
         var spec = node.getCommandSpec();

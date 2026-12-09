@@ -72,7 +72,9 @@ class CommandNodeExecutionServiceTest {
                 runRepositoryWorkspaceService,
                 workspaceFs,
                 revisitOrchestrationService,
-                new ObjectMapper()
+                new ObjectMapper(),
+                null,
+                null
         );
     }
 
