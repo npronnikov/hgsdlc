@@ -77,7 +77,7 @@ class WorkerRegistryPostgresTest {
         try (var connection = dataSource.getConnection(); var resources = new ClassLoaderResourceAccessor()) {
             var database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(connection));
             new Liquibase("db/changelog/009-idempotency.sql", resources, database).update(new Contexts());
-            new Liquibase(SCHEMA, resources, database).update(new Contexts(), new LabelExpression("!run-owner and !run-input-files"));
+            new Liquibase(SCHEMA, resources, database).update(new Contexts(), new LabelExpression("!run-owner and !run-input-files and !run-pending-gate"));
         }
     }
 

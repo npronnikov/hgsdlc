@@ -18,6 +18,8 @@ public class OwnedRunStartupRecovery {
     private final RunWorkerQueueRepository queue;
     private final RunStateTxService state;
     private final PublishPipelineTxService publish;
+    private final OwnedGateInputApplier gateInputs;
+    private final OwnedGateInputTransitions gateInputTransitions;
 
     /** Invoked by the registration session after the previous generation's writers have exited. */
     public boolean reconcileBeforeReady(Identity worker) {
@@ -25,9 +27,11 @@ public class OwnedRunStartupRecovery {
         while (true) {
             var runs = queue.findInterruptedRuns(worker, afterRunId, PAGE_SIZE);
             for (var run : runs) {
-                boolean reconciled = run.status() == RunStatus.WAITING_PUBLISH
-                        ? publish.interruptOwnedPublish(run.fence())
-                        : state.reconcileInterruptedOwnedExecution(run.fence(), run.status());
+                boolean reconciled = switch (run.status()) {
+                    case WAITING_PUBLISH -> publish.interruptOwnedPublish(run.fence());
+                    case STOPPING -> gateInputTransitions.finishStop(run.fence(), gateInputs.observeForStop(run.fence()));
+                    default -> state.reconcileInterruptedOwnedExecution(run.fence(), run.status());
+                };
                 if (!reconciled) {
                     return false;
                 }

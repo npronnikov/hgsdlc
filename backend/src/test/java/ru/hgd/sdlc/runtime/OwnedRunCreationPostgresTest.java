@@ -82,6 +82,7 @@ import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.project.service.ProjectLaunchProfileService;
 import ru.hgd.sdlc.application.settings.mcp.CreateMcpServerSettingCommand;
 import ru.hgd.sdlc.application.settings.mcp.McpSettingsService;
+import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -153,6 +154,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired WorkerRegistryRepository registry;
     @Autowired RunWorkerQueueRepository queue;
     @SpyBean RunWorkspaceBootstrap bootstrap;
+    @SpyBean WorkspacePort workspace;
     @SpyBean RunStateTxService state;
     @Autowired OwnedRunWorkspacePreparation preparation;
     @Autowired OwnedRunStartupRecovery startupRecovery;
@@ -1256,12 +1258,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         submission.put("comment", "modified body");
         assertEquals(409, submitInput.call().getResponse().getStatus());
 
-        var prior = registry.findByWorkerId(worker.workerId()).orElseThrow().registration();
-        var replacement = new Identity(worker.workerId(), UUID.randomUUID());
-        assertTrue(registry.replaceStarting(new Registration(replacement, prior.endpoint(), prior.workspaceRoot(),
-                prior.executionProfileKey(), prior.capacity()), worker.incarnationId()));
-        jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = 17 WHERE worker_id = ?", worker.workerId());
-        assertTrue(registry.markReady(replacement, 17));
+        var replacement = replaceOwnedInputWorker(worker);
         var pending = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
         assertTrue(steps.processOwnedExecutionStep(pending, null, null));
         assertFalse(steps.processOwnedExecutionStep(pending, null, null));
@@ -1280,6 +1277,209 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     private enum InputGateScenario {
         RUN_SCOPE, PROJECT_FILE, SKIPPED
+    }
+
+    @ParameterizedTest
+    @EnumSource(InputInterruption.class)
+    void ownedInputPreservesItsCommandAndKnownFilesAcrossFailure(InputInterruption interruption) throws Exception {
+        var fixture = prepareTwoOwnedInputFiles();
+        var runId = fixture.runId();
+        var gateId = fixture.gateId();
+        var work = queue.findOwnedRun(fixture.worker(), runId).orElseThrow().fence();
+        boolean stop = interruption == InputInterruption.STOP || interruption == InputInterruption.RESTART_DURING_STOP;
+        if (interruption == InputInterruption.UNSUPPORTED_SCHEMA) {
+            var payload = gatePayload(gateId);
+            ((com.fasterxml.jackson.databind.node.ObjectNode) payload.path("worker_commands").get(0))
+                    .put("schema_version", 99);
+            jdbcTemplate.update("UPDATE gate_instances SET payload_json = ? WHERE id = ?", payload.toString(), gateId);
+            assertFalse(steps.processOwnedExecutionStep(work, null, null));
+            assertEquals("draft one", Files.readString(fixture.first()));
+            assertEquals("draft two", Files.readString(fixture.second()));
+            assertEquals(gateId, jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?",
+                    UUID.class, runId));
+            assertEquals(1, jdbcTemplate.queryForObject("""
+                    SELECT count(*) FROM audit_events WHERE run_id = ? AND event_type = 'gate_worker_command_blocked'
+                        AND payload_json LIKE '%UNSUPPORTED_SCHEMA_VERSION%'
+                    """, Integer.class, runId));
+            return;
+        }
+
+        doAnswer(call -> {
+            var prepared = (WorkspacePort.PreparedAtomicWrite) call.callRealMethod();
+            return new WorkspacePort.PreparedAtomicWrite() {
+                @Override
+                public void replace() throws java.io.IOException {
+                    prepared.replace();
+                    if (stop) {
+                        try {
+                            mockMvc.perform(post("/api/runs/{runId}/cancel", runId)
+                                            .header("Authorization", "Bearer " + token))
+                                    .andExpect(status().isAccepted());
+                        } catch (Exception failure) {
+                            throw new AssertionError(failure);
+                        }
+                    } else {
+                        throw new java.io.IOException("Simulated interruption after the first atomic replacement");
+                    }
+                }
+
+                @Override
+                public void close() throws java.io.IOException {
+                    prepared.close();
+                }
+            };
+        }).when(workspace).prepareAtomicWrite(eq(fixture.first()), any(byte[].class));
+
+        if (stop) {
+            assertFalse(steps.processOwnedExecutionStep(work, null, null));
+            assertEquals("STOPPING", runRepository.findById(runId).orElseThrow().getStatus().name());
+            if (interruption == InputInterruption.RESTART_DURING_STOP) {
+                var replacement = startOwnedInputWorker(fixture.worker());
+                assertTrue(startupRecovery.reconcileBeforeReady(replacement));
+                assertTrue(registry.markReady(replacement, 17));
+            } else {
+                var stopping = queue.findOwnedRun(fixture.worker(), runId).orElseThrow().fence();
+                var processControl = mock(AcpProcessLifecyclePort.class);
+                new OwnedRunStopHandler(Runnable::run, (fence, timeout) -> true, processControl, stops,
+                        Duration.ofSeconds(1)).accept(stopping);
+            }
+            assertEquals("CANCELLED", runRepository.findById(runId).orElseThrow().getStatus().name());
+            assertEquals("received one", Files.readString(fixture.first()));
+            assertEquals("draft two", Files.readString(fixture.second()));
+            assertNull(jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, runId));
+            var finalCommand = gatePayload(gateId).path("worker_commands").get(0);
+            assertEquals("CANCELLED", finalCommand.path("status").asText());
+            assertEquals(List.of("APPLIED", "PENDING"), objectMapper.convertValue(
+                    finalCommand.path("file_outcomes"), new com.fasterxml.jackson.core.type.TypeReference<List<JsonNode>>() {})
+                    .stream().map(item -> item.path("status").asText()).toList());
+            return;
+        }
+
+        assertThrows(java.io.UncheckedIOException.class, () -> steps.processOwnedExecutionStep(work, null, null));
+        assertEquals("received one", Files.readString(fixture.first()));
+        assertEquals("draft two", Files.readString(fixture.second()));
+        assertEquals("ACCEPTED", gatePayload(gateId).path("worker_commands").get(0).path("status").asText());
+        assertEquals(gateId, jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?",
+                UUID.class, runId));
+
+        boolean conflict = interruption == InputInterruption.CONFLICT;
+        if (conflict) {
+            Files.writeString(fixture.second(), "unrelated edit");
+        }
+        var replacement = replaceOwnedInputWorker(fixture.worker());
+        var resumed = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
+        assertTrue(steps.processOwnedExecutionStep(resumed, null, null));
+        verify(workspace).prepareAtomicWrite(eq(fixture.first()), any(byte[].class));
+        assertEquals("received one", Files.readString(fixture.first()));
+        assertEquals(conflict ? "unrelated edit" : "received two", Files.readString(fixture.second()));
+        assertNull(jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, runId));
+        var payload = gatePayload(gateId);
+        assertEquals(conflict ? "CONFLICT" : "APPLIED", payload.path("worker_commands").get(0).path("status").asText());
+        assertEquals(conflict ? "WAITING_GATE" : "QUEUED", runRepository.findById(runId).orElseThrow().getStatus().name());
+        if (conflict) {
+            assertEquals("unrelated edit", payload.path("human_input_artifacts").get(1).path("content").asText());
+            assertEquals("CONFLICT", payload.path("worker_commands").get(0).path("file_outcomes")
+                    .get(1).path("status").asText());
+        }
+    }
+
+    private TwoInputFiles prepareTwoOwnedInputFiles() throws Exception {
+        flow = createPublishedFlow("owned-two-inputs", """
+                id: owned-two-inputs
+                version: "1.0"
+                canonical_name: owned-two-inputs@1.0
+                title: Two owned inputs
+                status: published
+                start_node_id: prepare
+                failure_node_id: complete
+                nodes:
+                  - id: prepare
+                    title: Prepare both answers
+                    type: command
+                    instruction: |
+                      printf 'draft one' > one.txt
+                      printf 'draft two' > two.txt
+                    execution_context: []
+                    produced_artifacts:
+                      - {scope: run, path: one.txt, required: true}
+                      - {scope: run, path: two.txt, required: true}
+                    expected_mutations: []
+                    on_success: {transition: input}
+                  - id: input
+                    title: Answer
+                    type: human_input
+                    instruction: Fill both answers.
+                    allowed_roles: [FLOW_CONFIGURATOR]
+                    execution_context:
+                      - {type: artifact_ref, node_id: prepare, path: one.txt, scope: run,
+                         required: true, modifiable: true, transfer_mode: by_ref}
+                      - {type: artifact_ref, node_id: prepare, path: two.txt, scope: run,
+                         required: true, modifiable: true, transfer_mode: by_ref}
+                    produced_artifacts:
+                      - {scope: run, path: one.txt, required: true}
+                      - {scope: run, path: two.txt, required: true}
+                    expected_mutations: []
+                    on_submit: {transition: complete}
+                    on_rework: {transition: prepare}
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """, "prepare").getCanonicalName();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        for (String phase : List.of("prepare", "input")) {
+            var ready = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+            assertEquals(phase, ready.nodeId());
+            assertTrue(steps.processOwnedExecutionStep(ready, null, null));
+        }
+        var gate = jdbcTemplate.queryForMap("""
+                SELECT id, resource_version FROM gate_instances WHERE run_id = ? AND gate_kind = 'HUMAN_INPUT'
+                """, runId);
+        var gateId = (UUID) gate.get("id");
+        var submission = objectMapper.createObjectNode()
+                .put("expected_gate_version", ((Number) gate.get("resource_version")).longValue());
+        var files = submission.putArray("artifacts");
+        for (String name : List.of("one", "two")) {
+            String answer = "received " + name;
+            files.addObject().put("artifact_key", name).put("path", name + ".txt").put("scope", "run")
+                    .put("content_base64", Base64.getEncoder().encodeToString(answer.getBytes(StandardCharsets.UTF_8)));
+        }
+        mockMvc.perform(post("/api/gates/{gateId}/submit-input", gateId)
+                        .header("Authorization", "Bearer " + token).header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType("application/json").content(submission.toString()))
+                .andExpect(status().isAccepted());
+        Path root = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot()).resolve("main");
+        return new TwoInputFiles(worker, runId, gateId, root.resolve("one.txt"), root.resolve("two.txt"));
+    }
+
+    private Identity replaceOwnedInputWorker(Identity worker) {
+        var replacement = startOwnedInputWorker(worker);
+        assertTrue(registry.markReady(replacement, 17));
+        return replacement;
+    }
+
+    private Identity startOwnedInputWorker(Identity worker) {
+        var prior = registry.findByWorkerId(worker.workerId()).orElseThrow().registration();
+        var replacement = new Identity(worker.workerId(), UUID.randomUUID());
+        assertTrue(registry.replaceStarting(new Registration(replacement, prior.endpoint(), prior.workspaceRoot(),
+                prior.executionProfileKey(), prior.capacity()), worker.incarnationId()));
+        jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = 17 WHERE worker_id = ?", worker.workerId());
+        return replacement;
+    }
+
+    private JsonNode gatePayload(UUID gateId) throws Exception {
+        return objectMapper.readTree(jdbcTemplate.queryForObject("SELECT payload_json FROM gate_instances WHERE id = ?",
+                String.class, gateId));
+    }
+
+    private record TwoInputFiles(Identity worker, UUID runId, UUID gateId, Path first, Path second) {}
+
+    private enum InputInterruption {
+        RETRY, CONFLICT, STOP, RESTART_DURING_STOP, UNSUPPORTED_SCHEMA
     }
 
     @Test

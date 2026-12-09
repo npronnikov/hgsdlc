@@ -35,6 +35,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.nio.file.Path;
@@ -67,7 +68,58 @@ public class OwnedGateInputTransitions {
             return Optional.empty();
         }
         var gate = gates.findById(gateId).orElseThrow(() -> new ConflictException("The pending Gate is missing"));
-        return Optional.of(loadPending(work, gate));
+        return Optional.of(loadPending(work, gate, RunStatus.QUEUED));
+    }
+
+    @Transactional(readOnly = true)
+    public PendingInput readForStop(RunWork work, UUID gateId) {
+        var gate = gates.findById(gateId).orElseThrow(() -> new ConflictException("The pending Gate is missing"));
+        return loadPending(work, gate, RunStatus.STOPPING);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean finishStop(RunWork work, Optional<StoppedInput> observation) {
+        if (!queue.lockForTransition(work, RunStatus.STOPPING)) {
+            return false;
+        }
+        var gateId = inputs.pendingGateId(work.runId());
+        var run = runs.findById(work.runId()).orElseThrow(() -> new ConflictException("The stopping Run is missing"));
+        if (gateId.isPresent()) {
+            var captured = observation.filter(item -> gateId.get().equals(item.gateId()));
+            if (captured.isEmpty()) {
+                return false;
+            }
+            finishStoppedInput(run, captured.get());
+        }
+        state.completeOwnedStop(run, work.workerId());
+        return true;
+    }
+
+    private void finishStoppedInput(RunEntity run, StoppedInput observation) {
+        var gate = gates.findByIdForUpdate(observation.gateId())
+                .filter(row -> run.getId().equals(row.getRunId()) && row.getGateKind() == GateKind.HUMAN_INPUT)
+                .orElseThrow(() -> new ConflictException("The pending Gate no longer matches the Run"));
+        var snapshot = readPayload(gate);
+        if (snapshot.isPresent()) {
+            var payload = snapshot.get();
+            for (var entry : acceptedEntries(payload)) {
+                if (observation.commandId() == null
+                        || observation.commandId().equals(entry.path("command_id").asText(null))) {
+                    entry.put("status", "CANCELLED");
+                    entry.put("finished_at", Instant.now().toString());
+                    entry.set("file_outcomes", fileOutcomes(observation.files()));
+                    if (observation.issue() != null) {
+                        entry.put("file_outcomes_issue", observation.issue());
+                    }
+                }
+            }
+            gate.setPayloadJson(json.toJson(payload));
+            gates.save(gate);
+        }
+        clearPending(run, gate);
+        audit.appendAuditInCurrentTransaction(run.getId(), gate.getNodeExecutionId(), gate.getId(),
+                "gate_input_cancelled", ActorType.SYSTEM, "runtime",
+                json.mapOf("command_id", observation.commandId(), "file_outcomes_issue", observation.issue()));
     }
 
     public boolean isCurrent(RunWork work, UUID gateId) {
@@ -121,9 +173,7 @@ public class OwnedGateInputTransitions {
         var payload = current.payload();
         current.entry().put("status", outcome);
         current.entry().put("finished_at", Instant.now().toString());
-        current.entry().set("file_outcomes", objectMapper.valueToTree(observations.stream()
-                .map(item -> json.mapOf("workspace_path", item.workspacePath(), "sha256", item.sha256(),
-                        "status", item.status())).toList()));
+        current.entry().set("file_outcomes", fileOutcomes(observations));
         current.entry().set("errors", objectMapper.valueToTree(errors));
         for (var artifact : payload.path("human_input_artifacts")) {
             for (var observed : observations) {
@@ -146,6 +196,12 @@ public class OwnedGateInputTransitions {
         state.saveGateRunState(run, gate, "gate_input_unapplied", ActorType.SYSTEM, "runtime",
                 Map.of("command_id", expected.commandId(), "outcome", outcome));
         return true;
+    }
+
+    private JsonNode fileOutcomes(List<FileObservation> observations) {
+        return objectMapper.valueToTree(observations.stream()
+                .map(item -> json.mapOf("workspace_path", item.workspacePath(), "sha256", item.sha256(),
+                        "status", item.status())).toList());
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -180,16 +236,16 @@ public class OwnedGateInputTransitions {
         if (!inputs.lockAttempt(work.runId(), work.attemptId())) {
             return Optional.empty();
         }
-        var pending = loadPending(work, gate);
+        var pending = loadPending(work, gate, RunStatus.QUEUED);
         if (!pending.command().equals(expected)) {
             return Optional.empty();
         }
         return Optional.of(pending);
     }
 
-    private PendingInput loadPending(RunWork work, GateInstanceEntity gate) {
+    private PendingInput loadPending(RunWork work, GateInstanceEntity gate, RunStatus expectedStatus) {
         var run = runs.findById(work.runId()).orElseThrow(() -> new ConflictException("The pending Run is missing"));
-        if (run.getResourceVersion() != work.resourceVersion() || run.getStatus() != RunStatus.QUEUED
+        if (run.getResourceVersion() != work.resourceVersion() || run.getStatus() != expectedStatus
                 || !run.getId().equals(gate.getRunId()) || !work.nodeId().equals(gate.getNodeId())
                 || !Objects.equals(work.attemptId(), gate.getNodeExecutionId()) || gate.getGateKind() != GateKind.HUMAN_INPUT
                 || (gate.getStatus() != GateStatus.AWAITING_INPUT && gate.getStatus() != GateStatus.FAILED_VALIDATION)) {
@@ -200,16 +256,9 @@ public class OwnedGateInputTransitions {
                         && NodeKind.HUMAN_INPUT.equals(row.getNodeKind()))
                 .orElseThrow(() -> new ConflictException("The pending input attempt no longer matches the Run"));
 
-        JsonNode value = json.parse(gate.getPayloadJson(), JsonNode.class);
-        if (!(value instanceof ObjectNode payload) || !payload.path("worker_commands").isArray()) {
-            throw new BlockedCommand(null, "INVALID_GATE_COMMAND");
-        }
-        List<ObjectNode> accepted = new java.util.ArrayList<>();
-        for (var entry : payload.path("worker_commands")) {
-            if (entry instanceof ObjectNode command && "ACCEPTED".equals(command.path("status").asText())) {
-                accepted.add(command);
-            }
-        }
+        var payload = readPayload(gate).filter(item -> item.path("worker_commands").isArray())
+                .orElseThrow(() -> new BlockedCommand(null, "INVALID_GATE_COMMAND"));
+        var accepted = acceptedEntries(payload);
         if (accepted.size() != 1) {
             throw new BlockedCommand(null, "INVALID_GATE_COMMAND");
         }
@@ -232,13 +281,33 @@ public class OwnedGateInputTransitions {
                 || !run.getId().equals(command.runId()) || !gate.getId().equals(command.gateId())
                 || !attempt.getId().equals(command.attemptId()) || command.actorId() == null
                 || command.acceptedAt() == null || command.files().isEmpty()
-                || command.expectedRunVersion() + 1 != run.getResourceVersion()
+                || command.expectedRunVersion() + (expectedStatus == RunStatus.STOPPING ? 2 : 1)
+                        != run.getResourceVersion()
                 || command.expectedGateVersion() + 1 != gate.getResourceVersion()
                 || command.expectedAttemptVersion() != attempt.getResourceVersion()) {
             throw new BlockedCommand(commandId, "INVALID_GATE_COMMAND");
         }
         var node = gatePolicy.requireNode(gatePolicy.parseFlowSnapshot(run), work.nodeId());
         return new PendingInput(run, gate, attempt, node, payload, entry, command);
+    }
+
+    private Optional<ObjectNode> readPayload(GateInstanceEntity gate) {
+        try {
+            var value = json.parse(gate.getPayloadJson(), JsonNode.class);
+            return value instanceof ObjectNode payload ? Optional.of(payload) : Optional.empty();
+        } catch (ValidationException invalid) {
+            return Optional.empty();
+        }
+    }
+
+    private List<ObjectNode> acceptedEntries(ObjectNode payload) {
+        var accepted = new java.util.ArrayList<ObjectNode>();
+        for (var entry : payload.path("worker_commands")) {
+            if (entry instanceof ObjectNode command && "ACCEPTED".equals(command.path("status").asText())) {
+                accepted.add(command);
+            }
+        }
+        return accepted;
     }
 
     private void clearPending(RunEntity run, GateInstanceEntity gate) {
@@ -253,6 +322,13 @@ public class OwnedGateInputTransitions {
     public record AppliedFile(String artifactKey, Path path, String sha256, long size) {}
 
     public record FileObservation(String workspacePath, String sha256, String status, String displayedContent) {}
+
+    public record StoppedInput(UUID gateId, String commandId, List<FileObservation> files, String issue) {
+        public StoppedInput {
+            files = List.copyOf(files);
+        }
+    }
+
 
     public static final class BlockedCommand extends RuntimeException {
         private final String commandId;
