@@ -109,6 +109,7 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
             payload.remove(HumanApprovalContract.KEY);
             payload.remove(GateFinalizationIntent.PAYLOAD_KEY);
             payload.remove("worker_commands");
+            payload.remove(GateReviewCommentContextSnapshot.PAYLOAD_KEY);
             String actorType = (String) payload.get("decision_actor_type");
             String actorId = (String) payload.get("decision_actor_id");
             if (gate.getStatus() == GateStatus.APPROVED
@@ -151,6 +152,10 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
         return reviews.acceptOwnedReviewDecision(gateId, command, actor);
     }
 
+    @Override public String confirmCommentContext(UUID gateId, CreateGateReviewCommentCommand selection, User actor) {
+        return commentService.confirmContext(gateId, selection, actor);
+    }
+
     @Override public GateReviewCommentResult createComment(UUID id, CreateGateReviewCommentCommand command, User actor) {
         return commentResults.comment(commentService.create(id, command, actor));
     }
@@ -166,7 +171,7 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
     public GateReviewDiscussionResult readDiscussion(UUID gateId, User actor) {
         var messages = commentService.list(gateId, actor);
         return new GateReviewDiscussionResult(discussionSnapshot.version(gateId, messages),
-                commentResults.comments(messages));
+                commentResults.comments(messages), commentService.requiresConfirmedContext());
     }
 
     @Override public boolean requireDecisionAccess(UUID gateId, User actor) {

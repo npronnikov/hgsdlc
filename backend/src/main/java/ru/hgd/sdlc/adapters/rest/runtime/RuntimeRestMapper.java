@@ -536,6 +536,7 @@ public class RuntimeRestMapper {
         var payload = new LinkedHashMap<>(stored);
         Object workerCommands = payload.remove("worker_commands");
         payload.remove("finalization_intent");
+        payload.remove("confirmed_comment_contexts");
         UUID latestCommand = null;
         if (workerCommands instanceof List<?> entries && !entries.isEmpty()
                 && entries.getLast() instanceof Map<?, ?> entry && entry.get("command_id") instanceof String id) {

@@ -283,6 +283,30 @@ public class GateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void confirmCommentContext(UUID runId, UUID gateId, String signature,
+            ru.hgd.sdlc.application.execution.support.GateReviewCommentContextSnapshot.ConfirmedSelection proof,
+            java.util.function.BiConsumer<RunEntity, GateInstanceEntity> requireWritable) {
+        var run = lockRunForGateChange(runId);
+        var gate = gateInstanceRepository.findByIdForUpdate(gateId).filter(current -> runId.equals(current.getRunId()))
+                .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
+        requireWritable.accept(run, gate);
+        var payload = jsonPayloads.parse(gate.getPayloadJson(), com.fasterxml.jackson.databind.JsonNode.class);
+        if (!(payload instanceof com.fasterxml.jackson.databind.node.ObjectNode object)) {
+            throw new ConflictException("Gate payload is not available");
+        }
+        String key = ru.hgd.sdlc.application.execution.support.GateReviewCommentContextSnapshot.PAYLOAD_KEY;
+        if (!object.has(key)) object.putObject(key);
+        if (!(object.get(key) instanceof com.fasterxml.jackson.databind.node.ObjectNode contexts)) {
+            throw new ConflictException("Confirmed comment contexts have an invalid format");
+        }
+        if (!contexts.has(signature)) {
+            contexts.set(signature, jsonPayloads.parse(jsonPayloads.toJson(proof), com.fasterxml.jackson.databind.JsonNode.class));
+            gate.setPayloadJson(jsonPayloads.toJson(object));
+            gateInstanceRepository.save(gate);
+        }
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public long persistReviewBaseline(
             UUID gateId,
             long expectedResourceVersion,

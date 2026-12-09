@@ -121,6 +121,15 @@ public class OwnedGateAdmission {
                 () -> lockGate(gateId), locked -> acceptReworkLocked(locked, command, user));
     }
 
+    <T> T acceptDiscussionMessage(UUID gateId, String operation, UUID requestId, User user, Object command,
+            Class<T> responseType, Runnable requireAccess, Function<LockedGate, T> save) {
+        String scope = "owned_gate_" + operation + ":" + gateId + ":" + user.getId();
+        String hash = idempotency.hashPayload(Map.of("gate_id", gateId, "message", command));
+        var request = new OperationGateway.Request<>(requestId.toString(), scope, hash, responseType);
+        return gateway.command(request, requireAccess, () -> lockGate(gateId),
+                locked -> new OperationGateway.Response<>(200, save.apply(locked))).body();
+    }
+
     OperationGateway.Response<GateReviewVoteReceipt> acceptReviewVote(UUID gateId, SubmitGateReviewDecisionCommand command,
             User voter, Runnable requireAccess, Function<LockedGate, OperationGateway.Response<GateReviewVoteReceipt>> vote) {
         String scope = "owned_gate_vote:" + gateId + ":" + voter.getId();

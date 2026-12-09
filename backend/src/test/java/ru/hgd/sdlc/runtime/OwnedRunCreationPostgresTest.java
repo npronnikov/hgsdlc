@@ -1589,6 +1589,63 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         }
     }
 
+    @Test
+    void savedCommentSelectionCanBeSubmittedWhileItsOwnerIsOffline() throws Exception {
+        flow = createOwnedApprovalFlow();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        for (String phase : List.of("prepare", "review")) {
+            var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+            assertEquals(phase, work.nodeId());
+            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+        }
+        UUID gateId = jdbcTemplate.queryForObject("SELECT id FROM gate_instances WHERE run_id = ?", UUID.class, runId);
+        String diff = mockMvc.perform(get("/api/gates/{gateId}/diff", gateId).queryParam("path", "main/review.txt")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        var source = objectMapper.readTree(diff).path("data");
+        var selection = new LinkedHashMap<String, Object>(Map.of(
+                "repository_alias", "main", "file_path", "review.txt", "diff_side", "HEAD",
+                "base_sha", source.path("base_sha").asText(), "head_sha", source.path("head_sha").asText(),
+                "range", Map.of("start_line", 1, "start_column", 1, "end_line", 1, "end_column", 7),
+                "selected_text", "review"));
+        String confirmed = mockMvc.perform(post("/api/runtime/gates/{gateId}/review-comments/context", gateId)
+                        .header("Authorization", "Bearer " + token).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(selection)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String signature = objectMapper.readTree(confirmed).path("data").path("context_signature").asText();
+        assertTrue(signature.matches("[0-9a-f]{64}"));
+
+        Path root = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot());
+        Files.writeString(root.resolve("main/review.txt"), "changed after selection");
+        Files.move(root, root.resolveSibling("offline-" + runId));
+        jdbcTemplate.update("UPDATE run_workers SET state = 'UNREACHABLE' WHERE worker_id = ?", worker.workerId());
+        var comment = new LinkedHashMap<>(selection);
+        comment.put("body", "A historical comment");
+        comment.put("context_signature", signature);
+        comment.put("client_request_id", UUID.randomUUID().toString());
+        String request = objectMapper.writeValueAsString(comment);
+
+        var altered = new LinkedHashMap<>(comment);
+        altered.put("selected_text", "invented selection");
+        mockMvc.perform(post("/api/runtime/gates/{gateId}/review-comments", gateId)
+                        .header("Authorization", "Bearer " + token).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(altered)))
+                .andExpect(status().isConflict());
+
+        String path = "/api/runtime/gates/{gateId}/review-comments";
+        String created = mockMvc.perform(post(path, gateId).header("Authorization", "Bearer " + token)
+                        .contentType("application/json").content(request))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.selected_text").value("review"))
+                .andReturn().getResponse().getContentAsString();
+        assertEquals(1, count("gate_review_comments"));
+        String replayed = mockMvc.perform(post(path, gateId).header("Authorization", "Bearer " + token)
+                        .contentType("application/json").content(request))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertEquals(objectMapper.readTree(created).path("data"), objectMapper.readTree(replayed).path("data"));
+    }
+
     private String readApprovalDiscussionVersion(UUID gateId) throws Exception {
         var discussionReply = mockMvc.perform(get("/api/runtime/gates/{gateId}/review-comments", gateId)
                         .header("X-Include-Discussion-Version", "true").header("Authorization", "Bearer " + token))

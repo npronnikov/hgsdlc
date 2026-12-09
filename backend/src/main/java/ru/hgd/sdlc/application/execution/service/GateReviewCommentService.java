@@ -3,20 +3,26 @@ package ru.hgd.sdlc.application.execution.service;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.GateTxService;
 import ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand;
 import ru.hgd.sdlc.application.execution.command.CreateGateReviewReplyCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCommentRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCycleRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewSlotRepository;
+import ru.hgd.sdlc.application.execution.result.RunArtifactContext;
+import ru.hgd.sdlc.application.execution.support.GateReviewCommentContextSnapshot;
 import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateReviewRequestReceiptService;
+import ru.hgd.sdlc.application.execution.support.RunArtifactSourceReader;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.*;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import java.time.Instant;
 import java.util.List;
@@ -33,10 +39,23 @@ public class GateReviewCommentService {
     private final RunRepositoryWorkspaceService workspaces;
     private final RunBranchSyncService git;
     private final GitReviewService sources;
+    private final GateTxService gateTransactions;
+    private final GateReviewCommentContextSnapshot contexts;
+    private OwnedGateAdmission ownedAdmission;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOwnedAdmission(OwnedGateAdmission ownedAdmission) {
+        this.ownedAdmission = ownedAdmission;
+    }
+
+    public boolean requiresConfirmedContext() {
+        return ownedAdmission != null;
+    }
 
     public GateReviewCommentService(ExecutionGateInstanceRepository gates, GateReviewCycleRepository cycles,
             GateReviewSlotRepository slots, GateReviewCommentRepository comments, GateReviewPolicyService policy,
-            GateReviewRequestReceiptService receipts, RunRepositoryWorkspaceService workspaces, RunBranchSyncService git, GitReviewService sources) {
+            GateReviewRequestReceiptService receipts, RunRepositoryWorkspaceService workspaces, RunBranchSyncService git,
+            GitReviewService sources, GateTxService gateTransactions, GateReviewCommentContextSnapshot contexts) {
         this.gates = gates;
         this.cycles = cycles;
         this.slots = slots;
@@ -46,6 +65,41 @@ public class GateReviewCommentService {
         this.workspaces = workspaces;
         this.git = git;
         this.sources = sources;
+        this.gateTransactions = gateTransactions;
+        this.contexts = contexts;
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public String confirmContext(UUID gateId, CreateGateReviewCommentCommand selection, User actor) {
+        var gate = getGate(gateId);
+        var run = policy.requireMutationAccess(gate.getRunId(), actor);
+        policy.requireDiscussionAction(gate, run, discussionSlots(gateId), actor);
+        if (selection == null || selection.selectedText() == null || selection.range() == null
+                || actor.getId() == null) {
+            throw new ValidationException("A file selection and actor identity are required");
+        }
+        var artifact = validateContext(selection, gate, run, actor);
+        String contentSha;
+        if (artifact != null) {
+            contentSha = artifact.contentSha256();
+        } else {
+            var diff = sources.buildGateDiff(gateId, selection.repositoryAlias() + "/" + selection.filePath(), null, actor);
+            String content = "BASE".equals(selection.diffSide()) ? diff.originalContent() : diff.modifiedContent();
+            if (diff.binary() || diff.tooLarge() || content == null
+                    || !selection.repositoryAlias().equals(diff.repositoryAlias())
+                    || !selection.filePath().equals(diff.filePath())
+                    || !selection.baseSha().equals(diff.baseSha()) || !selection.headSha().equals(diff.headSha())) {
+                throw new ConflictException("The selected file is no longer at the displayed diff");
+            }
+            RunArtifactSourceReader.requireSelection(content, selection.range(), selection.selectedText());
+            contentSha = ChecksumUtil.sha256(content);
+        }
+        var proof = contexts.confirm(gateId, actor.getId(), selection, contentSha, artifact);
+        String signature = contexts.signature(proof);
+        gateTransactions.confirmCommentContext(run.getId(), gateId, signature, proof,
+                (currentRun, currentGate) -> policy.requireDiscussionAction(currentGate, currentRun,
+                        discussionSlots(gateId), actor));
+        return signature;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -56,8 +110,17 @@ public class GateReviewCommentService {
             throw new ValidationException("UUID client_request_id and actor id are required");
         }
         // Current run access precedes replay; discussion eligibility and phase apply only to new writes.
+        if (ownedAdmission != null) {
+            return ownedAdmission.acceptDiscussionMessage(gateId, "comment", command.clientRequestId(), actor,
+                    command.receiptPayload(), GateReviewCommentEntity.class,
+                    () -> policy.requireMutationAccess(gate.getRunId(), actor),
+                    locked -> createGuarded(locked.gate(), locked.run(), command, actor));
+        }
         return receipts.executeInTransaction(gateId, "comment", actor.getId(), command.clientRequestId(),
-                command.receiptPayload(), GateReviewCommentEntity.class, () -> createGuarded(gateId, command, actor));
+                command.receiptPayload(), GateReviewCommentEntity.class, () -> {
+                    var current = lockShared(gateId);
+                    return createGuarded(current, policy.requireMutationAccess(current.getRunId(), actor), command, actor);
+                });
     }
 
     @Transactional(readOnly = true)
@@ -67,11 +130,13 @@ public class GateReviewCommentService {
         return comments.findByGateIdOrderByCreatedAtAscIdAsc(gateId);
     }
 
-    private GateReviewCommentEntity createGuarded(UUID gateId, CreateGateReviewCommentCommand command, User actor) {
-        var gate = gates.findByIdForShare(gateId).orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
-        var run = policy.requireMutationAccess(gate.getRunId(), actor);
+    private GateReviewCommentEntity createGuarded(GateInstanceEntity gate, RunEntity run,
+            CreateGateReviewCommentCommand command, User actor) {
+        UUID gateId = gate.getId();
         policy.requireDiscussionAction(gate, run, discussionSlots(gateId), actor);
-        var artifact = validateContext(command, gate, run, actor);
+        if (command.body() == null || command.body().isBlank()) throw new ValidationException("Nonempty body is required");
+        var artifact = requiresConfirmedContext() ? contexts.requireConfirmed(gate, actor.getId(), command)
+                : validateContext(command, gate, run, actor);
         var cycle = cycles.findByGateId(gateId).orElse(null);
         var range = command.range();
         return comments.save(GateReviewCommentEntity.builder().id(UUID.randomUUID()).gateId(gateId)
@@ -101,19 +166,34 @@ public class GateReviewCommentService {
             throw new ValidationException("UUID client_request_id and actor id are required");
         }
         // Root id is part of the receipt payload, so a key cannot be replayed into another thread.
+        var request = new ReplyReceipt(rootId, command);
+        if (ownedAdmission != null) {
+            return ownedAdmission.acceptDiscussionMessage(gateId, "reply", command.clientRequestId(), actor, request,
+                    GateReviewReplyEntity.class, () -> policy.requireMutationAccess(gate.getRunId(), actor),
+                    locked -> replyGuarded(locked.gate(), locked.run(), rootId, command, actor));
+        }
         return receipts.executeInTransaction(gateId, "reply", actor.getId(), command.clientRequestId(),
-                new ReplyReceipt(rootId, command), GateReviewReplyEntity.class, () -> {
-                    var current = gates.findByIdForShare(gateId).orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
-                    var currentRun = policy.requireMutationAccess(current.getRunId(), actor);
-                    policy.requireDiscussionAction(current, currentRun, discussionSlots(gateId), actor);
-                    requireRoot(gateId, rootId);
-                    if (command.body() == null || command.body().isBlank()) throw new ValidationException("Nonempty body is required");
-                    return comments.saveReply(GateReviewReplyEntity.builder().id(UUID.randomUUID()).gateId(gateId)
-                            .rootCommentId(rootId).authorUserId(actor.getId()).authorUsername(actor.getUsername())
-                            .authorRole(actor.getGlobalRole() == null ? actor.getTeamRole().name() : actor.getGlobalRole().name())
-                            .body(command.body()).createdAt(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS))
-                            .clientRequestId(command.clientRequestId()).build());
+                request, GateReviewReplyEntity.class, () -> {
+                    var current = lockShared(gateId);
+                    return replyGuarded(current, policy.requireMutationAccess(current.getRunId(), actor), rootId, command, actor);
                 });
+    }
+
+    private GateReviewReplyEntity replyGuarded(GateInstanceEntity gate, RunEntity run, UUID rootId,
+            CreateGateReviewReplyCommand command, User actor) {
+        UUID gateId = gate.getId();
+        policy.requireDiscussionAction(gate, run, discussionSlots(gateId), actor);
+        requireRoot(gateId, rootId);
+        if (command.body() == null || command.body().isBlank()) throw new ValidationException("Nonempty body is required");
+        return comments.saveReply(GateReviewReplyEntity.builder().id(UUID.randomUUID()).gateId(gateId)
+                .rootCommentId(rootId).authorUserId(actor.getId()).authorUsername(actor.getUsername())
+                .authorRole(actor.getGlobalRole() == null ? actor.getTeamRole().name() : actor.getGlobalRole().name())
+                .body(command.body()).createdAt(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS))
+                .clientRequestId(command.clientRequestId()).build());
+    }
+
+    private GateInstanceEntity lockShared(UUID gateId) {
+        return gates.findByIdForShare(gateId).orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
     }
 
     private record ReplyReceipt(UUID rootCommentId, CreateGateReviewReplyCommand command) {}
@@ -127,9 +207,8 @@ public class GateReviewCommentService {
         return cycles.findByGateId(gateId).map(cycle -> slots.findByCycleId(cycle.getId())).orElse(List.of());
     }
 
-    private ru.hgd.sdlc.application.execution.result.RunArtifactContext validateContext(
+    private RunArtifactContext validateContext(
             CreateGateReviewCommentCommand command, GateInstanceEntity gate, RunEntity run, User actor) {
-        if (command.body() == null || command.body().isBlank()) throw new ValidationException("Nonempty body is required");
         if (command.artifactContext() != null) {
             if (command.repositoryAlias() != null || command.filePath() != null || command.diffSide() != null
                     || command.baseSha() != null || command.headSha() != null) throw new ValidationException("Mixed Git and artifact context");
@@ -147,7 +226,7 @@ public class GateReviewCommentService {
             if (!saved.contentSha256().equals(context.contentSha256())) {
                 throw new ru.hgd.sdlc.domain.shared.ConflictException("STALE_ARTIFACT_SOURCE: Source changed; refresh and select current text");
             }
-            ru.hgd.sdlc.application.execution.support.RunArtifactSourceReader.requireSelection(source.modifiedContent(), command.range(), command.selectedText());
+            RunArtifactSourceReader.requireSelection(source.modifiedContent(), command.range(), command.selectedText());
             return saved;
         }
         if (command.repositoryAlias() == null && command.filePath() == null && command.diffSide() == null
