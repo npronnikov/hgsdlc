@@ -12,15 +12,20 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
+import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.RevisitCheckpoint;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
@@ -72,6 +77,13 @@ public class RunStepService {
     @org.springframework.beans.factory.annotation.Autowired
     void setWorkerEpochs(ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService workerEpochs) {
         this.workerEpochs = workerEpochs;
+    }
+
+    private RunWorkerQueueRepository workerQueue;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setWorkerQueue(RunWorkerQueueRepository workerQueue) {
+        this.workerQueue = workerQueue;
     }
 
     public RunStepService(
@@ -292,23 +304,67 @@ public class RunStepService {
         return false;
     }
 
+    /** Resolves retry on the owner while its per-Run writer registration is held. */
+    @Transactional(propagation = Propagation.NEVER)
+    public boolean finishOwnedFailure(RunWork work, NodeFailureException failure) {
+        if (work.attemptId() == null || !isCurrentOwnedRun(work)) {
+            return false;
+        }
+        var run = getRunEntity(work.runId());
+        var node = requireNode(parseFlowSnapshot(run), work.nodeId());
+        var retry = NodeKind.AI.equals(normalizeNodeKind(node)) ? resolveAiRetryPolicy(node) : null;
+        if (!isRetryable(retry, failure.getErrorCode())) {
+            return runStateTxService.recordOwnedNodeFailure(work, failure.getErrorCode(), failure.getMessage(),
+                    failure.getAuditEventType(), failure.getDetails());
+        }
+        int usedRetries = countConsecutiveRetryableFailures(run.getId(), node.getId(), retry.onErrors(), work.attemptId());
+        if (usedRetries >= retry.attempts()) {
+            return runStateTxService.recordOwnedNodeFailure(work, failure.getErrorCode(), failure.getMessage(),
+                    failure.getAuditEventType(), failure.getDetails(),
+                    new RunStateTxService.RetryLimit(retry.attempts(), usedRetries));
+        }
+
+        RevisitCheckpoint checkpoint;
+        try {
+            acpProcessLifecyclePort.stop(run.getId(), "restore checkpoint before AI retry");
+            if (!isCurrentOwnedRun(work)) {
+                return false;
+            }
+            checkpoint = revisitOrchestrationService.restoreOwnedRetry(run, work.attemptId());
+        } catch (RuntimeException restoreFailure) {
+            String errorCode = restoreFailure instanceof AcpRuntimeException acpFailure
+                    && "ACP_COMPLETION_STOP_UNCONFIRMED".equals(acpFailure.getErrorCode())
+                    ? acpFailure.getErrorCode() : "RETRY_PATH_FAILED";
+            String message = restoreFailure.getMessage() == null ? "Could not restore the attempt checkpoint"
+                    : restoreFailure.getMessage();
+            return runStateTxService.recordOwnedNodeFailure(work, errorCode, message,
+                    failure.getAuditEventType(), failure.getDetails());
+        }
+        return runStateTxService.queueOwnedRetry(work, checkpoint, failure.getErrorCode(), failure.getMessage(),
+                failure.getAuditEventType(), failure.getDetails(), new RunStateTxService.RetryLimit(retry.attempts(), usedRetries));
+    }
+
+    private boolean isCurrentOwnedRun(RunWork work) {
+        return workerQueue.findOwnedRun(new Identity(work.workerId(), work.incarnationId()), work.runId())
+                .filter(row -> row.status() == RunStatus.RUNNING && work.equals(row.fence())).isPresent();
+    }
+
+    private boolean isRetryable(RetryPolicy policy, String errorCode) {
+        String normalized = TextUtil.normalize(TextUtil.trimToNull(errorCode));
+        return policy != null && !normalized.startsWith("acp_completion_") && policy.onErrors().contains(normalized);
+    }
+
     private boolean scheduleAutoRetryIfEligible(
             RunEntity run,
             NodeModel node,
             NodeExecutionEntity execution,
             String errorCode) {
         RetryPolicy retryPolicy = resolveAiRetryPolicy(node);
-        if (retryPolicy == null) {
+        if (!isRetryable(retryPolicy, errorCode)) {
             return false;
         }
 
-        String normalizedErrorCode = TextUtil.normalize(TextUtil.trimToNull(errorCode));
-        if (normalizedErrorCode.isBlank() || normalizedErrorCode.startsWith("acp_completion_")
-                || !retryPolicy.onErrors().contains(normalizedErrorCode)) {
-            return false;
-        }
-
-        int consecutiveFailures = countConsecutiveRetryableFailures(run.getId(), node.getId(), retryPolicy.onErrors());
+        int consecutiveFailures = countConsecutiveRetryableFailures(run.getId(), node.getId(), retryPolicy.onErrors(), null);
         int usedRetries = Math.max(0, consecutiveFailures - 1);
         if (usedRetries >= retryPolicy.attempts()) {
             auditTxService.appendAudit(
@@ -359,11 +415,13 @@ public class RunStepService {
         return true;
     }
 
-    private int countConsecutiveRetryableFailures(UUID runId, String nodeId, Set<String> retryableErrors) {
+    private int countConsecutiveRetryableFailures(UUID runId, String nodeId, Set<String> retryableErrors,
+            UUID unfinishedAttemptId) {
         List<NodeExecutionEntity> executions = nodeExecutionRepository.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, nodeId);
         int consecutiveFailures = 0;
         for (NodeExecutionEntity candidate : executions) {
-            if (isCapacityRequeueCancellation(candidate)) {
+            if ((unfinishedAttemptId != null && unfinishedAttemptId.equals(candidate.getId()))
+                    || isCapacityRequeueCancellation(candidate)) {
                 continue;
             }
             if (candidate.getStatus() != NodeExecutionStatus.FAILED) {

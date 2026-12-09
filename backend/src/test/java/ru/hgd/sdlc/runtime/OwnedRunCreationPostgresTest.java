@@ -64,6 +64,7 @@ import ru.hgd.sdlc.application.execution.service.CommandNodeExecutionService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
@@ -155,6 +156,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @SpyBean NodeExecutionTxService nodeTransactions;
     @Autowired ExecutionNodeExecutionRepository attempts;
     @Autowired CommandNodeExecutionService commandNodes;
+    @Autowired RunStepService steps;
     @Autowired CheckpointService checkpoints;
     @Autowired RunWorkspacePaths workspacePaths;
     @Autowired AutowireCapableBeanFactory beans;
@@ -734,6 +736,47 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void ownedAiRetryRestoresItsCheckpointAndUsesTheConfiguredRetryLimit() throws Exception {
+        flow = createOwnedAiFlow();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        var failure = new RunStepService.NodeFailureException("TRANSIENT_AGENT_ERROR", "Agent reported a transient error", false);
+        for (int attemptNo = 1; attemptNo <= 2; attemptNo++) {
+            var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+            assertEquals("build", queued.nodeId());
+            var run = runRepository.findById(runId).orElseThrow();
+            var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                    .nodeId(queued.nodeId()).nodeKind("ai").attemptNo(attemptNo).build();
+            var checkpoint = checkpoints.preparePreAttemptCheckpoint(run, attempt);
+            var plan = new NodeExecutionTxService.AttemptPlan(attempt.getId(), "ai", attemptNo, checkpoint);
+            var session = new NodeExecutionTxService.SessionRef("isolated-" + attemptNo, null, null, null);
+            assertTrue(nodeTransactions.recordStart(queued, plan, session));
+            var running = nodeTransactions.findCommittedStart(queued, plan, session).orElseThrow();
+            Path readme = Path.of(run.getWorkspaceRoot()).resolve("main/README.md");
+            Files.writeString(readme, "uncommitted edit from attempt " + attemptNo);
+            assertTrue(steps.finishOwnedFailure(running, failure));
+            var failed = attempts.findByIdAndRunId(attempt.getId(), runId).orElseThrow();
+            assertEquals("FAILED", failed.getStatus().name());
+            assertEquals("TRANSIENT_AGENT_ERROR", failed.getErrorCode());
+            assertEquals(attemptNo == 2, failed.getCurrentLine());
+            if (attemptNo == 1) {
+                assertEquals("# Runtime integration test", Files.readString(readme).trim());
+                assertFalse(steps.finishOwnedFailure(running, failure));
+            }
+        }
+        var finished = runRepository.findById(runId).orElseThrow();
+        assertEquals("complete", finished.getCurrentNodeId());
+        assertEquals("QUEUED", finished.getStatus().name());
+        assertEquals(1, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE run_id = ? AND event_type = 'node_auto_retry_scheduled'
+                """, Integer.class, runId));
+        assertEquals(1, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE run_id = ? AND event_type = 'node_auto_retry_exhausted'
+                """, Integer.class, runId));
+    }
+
+    @Test
     void ownedShellUsesTheExistingCommandHandlerOnlyAfterItsAttemptCommits() throws Exception {
         flow = createPublishedFlow("owned-command", """
                 id: owned-command
@@ -1044,6 +1087,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     routing_type: static
                     instruction: Prepare the change.
                     clarification: {enabled: true}
+                    retry_policy: {attempts: 1, on_errors: [TRANSIENT_AGENT_ERROR]}
                     execution_context: []
                     produced_artifacts: []
                     expected_mutations: []

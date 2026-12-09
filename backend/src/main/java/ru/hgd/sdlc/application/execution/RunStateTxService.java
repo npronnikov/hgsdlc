@@ -601,6 +601,12 @@ public class RunStateTxService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean recordOwnedNodeFailure(RunWork work, String errorCode, String message,
             String auditEvent, Map<String, Object> details) {
+        return recordOwnedNodeFailure(work, errorCode, message, auditEvent, details, null);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean recordOwnedNodeFailure(RunWork work, String errorCode, String message,
+            String auditEvent, Map<String, Object> details, RetryLimit exhausted) {
         if (work.attemptId() == null || !workerQueue.lockForTransition(work, RunStatus.RUNNING)) {
             return false;
         }
@@ -610,16 +616,12 @@ public class RunStateTxService {
             return false;
         }
 
-        attempt.setStatus(NodeExecutionStatus.FAILED);
-        attempt.setErrorCode(errorCode);
-        attempt.setErrorMessage(message);
-        attempt.setFinishedAt(clockPort.now());
-        nodeExecutionRepository.save(attempt);
-        var payload = new java.util.LinkedHashMap<>(details);
-        payload.put("error_code", errorCode);
-        payload.put("error_message", message);
-        appendAuditInternal(run.getId(), attempt.getId(), null, auditEvent, ActorType.SYSTEM, "runtime", payload);
-        if (!"ACP_COMPLETION_STOP_UNCONFIRMED".equals(errorCode)) {
+        var payload = recordOwnedAttemptFailure(attempt, errorCode, message, auditEvent, details);
+        if (exhausted != null) {
+            appendAuditInternal(run.getId(), attempt.getId(), null, AuditEvent.NODE_AUTO_RETRY_EXHAUSTED,
+                    ActorType.SYSTEM, "runtime", retryAudit(attempt, errorCode, exhausted));
+        }
+        if (!"ACP_COMPLETION_STOP_UNCONFIRMED".equals(errorCode) && !"RETRY_PATH_FAILED".equals(errorCode)) {
             var flow = jsonPayloads.parse(run.getFlowSnapshotJson(), FlowModel.class);
             String failureNodeId = TextUtil.trimToNull(flow.getFailureNodeId());
             boolean hasFailureTerminal = failureNodeId != null && flow.getNodes().stream().anyMatch(node ->
@@ -635,6 +637,56 @@ public class RunStateTxService {
         recordRunFailure(run, attempt.getId(), null, errorCode, message, Map.of());
         return true;
     }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean queueOwnedRetry(RunWork work, RevisitWorkspaceService.RevisitCheckpoint checkpoint,
+            String errorCode, String message, String auditEvent, Map<String, Object> details, RetryLimit retry) {
+        if (work.attemptId() == null || !workerQueue.lockForTransition(work, RunStatus.RUNNING)) {
+            return false;
+        }
+        var run = getRun(work.runId());
+        var attempt = getNodeExecution(work.runId(), work.attemptId());
+        if (attempt.getStatus() != NodeExecutionStatus.RUNNING || !Boolean.TRUE.equals(attempt.getCurrentLine())
+                || !matchesCheckpoint(work, attempt, checkpoint)) {
+            throw new ConflictException("The restored checkpoint no longer matches the running attempt");
+        }
+
+        attempt.setCurrentLine(false);
+        recordOwnedAttemptFailure(attempt, errorCode, message, auditEvent, details);
+        var retryPayload = retryAudit(attempt, errorCode, retry);
+        retryPayload.put("retry_no", retry.usedRetries() + 1);
+        appendAuditInternal(run.getId(), attempt.getId(), null, AuditEvent.NODE_AUTO_RETRY_SCHEDULED,
+                ActorType.SYSTEM, "runtime", retryPayload);
+        var restored = jsonPayloads.mapOf("target_node_id", attempt.getNodeId(), "target_node_kind", attempt.getNodeKind(),
+                "pre_attempt_sha", checkpoint.preAttemptSha(), "checkpoint_ref", checkpoint.checkpointRef(),
+                "excluded_execution_ids", List.of(attempt.getId()));
+        appendAuditInternal(run.getId(), attempt.getId(), null, "workspace_rollback_applied", ActorType.SYSTEM,
+                "runtime", restored);
+        restored.put("source_route", "retry");
+        moveToNode(run, attempt.getId(), null, attempt.getNodeId(), "retry", restored, RunStatus.QUEUED);
+        return true;
+    }
+
+    private Map<String, Object> recordOwnedAttemptFailure(NodeExecutionEntity attempt, String errorCode, String message,
+            String auditEvent, Map<String, Object> details) {
+        attempt.setStatus(NodeExecutionStatus.FAILED);
+        attempt.setErrorCode(errorCode);
+        attempt.setErrorMessage(message);
+        attempt.setFinishedAt(clockPort.now());
+        nodeExecutionRepository.save(attempt);
+        var payload = new java.util.LinkedHashMap<>(details);
+        payload.put("error_code", errorCode);
+        payload.put("error_message", message);
+        appendAuditInternal(attempt.getRunId(), attempt.getId(), null, auditEvent, ActorType.SYSTEM, "runtime", payload);
+        return payload;
+    }
+
+    private Map<String, Object> retryAudit(NodeExecutionEntity attempt, String errorCode, RetryLimit retry) {
+        return jsonPayloads.mapOf("node_id", attempt.getNodeId(), "error_code", errorCode,
+                "attempts", retry.attempts(), "used_retries", retry.usedRetries());
+    }
+
+    public record RetryLimit(int attempts, int usedRetries) {}
 
     private RunEntity moveToNode(RunEntity run, UUID nodeExecutionId, UUID gateId, String targetNodeId,
             String transitionLabel, Map<String, Object> payloadDetails, RunStatus nextStatus) {
@@ -1677,10 +1729,7 @@ public class RunStateTxService {
                         && Boolean.TRUE.equals(row.getCurrentLine()));
         if (checkpoint != null) {
             var attempt = interrupted.orElseThrow(() -> new ConflictException("Interrupted attempt changed during recovery"));
-            if (!checkpoint.executionId().equals(attempt.getId()) || checkpoint.version() != attempt.getResourceVersion()
-                    || !checkpoint.targetNodeId().equals(work.nodeId())
-                    || !Objects.equals(checkpoint.preAttemptSha(), attempt.getPreAttemptSha())
-                    || !Objects.equals(checkpoint.checkpointRef(), attempt.getCheckpointRef())) {
+            if (!matchesCheckpoint(work, attempt, checkpoint)) {
                 throw new ConflictException("Attempt checkpoint changed during recovery");
             }
         } else if (interrupted.filter(row -> NodeKind.AI.equals(row.getNodeKind())
@@ -1693,6 +1742,14 @@ public class RunStateTxService {
         });
         recordCrashRecovery(run, actorId, RunStatus.QUEUED, interrupted.map(NodeExecutionEntity::getId).orElse(null));
         return true;
+    }
+
+    private boolean matchesCheckpoint(RunWork work, NodeExecutionEntity attempt,
+            RevisitWorkspaceService.RevisitCheckpoint checkpoint) {
+        return checkpoint.executionId().equals(attempt.getId()) && checkpoint.version() == attempt.getResourceVersion()
+                && checkpoint.targetNodeId().equals(work.nodeId())
+                && Objects.equals(checkpoint.preAttemptSha(), attempt.getPreAttemptSha())
+                && Objects.equals(checkpoint.checkpointRef(), attempt.getCheckpointRef());
     }
 
     private RunEntity recordCrashRecovery(RunEntity run, String actorId, RunStatus nextStatus, UUID interruptedAttempt) {

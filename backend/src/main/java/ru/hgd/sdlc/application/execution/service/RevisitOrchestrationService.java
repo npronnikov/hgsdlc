@@ -138,6 +138,12 @@ public class RevisitOrchestrationService {
         );
     }
 
+    public RevisitWorkspaceService.RevisitCheckpoint restoreOwnedRetry(RunEntity run, UUID attemptId) {
+        var checkpoint = revisitWorkspaceService.verifyCheckpoint(run, attemptId);
+        revisitWorkspaceService.restoreCheckpoint(run, checkpoint);
+        return checkpoint;
+    }
+
     public void retryFailedExecution(RunEntity run, UUID failedExecutionId) {
         if (!run.usesPerAttemptCheckpoints()) {
             throw new ValidationException("Per-attempt retry requires a per-attempt run");
