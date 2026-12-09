@@ -45,6 +45,7 @@ import java.util.function.Consumer;
 @Service
 @RequiredArgsConstructor
 public class OwnedGateApprovalTransitions {
+    static final String RESTORED_REPOSITORIES = "restored_repositories";
     private final RunWorkerQueueRepository queue;
     private final ExecutionRunRepository runs;
     private final ExecutionGateInstanceRepository gates;
@@ -81,9 +82,28 @@ public class OwnedGateApprovalTransitions {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordRestoredRepository(RunWork work, PendingDecision expected, String alias, String sha) {
+        var locked = lockPending(work, expected);
+        if (locked.isEmpty()) return;
+        var current = locked.get();
+        if (!(current.payload().get(GateFinalizationIntent.PAYLOAD_KEY) instanceof ObjectNode intent)
+                || !isExpectedCheckpoint(current.entry(), alias, sha)) {
+            throw new ConflictException("The restored repository does not match the accepted checkpoint");
+        }
+        var restored = intent.withObjectProperty(RESTORED_REPOSITORIES);
+        if (!restored.has(alias)) {
+            restored.put(alias, sha);
+            current.gate().setPayloadJson(json.toJson(current.payload()));
+            gates.save(current.gate());
+        }
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean finishApproval(RunWork work, PendingDecision expected,
             RunStateTxService.GateApprovalTransitionCommand transition, GateDecisionExecution actor) {
-        return finishApplied(work, expected, transition.expectedGateVersion(), current ->
+        var locked = lockPending(work, expected)
+                .filter(row -> row.gate().getResourceVersion() == transition.expectedGateVersion());
+        return finishApplied(locked, work, current ->
                 state.completeAcceptedGateApproval(current.run(), current.gate(), current.attempt(), transition, actor,
                         json.toJson(current.payload())));
     }
@@ -91,14 +111,12 @@ public class OwnedGateApprovalTransitions {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean finishRework(RunWork work, PendingDecision expected,
             RunStateTxService.GateReworkTransitionCommand transition, GateDecisionExecution actor) {
-        return finishApplied(work, expected, transition.expectedGateVersion(), current ->
+        return finishApplied(lockPending(work, expected), work, current ->
                 state.completeAcceptedGateRework(current.run(), current.gate(), current.attempt(), transition, actor,
                         json.toJson(current.payload())));
     }
 
-    private boolean finishApplied(RunWork work, PendingDecision expected, long gateVersion,
-            Consumer<PendingDecision> commit) {
-        var locked = lockPending(work, expected).filter(row -> row.gate().getResourceVersion() == gateVersion);
+    private boolean finishApplied(Optional<PendingDecision> locked, RunWork work, Consumer<PendingDecision> commit) {
         if (locked.isEmpty()) return false;
         var current = locked.get();
         if (!pendingGates.clearPendingGate(work.runId(), current.gate().getId())) {
@@ -181,7 +199,17 @@ public class OwnedGateApprovalTransitions {
                     || !entry.path("checkpoint").equals(intent.path("checkpoint"))) {
                 throw new BlockedCommand(id, "INVALID_GATE_COMMAND");
             }
-            gateUpdates = 2;
+            var restored = intent.path(RESTORED_REPOSITORIES);
+            if (!restored.isMissingNode() && !restored.isObject()) {
+                throw new BlockedCommand(id, "INVALID_GATE_COMMAND");
+            }
+            for (var proof : restored.properties()) {
+                if (!proof.getValue().isTextual()
+                        || !isExpectedCheckpoint(entry, proof.getKey(), proof.getValue().textValue())) {
+                    throw new BlockedCommand(id, "INVALID_GATE_COMMAND");
+                }
+            }
+            gateUpdates = 2 + restored.size();
         }
         if (id == null || !entry.hasNonNull("accepted_at") || !entry.hasNonNull("actor_id")
                 || !entry.hasNonNull("actor_username") || !entry.hasNonNull("request")
@@ -196,6 +224,15 @@ public class OwnedGateApprovalTransitions {
             throw new BlockedCommand(id, "INVALID_GATE_COMMAND");
         }
         return new PendingDecision(run, gate, attempt, node, payload, entry, route);
+    }
+
+    private boolean isExpectedCheckpoint(ObjectNode entry, String alias, String sha) {
+        for (var repo : entry.path("checkpoint").path("repositories")) {
+            if (alias.equals(repo.path("alias").asText()) && sha.equals(repo.path("commitSha").asText())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void validateQueuedReview(RunEntity run, GateInstanceEntity gate, ObjectNode entry, String commandId,

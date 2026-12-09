@@ -1350,6 +1350,52 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(objectMapper.readTree(accepted).path("data"), objectMapper.readTree(replay).path("data"));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void stopRecordsWhichRepositoryRestorationWasVerified(boolean restored) throws Exception {
+        flow = createOwnedApprovalFlow();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        for (String phase : List.of("prepare", "review")) {
+            var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+            assertEquals(phase, work.nodeId());
+            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+        }
+        var gate = jdbcTemplate.queryForMap("SELECT id, resource_version FROM gate_instances WHERE run_id = ?", runId);
+        UUID gateId = (UUID) gate.get("id");
+        var request = Map.<String, Object>of("expected_gate_version", gate.get("resource_version"),
+                "expected_discussion_version", readApprovalDiscussionVersion(gateId),
+                "manual_instruction", "Refine the result", "keep_changes", false, "session_policy", "new_session",
+                "selected_message_ids", List.of());
+        String key = UUID.randomUUID().toString();
+        String accepted = submitRework(gateId, key, request).andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString();
+        var pending = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        if (restored) {
+            doThrow(new IllegalStateException("Simulated loss before the rework transition"))
+                    .when(AopTestUtils.<RunStateTxService>getUltimateTargetObject(state))
+                    .completeAcceptedGateRework(any(), any(), any(), any(), any(), anyString());
+            assertThrows(IllegalStateException.class, () -> steps.processOwnedExecutionStep(pending, null, null));
+        }
+        Path reviewFile = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot(), "main/review.txt");
+        assertEquals(!restored, Files.exists(reviewFile));
+
+        mockMvc.perform(post("/api/runs/{runId}/cancel", runId).header("Authorization", "Bearer " + token))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("stopping"));
+        assertFalse(steps.processOwnedExecutionStep(pending, null, null));
+        assertTrue(stops.finishStop(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+
+        var command = gatePayload(gateId).path("worker_commands").get(0);
+        assertEquals("CANCELLED", command.path("status").asText());
+        assertEquals(restored ? "RESTORED" : "NOT_STARTED", command.path("repository_outcomes").path("main").asText());
+        assertEquals("CANCELLED", runRepository.findById(runId).orElseThrow().getStatus().name());
+        assertNull(jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, runId));
+        String replay = submitRework(gateId, key, request).andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString();
+        assertEquals(objectMapper.readTree(accepted).path("data"), objectMapper.readTree(replay).path("data"));
+    }
+
     @Test
     void acceptsReworkWithConfirmedMessagesAndDatabaseCheckpointWhileOwnerIsOffline() throws Exception {
         flow = createOwnedApprovalFlow();

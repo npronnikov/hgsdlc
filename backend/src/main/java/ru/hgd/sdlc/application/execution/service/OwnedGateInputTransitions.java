@@ -20,6 +20,7 @@ import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
+import ru.hgd.sdlc.application.execution.support.GateFinalizationIntent;
 import ru.hgd.sdlc.application.execution.support.GateStepSummaryBuilder;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
@@ -101,6 +102,10 @@ public class OwnedGateInputTransitions {
                         && (row.getGateKind() == GateKind.HUMAN_INPUT || row.getGateKind() == GateKind.HUMAN_APPROVAL))
                 .orElseThrow(() -> new ConflictException("The pending Gate no longer matches the Run"));
         boolean input = gate.getGateKind() == GateKind.HUMAN_INPUT;
+        String auditType = input ? "gate_input_cancelled" : "gate_approval_cancelled";
+        var auditDetails = input
+                ? json.mapOf("command_id", observation.commandId(), "file_outcomes_issue", observation.issue())
+                : json.mapOf("repository_outcomes_issue", "GATE_APPROVAL_OUTCOMES_UNAVAILABLE");
         var snapshot = readPayload(gate);
         if (snapshot.isPresent()) {
             var payload = snapshot.get();
@@ -114,6 +119,12 @@ public class OwnedGateInputTransitions {
                         if (observation.issue() != null) {
                             entry.put("file_outcomes_issue", observation.issue());
                         }
+                    } else if (isRework(entry)) {
+                        var outcomes = stoppedReworkRepositories(payload, entry);
+                        entry.set("repository_outcomes", outcomes);
+                        auditType = "gate_rework_cancelled";
+                        auditDetails = json.mapOf("command_id", entry.path("command_id").asText(null),
+                                "repository_outcomes", outcomes);
                     } else {
                         entry.put("repository_outcomes_issue", "GATE_APPROVAL_OUTCOMES_UNAVAILABLE");
                     }
@@ -123,10 +134,35 @@ public class OwnedGateInputTransitions {
             gates.save(gate);
         }
         clearPending(run, gate);
-        audit.appendAuditInCurrentTransaction(run.getId(), gate.getNodeExecutionId(), gate.getId(),
-                input ? "gate_input_cancelled" : "gate_approval_cancelled", ActorType.SYSTEM, "runtime",
-                input ? json.mapOf("command_id", observation.commandId(), "file_outcomes_issue", observation.issue())
-                        : json.mapOf("repository_outcomes_issue", "GATE_APPROVAL_OUTCOMES_UNAVAILABLE"));
+        audit.appendAuditInCurrentTransaction(run.getId(), gate.getNodeExecutionId(), gate.getId(), auditType,
+                ActorType.SYSTEM, "runtime", auditDetails);
+    }
+
+    private boolean isRework(ObjectNode entry) {
+        String kind = entry.path("kind").asText();
+        return "REWORK".equals(kind) || ("REVIEW_OUTCOME".equals(kind) && "REWORK".equals(entry.path("verdict").asText()));
+    }
+
+    private ObjectNode stoppedReworkRepositories(ObjectNode payload, ObjectNode entry) {
+        var outcomes = objectMapper.createObjectNode();
+        var intent = payload.path(GateFinalizationIntent.PAYLOAD_KEY);
+        boolean armed = "worker_rework".equals(intent.path("kind").asText())
+                && entry.path("command_id").equals(intent.path("command_id"));
+        boolean keepChanges = entry.path("effective_request").path("keepChanges").asBoolean();
+        var restored = intent.path(OwnedGateApprovalTransitions.RESTORED_REPOSITORIES);
+        for (var repo : entry.path("checkpoint").path("repositories")) {
+            String alias = repo.path("alias").asText();
+            String outcome = "UNKNOWN";
+            if (keepChanges) {
+                outcome = "NOT_REQUESTED";
+            } else if (intent.isMissingNode()) {
+                outcome = "NOT_STARTED";
+            } else if (armed && restored.hasNonNull(alias) && restored.path(alias).equals(repo.path("commitSha"))) {
+                outcome = "RESTORED";
+            }
+            outcomes.put(alias, outcome);
+        }
+        return outcomes;
     }
 
     public boolean isCurrent(RunWork work, UUID gateId) {

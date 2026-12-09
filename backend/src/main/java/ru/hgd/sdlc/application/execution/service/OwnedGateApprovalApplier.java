@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.execution.service.OwnedGateApprovalTransitions.Pe
 import ru.hgd.sdlc.application.execution.service.OwnedGateInputTransitions.BlockedCommand;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
+import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.RevisitProgress;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -106,7 +107,8 @@ public class OwnedGateApprovalApplier {
                 stored.keepChanges(), stored.sessionPolicy(), stored.reviewedArtifactVersionIds(), true);
         var transition = decisions.prepareRework(ready.run(), ready.gate(), ready.node(), ready.attempt(), effective,
                 actor, stored.instruction(), TextUtil.trimToNull(command.request().sessionPolicy()), command.checkpoint(),
-                () -> guards.isCurrent(work, command.gateId()));
+                new RevisitProgress(() -> guards.isCurrent(work, command.gateId()),
+                        (alias, sha) -> transitions.recordRestoredRepository(work, ready, alias, sha)));
         return transitions.finishRework(work, ready, transition, actor);
     }
 

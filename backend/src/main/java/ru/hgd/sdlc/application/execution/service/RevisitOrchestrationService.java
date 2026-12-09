@@ -241,7 +241,7 @@ public class RevisitOrchestrationService {
             List<UUID> reviewedArtifactVersionIds, String stepSummaryJson, long expectedGateVersion,
             GateStatus expectedGateStatus, GateKind expectedGateKind, long expectedRunVersion,
             long expectedNodeExecutionVersion, String expectedNodeKind,
-            RevisitWorkspaceService.RevisitCheckpoint checkpoint, java.util.function.BooleanSupplier current) {
+            RevisitWorkspaceService.RevisitCheckpoint checkpoint, RevisitWorkspaceService.RevisitProgress progress) {
         String targetNodeId = TextUtil.trimToNull(decision.targetNodeId());
         if (targetNodeId == null) {
             throw new ValidationException("target_node_id is required for revisit");
@@ -253,9 +253,9 @@ public class RevisitOrchestrationService {
         }
 
         RevisitWorkspaceService.PreparedRevisit preparedRevisit;
-        if (current != null) {
+        if (progress != null) {
             preparedRevisit = revisitWorkspaceService.prepareOwnedRevisit(run, nodeExecutionId, targetNodeId,
-                    decision.keepChanges(), checkpoint, current);
+                    decision.keepChanges(), checkpoint, progress);
         } else if (expectedGateKind == GateKind.HUMAN_INPUT) {
             preparedRevisit = revisitWorkspaceService.prepareInputGateRework(run, nodeExecutionId, targetNodeId,
                     decision.keepChanges());

@@ -341,7 +341,7 @@ public class GateDecisionService {
     RunStateTxService.GateReworkTransitionCommand prepareRework(RunEntity run, GateInstanceEntity gate, NodeModel node,
             NodeExecutionEntity execution, ReworkGateCommand command, GateDecisionExecution actor, String instruction,
             String sessionPolicyRequested, RevisitWorkspaceService.RevisitCheckpoint checkpoint,
-            java.util.function.BooleanSupplier current) {
+            RevisitWorkspaceService.RevisitProgress progress) {
         String target = node.getHandlerTransition(TransitionName.ON_REWORK);
         if (target == null) {
             throw new ValidationException("on_rework transition is not configured for this gate node: " + node.getId());
@@ -357,7 +357,7 @@ public class GateDecisionService {
         return revisitOrchestrationService.prepareGateRework(run, gate.getNodeExecutionId(), gate.getId(), decision,
                 actor.actorId(), plan.effectiveMode(), sessionPolicyRequested, command.reviewedArtifactVersionIds(),
                 jsonPayloads.toJson(summary), command.expectedGateVersion(), gate.getStatus(), gate.getGateKind(),
-                run.getResourceVersion(), execution.getResourceVersion(), execution.getNodeKind(), checkpoint, current);
+                run.getResourceVersion(), execution.getResourceVersion(), execution.getNodeKind(), checkpoint, progress);
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

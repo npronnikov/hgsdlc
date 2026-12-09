@@ -23,9 +23,12 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 
 @Service
 public class RevisitWorkspaceService {
+    private static final RevisitProgress LOCAL_REVISIT = new RevisitProgress(() -> true, (alias, sha) -> {});
 
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final RunGitCommandRunner gitCommandRunner;
@@ -260,20 +263,20 @@ public class RevisitWorkspaceService {
     /** Durable gate path: verify frozen DB/checkpoint input and leave all audits to the final transition transaction. */
     public PreparedRevisit prepareRevisit(RunEntity run, UUID sourceNodeExecutionId, String targetNodeId,
             boolean keepChanges, RevisitCheckpoint frozen) {
-        return prepareRevisit(run, sourceNodeExecutionId, targetNodeId, keepChanges, frozen, () -> true);
+        return prepareRevisit(run, sourceNodeExecutionId, targetNodeId, keepChanges, frozen, LOCAL_REVISIT);
     }
 
     public PreparedRevisit prepareOwnedRevisit(RunEntity run, UUID sourceNodeExecutionId, String targetNodeId,
-            boolean keepChanges, RevisitCheckpoint frozen, java.util.function.BooleanSupplier current) {
+            boolean keepChanges, RevisitCheckpoint frozen, RevisitProgress progress) {
         if (!run.usesPerAttemptCheckpoints() || frozen == null) {
             throw new ConflictException("The accepted rework checkpoint is missing");
         }
-        requireCurrentRevisit(current);
-        return prepareRevisit(run, sourceNodeExecutionId, targetNodeId, keepChanges, frozen, current);
+        requireCurrentRevisit(progress.current());
+        return prepareRevisit(run, sourceNodeExecutionId, targetNodeId, keepChanges, frozen, progress);
     }
 
     private PreparedRevisit prepareRevisit(RunEntity run, UUID sourceNodeExecutionId, String targetNodeId,
-            boolean keepChanges, RevisitCheckpoint frozen, java.util.function.BooleanSupplier current) {
+            boolean keepChanges, RevisitCheckpoint frozen, RevisitProgress progress) {
         if (frozen == null) return prepareRevisit(run, sourceNodeExecutionId, targetNodeId, keepChanges);
         var target = nodeExecutionRepository.findById(frozen.executionId())
                 .orElseThrow(() -> new ru.hgd.sdlc.domain.shared.ConflictException("Frozen checkpoint execution is missing"));
@@ -289,7 +292,7 @@ public class RevisitWorkspaceService {
                 throw new ConflictException("Frozen revisit target is no longer active and successful");
             }
             return preparePerAttempt(run, target, sourceNodeExecutionId, targetNodeId, keepChanges, frozen,
-                    NodeExecutionStatus.SUCCEEDED, current);
+                    NodeExecutionStatus.SUCCEEDED, progress);
         }
         return prepareRollbackToExecution(run, target, sourceNodeExecutionId, targetNodeId, keepChanges, frozen);
     }
@@ -354,12 +357,12 @@ public class RevisitWorkspaceService {
             UUID sourceExecutionId, String targetNodeId, boolean keepChanges, RevisitCheckpoint frozen,
             NodeExecutionStatus expectedTargetStatus) {
         return preparePerAttempt(run, target, sourceExecutionId, targetNodeId, keepChanges, frozen, expectedTargetStatus,
-                () -> true);
+                LOCAL_REVISIT);
     }
 
     private PreparedRevisit preparePerAttempt(RunEntity run, NodeExecutionEntity target, UUID sourceExecutionId,
             String targetNodeId, boolean keepChanges, RevisitCheckpoint frozen, NodeExecutionStatus expectedTargetStatus,
-            java.util.function.BooleanSupplier current) {
+            RevisitProgress progress) {
         if (target.getStatus() != expectedTargetStatus || !Boolean.TRUE.equals(target.getCurrentLine())) {
             throw new ConflictException("Revisit target is no longer active in the expected state");
         }
@@ -374,14 +377,14 @@ public class RevisitWorkspaceService {
             throw new ConflictException("Revisit target changed before restore");
         }
         verifyFrozenRepositories(run, targetNodeId, frozen);
-        requireCurrentRevisit(current);
+        requireCurrentRevisit(progress.current());
         RevisitSelection selection = new RevisitSelection(target.getId(), target.getResourceVersion(),
                 excludedIds, frozen.repositories());
         if (!keepChanges) {
             Path operationRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspacePaths.resolveRunWorkspaceRoot(run))
                     .resolve(".runtime/revisit-reset");
             restoreRepositoriesFromCheckpoint(run, target, target.getPreAttemptSha(),
-                    target.getCheckpointRef(), operationRoot, targetNodeId, frozen, current);
+                    target.getCheckpointRef(), operationRoot, targetNodeId, frozen, progress);
         }
         return new PreparedRevisit(target.getPreAttemptSha(), target.getCheckpointRef(),
                 List.of(), List.of(), selection);
@@ -583,16 +586,16 @@ public class RevisitWorkspaceService {
             NodeExecutionEntity targetExecution, String primaryPreAttemptSha, String primaryCheckpointRef,
             Path operationRoot, String targetNodeId, RevisitCheckpoint frozen) {
         return restoreRepositoriesFromCheckpoint(run, targetExecution, primaryPreAttemptSha, primaryCheckpointRef,
-                operationRoot, targetNodeId, frozen, () -> true);
+                operationRoot, targetNodeId, frozen, LOCAL_REVISIT);
     }
 
     private List<java.util.Map<String, Object>> restoreRepositoriesFromCheckpoint(RunEntity run,
             NodeExecutionEntity targetExecution, String primaryPreAttemptSha, String primaryCheckpointRef,
-            Path operationRoot, String targetNodeId, RevisitCheckpoint frozen, java.util.function.BooleanSupplier current) {
+            Path operationRoot, String targetNodeId, RevisitCheckpoint frozen, RevisitProgress progress) {
         List<java.util.Map<String, Object>> result = new ArrayList<>();
         List<RunRepositoryWorkspace> runRepositories = runRepositoryWorkspaceService.repositoriesForRun(run);
         for (RunRepositoryWorkspace repository : runRepositories) {
-            requireCurrentRevisit(current);
+            requireCurrentRevisit(progress.current());
             Path repositoryOperationRoot = operationRoot.resolve(repository.alias());
             ensureOperationRoot(repositoryOperationRoot);
             String checkpointRef = checkpointRefFor(run, targetExecution, repository, primaryCheckpointRef);
@@ -605,7 +608,7 @@ public class RevisitWorkspaceService {
                 if (!expected.projectRoot().equals(repository.root().toString())) throw new ru.hgd.sdlc.domain.shared.ConflictException("Revisit repository moved");
                 restoreTarget = expected.commitSha();
             }
-            requireCurrentRevisit(current);
+            requireCurrentRevisit(progress.current());
             cleanUntrackedProjectFiles(
                     run,
                     restoreTarget,
@@ -624,7 +627,7 @@ public class RevisitWorkspaceService {
                 if (indexDiff.exitCode() > 1) ensureCommandSuccess("reconcile checkpoint index", restoreTarget, targetNodeId, indexDiff);
                 restored = diff.exitCode() == 0 && indexDiff.exitCode() == 0;
             }
-            requireCurrentRevisit(current);
+            requireCurrentRevisit(progress.current());
             if (!restored) restoreWorkspaceFromCheckpoint(run, restoreTarget, repository.root(), repositoryOperationRoot, targetNodeId);
             else ensureStillOnWorkBranch(run, restoreTarget, repository.root(), repositoryOperationRoot, targetNodeId);
             cleanUntrackedProjectFiles(
@@ -637,6 +640,7 @@ public class RevisitWorkspaceService {
             );
             if (run.usesPerAttemptCheckpoints()) {
                 verifyRestoredTree(run, restoreTarget, targetNodeId, repository.root(), repositoryOperationRoot);
+                progress.restored().accept(repository.alias(), restoreTarget);
             }
             result.add(jsonPayloads.mapOf(
                     "alias", repository.alias(),
@@ -648,7 +652,7 @@ public class RevisitWorkspaceService {
         return result;
     }
 
-    private void requireCurrentRevisit(java.util.function.BooleanSupplier current) {
+    private void requireCurrentRevisit(BooleanSupplier current) {
         if (!current.getAsBoolean()) {
             throw new ConflictException("Rework is no longer current");
         }
@@ -959,6 +963,8 @@ public class RevisitWorkspaceService {
                 )
         );
     }
+
+    public record RevisitProgress(BooleanSupplier current, BiConsumer<String, String> restored) {}
 
     public record ReworkCheckpointEvidence(RevisitCheckpoint checkpoint, String targetAgentSessionId,
                                            String runSessionId) {}
