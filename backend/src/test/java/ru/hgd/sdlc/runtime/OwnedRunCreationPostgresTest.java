@@ -2627,6 +2627,90 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 """, Integer.class, runId));
     }
 
+    @Test
+    void ownedPublicationRetriesOnlyTheAliasWhoseRemoteLeaseWasBroken() throws Exception {
+        Path mainRemote = initGitRemoteRepo(tempDir.resolve("publish-main"));
+        Path otherRemote = initGitRemoteRepo(tempDir.resolve("publish-other"));
+        projectId = createProject(mainRemote.toUri().toString()).getId();
+        var now = OffsetDateTime.now();
+        jdbcTemplate.update("""
+                INSERT INTO project_repositories
+                    (id, project_id, alias, repo_url, default_branch, created_at, updated_at, resource_version)
+                VALUES (?, ?, 'other', ?, 'main', ?, ?, 0)
+                """, UUID.randomUUID(), projectId, otherRemote.toUri().toString(), now, now);
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit(Map.of("publish_mode", "branch",
+                "repository_aliases", List.of("main", "other"), "flow_repository_alias", "main"))).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        var run = runRepository.findById(runId).orElseThrow();
+        var repos = publicationWorkspaces.repositoriesForRun(run);
+        assertEquals(List.of("main", "other"), repos.stream().map(repo -> repo.alias()).toList());
+        var main = repos.getFirst();
+        var other = repos.getLast();
+        String mainRef = "refs/heads/" + main.workBranch();
+        String otherRef = "refs/heads/" + other.workBranch();
+        String expectedOther = runFixtureCommand(otherRemote, "git", "rev-parse", "refs/heads/main");
+        runFixtureCommand(otherRemote, "git", "update-ref", otherRef, expectedOther);
+        assertEquals(Optional.empty(), branchSync.readRemoteHead(run, main, "origin", main.workBranch()));
+        Files.writeString(main.root().resolve("result.txt"), "main result");
+        Files.writeString(other.root().resolve("result.txt"), "other result");
+        var deletedBeforePush = new AtomicBoolean();
+        doAnswer(call -> {
+            if (deletedBeforePush.compareAndSet(false, true)) {
+                // The worker has stored the original lease. A concurrent writer now deletes the remote ref.
+                runFixtureCommand(otherRemote, "git", "update-ref", "-d", otherRef, expectedOther);
+            }
+            return call.callRealMethod();
+        }).when(branchSync).pushCommitWithLease(any(), eq(other), eq("origin"), eq(other.workBranch()),
+                anyString(), eq(expectedOther), eq(false));
+        jdbcTemplate.update("UPDATE runs SET status = 'WAITING_PUBLISH', publish_status = 'PENDING' WHERE id = ?", runId);
+
+        runPublication.publishOwned(queue.findDispatchable(worker, runId).orElseThrow().fence());
+
+        var failed = runRepository.findById(runId).orElseThrow();
+        assertEquals(RunStatus.PUBLISH_FAILED, failed.getStatus());
+        assertTrue(deletedBeforePush.get());
+        String selectIntent = """
+                SELECT publish_commit_sha, push_expected_remote_sha, push_status
+                FROM run_repositories WHERE run_id = ? AND alias = ?
+                """;
+        var mainIntent = jdbcTemplate.queryForMap(selectIntent, runId, "main");
+        var otherIntent = jdbcTemplate.queryForMap(selectIntent, runId, "other");
+        assertEquals("SUCCEEDED", mainIntent.get("push_status"));
+        assertNull(mainIntent.get("push_expected_remote_sha"));
+        assertEquals(mainIntent.get("publish_commit_sha"), runFixtureCommand(mainRemote, "git", "rev-parse", mainRef));
+        assertEquals("FAILED", otherIntent.get("push_status"));
+        assertEquals(expectedOther, otherIntent.get("push_expected_remote_sha"));
+        String otherCommit = (String) otherIntent.get("publish_commit_sha");
+        assertNotNull(otherCommit);
+        assertEquals(Optional.empty(), branchSync.readRemoteHead(failed, other, "origin", other.workBranch()));
+
+        runFixtureCommand(otherRemote, "git", "update-ref", otherRef, expectedOther);
+        runFixtureCommand(other.root(), "git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.com",
+                "commit", "--allow-empty", "-m", "new local head after failed push");
+        assertNotEquals(otherCommit, runFixtureCommand(other.root(), "git", "rev-parse", "HEAD"));
+        var admin = userRepository.findByUsername("admin").orElseThrow();
+        runtimeCommands.retryOwnedPublish(queue.findOwnedRun(worker, runId).orElseThrow().fence(), admin);
+
+        runPublication.publishOwned(queue.findDispatchable(worker, runId).orElseThrow().fence());
+
+        assertEquals(RunStatus.COMPLETED, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals(mainIntent, jdbcTemplate.queryForMap(selectIntent, runId, "main"));
+        assertEquals(mainIntent.get("publish_commit_sha"), runFixtureCommand(mainRemote, "git", "rev-parse", mainRef));
+        var retriedIntent = jdbcTemplate.queryForMap(selectIntent, runId, "other");
+        assertEquals("SUCCEEDED", retriedIntent.get("push_status"));
+        assertEquals(otherCommit, retriedIntent.get("publish_commit_sha"));
+        assertEquals(expectedOther, retriedIntent.get("push_expected_remote_sha"));
+        assertEquals(otherCommit, runFixtureCommand(otherRemote, "git", "rev-parse", otherRef));
+        verify(branchSync).pushCommitWithLease(any(), eq(main), eq("origin"), eq(main.workBranch()),
+                anyString(), isNull(), eq(false));
+        verify(branchSync, times(2)).pushCommitWithLease(any(), eq(other), eq("origin"), eq(other.workBranch()),
+                eq(otherCommit), eq(expectedOther), eq(false));
+        assertEquals(2, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE run_id = ? AND event_type = 'publish_push_reserved'
+                """, Integer.class, runId));
+    }
+
     private Identity replaceOwnedInputWorker(Identity worker) {
         var replacement = startOwnedInputWorker(worker);
         assertTrue(registry.markReady(replacement, 17));
