@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceWriter;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerLifecycle;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerTakeover;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionApproveUseCase;
@@ -25,6 +26,7 @@ import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.command.RunModelPreflightCommand;
 import ru.hgd.sdlc.application.execution.result.AcceptedGateReply;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
+import ru.hgd.sdlc.application.execution.result.TakeoverResult;
 import ru.hgd.sdlc.application.execution.command.GateAskCommand;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
@@ -89,6 +91,7 @@ public class RuntimeCommandService implements
     private final RunCodeEditService runCodeEditService;
     private RunOwnerWorkspaceWriter ownerWorkspaceWriter;
     private RunOwnerLifecycle ownerLifecycle;
+    private RunOwnerTakeover ownerTakeover;
     private RunModelPreflightUseCase runModelPreflightUseCase;
     private FailureSnapshotService failureSnapshotService;
     private GateReviewFinalizationService gateFinalizationService;
@@ -310,6 +313,46 @@ public class RuntimeCommandService implements
 
     public GateActionResult completeTakeover(UUID gateId, CompleteTakeoverCommand command, User user) {
         return gateDecisionService.completeTakeover(gateId, command, user);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void configureOwnerTakeover(RunOwnerTakeover ownerTakeover) {
+        this.ownerTakeover = ownerTakeover;
+    }
+
+    @Override
+    public TakeoverResult startTakeover(UUID gateId, StartTakeoverCommand command, User user, String authorization) {
+        var gate = authorizationService.requireGateRespond(gateId, user);
+        if (ownerTakeover != null) {
+            return ownerTakeover.startTakeover(gate.getRunId(), gateId, command, authorization);
+        }
+        return TakeoverResult.from(startTakeover(gateId, command, user));
+    }
+
+    @Override
+    public TakeoverResult completeTakeover(UUID gateId, CompleteTakeoverCommand command, User user, String authorization) {
+        var gate = authorizationService.requireGateRespond(gateId, user);
+        if (ownerTakeover != null) {
+            return ownerTakeover.completeTakeover(gate.getRunId(), gateId, command, authorization);
+        }
+        var result = completeTakeover(gateId, command, user);
+        var run = result.run();
+        if (run.getStatus() == RunStatus.QUEUED || run.getStatus() == RunStatus.RUNNING) {
+            dispatchProcessRunStep(run.getId(), run.getDebugContinuationEpoch());
+        }
+        return TakeoverResult.from(result);
+    }
+
+    @Override
+    public GateActionResult startOwnedTakeover(RunWork work, UUID gateId, StartTakeoverCommand command, User user) {
+        authorizationService.requireGateRespond(gateId, user);
+        return gateDecisionService.startOwnedTakeover(work, gateId, command, user);
+    }
+
+    @Override
+    public GateActionResult completeOwnedTakeover(RunWork work, UUID gateId, CompleteTakeoverCommand command, User user) {
+        authorizationService.requireGateRespond(gateId, user);
+        return gateDecisionService.completeOwnedTakeover(work, gateId, command, user);
     }
 
     public void recoverActiveRuns() {

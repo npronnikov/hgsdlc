@@ -4,13 +4,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.access.AccessDeniedException;
 import ru.hgd.sdlc.application.auth.exception.AuthException;
+import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand;
+import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceReader;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceWriter;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerGateContext;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerLifecycle;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerTakeover;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
@@ -24,6 +27,7 @@ import ru.hgd.sdlc.application.execution.result.RunFileContentResult;
 import ru.hgd.sdlc.application.execution.result.RunFileDiffResult;
 import ru.hgd.sdlc.application.execution.result.RunRawFileResult;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
+import ru.hgd.sdlc.application.execution.result.TakeoverResult;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -38,7 +42,8 @@ import java.time.Duration;
 import java.util.UUID;
 import java.util.function.Function;
 
-public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwnerWorkspaceWriter, RunOwnerGateContext, RunOwnerLifecycle {
+public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwnerWorkspaceWriter, RunOwnerGateContext,
+        RunOwnerLifecycle, RunOwnerTakeover {
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
 
     private final RunWorkerQueueRepository queue;
@@ -131,6 +136,18 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
     public void resume(UUID runId, long expectedRunVersion, String authorization) {
         exchange(runId, "resume", authorization, Void.class,
                 identity -> new WorkerRunControlRequest(identity.workerId(), identity.incarnationId(), expectedRunVersion));
+    }
+
+    @Override
+    public TakeoverResult startTakeover(UUID runId, UUID gateId, StartTakeoverCommand command, String authorization) {
+        return exchange(runId, "takeover-start", authorization, TakeoverResult.class,
+                identity -> new WorkerTakeoverRequest.Start(identity.workerId(), identity.incarnationId(), gateId, command));
+    }
+
+    @Override
+    public TakeoverResult completeTakeover(UUID runId, UUID gateId, CompleteTakeoverCommand command, String authorization) {
+        return exchange(runId, "takeover-complete", authorization, TakeoverResult.class,
+                identity -> new WorkerTakeoverRequest.Complete(identity.workerId(), identity.incarnationId(), gateId, command));
     }
 
     @Override

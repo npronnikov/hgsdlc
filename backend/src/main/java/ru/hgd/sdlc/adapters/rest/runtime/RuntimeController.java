@@ -691,38 +691,29 @@ public class RuntimeController {
     public GateActionResponse startTakeover(
             @PathVariable UUID gateId,
             @RequestBody GateTakeoverStartRequest request,
-            @AuthenticationPrincipal User user
+            @AuthenticationPrincipal User user,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization
     ) {
-        authorizationService.requireGateRespond(gateId, user);
-        GateActionResult result = executionCommandUseCase.startTakeover(
-                gateId,
-                mapper.toStartTakeoverCommand(request),
-                user
-        );
-        return mapper.toGateActionResponse(result, "takeover_start");
+        return toTakeoverResponse(executionCommandUseCase.startTakeover(gateId,
+                mapper.toStartTakeoverCommand(request), user, authorization), "takeover_start", null);
     }
 
     @PostMapping("/gates/{gateId}/takeover/continue")
     public GateActionResponse continueTakeover(
             @PathVariable UUID gateId,
             @RequestBody GateTakeoverContinueRequest request,
-            @AuthenticationPrincipal User user
+            @AuthenticationPrincipal User user,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization
     ) {
-        authorizationService.requireGateRespond(gateId, user);
         CompleteTakeoverCommand command = mapper.toCompleteTakeoverCommand(request);
-        GateActionResult result = executionCommandUseCase.completeTakeover(
-                gateId,
-                command,
-                user
-        );
-        if (result.run().getStatus() == RunStatus.RUNNING || result.run().getStatus() == RunStatus.QUEUED) {
-            executionCommandUseCase.dispatchProcessRunStep(result.run().getId(), result.run().getDebugContinuationEpoch());
-        }
-        return mapper.toGateActionResponse(
-                result,
-                command.completionMode().approvesGate() ? "on_approve" : null,
-                command.completionMode().apiValue()
-        );
+        return toTakeoverResponse(executionCommandUseCase.completeTakeover(gateId, command, user, authorization),
+                command.completionMode().approvesGate() ? "on_approve" : null, command.completionMode().apiValue());
+    }
+
+    private static GateActionResponse toTakeoverResponse(TakeoverResult result,
+            String transition, String completionMode) {
+        return new GateActionResponse(result.gateId(), result.status().name().toLowerCase(java.util.Locale.ROOT),
+                result.resourceVersion(), result.runStatus().name().toLowerCase(java.util.Locale.ROOT), transition, completionMode);
     }
 
     @GetMapping("/gates/{gateId}/changes")

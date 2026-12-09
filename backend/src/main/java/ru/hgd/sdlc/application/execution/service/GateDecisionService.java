@@ -4,6 +4,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
+import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.GateTxService;
@@ -370,6 +371,18 @@ public class GateDecisionService {
     public GateActionResult completeTakeover(UUID gateId, CompleteTakeoverCommand command, User user) {
         gateDecisionPolicyService.validateCompleteTakeoverCommand(command);
         return humanTakeoverService.completeTakeover(gateId, command, user);
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public GateActionResult startOwnedTakeover(RunWork work, UUID gateId, StartTakeoverCommand command, User user) {
+        gateDecisionPolicyService.validateStartTakeoverCommand(command);
+        return humanTakeoverService.startOwnedTakeover(work, gateId, command, user);
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public GateActionResult completeOwnedTakeover(RunWork work, UUID gateId, CompleteTakeoverCommand command, User user) {
+        gateDecisionPolicyService.validateCompleteTakeoverCommand(command);
+        return humanTakeoverService.completeOwnedTakeover(work, gateId, command, user);
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

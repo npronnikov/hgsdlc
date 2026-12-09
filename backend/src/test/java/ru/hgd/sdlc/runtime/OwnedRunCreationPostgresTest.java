@@ -50,6 +50,9 @@ import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
 import ru.hgd.sdlc.application.execution.acp.AcpPreparedTurn;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
+import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
+import ru.hgd.sdlc.application.execution.command.TakeoverCompletionMode;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
@@ -1176,6 +1179,48 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals("QA", payload.path("reviewers").get(0).asText());
         UUID activeAttempt = queue.findOwnedRun(worker, runId).orElseThrow().fence().attemptId();
         assertEquals(activeAttempt, gate.get("node_execution_id"));
+    }
+
+    @Test
+    void ownedTakeoverReturnsToReviewWithItsNewHeadAndOriginalDiffBaseline() throws Exception {
+        flow = createOwnedApprovalFlow();
+        var owner = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
+        for (String phase : List.of("prepare", "review")) {
+            var work = queue.findOwnedRun(owner, runId).orElseThrow().fence();
+            assertEquals(phase, work.nodeId());
+            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+        }
+        var opened = jdbcTemplate.queryForMap("SELECT id, resource_version, payload_json FROM gate_instances WHERE run_id = ?", runId);
+        UUID gateId = (UUID) opened.get("id");
+        long version = ((Number) opened.get("resource_version")).longValue();
+        var original = objectMapper.readTree(opened.get("payload_json").toString());
+        var actor = userRepository.findByUsername("admin").orElseThrow();
+        var started = runtimeCommands.startOwnedTakeover(queue.findOwnedRun(owner, runId).orElseThrow().fence(),
+                gateId, new StartTakeoverCommand(version, null, "local"), actor);
+        assertEquals(RunStatus.HUMAN_TAKEOVER, started.run().getStatus());
+
+        Path repo = Path.of(started.run().getWorkspaceRoot(), "main");
+        Files.writeString(repo.resolve("takeover.txt"), "first change");
+        runFixtureCommand(repo, "git", "add", "takeover.txt");
+        runFixtureCommand(repo, "git", "-c", "user.name=Review Fixture", "-c", "user.email=review@example.test",
+                "commit", "-m", "Change during takeover");
+        String head = runFixtureCommand(repo, "git", "rev-parse", "HEAD");
+        Files.writeString(repo.resolve("takeover.txt"), "worktree edit after commit");
+        var returned = runtimeCommands.completeOwnedTakeover(queue.findOwnedRun(owner, runId).orElseThrow().fence(),
+                gateId, new CompleteTakeoverCommand(started.gate().getResourceVersion(), null, null, true,
+                        TakeoverCompletionMode.RETURN_TO_GATE), actor);
+        assertEquals(RunStatus.WAITING_GATE, returned.run().getStatus());
+        var review = objectMapper.readTree(returned.gate().getPayloadJson());
+        assertEquals(original.path("review_base_head_shas"), review.path("review_base_head_shas"));
+        assertEquals(head, review.path("review_head_shas").path("main").asText());
+        assertNotEquals(original.path("review_tree_shas"), review.path("review_tree_shas"));
+
+        submitApproval(gateId, UUID.randomUUID().toString(), objectMapper.writeValueAsString(Map.of(
+                "expected_gate_version", returned.gate().getResourceVersion()))).andExpect(status().isAccepted());
+        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence(), null, null));
+        assertEquals("complete", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
     }
 
     @Test

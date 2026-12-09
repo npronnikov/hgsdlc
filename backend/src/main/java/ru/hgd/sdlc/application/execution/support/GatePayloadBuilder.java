@@ -130,6 +130,7 @@ public class GatePayloadBuilder {
         }
         var reviewHeads = appendGitSummaryPayload(run, payload, nodeKind, execution);
         if (owned && NodeKind.HUMAN_APPROVAL.equals(nodeKind)) {
+            payload.put(GateApproveCommitService.REVIEW_HEAD_SHAS, reviewHeads);
             payload.put(GateApproveCommitService.REVIEW_TREE_SHAS, approvalCommits.captureReviewTreeShas(run, reviewHeads));
         }
         if (NodeKind.HUMAN_INPUT.equals(nodeKind)) {

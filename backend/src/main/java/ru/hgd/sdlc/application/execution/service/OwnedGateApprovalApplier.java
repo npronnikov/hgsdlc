@@ -69,10 +69,14 @@ public class OwnedGateApprovalApplier {
 
     private boolean applyApproval(RunWork work, PendingDecision approval) {
         var command = decode(approval, OwnedGateApprovalCommand.class);
+        var frozenHeads = approval.payload().get(GateApproveCommitService.REVIEW_HEAD_SHAS);
+        if (frozenHeads == null) {
+            frozenHeads = approval.payload().path("review_base_head_shas");
+        }
         if (command.commandId() == null || command.actorId() == null || TextUtil.trimToNull(command.actorUsername()) == null
                 || command.approvalIdentity() == null
                 || command.reviewBaseHeadShas() == null || command.reviewTreeShas() == null
-                || !approval.payload().path("review_base_head_shas").equals(objectMapper.valueToTree(command.reviewBaseHeadShas()))
+                || !frozenHeads.equals(objectMapper.valueToTree(command.reviewBaseHeadShas()))
                 || !approval.payload().path(GateApproveCommitService.REVIEW_TREE_SHAS).equals(objectMapper.valueToTree(command.reviewTreeShas()))) {
             throw invalid(approval);
         }

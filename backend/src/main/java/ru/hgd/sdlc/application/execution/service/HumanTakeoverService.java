@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -18,6 +19,7 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
@@ -135,11 +137,17 @@ public class HumanTakeoverService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public GateActionResult startTakeover(UUID gateId, StartTakeoverCommand command, User user) {
         UUID runId = getGate(gateId).getRunId();
-        return runWorkflowLockService.withLock(runId, () -> startTakeoverLocked(gateId, command, user));
+        return runWorkflowLockService.withLock(runId, () -> startTakeoverLocked(null, gateId, command, user));
     }
 
-    private GateActionResult startTakeoverLocked(UUID gateId, StartTakeoverCommand command, User user) {
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public GateActionResult startOwnedTakeover(RunWork work, UUID gateId, StartTakeoverCommand command, User user) {
+        return runWorkflowLockService.withLock(work.runId(), () -> startTakeoverLocked(work, gateId, command, user));
+    }
+
+    private GateActionResult startTakeoverLocked(RunWork work, UUID gateId, StartTakeoverCommand command, User user) {
         GateContext ctx = loadContext(gateId, user, command.expectedGateVersion(), true);
+        requireCurrentWork(work, ctx);
         if (ctx.run().getStatus() != RunStatus.WAITING_GATE) {
             throw new ConflictException("Run is not waiting at a gate");
         }
@@ -186,42 +194,47 @@ public class HumanTakeoverService {
         // Git cannot participate in the database transaction. Keep the prior gate payload intact
         // until all idempotent snapshot/push work succeeds, then atomically transition the run and
         // gate and replace the previous takeover-session metadata.
-        GateActionResult started = runStateTxService.startHumanTakeover(
-                new RunStateTxService.HumanTakeoverStartCommand(
-                        ctx.run().getId(),
-                        ctx.gate().getId(),
-                        ctx.gate().getNodeExecutionId(),
-                        command.expectedGateVersion(),
-                        ctx.run().getResourceVersion(),
-                        ctx.execution().getResourceVersion(),
-                        takeoverPayload(
-                                reviewBaselinePayload,
-                                ctx.run().getWorkBranch(),
-                                primaryState.baseHeadSha(),
-                                "origin",
-                                actorId,
-                                now,
-                                primaryState.snapshotCommitSha(),
-                                command.comment(),
-                                takeoverMode,
-                                repositoryStates,
-                                runScopeBaseline
-                        ),
+        var transition = new RunStateTxService.HumanTakeoverStartCommand(
+                ctx.run().getId(),
+                ctx.gate().getId(),
+                ctx.gate().getNodeExecutionId(),
+                command.expectedGateVersion(),
+                ctx.run().getResourceVersion(),
+                ctx.execution().getResourceVersion(),
+                takeoverPayload(
+                        reviewBaselinePayload,
+                        ctx.run().getWorkBranch(),
+                        primaryState.baseHeadSha(),
+                        "origin",
                         actorId,
-                        startedAuditPayload
-                )
+                        now,
+                        primaryState.snapshotCommitSha(),
+                        command.comment(),
+                        takeoverMode,
+                        repositoryStates,
+                        runScopeBaseline
+                ),
+                actorId,
+                startedAuditPayload
         );
-        return started;
+        return work == null ? runStateTxService.startHumanTakeover(transition)
+                : runStateTxService.startHumanTakeover(work, transition);
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public GateActionResult completeTakeover(UUID gateId, CompleteTakeoverCommand command, User user) {
         UUID runId = getGate(gateId).getRunId();
-        return runWorkflowLockService.withLock(runId, () -> completeTakeoverLocked(gateId, command, user));
+        return runWorkflowLockService.withLock(runId, () -> completeTakeoverLocked(null, gateId, command, user));
     }
 
-    private GateActionResult completeTakeoverLocked(UUID gateId, CompleteTakeoverCommand command, User user) {
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public GateActionResult completeOwnedTakeover(RunWork work, UUID gateId, CompleteTakeoverCommand command, User user) {
+        return runWorkflowLockService.withLock(work.runId(), () -> completeTakeoverLocked(work, gateId, command, user));
+    }
+
+    private GateActionResult completeTakeoverLocked(RunWork work, UUID gateId, CompleteTakeoverCommand command, User user) {
         GateContext ctx = loadContext(gateId, user, command.expectedGateVersion(), false);
+        requireCurrentWork(work, ctx);
         if (ctx.run().getStatus() != RunStatus.HUMAN_TAKEOVER) {
             throw new ConflictException("Run is not in human takeover");
         }
@@ -337,15 +350,19 @@ public class HumanTakeoverService {
         );
         if (!approveGate) {
             try {
-                return runStateTxService.returnHumanTakeoverToGate(
-                        ctx.run().getId(),
-                        ctx.gate().getId(),
-                        ctx.gate().getNodeExecutionId(),
-                        command.expectedGateVersion(),
-                        completedPayload,
-                        actorId,
-                        completionAuditPayload
-                );
+                if (work == null) {
+                    return runStateTxService.returnHumanTakeoverToGate(ctx.run().getId(), ctx.gate().getId(),
+                            ctx.gate().getNodeExecutionId(), command.expectedGateVersion(), completedPayload,
+                            actorId, completionAuditPayload);
+                }
+                var repositories = runRepositoryWorkspaceService.repositoriesForRun(ctx.run());
+                var heads = captureCurrentHeadShas(ctx.run(), repositories);
+                completedPayload.put(GateApproveCommitService.REVIEW_HEAD_SHAS, heads);
+                completedPayload.put(GateApproveCommitService.REVIEW_TREE_SHAS,
+                        gateApproveCommitService.captureReviewTreeShas(ctx.run(), heads));
+                return runStateTxService.returnHumanTakeoverToGate(work, ctx.run().getId(), ctx.gate().getId(),
+                        ctx.gate().getNodeExecutionId(), command.expectedGateVersion(), completedPayload,
+                        actorId, completionAuditPayload);
             } catch (RuntimeException ex) {
                 logTakeoverStageFailure("atomic_completion", ctx, null, ex);
                 appendTakeoverFailure(
@@ -393,7 +410,7 @@ public class HumanTakeoverService {
                         .toList()
         );
         try {
-            return runStateTxService.approveHumanTakeover(new RunStateTxService.HumanTakeoverApprovalCommand(
+            var transition = new RunStateTxService.HumanTakeoverApprovalCommand(
                     ctx.run().getId(),
                     ctx.gate().getId(),
                     ctx.gate().getNodeExecutionId(),
@@ -412,7 +429,9 @@ public class HumanTakeoverService {
                             TextUtil.trimToNull(command.comment())
                     )),
                     transitionTargetNodeId
-            ));
+            );
+            return work == null ? runStateTxService.approveHumanTakeover(transition)
+                    : runStateTxService.approveHumanTakeover(work, transition);
         } catch (RuntimeException ex) {
             logTakeoverStageFailure("atomic_completion", ctx, null, ex);
             appendTakeoverFailure(
@@ -421,6 +440,14 @@ public class HumanTakeoverService {
                     "Takeover completion conflicted with current state", "atomic_completion", null
             );
             throw safeCompletionException(ex);
+        }
+    }
+
+    private static void requireCurrentWork(RunWork work, GateContext ctx) {
+        if (work != null && (!work.runId().equals(ctx.run().getId())
+                || work.resourceVersion() != ctx.run().getResourceVersion()
+                || !Objects.equals(work.attemptId(), ctx.execution().getId()))) {
+            throw new ConflictException("Run changed during human takeover");
         }
     }
 

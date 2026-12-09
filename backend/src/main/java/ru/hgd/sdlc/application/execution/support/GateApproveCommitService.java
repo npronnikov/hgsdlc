@@ -34,6 +34,7 @@ import java.util.function.BooleanSupplier;
 
 @Service
 public class GateApproveCommitService {
+    public static final String REVIEW_HEAD_SHAS = "review_head_shas";
     public static final String REVIEW_TREE_SHAS = "review_tree_shas";
     private static final int MAX_GATE_COMMENT_LENGTH = 400;
     private static final String APPROVAL_OPERATION_TRAILER = "HGSDLC-Approval-Operation";

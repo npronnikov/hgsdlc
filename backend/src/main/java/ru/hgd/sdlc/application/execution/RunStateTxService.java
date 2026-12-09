@@ -1472,6 +1472,12 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public GateActionResult startHumanTakeover(HumanTakeoverStartCommand command) {
+        return startHumanTakeover(null, command);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public GateActionResult startHumanTakeover(RunWork work, HumanTakeoverStartCommand command) {
+        requireTakeoverFence(work, command.runId(), RunStatus.WAITING_GATE);
         RunEntity run = getRun(command.runId());
         GateInstanceEntity gate = getGate(command.gateId());
         NodeExecutionEntity execution = nodeExecutionRepository.findById(command.nodeExecutionId())
@@ -1577,6 +1583,22 @@ public class RunStateTxService {
             String actorId,
             Map<String, Object> auditPayload
     ) {
+        return returnHumanTakeoverToGate(null, runId, gateId, nodeExecutionId, expectedGateVersion, completedPayload,
+                actorId, auditPayload);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public GateActionResult returnHumanTakeoverToGate(
+            RunWork work,
+            UUID runId,
+            UUID gateId,
+            UUID nodeExecutionId,
+            long expectedGateVersion,
+            Map<String, Object> completedPayload,
+            String actorId,
+            Map<String, Object> auditPayload
+    ) {
+        requireTakeoverFence(work, runId, RunStatus.HUMAN_TAKEOVER);
         RunEntity run = getRun(runId);
         GateInstanceEntity gate = getGate(gateId);
         NodeExecutionEntity execution = nodeExecutionRepository.findById(nodeExecutionId)
@@ -1613,6 +1635,12 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public GateActionResult approveHumanTakeover(HumanTakeoverApprovalCommand command) {
+        return approveHumanTakeover(null, command);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public GateActionResult approveHumanTakeover(RunWork work, HumanTakeoverApprovalCommand command) {
+        requireTakeoverFence(work, command.runId(), RunStatus.HUMAN_TAKEOVER);
         RunEntity run = getRun(command.runId());
         GateInstanceEntity gate = getGate(command.gateId());
         NodeExecutionEntity execution = nodeExecutionRepository.findById(command.nodeExecutionId())
@@ -1700,6 +1728,12 @@ public class RunStateTxService {
         );
         flushTakeoverCompletion();
         return new GateActionResult(gate, run);
+    }
+
+    private void requireTakeoverFence(RunWork work, UUID runId, RunStatus status) {
+        if (work != null && (!work.runId().equals(runId) || !workerQueue.lockForTransition(work, status))) {
+            throw new ConflictException("Run changed during human takeover");
+        }
     }
 
     private void flushTakeoverCompletion() {

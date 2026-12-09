@@ -25,6 +25,8 @@ import ru.hgd.sdlc.adapters.rest.runtime.GateReviewController;
 import ru.hgd.sdlc.adapters.rest.runtime.GateReviewRestMapper;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.result.TakeoverResult;
+import ru.hgd.sdlc.application.execution.service.GateDecisionService;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
@@ -52,6 +54,7 @@ import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.net.InetSocketAddress;
@@ -341,6 +344,61 @@ class WorkerOwnerReadRoutingTest {
                 .andExpect(status().isNoContent());
         verify(lifecycle).validateOwnedResume(fence, actor);
         verify(dispatcher).wake(current, runId);
+    }
+
+    @Test
+    void takeoverUsesTheOwnersWorkspaceAndDoesNotRunAtTheApiWhenTheOwnerIsOffline() throws Exception {
+        UUID runId = UUID.randomUUID();
+        UUID gateId = UUID.randomUUID();
+        var owner = new Identity("worker-0", UUID.randomUUID());
+        var actor = mock(User.class);
+        var queue = mock(RunWorkerQueueRepository.class);
+        var registry = mock(WorkerRegistryRepository.class);
+        var mapper = new ObjectMapper();
+        var gate = GateInstanceEntity.builder().id(gateId).runId(runId).status(GateStatus.TAKEOVER_IN_PROGRESS).resourceVersion(4).build();
+        var calls = new AtomicInteger();
+        var worker = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        worker.createContext("/internal/worker/runs/" + runId + "/takeover-start", exchange -> {
+            try (exchange) {
+                calls.incrementAndGet();
+                var body = mapper.readTree(exchange.getRequestBody());
+                assertEquals("Bearer takeover-token", exchange.getRequestHeaders().getFirst("Authorization"));
+                assertEquals(owner.incarnationId().toString(), body.path("incarnation_id").asText());
+                assertEquals(gateId.toString(), body.path("gate_id").asText());
+                assertEquals(3L, body.path("command").path("expectedGateVersion").asLong());
+                byte[] result = mapper.writeValueAsBytes(new TakeoverResult(
+                        gateId, gate.getStatus(), gate.getResourceVersion(), RunStatus.HUMAN_TAKEOVER));
+                exchange.sendResponseHeaders(200, result.length);
+                exchange.getResponseBody().write(result);
+            }
+        });
+        worker.start();
+        when(queue.findOwner(runId)).thenReturn(Optional.of(owner.workerId()));
+        when(registry.findRoutes()).thenReturn(List.of(new Route(owner,
+                URI.create("http://127.0.0.1:" + worker.getAddress().getPort()), State.READY)));
+        when(authorization.requireGateRespond(gateId, actor)).thenReturn(gate);
+        var local = mock(GateDecisionService.class);
+        ReflectionTestUtils.setField(commands, "gateDecisionService", local);
+        ReflectionTestUtils.setField(commands, "ownerTakeover", new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper));
+        var controller = new RuntimeController(commands, queries, new RuntimeRestMapper(mapper), authorization,
+                mapper, null, null, null, null, null);
+        var mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
+                .setControllerAdvice(new ApiResponseBodyAdvice(), new GlobalExceptionHandler()).build();
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
+        var request = post("/api/gates/{gateId}/takeover/start", gateId).header("Authorization", "Bearer takeover-token")
+                .contentType("application/json").content("""
+                        {"expected_gate_version":3,"takeover_mode":"local"}
+                        """);
+        try {
+            mvc.perform(request).andExpect(status().isOk()).andExpect(jsonPath("$.data.next_run_status").value("human_takeover"));
+            assertEquals(1, calls.get());
+        } finally {
+            worker.stop(0);
+        }
+        mvc.perform(request).andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error.code").value("run_worker_unavailable"));
+        verifyNoInteractions(local);
     }
 
     @Test

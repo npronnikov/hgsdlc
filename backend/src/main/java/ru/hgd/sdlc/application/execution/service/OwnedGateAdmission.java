@@ -239,7 +239,8 @@ public class OwnedGateAdmission {
         if (!(snapshot instanceof ObjectNode payload) || !payload.path("review_base_head_shas").isObject()) {
             throw new ConflictException("The Gate has no frozen review base");
         }
-        var heads = readReviewShas(payload.path("review_base_head_shas"));
+        var frozenHeads = payload.get(GateApproveCommitService.REVIEW_HEAD_SHAS);
+        var heads = readReviewShas(frozenHeads == null ? payload.path("review_base_head_shas") : frozenHeads);
         var trees = readReviewShas(payload.path(GateApproveCommitService.REVIEW_TREE_SHAS));
         if (heads.isEmpty() || !heads.keySet().equals(trees.keySet())) {
             throw new ConflictException("The Gate has no confirmed review contents");
