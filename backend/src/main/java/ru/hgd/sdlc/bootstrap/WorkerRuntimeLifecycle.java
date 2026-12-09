@@ -1,18 +1,23 @@
 package ru.hgd.sdlc.bootstrap;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.context.event.EventListener;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 
+import java.io.IOException;
 import java.time.Duration;
 
 final class WorkerRuntimeLifecycle implements ApplicationRunner {
     static final Duration PROCESS_STOP_TIMEOUT = Duration.ofSeconds(15);
+    private static final Logger log = LoggerFactory.getLogger(WorkerRuntimeLifecycle.class);
 
     private final WorkerRegistrationSession registration;
     private final WorkerRunProcesses processes;
@@ -22,6 +27,7 @@ final class WorkerRuntimeLifecycle implements ApplicationRunner {
     private final WorkerSettingsApplier applier;
     private boolean starting;
     private volatile boolean registered;
+    private volatile boolean ready;
 
     WorkerRuntimeLifecycle(WorkerRegistrationSession registration, WorkerRunProcesses processes,
             OwnedRunStartupRecovery recovery, WorkerRegistryRepository registry, WorkerExecutionSettings settings,
@@ -36,8 +42,20 @@ final class WorkerRuntimeLifecycle implements ApplicationRunner {
 
     @Override
     public synchronized void run(ApplicationArguments args) throws Exception {
+        var identity = registration.identity();
+        if (processes.requiresPreviousWriterProof()) {
+            var previous = registry.findByWorkerId(identity.workerId()).orElse(null);
+            if (previous != null && !previous.registration().identity().equals(identity)) {
+                // Preserve an incumbent even if the first S5 boot cannot get proof.
+                processes.rememberPredecessor(previous.registration().identity().incarnationId(),
+                        previous.state() != State.STARTING);
+            }
+            processes.onQuarantine(() -> registry.quarantine(identity));
+        }
         registration.registerStarting();
-        processes.recoverPreviousLaunches(PROCESS_STOP_TIMEOUT);
+        if (!processes.requiresPreviousWriterProof()) {
+            processes.recoverPreviousLaunches(PROCESS_STOP_TIMEOUT);
+        }
         starting = true;
         registered = true;
         refreshSettings();
@@ -51,7 +69,7 @@ final class WorkerRuntimeLifecycle implements ApplicationRunner {
     }
 
     synchronized void publishReadyIfSettingsApplied() {
-        if (!starting) {
+        if (!starting || processes.isQuarantined() || !recoverWriterGeneration()) {
             return;
         }
         var desired = settings.revision();
@@ -62,13 +80,47 @@ final class WorkerRuntimeLifecycle implements ApplicationRunner {
                 && registration.publishReady(desired.getAsLong(), worker -> recovery.reconcileBeforeReady(worker)
                         && settings.revision().equals(desired))) {
             starting = false;
+            ready = true;
         }
+    }
+
+    private boolean recoverWriterGeneration() {
+        if (!processes.requiresPreviousWriterProof() || processes.previousWritersGone()) {
+            return true;
+        }
+        try {
+            return processes.tryRecoverPreviousLaunches(PROCESS_STOP_TIMEOUT);
+        } catch (IOException failure) {
+            log.warn("Worker {} is waiting for previous writer evidence ({})", registration.identity().workerId(),
+                    failure.getClass().getSimpleName());
+            return false;
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    boolean isReadyForTraffic() {
+        return !processes.requiresPreviousWriterProof() || ready && !processes.isQuarantined();
     }
 
     @EventListener(ContextClosedEvent.class)
     synchronized void beginDrain() {
         starting = false;
         registered = false;
-        registration.beginShutdown();
+        ready = false;
+        processes.closeWorkerAdmission();
+        try {
+            registration.beginShutdown();
+        } finally {
+            try {
+                processes.finishWorkerShutdown(PROCESS_STOP_TIMEOUT);
+            } catch (IOException failure) {
+                log.warn("Worker {} shut down without a clean writer marker ({})", registration.identity().workerId(),
+                        failure.getClass().getSimpleName());
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 }

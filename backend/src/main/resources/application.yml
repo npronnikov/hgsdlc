@@ -50,7 +50,7 @@ management:
         enabled: true
       group:
         readiness:
-          include: readinessState,db
+          include: readinessState,db,workerWriterFence
 
 app:
   version: 2.4.0

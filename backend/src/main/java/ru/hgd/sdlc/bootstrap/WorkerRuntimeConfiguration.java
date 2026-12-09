@@ -61,7 +61,8 @@ class WorkerRuntimeConfiguration {
             @Value("${hgsdlc.worker.execution-profile-key}") String executionProfile,
             WorkerRegistryRepository registry) {
         return new WorkerRegistrationSession(resources.processes().identity(), endpoint, resources.root().toString(),
-                executionProfile, registry, () -> 0, resources.lease()::isHeld,
+                executionProfile, registry, () -> 0,
+                () -> resources.lease().isHeld() && !resources.processes().isQuarantined(),
                 resources.processes()::previousWritersGone);
     }
 

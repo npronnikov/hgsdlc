@@ -3,7 +3,9 @@ package ru.hgd.sdlc.application.execution.service;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -11,12 +13,24 @@ import java.util.function.BooleanSupplier;
 
 public final class RunActivityRegistry {
     private final Map<UUID, Entry> runs = new HashMap<>();
+    private final BooleanSupplier workerAdmission;
+    private boolean closed;
+
+    public RunActivityRegistry() {
+        this(() -> true);
+    }
+
+    /** The worker admission check must be local and nonblocking. */
+    public RunActivityRegistry(BooleanSupplier workerAdmission) {
+        this.workerAdmission = Objects.requireNonNull(workerAdmission, "workerAdmission");
+    }
 
     public Permit enterWriter(UUID runId) {
         return enter(runId, false);
     }
 
     public synchronized Permit enterWhenIdle(UUID runId) {
+        requireOpen();
         Entry entry = runs.get(runId);
         if (entry != null && !entry.active.isEmpty()) {
             throw new RunStoppingException();
@@ -25,16 +39,29 @@ public final class RunActivityRegistry {
     }
 
     /** Called after durable cancellation has confirmed that this Run's writers exited. */
-    public synchronized Permit enterAfterCancellation(UUID runId, BooleanSupplier stillCancelled) {
-        Entry entry = runs.get(runId);
-        if ((entry != null && (!entry.active.isEmpty() || !entry.unconfirmed.isEmpty()))
-                || !stillCancelled.getAsBoolean()) {
+    public Permit enterAfterCancellation(UUID runId, BooleanSupplier stillCancelled) {
+        Entry observed;
+        synchronized (this) {
+            requireOpen();
+            observed = runs.get(runId);
+            if (observed != null && hasPending(observed, false)) {
+                throw new RunStoppingException();
+            }
+        }
+        if (!stillCancelled.getAsBoolean()) {
             throw new RunStoppingException();
         }
-        if (entry != null && entry.stopping) {
-            runs.remove(runId);
+        synchronized (this) {
+            requireOpen();
+            Entry current = runs.get(runId);
+            if (current != observed || (current != null && hasPending(current, false))) {
+                throw new RunStoppingException();
+            }
+            if (current != null && current.stopping) {
+                runs.remove(runId);
+            }
+            return enter(runId, false);
         }
-        return enter(runId, false);
     }
 
     public Permit enterLaunch(UUID runId) {
@@ -42,6 +69,7 @@ public final class RunActivityRegistry {
     }
 
     private synchronized Permit enter(UUID runId, boolean launch) {
+        requireOpen();
         Entry entry = runs.computeIfAbsent(runId, ignored -> new Entry());
         if (entry.stopping) {
             throw new RunStoppingException();
@@ -72,26 +100,63 @@ public final class RunActivityRegistry {
         }
     }
 
-    public synchronized Stop requestStop(UUID runId) {
-        Entry entry = runs.computeIfAbsent(runId, ignored -> new Entry());
-        if (!entry.stopping) {
-            entry.stopping = true;
-            // Keep the permits stable while interrupting. A pooled thread cannot leave a permit and
-            // begin unrelated work between the ownership check and the interrupt.
-            for (var permit : entry.active) {
-                if (!permit.launch && permit.thread != Thread.currentThread()) {
-                    permit.thread.interrupt();
-                }
+    public Stop requestStop(UUID runId) {
+        Entry entry;
+        List<Permit> interrupted = List.of();
+        synchronized (this) {
+            entry = runs.computeIfAbsent(runId, ignored -> new Entry());
+            if (!entry.stopping) {
+                entry.stopping = true;
+                interrupted = activeWriters(entry);
             }
         }
+        interrupted.forEach(Permit::interruptWriter);
         return new Stop(entry);
     }
 
-    private synchronized boolean await(Entry entry, Duration timeout, boolean launchesOnly) throws InterruptedException {
+    public void closeAdmission() {
+        List<Permit> interrupted;
+        synchronized (this) {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            interrupted = runs.values().stream().flatMap(entry -> activeWriters(entry).stream()).toList();
+        }
+        interrupted.forEach(Permit::interruptWriter);
+    }
+
+    public boolean awaitWorkerLaunches(Duration timeout) throws InterruptedException {
+        return await(timeout, () -> runs.values().stream().anyMatch(entry -> hasPending(entry, true)));
+    }
+
+    public boolean awaitWorkerWriters(Duration timeout) throws InterruptedException {
+        return await(timeout, () -> runs.values().stream().anyMatch(entry -> hasPending(entry, false)));
+    }
+
+    private boolean isOpen() {
+        return !closed && workerAdmission.getAsBoolean();
+    }
+
+    private void requireOpen() {
+        if (!isOpen()) {
+            throw new RunStoppingException("Worker admission is closed");
+        }
+    }
+
+    private static List<Permit> activeWriters(Entry entry) {
+        return entry.active.stream().filter(permit -> !permit.launch).toList();
+    }
+
+    private static boolean hasPending(Entry entry, boolean launchesOnly) {
+        return entry.active.stream().anyMatch(permit -> !launchesOnly || permit.launch)
+                || (!launchesOnly && !entry.unconfirmed.isEmpty());
+    }
+
+    private synchronized boolean await(Duration timeout, BooleanSupplier hasPending) throws InterruptedException {
         long started = System.nanoTime();
         long budget = timeout.toNanos();
-        while (entry.active.stream().anyMatch(permit -> !launchesOnly || permit.launch)
-                || !launchesOnly && !entry.unconfirmed.isEmpty()) {
+        while (hasPending.getAsBoolean()) {
             long remaining = budget - (System.nanoTime() - started);
             if (remaining <= 0) {
                 return false;
@@ -107,6 +172,7 @@ public final class RunActivityRegistry {
         private final Thread thread = Thread.currentThread();
         private final boolean launch;
         private boolean startAuthorized;
+        private boolean permitClosed;
 
         private Permit(UUID runId, Entry entry, boolean launch) {
             this.runId = runId;
@@ -117,7 +183,7 @@ public final class RunActivityRegistry {
         /** Grants the single permission to send START. No I/O runs under this lock. */
         public boolean authorizeStart() {
             synchronized (RunActivityRegistry.this) {
-                if (!launch || startAuthorized || entry.stopping || !entry.unconfirmed.isEmpty()
+                if (!isOpen() || !launch || startAuthorized || entry.stopping || !entry.unconfirmed.isEmpty()
                         || !entry.active.contains(this)) {
                     return false;
                 }
@@ -126,8 +192,19 @@ public final class RunActivityRegistry {
             }
         }
 
+        private synchronized void interruptWriter() {
+            // Close and interrupt are ordered for this permit so a pooled thread cannot
+            // begin unrelated work between the check and interruption.
+            if (!permitClosed && thread != Thread.currentThread()) {
+                thread.interrupt();
+            }
+        }
+
         @Override
         public void close() {
+            synchronized (this) {
+                permitClosed = true;
+            }
             synchronized (RunActivityRegistry.this) {
                 if (entry.active.remove(this)) {
                     releaseIdleEntry(runId, entry);
@@ -145,11 +222,11 @@ public final class RunActivityRegistry {
         }
 
         public boolean awaitLaunches(Duration timeout) throws InterruptedException {
-            return await(entry, timeout, true);
+            return await(timeout, () -> hasPending(entry, true));
         }
 
         public boolean awaitWriters(Duration timeout) throws InterruptedException {
-            return await(entry, timeout, false);
+            return await(timeout, () -> hasPending(entry, false));
         }
     }
 

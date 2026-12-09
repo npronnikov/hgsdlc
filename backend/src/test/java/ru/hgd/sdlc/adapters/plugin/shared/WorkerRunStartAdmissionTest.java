@@ -15,11 +15,13 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -29,12 +31,84 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class WorkerRunStartAdmissionTest {
     @TempDir
     Path volume;
+
+    @Test
+    void ticketOnlyPredecessorRemainsRecordedIfRetirementIsInterrupted() throws Exception {
+        UUID volumeId = UUID.randomUUID();
+        var worker = new Identity("worker-0", UUID.randomUUID());
+        UUID previous = UUID.randomUUID();
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), volumeId.toString());
+        try (var lease = WorkerWorkspaceLease.acquire(volume, volumeId, worker.workerId())) {
+            var mapper = new ObjectMapper();
+            var ticket = new LaunchTicket(volumeId, worker.workerId(), previous, UUID.randomUUID(),
+                    UUID.randomUUID(), volume, null, null);
+            var controller = mock(ManagedProcessController.class);
+            when(controller.readLaunches()).thenReturn(List.of(ticket), List.of());
+            var proof = mapper.createObjectNode().put("version", 1).put("workerId", worker.workerId())
+                    .put("volumeId", volumeId.toString()).put("incarnationId", previous.toString())
+                    .put("kind", "CONTAINER_TERMINATED");
+            var external = new AtomicReference<>(mapper.writeValueAsBytes(proof));
+            var fence = new PreviousWriterFence(ignored -> external.get(),
+                    lease.launchDirectory().resolveSibling("generations"), volumeId, worker.workerId(), mapper);
+            doAnswer(call -> {
+                external.set(null);
+                throw new IOException("Retirement interrupted after deleting the ticket");
+            }).when(controller).retireFencedLaunches(Set.of(previous));
+
+            var first = new WorkerRunProcesses(lease, volumeId, worker, controller, fence, null);
+            assertThrows(IOException.class, () -> first.tryRecoverPreviousLaunches(Duration.ofSeconds(1)));
+            assertEquals(Set.of(previous), fence.unresolvedGenerations());
+            var replacement = new Identity(worker.workerId(), UUID.randomUUID());
+            var restarted = new WorkerRunProcesses(lease, volumeId, replacement, controller, fence, null);
+            assertFalse(restarted.tryRecoverPreviousLaunches(Duration.ofSeconds(1)));
+        }
+    }
+
+    @Test
+    void retriesCurrentGenerationPublicationAfterDirectorySyncFailure() throws Exception {
+        UUID volumeId = UUID.randomUUID();
+        var worker = new Identity("worker-0", UUID.randomUUID());
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), volumeId.toString());
+        try (var lease = WorkerWorkspaceLease.acquire(volume, volumeId, worker.workerId())) {
+            var controller = mock(ManagedProcessController.class);
+            var fence = mock(PreviousWriterFence.class);
+            when(fence.unresolvedGenerations()).thenReturn(Set.of(), Set.of(worker.incarnationId()));
+            when(fence.allowsRecovery(Set.of())).thenReturn(true);
+            doThrow(new IOException("Directory sync failed after rename")).doNothing()
+                    .when(fence).recordActive(worker.incarnationId());
+            var processes = new WorkerRunProcesses(lease, volumeId, worker, controller, fence, null);
+
+            assertThrows(IOException.class, () -> processes.tryRecoverPreviousLaunches(Duration.ofSeconds(1)));
+            assertFalse(processes.previousWritersGone());
+            assertTrue(processes.tryRecoverPreviousLaunches(Duration.ofSeconds(1)));
+            assertTrue(processes.previousWritersGone());
+        }
+    }
+
+    @Test
+    void stopDeadlineForJavaWriterQuarantinesEntireWorker() throws Exception {
+        UUID volumeId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        var worker = new Identity("worker-0", UUID.randomUUID());
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), volumeId.toString());
+        try (var lease = WorkerWorkspaceLease.acquire(volume, volumeId, worker.workerId())) {
+            var controller = mock(ManagedProcessController.class);
+            var recycle = new WorkerRecycle(Duration.ofMillis(100), status -> {});
+            var processes = new WorkerRunProcesses(lease, volumeId, worker, controller, null, recycle);
+            try (var writer = processes.activities().enterWriter(runId)) {
+                assertFalse(processes.stopRun(runId, Duration.ofMillis(25)));
+                assertTrue(processes.isQuarantined());
+                assertThrows(RunStoppingException.class, () -> processes.activities().enterWriter(UUID.randomUUID()));
+            }
+        }
+    }
 
     @Test
     void stopClosesStartPermissionWhileHelperIsPreparing() throws Exception {

@@ -63,9 +63,12 @@ public final class SupervisorProtocolFixture {
             if ("missing-ack".equals(scenario)) {
                 return;
             }
-            if ("stop".equals(scenario)) {
+            if ("stop".equals(scenario) || "stop-delayed".equals(scenario)) {
                 if (!reader.readLine().contains("\"STOP\"")) {
                     System.exit(2);
+                }
+                if ("stop-delayed".equals(scenario)) {
+                    Thread.sleep(500);
                 }
                 frame(writer, identity, "EXIT_CONFIRMED",
                         ",\"reason\":\"STOP_REQUESTED\",\"rootExit\":{\"kind\":\"signal\",\"value\":15},"

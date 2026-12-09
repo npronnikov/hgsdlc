@@ -22,7 +22,10 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -184,19 +187,77 @@ class LinuxSubreaperProcessLauncherTest {
         assertEquals(ExitEvidence.treeReaped(), launcher.stopAndConfirm(ticket, WAIT));
     }
 
+    @Test
+    void monitorQuarantinesLostHelperWithoutAnActiveStopCaller() throws Exception {
+        var quarantined = new CountDownLatch(1);
+        var notifications = new AtomicInteger();
+        var request = prepare("missing-ack", reason -> {
+            notifications.incrementAndGet();
+            quarantined.countDown();
+        });
+        var process = launcher.spawn(ticket, request);
+
+        assertTrue(quarantined.await(5, TimeUnit.SECONDS));
+        assertTrue(process.waitFor(5, TimeUnit.SECONDS));
+        assertFalse(launcher.stopAndConfirm(ticket, WAIT).groupExited());
+        assertEquals(1, notifications.get());
+    }
+
+    @Test
+    void preStartHandshakeFailureDoesNotQuarantine() throws Exception {
+        var notifications = new AtomicInteger();
+        var request = prepare("wrong-identity", reason -> notifications.incrementAndGet());
+
+        assertThrows(IOException.class, () -> launcher.spawn(ticket, request));
+        assertEquals(ExitEvidence.neverStarted(), launcher.stopAndConfirm(ticket, WAIT));
+        assertEquals(0, notifications.get());
+    }
+
+    @Test
+    void validOrdinaryExitDoesNotQuarantine() throws Exception {
+        var notifications = new AtomicInteger();
+        var request = prepare("exit", reason -> notifications.incrementAndGet());
+        var process = launcher.spawn(ticket, request);
+
+        assertEquals(37, process.waitFor());
+        assertTrue(launcher.stopAndConfirm(ticket, WAIT).groupExited());
+        assertEquals(0, notifications.get());
+    }
+
+    @Test
+    void anExpiredStopDeadlineQuarantinesBeforeLateExitEvidence() throws Exception {
+        var quarantined = new CountDownLatch(1);
+        var request = prepare("stop-delayed", reason -> quarantined.countDown());
+        var process = launcher.spawn(ticket, request);
+        var helperExit = ProcessHandle.of(process.pid()).orElseThrow().onExit();
+
+        assertFalse(launcher.stopAndConfirm(ticket, Duration.ofMillis(50)).groupExited());
+        assertTrue(quarantined.await(1, TimeUnit.SECONDS));
+        helperExit.get(5, TimeUnit.SECONDS);
+        assertFalse(launcher.stopAndConfirm(ticket, WAIT).groupExited());
+    }
+
     private ProcessExecutionRequest prepare(String scenario) throws Exception {
+        return prepare(scenario, ignored -> {});
+    }
+
+    private ProcessExecutionRequest prepare(String scenario, Consumer<String> quarantine) throws Exception {
         Path base = Path.of(SupervisorProtocolFixture.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         Path java = Path.of(System.getProperty("java.home"), "bin", "java");
         Path script = workspace.resolve("supervisor");
         Files.writeString(script, "#!/bin/sh\nexec " + quote(java.toString()) + " -cp " + quote(base.toString())
                 + " " + SupervisorProtocolFixture.class.getName() + " \"$@\"\n");
         Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwx------"));
-        open(script);
+        open(script, quarantine);
         return new ProcessExecutionRequest(ticket.runId(), List.of("payload", "argument with spaces"), workspace,
                 Map.of("HGSDLC_TEST_SUPERVISOR_SCENARIO", scenario), 0, null, ticket.stderrPath(), false);
     }
 
     private void open(Path executable) throws Exception {
+        open(executable, ignored -> {});
+    }
+
+    private void open(Path executable, Consumer<String> quarantine) throws Exception {
         var mapper = new ObjectMapper();
         ticket = new LaunchTicket(UUID.randomUUID(), "worker-test", UUID.randomUUID(), UUID.randomUUID(),
                 UUID.randomUUID(), workspace, null, workspace.resolve("stderr.txt"));
@@ -204,7 +265,7 @@ class LinuxSubreaperProcessLauncherTest {
         tickets.persist(ticket);
         controlRoot = Files.createTempDirectory(Path.of("/tmp"), "hg-test-",
                 PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
-        launcher = LinuxSubreaperProcessLauncher.open(executable, controlRoot, tickets, mapper);
+        launcher = LinuxSubreaperProcessLauncher.open(executable, controlRoot, tickets, mapper, quarantine);
     }
 
     private static String quote(String value) {

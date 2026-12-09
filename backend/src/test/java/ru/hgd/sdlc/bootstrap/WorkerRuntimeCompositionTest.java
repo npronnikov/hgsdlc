@@ -8,6 +8,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.ExitEvidence;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicket;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
+import ru.hgd.sdlc.adapters.plugin.shared.PreviousWriterFence;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.execution.RunWork;
@@ -157,6 +158,26 @@ class WorkerRuntimeCompositionTest {
                         "hgsdlc.worker.process-cgroup=" + volume)
                 .run(context -> assertThat(context.getStartupFailure())
                         .hasRootCauseMessage("Worker workspace volume ID does not match the configured volume"));
+    }
+
+    @Test
+    void legacyAdapterCannotBypassAnActiveSupervisorGeneration() throws Exception {
+        var volumeId = UUID.randomUUID();
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), volumeId.toString());
+        try (var lease = WorkerWorkspaceLease.acquire(volume, volumeId, "worker-0")) {
+            var fence = new PreviousWriterFence(lease.launchDirectory().resolveSibling("generations"),
+                    volumeId, "worker-0", new ObjectMapper(), null);
+            fence.recordActive(UUID.randomUUID());
+        }
+
+        new ApplicationContextRunner().withUserConfiguration(WorkerProcessConfiguration.class)
+                .withBean(ObjectMapper.class, ObjectMapper::new)
+                .withPropertyValues("hgsdlc.application.role=worker", "hgsdlc.worker.enabled=true",
+                        "hgsdlc.worker.id=worker-0", "hgsdlc.worker.workspace-root=" + volume,
+                        "hgsdlc.worker.workspace-volume-id=" + volumeId,
+                        "hgsdlc.worker.process-cgroup=" + volume)
+                .run(context -> assertThat(context.getStartupFailure())
+                        .hasRootCauseMessage("Process adapter cannot bypass an unresolved supervisor generation"));
     }
 
     @Test

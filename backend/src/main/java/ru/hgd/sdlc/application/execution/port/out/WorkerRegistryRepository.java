@@ -65,6 +65,9 @@ public interface WorkerRegistryRepository {
 
     boolean heartbeat(Identity identity, int capacity);
 
+    /** Irreversibly fences this incarnation without changing the registered worker identity. */
+    boolean quarantine(Identity identity);
+
     boolean beginDrain(Identity identity);
 
     List<Heartbeat> findStaleHeartbeats(Duration timeout, String afterWorkerId, int limit);

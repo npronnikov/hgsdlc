@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -25,18 +26,138 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
     private final UUID instanceId;
     private final Identity worker;
     private final ManagedProcessController controller;
-    private final RunActivityRegistry activities = new RunActivityRegistry();
+    private final PreviousWriterFence writerFence;
+    private final WorkerRecycle recycle;
+    private final RunActivityRegistry activities;
     private final Map<Process, Group> groups = Collections.synchronizedMap(new WeakHashMap<>());
     private final Map<UUID, Group> unconfirmedGroups = new ConcurrentHashMap<>();
     private final Set<UUID> stopsInProgress = ConcurrentHashMap.newKeySet();
+    private boolean publishingGeneration;
     private volatile boolean recovered;
 
     public WorkerRunProcesses(WorkerWorkspaceLease workspace, UUID instanceId, Identity worker,
             ManagedProcessController controller) {
+        this(workspace, instanceId, worker, controller, null, null);
+    }
+
+    public WorkerRunProcesses(WorkerWorkspaceLease workspace, UUID instanceId, Identity worker,
+            ManagedProcessController controller, PreviousWriterFence writerFence, WorkerRecycle recycle) {
         this.workspace = workspace;
         this.instanceId = instanceId;
         this.worker = worker;
         this.controller = controller;
+        this.writerFence = writerFence;
+        this.recycle = recycle;
+        this.activities = new RunActivityRegistry(() -> !isQuarantined());
+    }
+
+    public boolean requiresPreviousWriterProof() {
+        return writerFence != null;
+    }
+
+    public boolean isQuarantined() {
+        return recycle != null && recycle.isQuarantined();
+    }
+
+    public void onQuarantine(Runnable notification) {
+        if (recycle != null) {
+            recycle.onQuarantine(() -> {
+                activities.closeAdmission();
+                Thread.ofPlatform().daemon().name("worker-recycle-process-stop").start(this::requestWorkerProcessStop);
+                notification.run();
+            });
+        }
+    }
+
+    private void requestWorkerProcessStop() {
+        try {
+            controller.readLaunches().forEach(controller::requestStop);
+        } catch (IOException ignored) {
+            // The watchdog still exits and all unresolved tickets stay on the volume for S5 recovery.
+        }
+    }
+
+    public void rememberPredecessor(UUID incarnation, boolean mayHaveAdmittedWork) throws IOException {
+        requireWorkspace();
+        if (writerFence != null && (mayHaveAdmittedWork || !writerFence.hasRecordedGenerations())) {
+            writerFence.recordActive(incarnation);
+        }
+    }
+
+    public synchronized boolean tryRecoverPreviousLaunches(Duration timeout) throws IOException, InterruptedException {
+        requireWorkspace();
+        if (recovered) {
+            return !isQuarantined();
+        }
+        if (writerFence == null) {
+            recoverPreviousLaunches(timeout);
+            return true;
+        }
+        if (isQuarantined()) {
+            return false;
+        }
+        if (!publishingGeneration) {
+            if (!recoverPredecessors()) {
+                return false;
+            }
+            publishingGeneration = true;
+        } else if (!controller.readLaunches().isEmpty()
+                || writerFence.unresolvedGenerations().stream().anyMatch(id -> !id.equals(worker.incarnationId()))) {
+            return false;
+        }
+        // A retry can finish syncing this JVM's own marker. A new JVM must fence it.
+        writerFence.recordActive(worker.incarnationId());
+        recovered = true;
+        return true;
+    }
+
+    private boolean recoverPredecessors() throws IOException {
+        var predecessors = new HashSet<>(writerFence.unresolvedGenerations());
+        for (var ticket : controller.readLaunches()) {
+            var incarnation = ticket.incarnationId();
+            if (incarnation.equals(worker.incarnationId())) {
+                return false;
+            }
+            if (predecessors.add(incarnation)) {
+                writerFence.recordActive(incarnation);
+            }
+        }
+        if (predecessors.contains(worker.incarnationId()) || !writerFence.allowsRecovery(predecessors)) {
+            return false;
+        }
+        controller.retireFencedLaunches(predecessors);
+        for (var predecessor : predecessors) {
+            writerFence.recordClean(predecessor);
+        }
+        return true;
+    }
+
+    public void closeWorkerAdmission() {
+        if (writerFence != null) {
+            activities.closeAdmission();
+        }
+    }
+
+    public void finishWorkerShutdown(Duration timeout) throws IOException, InterruptedException {
+        if (writerFence == null || !recovered || isQuarantined()) {
+            return;
+        }
+        requireWorkspace();
+        long deadline = deadline(timeout);
+        controller.readLaunches().forEach(controller::requestStop);
+        if (!activities.awaitWorkerLaunches(remaining(deadline))) {
+            return;
+        }
+        var launches = controller.readLaunches();
+        launches.forEach(controller::requestStop);
+        boolean confirmed = true;
+        for (var ticket : launches) {
+            confirmed &= stopLaunch(ticket, deadline);
+        }
+        if (confirmed && activities.awaitWorkerWriters(remaining(deadline)) && !isQuarantined()) {
+            requireWorkspace();
+            writerFence.recordClean(worker.incarnationId());
+        }
     }
 
     public synchronized void recoverPreviousLaunches(Duration timeout) throws IOException, InterruptedException {
@@ -50,7 +171,7 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
     }
 
     public boolean previousWritersGone() {
-        return recovered && workspace.isHeld();
+        return recovered && workspace.isHeld() && !isQuarantined();
     }
 
     public RunActivityRegistry activities() {
@@ -121,7 +242,7 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
             // Signal existing supervisors while any in-flight launch makes its START decision.
             controller.findRunLaunches(runId).forEach(controller::requestStop);
             if (!stop.awaitLaunches(remaining(deadline))) {
-                return false;
+                return quarantineUnconfirmedStop();
             }
             // Include every launch, even those with no returned Process or an unconfirmed sibling.
             var launches = controller.findRunLaunches(runId);
@@ -130,10 +251,20 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
             for (var ticket : launches) {
                 groupsExited &= stopLaunch(ticket, deadline);
             }
-            return groupsExited && stop.awaitWriters(remaining(deadline));
+            if (!groupsExited || !stop.awaitWriters(remaining(deadline))) {
+                return quarantineUnconfirmedStop();
+            }
+            return true;
         } finally {
             stopsInProgress.remove(runId);
         }
+    }
+
+    private boolean quarantineUnconfirmedStop() {
+        if (recycle != null) {
+            recycle.quarantine(WorkerRecycle.STOP_UNCONFIRMED);
+        }
+        return false;
     }
 
     private void holdForExit(Group group) {

@@ -13,6 +13,8 @@ import ru.hgd.sdlc.adapters.plugin.shared.LinuxCgroupProcessGroups;
 import ru.hgd.sdlc.adapters.plugin.shared.LinuxSubreaperProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.shared.MacOsProcessGroups;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
+import ru.hgd.sdlc.adapters.plugin.shared.PreviousWriterFence;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerRecycle;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -25,6 +27,8 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
 @Configuration(proxyBeanMethods = false)
 @Conditional(WorkerRuntimeConfiguration.RuntimeRole.class)
@@ -40,16 +44,28 @@ class WorkerProcessConfiguration {
             @Value("${hgsdlc.worker.process-cgroup:}") String delegatedCgroup,
             @Value("${hgsdlc.process-supervisor.path:}") String supervisorPath,
             @Value("${hgsdlc.process-supervisor.control-root:}") String controlRoot,
+            @Value("${hgsdlc.worker.previous-writer-proof-directory:}") String proofDirectory,
             ObjectMapper mapper, Environment environment) throws IOException, InterruptedException {
         var identity = new Identity(workerId, UUID.randomUUID());
         var root = Path.of(workspaceRoot).toRealPath();
         var lease = WorkerWorkspaceLease.acquire(root, volumeId, identity.workerId());
         try {
             var tickets = new LaunchTicketStore(lease.launchDirectory(), volumeId, identity.workerId(), mapper);
+            var recycle = Platform.isLinux() && delegatedCgroup.isBlank() ? new WorkerRecycle() : null;
+            Path proof = proofDirectory.isBlank() ? null : Path.of(proofDirectory).toAbsolutePath().normalize();
+            if (proof != null && (proof.startsWith(root) || Files.exists(proof) && proof.toRealPath().startsWith(root))) {
+                throw new IllegalStateException("Previous writer evidence must be outside the worker workspace");
+            }
+            var generationDirectory = lease.launchDirectory().resolveSibling("generations");
+            var fence = recycle != null || !Files.notExists(generationDirectory, NOFOLLOW_LINKS)
+                    ? new PreviousWriterFence(generationDirectory, volumeId, workerId, mapper, proof) : null;
+            if (recycle == null && fence != null && !fence.unresolvedGenerations().isEmpty()) {
+                throw new IllegalStateException("Process adapter cannot bypass an unresolved supervisor generation");
+            }
             var platform = openPlatform(ApplicationRole.read(environment), delegatedCgroup, supervisorPath,
-                    controlRoot, root, lease, tickets, mapper);
+                    controlRoot, root, lease, tickets, mapper, recycle);
             var processes = new WorkerRunProcesses(lease, volumeId, identity,
-                    new ManagedProcessController(tickets, platform));
+                    new ManagedProcessController(tickets, platform), recycle == null ? null : fence, recycle);
             // Keep the channel reachable through JVM termination, even if Spring has
             // already destroyed the beans while native or Java cleanup is still running.
             JVM_LEASES.add(lease);
@@ -78,7 +94,7 @@ class WorkerProcessConfiguration {
 
     private ManagedProcessController.PlatformProcessGroups openPlatform(ApplicationRole role, String delegatedCgroup,
             String supervisorPath, String controlRoot, Path workspace, WorkerWorkspaceLease lease, LaunchTicketStore tickets,
-            ObjectMapper mapper) throws IOException, InterruptedException {
+            ObjectMapper mapper, WorkerRecycle recycle) throws IOException, InterruptedException {
         if (role == ApplicationRole.STANDALONE && Platform.isMac()) {
             return new MacOsProcessGroups(tickets);
         }
@@ -104,7 +120,7 @@ class WorkerProcessConfiguration {
         if (directory.toRealPath().startsWith(workspace)) {
             throw new IllegalStateException("Supervisor control sockets require a directory outside the worker workspace");
         }
-        return LinuxSubreaperProcessLauncher.open(executable, directory, tickets, mapper);
+        return LinuxSubreaperProcessLauncher.open(executable, directory, tickets, mapper, recycle::quarantine);
     }
 
     record WorkerProcessResources(Path root, WorkerWorkspaceLease lease, WorkerRunProcesses processes) {}

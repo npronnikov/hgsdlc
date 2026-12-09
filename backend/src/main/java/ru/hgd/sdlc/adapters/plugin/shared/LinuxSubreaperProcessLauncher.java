@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -35,6 +36,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
@@ -57,19 +59,26 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
     private final UserPrincipal owner;
     private final LaunchTicketStore tickets;
     private final ObjectMapper mapper;
+    private final Consumer<String> quarantine;
     private final ConcurrentMap<UUID, Session> sessions = new ConcurrentHashMap<>();
 
     private LinuxSubreaperProcessLauncher(Path executable, Path controlRoot, UserPrincipal owner,
-            LaunchTicketStore tickets, ObjectMapper mapper) {
+            LaunchTicketStore tickets, ObjectMapper mapper, Consumer<String> quarantine) {
         this.executable = executable;
         this.controlRoot = controlRoot;
         this.owner = owner;
         this.tickets = tickets;
         this.mapper = mapper;
+        this.quarantine = Objects.requireNonNull(quarantine, "quarantine");
     }
 
     public static LinuxSubreaperProcessLauncher open(Path executable, Path controlRoot, LaunchTicketStore tickets,
             ObjectMapper mapper) throws IOException, InterruptedException {
+        return open(executable, controlRoot, tickets, mapper, ignored -> {});
+    }
+
+    public static LinuxSubreaperProcessLauncher open(Path executable, Path controlRoot, LaunchTicketStore tickets,
+            ObjectMapper mapper, Consumer<String> quarantine) throws IOException, InterruptedException {
         var helper = executable.toAbsolutePath().normalize();
         if (!Files.isRegularFile(helper) || !Files.isExecutable(helper)) {
             throw new IOException("Native process supervisor is unavailable or not executable");
@@ -86,7 +95,8 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
         if (root.resolve("h-0123456789abcdef0123.sock").toString().getBytes(UTF_8).length > 107) {
             throw new IOException("Supervisor control root is too long for a Unix socket");
         }
-        return new LinuxSubreaperProcessLauncher(helper, root, Files.getOwner(root, NOFOLLOW_LINKS), tickets, mapper);
+        return new LinuxSubreaperProcessLauncher(helper, root, Files.getOwner(root, NOFOLLOW_LINKS), tickets, mapper,
+                quarantine);
     }
 
     private static void runSelfCheck(Path executable) throws IOException, InterruptedException {
@@ -126,7 +136,7 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
     @Override
     public Process spawn(LaunchTicket ticket, ProcessExecutionRequest request, BooleanSupplier authorizeStart)
             throws IOException {
-        var session = new Session(ticket);
+        var session = new Session(ticket, quarantine);
         if (sessions.putIfAbsent(ticket.launchId(), session) != null) {
             throw new IOException("Supervisor launch is already registered");
         }
@@ -292,7 +302,13 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
             session.requestStop();
             return session.terminal.get(remaining(deadline), TimeUnit.NANOSECONDS).evidence();
         } catch (TimeoutException pending) {
-            return new ExitEvidence(false, "Supervisor tree exit was not confirmed before the deadline");
+            if (session.startMayHaveReachedHelper) {
+                session.unconfirmed();
+            }
+            Completion completed = session.terminal.getNow(null);
+            return completed == null
+                    ? new ExitEvidence(false, "Supervisor tree exit was not confirmed before the deadline")
+                    : completed.evidence();
         } catch (ExecutionException impossible) {
             throw new IllegalStateException(impossible.getCause());
         }
@@ -329,7 +345,7 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
             awaitPreStartExit(helper);
         }
         if (helper != null && !helper.isAlive() || helper == null && !session.attemptedHelperLaunch) {
-            session.terminal.complete(new Completion(ExitEvidence.neverStarted(), null));
+            session.finish(new Completion(ExitEvidence.neverStarted(), null));
         } else {
             session.unconfirmed();
         }
@@ -397,18 +413,21 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
 
     private static final class Session {
         private final LaunchTicket ticket;
+        private final Consumer<String> quarantine;
         private final CompletableFuture<Void> launchFinished = new CompletableFuture<>();
         private final CompletableFuture<Completion> terminal = new CompletableFuture<>();
+        private final AtomicBoolean terminalClaimed = new AtomicBoolean();
         private final AtomicBoolean stopRequested = new AtomicBoolean();
         private Process helper;
         private SupervisorControlChannel control;
         private boolean attemptedHelperLaunch;
-        private boolean startMayHaveReachedHelper;
+        private volatile boolean startMayHaveReachedHelper;
         private long rootPid;
         private volatile long stopDeadline;
 
-        private Session(LaunchTicket ticket) {
+        private Session(LaunchTicket ticket, Consumer<String> quarantine) {
             this.ticket = ticket;
+            this.quarantine = quarantine;
         }
 
         private void acceptStarted(Frame frame) throws IOException {
@@ -452,7 +471,7 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
             if (!helper.waitFor(wait, TimeUnit.NANOSECONDS) || helper.exitValue() != 0) {
                 throw new IOException("Native supervisor did not exit successfully after its confirmation");
             }
-            terminal.complete(new Completion(frame.evidence(), frame.rootExit()));
+            finish(new Completion(frame.evidence(), frame.rootExit()));
         }
 
         private void requestStop() {
@@ -477,11 +496,11 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
         }
 
         private void stopAfterProtocolFailure() {
+            unconfirmed();
             try {
                 sendStop();
             } finally {
                 closeControl(control);
-                unconfirmed();
                 closePayloadStreams();
             }
         }
@@ -495,8 +514,19 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
         }
 
         private void unconfirmed() {
-            terminal.complete(new Completion(new ExitEvidence(false, "Native supervisor exit evidence is unconfirmed"),
-                    null));
+            finish(new Completion(new ExitEvidence(false, "Native supervisor exit evidence is unconfirmed"), null));
+        }
+
+        private void finish(Completion completion) {
+            if (terminalClaimed.compareAndSet(false, true)) {
+                try {
+                    if (!completion.evidence().groupExited() && startMayHaveReachedHelper) {
+                        quarantine.accept(WorkerRecycle.SUPERVISOR_EXIT_UNCONFIRMED);
+                    }
+                } finally {
+                    terminal.complete(completion);
+                }
+            }
         }
     }
 

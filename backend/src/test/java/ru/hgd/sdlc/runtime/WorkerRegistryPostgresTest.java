@@ -361,6 +361,27 @@ class WorkerRegistryPostgresTest {
     }
 
     @Test
+    void quarantinedIncarnationCannotResumeAndReplacementCanBecomeReady() {
+        var first = readyWorker("quarantined", 3, "qwen", 5);
+        assertThat(registry.quarantine(first)).isTrue();
+        assertThat(entry(first).state()).isEqualTo(State.UNREACHABLE);
+        assertThat(entry(first).registration().capacity()).isZero();
+        assertThat(registry.heartbeat(first, 9)).isFalse();
+        assertThat(registry.recordSettingsApplied(first, 6, 9)).isFalse();
+        assertThat(registry.recordSettingsApplyFailure(first, 6)).isFalse();
+        assertThat(registry.beginDrain(first)).isFalse();
+        placementTransaction(dataSource).executeWithoutResult(status ->
+                assertThat(registry.lockCurrentIncarnation(first)).isFalse());
+
+        var replacement = registration(first.workerId(), 3);
+        assertThat(registry.replaceStarting(replacement, first.incarnationId())).isTrue();
+        assertThat(registry.quarantine(first)).isFalse();
+        assertThat(registry.recordSettingsApplied(replacement.identity(), 6, 3)).isTrue();
+        assertThat(registry.markReady(replacement.identity(), 6)).isTrue();
+        assertThat(registry.heartbeat(replacement.identity(), 3)).isTrue();
+    }
+
+    @Test
     void twoReplacementsOfOneIncarnationDoNotBothWin() throws Exception {
         var existing = registration("worker-0", 4);
         var first = registration(existing.identity().workerId(), 2);

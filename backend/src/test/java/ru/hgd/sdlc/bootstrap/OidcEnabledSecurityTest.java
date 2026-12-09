@@ -124,7 +124,7 @@ class OidcEnabledSecurityTest {
     @SpringBootConfiguration
     @EnableAutoConfiguration
     @Import({SecurityConfig.class, OidcAuthConfig.class, WebMvcConfig.class, IdempotencyInterceptor.class,
-            StrayAsyncDispatchInterceptor.class})
+            StrayAsyncDispatchInterceptor.class, WorkerWriterFenceHealthIndicator.class})
     static class TestApplication {
         @RestController
         static class ProtectedApiController {

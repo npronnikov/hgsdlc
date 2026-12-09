@@ -174,7 +174,7 @@ class StaticFrontendSecurityTest {
     @SpringBootConfiguration
     @EnableAutoConfiguration
     @Import({SecurityConfig.class, WebMvcConfig.class, IdempotencyInterceptor.class,
-            StrayAsyncDispatchInterceptor.class, StaticFrontendController.class})
+            StrayAsyncDispatchInterceptor.class, StaticFrontendController.class, WorkerWriterFenceHealthIndicator.class})
     static class TestApplication {
         @RestController
         static class ProtectedApiController {

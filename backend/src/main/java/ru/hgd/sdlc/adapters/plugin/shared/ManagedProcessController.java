@@ -128,6 +128,20 @@ public class ManagedProcessController {
         return tickets.readAll().stream().filter(ticket -> ticket.runId().equals(runId)).toList();
     }
 
+    List<LaunchTicket> readLaunches() throws IOException {
+        return tickets.readAll();
+    }
+
+    void retireFencedLaunches(Set<UUID> fencedIncarnations) throws IOException {
+        for (var ticket : tickets.readAll()) {
+            if (fencedIncarnations.contains(ticket.incarnationId())) {
+                retire(ticket);
+            } else {
+                throw new IOException("Launch ticket belongs to a generation without recovery evidence");
+            }
+        }
+    }
+
     void recoverPreviousLaunches(UUID currentIncarnation, Duration timeout) throws IOException, InterruptedException {
         for (var ticket : tickets.readAll()) {
             if (!ticket.incarnationId().equals(currentIncarnation)) {

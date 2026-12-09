@@ -97,7 +97,8 @@ tasks.withType<Test> {
     // distinct context alive until the run ends.
     systemProperty("spring.test.context.cache.maxSize", "32")
     listOf("hgsdlc.process-supervisor.path", "hgsdlc.test.native-postgres.url",
-        "hgsdlc.test.native-postgres.username").forEach { key ->
+        "hgsdlc.test.native-postgres.username", "hgsdlc.worker.previous-writer-proof-directory",
+        "hgsdlc.test.s5.volume-root").forEach { key ->
         System.getProperty(key)?.let { systemProperty(key, it) }
     }
     System.getProperty("runtime.snapshot.update")?.let { systemProperty("runtime.snapshot.update", it) }

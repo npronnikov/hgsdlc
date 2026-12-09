@@ -18,6 +18,8 @@ import java.util.UUID;
 
 @Repository
 public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
+    // A fatal UNREACHABLE differs from a missed heartbeat. Replacement clears incarnation diagnostics.
+    private static final String QUARANTINE_MARKER = "{\"schema_version\":1,\"worker_quarantined\":true}";
     private final NamedParameterJdbcTemplate jdbc;
 
     public WorkerRegistryRepositoryImpl(NamedParameterJdbcTemplate jdbc) {
@@ -61,6 +63,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                     settings_apply_json = jsonb_build_object('schema_version', 1,
                         'revision', CAST(:revision AS bigint), 'applied_at', clock_timestamp())::text
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId
+                    AND settings_apply_json IS DISTINCT FROM :quarantineMarker
                     AND settings_applied_revision < :revision
                 """, parameters(identity).addValue("revision", revision).addValue("capacity", capacity)) == 1;
     }
@@ -72,6 +75,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                     'revision', CAST(:revision AS bigint), 'failed_at', clock_timestamp(),
                     'error', 'SETTINGS_APPLY_FAILED')::text
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId
+                    AND settings_apply_json IS DISTINCT FROM :quarantineMarker
                     AND settings_applied_revision < :revision
                 """, parameters(identity).addValue("revision", revision)) == 1;
     }
@@ -91,7 +95,16 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                 UPDATE run_workers SET last_heartbeat_at = clock_timestamp(), capacity = :capacity,
                     state = CASE WHEN state = 'UNREACHABLE' THEN 'READY' ELSE state END
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId
+                    AND settings_apply_json IS DISTINCT FROM :quarantineMarker
                 """, parameters(identity).addValue("capacity", capacity)) == 1;
+    }
+
+    @Override
+    public boolean quarantine(Identity identity) {
+        return jdbc.update("""
+                UPDATE run_workers SET state = 'UNREACHABLE', capacity = 0, settings_apply_json = :quarantineMarker
+                WHERE worker_id = :workerId AND incarnation_id = :incarnationId
+                """, parameters(identity)) == 1;
     }
 
     @Override
@@ -100,6 +113,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                 UPDATE run_workers SET state = 'DRAINING'
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId
                     AND state IN ('READY', 'UNREACHABLE')
+                    AND settings_apply_json IS DISTINCT FROM :quarantineMarker
                 """, parameters(identity)) == 1;
     }
 
@@ -148,6 +162,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
         return !jdbc.queryForList("""
                 SELECT worker_id FROM run_workers
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId
+                    AND settings_apply_json IS DISTINCT FROM :quarantineMarker
                 FOR SHARE
                 """, parameters(identity), String.class).isEmpty();
     }
@@ -213,6 +228,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
 
     private MapSqlParameterSource parameters(Identity identity) {
         return new MapSqlParameterSource("workerId", identity.workerId())
-                .addValue("incarnationId", identity.incarnationId());
+                .addValue("incarnationId", identity.incarnationId())
+                .addValue("quarantineMarker", QUARANTINE_MARKER);
     }
 }
