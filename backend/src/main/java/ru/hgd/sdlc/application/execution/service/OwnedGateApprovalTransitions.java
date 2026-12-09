@@ -109,6 +109,31 @@ public class OwnedGateApprovalTransitions {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordApprovalConflict(RunWork work, PendingDecision expected) {
+        var locked = lockPending(work, expected);
+        if (locked.isEmpty()) return;
+        var current = locked.get();
+        var gate = current.gate();
+        var run = current.run();
+        if (!pendingGates.clearPendingGate(work.runId(), gate.getId())) {
+            throw new ConflictException("The pending Gate changed during application");
+        }
+        current.entry().put("status", "CONFLICT");
+        current.entry().put("finished_at", Instant.now().toString());
+        current.entry().put("code", "REVIEW_SNAPSHOT_CHANGED");
+        gate.setPayloadJson(json.toJson(current.payload()));
+        if (gate.getStatus() == GateStatus.REVIEW_IN_PROGRESS) {
+            gate.setStatus(GateStatus.AWAITING_FINAL_ASSIGNEE_DECISION);
+        }
+        run.setStatus(RunStatus.WAITING_GATE);
+        run.setQueuedAt(null);
+        run.setQueuedReason(null);
+        state.saveGateRunState(run, gate, "gate_approval_unapplied", ru.hgd.sdlc.domain.execution.ActorType.SYSTEM,
+                "runtime", Map.of("command_id", current.entry().path("command_id").asText(),
+                        "code", "REVIEW_SNAPSHOT_CHANGED"));
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean finishRework(RunWork work, PendingDecision expected,
             RunStateTxService.GateReworkTransitionCommand transition, GateDecisionExecution actor) {
         return finishApplied(lockPending(work, expected), work, current ->

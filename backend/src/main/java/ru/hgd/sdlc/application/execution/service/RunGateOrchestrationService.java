@@ -163,8 +163,7 @@ public class RunGateOrchestrationService {
         if (shouldSkipGate(run, node)) {
             return runStateTxService.skipOwnedHumanGate(work, kind);
         }
-        String payload = input ? gatePayloadBuilder.buildOwnedInputGatePayload(run, node, execution)
-                : gatePayloadBuilder.buildGatePayload(run, node, execution);
+        String payload = gatePayloadBuilder.buildOwnedGatePayload(run, node, execution);
         return gateTxService.openOwnedHumanGate(work, kind, assignee, payload);
     }
 

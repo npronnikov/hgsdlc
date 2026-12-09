@@ -1312,6 +1312,40 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void workerDoesNotCommitFilesChangedAfterApproval() throws Exception {
+        flow = createOwnedApprovalFlow();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        for (String phase : List.of("prepare", "review")) {
+            var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+            assertEquals(phase, work.nodeId());
+            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+        }
+        var gate = jdbcTemplate.queryForMap("SELECT id, resource_version FROM gate_instances WHERE run_id = ?", runId);
+        UUID gateId = (UUID) gate.get("id");
+        var request = objectMapper.writeValueAsString(Map.of("expected_gate_version", gate.get("resource_version"),
+                "comment", "Accept the reviewed files"));
+        String key = UUID.randomUUID().toString();
+        String accepted = submitApproval(gateId, key, request).andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString();
+        Path repo = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot(), "main");
+        String head = runFixtureCommand(repo, "git", "rev-parse", "HEAD");
+        Files.writeString(repo.resolve("review.txt"), "different data");
+
+        assertFalse(steps.processOwnedExecutionStep(queue.findOwnedRun(worker, runId).orElseThrow().fence(), null, null));
+        assertEquals(head, runFixtureCommand(repo, "git", "rev-parse", "HEAD"));
+        assertEquals("different data", Files.readString(repo.resolve("review.txt")));
+        var command = gatePayload(gateId).path("worker_commands").get(0);
+        assertEquals("CONFLICT", command.path("status").asText());
+        assertEquals("WAITING_GATE", runRepository.findById(runId).orElseThrow().getStatus().name());
+        assertNull(jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, runId));
+        String replay = submitApproval(gateId, key, request).andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString();
+        assertEquals(objectMapper.readTree(accepted).path("data"), objectMapper.readTree(replay).path("data"));
+    }
+
+    @Test
     void stopBeforeApprovalApplicationCancelsTheCommandAndKeepsTheReceipt() throws Exception {
         flow = createOwnedApprovalFlow();
         var worker = registerWorker("worker-1", "compatible", 17);

@@ -51,6 +51,12 @@ public class GatePayloadBuilder {
     private final AuditTxService auditTxService;
     private final RunScopeSnapshotService runScopeSnapshotService;
     private GateSubmissionValidator inputValidator;
+    private GateApproveCommitService approvalCommits;
+
+    @Autowired
+    void setApprovalCommits(GateApproveCommitService approvalCommits) {
+        this.approvalCommits = approvalCommits;
+    }
 
     @Autowired
     void setInputValidator(GateSubmissionValidator inputValidator) {
@@ -102,12 +108,12 @@ public class GatePayloadBuilder {
         return buildGatePayload(run, node, execution, false);
     }
 
-    public String buildOwnedInputGatePayload(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+    public String buildOwnedGatePayload(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
         return buildGatePayload(run, node, execution, true);
     }
 
     private String buildGatePayload(RunEntity run, NodeModel node, NodeExecutionEntity execution,
-            boolean freezeInputHashes) {
+            boolean owned) {
         Map<String, Object> payload = new LinkedHashMap<>();
         String nodeKind = normalizeNodeKind(node);
         if (NodeKind.HUMAN_APPROVAL.equals(nodeKind) || NodeKind.HUMAN_INPUT.equals(nodeKind)) {
@@ -122,9 +128,12 @@ public class GatePayloadBuilder {
             payload.put("assignee_role", HumanApprovalContract.assignee(node).name());
             payload.put("reviewers", HumanApprovalContract.reviewers(node));
         }
-        appendGitSummaryPayload(run, payload, nodeKind, execution);
+        var reviewHeads = appendGitSummaryPayload(run, payload, nodeKind, execution);
+        if (owned && NodeKind.HUMAN_APPROVAL.equals(nodeKind)) {
+            payload.put(GateApproveCommitService.REVIEW_TREE_SHAS, approvalCommits.captureReviewTreeShas(run, reviewHeads));
+        }
         if (NodeKind.HUMAN_INPUT.equals(nodeKind)) {
-            List<Map<String, Object>> humanInputArtifacts = resolveHumanInputOutputArtifacts(run, node, execution, freezeInputHashes);
+            List<Map<String, Object>> humanInputArtifacts = resolveHumanInputOutputArtifacts(run, node, execution, owned);
             if (!humanInputArtifacts.isEmpty()) {
                 payload.put("human_input_artifacts", humanInputArtifacts);
             }
@@ -199,7 +208,7 @@ public class GatePayloadBuilder {
         }
     }
 
-    private void appendGitSummaryPayload(
+    private Map<String, String> appendGitSummaryPayload(
             RunEntity run,
             Map<String, Object> payload,
             String nodeKind,
@@ -235,6 +244,7 @@ public class GatePayloadBuilder {
                 "added_lines", addedLines,
                 "removed_lines", removedLines,
                 "status_label", NodeKind.HUMAN_INPUT.equals(nodeKind) ? "Awaiting input" : "Ready for review"));
+        return reviewBaseHeadShas;
     }
 
     private List<Map<String, Object>> resolveGateContextArtifacts(RunEntity run, NodeModel node) {

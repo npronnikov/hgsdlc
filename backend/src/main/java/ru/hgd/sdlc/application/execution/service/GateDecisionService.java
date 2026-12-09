@@ -249,14 +249,14 @@ public class GateDecisionService {
 
     RunStateTxService.GateApprovalTransitionCommand prepareApproval(RunEntity run, GateInstanceEntity gate, NodeModel node,
             NodeExecutionEntity gateExecution, ApproveGateCommand command, GateDecisionExecution actor,
-            GateCommitIdentityResolver.ApprovalIdentity approvalIdentity, java.util.function.BooleanSupplier current) {
+            GateCommitIdentityResolver.ApprovalIdentity approvalIdentity, GateApproveCommitService.AcceptedReview review) {
         String transitionTarget = node.getHandlerTransition(TransitionName.ON_APPROVE);
         gateTransitionService.validateTransition(run, transitionTarget, TransitionName.ON_APPROVE);
         String approverUsername = approvalLogin(actor);
         String commitActor = approverUsername == null ? actor.actorId() : approverUsername;
-        var approveCommits = current == null
+        var approveCommits = review == null
                 ? gateApproveCommitService.commitApproveRepositories(run, gate, command.comment(), commitActor, approvalIdentity)
-                : gateApproveCommitService.commitApproveRepositories(run, gate, command.comment(), commitActor, approvalIdentity, current);
+                : gateApproveCommitService.commitApproveRepositories(run, gate, command.comment(), commitActor, approvalIdentity, review);
         String approveCommitSha = approveCommits.stream()
                 .filter(result -> TextUtil.trimToNull(result.commitSha()) != null)
                 .map(GateApproveCommitService.RepositoryCommitResult::commitSha)

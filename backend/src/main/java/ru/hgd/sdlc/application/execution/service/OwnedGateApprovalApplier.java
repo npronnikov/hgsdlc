@@ -15,6 +15,9 @@ import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
 import ru.hgd.sdlc.application.execution.service.OwnedGateApprovalTransitions.PendingDecision;
 import ru.hgd.sdlc.application.execution.service.OwnedGateInputTransitions.BlockedCommand;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
+import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
+import ru.hgd.sdlc.application.execution.support.GateApproveCommitService.AcceptedReview;
+import ru.hgd.sdlc.application.execution.support.GateApproveCommitService.ChangedReviewSnapshot;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.RevisitProgress;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
@@ -68,7 +71,9 @@ public class OwnedGateApprovalApplier {
         var command = decode(approval, OwnedGateApprovalCommand.class);
         if (command.commandId() == null || command.actorId() == null || TextUtil.trimToNull(command.actorUsername()) == null
                 || command.approvalIdentity() == null
-                || !approval.payload().path("review_base_head_shas").equals(command.reviewBaseHeadShas())) {
+                || command.reviewBaseHeadShas() == null || command.reviewTreeShas() == null
+                || !approval.payload().path("review_base_head_shas").equals(objectMapper.valueToTree(command.reviewBaseHeadShas()))
+                || !approval.payload().path(GateApproveCommitService.REVIEW_TREE_SHAS).equals(objectMapper.valueToTree(command.reviewTreeShas()))) {
             throw invalid(approval);
         }
         var actor = command.reviewExecution() == null ? actor(command.actorId(), command.actorUsername())
@@ -76,9 +81,16 @@ public class OwnedGateApprovalApplier {
         var original = command.request();
         var effective = new ApproveGateCommand(approval.gate().getResourceVersion(), original.comment(),
                 original.reviewedArtifactVersionIds());
-        var transition = decisions.prepareApproval(approval.run(), approval.gate(), approval.node(), approval.attempt(),
-                effective, actor, command.approvalIdentity(), () -> guards.isCurrent(work, command.gateId()));
-        return transitions.finishApproval(work, approval, transition, actor);
+        var review = new AcceptedReview(command.reviewBaseHeadShas(), command.reviewTreeShas(),
+                () -> guards.isCurrent(work, command.gateId()));
+        try {
+            var transition = decisions.prepareApproval(approval.run(), approval.gate(), approval.node(), approval.attempt(),
+                    effective, actor, command.approvalIdentity(), review);
+            return transitions.finishApproval(work, approval, transition, actor);
+        } catch (ChangedReviewSnapshot changed) {
+            transitions.recordApprovalConflict(work, approval);
+            return false;
+        }
     }
 
     private boolean applyRework(RunWork work, PendingDecision pending) {

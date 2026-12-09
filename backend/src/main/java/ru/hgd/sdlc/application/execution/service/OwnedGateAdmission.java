@@ -27,6 +27,7 @@ import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository.Accep
 import ru.hgd.sdlc.application.execution.result.AcceptedGateReply;
 import ru.hgd.sdlc.application.execution.result.GateReviewVoteReceipt;
 import ru.hgd.sdlc.application.execution.support.GateCommitIdentityResolver;
+import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateReviewOutcomeTxService;
 import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
@@ -58,6 +59,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -237,6 +239,11 @@ public class OwnedGateAdmission {
         if (!(snapshot instanceof ObjectNode payload) || !payload.path("review_base_head_shas").isObject()) {
             throw new ConflictException("The Gate has no frozen review base");
         }
+        var heads = readReviewShas(payload.path("review_base_head_shas"));
+        var trees = readReviewShas(payload.path(GateApproveCommitService.REVIEW_TREE_SHAS));
+        if (heads.isEmpty() || !heads.keySet().equals(trees.keySet())) {
+            throw new ConflictException("The Gate has no confirmed review contents");
+        }
         var commands = commandHistory(payload);
         var commandId = UUID.randomUUID();
         var acceptedAt = Instant.now();
@@ -244,7 +251,7 @@ public class OwnedGateAdmission {
         var approval = new OwnedGateApprovalCommand(1, commandId, review == null ? "APPROVE" : "REVIEW_OUTCOME", "ACCEPTED",
                 run.getId(), gate.getId(), attempt.getId(), run.getResourceVersion(), gate.getResourceVersion(),
                 attempt.getResourceVersion(), user.getId(), user.getUsername(), acceptedAt, target, command,
-                commitIdentity.resolve(run.getProjectId(), approver), payload.get("review_base_head_shas"),
+                commitIdentity.resolve(run.getProjectId(), approver), heads, trees,
                 review == null ? null : review.verdict(), review == null ? null : review.execution());
         if (!inputs.markPendingGate(run.getId(), gate.getId())) {
             throw new ConflictException("A Gate command is already pending for the Run");
@@ -254,6 +261,17 @@ public class OwnedGateAdmission {
         return queue(locked, payload, commandId, approval.expectedGateVersion(), acceptedAt, user,
                 review == null ? "gate_approval_accepted" : "gate_review_outcome_accepted",
                 Map.of("command_id", commandId), TransitionName.ON_APPROVE);
+    }
+
+    private Map<String, String> readReviewShas(JsonNode snapshot) {
+        Map<String, String> shas = new LinkedHashMap<>();
+        for (var entry : snapshot.properties()) {
+            if (!entry.getValue().isTextual() || !entry.getValue().textValue().matches("[0-9a-f]{40}|[0-9a-f]{64}")) {
+                throw new ConflictException("The Gate review snapshot contains an invalid Git object ID");
+            }
+            shas.put(entry.getKey(), entry.getValue().textValue());
+        }
+        return shas;
     }
 
     private NodeExecutionEntity lockApprovalAttempt(LockedGate locked) {

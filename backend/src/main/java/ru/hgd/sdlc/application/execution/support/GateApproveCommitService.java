@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.execution.support;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
@@ -14,10 +15,12 @@ import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.GateCommitIdentityMode;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -27,9 +30,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 
 @Service
 public class GateApproveCommitService {
+    public static final String REVIEW_TREE_SHAS = "review_tree_shas";
     private static final int MAX_GATE_COMMENT_LENGTH = 400;
     private static final String APPROVAL_OPERATION_TRAILER = "HGSDLC-Approval-Operation";
     private static final String APPROVAL_IDENTITY_MODE_TRAILER = "HGSDLC-Approval-Identity-Mode";
@@ -149,7 +154,19 @@ public class GateApproveCommitService {
             String approverUsername,
             GateCommitIdentityResolver.ApprovalIdentity approvalIdentity
     ) {
-        return commitApproveRepositories(run, gate, comment, approverUsername, approvalIdentity, () -> true);
+        return commitApproveRepositories(run, gate, comment, approverUsername, approvalIdentity, null);
+    }
+
+    public Map<String, String> captureReviewTreeShas(RunEntity run, Map<String, String> reviewHeads) {
+        var trees = new LinkedHashMap<String, String>();
+        for (var repository : runRepositoryWorkspaceService.repositoriesForRun(run)) {
+            String head = reviewHeads.get(repository.alias());
+            if (head == null) {
+                throw new ConflictException("The review HEAD is missing for " + repository.alias());
+            }
+            trees.put(repository.alias(), readWorktreeSha(run, repository.root(), head));
+        }
+        return trees;
     }
 
     public List<RepositoryCommitResult> commitApproveRepositories(
@@ -158,7 +175,7 @@ public class GateApproveCommitService {
             String comment,
             String approverUsername,
             GateCommitIdentityResolver.ApprovalIdentity approvalIdentity,
-            java.util.function.BooleanSupplier current
+            AcceptedReview review
     ) {
         GateCommitIdentityResolver.requireSafeApproverUsername(approverUsername);
         Objects.requireNonNull(approvalIdentity, "Approval Git identity is required");
@@ -169,6 +186,7 @@ public class GateApproveCommitService {
         Path operationRoot = operationRoot(run, gate);
         List<RunRepositoryWorkspace> repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
         for (RunRepositoryWorkspace repository : repositories) {
+            requireCurrent(review);
             Path repositoryOperationRoot = operationRoot.resolve(repository.alias());
             Path workingDirectory = repository.root();
             CommandResult statusResult = runGit(
@@ -180,16 +198,22 @@ public class GateApproveCommitService {
             );
             ensureSuccess("git status", statusResult);
             String status = TextUtil.trimToNull(statusResult.stdout());
+            String acceptedHead = review == null ? null : review.heads().get(repository.alias());
             Optional<String> reusableSha = status == null
                     ? reusableApprovalHeadAfterCleanStatus(
                             run.getId(),
                             workingDirectory,
                             repositoryOperationRoot,
                             operationMarker,
-                            null,
+                            acceptedHead,
                             "approve_inspect"
                     )
                     : Optional.empty();
+            String acceptedTree = review == null ? null : review.trees().get(repository.alias());
+            if (review != null) {
+                requireCurrent(review);
+                verifyAcceptedTree(run, repository, repositoryOperationRoot, acceptedHead, acceptedTree, reusableSha);
+            }
             CommitIdentity reusableIdentity = reusableSha.isPresent()
                     ? readCommitIdentity(run.getId(), workingDirectory, repositoryOperationRoot)
                     : null;
@@ -197,7 +221,7 @@ public class GateApproveCommitService {
                     ? readCommitMessage(run.getId(), workingDirectory, repositoryOperationRoot)
                     : null;
             inspections.add(new RepositoryInspection(repository, repositoryOperationRoot, status == null,
-                    reusableSha, reusableIdentity, reusableMessage));
+                    reusableSha, reusableIdentity, reusableMessage, acceptedTree));
         }
 
         CommitIdentity effectiveFields = null;
@@ -223,9 +247,7 @@ public class GateApproveCommitService {
                         operationMarker, effectiveIdentity.mode())
                 : reusableMessage;
         for (RepositoryInspection inspection : inspections) {
-            if (!current.getAsBoolean()) {
-                throw new ru.hgd.sdlc.domain.shared.ConflictException("Approval is no longer current");
-            }
+            requireCurrent(review);
             if (inspection.reusableSha().isPresent()) {
                 results.add(new RepositoryCommitResult(inspection.repository().alias(), "reused",
                         inspection.reusableSha().get()));
@@ -236,9 +258,55 @@ public class GateApproveCommitService {
                         effectiveIdentity);
             }
             results.add(commitRepository(run, inspection.repository(), inspection.operationRoot(), message,
-                    inspection.clean(), effectiveIdentity));
+                    inspection.clean(), effectiveIdentity, inspection.acceptedTree()));
         }
         return results;
+    }
+
+    private void requireCurrent(AcceptedReview review) {
+        if (review != null && !review.current().getAsBoolean()) {
+            throw new ConflictException("Approval is no longer current");
+        }
+    }
+
+    private void verifyAcceptedTree(RunEntity run, RunRepositoryWorkspace repository, Path operationRoot,
+            String acceptedHead, String acceptedTree, Optional<String> reusableSha) {
+        if (acceptedHead == null || acceptedTree == null) {
+            throw new ChangedReviewSnapshot(repository.alias());
+        }
+        Path root = repository.root();
+        if (reusableSha.isPresent()) {
+            var actual = runGit(run.getId(), List.of("git", "rev-parse", "--verify", reusableSha.get() + "^{tree}"),
+                    root, operationRoot, "approve_reuse_tree");
+            if (actual.exitCode() == 0 && acceptedTree.equals(firstLine(actual.stdout()))) return;
+        } else {
+            var head = runGit(run.getId(), List.of("git", "rev-parse", "--verify", "HEAD"), root, operationRoot,
+                    "approve_review_head");
+            if (head.exitCode() == 0 && acceptedHead.equals(firstLine(head.stdout()))
+                    && acceptedTree.equals(readWorktreeSha(run, root, acceptedHead))) return;
+        }
+        throw new ChangedReviewSnapshot(repository.alias());
+    }
+
+    private String readWorktreeSha(RunEntity run, Path root, String head) {
+        try {
+            Path temporary = Files.createTempDirectory("hgsdlc-gate-review-");
+            try {
+                var environment = Map.of("GIT_INDEX_FILE", temporary.resolve("review.index").toString());
+                ensureSuccess("git read-tree", runGitWithEnvironment(run.getId(), List.of("git", "read-tree", head),
+                        root, temporary, "review_read_tree", environment));
+                ensureSuccess("git add -A", runGitWithEnvironment(run.getId(), gitAddAllCommand(run, root),
+                        root, temporary, "review_add", environment));
+                var tree = runGitWithEnvironment(run.getId(), List.of("git", "write-tree"), root, temporary,
+                        "review_write_tree", environment);
+                ensureSuccess("git write-tree", tree);
+                return firstLine(tree.stdout());
+            } finally {
+                FileSystemUtils.deleteRecursively(temporary);
+            }
+        } catch (IOException ex) {
+            throw new ValidationException("Could not capture the approval tree");
+        }
     }
 
     public Optional<String> reusableApprovalHeadOnBase(
@@ -268,7 +336,8 @@ public class GateApproveCommitService {
             Path repositoryOperationRoot,
             String message,
             boolean allowEmpty,
-            GateCommitIdentityResolver.ApprovalIdentity approvalIdentity
+            GateCommitIdentityResolver.ApprovalIdentity approvalIdentity,
+            String acceptedTree
     ) {
         Path workingDirectory = repository.root();
         ensureSuccess("git add -A", runGit(
@@ -278,6 +347,14 @@ public class GateApproveCommitService {
                 repositoryOperationRoot,
                 "approve_add"
         ));
+        if (acceptedTree != null) {
+            var staged = runGit(run.getId(), List.of("git", "write-tree"), workingDirectory,
+                    repositoryOperationRoot, "approve_staged_tree");
+            ensureSuccess("git write-tree", staged);
+            if (!acceptedTree.equals(firstLine(staged.stdout()))) {
+                throw new ConflictException("The staged tree changed after checking the accepted approval");
+            }
+        }
         ensureSuccess("git commit", runGitWithEnvironment(
                 run.getId(),
                 List.of("git", "commit", "--allow-empty", "-m", message),
@@ -500,7 +577,15 @@ public class GateApproveCommitService {
     }
 
     private record RepositoryInspection(RunRepositoryWorkspace repository, Path operationRoot, boolean clean,
-            Optional<String> reusableSha, CommitIdentity reusableIdentity, String reusableMessage) {
+            Optional<String> reusableSha, CommitIdentity reusableIdentity, String reusableMessage, String acceptedTree) {
+    }
+
+    public record AcceptedReview(Map<String, String> heads, Map<String, String> trees, BooleanSupplier current) {}
+
+    public static final class ChangedReviewSnapshot extends ConflictException {
+        public ChangedReviewSnapshot(String alias) {
+            super("The accepted approval snapshot changed for " + alias);
+        }
     }
 
     private record CommitIdentity(String authorName, String authorEmail, String committerName, String committerEmail,
