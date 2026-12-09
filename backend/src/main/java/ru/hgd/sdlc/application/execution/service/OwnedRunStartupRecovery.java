@@ -6,6 +6,7 @@ import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRecovery;
 
 import java.util.UUID;
 
@@ -20,6 +21,7 @@ public class OwnedRunStartupRecovery {
     private final OwnedGateInputApplier gateInputs;
     private final OwnedGateInputTransitions gateInputTransitions;
     private final DebugContinuationTxService debugContinuations;
+    private final ExternalGateDispatchRecovery externalGateDispatches;
 
     /** Invoked by the registration session after the previous generation's writers have exited. */
     public boolean reconcileBeforeReady(Identity worker) {
@@ -38,7 +40,7 @@ public class OwnedRunStartupRecovery {
                 }
             }
             if (runs.size() < PAGE_SIZE) {
-                return reconcileInterruptedDebugRestores(worker);
+                return reconcileInterruptedDebugRestores(worker) && externalGateDispatches.recoverBeforeReady(worker);
             }
             afterRunId = runs.getLast().fence().runId();
         }
