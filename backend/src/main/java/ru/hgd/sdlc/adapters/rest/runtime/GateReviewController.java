@@ -38,8 +38,16 @@ public class GateReviewController {
         return mapper.state(reviews.reviewDecision(gateId, new SubmitGateReviewDecisionCommand(body.expectedCycleVersion(),
                 body.reviewerRole(), body.verdict(), body.comment(), commandKey(body.clientRequestId(), header)), actor));
     }
-    @GetMapping("/review-comments") public List<Map<String,Object>> comments(@PathVariable UUID gateId, @AuthenticationPrincipal User actor) {
-        return reviews.listComments(gateId, actor).stream().map(mapper::comment).toList();
+    @GetMapping("/review-comments")
+    public Object comments(@PathVariable UUID gateId,
+            @RequestParam(name = "include_version", defaultValue = "false") boolean includeVersion,
+            @AuthenticationPrincipal User actor) {
+        if (!includeVersion) {
+            return reviews.listComments(gateId, actor).stream().map(mapper::comment).toList();
+        }
+        var discussion = reviews.readDiscussion(gateId, actor);
+        return Map.of("discussion_version", discussion.discussionVersion(),
+                "comments", discussion.comments().stream().map(mapper::comment).toList());
     }
     @PostMapping("/review-comments") public Map<String,Object> comment(@PathVariable UUID gateId, @RequestBody CommentRequest body,
             @RequestHeader(name = "Idempotency-Key", required = false) String header, @AuthenticationPrincipal User actor) {

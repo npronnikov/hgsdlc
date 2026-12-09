@@ -13,6 +13,7 @@ public interface ExecutionGateReviewUseCase {
     GateReviewCommentResult createComment(UUID gateId, CreateGateReviewCommentCommand command, User actor);
     GateReviewReplyResult createReply(UUID gateId, UUID rootId, CreateGateReviewReplyCommand command, User actor);
     List<GateReviewCommentResult> listComments(UUID gateId, User actor);
+    GateReviewDiscussionResult readDiscussion(UUID gateId, User actor);
     boolean requireDecisionAccess(UUID gateId, User actor);
     void requireAssistantMutationAccess(UUID gateId, User actor);
 }

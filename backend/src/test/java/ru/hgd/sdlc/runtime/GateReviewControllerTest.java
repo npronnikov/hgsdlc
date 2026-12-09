@@ -758,6 +758,41 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         assertTrue(closed.path("slots").get(1).path("reviewer_display_name").isNull());
     }
 
+    @Test void versionedDiscussionTracksRepliesWithoutChangingTheGateVersion() throws Exception {
+        long gateVersion = gateInstanceRepository.findById(gate.getId()).orElseThrow().getResourceVersion();
+        var original = readDiscussion();
+        assertTrue(original.path("discussion_version").asText().matches("[0-9a-f]{64}"));
+        assertTrue(original.path("comments").isEmpty());
+        var root = data(write(poToken, "review-comments",
+                Map.of("body", "original review", "client_request_id", UUID.randomUUID().toString()), null));
+        var afterRoot = readDiscussion();
+        assertNotEquals(original.path("discussion_version"), afterRoot.path("discussion_version"));
+        assertEquals(root.path("id"), afterRoot.path("comments").get(0).path("id"));
+
+        var replyPath = "review-comments/" + root.path("id").asText() + "/replies";
+        var body = Map.<String, Object>of("body", "additional context", "client_request_id", UUID.randomUUID().toString());
+        var reply = data(write(poToken, replyPath, body, null));
+        var afterReply = readDiscussion();
+        assertNotEquals(afterRoot.path("discussion_version"), afterReply.path("discussion_version"));
+        assertEquals(reply.path("id"), afterReply.path("comments").get(0).path("replies").get(0).path("id"));
+        assertEquals(gateVersion, gateInstanceRepository.findById(gate.getId()).orElseThrow().getResourceVersion());
+
+        data(write(poToken, replyPath, body, null));
+        assertEquals(afterReply.path("discussion_version"), readDiscussion().path("discussion_version"));
+        renameAuthor("Updated display name");
+        var renamed = readDiscussion();
+        assertEquals(afterReply.path("discussion_version"), renamed.path("discussion_version"));
+        assertEquals("Updated display name", renamed.path("comments").get(0).path("author_display_name").asText());
+        assertTrue(data(read(poToken, "review-comments")).isArray());
+    }
+
+    private JsonNode readDiscussion() throws Exception {
+        var response = mockMvc.perform(get("/api/runtime/gates/{gateId}/review-comments", gate.getId())
+                .queryParam("include_version", "true").header("Authorization", "Bearer " + poToken)).andReturn();
+        assertEquals(200, response.getResponse().getStatus());
+        return data(response);
+    }
+
     @Test void discussionResponsesUseCurrentProfileNameAfterAdminRenameWithExistingSession() throws Exception {
         var sha = prepareGit();
         renameAuthor("Иван Петров");

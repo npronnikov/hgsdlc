@@ -4,6 +4,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.command.*;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
@@ -30,6 +31,7 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
     private final GateReviewService reviews;
     private final GateReviewCommentService commentService;
     private final GateReviewCommentResultAssembler commentResults;
+    private final GateReviewDiscussionSnapshot discussionSnapshot;
     private final GateReviewStateResultAssembler stateResults;
     private final GateReviewRoleCandidates roleCandidates;
     private final ReviewDisplayNames displayNames;
@@ -39,8 +41,10 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
             GateDecisionPolicyService decisions, JsonPayloads json, GateReviewService reviews,
             GateReviewCommentService commentService, GateReviewCommentResultAssembler commentResults,
             GateReviewStateResultAssembler stateResults, HumanApprovalContract approvalContract,
-            GateReviewRoleCandidates roleCandidates, ReviewDisplayNames displayNames, OperationGateway operations) {
+            GateReviewRoleCandidates roleCandidates, ReviewDisplayNames displayNames, OperationGateway operations,
+            GateReviewDiscussionSnapshot discussionSnapshot) {
         this.operations = operations;
+        this.discussionSnapshot = discussionSnapshot;
         this.approvalContract = approvalContract;
         this.gates = gates; this.cycles = cycles; this.slots = slots; this.comments = comments;
         this.policy = policy; this.decisions = decisions; this.json = json;
@@ -147,6 +151,14 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
     }
     @Override public List<GateReviewCommentResult> listComments(UUID id, User actor) {
         return commentResults.comments(commentService.list(id, actor));
+    }
+
+    @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public GateReviewDiscussionResult readDiscussion(UUID gateId, User actor) {
+        var messages = commentService.list(gateId, actor);
+        return new GateReviewDiscussionResult(discussionSnapshot.version(gateId, messages),
+                commentResults.comments(messages));
     }
 
     @Override public boolean requireDecisionAccess(UUID gateId, User actor) {
