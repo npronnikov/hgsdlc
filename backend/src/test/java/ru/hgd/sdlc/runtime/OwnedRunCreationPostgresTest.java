@@ -672,6 +672,26 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 return;
             }
 
+            if (outcome == StartOutcome.FAILED_WITH_ROUTE || outcome == StartOutcome.FAILED_WITH_LIVE_WRITERS) {
+                String error = outcome == StartOutcome.FAILED_WITH_LIVE_WRITERS
+                        ? "ACP_COMPLETION_STOP_UNCONFIRMED" : "AGENT_OUTPUT_INVALID";
+                assertTrue(state.recordOwnedNodeFailure(work, error, "Agent could not complete its attempt",
+                        "node_execution_failed", Map.of()));
+                assertFalse(state.recordOwnedNodeFailure(work, error, "Duplicate result",
+                        "node_execution_failed", Map.of()));
+                var failed = runRepository.findById(runId).orElseThrow();
+                assertEquals(error, failed.getErrorCode());
+                assertEquals(outcome == StartOutcome.FAILED_WITH_ROUTE ? "QUEUED" : "FAILED", failed.getStatus().name());
+                assertEquals(outcome == StartOutcome.FAILED_WITH_ROUTE ? "complete" : "build", failed.getCurrentNodeId());
+                assertEquals("FAILED", jdbcTemplate.queryForObject(
+                        "SELECT status FROM node_executions WHERE id = ?", String.class, attemptId));
+                assertEquals(1, jdbcTemplate.queryForObject("""
+                        SELECT count(*) FROM audit_events WHERE run_id = ? AND node_execution_id = ?
+                        AND event_type = 'node_execution_failed'
+                        """, Integer.class, runId, attemptId));
+                return;
+            }
+
             assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class,
                     () -> state.completeOwnedNode(work, "unknown_route", "{}"));
             assertEquals("RUNNING", jdbcTemplate.queryForObject(
@@ -960,6 +980,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 title: Owned AI start
                 status: published
                 start_node_id: build
+                failure_node_id: complete
                 nodes:
                   - id: build
                     title: Build
@@ -985,7 +1006,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     enum StartOutcome {
         COMMITTED, COMMIT_ACK_LOST, ROLLED_BACK, STOPPED, STOPPED_AFTER_PROMPT, REPLACED_AFTER_PROMPT,
-        COMPLETION_ROLLED_BACK
+        COMPLETION_ROLLED_BACK, FAILED_WITH_ROUTE, FAILED_WITH_LIVE_WRITERS
     }
 
     @ParameterizedTest

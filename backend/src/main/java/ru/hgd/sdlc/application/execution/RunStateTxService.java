@@ -597,6 +597,45 @@ public class RunStateTxService {
         return true;
     }
 
+    /** Persists a final attempt failure after the caller has resolved its retry policy. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean recordOwnedNodeFailure(RunWork work, String errorCode, String message,
+            String auditEvent, Map<String, Object> details) {
+        if (work.attemptId() == null || !workerQueue.lockForTransition(work, RunStatus.RUNNING)) {
+            return false;
+        }
+        var run = getRun(work.runId());
+        var attempt = getNodeExecution(work.runId(), work.attemptId());
+        if (attempt.getStatus() != NodeExecutionStatus.RUNNING) {
+            return false;
+        }
+
+        attempt.setStatus(NodeExecutionStatus.FAILED);
+        attempt.setErrorCode(errorCode);
+        attempt.setErrorMessage(message);
+        attempt.setFinishedAt(clockPort.now());
+        nodeExecutionRepository.save(attempt);
+        var payload = new java.util.LinkedHashMap<>(details);
+        payload.put("error_code", errorCode);
+        payload.put("error_message", message);
+        appendAuditInternal(run.getId(), attempt.getId(), null, auditEvent, ActorType.SYSTEM, "runtime", payload);
+        if (!"ACP_COMPLETION_STOP_UNCONFIRMED".equals(errorCode)) {
+            var flow = jsonPayloads.parse(run.getFlowSnapshotJson(), FlowModel.class);
+            String failureNodeId = TextUtil.trimToNull(flow.getFailureNodeId());
+            boolean hasFailureTerminal = failureNodeId != null && flow.getNodes().stream().anyMatch(node ->
+                    failureNodeId.equals(node.getId()) && NodeKind.TERMINAL.equals(
+                            TextUtil.normalize(node.getNodeKind() == null ? node.getType() : node.getNodeKind())));
+            if (hasFailureTerminal) {
+                payload.put("failed_node_id", attempt.getNodeId());
+                moveToNode(run, attempt.getId(), null, failureNodeId, TransitionName.IMPLICIT_FAILURE,
+                        payload, RunStatus.QUEUED);
+                return true;
+            }
+        }
+        recordRunFailure(run, attempt.getId(), null, errorCode, message, Map.of());
+        return true;
+    }
+
     private RunEntity moveToNode(RunEntity run, UUID nodeExecutionId, UUID gateId, String targetNodeId,
             String transitionLabel, Map<String, Object> payloadDetails, RunStatus nextStatus) {
         if (TransitionName.IMPLICIT_FAILURE.equals(transitionLabel)) {
