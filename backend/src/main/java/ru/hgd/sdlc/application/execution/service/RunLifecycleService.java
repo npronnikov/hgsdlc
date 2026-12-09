@@ -348,6 +348,9 @@ public class RunLifecycleService {
                             stringifyEnv(command.env())
                     );
             applyResolvedMcpRefs(flowModel, mcpSnapshot);
+            if (admission != null && mcpSnapshot != null) {
+                validateAdjacentAiMcpConfiguration(flowModel, mcpSnapshot);
+            }
             // M1 (tx audit): сериализация снапшота и построение repo-биндингов — до TX;
             // канонический createRun коммитит run + биндинги + снапшот + аудит одной транзакцией.
             // All-or-nothing: сбой сериализации здесь абортирует создание рана целиком (с
@@ -473,6 +476,31 @@ public class RunLifecycleService {
             McpRunSnapshot.NodeBinding binding = snapshot.nodeBindings().get(node.getId());
             if (binding != null) {
                 node.setMcpRefs(binding.resolvedRefs());
+            }
+        }
+    }
+
+    private void validateAdjacentAiMcpConfiguration(FlowModel flow, McpRunSnapshot snapshot) {
+        if (flow.getNodes() == null) {
+            return;
+        }
+        Map<String, NodeModel> aiNodes = new LinkedHashMap<>();
+        flow.getNodes().stream().filter(this::isAiNode).forEach(node -> aiNodes.put(node.getId(), node));
+
+        // The agent command is Run-scoped. Per-node MCP bindings determine the process arguments
+        // and environment overrides, including the precedence of repeated environment variable names.
+        for (NodeModel node : aiNodes.values()) {
+            var current = snapshot.nodeBindings().get(node.getId());
+            if (current == null) {
+                continue;
+            }
+            for (var handler : node.getHandlers().values()) {
+                var next = aiNodes.get(handler.getTransition());
+                var nextBinding = next == null ? null : snapshot.nodeBindings().get(next.getId());
+                if (nextBinding != null && !current.resolvedRefs().equals(nextBinding.resolvedRefs())) {
+                    throw new ValidationException("Adjacent AI nodes '" + node.getId() + "' and '" + next.getId()
+                            + "' require incompatible MCP process configurations");
+                }
             }
         }
     }

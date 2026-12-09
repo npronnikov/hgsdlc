@@ -52,6 +52,8 @@ import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.NodeFailureException;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.project.service.ProjectLaunchProfileService;
+import ru.hgd.sdlc.application.settings.mcp.CreateMcpServerSettingCommand;
+import ru.hgd.sdlc.application.settings.mcp.McpSettingsService;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
@@ -127,6 +129,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired PlatformTransactionManager transactions;
     @Autowired ApiKeyCommandUseCase apiKeys;
     @Autowired ProjectLaunchProfileService profiles;
+    @Autowired McpSettingsService mcpSettings;
     @SpyBean OwnedRunCreationRepository ownedCreation;
     @MockBean RunWorkerAdapter workerTransport;
     private UUID projectId;
@@ -649,6 +652,66 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     enum StartOutcome { COMMITTED, COMMIT_ACK_LOST, ROLLED_BACK, STOPPED }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void launchValidatesAdjacentAiNodesBeforeAcceptingAnyWork(boolean compatible) throws Exception {
+        registerWorker("worker-1", "compatible", 17);
+        mcpSettings.create(projectId, new CreateMcpServerSettingCommand("local-fixture", "test tools", true,
+                objectMapper.readTree("""
+                        {"connection":{"type":"LOCAL_COMMAND","command":"echo"}}
+                        """)), userRepository.findByUsername("admin").orElseThrow());
+
+        flow = createPublishedFlow("adjacent-ai", """
+                id: adjacent-ai
+                version: "1.0"
+                canonical_name: adjacent-ai@1.0
+                title: Adjacent AI nodes
+                status: published
+                start_node_id: build
+                nodes:
+                  - id: build
+                    title: Build
+                    type: ai
+                    routing_type: static
+                    instruction: Prepare the change.
+                    mcp_refs: [local-fixture]
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success:
+                      transition: check
+                    on_failure:
+                      transition: complete
+                  - id: check
+                    title: Check
+                    type: ai
+                    routing_type: static
+                    instruction: Check the change.
+                    mcp_refs: %s
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success:
+                      transition: complete
+                    on_failure:
+                      transition: complete
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(compatible ? "[local-fixture]" : "[]"), "build").getCanonicalName();
+        if (compatible) {
+            submit().andExpect(status().isCreated());
+        } else {
+            var result = submit().andExpect(status().isBadRequest()).andReturn().getResponse();
+            String message = objectMapper.readTree(result.getContentAsString()).path("error").path("message").asText();
+            assertTrue(message.contains("build") && message.contains("check") && message.contains("MCP"));
+            assertEmptyAdmission();
+        }
+    }
 
     private byte[] officeFile(Map<String, String> entries) throws Exception {
         var bytes = new ByteArrayOutputStream();
