@@ -302,18 +302,20 @@ pub fn reap(mut root: Option<&mut Root>) -> io::Result<Reap> {
     // SAFETY: -1 selects only children of this private subreaper. Wait
     // on all clone/ordinary children in the one thread that can reap them.
     let child = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG | libc::__WALL) };
-    if child > 0 {
-      if let Some(root) = root.as_deref_mut() {
-        root.record_wait_status(child, status);
+    match child {
+      1.. => {
+        if let Some(root) = root.as_deref_mut() {
+          root.record_wait_status(child, status);
+        }
       }
-    } else if child == 0 {
-      return Ok(Reap::Pending);
-    } else {
-      let error = io::Error::last_os_error();
-      match error.raw_os_error() {
-        Some(libc::ECHILD) => return Ok(Reap::Empty),
-        Some(libc::EINTR) => continue,
-        _ => return Err(error),
+      0 => return Ok(Reap::Pending),
+      _ => {
+        let error = io::Error::last_os_error();
+        match error.raw_os_error() {
+          Some(libc::ECHILD) => return Ok(Reap::Empty),
+          Some(libc::EINTR) => continue,
+          _ => return Err(error),
+        }
       }
     }
   }
@@ -417,6 +419,95 @@ fn checked(result: libc::c_int) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use std::io::Write;
+  use std::process::{Command, Stdio};
+  use std::sync::Mutex;
+  use std::thread;
+  use std::time::Duration;
+
+  // These in-process fixtures use waitpid(-1) or fork, so only one test here
+  // can own live children at a time.
+  static CHILDREN: Mutex<()> = Mutex::new(());
+
+  #[test]
+  fn non_sigchld_clone_child_keeps_reap_pending_until_exit() {
+    let _guard = CHILDREN.lock().unwrap();
+    extern "C" fn hold_clone(_: *mut libc::c_void) -> libc::c_int {
+      loop {
+        // This clone never shares resources with the test process and exits
+        // only when the owning test signals it.
+        unsafe { libc::pause() };
+      }
+    }
+
+    let mut stack = [0_u128; 4096];
+    // SAFETY: the aligned stack remains valid, and zero clone flags select an
+    // independent process without an exit signal. The callback never unwinds.
+    let pid = unsafe {
+      libc::clone(
+        hold_clone,
+        stack.as_mut_ptr().add(stack.len()).cast(),
+        0,
+        ptr::null_mut(),
+      )
+    };
+    assert!(pid > 0, "could not clone: {}", io::Error::last_os_error());
+    let while_live = reap(None);
+    // SAFETY: this live PID was returned by clone and has not been reaped.
+    let kill = unsafe { libc::kill(pid, libc::SIGKILL) };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut result = reap(None);
+    while matches!(result, Ok(Reap::Pending | Reap::Batch)) && Instant::now() < deadline {
+      thread::sleep(Duration::from_millis(5));
+      result = reap(None);
+    }
+    let mut status = 0;
+    // Clean up explicitly even if the implementation under test ignored the clone.
+    let leftover = unsafe { libc::waitpid(pid, &mut status, libc::__WALL) };
+    assert_eq!(kill, 0);
+    assert!(matches!(while_live, Ok(Reap::Pending)));
+    assert!(matches!(result, Ok(Reap::Empty)));
+    assert_eq!(
+      leftover, -1,
+      "the supervisor reap must have collected the clone"
+    );
+  }
+
+  #[test]
+  fn verified_signal_does_not_touch_a_pid_owned_by_a_sibling() {
+    let _guard = CHILDREN.lock().unwrap();
+    let mut sibling = Command::new("/bin/bash")
+      .args(["-c", "read -t 5 -r line && test \"$line\" = finish"])
+      .stdin(Stdio::piped())
+      .spawn()
+      .unwrap();
+    // SAFETY: the checker performs only the waitid and signal operations
+    // exercised by signal_child, then exits without running inherited destructors.
+    let checker = unsafe { libc::fork() };
+    if checker == 0 {
+      let result = signal_child(
+        sibling.id() as i32,
+        libc::SIGKILL,
+        Instant::now() + Duration::from_secs(1),
+      );
+      unsafe { libc::_exit(i32::from(result.is_err())) };
+    }
+    let mut status = 0;
+    let waited = if checker > 0 {
+      unsafe { libc::waitpid(checker, &mut status, 0) }
+    } else {
+      -1
+    };
+    let sent = sibling.stdin.take().unwrap().write_all(b"finish\n");
+    let exit = sibling.wait().unwrap();
+    assert!(checker > 0);
+    assert_eq!(waited, checker);
+    assert_eq!(status, 0);
+    assert!(
+      sent.is_ok() && exit.success(),
+      "the verified signal reached a foreign PID"
+    );
+  }
 
   #[test]
   fn root_wait_status_survives_pid_reuse_during_cleanup() {

@@ -253,16 +253,16 @@ impl Channel {
           libc::MSG_NOSIGNAL,
         )
       };
-      if written > 0 {
-        remaining = &remaining[written as usize..];
-      } else if written == 0 {
-        return Err(io::ErrorKind::WriteZero.into());
-      } else {
-        let error = io::Error::last_os_error();
-        match error.kind() {
-          io::ErrorKind::Interrupted => {}
-          io::ErrorKind::WouldBlock => wait_writable(self.raw_fd(), deadline)?,
-          _ => return Err(error),
+      match written {
+        1.. => remaining = &remaining[written as usize..],
+        0 => return Err(io::ErrorKind::WriteZero.into()),
+        _ => {
+          let error = io::Error::last_os_error();
+          match error.kind() {
+            io::ErrorKind::Interrupted => {}
+            io::ErrorKind::WouldBlock => wait_writable(self.raw_fd(), deadline)?,
+            _ => return Err(error),
+          }
         }
       }
     }

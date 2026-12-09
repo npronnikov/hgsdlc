@@ -158,6 +158,33 @@ impl Drop for Launch {
   }
 }
 
+pub struct ResumeHelper(i32);
+
+impl Drop for ResumeHelper {
+  fn drop(&mut self) {
+    // All callers still own the suspended helper and resume it before waiting.
+    unsafe { libc::kill(self.0, libc::SIGCONT) };
+  }
+}
+
+pub fn suspend_helper(child: &Child) -> ResumeHelper {
+  let pid = child.id() as i32;
+  // This is the direct, live helper of the current test.
+  assert_eq!(unsafe { libc::kill(pid, libc::SIGSTOP) }, 0);
+  let resume = ResumeHelper(pid);
+  let status = format!("/proc/{pid}/status");
+  let deadline = Instant::now() + TIMEOUT;
+  while !fs::read_to_string(&status)
+    .unwrap()
+    .lines()
+    .any(|line| line.starts_with("State:\tT"))
+  {
+    assert!(Instant::now() < deadline, "helper did not stop");
+    thread::sleep(Duration::from_millis(5));
+  }
+  resume
+}
+
 pub fn binary() -> Command {
   Command::new(env!("CARGO_BIN_EXE_hgsdlc-process-supervisor"))
 }

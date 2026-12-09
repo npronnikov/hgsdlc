@@ -14,6 +14,16 @@ use support::{assert_reaped, Launch};
 fn distinguishes_normal_exit_signal_and_exec_failure() {
   for (argv, reason, exit) in [
     (
+      vec!["/bin/sh", "-c", "exit 0"],
+      "ROOT_EXITED",
+      json!({"kind": "exitCode", "value": 0}),
+    ),
+    (
+      vec!["/bin/sh", "-c", "exit 37"],
+      "ROOT_EXITED",
+      json!({"kind": "exitCode", "value": 37}),
+    ),
+    (
       vec!["/bin/sh", "-c", "exit 127"],
       "ROOT_EXITED",
       json!({"kind": "exitCode", "value": 127}),
@@ -169,4 +179,69 @@ fn normal_root_exit_reaps_a_detached_descendant_before_confirmation() {
     json!({"kind": "exitCode", "value": 42})
   );
   assert_reaped(child);
+}
+
+#[test]
+fn binary_input_and_both_output_pipes_keep_their_bytes_and_eof() {
+  let mut launch = Launch::spawn_with(
+    &["timeout", "--signal=KILL", "6s", "tee", "/dev/stderr"],
+    |command| {
+      command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    },
+  );
+  launch.ready();
+  launch.start();
+  let payload: Vec<u8> = (0..=255).cycle().take(128 * 1024).collect();
+  let mut stdin = launch.helper.stdin.take().unwrap();
+  let mut stdout = launch.helper.stdout.take().unwrap();
+  let mut stderr = launch.helper.stderr.take().unwrap();
+  std::thread::scope(|scope| {
+    let write = scope.spawn(|| {
+      stdin.write_all(&payload).unwrap();
+      drop(stdin);
+    });
+    let stdout = scope.spawn(|| {
+      let mut bytes = Vec::new();
+      stdout.read_to_end(&mut bytes).unwrap();
+      bytes
+    });
+    let stderr = scope.spawn(|| {
+      let mut bytes = Vec::new();
+      stderr.read_to_end(&mut bytes).unwrap();
+      bytes
+    });
+    assert_eq!(
+      launch.confirmed("ROOT_EXITED"),
+      json!({"kind": "exitCode", "value": 0})
+    );
+    write.join().unwrap();
+    assert_eq!(stdout.join().unwrap(), payload);
+    assert_eq!(stderr.join().unwrap(), payload);
+  });
+}
+
+#[test]
+fn supervisor_does_not_hold_payload_stdin_after_the_payload_closes_it() {
+  let mut launch = Launch::spawn_with(
+    &["/bin/sh", "-c", "exec 0<&-; echo $$ > root; exec sleep 60"],
+    |command| {
+      command.stdin(Stdio::piped());
+    },
+  );
+  launch.ready();
+  launch.start();
+  launch.pid_from("root");
+  let error = launch
+    .helper
+    .stdin
+    .as_mut()
+    .unwrap()
+    .write_all(b"input")
+    .unwrap_err();
+  assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
+  launch.send("STOP");
+  launch.confirmed("STOP_REQUESTED");
 }

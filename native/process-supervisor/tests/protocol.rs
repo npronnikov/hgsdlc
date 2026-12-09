@@ -43,26 +43,7 @@ fn complete_start_buffered_before_disconnect_cannot_spawn() {
   let mut launch = Launch::spawn(&["/bin/sh", "-c", "touch started"]);
   launch.ready();
   // Suspend this test's own helper so START and EOF are both visible when it reads.
-  let helper = launch.helper.id() as i32;
-  assert_eq!(unsafe { libc::kill(helper, libc::SIGSTOP) }, 0);
-  // Always resume the fixture, even if an assertion fails while it is suspended.
-  struct Resume(i32);
-  impl Drop for Resume {
-    fn drop(&mut self) {
-      unsafe { libc::kill(self.0, libc::SIGCONT) };
-    }
-  }
-  let resume = Resume(helper);
-  let status = format!("/proc/{helper}/status");
-  let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-  while !std::fs::read_to_string(&status)
-    .unwrap()
-    .lines()
-    .any(|line| line.starts_with("State:\tT"))
-  {
-    assert!(std::time::Instant::now() < deadline, "fixture did not stop");
-    std::thread::sleep(std::time::Duration::from_millis(5));
-  }
+  let resume = support::suspend_helper(&launch.helper);
   launch.send("START");
   launch.owner.take();
   drop(resume);
