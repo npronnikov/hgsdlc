@@ -28,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 import java.util.UUID;
 
@@ -35,6 +36,8 @@ import java.util.UUID;
 public class RunWorkspaceBootstrap {
 
     private static final Logger log = LoggerFactory.getLogger(RunWorkspaceBootstrap.class);
+    private static final String CONTEXT_MANIFEST = ".hgsdlc/context/context-manifest.json";
+    private static final String READY_MANIFEST = ".hgsdlc/workspace-ready.json";
 
     private final WorkBranchService workBranchService;
     private final SettingsService settingsService;
@@ -137,6 +140,91 @@ public class RunWorkspaceBootstrap {
         return plan;
     }
 
+    public RunWorkspaceManifest completeOwnedWorkspace(RunWork work, RunEntity run, RunCheckoutPlan plan,
+            List<String> contextPaths) {
+        checkoutPlanPath(work, run);
+        Path root = runWorkspacePaths.resolveRunWorkspaceRoot(run);
+        Path scope = runWorkspacePaths.resolveRunScopeRoot(root);
+        var repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
+        Project project = resolveProject(run.getProjectId());
+        BiConsumer<Path, byte[]> write = workspaceFs::writeAtomicFile;
+        String codingAgent = resolveRunCodingAgent(run);
+        materializeWorkspaceSupport(run, project, root, scope, repositories, contextPaths, write);
+        Path settings = materializeAgentSettingsJson(codingAgent, root, write);
+
+        List<String> mandatoryPaths = new ArrayList<>(contextPaths);
+        mandatoryPaths.add(CONTEXT_MANIFEST);
+        mandatoryPaths.add(AgentRulesFile.forAgent(codingAgent));
+        if (settings != null) {
+            mandatoryPaths.add(root.relativize(settings).toString());
+        }
+        var hashes = new TreeMap<String, String>();
+        for (String relativePath : mandatoryPaths) {
+            hashes.put(relativePath, requiredFileHash(root, relativePath));
+        }
+        var manifest = new RunWorkspaceManifest(1, plan, contextPaths, hashes);
+        try {
+            workspacePort.writeAtomically(root.resolve(READY_MANIFEST), objectMapper.writeValueAsBytes(manifest));
+            return manifest;
+        } catch (IOException ex) {
+            throw new NodeFailureException("WORKSPACE_NOT_READY", "Cannot persist the Run workspace manifest");
+        }
+    }
+
+    /** Called only before the initial tick. Once execution begins, its checkpoints supersede this manifest. */
+    public void requireOwnedWorkspaceReady(RunWork work, RunEntity run) {
+        Path root = runWorkspacePaths.resolveRunWorkspaceRoot(run);
+        Path scope = runWorkspacePaths.resolveRunScopeRoot(root);
+        RunWorkspaceManifest ready;
+        try {
+            ready = objectMapper.readValue(workspacePort.readAllBytes(root.resolve(READY_MANIFEST)),
+                    RunWorkspaceManifest.class);
+        } catch (IOException ex) {
+            throw new NodeFailureException("WORKSPACE_NOT_READY", "Cannot read the Run workspace manifest");
+        }
+        var repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
+        var plan = readCheckoutPlan(work, run, scope.resolve("checkout-plan.json"), repositories);
+        if (ready == null || ready.schemaVersion() != 1 || !plan.equals(ready.checkout())
+                || !ready.contextPaths().equals(RunUserFileService.parseManifestEntries(run.getContextFileManifestJson()))) {
+            throw new NodeFailureException("WORKSPACE_NOT_READY", "Workspace manifest disagrees with the Run");
+        }
+        List<String> mandatoryPaths = new ArrayList<>(ready.contextPaths());
+        mandatoryPaths.add(CONTEXT_MANIFEST);
+        mandatoryPaths.add(AgentRulesFile.forAgent(resolveRunCodingAgent(run)));
+        if (!ready.fileHashes().keySet().containsAll(mandatoryPaths)) {
+            throw new NodeFailureException("WORKSPACE_NOT_READY", "Workspace manifest is missing required files");
+        }
+        for (Path directory : List.of(scope.resolve("context"), scope.resolve("nodes"), scope.resolve("logs"))) {
+            if (!workspacePort.isDirectory(directory)) {
+                throw new NodeFailureException("WORKSPACE_NOT_READY", "Workspace directory is missing: " + directory.getFileName());
+            }
+        }
+        for (var entry : ready.fileHashes().entrySet()) {
+            if (!entry.getValue().equals(requiredFileHash(root, entry.getKey()))) {
+                throw new NodeFailureException("WORKSPACE_NOT_READY", "Workspace file changed: " + entry.getKey());
+            }
+        }
+        for (var repository : repositories) {
+            var sha = plan.baseShas().get(repository.alias());
+            if (!sha.equals(repository.baseHeadSha())) {
+                throw new NodeFailureException("WORKSPACE_NOT_READY", "Checkout SHA differs from DB for " + repository.alias());
+            }
+            workBranchService.requireLaunchHead(run, repository, sha);
+        }
+    }
+
+    private String requiredFileHash(Path root, String relativePath) {
+        Path path = root.resolve(relativePath).normalize();
+        if (!path.startsWith(root) || path.equals(root)) {
+            throw new NodeFailureException("WORKSPACE_NOT_READY", "Workspace manifest contains a path outside the Run");
+        }
+        String checksum = workspaceFs.fileChecksumOrNull(path);
+        if (checksum == null) {
+            throw new NodeFailureException("WORKSPACE_NOT_READY", "Workspace file is missing: " + relativePath);
+        }
+        return checksum;
+    }
+
     public void ensureWorkspacePrepared(RunEntity run) {
         Path runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
         Path runScopeRoot = runWorkspacePaths.resolveRunScopeRoot(runWorkspaceRoot);
@@ -211,16 +299,8 @@ public class RunWorkspaceBootstrap {
                     jsonPayloads.mapOf("repositories", checkoutDetails)
             );
         }
-        materializeBootstrapRules(run, project, runWorkspaceRoot, repositories);
-        for (RunRepositoryWorkspace repository : repositories) {
-            ensureRuntimeMetadataIgnored(repository.root());
-        }
-
-        workspaceFs.createDirectories(runScopeRoot.resolve("context"));
-        workspaceFs.createDirectories(runScopeRoot.resolve("nodes"));
-        workspaceFs.createDirectories(runWorkspacePaths.resolveRuntimeLogsRoot(run));
-
-        writeContextManifest(runScopeRoot, run.getFeatureRequest(), RunUserFileService.parseManifestEntries(run.getContextFileManifestJson()));
+        materializeWorkspaceSupport(run, project, runWorkspaceRoot, runScopeRoot, repositories,
+                RunUserFileService.parseManifestEntries(run.getContextFileManifestJson()), workspaceFs::writeFile);
         auditTxService.appendAudit(
                 run.getId(), null, null, "workspace_prepared", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf(
@@ -276,6 +356,10 @@ public class RunWorkspaceBootstrap {
     }
 
     public Path materializeAgentSettingsJson(String codingAgent, Path projectRoot) {
+        return materializeAgentSettingsJson(codingAgent, projectRoot, workspaceFs::writeFile);
+    }
+
+    private Path materializeAgentSettingsJson(String codingAgent, Path projectRoot, BiConsumer<Path, byte[]> write) {
         if (!CodingAgents.isSupported(codingAgent)) {
             return null;
         }
@@ -285,15 +369,28 @@ public class RunWorkspaceBootstrap {
         String settingsJson = settingsService.getRuntimeAgentSettingsJson(codingAgent);
         Path settingsJsonPath = CodingAgents.agentSettingsPath(projectRoot, codingAgent);
         workspaceFs.createDirectories(settingsJsonPath.getParent());
-        workspaceFs.writeFile(settingsJsonPath, settingsJson.getBytes(StandardCharsets.UTF_8));
+        write.accept(settingsJsonPath, settingsJson.getBytes(StandardCharsets.UTF_8));
         return settingsJsonPath;
+    }
+
+    private void materializeWorkspaceSupport(RunEntity run, Project project, Path root, Path scope,
+            List<RunRepositoryWorkspace> repositories, List<String> contextPaths, BiConsumer<Path, byte[]> write) {
+        materializeBootstrapRules(run, project, root, repositories, write);
+        for (var repository : repositories) {
+            ensureRuntimeMetadataIgnored(repository.root());
+        }
+        workspaceFs.createDirectories(scope.resolve("context"));
+        workspaceFs.createDirectories(scope.resolve("nodes"));
+        workspaceFs.createDirectories(runWorkspacePaths.resolveRuntimeLogsRoot(run));
+        writeContextManifest(root, run.getFeatureRequest(), contextPaths, write);
     }
 
     private void materializeBootstrapRules(
             RunEntity run,
             Project project,
             Path runWorkspaceRoot,
-            List<RunRepositoryWorkspace> repositories
+            List<RunRepositoryWorkspace> repositories,
+            BiConsumer<Path, byte[]> write
     ) {
         String codingAgent = resolveRunCodingAgent(run);
         String userTemplate = project == null ? null : TextUtil.trimToNull(project.getRulesBootstrapMarkdown());
@@ -302,7 +399,7 @@ public class RunWorkspaceBootstrap {
         );
         String content = composeBootstrapRules(userTemplate, generatedSection);
         Path rulesPath = runWorkspaceRoot.resolve(AgentRulesFile.forAgent(codingAgent));
-        workspaceFs.writeFile(rulesPath, content.getBytes(StandardCharsets.UTF_8));
+        write.accept(rulesPath, content.getBytes(StandardCharsets.UTF_8));
         auditTxService.appendAudit(
                 run.getId(), null, null, "bootstrap_rules_materialized", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf(
@@ -323,12 +420,13 @@ public class RunWorkspaceBootstrap {
         return content.toString();
     }
 
-    private void writeContextManifest(Path runScopeRoot, String featureRequest, List<String> contextFileManifest) {
+    private void writeContextManifest(Path root, String featureRequest, List<String> contextFileManifest,
+            BiConsumer<Path, byte[]> write) {
         Map<String, Object> manifest = new LinkedHashMap<>();
         manifest.put("context_file_manifest", contextFileManifest);
         manifest.put("feature_request", featureRequest);
-        workspaceFs.writeFile(
-                runScopeRoot.resolve("context").resolve("context-manifest.json"),
+        write.accept(
+                root.resolve(CONTEXT_MANIFEST),
                 jsonPayloads.toJson(manifest).getBytes(StandardCharsets.UTF_8)
         );
     }

@@ -10,6 +10,8 @@ import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.sql.Timestamp;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Repository
@@ -68,6 +70,16 @@ public class OwnedRunCreationRepositoryImpl implements OwnedRunCreationRepositor
                 .addValue("createdAt", Timestamp.from(run.getCreatedAt()))
                 .addValue("gateMode", run.getGateMode().name())
                 .addValue("debugMode", run.isDebugMode()));
+    }
+
+    @Override
+    @Transactional(readOnly = true, propagation = Propagation.SUPPORTS)
+    public List<LaunchInput> findLaunchInputs(UUID runId) {
+        return jdbc.query("""
+                SELECT file_no, file_name, content FROM run_input_files
+                WHERE run_id = :runId AND source_id = :runId AND gate_id IS NULL ORDER BY file_no
+                """, Map.of("runId", runId), (row, index) ->
+                new LaunchInput(row.getInt("file_no"), row.getString("file_name"), row.getBytes("content")));
     }
 
     @Override

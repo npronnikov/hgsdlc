@@ -205,6 +205,15 @@ public class WorkspaceFs {
         }
     }
 
+    public void writeAtomicFile(Path path, byte[] bytes) {
+        createDirectories(path.getParent());
+        try {
+            workspacePort.writeAtomically(path, bytes);
+        } catch (IOException ex) {
+            throw new ValidationException("Failed to persist file: " + path);
+        }
+    }
+
     public void createDirectories(Path path) {
         try {
             workspacePort.createDirectories(path);

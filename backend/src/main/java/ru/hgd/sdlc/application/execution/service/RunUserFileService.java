@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository.LaunchInput;
 import ru.hgd.sdlc.application.execution.command.UserFilePayload;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
@@ -27,6 +28,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 
 @Service
 public class RunUserFileService {
@@ -98,8 +100,28 @@ public class RunUserFileService {
                 throw new ValidationException("invalid content_base64 for user file: " + name);
             }
         }
+        return prepareDecodedFiles(names, decodedFiles);
+    }
+
+    public List<PreparedUserFile> prepareRunInputs(List<LaunchInput> inputs) {
+        if (inputs.size() > MAX_FILES) {
+            throw new ValidationException("too many user files (max 10)");
+        }
+        List<String> names = new ArrayList<>(inputs.size());
+        List<byte[]> bytes = new ArrayList<>(inputs.size());
+        for (var input : inputs) {
+            if (input.ordinal() != bytes.size()) {
+                throw new ValidationException("Run attachment numbering is incomplete");
+            }
+            names.add(input.name());
+            bytes.add(input.content());
+        }
+        return prepareDecodedFiles(names, bytes);
+    }
+
+    private List<PreparedUserFile> prepareDecodedFiles(List<String> names, List<byte[]> decodedFiles) {
         long totalDecodedBytes = 0L;
-        for (int index = 0; index < files.size(); index++) {
+        for (int index = 0; index < names.size(); index++) {
             byte[] decoded = decodedFiles.get(index);
             if (decoded.length > MAX_DECODED_FILE_BYTES) {
                 throw new ValidationException("user file too large: " + names.get(index) + " (max 5 MB)");
@@ -109,10 +131,10 @@ public class RunUserFileService {
                 throw new ValidationException("user files exceed total size limit (max 10 MB)");
             }
         }
-        for (int index = 0; index < files.size(); index++) {
+        for (int index = 0; index < names.size(); index++) {
             validateFileName(names.get(index));
         }
-        for (int index = 0; index < files.size(); index++) {
+        for (int index = 0; index < names.size(); index++) {
             String name = names.get(index);
             if (!ALLOWED_EXTENSIONS.contains(extensionOf(name))) {
                 throw new ValidationException(
@@ -120,8 +142,8 @@ public class RunUserFileService {
             }
         }
         Set<String> claimedStoredNames = new HashSet<>();
-        List<PreparedUserFile> prepared = new ArrayList<>(files.size());
-        for (int index = 0; index < files.size(); index++) {
+        List<PreparedUserFile> prepared = new ArrayList<>(names.size());
+        for (int index = 0; index < names.size(); index++) {
             String name = names.get(index);
             byte[] original = decodedFiles.get(index);
             prepared.add(new PreparedUserFile(name, original,
@@ -131,6 +153,15 @@ public class RunUserFileService {
     }
 
     public List<StoredUserFile> materializeUserFiles(Path runWorkspaceRoot, List<PreparedUserFile> files) {
+        return materializeUserFiles(runWorkspaceRoot, files, workspaceFs::writeFile);
+    }
+
+    public List<StoredUserFile> materializeRunInputs(Path runWorkspaceRoot, List<PreparedUserFile> files) {
+        return materializeUserFiles(runWorkspaceRoot, files, workspaceFs::writeAtomicFile);
+    }
+
+    private List<StoredUserFile> materializeUserFiles(Path runWorkspaceRoot, List<PreparedUserFile> files,
+            BiConsumer<Path, byte[]> write) {
         if (files.isEmpty()) {
             return List.of();
         }
@@ -139,7 +170,7 @@ public class RunUserFileService {
         for (var file : files) {
             List<String> manifestEntries = new ArrayList<>(file.entries.size());
             for (WriteEntry entry : file.entries) {
-                workspaceFs.writeFile(userCtxDirectory.resolve(entry.storedName()), entry.bytes());
+                write.accept(userCtxDirectory.resolve(entry.storedName()), entry.bytes());
                 manifestEntries.add(USER_CTX_PREFIX + entry.storedName());
             }
             stored.add(new StoredUserFile(manifestEntries, file.name, file.originalBytes.length,

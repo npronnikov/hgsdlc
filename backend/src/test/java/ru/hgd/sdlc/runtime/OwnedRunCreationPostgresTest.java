@@ -3,6 +3,8 @@ package ru.hgd.sdlc.runtime;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -20,11 +22,14 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
@@ -32,6 +37,9 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
+import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
+import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.support.NodeFailureException;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.project.service.ProjectLaunchProfileService;
@@ -41,6 +49,7 @@ import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
+import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -58,6 +67,9 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.*;
@@ -69,7 +81,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
-@Import({RuntimeIntegrationTestConfig.class, OwnedRunAdmission.class, OwnedRunCreationPostgresTest.RequirementsConfig.class})
+@Import({RuntimeIntegrationTestConfig.class, OwnedRunAdmission.class, OwnedRunStopService.class,
+        OwnedRunCreationPostgresTest.RequirementsConfig.class})
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext
 class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
@@ -95,7 +108,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
     @Autowired WorkerRegistryRepository registry;
     @Autowired RunWorkerQueueRepository queue;
-    @Autowired RunWorkspaceBootstrap bootstrap;
+    @SpyBean RunWorkspaceBootstrap bootstrap;
+    @SpyBean RunStateTxService state;
+    @Autowired OwnedRunWorkspacePreparation preparation;
     @Autowired AutowireCapableBeanFactory beans;
     @Autowired PlatformTransactionManager transactions;
     @Autowired ApiKeyCommandUseCase apiKeys;
@@ -366,6 +381,158 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
         runFixtureCommand(root.resolve("other"), "git", "update-ref", "-d", "refs/hgsdlc/launch-base");
         assertThrows(NodeFailureException.class, () -> restarted.prepareCheckoutPlan(work, run));
+    }
+
+    @Test
+    void workerPublishesReadyWithDurableTextAndOfficeInputsAndRejectsChangedContext() throws Exception {
+        var worker = registerWorker("worker-1", "compatible", 17);
+        byte[] word = officeFile(Map.of("word/document.xml", """
+                <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                  <w:body><w:p><w:r><w:t>Worker launch document</w:t></w:r></w:p></w:body>
+                </w:document>
+                """));
+        byte[] excel = officeFile(Map.of("xl/workbook.xml", """
+                <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                  <sheets><sheet name="Data" sheetId="1"/></sheets>
+                </workbook>
+                """, "xl/worksheets/sheet1.xml", """
+                <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                  <sheetData><row r="1"><c r="A1"><v>7</v></c></row></sheetData>
+                </worksheet>
+                """));
+        var accepted = createdData(submit(Map.of("user_files", List.of(
+                attachment("notes.txt", original), attachment("notes.docx", word), attachment("data.xlsx", excel)))));
+        UUID runId = UUID.fromString(accepted.path("run_id").asText());
+        var root = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot());
+        var checked = new AtomicBoolean();
+        var dispatcher = new OwnedRunDispatcher(worker, queue, () -> true, Runnable::run, dispatch -> {
+            switch (dispatch.stage()) {
+                case CREATED -> assertTrue(preparation.prepare(dispatch.fence()));
+                case QUEUED -> {
+                    preparation.requireInitialReady(dispatch.fence());
+                    checked.set(true);
+                }
+                default -> fail("Unexpected stage " + dispatch.stage());
+            }
+        }, stopped -> fail("Run was not stopped"));
+
+        assertFalse(Files.exists(root));
+        dispatcher.wake(runId);
+        assertTrue(checked.get());
+        var prepared = runRepository.findById(runId).orElseThrow();
+        assertEquals("QUEUED", prepared.getStatus().name());
+        assertTrue(Files.isRegularFile(root.resolve(".hgsdlc/workspace-ready.json")));
+        var paths = objectMapper.readTree(prepared.getContextFileManifestJson());
+        assertEquals(3, paths.size());
+        assertEquals("Первый\n", Files.readString(root.resolve(".hgsdlc/user_ctx/notes.txt")));
+        assertTrue(Files.readString(root.resolve(".hgsdlc/user_ctx/notes.docx.md")).contains("Worker launch document"));
+        assertTrue(Files.readString(root.resolve(".hgsdlc/user_ctx/Data.data.csv")).contains("7"));
+        assertArrayEquals(word, jdbcTemplate.queryForObject(
+                "SELECT content FROM run_input_files WHERE run_id = ? AND file_no = 1", byte[].class, runId));
+        assertArrayEquals(excel, jdbcTemplate.queryForObject(
+                "SELECT content FROM run_input_files WHERE run_id = ? AND file_no = 2", byte[].class, runId));
+        assertEquals(runFixtureCommand(root.resolve("main"), "git", "rev-parse", "HEAD"), jdbcTemplate.queryForObject(
+                "SELECT base_head_sha FROM run_repositories WHERE run_id = ? AND alias = 'main'", String.class, runId));
+
+        Files.writeString(root.resolve(".hgsdlc/user_ctx/notes.txt"), "changed");
+        var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        assertThrows(NodeFailureException.class, () -> preparation.requireInitialReady(queued));
+        assertFalse(preparation.prepare(queued));
+        assertEquals("changed", Files.readString(root.resolve(".hgsdlc/user_ctx/notes.txt")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void workerResolvesLostReadinessResponseAgainstPrimary(boolean committed) throws Exception {
+        var worker = registerWorker("worker-1", "compatible", 17);
+        var accepted = createdData(submit());
+        UUID runId = UUID.fromString(accepted.path("run_id").asText());
+        var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        RunStateTxService tx = AopTestUtils.getUltimateTargetObject(state);
+        var disconnected = new IllegalStateException("Injected readiness connection loss");
+        doAnswer(call -> {
+            boolean published = (boolean) call.callRealMethod();
+            assertTrue(published);
+            if (!committed) {
+                throw disconnected;
+            }
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    throw disconnected;
+                }
+            });
+            return published;
+        }).when(tx).publishWorkspaceReady(eq(work), any());
+
+        if (committed) {
+            assertTrue(preparation.prepare(work));
+        } else {
+            assertSame(disconnected, assertThrows(IllegalStateException.class, () -> preparation.prepare(work)));
+            var stillCreated = runRepository.findById(runId).orElseThrow();
+            assertEquals("CREATED", stillCreated.getStatus().name());
+            assertEquals(work.resourceVersion(), stillCreated.getResourceVersion());
+            assertNull(jdbcTemplate.queryForObject("SELECT base_head_sha FROM run_repositories WHERE run_id = ?",
+                    String.class, runId));
+            Path plan = Path.of(stillCreated.getWorkspaceRoot()).resolve(".hgsdlc/checkout-plan.json");
+            String originalPlan = Files.readString(plan);
+            reset(tx);
+            assertTrue(preparation.prepare(work));
+            assertEquals(originalPlan, Files.readString(plan));
+        }
+        var queued = queue.findOwnedRun(worker, runId).orElseThrow();
+        assertEquals("QUEUED", queued.status().name());
+        assertEquals(work.resourceVersion() + 1, queued.fence().resourceVersion());
+        preparation.requireInitialReady(queued.fence());
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM audit_events WHERE run_id = ? AND event_type = 'workspace_prepared'",
+                Integer.class, runId));
+    }
+
+    @Test
+    void stopDuringCheckoutPreventsReadyPublication() throws Exception {
+        var worker = registerWorker("worker-1", "compatible", 17);
+        var accepted = createdData(submit());
+        UUID runId = UUID.fromString(accepted.path("run_id").asText());
+        var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        var checkout = new CountDownLatch(1);
+        var continueCheckout = new CountDownLatch(1);
+        doAnswer(call -> {
+            checkout.countDown();
+            assertTrue(continueCheckout.await(10, TimeUnit.SECONDS));
+            return call.callRealMethod();
+        }).when(bootstrap).checkoutFromPlan(eq(work), any(), any());
+
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var pending = pool.submit(() -> preparation.prepare(work));
+            try {
+                assertTrue(checkout.await(10, TimeUnit.SECONDS));
+                mockMvc.perform(post("/api/runs/{runId}/cancel", runId).header("Authorization", "Bearer " + token))
+                        .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("stopping"));
+            } finally {
+                continueCheckout.countDown();
+            }
+            assertFalse(pending.get(15, TimeUnit.SECONDS));
+        }
+        assertEquals("STOPPING", runRepository.findById(runId).orElseThrow().getStatus().name());
+        assertNull(jdbcTemplate.queryForObject("SELECT base_head_sha FROM run_repositories WHERE run_id = ?",
+                String.class, runId));
+    }
+
+    private byte[] officeFile(Map<String, String> entries) throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        try (var zip = new ZipOutputStream(bytes)) {
+            for (var entry : entries.entrySet()) {
+                zip.putNextEntry(new ZipEntry(entry.getKey()));
+                zip.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+            }
+        }
+        return bytes.toByteArray();
+    }
+
+    private Map<String, String> attachment(String name, byte[] bytes) {
+        return Map.of("name", name, "content_base64", Base64.getEncoder().encodeToString(bytes));
     }
 
     private void rewriteBranch(Path remote) throws Exception {

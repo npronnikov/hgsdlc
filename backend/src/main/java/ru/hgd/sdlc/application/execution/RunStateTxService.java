@@ -16,12 +16,14 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.RunWorkspaceManifest;
 import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
@@ -91,6 +93,7 @@ public class RunStateTxService {
     private final HumanApprovalContract approvalContract;
     private final ExternalGateBindingService externalGateBindingService;
     private final RunExternalGateBindingRepository externalGateBindingRepository;
+    private final RunWorkerQueueRepository workerQueue;
 
     @Transactional(propagation = Propagation.REQUIRED,
             noRollbackFor = ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException.class)
@@ -189,6 +192,41 @@ public class RunStateTxService {
                 )
         );
         return entity;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean publishWorkspaceReady(RunWork work, RunWorkspaceManifest manifest) {
+        var checkout = manifest.checkout();
+        if (manifest.schemaVersion() != 1 || checkout.schemaVersion() != 1
+                || !work.runId().equals(checkout.runId()) || !work.workerId().equals(checkout.workerId())) {
+            throw new ConflictException("Workspace manifest does not describe the assigned Run");
+        }
+        if (!workerQueue.lockForTransition(work, RunStatus.CREATED)) {
+            return false;
+        }
+        RunEntity run = getRun(work.runId());
+        var repositories = runRepositoryRepository.findByRunIdOrderBySelectionOrderAscAliasAsc(run.getId());
+        var aliases = repositories.stream().map(RunRepositoryEntity::getAlias)
+                .collect(java.util.stream.Collectors.toSet());
+        if (aliases.isEmpty() || !aliases.equals(checkout.baseShas().keySet())) {
+            throw new ConflictException("Workspace manifest does not describe all selected repositories");
+        }
+        for (var repository : repositories) {
+            String sha = checkout.baseShas().get(repository.getAlias());
+            if (repository.getBaseHeadSha() == null) {
+                runRepositoryRepository.recordBaseHeadSha(run.getId(), repository.getAlias(), sha);
+            } else if (!repository.getBaseHeadSha().equals(sha)) {
+                throw new ConflictException("Workspace checkout conflicts with the recorded base SHA");
+            }
+        }
+        run.setContextFileManifestJson(jsonPayloads.toJson(manifest.contextPaths()));
+        run.setStatus(RunStatus.QUEUED);
+        run.setQueuedAt(clockPort.now());
+        runRepository.save(run);
+        syncScheduleLastRunStatus(run);
+        appendAuditInternal(run.getId(), null, null, "workspace_prepared", ActorType.SYSTEM, "runtime",
+                jsonPayloads.mapOf("workspace_root", run.getWorkspaceRoot(), "worker_id", work.workerId()));
+        return true;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

@@ -277,11 +277,16 @@ public class WorkBranchService {
     void checkoutLaunchBase(RunEntity run, RunRepositoryWorkspace repository, String sha) {
         runCheckoutGit(run, repository, "checkout_launch_base", false,
                 List.of("checkout", "--force", "--no-track", "-B", repository.workBranch(), sha));
+        requireLaunchHead(run, repository, sha);
+    }
+
+    void requireLaunchHead(RunEntity run, RunRepositoryWorkspace repository, String sha) {
         String actual = runCheckoutGit(run, repository, "verify_launch_head", false,
                 List.of("rev-parse", "--verify", "HEAD")).stdout().trim();
         if (!sha.equals(actual)) {
             throw new NodeFailureException("CHECKOUT_FAILED", "Checkout HEAD disagrees with plan for " + repository.alias());
         }
+        runCheckoutGit(run, repository, "verify_launch_tree", false, List.of("diff", "--quiet", "HEAD", "--"));
     }
 
     private String readLaunchPin(RunEntity run, RunRepositoryWorkspace repository) {

@@ -50,7 +50,8 @@ class QueuedRunDispatchTest {
                 audits, mock(RunRepositoryRepository.class), json,
                 mock(ClockPort.class), mock(AfterCommitHookDispatcher.class), mock(GateReviewOutcomeTxService.class),
                 mock(GateReviewRequestReceiptService.class), new HumanApprovalContract(json),
-                mock(ExternalGateBindingService.class), mock(RunExternalGateBindingRepository.class)));
+                mock(ExternalGateBindingService.class), mock(RunExternalGateBindingRepository.class),
+                mock(ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.class)));
         runtime = runtimeWith(task -> {
             if (rejecting) throw new RejectedExecutionException("full");
             tasks.add(task);
