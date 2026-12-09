@@ -238,6 +238,12 @@ public class RuntimeCommandService implements
         return gateDecisionService.submitInput(gateId, command, user);
     }
 
+    @Override
+    public Optional<OperationGateway.Response<AcceptedGateReply>> acceptOwnedApproval(UUID gateId,
+            ApproveGateCommand command, String key, User user) {
+        return gateDecisionService.acceptOwnedApproval(gateId, command, key, user);
+    }
+
     public GateActionResult approveGate(UUID gateId, ApproveGateCommand command, User user) {
         return gateDecisionService.approveGate(gateId, command, user);
     }

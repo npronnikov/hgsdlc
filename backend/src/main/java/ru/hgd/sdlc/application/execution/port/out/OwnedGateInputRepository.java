@@ -7,6 +7,8 @@ import java.util.UUID;
 public interface OwnedGateInputRepository {
     boolean lockAttempt(UUID runId, UUID attemptId);
 
+    boolean markPendingGate(UUID runId, UUID gateId);
+
     boolean stage(UUID runId, UUID gateId, UUID commandId, List<AcceptedFile> files);
 
     Optional<UUID> pendingGateId(UUID runId);

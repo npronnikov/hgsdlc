@@ -53,11 +53,16 @@ public class OwnedGateInputRepositoryImpl implements OwnedGateInputRepository {
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
-    public boolean stage(UUID runId, UUID gateId, UUID commandId, List<AcceptedFile> files) {
-        int changed = jdbc.update("""
+    public boolean markPendingGate(UUID runId, UUID gateId) {
+        return jdbc.update("""
                 UPDATE runs SET pending_gate_id = :gateId WHERE id = :runId AND pending_gate_id IS NULL
-                """, Map.of("runId", runId, "gateId", gateId));
-        if (changed != 1) {
+                """, Map.of("runId", runId, "gateId", gateId)) == 1;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean stage(UUID runId, UUID gateId, UUID commandId, List<AcceptedFile> files) {
+        if (!markPendingGate(runId, gateId)) {
             return false;
         }
         var batch = files.stream().map(file -> new MapSqlParameterSource()

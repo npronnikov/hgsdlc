@@ -139,16 +139,23 @@ public class GateDecisionService {
         this.events = events;
     }
 
-    private OwnedGateInputAdmission ownedInputAdmission;
+    private OwnedGateAdmission ownedGateAdmission;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setOwnedInputAdmission(OwnedGateInputAdmission ownedInputAdmission) {
-        this.ownedInputAdmission = ownedInputAdmission;
+    void setOwnedGateAdmission(OwnedGateAdmission ownedGateAdmission) {
+        this.ownedGateAdmission = ownedGateAdmission;
     }
 
     public Optional<OperationGateway.Response<AcceptedGateReply>> acceptOwnedInput(UUID gateId,
             SubmitInputCommand command, String key, User user) {
-        return Optional.ofNullable(ownedInputAdmission).map(admission -> admission.accept(gateId, command, key, user));
+        return Optional.ofNullable(ownedGateAdmission)
+                .map(admission -> admission.acceptInput(gateId, command, key, user));
+    }
+
+    public Optional<OperationGateway.Response<AcceptedGateReply>> acceptOwnedApproval(UUID gateId,
+            ApproveGateCommand command, String key, User user) {
+        return Optional.ofNullable(ownedGateAdmission)
+                .map(admission -> admission.acceptApproval(gateId, command, key, user));
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

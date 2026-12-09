@@ -64,7 +64,7 @@ import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
 import ru.hgd.sdlc.application.execution.service.AiClarificationGateService;
 import ru.hgd.sdlc.application.execution.service.AiNodeExecutionService;
 import ru.hgd.sdlc.application.execution.service.CommandNodeExecutionService;
-import ru.hgd.sdlc.application.execution.service.OwnedGateInputAdmission;
+import ru.hgd.sdlc.application.execution.service.OwnedGateAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
@@ -127,7 +127,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Import({RuntimeIntegrationTestConfig.class, OwnedRunAdmission.class, OwnedRunStopService.class,
-        OwnedGateInputAdmission.class,
+        OwnedGateAdmission.class,
         OwnedRunCreationPostgresTest.RequirementsConfig.class})
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext
@@ -1160,6 +1160,82 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals("QA", payload.path("reviewers").get(0).asText());
         UUID activeAttempt = queue.findOwnedRun(worker, runId).orElseThrow().fence().attemptId();
         assertEquals(activeAttempt, gate.get("node_execution_id"));
+    }
+
+    @Test
+    void acceptsOneApprovalWithItsOriginalReceiptWhileTheOwnerIsOffline() throws Exception {
+        flow = createOwnedApprovalFlow();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        for (String phase : List.of("prepare", "review")) {
+            var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+            assertEquals(phase, work.nodeId());
+            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+        }
+        var gate = jdbcTemplate.queryForMap("""
+                SELECT id, resource_version, node_execution_id FROM gate_instances WHERE run_id = ?
+                """, runId);
+        UUID gateId = (UUID) gate.get("id");
+        UUID attemptId = (UUID) gate.get("node_execution_id");
+        long gateVersion = ((Number) gate.get("resource_version")).longValue();
+        var run = runRepository.findById(runId).orElseThrow();
+        Path root = Path.of(run.getWorkspaceRoot());
+        Path unavailable = Files.move(root, root.resolveSibling("offline-" + runId));
+        jdbcTemplate.update("UPDATE run_workers SET state = 'UNREACHABLE' WHERE worker_id = ?", worker.workerId());
+        var firstKey = UUID.randomUUID().toString();
+        String request = objectMapper.writeValueAsString(Map.of("expected_gate_version", gateVersion,
+                "comment", "Accepted approval", "reviewed_artifact_version_ids", List.of()));
+        var ready = new CountDownLatch(2);
+        var send = new CountDownLatch(1);
+        Callable<JsonNode> approve = () -> {
+            ready.countDown();
+            assertTrue(send.await(10, TimeUnit.SECONDS));
+            var response = submitApproval(gateId, firstKey, request).andExpect(status().isAccepted())
+                    .andReturn().getResponse().getContentAsString();
+            return objectMapper.readTree(response).path("data");
+        };
+        JsonNode receipt;
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(approve);
+            var replay = executor.submit(approve);
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            send.countDown();
+            receipt = first.get(10, TimeUnit.SECONDS);
+            assertEquals(receipt, replay.get(10, TimeUnit.SECONDS));
+        }
+
+        assertEquals("queued", receipt.path("next_run_status").asText());
+        assertEquals("on_approve", receipt.path("transition").asText());
+        UUID commandId = UUID.fromString(receipt.path("command_id").asText());
+        assertEquals(gateId, jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, runId));
+        assertEquals("QUEUED", runRepository.findById(runId).orElseThrow().getStatus().name());
+        assertEquals("AWAITING_ASSIGNEE_DECISION", jdbcTemplate.queryForObject(
+                "SELECT status FROM gate_instances WHERE id = ?", String.class, gateId));
+        assertEquals("WAITING_GATE", attempts.findByIdAndRunId(attemptId, runId).orElseThrow().getStatus().name());
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT count(*) FROM run_input_files WHERE gate_id = ?",
+                Integer.class, gateId));
+        var payload = objectMapper.readTree(jdbcTemplate.queryForObject(
+                "SELECT payload_json FROM gate_instances WHERE id = ?", String.class, gateId));
+        var commands = payload.path("worker_commands");
+        assertEquals(1, commands.size());
+        assertEquals("APPROVE", commands.get(0).path("kind").asText());
+        assertEquals("ACCEPTED", commands.get(0).path("status").asText());
+        assertEquals(commandId.toString(), commands.get(0).path("command_id").asText());
+        assertEquals(attemptId.toString(), commands.get(0).path("attempt_id").asText());
+        assertEquals("role_review_v1", payload.path("human_approval_contract").asText());
+        assertFalse(Files.exists(root));
+        assertEquals("review content", Files.readString(unavailable.resolve("main/review.txt")));
+
+        submitApproval(gateId, firstKey, request.replace("Accepted approval", "Changed response"))
+                .andExpect(status().isConflict());
+        submitApproval(gateId, UUID.randomUUID().toString(), request).andExpect(status().isConflict());
+    }
+
+    private ResultActions submitApproval(UUID gateId, String requestKey, String body) throws Exception {
+        return mockMvc.perform(post("/api/gates/{gateId}/approve", gateId)
+                .header("Authorization", "Bearer " + token).header("Idempotency-Key", requestKey)
+                .contentType("application/json").content(body));
     }
 
     private String createOwnedApprovalFlow() throws Exception {
