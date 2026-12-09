@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.execution.GateTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.support.GatePayloadBuilder;
@@ -142,6 +143,20 @@ public class RunGateOrchestrationService {
             }
         }
         return false;
+    }
+
+    boolean openOwnedInputGate(RunStepService steps, RunWork work, RunEntity run, NodeModel node,
+            NodeExecutionEntity execution) {
+        acpProcessLifecyclePort.stop(run.getId(), "leave AI section for input gate");
+        if (!steps.isCurrentOwnedRun(work)) {
+            return false;
+        }
+        gatePayloadBuilder.createHumanInputOutputFiles(run, node, execution);
+        if (shouldSkipGate(run, node)) {
+            return runStateTxService.skipOwnedInputGate(work);
+        }
+        String payload = gatePayloadBuilder.buildOwnedInputGatePayload(run, node, execution);
+        return gateTxService.openOwnedInputGate(work, firstAllowedRole(node.getAllowedRoles()), payload);
     }
 
     public boolean completeTerminalNode(RunEntity run, NodeModel node, NodeExecutionEntity execution) {

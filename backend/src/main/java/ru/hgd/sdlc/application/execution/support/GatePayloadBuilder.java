@@ -91,6 +91,15 @@ public class GatePayloadBuilder {
     }
 
     public String buildGatePayload(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+        return buildGatePayload(run, node, execution, false);
+    }
+
+    public String buildOwnedInputGatePayload(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+        return buildGatePayload(run, node, execution, true);
+    }
+
+    private String buildGatePayload(RunEntity run, NodeModel node, NodeExecutionEntity execution,
+            boolean freezeInputHashes) {
         Map<String, Object> payload = new LinkedHashMap<>();
         String nodeKind = normalizeNodeKind(node);
         if (NodeKind.HUMAN_APPROVAL.equals(nodeKind) || NodeKind.HUMAN_INPUT.equals(nodeKind)) {
@@ -107,7 +116,7 @@ public class GatePayloadBuilder {
         }
         appendGitSummaryPayload(run, payload, nodeKind, execution);
         if (NodeKind.HUMAN_INPUT.equals(nodeKind)) {
-            List<Map<String, Object>> humanInputArtifacts = resolveHumanInputOutputArtifacts(run, node, execution);
+            List<Map<String, Object>> humanInputArtifacts = resolveHumanInputOutputArtifacts(run, node, execution, freezeInputHashes);
             if (!humanInputArtifacts.isEmpty()) {
                 payload.put("human_input_artifacts", humanInputArtifacts);
             }
@@ -258,7 +267,7 @@ public class GatePayloadBuilder {
     }
 
     private List<Map<String, Object>> resolveHumanInputOutputArtifacts(
-            RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+            RunEntity run, NodeModel node, NodeExecutionEntity execution, boolean freezeInputHashes) {
         List<Map<String, Object>> result = new ArrayList<>();
         Path runRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run);
         Path runScopeRoot = runWorkspacePaths.resolveRunScopeRoot(runRoot);
@@ -267,7 +276,7 @@ public class GatePayloadBuilder {
             Path outputPath = artifactPathResolver.resolveProducedArtifactPath(run, execution, "run", artifact.path());
             String content = readFileContent(outputPath);
             String workspacePath = toWorkspaceDisplayPath(outputPath, runScopeRoot, projectRoot);
-            result.add(jsonPayloads.mapOf(
+            var snapshot = jsonPayloads.mapOf(
                     "artifact_key", artifact.artifactKey(),
                     "path", artifact.path(),
                     "workspace_path", workspacePath,
@@ -276,7 +285,14 @@ public class GatePayloadBuilder {
                     "source_node_id", artifact.sourceNodeId(),
                     "source_artifact_version_id", artifact.sourceArtifactVersionId(),
                     "source_path", artifact.sourcePath(),
-                    "content", content));
+                    "content", content);
+            if (freezeInputHashes) {
+                if (!outputPath.toAbsolutePath().normalize().startsWith(runScopeRoot.toAbsolutePath().normalize())) {
+                    throw new ValidationException("Editable input is outside the Run scope: " + artifact.path());
+                }
+                snapshot.put("expected_previous_sha", workspaceFs.fileChecksumOrNull(outputPath));
+            }
+            result.add(snapshot);
         }
         return result;
     }

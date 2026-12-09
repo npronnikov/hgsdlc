@@ -1113,6 +1113,88 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(1, count("node_executions"));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void ownedInputGateFreezesItsWorkspacePathAndPreviousFileHash(boolean skip) throws Exception {
+        flow = createPublishedFlow("owned-input-snapshot", """
+                id: owned-input-snapshot
+                version: "1.0"
+                canonical_name: owned-input-snapshot@1.0
+                title: Owned input snapshot
+                status: published
+                start_node_id: prepare
+                failure_node_id: complete
+                nodes:
+                  - id: prepare
+                    title: Prepare answer
+                    type: command
+                    instruction: printf 'draft answer'
+                    execution_context: []
+                    produced_artifacts:
+                      - {scope: run, path: answer.txt, required: true}
+                    expected_mutations: []
+                    on_success: {transition: input}
+                  - id: input
+                    title: Answer
+                    type: human_input
+                    instruction: Fill the answer.
+                    allowed_roles: [FLOW_CONFIGURATOR]
+                    execution_context:
+                      - {type: artifact_ref, node_id: prepare, path: answer.txt, scope: run,
+                         required: true, modifiable: true, transfer_mode: by_ref}
+                    produced_artifacts:
+                      - {scope: run, path: answer.txt, required: true}
+                    expected_mutations: []
+                    on_submit: {transition: complete}
+                    on_rework: {transition: prepare}
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """, "prepare").getCanonicalName();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        var request = skip ? Map.<String, Object>of("gate_mode", "skip_all_gates") : Map.<String, Object>of();
+        UUID runId = UUID.fromString(createdData(submit(request)).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        var ready = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        assertTrue(steps.processOwnedExecutionStep(ready, null, null));
+        var input = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        assertEquals("input", input.nodeId());
+
+        assertTrue(steps.processOwnedExecutionStep(input, null, null));
+        assertFalse(steps.processOwnedExecutionStep(input, null, null));
+        var waiting = runRepository.findById(runId).orElseThrow();
+        if (skip) {
+            assertEquals("QUEUED", waiting.getStatus().name());
+            assertEquals("complete", waiting.getCurrentNodeId());
+            assertEquals(0, count("gate_instances"));
+            assertEquals("SUCCEEDED", jdbcTemplate.queryForObject("""
+                    SELECT status FROM node_executions WHERE run_id = ? AND node_id = 'input'
+                    """, String.class, runId));
+            return;
+        }
+        assertEquals("WAITING_GATE", waiting.getStatus().name());
+        String payload = jdbcTemplate.queryForObject("""
+                SELECT payload_json FROM gate_instances WHERE run_id = ? AND gate_kind = 'HUMAN_INPUT'
+                """, String.class, runId);
+        JsonNode artifact = objectMapper.readTree(payload).path("human_input_artifacts").get(0);
+        var path = Path.of(waiting.getWorkspaceRoot()).resolve(artifact.path("workspace_path").asText()).normalize();
+        assertTrue(path.startsWith(Path.of(waiting.getWorkspaceRoot()).resolve(".hgsdlc")));
+        byte[] frozenBytes = Files.readAllBytes(path);
+        String expectedSha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(frozenBytes));
+        var displayedContent = artifact.path("content").asText();
+        assertTrue(displayedContent.contains("## Command output"));
+        assertTrue(displayedContent.contains("draft answer"));
+        assertEquals(new String(frozenBytes, StandardCharsets.UTF_8), displayedContent);
+        assertEquals(expectedSha, artifact.path("expected_previous_sha").asText());
+        assertEquals("WAITING_GATE", jdbcTemplate.queryForObject("""
+                SELECT status FROM node_executions WHERE run_id = ? AND node_id = 'input'
+                """, String.class, runId));
+    }
+
     @Test
     void ownedAiClarificationPreservesActiveTimeAndCompletesItsOriginalAttempt() throws Exception {
         flow = createOwnedAiFlow();

@@ -326,7 +326,7 @@ public class RunStepService {
         }
         var node = requireNode(parseFlowSnapshot(run), work.nodeId());
         String kind = normalizeNodeKind(node);
-        if (!NodeKind.AI.equals(kind) && !NodeKind.COMMAND.equals(kind)) {
+        if (!NodeKind.AI.equals(kind) && !NodeKind.COMMAND.equals(kind) && !NodeKind.HUMAN_INPUT.equals(kind)) {
             return false;
         }
         try {
@@ -342,10 +342,11 @@ public class RunStepService {
                     node.getId()).map(NodeExecutionEntity::getAttemptNo).orElse(0) + 1;
             var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(run.getId())
                     .nodeId(node.getId()).nodeKind(kind).attemptNo(nextAttempt).build();
-            if (NodeKind.COMMAND.equals(kind)) {
-                return processOwnedCommand(work, run, node, attempt);
-            }
-            return aiNodeExecutionService.executeOwned(this, starter, work, run, node, attempt);
+            return switch (kind) {
+                case NodeKind.COMMAND -> processOwnedCommand(work, run, node, attempt);
+                case NodeKind.HUMAN_INPUT -> processOwnedInputGate(work, run, node, attempt);
+                default -> aiNodeExecutionService.executeOwned(this, starter, work, run, node, attempt);
+            };
         } catch (AcpProcessLimitReachedException | CapacityUnavailableException capacity) {
             return false;
         } catch (AcpRuntimeException failure) {
@@ -353,6 +354,29 @@ public class RunStepService {
                 return false;
             }
             throw failure;
+        }
+    }
+
+    private boolean processOwnedInputGate(RunWork work, RunEntity run, NodeModel node, NodeExecutionEntity attempt) {
+        ownedWorkspace.requireInitialReady(work);
+        var plan = new AttemptPlan(attempt.getId(), attempt.getNodeKind(), attempt.getAttemptNo(), null);
+        var started = commitOwnedAttempt(nodeExecutionTxService, work, plan, null);
+        if (started.isEmpty()) {
+            return false;
+        }
+        var active = started.get();
+        var current = getRunEntity(work.runId());
+        var execution = nodeExecutionRepository.findByIdAndRunId(attempt.getId(), run.getId()).orElseThrow();
+        try {
+            return runGateOrchestrationService.openOwnedInputGate(this, active, current, node, execution);
+        } catch (NodeFailureException failure) {
+            return finishOwnedFailure(active, failure);
+        } catch (ValidationException failure) {
+            return finishOwnedFailure(active, new NodeFailureException("GATE_INPUT_PREPARATION_FAILED",
+                    failure.getMessage(), true));
+        } catch (AcpRuntimeException failure) {
+            return finishOwnedFailure(active, new NodeFailureException("ACP_COMPLETION_STOP_UNCONFIRMED",
+                    failure.getMessage(), false, failure.getDetails()));
         }
     }
 

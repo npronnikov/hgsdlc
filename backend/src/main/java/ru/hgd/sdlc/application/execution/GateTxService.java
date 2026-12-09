@@ -18,6 +18,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
@@ -48,6 +49,13 @@ public class GateTxService {
     private final ExecutionAuditEventRepository auditEventRepository;
     private final JsonPayloads jsonPayloads;
     private final AfterCommitHookDispatcher hookDispatcher;
+    private RunWorkerQueueRepository workerQueue;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setWorkerQueue(RunWorkerQueueRepository workerQueue) {
+        this.workerQueue = workerQueue;
+    }
+
 
     public GateTxService(
             ExecutionRunRepository runRepository,
@@ -78,6 +86,27 @@ public class GateTxService {
             String payloadJson
     ) {
         var run = lockRunForGateChange(runId);
+        return openGate(run, executionId, nodeId, gateKind, initialStatus, assigneeRole, payloadJson);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean openOwnedInputGate(RunWork work, String assigneeRole, String payloadJson) {
+        if (work.attemptId() == null || !workerQueue.lockForTransition(work, RunStatus.RUNNING)) {
+            return false;
+        }
+        var run = getRun(work.runId());
+        var attempt = getNodeExecution(work.runId(), work.attemptId());
+        if (attempt.getStatus() != NodeExecutionStatus.RUNNING || !NodeKind.HUMAN_INPUT.equals(attempt.getNodeKind())) {
+            return false;
+        }
+        openGate(run, work.attemptId(), work.nodeId(), GateKind.HUMAN_INPUT, GateStatus.AWAITING_INPUT,
+                assigneeRole, payloadJson);
+        return true;
+    }
+
+    private GateInstanceEntity openGate(RunEntity run, UUID executionId, String nodeId, GateKind gateKind,
+            GateStatus initialStatus, String assigneeRole, String payloadJson) {
+        UUID runId = run.getId();
         if (gateKind == GateKind.HUMAN_APPROVAL) {
             approvalContract.requireRun(run);
             approvalContract.requireGate(GateInstanceEntity.builder().payloadJson(payloadJson).assigneeRole(assigneeRole).build());
