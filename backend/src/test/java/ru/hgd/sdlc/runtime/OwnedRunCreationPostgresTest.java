@@ -2342,9 +2342,14 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         String newHead = runFixtureCommand(repo.root(), "git", "rev-parse", "HEAD");
         assertNotEquals(reservedSha, newHead);
 
-        var replacement = replaceOwnedInputWorker(worker);
+        var replacement = startOwnedInputWorker(worker);
+        assertTrue(startupRecovery.reconcileBeforeReady(replacement));
+        var recovered = runRepository.findById(runId).orElseThrow();
+        assertEquals(RunStatus.WAITING_PUBLISH, recovered.getStatus());
+        assertEquals(RunPublishStatus.PENDING, recovered.getPublishStatus());
+        assertTrue(registry.markReady(replacement, 17));
         var resumed = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
-        runPublication.reconcileOwnedPush(resumed, run, repo, newHead);
+        runPublication.reconcileOwnedPush(resumed, recovered, repo, newHead);
         assertEquals("SUCCEEDED", jdbcTemplate.queryForObject("""
                 SELECT push_status FROM run_repositories WHERE run_id = ? AND alias = 'main'
                 """, String.class, runId));
