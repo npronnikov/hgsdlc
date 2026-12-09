@@ -77,11 +77,11 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final HumanApprovalContract approvalContract;
     private final AiClarificationGateService clarifications;
     private final JsonPayloads json;
-    private RunOwnerTreeReader ownerTreeReader;
+    private RunOwnerWorkspaceReader ownerWorkspaceReader;
 
     @Autowired(required = false)
-    void setOwnerTreeReader(RunOwnerTreeReader ownerTreeReader) {
-        this.ownerTreeReader = ownerTreeReader;
+    void setOwnerWorkspaceReader(RunOwnerWorkspaceReader ownerWorkspaceReader) {
+        this.ownerWorkspaceReader = ownerWorkspaceReader;
     }
 
     @Override
@@ -401,11 +401,11 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
 
     @Override
     public RunCodeTreeResult findRunCodeTree(UUID runId, String path, User user, String authorization) {
-        if (ownerTreeReader == null) {
+        if (ownerWorkspaceReader == null) {
             return findRunCodeTree(runId, path, user);
         }
         authorizationService.requireRunView(runId, user);
-        return ownerTreeReader.read(runId, path, authorization);
+        return ownerWorkspaceReader.readTree(runId, path, authorization);
     }
 
     @Override
@@ -434,6 +434,42 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     public RunRawFileResult findRunRawFile(UUID runId, String path, User user) {
         authorizationService.requireRunView(runId, user);
         return runCodeViewService.readRawFile(runId, path);
+    }
+
+    @Override
+    public RunCodeChangesResult findRunCodeChanges(UUID runId, User user, String authorization) {
+        if (ownerWorkspaceReader == null) {
+            return findRunCodeChanges(runId, user);
+        }
+        authorizationService.requireRunView(runId, user);
+        return ownerWorkspaceReader.readChanges(runId, authorization);
+    }
+
+    @Override
+    public RunFileDiffResult findRunFileDiff(UUID runId, String path, User user, String authorization) {
+        if (ownerWorkspaceReader == null) {
+            return findRunFileDiff(runId, path, user);
+        }
+        authorizationService.requireRunView(runId, user);
+        return ownerWorkspaceReader.readDiff(runId, path, authorization);
+    }
+
+    @Override
+    public RunFileContentResult findRunFileContent(UUID runId, String path, User user, String authorization) {
+        if (ownerWorkspaceReader == null) {
+            return findRunFileContent(runId, path, user);
+        }
+        authorizationService.requireRunView(runId, user);
+        return ownerWorkspaceReader.readFile(runId, path, authorization);
+    }
+
+    @Override
+    public RunRawFileResult findRunRawFile(UUID runId, String path, User user, String authorization) {
+        if (ownerWorkspaceReader == null) {
+            return findRunRawFile(runId, path, user);
+        }
+        authorizationService.requireRunView(runId, user);
+        return ownerWorkspaceReader.readRawFile(runId, path, authorization);
     }
 
     private void enforceRunCodeViewAccess(User user) {

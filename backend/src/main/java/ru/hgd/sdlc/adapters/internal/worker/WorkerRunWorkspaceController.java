@@ -12,7 +12,6 @@ import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
-import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -21,20 +20,20 @@ import java.util.UUID;
 
 @RestController
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
-public class WorkerRunTreeController {
+public class WorkerRunWorkspaceController {
     private final ObjectProvider<WorkerRegistrationSession> registration;
     private final RunWorkerQueueRepository queue;
     private final ExecutionQueryUseCase queries;
 
-    public WorkerRunTreeController(ObjectProvider<WorkerRegistrationSession> registration,
+    public WorkerRunWorkspaceController(ObjectProvider<WorkerRegistrationSession> registration,
             RunWorkerQueueRepository queue, ExecutionQueryUseCase queries) {
         this.registration = registration;
         this.queue = queue;
         this.queries = queries;
     }
 
-    @PostMapping(WorkerRunTreeRequest.PATH)
-    ResponseEntity<RunCodeTreeResult> tree(@PathVariable UUID runId, @RequestBody WorkerRunTreeRequest request,
+    @PostMapping(WorkerRunWorkspaceRequest.PATH + "{operation:tree|changes|diff|file|file-raw}")
+    ResponseEntity<?> read(@PathVariable UUID runId, @PathVariable String operation, @RequestBody WorkerRunWorkspaceRequest request,
             @AuthenticationPrincipal User actor) {
         if (actor == null) {
             throw new AccessDeniedException("A user credential is required for worker I/O");
@@ -49,8 +48,15 @@ public class WorkerRunTreeController {
         var identity = request.identity();
         if (!identity.equals(session.identity()) || !session.canServeOwnedReads()
                 || queue.findOwnedRun(identity, runId).isEmpty()) {
-            return ResponseEntity.status(503).header(WorkerRunTreeRequest.ROUTE_STATUS, WorkerRunTreeRequest.STALE).build();
+            return ResponseEntity.status(503).header(WorkerRunWorkspaceRequest.ROUTE_STATUS, WorkerRunWorkspaceRequest.STALE).build();
         }
-        return ResponseEntity.ok(queries.findRunCodeTree(runId, request.path(), actor));
+        return ResponseEntity.ok(switch (operation) {
+            case "tree" -> queries.findRunCodeTree(runId, request.path(), actor);
+            case "changes" -> queries.findRunCodeChanges(runId, actor);
+            case "diff" -> queries.findRunFileDiff(runId, request.path(), actor);
+            case "file" -> queries.findRunFileContent(runId, request.path(), actor);
+            case "file-raw" -> queries.findRunRawFile(runId, request.path(), actor);
+            default -> throw new ValidationException("Unknown workspace operation");
+        });
     }
 }

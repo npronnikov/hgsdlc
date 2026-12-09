@@ -15,8 +15,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import ru.hgd.sdlc.adapters.internal.worker.WorkerRunTreeClient;
-import ru.hgd.sdlc.adapters.internal.worker.WorkerRunTreeController;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceClient;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceController;
 import ru.hgd.sdlc.adapters.rest.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.rest.GlobalExceptionHandler;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
@@ -28,6 +28,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult;
+import ru.hgd.sdlc.application.execution.result.RunRawFileResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 import ru.hgd.sdlc.application.execution.service.RuntimeQueryService;
@@ -48,6 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -64,7 +66,7 @@ class WorkerOwnerReadRoutingTest {
     }
 
     @Test
-    void runtimeTreeGoesToTheAssignedWorkerAndRefreshesAStaleIncarnationWithoutRetry() throws Exception {
+    void runtimeReadsWorkspaceAtTheAssignedWorkerAndRefreshesAStaleIncarnationWithoutRetry() throws Exception {
         var queue = mock(RunWorkerQueueRepository.class);
         var registry = mock(WorkerRegistryRepository.class);
         UUID runId = UUID.randomUUID();
@@ -73,7 +75,8 @@ class WorkerOwnerReadRoutingTest {
         var calls = new AtomicInteger();
         var mapper = new ObjectMapper();
         var worker = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        worker.createContext("/internal/worker/runs/" + runId + "/tree", exchange -> {
+        byte[] image = {0, 10, (byte) 255};
+        worker.createContext("/internal/worker/runs/" + runId, exchange -> {
             try (exchange) {
                 int call = calls.incrementAndGet();
                 var request = mapper.readTree(exchange.getRequestBody());
@@ -82,16 +85,27 @@ class WorkerOwnerReadRoutingTest {
                 assertEquals("Bearer client-test-token", exchange.getRequestHeaders().getFirst("Authorization"));
                 assertEquals(identity.workerId(), request.path("worker_id").asText());
                 assertEquals(identity.incarnationId().toString(), request.path("incarnation_id").asText());
-                assertEquals("main/sources", request.path("path").asText());
+                String path = request.path("path").asText();
+                String operation = exchange.getRequestURI().getPath().substring(exchange.getRequestURI().getPath().lastIndexOf('/') + 1);
                 if (call == 1) {
                     exchange.getResponseHeaders().set("X-HGSDLC-Worker-Route", "stale");
                     exchange.sendResponseHeaders(503, -1);
-                } else {
+                } else if ("tree".equals(operation)) {
+                    assertEquals("main/sources", path);
                     byte[] response = """
                             {"workspaceReady":true,"path":"main/sources","nodes":[]}
                             """.getBytes(StandardCharsets.UTF_8);
                     exchange.getResponseHeaders().set("Content-Type", "application/json");
                     exchange.sendResponseHeaders(200, response.length);
+                    exchange.getResponseBody().write(response);
+                } else {
+                    assertEquals("file-raw", operation);
+                    boolean found = "main/icon.png".equals(path);
+                    byte[] response = found
+                            ? mapper.writeValueAsBytes(new RunRawFileResult(runId, path, image, "image/png", image.length, false))
+                            : "{\"error\":{\"code\":\"not_found\",\"message\":\"File not found\"}}".getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().set("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(found ? 200 : 404, response.length);
                     exchange.getResponseBody().write(response);
                 }
             }
@@ -103,7 +117,7 @@ class WorkerOwnerReadRoutingTest {
             when(registry.findRoutes()).thenReturn(List.of(new Route(current, endpoint, State.READY)))
                     .thenReturn(List.of(new Route(replacement, endpoint, State.DRAINING)));
             var controller = new RuntimeController(null, queries, null, authorization, mapper, null, null, null, null, null);
-            ReflectionTestUtils.setField(queries, "ownerTreeReader", new WorkerRunTreeClient(queue, new WorkerRouteDirectory(registry), mapper));
+            ReflectionTestUtils.setField(queries, "ownerWorkspaceReader", new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper));
             var mvc = MockMvcBuilders.standaloneSetup(controller)
                     .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                     .setControllerAdvice(new ApiResponseBodyAdvice(), new GlobalExceptionHandler()).build();
@@ -118,7 +132,14 @@ class WorkerOwnerReadRoutingTest {
             mvc.perform(request).andExpect(status().isOk()).andExpect(jsonPath("$.data.workspace_ready").value(true))
                     .andExpect(jsonPath("$.data.path").value("main/sources"));
             assertEquals(2, calls.get());
-            verify(authorization, times(2)).requireRunView(runId, actor);
+            mvc.perform(get("/api/runs/{runId}/file/raw", runId).param("path", "main/icon.png")
+                            .header("Authorization", "Bearer client-test-token"))
+                    .andExpect(status().isOk()).andExpect(content().contentType("image/png")).andExpect(content().bytes(image));
+            mvc.perform(get("/api/runs/{runId}/file/raw", runId).param("path", "main/missing.png")
+                            .header("Authorization", "Bearer client-test-token"))
+                    .andExpect(status().isNotFound()).andExpect(jsonPath("$.error.code").value("not_found"));
+            assertEquals(4, calls.get());
+            verify(authorization, times(4)).requireRunView(runId, actor);
             verify(registry, times(2)).findRoutes();
             verifyNoInteractions(localFiles);
         } finally {
@@ -134,7 +155,7 @@ class WorkerOwnerReadRoutingTest {
         when(session.identity()).thenReturn(current);
         when(session.canServeOwnedReads()).thenReturn(true);
         var registry = new StaticListableBeanFactory(Map.of("registration", session));
-        var endpoint = new WorkerRunTreeController(registry.getBeanProvider(WorkerRegistrationSession.class), queue, queries);
+        var endpoint = new WorkerRunWorkspaceController(registry.getBeanProvider(WorkerRegistrationSession.class), queue, queries);
         var mvc = MockMvcBuilders.standaloneSetup(endpoint)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler()).build();

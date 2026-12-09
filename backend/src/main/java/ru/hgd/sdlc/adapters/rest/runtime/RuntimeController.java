@@ -876,9 +876,10 @@ public class RuntimeController {
     @GetMapping("/runs/{runId}/changes")
     public RunChangesResponse runCodeChanges(
             @PathVariable UUID runId,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @AuthenticationPrincipal User user
     ) {
-        RunCodeChangesResult result = executionQueryUseCase.findRunCodeChanges(runId, user);
+        RunCodeChangesResult result = executionQueryUseCase.findRunCodeChanges(runId, user, authorization);
         return new RunChangesResponse(
                 result.runId(),
                 result.diffBase(),
@@ -911,9 +912,10 @@ public class RuntimeController {
     public RunFileDiffResponse runCodeDiff(
             @PathVariable UUID runId,
             @RequestParam("path") String path,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @AuthenticationPrincipal User user
     ) {
-        RunFileDiffResult result = executionQueryUseCase.findRunFileDiff(runId, path, user);
+        RunFileDiffResult result = executionQueryUseCase.findRunFileDiff(runId, path, user, authorization);
         return new RunFileDiffResponse(
                 result.runId(), result.path(), result.diffBase(), result.patch(),
                 result.originalContent(), result.modifiedContent(), result.binary(), result.tooLarge()
@@ -924,9 +926,10 @@ public class RuntimeController {
     public RunFileContentResponse runCodeFile(
             @PathVariable UUID runId,
             @RequestParam("path") String path,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @AuthenticationPrincipal User user
     ) {
-        RunFileContentResult result = executionQueryUseCase.findRunFileContent(runId, path, user);
+        RunFileContentResult result = executionQueryUseCase.findRunFileContent(runId, path, user, authorization);
         return new RunFileContentResponse(
                 result.runId(), result.path(), result.content(), result.sizeBytes(),
                 result.binary(), result.tooLarge(), result.language(), result.contentHash()
@@ -937,9 +940,10 @@ public class RuntimeController {
     public org.springframework.http.ResponseEntity<byte[]> runCodeFileRaw(
             @PathVariable UUID runId,
             @RequestParam("path") String path,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @AuthenticationPrincipal User user
     ) {
-        RunRawFileResult result = executionQueryUseCase.findRunRawFile(runId, path, user);
+        RunRawFileResult result = executionQueryUseCase.findRunRawFile(runId, path, user, authorization);
         if (result.tooLarge()) {
             throw new ValidationException("File is too large for raw preview: " + result.path());
         }

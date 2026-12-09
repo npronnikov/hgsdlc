@@ -6,9 +6,13 @@ import org.springframework.security.access.AccessDeniedException;
 import ru.hgd.sdlc.application.auth.exception.AuthException;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
-import ru.hgd.sdlc.application.execution.port.out.RunOwnerTreeReader;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceReader;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult;
+import ru.hgd.sdlc.application.execution.result.RunCodeChangesResult;
+import ru.hgd.sdlc.application.execution.result.RunFileContentResult;
+import ru.hgd.sdlc.application.execution.result.RunFileDiffResult;
+import ru.hgd.sdlc.application.execution.result.RunRawFileResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -21,7 +25,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.UUID;
 
-public class WorkerRunTreeClient implements RunOwnerTreeReader {
+public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader {
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
 
     private final RunWorkerQueueRepository queue;
@@ -30,14 +34,38 @@ public class WorkerRunTreeClient implements RunOwnerTreeReader {
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
             .followRedirects(HttpClient.Redirect.NEVER).build();
 
-    public WorkerRunTreeClient(RunWorkerQueueRepository queue, WorkerRouteDirectory routes, ObjectMapper mapper) {
+    public WorkerRunWorkspaceClient(RunWorkerQueueRepository queue, WorkerRouteDirectory routes, ObjectMapper mapper) {
         this.queue = queue;
         this.routes = routes;
         this.mapper = mapper;
     }
 
     @Override
-    public RunCodeTreeResult read(UUID runId, String path, String authorization) {
+    public RunCodeTreeResult readTree(UUID runId, String path, String authorization) {
+        return read(runId, "tree", path, authorization, RunCodeTreeResult.class);
+    }
+
+    @Override
+    public RunCodeChangesResult readChanges(UUID runId, String authorization) {
+        return read(runId, "changes", null, authorization, RunCodeChangesResult.class);
+    }
+
+    @Override
+    public RunFileDiffResult readDiff(UUID runId, String path, String authorization) {
+        return read(runId, "diff", path, authorization, RunFileDiffResult.class);
+    }
+
+    @Override
+    public RunFileContentResult readFile(UUID runId, String path, String authorization) {
+        return read(runId, "file", path, authorization, RunFileContentResult.class);
+    }
+
+    @Override
+    public RunRawFileResult readRawFile(UUID runId, String path, String authorization) {
+        return read(runId, "file-raw", path, authorization, RunRawFileResult.class);
+    }
+
+    private <T> T read(UUID runId, String operation, String path, String authorization, Class<T> resultType) {
         if (authorization == null || authorization.isBlank()) {
             throw new AuthException("A user credential is required for worker I/O");
         }
@@ -51,8 +79,8 @@ public class WorkerRunTreeClient implements RunOwnerTreeReader {
         }
         var identity = destination.identity();
         try {
-            var payload = new WorkerRunTreeRequest(identity.workerId(), identity.incarnationId(), path);
-            var request = HttpRequest.newBuilder(endpoint.resolve(WorkerRunTreeRequest.PATH.replace("{runId}", runId.toString())))
+            var payload = new WorkerRunWorkspaceRequest(identity.workerId(), identity.incarnationId(), path);
+            var request = HttpRequest.newBuilder(endpoint.resolve(WorkerRunWorkspaceRequest.PATH.replace("{runId}", runId.toString()) + operation))
                     .timeout(REQUEST_TIMEOUT)
                     .header(HttpHeaders.AUTHORIZATION, authorization)
                     .header(HttpHeaders.CONTENT_TYPE, "application/json")
@@ -60,9 +88,9 @@ public class WorkerRunTreeClient implements RunOwnerTreeReader {
                     .build();
             var response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
             if (response.statusCode() == 200) {
-                return mapper.readValue(response.body(), RunCodeTreeResult.class);
+                return mapper.readValue(response.body(), resultType);
             }
-            if (response.headers().firstValue(WorkerRunTreeRequest.ROUTE_STATUS).filter(WorkerRunTreeRequest.STALE::equals).isPresent()) {
+            if (response.headers().firstValue(WorkerRunWorkspaceRequest.ROUTE_STATUS).filter(WorkerRunWorkspaceRequest.STALE::equals).isPresent()) {
                 routes.refreshAfterMismatch(identity);
                 throw unavailable();
             }

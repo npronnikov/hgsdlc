@@ -42,9 +42,17 @@ public interface ExecutionFindUseCase {
 
     RunCodeChangesResult findRunCodeChanges(UUID runId, User user);
 
+    RunCodeChangesResult findRunCodeChanges(UUID runId, User user, String authorization);
+
     RunFileDiffResult findRunFileDiff(UUID runId, String path, User user);
+
+    RunFileDiffResult findRunFileDiff(UUID runId, String path, User user, String authorization);
 
     RunFileContentResult findRunFileContent(UUID runId, String path, User user);
 
+    RunFileContentResult findRunFileContent(UUID runId, String path, User user, String authorization);
+
     RunRawFileResult findRunRawFile(UUID runId, String path, User user);
+
+    RunRawFileResult findRunRawFile(UUID runId, String path, User user, String authorization);
 }
