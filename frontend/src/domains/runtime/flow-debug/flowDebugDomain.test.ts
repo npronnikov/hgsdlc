@@ -5,9 +5,12 @@ import { apiRequest } from '@shared/index';
 import { startDebugRun, applyVersionToDraft } from './api/flowDebugApi';
 import { fetchFlowVersion, saveFlow } from '@domains/runtime/flow-editor/api/flowApi';
 
-vi.mock('@shared/index', () => ({
+const debugRequestKey = vi.hoisted(() => '2de13470-3f0e-4211-ab7c-aa00944056f4');
+
+vi.mock('@shared/index', async () => ({
+  ...await vi.importActual<typeof import('@shared/index')>('@shared/index'),
   apiRequest: vi.fn(),
-  withIdempotencyKey: () => ({ 'Idempotency-Key': 'test-key' }),
+  idempotencyHeader: () => debugRequestKey,
 }));
 vi.mock('@shared/lib/envVariables', () => ({
   buildEnvObject: () => ({}),
@@ -59,6 +62,11 @@ describe('startDebugRun — repository_aliases', () => {
 
   it('pins debug launch invariants: publish_mode=local, debug_mode, no work_branch', async () => {
     await startDebugRun(baseArgs);
+    expect(apiRequest).toHaveBeenCalledOnce();
+    expect(apiRequest).toHaveBeenCalledWith('/runs', expect.objectContaining({
+      method: 'POST',
+      headers: { 'Idempotency-Key': debugRequestKey },
+    }));
     expect(lastBody()).toMatchObject({ publish_mode: 'local', debug_mode: true });
     expect(lastBody()).not.toHaveProperty('work_branch');
   });
