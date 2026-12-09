@@ -162,6 +162,12 @@ public class GateDecisionService {
                 .map(admission -> admission.acceptApproval(gateId, command, key, user));
     }
 
+    public Optional<OperationGateway.Response<AcceptedGateReply>> acceptOwnedRework(UUID gateId,
+            ReworkGateCommand command, String key, User user) {
+        return Optional.ofNullable(ownedGateAdmission)
+                .map(admission -> admission.acceptRework(gateId, command, key, user));
+    }
+
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public GateActionResult submitInput(UUID gateId, SubmitInputCommand command, User user) {
         gateDecisionPolicyService.validateSubmitInputCommand(command);

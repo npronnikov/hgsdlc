@@ -135,6 +135,37 @@ public class RevisitWorkspaceService {
         return freezeCheckpoint(run, target, targetNodeId, keepChanges);
     }
 
+    /** Bind the current target to existing checkpoint audit evidence without touching the worker workspace. */
+    public ReworkCheckpointEvidence freezeRevisitEvidence(RunEntity run, String targetNodeId) {
+        if (!run.usesPerAttemptCheckpoints()) {
+            throw new ConflictException("Per-attempt checkpoint is required");
+        }
+        var target = selectTarget(run, targetNodeId);
+        String primarySha = TextUtil.trimToNull(target.getPreAttemptSha());
+        String primaryRef = TextUtil.trimToNull(target.getCheckpointRef());
+        if (primarySha == null || primaryRef == null) {
+            throw new ConflictException("PRE_ATTEMPT_SHA_NOT_FOUND: target checkpoint is missing");
+        }
+        var repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
+        var evidence = authoritativeCheckpoint(run.getId(), target.getId());
+        if (repositories.size() != evidence.size()) {
+            throw new ConflictException("Checkpoint audit does not match the selected repositories");
+        }
+        var checkpoints = new ArrayList<RepositoryCheckpoint>();
+        for (var repository : repositories) {
+            String ref = checkpointRefFor(run, target, repository, primaryRef);
+            var expected = evidence.get(repository.alias());
+            if (expected == null || !ref.equals(expected.ref())
+                    || (repository == repositories.getFirst() && !primarySha.equals(expected.sha()))) {
+                throw new ConflictException("Checkpoint audit does not match repository: " + repository.alias());
+            }
+            checkpoints.add(new RepositoryCheckpoint(repository.alias(), expected.sha(), ref, repository.root().toString()));
+        }
+        var checkpoint = new RevisitCheckpoint(target.getId(), target.getResourceVersion(), targetNodeId, primarySha,
+                primaryRef, checkpoints);
+        return new ReworkCheckpointEvidence(checkpoint, target.getAgentSessionId(), run.getRunSessionId());
+    }
+
     /** Verify an exact active attempt without choosing a newer attempt or changing project files. */
     public RevisitCheckpoint verifyCheckpoint(RunEntity run, UUID executionId) {
         if (!run.usesPerAttemptCheckpoints()) {
@@ -889,6 +920,9 @@ public class RevisitWorkspaceService {
                 )
         );
     }
+
+    public record ReworkCheckpointEvidence(RevisitCheckpoint checkpoint, String targetAgentSessionId,
+                                           String runSessionId) {}
 
     public record RepositoryCheckpoint(String alias, String commitSha, String checkpointRef, String projectRoot) {}
     public record RevisitCheckpoint(UUID executionId, long version, String targetNodeId,

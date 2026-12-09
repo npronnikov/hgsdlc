@@ -643,18 +643,26 @@ public class RuntimeController {
     }
 
     @PostMapping({"/gates/{gateId}/request-rework", "/runtime/gates/{gateId}/request-rework"})
-    public GateActionResponse requestRework(
+    public ResponseEntity<?> requestRework(
             @PathVariable UUID gateId,
             @RequestBody GateReworkRequest request,
             @RequestHeader(name = "Idempotency-Key", required = false) String key,
             @AuthenticationPrincipal User user
     ) {
         boolean approval = requireDecisionAccess(gateId, user);
+        var command = mapper.toReworkGateCommand(request);
+        if (approval) {
+            var accepted = executionCommandUseCase.acceptOwnedRework(gateId, command, key, user);
+            if (accepted.isPresent()) {
+                var response = accepted.get();
+                return ResponseEntity.status(response.status()).body(response.body());
+            }
+        }
         GateActionResult result = approval
-                ? executionCommandUseCase.requestRework(gateId, mapper.toReworkGateCommand(request), GateReviewController.requireUuid(key), user)
-                : executionCommandUseCase.requestRework(gateId, mapper.toReworkGateCommand(request), user);
+                ? executionCommandUseCase.requestRework(gateId, command, GateReviewController.requireUuid(key), user)
+                : executionCommandUseCase.requestRework(gateId, command, user);
         if (!approval) executionCommandUseCase.dispatchProcessRunStep(result.run().getId(), result.run().getDebugContinuationEpoch());
-        return mapper.toGateActionResponse(result, "on_rework");
+        return ResponseEntity.ok(mapper.toGateActionResponse(result, "on_rework"));
     }
 
     private boolean requireDecisionAccess(UUID gateId, User user) {

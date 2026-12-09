@@ -1347,6 +1347,79 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(objectMapper.readTree(accepted).path("data"), objectMapper.readTree(replay).path("data"));
     }
 
+    @Test
+    void acceptsReworkWithConfirmedMessagesAndDatabaseCheckpointWhileOwnerIsOffline() throws Exception {
+        flow = createOwnedApprovalFlow();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        for (String phase : List.of("prepare", "review")) {
+            var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+            assertEquals(phase, work.nodeId());
+            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+        }
+        var gate = jdbcTemplate.queryForMap("SELECT id, resource_version FROM gate_instances WHERE run_id = ?", runId);
+        UUID gateId = (UUID) gate.get("id");
+        var confirmed = saveApprovalComment(gateId, "confirmed remark");
+        var excluded = saveApprovalComment(gateId, "excluded remark");
+        var source = jdbcTemplate.queryForMap("""
+                SELECT id, pre_attempt_sha, checkpoint_ref FROM node_executions WHERE run_id = ? AND node_id = 'prepare'
+                """, runId);
+        Path root = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot());
+        Path unavailable = Files.move(root, root.resolveSibling("offline-" + runId));
+        jdbcTemplate.update("UPDATE run_workers SET state = 'UNREACHABLE' WHERE worker_id = ?", worker.workerId());
+        var discussionReply = mockMvc.perform(get("/api/runtime/gates/{gateId}/review-comments", gateId)
+                        .header("X-Include-Discussion-Version", "true").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String discussionVersion = objectMapper.readTree(discussionReply).path("data").path("discussion_version").asText();
+        var body = new LinkedHashMap<String, Object>(Map.of("expected_gate_version", gate.get("resource_version"),
+                "instruction", "unconfirmed client preview", "manual_instruction", "author instruction",
+                "keep_changes", false, "session_policy", "new_session",
+                "selected_message_ids", List.of(confirmed.path("id").asText())));
+        String key = UUID.randomUUID().toString();
+        submitRework(gateId, key, body).andExpect(status().isBadRequest());
+        body.put("expected_discussion_version", discussionVersion);
+        var accepted = submitRework(gateId, key, body).andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString();
+        var receipt = objectMapper.readTree(accepted).path("data");
+        var command = gatePayload(gateId).path("worker_commands").get(0);
+        assertEquals(receipt.path("command_id"), command.path("command_id"));
+        assertEquals("on_rework", receipt.path("transition").asText());
+        assertEquals("REWORK", command.path("kind").asText());
+        assertEquals("prepare", command.path("target_node_id").asText());
+        assertEquals(discussionVersion, command.path("expected_discussion_version").asText());
+        assertEquals(source.get("id").toString(), command.path("checkpoint").path("executionId").asText());
+        assertEquals(source.get("pre_attempt_sha"), command.path("checkpoint").path("preAttemptSha").asText());
+        assertEquals(source.get("checkpoint_ref"), command.path("checkpoint").path("checkpointRef").asText());
+        assertFalse(command.path("effective_request").path("keepChanges").asBoolean(true));
+        assertEquals("new_session", command.path("effective_request").path("sessionPolicy").asText());
+        assertTrue(command.path("discussion").path("instruction").asText().contains("author instruction"));
+        assertTrue(command.path("discussion").path("instruction").asText().contains("confirmed remark"));
+        assertFalse(command.path("discussion").toString().contains("excluded remark"));
+        assertFalse(command.path("discussion").toString().contains(excluded.path("id").asText()));
+        assertFalse(command.path("discussion").toString().contains("unconfirmed client preview"));
+        assertEquals(gateId, jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, runId));
+        assertEquals("review content", Files.readString(unavailable.resolve("main/review.txt")));
+
+        var replay = submitRework(gateId, key, body).andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString();
+        assertEquals(receipt, objectMapper.readTree(replay).path("data"));
+    }
+
+    private JsonNode saveApprovalComment(UUID gateId, String message) throws Exception {
+        var request = objectMapper.writeValueAsString(Map.of("body", message, "client_request_id", UUID.randomUUID().toString()));
+        var response = mockMvc.perform(post("/api/runtime/gates/{gateId}/review-comments", gateId)
+                        .header("Authorization", "Bearer " + token).contentType("application/json").content(request))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return objectMapper.readTree(response).path("data");
+    }
+
+    private ResultActions submitRework(UUID gateId, String requestKey, Map<String, Object> body) throws Exception {
+        return mockMvc.perform(post("/api/gates/{gateId}/request-rework", gateId)
+                .header("Authorization", "Bearer " + token).header("Idempotency-Key", requestKey)
+                .contentType("application/json").content(objectMapper.writeValueAsString(body)));
+    }
+
     private ResultActions submitApproval(UUID gateId, String requestKey, String body) throws Exception {
         return mockMvc.perform(post("/api/gates/{gateId}/approve", gateId)
                 .header("Authorization", "Bearer " + token).header("Idempotency-Key", requestKey)

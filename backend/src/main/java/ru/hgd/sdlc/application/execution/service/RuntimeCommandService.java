@@ -248,6 +248,12 @@ public class RuntimeCommandService implements
         return gateDecisionService.approveGate(gateId, command, user);
     }
 
+    @Override
+    public Optional<OperationGateway.Response<AcceptedGateReply>> acceptOwnedRework(UUID gateId,
+            ReworkGateCommand command, String key, User user) {
+        return gateDecisionService.acceptOwnedRework(gateId, command, key, user);
+    }
+
     public GateActionResult requestRework(UUID gateId, ReworkGateCommand command, User user) {
         return gateDecisionService.requestRework(gateId, command, user);
     }
