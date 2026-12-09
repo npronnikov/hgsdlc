@@ -1519,6 +1519,26 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var revisited = auditEventRepository.findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(runId, "revisit_requested")
                 .orElseThrow();
         assertEquals(instruction, objectMapper.readTree(revisited.getPayloadJson()).path("rework_instruction").asText());
+
+        for (String phase : List.of("prepare", "review")) {
+            var next = queue.findOwnedRun(resumed, runId).orElseThrow().fence();
+            assertEquals(phase, next.nodeId());
+            assertTrue(steps.processOwnedExecutionStep(next, null, null));
+        }
+        UUID newGateId = jdbcTemplate.queryForObject("""
+                SELECT id FROM gate_instances WHERE run_id = ? AND closed_at IS NULL
+                """, UUID.class, runId);
+        assertNotEquals(gateId, newGateId);
+        String oldTab = objectMapper.writeValueAsString(Map.of("body", "Old tab",
+                "client_request_id", UUID.randomUUID().toString()));
+        mockMvc.perform(post("/api/runtime/gates/{gateId}/review-comments", gateId)
+                        .header("Authorization", "Bearer " + token).contentType("application/json").content(oldTab))
+                .andExpect(status().isConflict());
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT count(*) FROM gate_review_comments WHERE gate_id = ?",
+                Integer.class, newGateId));
+        assertEquals(newGateId.toString(), saveApprovalComment(newGateId, "New visit").path("gate_id").asText());
+        assertEquals(receipt, objectMapper.readTree(submitRework(gateId, key, body).andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString()).path("data"));
     }
 
     @ParameterizedTest
