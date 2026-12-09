@@ -796,6 +796,64 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 """, Integer.class, attempt.getId()));
     }
 
+    @ParameterizedTest
+    @EnumSource(AiSummaryOutcome.class)
+    void ownedAiHonorsTheStepSummarySchemaAndStop(AiSummaryOutcome expected) throws Exception {
+        flow = createOwnedAiFlow();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        var run = runRepository.findById(runId).orElseThrow();
+        var node = objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class).getNodes().getFirst();
+        var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                .nodeId(queued.nodeId()).nodeKind("ai").attemptNo(1).build();
+        var acp = mock(AcpRuntimePort.class);
+        when(acp.prepareNodeTurn(any())).thenAnswer(call -> new AcpPreparedTurn("summary-session", null, () -> {
+            if (expected == AiSummaryOutcome.STOPPED) {
+                try {
+                    mockMvc.perform(post("/api/runs/{runId}/cancel", runId).header("Authorization", "Bearer " + token))
+                            .andExpect(status().isAccepted());
+                } catch (Exception ex) {
+                    throw new AssertionError(ex);
+                }
+            }
+            String actions = expected == AiSummaryOutcome.INVALID ? "true" : "[\"generated output\"]";
+            return new AcpTurnResult("summary-session", null, "end_turn", """
+                    STEP_SUMMARY:
+                    ```json
+                    {"step_id":"build","attempt":1,"status":"success","actions":%s}
+                    ```
+                    """.formatted(actions));
+        }, () -> {}));
+        doCallRealMethod().when(acp).prompt(any());
+        var starter = new OwnedAcpAttemptStart(acp, nodeTransactions, preparation, checkpoints);
+
+        boolean stopped = expected == AiSummaryOutcome.STOPPED;
+        boolean invalid = expected == AiSummaryOutcome.INVALID;
+        assertEquals(!stopped, aiNodes.executeOwned(steps, starter, queued, run, node, attempt));
+        var actual = attempts.findByIdAndRunId(attempt.getId(), runId).orElseThrow();
+        assertEquals(expected.attemptStatus, actual.getStatus().name());
+        var after = runRepository.findById(runId).orElseThrow();
+        assertEquals(stopped ? "build" : "complete", after.getCurrentNodeId());
+        assertEquals(stopped ? "STOPPING" : "QUEUED", after.getStatus().name());
+        assertEquals(invalid ? "NODE_SUMMARY_VALIDATION_FAILED" : null, after.getErrorCode());
+        if (expected == AiSummaryOutcome.VALID) {
+            assertEquals("generated output", objectMapper.readTree(actual.getStepSummaryJson()).path("actions")
+                    .get(0).asText());
+        }
+    }
+
+    private enum AiSummaryOutcome {
+        VALID("SUCCEEDED"), INVALID("FAILED"), STOPPED("RUNNING");
+
+        private final String attemptStatus;
+
+        AiSummaryOutcome(String attemptStatus) {
+            this.attemptStatus = attemptStatus;
+        }
+    }
+
     @Test
     void ownedAiRetryRestoresItsCheckpointAndUsesTheConfiguredRetryLimit() throws Exception {
         flow = createOwnedAiFlow();

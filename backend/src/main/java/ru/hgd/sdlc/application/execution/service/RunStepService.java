@@ -359,7 +359,11 @@ public class RunStepService {
                 && NodeKind.AI.equals(normalizeNodeKind(requireNode(flow, next.nodeId())));
     }
 
-    private boolean isCurrentOwnedRun(RunWork work) {
+    boolean completeOwnedNode(RunWork work, String handler, String summary) {
+        return runStateTxService.completeOwnedNode(work, handler, summary);
+    }
+
+    boolean isCurrentOwnedRun(RunWork work) {
         return workerQueue.findOwnedRun(new Identity(work.workerId(), work.incarnationId()), work.runId())
                 .filter(row -> row.status() == RunStatus.RUNNING && work.equals(row.fence())).isPresent();
     }

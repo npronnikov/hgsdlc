@@ -20,6 +20,7 @@ import ru.hgd.sdlc.application.execution.support.AiClarificationPaths;
 import ru.hgd.sdlc.application.execution.support.AiClarificationPolicy;
 import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicy;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
@@ -210,10 +211,65 @@ public class AiNodeExecutionService {
                 1, null);
     }
 
+    /** Executes an initial AI turn while the owner's writer registration is held. */
+    public boolean executeOwned(RunStepService steps, OwnedAcpAttemptStart starter, RunWork queued, RunEntity run,
+            NodeModel node, NodeExecutionEntity attempt) {
+        var preparedAttempt = starter.prepareAttempt(queued, run, attempt);
+        var turn = prepareInitialTurn(run, node, attempt);
+        var baseline = snapshotBeforeTurn(run, node, attempt, turn.artifactPolicy());
+        var invocation = prepareOwnedInvocation(run, node, attempt, turn, baseline);
+        var started = starter.execute(preparedAttempt, invocation);
+        if (started.isEmpty() || !steps.isCurrentOwnedRun(started.get().work())) {
+            return false;
+        }
+        var completed = started.get();
+        var execution = nodeExecutionRepository.findByIdAndRunId(attempt.getId(), run.getId()).orElseThrow();
+        var logs = turn.invocation();
+        tokenUsageCaptureService.captureOwnedAiTurn(completed.work(), execution, turn.codingAgent(),
+                logs.stdoutPath(), logs.stderrPath(), 0, 1, 0, 0);
+        if (!steps.isCurrentOwnedRun(completed.work())) {
+            return false;
+        }
+        try {
+            var result = prepareTurnResult(run, execution, turn.clarificationAvailable(), completed.result(), null, null);
+            String summary = result.stepSummaryJson();
+            JsonNode parsed = result.fileSummary() == null ? readSummary(summary) : result.fileSummary();
+            if (parsed != null && "needs_input".equals(parsed.path("status").textValue())) {
+                if (turn.clarificationAvailable()) {
+                    if (result.fileSummary() == null) {
+                        throw clarificationFailure("Clarification must be written to the current step-summary.json");
+                    }
+                    nodeExecutionSupportService.validateStepSummaryOrThrow(summary, NodeKind.AI,
+                            node.getId(), execution.getAttemptNo());
+                    try {
+                        return clarificationGates.openOwned(completed.work(), 1, result.fileSummary()).isPresent();
+                    } catch (ValidationException ex) {
+                        throw clarificationFailure(ex.getMessage());
+                    }
+                }
+                if (parsed.path("clarification").has("form")) {
+                    throw clarificationFailure("Clarification is disabled for this node");
+                }
+            }
+            nodeExecutionSupportService.validateNodeOutputs(run, node, execution, baseline.mutations(),
+                    baseline.globProduced(), baseline.explicitProduced(), baseline.policy());
+            String handler = resolveRoute(run, node, execution, summary);
+            return steps.completeOwnedNode(completed.work(), handler, summary);
+        } catch (RunStepService.NodeFailureException ex) {
+            return steps.finishOwnedFailure(completed.work(), ex);
+        }
+    }
+
     /** Builds the normal prompt package after the owner has frozen the attempt checkpoint. */
     public OwnedAcpAttemptStart.PreparedInvocation prepareOwnedTurn(RunEntity run, NodeModel node,
             NodeExecutionEntity execution) {
         var turn = prepareInitialTurn(run, node, execution);
+        return prepareOwnedInvocation(run, node, execution, turn,
+                snapshotBeforeTurn(run, node, execution, turn.artifactPolicy()));
+    }
+
+    private OwnedAcpAttemptStart.PreparedInvocation prepareOwnedInvocation(RunEntity run, NodeModel node,
+            NodeExecutionEntity execution, InitialTurn turn, AttemptState attemptBaseline) {
         var invocation = turn.invocation();
         var selection = turn.session();
         var mcp = turn.mcpConfig();
@@ -224,7 +280,7 @@ public class AiNodeExecutionService {
             if (timeoutSeconds <= 0) {
                 throw new RunStepService.NodeFailureException("ACP_TIMEOUT", "The AI attempt has no active timeout", false);
             }
-            baseline = jsonPayloads.toJson(snapshotBeforeTurn(run, node, execution, turn.artifactPolicy()));
+            baseline = jsonPayloads.toJson(attemptBaseline);
             continuation = new AcpRuntimePort.TurnContinuation(1,
                     System.nanoTime() + Duration.ofSeconds(timeoutSeconds).toNanos(), null, ignored -> {});
         }

@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.support.CheckpointService;
+import ru.hgd.sdlc.application.execution.support.CheckpointService.PreparedCheckpoint;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
@@ -30,19 +31,28 @@ public class OwnedAcpAttemptStart {
 
     public Optional<StartedTurn> execute(RunWork queued, RunEntity run, NodeExecutionEntity attempt,
             Supplier<PreparedInvocation> prepareInvocation) {
+        var attemptCheckpoint = prepareAttempt(queued, run, attempt);
+        return execute(attemptCheckpoint, prepareInvocation.get());
+    }
+
+    PreparedAttempt prepareAttempt(RunWork queued, RunEntity run, NodeExecutionEntity attempt) {
         if (!queued.runId().equals(run.getId()) || !queued.runId().equals(attempt.getRunId())
                 || !queued.nodeId().equals(attempt.getNodeId()) || !"ai".equals(attempt.getNodeKind())) {
             throw new IllegalArgumentException("The prepared ACP request must match the attempt and Run");
         }
         workspace.requireInitialReady(queued);
-        var checkpoint = checkpoints.preparePreAttemptCheckpoint(run, attempt);
-        var invocation = prepareInvocation.get();
+        return new PreparedAttempt(queued, attempt, checkpoints.preparePreAttemptCheckpoint(run, attempt));
+    }
+
+    Optional<StartedTurn> execute(PreparedAttempt preparedAttempt, PreparedInvocation invocation) {
+        var queued = preparedAttempt.queued();
+        var attempt = preparedAttempt.attempt();
         var request = invocation.request();
-        if (!run.getId().equals(request.run().getId()) || !attempt.getId().equals(request.execution().getId())
+        if (!queued.runId().equals(request.run().getId()) || !attempt.getId().equals(request.execution().getId())
                 || !queued.nodeId().equals(request.node().getId())) {
             throw new IllegalArgumentException("The built ACP request must match the requested attempt");
         }
-        var plan = new AttemptPlan(attempt.getId(), attempt.getNodeKind(), attempt.getAttemptNo(), checkpoint,
+        var plan = new AttemptPlan(attempt.getId(), attempt.getNodeKind(), attempt.getAttemptNo(), preparedAttempt.checkpoint(),
                 invocation.clarificationBaseline());
         try (var prepared = acp.prepareNodeTurn(request)) {
             var model = prepared.modelSelection();
@@ -74,6 +84,8 @@ public class OwnedAcpAttemptStart {
         }
         return transactions.findCommittedStart(queued, plan, session);
     }
+
+    record PreparedAttempt(RunWork queued, NodeExecutionEntity attempt, PreparedCheckpoint checkpoint) {}
 
     public record PreparedInvocation(AcpRuntimePort.NodeTurnRequest request, String clarificationBaseline,
                                      Runnable traceStart) {}
