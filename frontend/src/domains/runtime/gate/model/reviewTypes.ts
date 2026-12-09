@@ -81,7 +81,8 @@ export interface StartGateReviewRequest {
   comment?: string;
   rework?: { instruction: string; keep_changes: boolean; session_policy: string;
     reviewed_artifact_version_ids?: string[]; review_comments_included?: boolean;
-    expected_discussion_version?: string };
+    expected_discussion_version?: string; manual_instruction?: string;
+    selected_message_ids?: string[]; selected_review_slot_ids?: string[] };
   client_request_id: string;
 }
 export interface GateReviewDecisionRequest {

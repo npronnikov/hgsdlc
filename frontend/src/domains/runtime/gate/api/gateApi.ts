@@ -23,6 +23,7 @@ import type {
 } from '../model/types';
 
 import type { GateReviewComment, CreateGateReviewCommentRequest } from '../model/commentTypes';
+import type { ReworkDiscussionSelection } from '../model/reworkComments';
 import type { GateReview, GateReviewState, StartGateReviewRequest, GateReviewDecisionRequest, GateActionReceipt } from '../model/reviewTypes';
 
 // ───────── GET ─────────
@@ -61,7 +62,7 @@ export function startGateReview(gateId: string, body: StartGateReviewRequest): P
   });
 }
 
-export function submitGateReviewDecision(gateId: string, body: GateReviewDecisionRequest): Promise<GateReviewState> {
+export function submitGateReviewDecision(gateId: string, body: GateReviewDecisionRequest): Promise<GateReviewState | GateActionReceipt> {
   return apiRequest<GateReviewState>(`/runtime/gates/${gateId}/review-decision`, {
     method: 'POST', headers: { 'Idempotency-Key': body.client_request_id }, body: JSON.stringify(body),
   });
@@ -103,7 +104,7 @@ export function approveGate(gateId: string, params: ApproveRequest, requestId: s
   });
 }
 
-export interface ReworkRequest {
+export interface ReworkRequest extends Partial<ReworkDiscussionSelection> {
   expectedGateVersion: number | string;
   comment: string;
   instruction: string;
@@ -111,7 +112,6 @@ export interface ReworkRequest {
   sessionPolicy: string;
   reviewedArtifactVersionIds?: string[];
   reviewCommentsIncluded?: boolean;
-  expectedDiscussionVersion?: string;
 }
 
 export function reworkGate(gateId: string, params: ReworkRequest, requestId?: string): Promise<GateActionReceipt> {
@@ -127,6 +127,9 @@ export function reworkGate(gateId: string, params: ReworkRequest, requestId?: st
       reviewed_artifact_version_ids: params.reviewedArtifactVersionIds ?? [],
       review_comments_included: params.reviewCommentsIncluded,
       expected_discussion_version: params.expectedDiscussionVersion,
+      manual_instruction: params.manualInstruction,
+      selected_message_ids: params.selectedMessageIds,
+      selected_review_slot_ids: params.selectedReviewSlotIds,
     }),
   });
 }

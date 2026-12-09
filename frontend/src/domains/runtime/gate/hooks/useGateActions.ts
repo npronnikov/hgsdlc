@@ -26,6 +26,7 @@ import type {
 } from '../model/types';
 
 import type { SubmitInputRequest } from '../api/gateApi';
+import type { ReworkDiscussionSelection } from '../model/reworkComments';
 import type { UseGateReviewResult } from './useGateReview';
 
 interface FrozenInputSubmission {
@@ -70,7 +71,7 @@ export interface UseGateActionsArgs {
   reworkComment: string;
   reworkInstruction: string;
   reviewCommentsIncluded?: boolean;
-  expectedDiscussionVersion?: string;
+  reworkDiscussion?: ReworkDiscussionSelection;
   effectiveKeepChanges: boolean;
   effectiveSessionPolicy: string;
   reworkDiscardBlocked: boolean;
@@ -129,7 +130,7 @@ export function useGateActions({
   reworkComment,
   reworkInstruction,
   reviewCommentsIncluded,
-  expectedDiscussionVersion,
+  reworkDiscussion,
   effectiveKeepChanges,
   effectiveSessionPolicy,
   reworkDiscardBlocked,
@@ -201,7 +202,7 @@ export function useGateActions({
       comment: reworkComment,
       instruction: reworkInstruction,
       reviewCommentsIncluded,
-      expectedDiscussionVersion,
+      ...reworkDiscussion,
       keepChanges: effectiveKeepChanges,
       sessionPolicy: effectiveSessionPolicy,
       reviewedArtifactVersionIds: [],
@@ -232,7 +233,7 @@ export function useGateActions({
     canSubmitRework,
     effectiveKeepChanges,
     effectiveSessionPolicy,
-    expectedDiscussionVersion,
+    reworkDiscussion,
     gateExpectedVersion,
     gateId,
     onResolved,

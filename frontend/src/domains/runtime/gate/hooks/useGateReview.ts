@@ -183,14 +183,18 @@ export function useGateReview({ gateId, actorId, enabled, onResolved, onRefreshC
   };
   const rework = async (params: Omit<ReworkRequest, 'expectedGateVersion'>) => {
     if (!gateId || !state?.permissions.can_rework || !canSend) return false;
-    const body = { ...params, reviewedArtifactVersionIds: [...(params.reviewedArtifactVersionIds ?? [])], expectedGateVersion: state.gate_version };
+    const body = { ...params, reviewedArtifactVersionIds: [...(params.reviewedArtifactVersionIds ?? [])],
+      selectedMessageIds: params.selectedMessageIds?.slice(), selectedReviewSlotIds: params.selectedReviewSlotIds?.slice(),
+      expectedGateVersion: state.gate_version };
     const key = idempotencyHeader();
     return execute({ gateId, epoch: selectionEpoch.current, kind: 'rework', send: () => reworkGate(gateId, body, key) });
   };
   const start = async (initialVerdict: ReviewVerdict, comment: string, rework?: StartGateReviewRequest['rework']) => {
     if (!gateId || !state?.permissions.can_start_review || state.cycle || !canSend) return false;
     const body: StartGateReviewRequest = { expected_gate_version: state.gate_version,
-      initial_verdict: initialVerdict, comment, client_request_id: idempotencyHeader(), ...(rework ? { rework: { ...rework, reviewed_artifact_version_ids: [...(rework.reviewed_artifact_version_ids ?? [])] } } : {}) };
+      initial_verdict: initialVerdict, comment, client_request_id: idempotencyHeader(),
+      ...(rework ? { rework: { ...rework, reviewed_artifact_version_ids: [...(rework.reviewed_artifact_version_ids ?? [])],
+        selected_message_ids: rework.selected_message_ids?.slice(), selected_review_slot_ids: rework.selected_review_slot_ids?.slice() } } : {}) };
     return execute({ gateId, epoch: selectionEpoch.current, kind: 'start-review',
       startsReworkReview: initialVerdict === 'REWORK', send: () => startGateReview(gateId, body) });
   };

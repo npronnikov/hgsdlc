@@ -3,6 +3,20 @@ import { commentSelection } from './commentTypes';
 import type { GateReviewComment } from './commentTypes';
 import type { GateReviewSlot } from './reviewTypes';
 
+export interface ReworkDiscussionSelection {
+  expectedDiscussionVersion: string;
+  manualInstruction: string;
+  selectedMessageIds: string[];
+  selectedReviewSlotIds: string[];
+}
+
+export function confirmedReworkSelection(version: string | undefined, instruction: string, messages: ReadonlySet<string>,
+  reviewerSlots: ReadonlySet<string>): ReworkDiscussionSelection | undefined {
+  if (version === undefined) return undefined;
+  return { expectedDiscussionVersion: version, manualInstruction: instruction,
+    selectedMessageIds: [...messages], selectedReviewSlotIds: [...reviewerSlots] };
+}
+
 export interface ReviewerReworkReason { id: string; author: string; role: string; body: string }
 
 export function reviewerReworkReasons(slots: readonly GateReviewSlot[]): ReviewerReworkReason[] {

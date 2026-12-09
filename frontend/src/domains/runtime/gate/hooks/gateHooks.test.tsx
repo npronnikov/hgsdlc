@@ -667,6 +667,7 @@ describe('useGate selected comment rework payloads', () => {
     act(() => {
       result.current.setReworkInstruction('draft based on the displayed discussion');
       result.current.reworkComments.toggleAll(false);
+      result.current.reworkComments.toggle('reply', true);
     });
 
     await act(async () => { await (kind === 'direct' ? result.current.requestRework() : result.current.startReviewRework()); });
@@ -675,7 +676,9 @@ describe('useGate selected comment rework payloads', () => {
     const body = JSON.parse(String(post?.[1]?.body));
     expect(kind === 'direct' ? body : body.rework).toMatchObject({
       expected_discussion_version: discussionVersion,
-      instruction: 'draft based on the displayed discussion',
+      manual_instruction: 'draft based on the displayed discussion',
+      selected_message_ids: ['reply'],
+      selected_review_slot_ids: [],
     });
     expect(result.current.reworkInstruction).toBe('');
     expect(result.current.reworkComments.allSelected).toBe(true);

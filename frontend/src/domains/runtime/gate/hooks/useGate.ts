@@ -21,7 +21,7 @@ import { useGateActions } from './useGateActions';
 import { useGateReviewComments } from './useGateReviewComments';
 import { useReworkComments } from './useReworkComments';
 import { composeReworkInstruction } from '../model/gateUtils';
-import { composeCommentReworkInstruction } from '../model/reworkComments';
+import { composeCommentReworkInstruction, confirmedReworkSelection } from '../model/reworkComments';
 import type { InputGatePermissions } from '../model/types';
 import type { UseGateReviewCommentsResult } from './useGateReviewComments';
 
@@ -98,6 +98,8 @@ export function useGate({ runId, gateId, onResolved, onRefreshComments, onSource
     buffer.setReworkComment('');
     reworkComments.reset();
   };
+  const reworkDiscussion = confirmedReworkSelection(comments.discussionVersion, buffer.reworkInstruction,
+    reworkComments.selectedIds, reworkComments.selectedReasonIds);
   const reworkInstructionPreview = composeCommentReworkInstruction(run.isInput ? composeReworkInstruction(buffer.reworkInstruction, buffer.reworkRequests) : buffer.reworkInstruction, reworkComments.comments, reworkComments.selectedIds,
       reworkComments.reasons, reworkComments.selectedReasonIds);
   const canSubmitRework = run.isApproval
@@ -115,7 +117,7 @@ export function useGate({ runId, gateId, onResolved, onRefreshComments, onSource
     reworkComment: run.isApproval ? '' : buffer.reworkComment,
     reworkInstruction: reworkInstructionPreview,
     reviewCommentsIncluded: true,
-    expectedDiscussionVersion: comments.discussionVersion,
+    reworkDiscussion,
     effectiveKeepChanges: buffer.effectiveKeepChanges,
     effectiveSessionPolicy: buffer.effectiveSessionPolicy,
     reworkDiscardBlocked: buffer.reworkDiscardBlocked,
@@ -195,7 +197,10 @@ export function useGate({ runId, gateId, onResolved, onRefreshComments, onSource
       ? review.start('REWORK', '', {
         instruction: reworkInstructionPreview,
         review_comments_included: true,
-        expected_discussion_version: comments.discussionVersion,
+        expected_discussion_version: reworkDiscussion?.expectedDiscussionVersion,
+        manual_instruction: reworkDiscussion?.manualInstruction,
+        selected_message_ids: reworkDiscussion?.selectedMessageIds,
+        selected_review_slot_ids: reworkDiscussion?.selectedReviewSlotIds,
         keep_changes: buffer.effectiveKeepChanges,
         session_policy: buffer.effectiveSessionPolicy,
         reviewed_artifact_version_ids: [],
