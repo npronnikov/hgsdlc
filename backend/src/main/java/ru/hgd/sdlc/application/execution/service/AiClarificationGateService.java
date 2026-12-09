@@ -11,10 +11,12 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionClarificationUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.support.AiClarificationForm;
 import ru.hgd.sdlc.application.execution.support.AiClarificationPolicy;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
@@ -59,11 +61,46 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
     private final RunStateTxService runState;
     private final ClockPort clock;
     private final ObjectMapper mapper;
+    private final RunWorkerQueueRepository workerQueue;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<GateInstanceEntity> open(UUID runId, UUID executionId, int turnNo, String assignee,
                                              JsonNode form, JsonNode summary) {
         RunEntity run = lockRun(runId);
+        return openQuestion(run, executionId, turnNo, assignee, form, summary);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Optional<GateInstanceEntity> openOwned(RunWork work, int turnNo, JsonNode summary) {
+        if (work.attemptId() == null || !workerQueue.lockForTransition(work, RunStatus.RUNNING)) {
+            return Optional.empty();
+        }
+        RunEntity run = getRun(work.runId());
+        var attempt = executions.findByIdAndRunId(work.attemptId(), work.runId()).orElse(null);
+        if (!matchesExecution(run, attempt, NodeExecutionStatus.RUNNING)) {
+            return Optional.empty();
+        }
+
+        if (summary == null || turnNo < 1 || !"needs_input".equals(summary.path("status").textValue())
+                || !work.nodeId().equals(summary.path("step_id").textValue())
+                || !summary.path("attempt").isIntegralNumber() || !summary.path("attempt").canConvertToInt()
+                || summary.path("attempt").intValue() != attempt.getAttemptNo()) {
+            throw new ValidationException("Clarification summary does not match the running attempt");
+        }
+        var node = gatePolicy.requireNode(gatePolicy.parseFlowSnapshot(run), work.nodeId());
+        if (!AiClarificationPolicy.isAvailable(run, node)) {
+            throw new ConflictException("Clarification is disabled for this attempt");
+        }
+        JsonNode form = summary.path("clarification").path("form");
+        AiClarificationForm.validate(form);
+        TeamRole assignee = AiClarificationPolicy.assignee(node);
+        return openQuestion(run, attempt.getId(), turnNo, assignee == null ? null : assignee.name(), form, summary)
+                .filter(gate -> gate.getStatus() == GateStatus.AWAITING_INPUT);
+    }
+
+    private Optional<GateInstanceEntity> openQuestion(RunEntity run, UUID executionId, int turnNo, String assignee,
+            JsonNode form, JsonNode summary) {
+        UUID runId = run.getId();
         var existing = gates.findByNodeExecutionIdAndClarificationTurn(executionId, turnNo);
         if (existing.isPresent()) {
             return existing;
@@ -177,10 +214,31 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
                 || run.getDebugContinuationEpoch() != epoch || run.getClearedAt() != null) {
             return Optional.empty();
         }
-        GateInstanceEntity gate = getGate(gateId);
-        NodeExecutionEntity execution = executionFor(gate);
+        return claimAnswer(run, getGate(gateId), null);
+    }
+
+    /** The owner must have prepared a load of this attempt's saved ACP session before claiming it. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Optional<Continuation> claimOwned(RunWork work, UUID gateId, String preparedSessionId) {
+        if (work.attemptId() == null || preparedSessionId == null || preparedSessionId.isBlank()
+                || !workerQueue.lockForTransition(work, RunStatus.QUEUED)) {
+            return Optional.empty();
+        }
+        RunEntity run = getRun(work.runId());
+        if (!gateId.equals(run.getQueuedGateId()) || run.getClearedAt() != null) {
+            return Optional.empty();
+        }
+        return gates.findByIdForUpdate(gateId).flatMap(gate -> claimAnswer(run, gate, preparedSessionId));
+    }
+
+    private Optional<Continuation> claimAnswer(RunEntity run, GateInstanceEntity gate, String preparedSessionId) {
         if (gate.getGateKind() != GateKind.AI_CLARIFICATION || gate.getStatus() != GateStatus.SUBMITTED
-                || !runId.equals(gate.getRunId()) || !matchesExecution(run, execution, NodeExecutionStatus.WAITING_GATE)) {
+                || !run.getId().equals(gate.getRunId())) {
+            return Optional.empty();
+        }
+        NodeExecutionEntity execution = executionFor(gate);
+        if (!matchesExecution(run, execution, NodeExecutionStatus.WAITING_GATE)
+                || (preparedSessionId != null && !preparedSessionId.equals(execution.getAgentSessionId()))) {
             return Optional.empty();
         }
         String reply = AiClarificationForm.reply(payload(gate).get("filled_form"));
@@ -226,6 +284,10 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
 
     private NodeExecutionEntity executionFor(GateInstanceEntity gate) {
         return executions.findByIdAndRunId(gate.getNodeExecutionId(), gate.getRunId()).orElse(null);
+    }
+
+    private RunEntity getRun(UUID runId) {
+        return runs.findById(runId).orElseThrow(() -> new NotFoundException("Run not found: " + runId));
     }
 
     private RunEntity lockRun(UUID runId) {

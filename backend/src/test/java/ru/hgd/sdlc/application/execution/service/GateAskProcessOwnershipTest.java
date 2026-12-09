@@ -139,7 +139,7 @@ class GateAskProcessOwnershipTest {
         }).when(steps).continueClarification(eq(run.getId()), eq(attempt.getId()), eq(1), anyString());
         var state = mock(RunStateTxService.class);
         var clarifications = new AiClarificationGateService(runs, executions, gates, null, null, null,
-                state, null, mapper);
+                state, null, mapper, null);
         runtime = new RuntimeCommandService(null, steps, null, null, gateAsk, null, queuedTasks::add, null, null);
         runtime.setEpochCoordination(new DebugWorkerEpochService(runs), new RunWorkflowLockService());
         runtime.setQueuedRunCoordination(runs, state);

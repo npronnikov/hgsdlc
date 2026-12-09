@@ -54,6 +54,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
+import ru.hgd.sdlc.application.execution.service.AiClarificationGateService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
@@ -143,6 +144,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired OwnedRunWorkspacePreparation preparation;
     @Autowired OwnedRunStartupRecovery startupRecovery;
     @Autowired OwnedRunCrashRecovery crashRecovery;
+    @Autowired AiClarificationGateService clarifications;
     @SpyBean RevisitWorkspaceService revisitWorkspace;
     @SpyBean NodeExecutionTxService nodeTransactions;
     @Autowired CheckpointService checkpoints;
@@ -703,6 +705,54 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         }
     }
 
+    @Test
+    void ownedClarificationContinuesTheSameAttemptOnlyWithThePreparedSession() throws Exception {
+        flow = createOwnedAiFlow();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        var run = runRepository.findById(runId).orElseThrow();
+        var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId).nodeId(queued.nodeId())
+                .nodeKind("ai").attemptNo(1).build();
+        var checkpoint = checkpoints.preparePreAttemptCheckpoint(run, attempt);
+        assertTrue(nodeTransactions.recordStart(queued, new NodeExecutionTxService.AttemptPlan(
+                attempt.getId(), "ai", 1, checkpoint),
+                new NodeExecutionTxService.SessionRef("exact-session", null, null, null)));
+        var running = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        var before = jdbcTemplate.queryForMap("""
+                SELECT started_at, pre_attempt_sha, checkpoint_ref, agent_session_id, attempt_no
+                FROM node_executions WHERE id = ?
+                """, attempt.getId());
+        var summary = objectMapper.readTree("""
+                {"step_id":"build","attempt":1,"status":"needs_input","clarification":{"form":{
+                  "kind":"human-form","version":"1","title":"Question",
+                  "fields":[{"id":"answer","type":"text","label":"What should change?","required":true,"value":null}]
+                }}}
+                """);
+        var gate = clarifications.openOwned(running, 1, summary).orElseThrow();
+        assertTrue(clarifications.openOwned(running, 1, summary).isEmpty());
+        assertEquals("WAITING_GATE", runRepository.findById(runId).orElseThrow().getStatus().name());
+        var admin = userRepository.findByUsername("admin").orElseThrow();
+        var answer = clarifications.answer(gate.getId(), gate.getResourceVersion(), UUID.randomUUID(),
+                objectMapper.readTree("{\"answer\":\"use the existing configuration\"}"), admin);
+        assertEquals("QUEUED", answer.runStatus().name());
+        var answered = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        assertTrue(clarifications.claimOwned(answered, gate.getId(), "wrong-session").isEmpty());
+        assertEquals("QUEUED", runRepository.findById(runId).orElseThrow().getStatus().name());
+        var continued = clarifications.claimOwned(answered, gate.getId(), "exact-session").orElseThrow();
+        assertEquals(attempt.getId(), continued.executionId());
+        assertEquals(1, continued.answeredTurnNo());
+        assertEquals("use the existing configuration", continued.reply());
+        assertTrue(clarifications.claimOwned(answered, gate.getId(), "exact-session").isEmpty());
+        assertEquals("RUNNING", runRepository.findById(runId).orElseThrow().getStatus().name());
+        assertEquals(before, jdbcTemplate.queryForMap("""
+                SELECT started_at, pre_attempt_sha, checkpoint_ref, agent_session_id, attempt_no
+                FROM node_executions WHERE id = ?
+                """, attempt.getId()));
+        assertEquals(1, count("node_executions"));
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void manualRecoveryRestoresTheExactCrashedAttemptUnlessStopWins(boolean stopDuringRestore) throws Exception {
@@ -858,6 +908,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     type: ai
                     routing_type: static
                     instruction: Prepare the change.
+                    clarification: {enabled: true}
                     execution_context: []
                     produced_artifacts: []
                     expected_mutations: []
