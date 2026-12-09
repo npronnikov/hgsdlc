@@ -818,6 +818,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     throw new AssertionError(ex);
                 }
             }
+            if (expected == AiSummaryOutcome.PROMPT_FAILED) {
+                throw new AcpRuntimeException("TRANSIENT_AGENT_ERROR", "Prompt failed after durable attempt start");
+            }
             String actions = expected == AiSummaryOutcome.INVALID ? "true" : "[\"generated output\"]";
             return new AcpTurnResult("summary-session", null, "end_turn", """
                     STEP_SUMMARY:
@@ -831,13 +834,18 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
         boolean stopped = expected == AiSummaryOutcome.STOPPED;
         boolean invalid = expected == AiSummaryOutcome.INVALID;
+        boolean promptFailed = expected == AiSummaryOutcome.PROMPT_FAILED;
         assertEquals(!stopped, aiNodes.executeOwned(steps, starter, queued, run, node, attempt));
         var actual = attempts.findByIdAndRunId(attempt.getId(), runId).orElseThrow();
         assertEquals(expected.attemptStatus, actual.getStatus().name());
         var after = runRepository.findById(runId).orElseThrow();
-        assertEquals(stopped ? "build" : "complete", after.getCurrentNodeId());
+        assertEquals(stopped || promptFailed ? "build" : "complete", after.getCurrentNodeId());
         assertEquals(stopped ? "STOPPING" : "QUEUED", after.getStatus().name());
         assertEquals(invalid ? "NODE_SUMMARY_VALIDATION_FAILED" : null, after.getErrorCode());
+        if (promptFailed) {
+            assertEquals("TRANSIENT_AGENT_ERROR", actual.getErrorCode());
+            assertFalse(actual.getCurrentLine());
+        }
         if (expected == AiSummaryOutcome.VALID) {
             assertEquals("generated output", objectMapper.readTree(actual.getStepSummaryJson()).path("actions")
                     .get(0).asText());
@@ -845,7 +853,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private enum AiSummaryOutcome {
-        VALID("SUCCEEDED"), INVALID("FAILED"), STOPPED("RUNNING");
+        VALID("SUCCEEDED"), INVALID("FAILED"), STOPPED("RUNNING"), PROMPT_FAILED("FAILED");
 
         private final String attemptStatus;
 

@@ -6,7 +6,9 @@ import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService.AttemptPlan;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService.SessionRef;
 import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.acp.AcpPreparedTurn;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.CheckpointService.PreparedCheckpoint;
@@ -63,7 +65,15 @@ public class OwnedAcpAttemptStart {
                 invocation.traceStart().run();
                 started = transactions.findCommittedStart(queued, plan, session);
             }
-            return started.map(work -> new StartedTurn(work, acp.prompt(prepared)));
+            return started.map(work -> prompt(acp, prepared, work));
+        }
+    }
+
+    static StartedTurn prompt(AcpRuntimePort acp, AcpPreparedTurn prepared, RunWork work) {
+        try {
+            return new StartedTurn(work, acp.prompt(prepared));
+        } catch (AcpRuntimeException failure) {
+            throw new PromptFailure(work, failure);
         }
     }
 
@@ -91,4 +101,21 @@ public class OwnedAcpAttemptStart {
                                      Runnable traceStart) {}
 
     public record StartedTurn(RunWork work, AcpTurnResult result) {}
+
+    static final class PromptFailure extends RuntimeException {
+        private final RunWork work;
+
+        private PromptFailure(RunWork work, AcpRuntimeException failure) {
+            super(failure);
+            this.work = work;
+        }
+
+        RunWork work() {
+            return work;
+        }
+
+        AcpRuntimeException error() {
+            return (AcpRuntimeException) getCause();
+        }
+    }
 }

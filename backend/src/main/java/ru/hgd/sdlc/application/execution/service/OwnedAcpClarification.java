@@ -39,7 +39,7 @@ public class OwnedAcpClarification {
         processes.stop(work.runId(), "replace ACP process for answered clarification");
         try (var prepared = acp.prepareNodeTurn(request)) {
             var claimed = claimAndConfirm(work, gateId, reply, prepared.sessionId());
-            return claimed.map(current -> new StartedTurn(current, acp.prompt(prepared)));
+            return claimed.map(current -> OwnedAcpAttemptStart.prompt(acp, prepared, current));
         }
     }
 

@@ -57,6 +57,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
 
@@ -218,7 +219,25 @@ public class AiNodeExecutionService {
         var turn = prepareInitialTurn(run, node, attempt);
         var baseline = snapshotBeforeTurn(run, node, attempt, turn.artifactPolicy());
         var invocation = prepareOwnedInvocation(run, node, attempt, turn, baseline);
-        var started = starter.execute(preparedAttempt, invocation);
+        Optional<OwnedAcpAttemptStart.StartedTurn> started;
+        try {
+            started = starter.execute(preparedAttempt, invocation);
+        } catch (OwnedAcpAttemptStart.PromptFailure failure) {
+            var work = failure.work();
+            if (!steps.isCurrentOwnedRun(work)) {
+                return false;
+            }
+            var execution = nodeExecutionRepository.findByIdAndRunId(work.attemptId(), work.runId()).orElseThrow();
+            var logs = turn.invocation();
+            tokenUsageCaptureService.captureOwnedAiTurn(work, execution, turn.codingAgent(),
+                    logs.stdoutPath(), logs.stderrPath(), null, 1, 0, 0);
+            var error = failure.error();
+            if ("RUN_MODEL_UNAVAILABLE".equals(error.getErrorCode())) {
+                runModelResolutionService.invalidateModels(turn.codingAgent());
+            }
+            return steps.finishOwnedFailure(work, new RunStepService.NodeFailureException(error.getErrorCode(),
+                    error.getMessage(), false, error.getDetails()));
+        }
         if (started.isEmpty() || !steps.isCurrentOwnedRun(started.get().work())) {
             return false;
         }
