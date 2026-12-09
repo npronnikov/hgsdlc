@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.rest.runtime;
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import ru.hgd.sdlc.application.execution.command.*;
@@ -31,12 +32,22 @@ public class GateReviewController {
         return mapper.state(reviews.startReview(gateId, new StartGateReviewCommand(body.expectedGateVersion(),
                 body.initialVerdict(), body.comment(), rework == null ? null : new ReworkGateCommand(body.expectedGateVersion(),
                         body.comment(), rework.instruction(), rework.keepChanges(), rework.sessionPolicy(),
-                        rework.reviewedArtifactVersionIds(), rework.reviewCommentsIncluded(), rework.expectedDiscussionVersion()), key), actor));
+                        rework.reviewedArtifactVersionIds(), rework.reviewCommentsIncluded(), rework.expectedDiscussionVersion(),
+                        rework.manualInstruction(), rework.selectedMessageIds(), rework.selectedReviewSlotIds()), key), actor));
     }
-    @PostMapping("/review-decision") public Map<String,Object> decide(@PathVariable UUID gateId, @RequestBody DecisionRequest body,
+    @PostMapping("/review-decision")
+    public ResponseEntity<?> decide(@PathVariable UUID gateId, @RequestBody DecisionRequest body,
             @RequestHeader(name = "Idempotency-Key", required = false) String header, @AuthenticationPrincipal User actor) {
-        return mapper.state(reviews.reviewDecision(gateId, new SubmitGateReviewDecisionCommand(body.expectedCycleVersion(),
-                body.reviewerRole(), body.verdict(), body.comment(), commandKey(body.clientRequestId(), header)), actor));
+        var command = new SubmitGateReviewDecisionCommand(body.expectedCycleVersion(), body.reviewerRole(), body.verdict(),
+                body.comment(), commandKey(body.clientRequestId(), header));
+        var owned = reviews.acceptOwnedReviewDecision(gateId, command, actor);
+        if (owned.isPresent()) {
+            var response = owned.get();
+            var receipt = response.body();
+            return ResponseEntity.status(response.status()).body(receipt.accepted() != null
+                    ? receipt.accepted() : mapper.state(receipt.review()));
+        }
+        return ResponseEntity.ok(mapper.state(reviews.reviewDecision(gateId, command, actor)));
     }
     @GetMapping("/review-comments")
     public Object comments(@PathVariable UUID gateId,
@@ -87,9 +98,10 @@ public class GateReviewController {
     public record StartRequest(Long expectedGateVersion, GateReviewVerdict initialVerdict, String comment, ReworkRequest rework, String clientRequestId) {}
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record ReworkRequest(String instruction, Boolean keepChanges, String sessionPolicy,
-            List<UUID> reviewedArtifactVersionIds, Boolean reviewCommentsIncluded, String expectedDiscussionVersion) {
+            List<UUID> reviewedArtifactVersionIds, Boolean reviewCommentsIncluded, String expectedDiscussionVersion,
+            String manualInstruction, List<UUID> selectedMessageIds, List<UUID> selectedReviewSlotIds) {
         public ReworkRequest(String instruction, Boolean keepChanges, String sessionPolicy, List<UUID> reviewedArtifactVersionIds) {
-            this(instruction, keepChanges, sessionPolicy, reviewedArtifactVersionIds, null, null);
+            this(instruction, keepChanges, sessionPolicy, reviewedArtifactVersionIds, null, null, null, null, null);
         }
     }
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)

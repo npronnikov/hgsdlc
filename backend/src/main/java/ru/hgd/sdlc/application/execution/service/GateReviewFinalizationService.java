@@ -35,7 +35,7 @@ public class GateReviewFinalizationService {
         return workflowLocks.withLock(gate.getRunId(), () -> {
             var current = gates.findById(gate.getId()).orElseThrow();
             if (cycle.getStatus() != GateReviewCycleStatus.COMPLETED_UNANIMOUS
-                    || current.getStatus() != GateStatus.REVIEW_IN_PROGRESS) return null;
+                    || current.getStatus() != GateStatus.REVIEW_IN_PROGRESS || hasAcceptedWorkerCommand(current)) return null;
             return decisions.applyReviewOutcome(gate.getId(), cycleId);
         });
     }
@@ -63,6 +63,12 @@ public class GateReviewFinalizationService {
                 log.warn("gate_finalization_recovery_pending gate_id={} reason={}", gate.getId(), ex.getMessage());
             }
         }
+    }
+
+    private boolean hasAcceptedWorkerCommand(GateInstanceEntity gate) {
+        Object commands = json.parseMap(gate.getPayloadJson()).get("worker_commands");
+        return commands instanceof List<?> entries && entries.stream().anyMatch(entry ->
+                entry instanceof java.util.Map<?, ?> command && "ACCEPTED".equals(command.get("status")));
     }
 
     public record Finalized(UUID runId, long debugContinuationEpoch) {}

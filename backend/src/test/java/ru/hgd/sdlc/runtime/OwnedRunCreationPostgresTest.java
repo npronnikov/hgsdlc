@@ -1368,10 +1368,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         Path root = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot());
         Path unavailable = Files.move(root, root.resolveSibling("offline-" + runId));
         jdbcTemplate.update("UPDATE run_workers SET state = 'UNREACHABLE' WHERE worker_id = ?", worker.workerId());
-        var discussionReply = mockMvc.perform(get("/api/runtime/gates/{gateId}/review-comments", gateId)
-                        .header("X-Include-Discussion-Version", "true").header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        String discussionVersion = objectMapper.readTree(discussionReply).path("data").path("discussion_version").asText();
+        String discussionVersion = readApprovalDiscussionVersion(gateId);
         var body = new LinkedHashMap<String, Object>(Map.of("expected_gate_version", gate.get("resource_version"),
                 "instruction", "unconfirmed client preview", "manual_instruction", "author instruction",
                 "keep_changes", false, "session_policy", "new_session",
@@ -1439,6 +1436,97 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var revisited = auditEventRepository.findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(runId, "revisit_requested")
                 .orElseThrow();
         assertEquals(instruction, objectMapper.readTree(revisited.getPayloadJson()).path("rework_instruction").asText());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void lastUnanimousVoteAcceptsOneReviewOutcomeWhileTheOwnerIsOffline(boolean rework) throws Exception {
+        flow = createOwnedApprovalFlow();
+        String verdict = rework ? "REWORK" : "APPROVE";
+        var qa = createTeamUser("owned-review-qa-" + verdict.toLowerCase(java.util.Locale.ROOT), "test", ru.hgd.sdlc.domain.auth.TeamRole.QA,
+                ru.hgd.sdlc.domain.project.Project.DEFAULT_TEAM_ID);
+        String qaToken = loginFresh(qa.getUsername(), "test");
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        for (String phase : List.of("prepare", "review")) {
+            var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+            assertEquals(phase, work.nodeId());
+            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+        }
+        var gate = jdbcTemplate.queryForMap("SELECT id, resource_version FROM gate_instances WHERE run_id = ?", runId);
+        UUID gateId = (UUID) gate.get("id");
+        var startBody = new LinkedHashMap<String, Object>(Map.of("expected_gate_version", gate.get("resource_version"),
+                "initial_verdict", verdict, "comment", "initial review", "client_request_id", UUID.randomUUID().toString()));
+        if (rework) {
+            var selected = saveApprovalComment(gateId, "initial confirmed context");
+            startBody.put("rework", Map.of("instruction", "unconfirmed review preview", "manual_instruction", "review request",
+                    "expected_discussion_version", readApprovalDiscussionVersion(gateId),
+                    "selected_message_ids", List.of(selected.path("id").asText()),
+                    "keep_changes", false, "session_policy", "new_session"));
+        }
+        String started = mockMvc.perform(post("/api/runtime/gates/{gateId}/start-review", gateId)
+                        .header("Authorization", "Bearer " + token).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(startBody)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        var cycle = objectMapper.readTree(started).path("data").path("cycle");
+        UUID cycleId = UUID.fromString(cycle.path("id").asText());
+        if (rework) {
+            saveApprovalComment(gateId, "remark after the review started");
+        }
+        Path root = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot());
+        Path unavailable = Files.move(root, root.resolveSibling("offline-" + runId));
+        jdbcTemplate.update("UPDATE run_workers SET state = 'UNREACHABLE' WHERE worker_id = ?", worker.workerId());
+        var vote = objectMapper.writeValueAsString(Map.of("expected_cycle_version", cycle.path("version").asLong(),
+                "verdict", verdict, "reviewer_role", "QA", "comment", "verified",
+                "client_request_id", UUID.randomUUID().toString()));
+        Callable<JsonNode> voteRequest = () -> {
+            String response = mockMvc.perform(post("/api/runtime/gates/{gateId}/review-decision", gateId)
+                            .header("Authorization", "Bearer " + qaToken).contentType("application/json").content(vote))
+                    .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
+            return objectMapper.readTree(response).path("data");
+        };
+        var accepted = voteRequest.call();
+        assertEquals(accepted, voteRequest.call());
+        assertEquals(rework ? "on_rework" : "on_approve", accepted.path("transition").asText());
+        assertEquals("COMPLETED_UNANIMOUS", jdbcTemplate.queryForObject(
+                "SELECT status FROM gate_review_cycles WHERE id = ?", String.class, cycleId));
+        assertEquals(rework ? "REWORK_REQUESTED" : "APPROVED", jdbcTemplate.queryForObject(
+                "SELECT status FROM gate_review_slots WHERE review_cycle_id = ?", String.class, cycleId));
+        assertEquals(gateId, jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, runId));
+        var pending = gatePayload(gateId).path("worker_commands");
+        assertEquals(1, pending.size());
+        assertEquals("REVIEW_OUTCOME", pending.get(0).path("kind").asText());
+        assertEquals(accepted.path("command_id"), pending.get(0).path("command_id"));
+        assertEquals("review content", Files.readString(unavailable.resolve("main/review.txt")));
+
+        Files.move(unavailable, root);
+        var replacement = replaceOwnedInputWorker(worker);
+        var work = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
+        assertTrue(steps.processOwnedExecutionStep(work, null, null), () ->
+                auditEventRepository.findFirstByRunIdAndEventTypeOrderBySequenceNoDesc(runId, "gate_worker_command_blocked")
+                        .map(event -> event.getPayloadJson()).orElse("The queued outcome was not applied"));
+        var applied = gatePayload(gateId);
+        assertEquals("APPLIED", applied.path("worker_commands").get(0).path("status").asText());
+        assertEquals("SYSTEM", applied.path("decision_actor_type").asText());
+        assertEquals(cycleId.toString(), applied.path("review_cycle_id").asText());
+        assertEquals(rework ? "prepare" : "complete", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
+        if (rework) {
+            String instruction = applied.path("instruction").asText();
+            assertTrue(instruction.contains("review request"));
+            assertTrue(instruction.contains("initial confirmed context"));
+            assertFalse(instruction.contains("remark after the review started"));
+            assertFalse(instruction.contains("unconfirmed review preview"));
+            assertFalse(Files.exists(root.resolve("main/review.txt")));
+        }
+        assertEquals(accepted, voteRequest.call());
+    }
+
+    private String readApprovalDiscussionVersion(UUID gateId) throws Exception {
+        var discussionReply = mockMvc.perform(get("/api/runtime/gates/{gateId}/review-comments", gateId)
+                        .header("X-Include-Discussion-Version", "true").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return objectMapper.readTree(discussionReply).path("data").path("discussion_version").asText();
     }
 
     private JsonNode saveApprovalComment(UUID gateId, String message) throws Exception {

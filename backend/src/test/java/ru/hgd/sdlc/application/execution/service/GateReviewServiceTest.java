@@ -338,7 +338,8 @@ class GateReviewServiceTest extends RuntimeIntegrationTestBase {
                 new GateReviewStateResultAssembler(new ru.hgd.sdlc.application.execution.support.ReviewDisplayNames(
                         org.mockito.Mockito.mock(ru.hgd.sdlc.application.auth.port.out.UserRepository.class))),
                 new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(json),
-                new ru.hgd.sdlc.application.execution.support.GateReviewDiscussionSnapshot(json));
+                new ru.hgd.sdlc.application.execution.support.GateReviewDiscussionSnapshot(json),
+                org.mockito.Mockito.mock(GateReworkInstructionService.class));
         assertThrows(ValidationException.class, () -> failing.startReview(gate.getId(), approve(UUID.randomUUID()), assignee));
         assertEquals(gate.getResourceVersion(), gateInstanceRepository.findById(gate.getId()).orElseThrow().getResourceVersion());
         assertEquals(GateStatus.AWAITING_ASSIGNEE_DECISION, gateInstanceRepository.findById(gate.getId()).orElseThrow().getStatus());

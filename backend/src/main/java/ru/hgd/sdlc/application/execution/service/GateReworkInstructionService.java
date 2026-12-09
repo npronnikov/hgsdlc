@@ -27,6 +27,7 @@ import java.util.Map;
 /** Builds the text once while the caller holds the gate finalization guard. */
 @Service
 public class GateReworkInstructionService {
+    public static final String FROZEN_DISCUSSION_FIELD = "frozenDiscussion";
     private final GateReviewCycleRepository cycles;
     private final GateReviewSlotRepository slots;
     private final JsonPayloads json;

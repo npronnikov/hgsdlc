@@ -70,7 +70,8 @@ public class OwnedGateApprovalApplier {
                 || !approval.payload().path("review_base_head_shas").equals(command.reviewBaseHeadShas())) {
             throw invalid(approval);
         }
-        var actor = actor(command.actorId(), command.actorUsername());
+        var actor = command.reviewExecution() == null ? actor(command.actorId(), command.actorUsername())
+                : command.reviewExecution();
         var original = command.request();
         var effective = new ApproveGateCommand(approval.gate().getResourceVersion(), original.comment(),
                 original.reviewedArtifactVersionIds());
@@ -98,7 +99,8 @@ public class OwnedGateApprovalApplier {
         var armed = transitions.read(work, command.gateId()).filter(row -> row.entry().equals(pending.entry()));
         if (armed.isEmpty()) return false;
         var ready = armed.get();
-        var actor = actor(command.actorId(), command.actorUsername());
+        var actor = command.reviewExecution() == null ? actor(command.actorId(), command.actorUsername())
+                : command.reviewExecution();
         var stored = command.effectiveRequest();
         var effective = new ReworkGateCommand(ready.gate().getResourceVersion(), stored.comment(), stored.instruction(),
                 stored.keepChanges(), stored.sessionPolicy(), stored.reviewedArtifactVersionIds(), true);

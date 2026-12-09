@@ -47,4 +47,10 @@ public class GateReviewCycleRepositoryImpl implements GateReviewCycleRepository 
     public GateReviewCycleEntity save(GateReviewCycleEntity entity) {
         return repository.save(entity);
     }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void flush() {
+        repository.flush();
+    }
 }

@@ -19,4 +19,6 @@ public interface GateReviewCycleRepository {
     void advanceVersion(GateReviewCycleEntity cycle);
 
     GateReviewCycleEntity save(GateReviewCycleEntity entity);
+
+    void flush();
 }

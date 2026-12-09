@@ -35,7 +35,23 @@ public class GateReviewOutcomeTxService {
         GateInstanceEntity gate = gates.findByIdForUpdate(gateId)
                 .orElseThrow(() -> new NotFoundException("Gate not found: " + gateId));
         RunEntity run = runs.findById(gate.getRunId()).orElseThrow(() -> new NotFoundException("Run not found"));
-        GateReviewCycleEntity cycle = requireMatchingCycle(gate, run, cycleId);
+        return outcome(gate, run, requireMatchingCycle(gate, run, cycleId));
+    }
+
+    /** The caller observes an owned command, or holds the Run and Gate guards while applying it. */
+    public Outcome readQueuedOutcome(GateInstanceEntity gate, RunEntity run, UUID cycleId) {
+        approvalContract.requireRun(run);
+        approvalContract.requireGate(gate);
+        if (run.getStatus() != RunStatus.QUEUED || gate.getStatus() != GateStatus.REVIEW_IN_PROGRESS
+                || gate.getGateKind() != GateKind.HUMAN_APPROVAL || !run.getId().equals(gate.getRunId())
+                || !Objects.equals(run.getCurrentNodeId(), gate.getNodeId()) || run.getClearedAt() != null) {
+            throw new ConflictException("The Run has no queued review outcome for this Gate");
+        }
+        var cycle = cycles.findById(cycleId).orElseThrow(() -> new ConflictException("Review cycle not found"));
+        return outcome(gate, run, validateUnanimousCycle(gate, cycle));
+    }
+
+    private Outcome outcome(GateInstanceEntity gate, RunEntity run, GateReviewCycleEntity cycle) {
         return new Outcome(gate.getResourceVersion(), run.getResourceVersion(), cycle.getInitialVerdict(),
                 cycle.getInitialDecisionPayloadJson(), new GateDecisionExecution(ActorType.SYSTEM,
                 "gate-review-system", cycle.getId(), cycle.getResourceVersion(),
@@ -91,12 +107,17 @@ public class GateReviewOutcomeTxService {
         }
         GateReviewCycleEntity cycle = cycles.findByIdForUpdate(cycleId)
                 .orElseThrow(() -> new ConflictException("Review cycle not found"));
+        return validateUnanimousCycle(gate, cycle);
+    }
+
+    private GateReviewCycleEntity validateUnanimousCycle(GateInstanceEntity gate, GateReviewCycleEntity cycle) {
         if (!Objects.equals(cycle.getGateId(), gate.getId())
                 || cycle.getStatus() != GateReviewCycleStatus.COMPLETED_UNANIMOUS
                 || cycle.getCompletedAt() == null || cycle.getInitialVerdict() == null
                 || cycle.getInitiatedByUserId() == null || cycle.getInitiatedByUsername() == null) {
             throw new ConflictException("Review cycle is not a complete matching outcome for this gate");
         }
+        UUID cycleId = cycle.getId();
         Object configured = json.parseMap(gate.getPayloadJson()).get("reviewers");
         List<GateReviewSlotEntity> persisted = slots.findByCycleId(cycleId);
         if (!(configured instanceof List<?> roles) || roles.isEmpty() || persisted.size() != roles.size()

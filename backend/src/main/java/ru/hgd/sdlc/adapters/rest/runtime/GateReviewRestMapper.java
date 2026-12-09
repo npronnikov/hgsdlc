@@ -64,8 +64,12 @@ public class GateReviewRestMapper {
 
     private Object payload(String json, GateReviewVerdict verdict) {
         try {
-            Class<?> type = verdict == GateReviewVerdict.APPROVE ? ApproveGateCommand.class : ReworkGateCommand.class;
-            return mapper.readValue(json, type);
+            if (verdict == GateReviewVerdict.APPROVE) return mapper.readValue(json, ApproveGateCommand.class);
+            var rework = mapper.readTree(json);
+            if (rework instanceof com.fasterxml.jackson.databind.node.ObjectNode payload) {
+                payload.remove("frozenDiscussion");
+            }
+            return mapper.treeToValue(rework, ReworkGateCommand.class);
         } catch (JsonProcessingException ex) {
             throw new ValidationException("Invalid saved initial decision");
         }

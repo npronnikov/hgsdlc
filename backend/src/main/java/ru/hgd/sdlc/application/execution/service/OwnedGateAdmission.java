@@ -13,8 +13,10 @@ import ru.hgd.sdlc.application.execution.command.OwnedGateInputCommand;
 import ru.hgd.sdlc.application.execution.command.OwnedGateInputCommand.FileRef;
 import ru.hgd.sdlc.application.execution.command.OwnedGateReworkCommand;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
+import ru.hgd.sdlc.application.execution.command.SubmitGateReviewDecisionCommand;
 import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.command.SubmittedArtifact;
+import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -23,8 +25,10 @@ import ru.hgd.sdlc.application.execution.port.out.GateReviewCommentRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository.AcceptedFile;
 import ru.hgd.sdlc.application.execution.result.AcceptedGateReply;
+import ru.hgd.sdlc.application.execution.result.GateReviewVoteReceipt;
 import ru.hgd.sdlc.application.execution.support.GateCommitIdentityResolver;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
+import ru.hgd.sdlc.application.execution.support.GateReviewOutcomeTxService;
 import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateSubmissionValidator;
 import ru.hgd.sdlc.application.execution.support.GateTransitionService;
@@ -39,6 +43,7 @@ import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.GateReviewVerdict;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -58,11 +63,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Function;
 
 /** Accepts decisions against the stored Gate snapshot without contacting the owner or its workspace. */
 @RequiredArgsConstructor
 public class OwnedGateAdmission {
     private final OperationGateway gateway;
+    private final RunWakeUseCase wakeup;
+    private final GateReviewOutcomeTxService reviewOutcomes;
     private final IdempotencyService idempotency;
     private final AuthorizationService authorization;
     private final ExecutionRunRepository runs;
@@ -113,6 +121,36 @@ public class OwnedGateAdmission {
                 () -> lockGate(gateId), locked -> acceptReworkLocked(locked, command, user));
     }
 
+    OperationGateway.Response<GateReviewVoteReceipt> acceptReviewVote(UUID gateId, SubmitGateReviewDecisionCommand command,
+            User voter, Runnable requireAccess, Function<LockedGate, OperationGateway.Response<GateReviewVoteReceipt>> vote) {
+        String scope = "owned_gate_vote:" + gateId + ":" + voter.getId();
+        String hash = idempotency.hashPayload(Map.of("gate_id", gateId, "vote", command));
+        var request = new OperationGateway.Request<>(command.clientRequestId().toString(), scope, hash, GateReviewVoteReceipt.class);
+        return gateway.command(request, requireAccess, () -> lockGate(gateId), locked -> {
+            var result = vote.apply(locked);
+            if (result.body().accepted() != null) {
+                wakeup.wakeAfterCommit(locked.run().getId());
+            }
+            return result;
+        });
+    }
+
+    AcceptedGateReply queueReviewOutcome(LockedGate locked, UUID cycleId, User voter) {
+        var outcome = reviewOutcomes.prepareInTransaction(locked.gate().getId(), cycleId);
+        if (outcome.verdict() == GateReviewVerdict.APPROVE) {
+            var command = jsonPayloads.parse(outcome.initialDecisionPayloadJson(), ApproveGateCommand.class);
+            return queueApproval(locked, command, voter, lockApprovalAttempt(locked), outcome).response().body();
+        }
+        var initial = jsonPayloads.parse(outcome.initialDecisionPayloadJson(), JsonNode.class);
+        if (!(initial instanceof ObjectNode payload) || !payload.hasNonNull(GateReworkInstructionService.FROZEN_DISCUSSION_FIELD)) {
+            throw new ConflictException("The review rework is missing its confirmed discussion");
+        }
+        var discussion = jsonPayloads.parse(jsonPayloads.toJson(payload.remove(GateReworkInstructionService.FROZEN_DISCUSSION_FIELD)),
+                GateReworkInstructionService.FrozenDiscussion.class);
+        var command = jsonPayloads.parse(jsonPayloads.toJson(payload), ReworkGateCommand.class);
+        return queueRework(locked, command, voter, lockApprovalAttempt(locked), discussion, outcome).response().body();
+    }
+
     private OperationGateway.Acceptance<AcceptedGateReply> acceptReworkLocked(LockedGate locked,
             ReworkGateCommand request, User user) {
         var run = locked.run();
@@ -123,7 +161,14 @@ public class OwnedGateAdmission {
         var comments = reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gate.getId());
         var discussion = reworkInstructions.freezeSelected(gate, request, comments);
         gatePolicy.requireKeepChangesForFileComments(request, comments);
+        return queueRework(locked, request, user, attempt, discussion, null);
+    }
 
+    private OperationGateway.Acceptance<AcceptedGateReply> queueRework(LockedGate locked, ReworkGateCommand request,
+            User user, NodeExecutionEntity attempt, GateReworkInstructionService.FrozenDiscussion discussion,
+            GateReviewOutcomeTxService.Outcome review) {
+        var run = locked.run();
+        var gate = locked.gate();
         var flow = gatePolicy.parseFlowSnapshot(run);
         var node = gatePolicy.requireNode(flow, gate.getNodeId());
         String target = node.getHandlerTransition(TransitionName.ON_REWORK);
@@ -140,16 +185,19 @@ public class OwnedGateAdmission {
         var commands = commandHistory(payload);
         var commandId = UUID.randomUUID();
         var acceptedAt = Instant.now();
-        var command = new OwnedGateReworkCommand(1, commandId, "REWORK", "ACCEPTED", run.getId(), gate.getId(),
-                attempt.getId(), run.getResourceVersion(), gate.getResourceVersion(), attempt.getResourceVersion(), user.getId(),
-                user.getUsername(), acceptedAt, target, request.expectedDiscussionVersion(), request, effective, discussion,
-                checkpoint.checkpoint(), checkpoint.targetAgentSessionId(), checkpoint.runSessionId());
+        var command = new OwnedGateReworkCommand(1, commandId, review == null ? "REWORK" : "REVIEW_OUTCOME", "ACCEPTED",
+                run.getId(), gate.getId(), attempt.getId(), run.getResourceVersion(), gate.getResourceVersion(),
+                attempt.getResourceVersion(), user.getId(), user.getUsername(), acceptedAt, target,
+                request.expectedDiscussionVersion(), request, effective, discussion,
+                checkpoint.checkpoint(), checkpoint.targetAgentSessionId(), checkpoint.runSessionId(),
+                review == null ? null : review.verdict(), review == null ? null : review.execution());
         if (!inputs.markPendingGate(run.getId(), gate.getId())) {
             throw new ConflictException("A Gate command is already pending for the Run");
         }
         commands.add(objectMapper.valueToTree(command));
         return queue(locked, payload, commandId, command.expectedGateVersion(), acceptedAt, user,
-                "gate_rework_accepted", Map.of("command_id", commandId), TransitionName.ON_REWORK);
+                review == null ? "gate_rework_accepted" : "gate_review_outcome_accepted",
+                Map.of("command_id", commandId), TransitionName.ON_REWORK);
     }
 
     private void requireCurrentAssignee(UUID gateId, User user) {
@@ -165,7 +213,13 @@ public class OwnedGateAdmission {
         var gate = locked.gate();
         reviewPolicy.requireAssigneeAction(gate, run, user);
         gatePolicy.validateApproveGateState(gate, command.expectedGateVersion());
-        var attempt = lockApprovalAttempt(locked);
+        return queueApproval(locked, command, user, lockApprovalAttempt(locked), null);
+    }
+
+    private OperationGateway.Acceptance<AcceptedGateReply> queueApproval(LockedGate locked, ApproveGateCommand command,
+            User user, NodeExecutionEntity attempt, GateReviewOutcomeTxService.Outcome review) {
+        var run = locked.run();
+        var gate = locked.gate();
         var node = gatePolicy.requireNode(gatePolicy.parseFlowSnapshot(run), gate.getNodeId());
         String target = node.getHandlerTransition(TransitionName.ON_APPROVE);
         transitions.validateTransition(run, target, TransitionName.ON_APPROVE);
@@ -177,17 +231,20 @@ public class OwnedGateAdmission {
         var commands = commandHistory(payload);
         var commandId = UUID.randomUUID();
         var acceptedAt = Instant.now();
-        var approval = new OwnedGateApprovalCommand(1, commandId, "APPROVE", "ACCEPTED", run.getId(), gate.getId(),
-                attempt.getId(), run.getResourceVersion(), gate.getResourceVersion(), attempt.getResourceVersion(),
-                user.getId(), user.getUsername(), acceptedAt, target, command,
-                commitIdentity.resolve(run.getProjectId(), user.getUsername()), payload.get("review_base_head_shas"));
+        String approver = review == null ? user.getUsername() : review.execution().initiatedByUsername();
+        var approval = new OwnedGateApprovalCommand(1, commandId, review == null ? "APPROVE" : "REVIEW_OUTCOME", "ACCEPTED",
+                run.getId(), gate.getId(), attempt.getId(), run.getResourceVersion(), gate.getResourceVersion(),
+                attempt.getResourceVersion(), user.getId(), user.getUsername(), acceptedAt, target, command,
+                commitIdentity.resolve(run.getProjectId(), approver), payload.get("review_base_head_shas"),
+                review == null ? null : review.verdict(), review == null ? null : review.execution());
         if (!inputs.markPendingGate(run.getId(), gate.getId())) {
             throw new ConflictException("A Gate command is already pending for the Run");
         }
 
         commands.add(objectMapper.valueToTree(approval));
         return queue(locked, payload, commandId, approval.expectedGateVersion(), acceptedAt, user,
-                "gate_approval_accepted", Map.of("command_id", commandId), TransitionName.ON_APPROVE);
+                review == null ? "gate_approval_accepted" : "gate_review_outcome_accepted",
+                Map.of("command_id", commandId), TransitionName.ON_APPROVE);
     }
 
     private NodeExecutionEntity lockApprovalAttempt(LockedGate locked) {
@@ -203,7 +260,7 @@ public class OwnedGateAdmission {
         return attempt;
     }
 
-    private LockedGate lockGate(UUID gateId) {
+    LockedGate lockGate(UUID gateId) {
         UUID runId = gates.findRunIdByGateId(gateId).orElseThrow(() -> new NotFoundException("Gate not found"));
         RunEntity run = RunStatusChangeLock.lock(runs, schedules, runId);
         var gate = gates.findByIdForUpdate(gateId).filter(current -> runId.equals(current.getRunId()))
@@ -338,7 +395,7 @@ public class OwnedGateAdmission {
         throw new ValidationException("Idempotency-Key must be a UUID");
     }
 
-    private record LockedGate(RunEntity run, GateInstanceEntity gate) {}
+    record LockedGate(RunEntity run, GateInstanceEntity gate) {}
     private record SubmittedBytes(SubmittedArtifact request, byte[] bytes) {}
     private record BoundFile(FileRef ref, AcceptedFile bytes) {}
 }

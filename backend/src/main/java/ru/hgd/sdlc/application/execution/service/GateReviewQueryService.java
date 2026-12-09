@@ -145,6 +145,12 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
     @Override public GateReviewStateViewResult reviewDecision(UUID id, SubmitGateReviewDecisionCommand command, User actor) {
         return stateResults.project(reviews.reviewDecision(id, command, actor));
     }
+    @Override
+    public java.util.Optional<OperationGateway.Response<GateReviewVoteReceipt>> acceptOwnedReviewDecision(UUID gateId,
+            SubmitGateReviewDecisionCommand command, User actor) {
+        return reviews.acceptOwnedReviewDecision(gateId, command, actor);
+    }
+
     @Override public GateReviewCommentResult createComment(UUID id, CreateGateReviewCommentCommand command, User actor) {
         return commentResults.comment(commentService.create(id, command, actor));
     }

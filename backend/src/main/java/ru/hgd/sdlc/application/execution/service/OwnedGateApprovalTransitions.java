@@ -20,12 +20,14 @@ import ru.hgd.sdlc.application.execution.service.OwnedGateInputTransitions.Block
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateFinalizationIntent;
+import ru.hgd.sdlc.application.execution.support.GateReviewOutcomeTxService;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -48,6 +50,7 @@ public class OwnedGateApprovalTransitions {
     private final ExecutionGateInstanceRepository gates;
     private final ExecutionNodeExecutionRepository attempts;
     private final GateDecisionPolicyService gatePolicy;
+    private final GateReviewOutcomeTxService reviewOutcomes;
     private final OwnedGateInputRepository pendingGates;
     private final OwnedGateInputTransitions guards;
     private final RunStateTxService state;
@@ -126,7 +129,8 @@ public class OwnedGateApprovalTransitions {
         if (run.getResourceVersion() != work.resourceVersion() || run.getStatus() != RunStatus.QUEUED
                 || run.getClearedAt() != null || !run.getId().equals(gate.getRunId())
                 || !work.nodeId().equals(gate.getNodeId()) || !Objects.equals(work.attemptId(), gate.getNodeExecutionId())
-                || gate.getGateKind() != GateKind.HUMAN_APPROVAL || !HumanApprovalContract.isAssigneePhase(gate.getStatus())) {
+                || gate.getGateKind() != GateKind.HUMAN_APPROVAL || gate.getClosedAt() != null
+                || (!HumanApprovalContract.isAssigneePhase(gate.getStatus()) && gate.getStatus() != GateStatus.REVIEW_IN_PROGRESS)) {
             throw new ConflictException("The pending approval no longer matches the Run");
         }
         var attempt = attempts.findByIdAndRunId(work.attemptId(), run.getId())
@@ -153,11 +157,21 @@ public class OwnedGateApprovalTransitions {
         if (!schemaVersion.isIntegralNumber() || !schemaVersion.canConvertToInt() || schemaVersion.intValue() != 1) {
             throw new BlockedCommand(id, "UNSUPPORTED_SCHEMA_VERSION");
         }
-        String route = switch (entry.path("kind").asText()) {
+        boolean review = "REVIEW_OUTCOME".equals(entry.path("kind").asText());
+        if (review != (gate.getStatus() == GateStatus.REVIEW_IN_PROGRESS)) {
+            throw new BlockedCommand(id, "INVALID_GATE_COMMAND");
+        }
+        String verdict = review ? entry.path("verdict").asText() : entry.path("kind").asText();
+        String route = switch (verdict) {
             case "APPROVE" -> TransitionName.ON_APPROVE;
             case "REWORK" -> TransitionName.ON_REWORK;
             default -> throw new BlockedCommand(id, "UNSUPPORTED_COMMAND_KIND");
         };
+        if (review) {
+            validateQueuedReview(run, gate, entry, id, verdict);
+        } else if (entry.hasNonNull("review_execution")) {
+            throw new BlockedCommand(id, "INVALID_GATE_COMMAND");
+        }
         var node = gatePolicy.requireNode(gatePolicy.parseFlowSnapshot(run), work.nodeId());
         var intent = payload.get(GateFinalizationIntent.PAYLOAD_KEY);
         int gateUpdates = 1;
@@ -182,6 +196,32 @@ public class OwnedGateApprovalTransitions {
             throw new BlockedCommand(id, "INVALID_GATE_COMMAND");
         }
         return new PendingDecision(run, gate, attempt, node, payload, entry, route);
+    }
+
+    private void validateQueuedReview(RunEntity run, GateInstanceEntity gate, ObjectNode entry, String commandId,
+            String verdict) {
+        var storedExecution = entry.path("review_execution");
+        GateDecisionExecution execution;
+        try {
+            execution = objectMapper.treeToValue(storedExecution, GateDecisionExecution.class);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException malformed) {
+            throw new BlockedCommand(commandId, "INVALID_GATE_COMMAND");
+        }
+        if (execution == null || execution.cycleId() == null) {
+            throw new BlockedCommand(commandId, "INVALID_GATE_COMMAND");
+        }
+        var outcome = reviewOutcomes.readQueuedOutcome(gate, run, execution.cycleId());
+        var recordedRequest = json.parse(outcome.initialDecisionPayloadJson(), JsonNode.class);
+        if ("REWORK".equals(verdict) && recordedRequest instanceof ObjectNode rework) {
+            var frozen = rework.remove(GateReworkInstructionService.FROZEN_DISCUSSION_FIELD);
+            if (frozen == null || !frozen.equals(entry.path("discussion"))) {
+                throw new BlockedCommand(commandId, "INVALID_GATE_COMMAND");
+            }
+        }
+        if (!outcome.verdict().name().equals(verdict) || !execution.equals(outcome.execution())
+                || !entry.path("request").equals(recordedRequest)) {
+            throw new BlockedCommand(commandId, "INVALID_GATE_COMMAND");
+        }
     }
 
     private boolean sameVersion(JsonNode entry, String key, long version) {
