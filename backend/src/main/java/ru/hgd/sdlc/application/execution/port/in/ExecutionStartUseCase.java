@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.port.in;
 
+import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
@@ -26,6 +27,10 @@ public interface ExecutionStartUseCase {
     RunEntity resumeRun(UUID runId);
 
     RunEntity retryRun(UUID runId, User user);
+
+    RunEntity retryRunAndDispatch(UUID runId, User user, String authorization);
+
+    RunEntity retryOwnedRun(RunWork work, User user);
 
     RunEntity retryPublish(UUID runId, User user);
 

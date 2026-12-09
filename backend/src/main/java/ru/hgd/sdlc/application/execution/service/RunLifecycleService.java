@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import ru.hgd.sdlc.application.execution.RunWork;
+
 import ru.hgd.sdlc.domain.execution.RunStartFailure;
 
 import org.slf4j.Logger;
@@ -711,10 +713,15 @@ public class RunLifecycleService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public RunEntity retryRun(UUID runId, User user) {
         // per-run лок сериализует ретрай с зачисткой воркспейса и гейт-решениями
-        return runWorkflowLockService.withLock(runId, () -> retryRunLocked(runId, user));
+        return runWorkflowLockService.withLock(runId, () -> retryRunLocked(runId, user, null));
     }
 
-    private RunEntity retryRunLocked(UUID runId, User user) {
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public RunEntity retryOwnedRun(RunWork work, User user) {
+        return runWorkflowLockService.withLock(work.runId(), () -> retryRunLocked(work.runId(), user, work));
+    }
+
+    private RunEntity retryRunLocked(UUID runId, User user, RunWork work) {
         RunEntity run = getRunEntity(runId);
         requireRecoverableStart(run);
         if (run.isBenchmarkProtected()) {
@@ -736,7 +743,12 @@ public class RunLifecycleService {
         String actorId = identityPort.resolveActorId(user);
         NodeExecutionEntity failedExecution = findLatestRetryableFailedExecution(run, run.getErrorCode())
                 .orElseThrow(() -> new ConflictException("No failed node execution found for retry"));
-        runStateTxService.reserveRunForManualAiRetry(runId);
+        RunWork reservation = null;
+        if (work == null) {
+            runStateTxService.reserveRunForManualAiRetry(runId);
+        } else {
+            reservation = runStateTxService.reserveOwnedManualRetry(work);
+        }
         try {
             RevisitWorkspaceService.RevisitWorkspaceResult workspaceResult = revisitWorkspaceService.rollbackFailedExecution(
                     run, failedExecution.getId());
@@ -753,7 +765,10 @@ public class RunLifecycleService {
                                 "invalidated_node_ids", workspaceResult.invalidatedNodeIds())
                 );
             }
-            if (run.usesPerAttemptCheckpoints()) {
+            if (reservation != null) {
+                runStateTxService.queueOwnedManualRetry(reservation, failedExecution.getNodeId(), actorId,
+                        failedExecution.getAttemptNo(), failedExecution.getErrorCode(), failedExecution.getId());
+            } else if (run.usesPerAttemptCheckpoints()) {
                 runStateTxService.resetRunForManualAiRetry(
                         run.getId(), failedExecution.getNodeId(), actorId,
                         failedExecution.getAttemptNo(), failedExecution.getErrorCode(), failedExecution.getId());
@@ -764,7 +779,11 @@ public class RunLifecycleService {
             }
         } catch (RuntimeException ex) {
             try {
-                runStateTxService.releaseRunRetryReservation(runId);
+                if (reservation == null) {
+                    runStateTxService.releaseRunRetryReservation(runId);
+                } else {
+                    runStateTxService.releaseOwnedRetryReservation(reservation);
+                }
             } catch (RuntimeException releaseEx) {
                 log.warn("retry reservation cleanup failed for run_id={}", runId, releaseEx);
             }

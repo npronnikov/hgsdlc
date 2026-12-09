@@ -74,6 +74,7 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopHandler;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
+import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.NodeFailureException;
@@ -165,6 +166,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired OwnedRunStartupRecovery startupRecovery;
     @Autowired OwnedRunCrashRecovery crashRecovery;
     @Autowired OwnedRunStopService stops;
+    @Autowired RuntimeCommandService runtimeCommands;
     @SpyBean AiClarificationGateService clarifications;
     @SpyBean RevisitWorkspaceService revisitWorkspace;
     @SpyBean NodeExecutionTxService nodeTransactions;
@@ -2223,6 +2225,39 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(RunStatus.FAILED, foreign.getStatus());
         assertNull(interrupted.getExternalGateRetryReservedAt());
         assertNotNull(foreign.getExternalGateRetryReservedAt());
+    }
+
+    @Test
+    void ownedManualRetryRestoresTheFailedCheckpointAndQueuesOneNewAttempt() throws Exception {
+        flow = createOwnedAiFlow();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        var run = runRepository.findById(runId).orElseThrow();
+        var initial = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId).nodeId(queued.nodeId())
+                .nodeKind("ai").attemptNo(1).build();
+        var checkpoint = checkpoints.preparePreAttemptCheckpoint(run, initial);
+        assertTrue(nodeTransactions.recordStart(queued, new NodeExecutionTxService.AttemptPlan(initial.getId(), "ai", 1, checkpoint),
+                new NodeExecutionTxService.SessionRef("isolated-retry", null, null, null)));
+        Path readme = Path.of(run.getWorkspaceRoot()).resolve("main/README.md");
+        Files.writeString(readme, "uncommitted edit from a failed attempt");
+        nodeTransactions.markNodeExecutionFailed(runId, initial.getId(), "AGENT_EXECUTION_FAILED", "Fixture failure",
+                "node_execution_failed", Map.of());
+        state.failRun(runId, "AGENT_EXECUTION_FAILED", "Fixture failure");
+        var failed = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        var admin = userRepository.findByUsername("admin").orElseThrow();
+
+        var retried = runtimeCommands.retryOwnedRun(failed, admin);
+        assertEquals(RunStatus.QUEUED, retried.getStatus());
+        assertNull(retried.getExternalGateRetryReservedAt());
+        assertEquals("# Runtime integration test", Files.readString(readme).trim());
+        assertEquals(worker.workerId(), queue.findOwner(runId).orElseThrow());
+        assertEquals(queued.nodeId(), queue.findDispatchable(worker, runId).orElseThrow().fence().nodeId());
+        assertFalse(Boolean.TRUE.equals(attempts.findById(initial.getId()).orElseThrow().getCurrentLine()));
+        assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class, () -> runtimeCommands.retryOwnedRun(failed, admin));
+        assertEquals(1, jdbcTemplate.queryForObject("SELECT count(*) FROM audit_events WHERE run_id = ? AND event_type = 'run_retry_requested'",
+                Integer.class, runId));
     }
 
     private Identity replaceOwnedInputWorker(Identity worker) {

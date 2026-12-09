@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceReader;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceWriter;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerGateContext;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerRetry;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
@@ -37,7 +38,7 @@ import java.time.Duration;
 import java.util.UUID;
 import java.util.function.Function;
 
-public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwnerWorkspaceWriter, RunOwnerGateContext {
+public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwnerWorkspaceWriter, RunOwnerGateContext, RunOwnerRetry {
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
 
     private final RunWorkerQueueRepository queue;
@@ -114,6 +115,12 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
                 .contextSignature();
     }
 
+    @Override
+    public void retry(UUID runId, long expectedRunVersion, String authorization) {
+        exchange(runId, "retry", authorization, Void.class,
+                identity -> new WorkerRunRetryRequest(identity.workerId(), identity.incarnationId(), expectedRunVersion));
+    }
+
     private <T> T exchange(UUID runId, String operation, String authorization, Class<T> resultType,
             Function<Identity, ?> payloadFactory) {
         if (authorization == null || authorization.isBlank()) {
@@ -137,6 +144,9 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
                     .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(payload)))
                     .build();
             var response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            if (response.statusCode() == 204 && resultType == Void.class) {
+                return null;
+            }
             if (response.statusCode() == 200) {
                 return mapper.readValue(response.body(), resultType);
             }

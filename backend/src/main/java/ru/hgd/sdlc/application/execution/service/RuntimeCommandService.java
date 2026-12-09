@@ -6,9 +6,12 @@ import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceWriter;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerRetry;
 import ru.hgd.sdlc.application.execution.command.PurgeRunsBeforeCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionApproveUseCase;
@@ -39,6 +42,7 @@ import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 
@@ -83,6 +87,7 @@ public class RuntimeCommandService implements
     private final AuthorizationService authorizationService;
     private final RunCodeEditService runCodeEditService;
     private RunOwnerWorkspaceWriter ownerWorkspaceWriter;
+    private RunOwnerRetry ownerRetry;
     private RunModelPreflightUseCase runModelPreflightUseCase;
     private FailureSnapshotService failureSnapshotService;
     private GateReviewFinalizationService gateFinalizationService;
@@ -297,6 +302,40 @@ public class RuntimeCommandService implements
 
     public RunEntity retryRun(UUID runId, User user) {
         return runLifecycleService.retryRun(runId, user);
+    }
+
+    @Override
+    public RunEntity retryRunAndDispatch(UUID runId, User user, String authorization) {
+        var before = authorizationService.requireRunOperate(runId, user);
+        if (ownerRetry == null) {
+            var run = retryRun(runId, user);
+            dispatchProcessRunStep(runId);
+            return run;
+        }
+        if (before.getStatus() != RunStatus.FAILED) {
+            throw new ConflictException("Retry is allowed only for failed runs");
+        }
+        try {
+            ownerRetry.retry(runId, before.getResourceVersion(), authorization);
+        } catch (RunWorkerUnavailableException unknown) {
+            var current = authorizationService.requireRunOperate(runId, user);
+            if (current.getResourceVersion() > before.getResourceVersion() && current.getStatus() != RunStatus.FAILED) {
+                return current;
+            }
+            throw unknown;
+        }
+        return authorizationService.requireRunOperate(runId, user);
+    }
+
+    @Override
+    public RunEntity retryOwnedRun(RunWork work, User user) {
+        authorizationService.requireRunOperate(work.runId(), user);
+        return runLifecycleService.retryOwnedRun(work, user);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOwnerRetry(RunOwnerRetry ownerRetry) {
+        this.ownerRetry = ownerRetry;
     }
 
     public RunEntity retryPublish(UUID runId, User user) {

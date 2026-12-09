@@ -1334,11 +1334,26 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void reserveRunForManualAiRetry(UUID runId) {
-        RunEntity run = getRun(runId);
+        reserveManualRetry(getRun(runId));
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunWork reserveOwnedManualRetry(RunWork work) {
+        if (!workerQueue.lockForTransition(work, RunStatus.FAILED)) {
+            throw new ConflictException("Run changed before manual retry");
+        }
+        var run = getRun(work.runId());
+        reserveManualRetry(run);
+        runRepository.flush();
+        return new RunWork(work.runId(), work.workerId(), work.incarnationId(), run.getResourceVersion(),
+                work.nodeId(), work.attemptId());
+    }
+
+    private void reserveManualRetry(RunEntity run) {
         if (run.getStatus() != RunStatus.FAILED || run.getExternalGateRetryReservedAt() != null) {
             throw new ConflictException("Run is unavailable for retry");
         }
-        externalGateBindingRepository.assertRunAdaptersAvailable(runId);
+        externalGateBindingRepository.assertRunAdaptersAvailable(run.getId());
         run.setExternalGateRetryReservedAt(clockPort.now());
         runRepository.save(run);
     }
@@ -1392,7 +1407,28 @@ public class RunStateTxService {
             String errorCode,
             UUID failedExecutionId
     ) {
-        RunEntity run = getRun(runId);
+        return resetRunForManualRetry(getRun(runId), nodeId, actorId, previousAttemptNo, errorCode, failedExecutionId,
+                RunStatus.RUNNING);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity queueOwnedManualRetry(RunWork reserved, String nodeId, String actorId, int previousAttemptNo,
+            String errorCode, UUID failedExecutionId) {
+        if (!workerQueue.lockForTransition(reserved, RunStatus.FAILED)) {
+            throw new ConflictException("Run changed during manual retry");
+        }
+        var run = getRun(reserved.runId());
+        if (run.getExternalGateRetryReservedAt() == null) {
+            throw new ConflictException("The manual retry reservation no longer exists");
+        }
+        run.setQueuedAt(clockPort.now());
+        run.setQueuedReason("manual_retry");
+        return resetRunForManualRetry(run, nodeId, actorId, previousAttemptNo, errorCode, failedExecutionId, RunStatus.QUEUED);
+    }
+
+    private RunEntity resetRunForManualRetry(RunEntity run, String nodeId, String actorId, int previousAttemptNo,
+            String errorCode, UUID failedExecutionId, RunStatus status) {
+        UUID runId = run.getId();
         externalGateBindingRepository.assertRunAdaptersAvailable(runId);
         if (run.usesPerAttemptCheckpoints()) {
             if (failedExecutionId == null) {
@@ -1409,7 +1445,7 @@ public class RunStateTxService {
             failed.setCurrentLine(false);
             nodeExecutionRepository.save(failed);
         }
-        run.setStatus(RunStatus.RUNNING);
+        run.setStatus(status);
         run.setCurrentNodeId(nodeId);
         run.setErrorCode(null);
         run.setErrorMessage(null);

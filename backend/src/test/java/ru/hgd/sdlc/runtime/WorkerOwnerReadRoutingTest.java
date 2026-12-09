@@ -43,6 +43,7 @@ import ru.hgd.sdlc.application.execution.service.RuntimeQueryService;
 import ru.hgd.sdlc.application.execution.service.RunCodeEditService;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.GateReviewCommentService;
 import ru.hgd.sdlc.application.execution.service.GateReviewQueryService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
@@ -265,7 +266,8 @@ class WorkerOwnerReadRoutingTest {
         when(session.canAccessOwnedWorkspace()).thenReturn(true);
         var registry = new StaticListableBeanFactory(Map.of("registration", session));
         var endpoint = new WorkerRunWorkspaceController(registry.getBeanProvider(WorkerRegistrationSession.class), queue,
-                queries, commands, registry.getBeanProvider(RunActivityRegistry.class), gates, reviews);
+                queries, commands, registry.getBeanProvider(RunActivityRegistry.class), gates, reviews,
+                registry.getBeanProvider(OwnedRunDispatcher.class));
         var mvc = MockMvcBuilders.standaloneSetup(endpoint)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
@@ -329,7 +331,8 @@ class WorkerOwnerReadRoutingTest {
         var registry = new StaticListableBeanFactory(Map.of("registration", session, "writers", writers));
         ReflectionTestUtils.setField(commands, "gates", gates);
         var endpoint = new WorkerRunWorkspaceController(registry.getBeanProvider(WorkerRegistrationSession.class), queue,
-                queries, commands, registry.getBeanProvider(RunActivityRegistry.class), gates, reviews);
+                queries, commands, registry.getBeanProvider(RunActivityRegistry.class), gates, reviews,
+                registry.getBeanProvider(OwnedRunDispatcher.class));
         var mvc = MockMvcBuilders.standaloneSetup(endpoint)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler()).build();

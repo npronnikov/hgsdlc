@@ -14,18 +14,23 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.NodeLogSource;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 @RestController
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
@@ -37,11 +42,12 @@ public class WorkerRunWorkspaceController {
     private final ObjectProvider<RunActivityRegistry> activities;
     private final ExecutionGateInstanceRepository gates;
     private final ExecutionGateReviewUseCase reviews;
+    private final ObjectProvider<OwnedRunDispatcher> dispatcher;
 
     public WorkerRunWorkspaceController(ObjectProvider<WorkerRegistrationSession> registration,
             RunWorkerQueueRepository queue, ExecutionQueryUseCase queries, ExecutionCommandUseCase commands,
             ObjectProvider<RunActivityRegistry> activities, ExecutionGateInstanceRepository gates,
-            ExecutionGateReviewUseCase reviews) {
+            ExecutionGateReviewUseCase reviews, ObjectProvider<OwnedRunDispatcher> dispatcher) {
         this.registration = registration;
         this.queue = queue;
         this.queries = queries;
@@ -49,12 +55,13 @@ public class WorkerRunWorkspaceController {
         this.activities = activities;
         this.gates = gates;
         this.reviews = reviews;
+        this.dispatcher = dispatcher;
     }
 
     @PostMapping(WorkerRunWorkspaceRequest.PATH + "{operation:tree|changes|diff|file|file-raw|artifact|node-log|gate-changes|gate-diff}")
     ResponseEntity<?> read(@PathVariable UUID runId, @PathVariable String operation, @RequestBody WorkerRunWorkspaceRequest request,
             @AuthenticationPrincipal User actor) {
-        if (!isCurrentOwner(runId, request.workerId(), request.incarnationId(), actor)) {
+        if (findOwnedRun(runId, request.workerId(), request.incarnationId(), actor).isEmpty()) {
             return staleOwner();
         }
         return ResponseEntity.ok(switch (operation) {
@@ -76,27 +83,20 @@ public class WorkerRunWorkspaceController {
     @PostMapping(WorkerRunWorkspaceRequest.PATH + "save-file")
     ResponseEntity<SaveRunFileResult> saveFile(@PathVariable UUID runId, @RequestBody WorkerRunFileEditRequest request,
             @AuthenticationPrincipal User actor) {
-        if (!isCurrentOwner(runId, request.workerId(), request.incarnationId(), actor)) {
+        if (findOwnedRun(runId, request.workerId(), request.incarnationId(), actor).isEmpty()) {
             return staleOwner();
         }
         if (request.content() == null) {
             throw new ValidationException("content is required");
         }
-        var writers = activities.getIfAvailable();
-        if (writers == null) {
-            throw new RunWorkerUnavailableException("The assigned Run worker is unavailable");
-        }
-        try (var writer = writers.enterWriter(runId)) {
-            return ResponseEntity.ok(commands.saveRunFile(runId, request.path(), request.content(), request.baseHash(), actor));
-        } catch (RunActivityRegistry.RunStoppingException stopped) {
-            throw new ConflictException("workspace_busy: Run is stopping");
-        }
+        return withWriter(runId, () -> ResponseEntity.ok(
+                commands.saveRunFile(runId, request.path(), request.content(), request.baseHash(), actor)));
     }
 
     @PostMapping(WorkerRunWorkspaceRequest.PATH + "confirm-gate-context")
     ResponseEntity<WorkerGateContextRequest.Confirmation> confirmGateContext(@PathVariable UUID runId,
             @RequestBody WorkerGateContextRequest request, @AuthenticationPrincipal User actor) {
-        if (!isCurrentOwner(runId, request.workerId(), request.incarnationId(), actor)) {
+        if (findOwnedRun(runId, request.workerId(), request.incarnationId(), actor).isEmpty()) {
             return staleOwner();
         }
         if (request.gateId() == null) {
@@ -107,7 +107,36 @@ public class WorkerRunWorkspaceController {
                 reviews.confirmCommentContext(gateId, request.selection(), actor)));
     }
 
-    private boolean isCurrentOwner(UUID runId, String workerId, UUID incarnationId, User actor) {
+    @PostMapping(WorkerRunWorkspaceRequest.PATH + "retry")
+    ResponseEntity<Void> retry(@PathVariable UUID runId, @RequestBody WorkerRunRetryRequest request,
+            @AuthenticationPrincipal User actor) {
+        var owned = findOwnedRun(runId, request.workerId(), request.incarnationId(), actor);
+        if (owned.isEmpty()) return staleOwner();
+        var work = owned.get().fence();
+        if (request.expectedRunVersion() == null) {
+            throw new ValidationException("The expected Run version is required");
+        }
+        if (owned.get().status() != RunStatus.FAILED || work.resourceVersion() != request.expectedRunVersion()) {
+            throw new ConflictException("Run changed before manual retry");
+        }
+        withWriter(runId, () -> commands.retryOwnedRun(work, actor));
+        dispatcher.ifAvailable(owner -> owner.wake(new Identity(work.workerId(), work.incarnationId()), runId));
+        return ResponseEntity.noContent().build();
+    }
+
+    private <T> T withWriter(UUID runId, Supplier<T> action) {
+        var writers = activities.getIfAvailable();
+        if (writers == null) {
+            throw new RunWorkerUnavailableException("The assigned Run worker is unavailable");
+        }
+        try (var writer = writers.enterWriter(runId)) {
+            return action.get();
+        } catch (RunActivityRegistry.RunStoppingException stopped) {
+            throw new ConflictException("workspace_busy: Run is stopping");
+        }
+    }
+
+    private Optional<OwnedRun> findOwnedRun(UUID runId, String workerId, UUID incarnationId, User actor) {
         if (actor == null) {
             throw new AccessDeniedException("A user credential is required for worker I/O");
         }
@@ -120,7 +149,7 @@ public class WorkerRunWorkspaceController {
         }
         var identity = new Identity(workerId, incarnationId);
         return identity.equals(session.identity()) && session.canAccessOwnedWorkspace()
-                && queue.findOwnedRun(identity, runId).isPresent();
+                ? queue.findOwnedRun(identity, runId) : Optional.empty();
     }
 
     private UUID requireOwnedGate(UUID runId, UUID gateId) {
