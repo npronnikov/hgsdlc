@@ -3,6 +3,8 @@ package ru.hgd.sdlc.runtime;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -29,6 +31,14 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeAdapter;
+import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
+import ru.hgd.sdlc.adapters.plugin.shared.MacOsProcessGroups;
+import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
@@ -48,9 +58,11 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.NodeFailureException;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
+import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.project.service.ProjectLaunchProfileService;
 import ru.hgd.sdlc.application.settings.mcp.CreateMcpServerSettingCommand;
 import ru.hgd.sdlc.application.settings.mcp.McpSettingsService;
@@ -60,6 +72,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
+import ru.hgd.sdlc.support.AcpShellFixture;
 
 import java.io.ByteArrayOutputStream;
 import java.net.URI;
@@ -80,6 +93,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -125,6 +139,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired OwnedRunWorkspacePreparation preparation;
     @SpyBean NodeExecutionTxService nodeTransactions;
     @Autowired CheckpointService checkpoints;
+    @Autowired RunWorkspacePaths workspacePaths;
     @Autowired AutowireCapableBeanFactory beans;
     @Autowired PlatformTransactionManager transactions;
     @Autowired ApiKeyCommandUseCase apiKeys;
@@ -537,33 +552,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @ParameterizedTest
     @EnumSource(StartOutcome.class)
     void acpPromptRequiresTheExactCommittedAttempt(StartOutcome outcome) throws Exception {
-        flow = createPublishedFlow("owned-ai-start", """
-                id: owned-ai-start
-                version: "1.0"
-                canonical_name: owned-ai-start@1.0
-                title: Owned AI start
-                status: published
-                start_node_id: build
-                nodes:
-                  - id: build
-                    title: Build
-                    type: ai
-                    routing_type: static
-                    instruction: Prepare the change.
-                    execution_context: []
-                    produced_artifacts: []
-                    expected_mutations: []
-                    on_success:
-                      transition: complete
-                    on_failure:
-                      transition: complete
-                  - id: complete
-                    title: Complete
-                    type: terminal
-                    execution_context: []
-                    produced_artifacts: []
-                    expected_mutations: []
-                """, "build").getCanonicalName();
+        flow = createOwnedAiFlow();
         var worker = registerWorker("worker-1", "compatible", 17);
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
         var created = queue.findOwnedRun(worker, runId).orElseThrow().fence();
@@ -649,6 +638,115 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             assertFalse(discarded.get());
             assertEquals(1, count("node_executions"));
         }
+    }
+
+    @Test
+    @EnabledOnOs(OS.MAC)
+    void nativeAcpPeerReceivesPromptOnlyAfterItsAttemptCommits() throws Exception {
+        flow = createOwnedAiFlow();
+        Path peer = tempDir.resolve("acp-commit-peer");
+        settingsService.updateRuntimeAgentLaunchCommand("qwen", AcpShellFixture.command(peer, "prompt-ok"), "test");
+
+        var worker = new Identity("worker-1", UUID.randomUUID());
+        UUID instanceId = UUID.randomUUID();
+        Path volume = Files.createDirectories(tempDir.resolve("worker-pvc").resolve(worker.workerId())).toRealPath();
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), instanceId.toString());
+        try (var lease = WorkerWorkspaceLease.acquire(volume, instanceId, worker.workerId())) {
+            var tickets = new LaunchTicketStore(lease.launchDirectory(), instanceId, worker.workerId(), objectMapper);
+            var processes = new WorkerRunProcesses(lease, instanceId, worker,
+                    new ManagedProcessController(tickets, new MacOsProcessGroups(tickets)));
+            var registration = new WorkerRegistrationSession(worker, URI.create("http://worker-1:8080/internal"),
+                    volume.toString(), "compatible", registry, () -> 2, lease::isHeld, processes::previousWritersGone);
+            registration.registerStarting();
+            jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = 17 WHERE worker_id = ?", worker.workerId());
+            processes.recoverPreviousLaunches(Duration.ofSeconds(4));
+            assertTrue(registration.publishReady(17));
+
+            var launcher = new AcpProcessLauncher(settingsService, objectMapper, processes);
+            var manager = new AcpProcessManager(settingsService, workspacePaths, runRepository, objectMapper,
+                    event -> {}, launcher, Duration.ofSeconds(2));
+            beans.autowireBean(manager);
+            UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+            try {
+                assertNativePromptOrder(peer, worker, registration, processes, manager, runId);
+            } finally {
+                manager.stop(runId, "test finished");
+                AcpShellFixture.cleanup(peer);
+            }
+            assertTrue(tickets.readAll().isEmpty());
+        }
+    }
+
+    private void assertNativePromptOrder(Path peer, Identity worker, WorkerRegistrationSession registration,
+            WorkerRunProcesses processes, AcpProcessManager manager, UUID runId) throws Exception {
+        var created = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        assertTrue(preparation.prepare(created));
+        var run = runRepository.findById(runId).orElseThrow();
+        var node = objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class).getNodes().getFirst();
+        var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                .nodeId(node.getId()).nodeKind("ai").attemptNo(1).build();
+        var root = Path.of(run.getWorkspaceRoot());
+        Path prompt = Files.writeString(root.resolve(".hgsdlc/fixture-prompt.md"), "Check this change.");
+        var request = new AcpRuntimePort.NodeTurnRequest(run, node, attempt, "qwen", root, prompt,
+                root.resolve(".hgsdlc/logs/agent.stdout.log"), root.resolve(".hgsdlc/logs/agent.stderr.log"),
+                "fixture-model", run.getAiSessionMode(), null, null, null, null, List.of(), Map.of(), "");
+
+        var adapter = spy(new AcpRuntimeAdapter(manager, settingsService, objectMapper));
+        doAnswer(call -> {
+            assertEquals(List.of("initialize", "session/new"), acpMethods(peer));
+            assertEquals("RUNNING", runRepository.findById(runId).orElseThrow().getStatus().name());
+            assertEquals("fixture-session", jdbcTemplate.queryForObject(
+                    "SELECT agent_session_id FROM node_executions WHERE id = ?", String.class, attempt.getId()));
+            return call.callRealMethod();
+        }).when(adapter).prompt(any());
+        var starter = new OwnedAcpAttemptStart(adapter, nodeTransactions, preparation, checkpoints);
+        var started = new AtomicReference<OwnedAcpAttemptStart.StartedTurn>();
+        var dispatcher = new OwnedRunDispatcher(worker, queue, registration::acceptsWork, Runnable::run,
+                work -> started.set(starter.execute(work.fence(), request).orElseThrow()),
+                stopped -> fail("Run was not stopped"), processes.activities());
+
+        dispatcher.wake(runId);
+        assertEquals("end_turn", started.get().result().stopReason());
+        assertEquals(List.of("initialize", "session/new", "qwen/status/session/tasks", "session/prompt",
+                "qwen/status/session/tasks"), acpMethods(peer));
+    }
+
+    private List<String> acpMethods(Path peer) throws Exception {
+        List<String> methods = new java.util.ArrayList<>();
+        for (String line : Files.readAllLines(peer.resolve("requests.jsonl"))) {
+            methods.add(objectMapper.readTree(line).path("method").asText());
+        }
+        return methods;
+    }
+
+    private String createOwnedAiFlow() throws Exception {
+        return createPublishedFlow("owned-ai-start", """
+                id: owned-ai-start
+                version: "1.0"
+                canonical_name: owned-ai-start@1.0
+                title: Owned AI start
+                status: published
+                start_node_id: build
+                nodes:
+                  - id: build
+                    title: Build
+                    type: ai
+                    routing_type: static
+                    instruction: Prepare the change.
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success:
+                      transition: complete
+                    on_failure:
+                      transition: complete
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """, "build").getCanonicalName();
     }
 
     enum StartOutcome { COMMITTED, COMMIT_ACK_LOST, ROLLED_BACK, STOPPED }
