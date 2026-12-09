@@ -212,7 +212,8 @@ public class HumanTakeoverService {
                         command.comment(),
                         takeoverMode,
                         repositoryStates,
-                        runScopeBaseline
+                        runScopeBaseline,
+                        command.ownerRequestId()
                 ),
                 actorId,
                 startedAuditPayload
@@ -337,6 +338,9 @@ public class HumanTakeoverService {
                 remoteHeadSha,
                 repositoryCompletions
         );
+        if (command.ownerRequestId() != null) {
+            completedPayload.put(TakeoverReplyRecovery.COMPLETION_REQUEST_ID, command.ownerRequestId().toString());
+        }
         Map<String, Object> completionAuditPayload = jsonPayloads.mapOf(
                 "takeover_branch", metadata.branch(),
                 "takeover_base_head_sha", metadata.baseHeadSha(),
@@ -642,10 +646,12 @@ public class HumanTakeoverService {
             String comment,
             String takeoverMode,
             List<TakeoverRepositoryState> repositoryStates,
-            List<RunScopeChangeEntry> runScopeBaseline
+            List<RunScopeChangeEntry> runScopeBaseline,
+            UUID ownerRequestId
     ) {
         Map<String, Object> payload = new LinkedHashMap<>(existingPayload);
-        payload.put("takeover_session_id", UUID.randomUUID().toString());
+        var sessionId = ownerRequestId == null ? UUID.randomUUID() : ownerRequestId;
+        payload.put(TakeoverReplyRecovery.SESSION_ID, sessionId.toString());
         payload.put("takeover_branch", branch);
         payload.put("takeover_base_head_sha", baseHeadSha);
         payload.put("takeover_remote_name", remoteName);
@@ -668,7 +674,8 @@ public class HumanTakeoverService {
     }
 
     private void resetTakeoverSessionMetadata(Map<String, Object> payload) {
-        payload.remove("takeover_session_id");
+        payload.remove(TakeoverReplyRecovery.SESSION_ID);
+        payload.remove(TakeoverReplyRecovery.COMPLETION_REQUEST_ID);
         payload.remove("takeover_branch");
         payload.remove("takeover_base_head_sha");
         payload.remove("takeover_repository_base_head_shas");

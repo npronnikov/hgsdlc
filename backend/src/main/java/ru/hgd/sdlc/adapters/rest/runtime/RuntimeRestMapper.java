@@ -537,6 +537,7 @@ public class RuntimeRestMapper {
         Object workerCommands = payload.remove("worker_commands");
         payload.remove("finalization_intent");
         payload.remove("confirmed_comment_contexts");
+        payload.remove("takeover_completion_request_id");
         UUID latestCommand = null;
         if (workerCommands instanceof List<?> entries && !entries.isEmpty()
                 && entries.getLast() instanceof Map<?, ?> entry && entry.get("command_id") instanceof String id) {

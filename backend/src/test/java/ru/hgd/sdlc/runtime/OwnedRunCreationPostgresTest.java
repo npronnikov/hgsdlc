@@ -1207,9 +1207,11 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         long version = ((Number) opened.get("resource_version")).longValue();
         var original = objectMapper.readTree(opened.get("payload_json").toString());
         var actor = userRepository.findByUsername("admin").orElseThrow();
+        var startRequest = UUID.randomUUID();
         var started = runtimeCommands.startOwnedTakeover(queue.findOwnedRun(owner, runId).orElseThrow().fence(),
-                gateId, new StartTakeoverCommand(version, null, "local"), actor);
+                gateId, new StartTakeoverCommand(version, null, "local", startRequest), actor);
         assertEquals(RunStatus.HUMAN_TAKEOVER, started.run().getStatus());
+        assertEquals(startRequest.toString(), gatePayload(gateId).path("takeover_session_id").asText());
 
         Path repo = Path.of(started.run().getWorkspaceRoot(), "main");
         Files.writeString(repo.resolve("takeover.txt"), "first change");
@@ -1218,11 +1220,14 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 "commit", "-m", "Change during takeover");
         String head = runFixtureCommand(repo, "git", "rev-parse", "HEAD");
         Files.writeString(repo.resolve("takeover.txt"), "worktree edit after commit");
+        var completionRequest = UUID.randomUUID();
         var returned = runtimeCommands.completeOwnedTakeover(queue.findOwnedRun(owner, runId).orElseThrow().fence(),
                 gateId, new CompleteTakeoverCommand(started.gate().getResourceVersion(), null, null, true,
-                        TakeoverCompletionMode.RETURN_TO_GATE), actor);
+                        TakeoverCompletionMode.RETURN_TO_GATE, completionRequest), actor);
         assertEquals(RunStatus.WAITING_GATE, returned.run().getStatus());
-        var review = objectMapper.readTree(returned.gate().getPayloadJson());
+        var review = gatePayload(gateId);
+        assertEquals(startRequest.toString(), review.path("takeover_session_id").asText());
+        assertEquals(completionRequest.toString(), review.path("takeover_completion_request_id").asText());
         assertEquals(original.path("review_base_head_shas"), review.path("review_base_head_shas"));
         assertEquals(head, review.path("review_head_shas").path("main").asText());
         assertNotEquals(original.path("review_tree_shas"), review.path("review_tree_shas"));

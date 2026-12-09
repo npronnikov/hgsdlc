@@ -8,6 +8,9 @@ import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
 import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
@@ -27,6 +30,18 @@ import java.util.UUID;
 
 class RuntimeRestMapperTest {
     private final RuntimeRestMapper mapper = new RuntimeRestMapper(new ObjectMapper());
+
+    @Test
+    void gateSummaryRetainsPublicTakeoverFieldsAndOmitsTheInternalRequestProof() {
+        var gate = GateInstanceEntity.builder().gateKind(GateKind.HUMAN_APPROVAL).status(GateStatus.APPROVED)
+                .payloadJson("""
+                        {"takeover_session_id":"session","takeover_completion_mode":"approve_and_continue",
+                         "takeover_completion_request_id":"internal-request"}
+                        """).build();
+
+        Assertions.assertEquals(Map.of("takeover_session_id", "session", "takeover_completion_mode", "approve_and_continue"),
+                mapper.toGateSummaryResponse(gate).payload());
+    }
 
     @Test
     void mapsExplicitReturnToGateCompletionMode() {

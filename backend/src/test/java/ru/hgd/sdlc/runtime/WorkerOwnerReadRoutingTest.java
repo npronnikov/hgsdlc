@@ -44,6 +44,8 @@ import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 import ru.hgd.sdlc.application.execution.service.RuntimeQueryService;
+import ru.hgd.sdlc.application.execution.service.TakeoverReplyRecovery;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.service.RunPrStateService;
 import ru.hgd.sdlc.application.execution.service.RunCodeEditService;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
@@ -450,6 +452,7 @@ class WorkerOwnerReadRoutingTest {
                 assertEquals(owner.incarnationId().toString(), body.path("incarnation_id").asText());
                 assertEquals(gateId.toString(), body.path("gate_id").asText());
                 assertEquals(3L, body.path("command").path("expectedGateVersion").asLong());
+                UUID.fromString(body.path("command").path("ownerRequestId").asText());
                 byte[] result = mapper.writeValueAsBytes(new TakeoverResult(
                         gateId, gate.getStatus(), gate.getResourceVersion(), RunStatus.HUMAN_TAKEOVER));
                 exchange.sendResponseHeaders(200, result.length);
@@ -463,7 +466,9 @@ class WorkerOwnerReadRoutingTest {
         when(authorization.requireGateRespond(gateId, actor)).thenReturn(gate);
         var local = mock(GateDecisionService.class);
         ReflectionTestUtils.setField(commands, "gateDecisionService", local);
-        ReflectionTestUtils.setField(commands, "ownerTakeover", new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper));
+        ReflectionTestUtils.invokeMethod(commands, "configureOwnerTakeover",
+                new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper),
+                new TakeoverReplyRecovery(authorization, new JsonPayloads(mapper)));
         var controller = new RuntimeController(commands, queries, new RuntimeRestMapper(mapper), authorization,
                 mapper, null, null, null, null, null);
         var mvc = MockMvcBuilders.standaloneSetup(controller)
