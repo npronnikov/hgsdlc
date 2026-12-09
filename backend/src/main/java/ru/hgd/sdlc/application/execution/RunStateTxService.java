@@ -1615,16 +1615,62 @@ public class RunStateTxService {
         if (RunStartFailure.isNonRecoverable(run.getErrorCode())) {
             throw new ConflictException("Run start failed; create a new Run instead of recovery");
         }
-        externalGateBindingRepository.assertRunAdaptersAvailable(runId);
-        run.setStatus(RunStatus.RUNNING);
+        return recordCrashRecovery(run, actorId, RunStatus.RUNNING, null);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean queueRecoveredOwnedRun(RunWork work, RevisitWorkspaceService.RevisitCheckpoint checkpoint,
+            String actorId) {
+        var run = getRun(work.runId());
+        if (run.getStatus() != RunStatus.CRASHED || run.getResourceVersion() != work.resourceVersion()) {
+            return false;
+        }
+        creationGuard.check(run.getProjectId(), run.getTargetBranch(), run.isDebugMode(), run.getLaunchSource());
+        if (!workerQueue.lockForTransition(work, RunStatus.CRASHED)) {
+            return false;
+        }
+        if (run.getClearedAt() != null || run.isDebugMode() || RunStartFailure.isNonRecoverable(run.getErrorCode())) {
+            throw new ConflictException("Run is unavailable for crash recovery");
+        }
+        var interrupted = Optional.ofNullable(work.attemptId())
+                .flatMap(id -> nodeExecutionRepository.findByIdAndRunId(id, work.runId()))
+                .filter(row -> row.getStatus() == NodeExecutionStatus.CRASHED
+                        && Boolean.TRUE.equals(row.getCurrentLine()));
+        if (checkpoint != null) {
+            var attempt = interrupted.orElseThrow(() -> new ConflictException("Interrupted attempt changed during recovery"));
+            if (!checkpoint.executionId().equals(attempt.getId()) || checkpoint.version() != attempt.getResourceVersion()
+                    || !checkpoint.targetNodeId().equals(work.nodeId())
+                    || !Objects.equals(checkpoint.preAttemptSha(), attempt.getPreAttemptSha())
+                    || !Objects.equals(checkpoint.checkpointRef(), attempt.getCheckpointRef())) {
+                throw new ConflictException("Attempt checkpoint changed during recovery");
+            }
+        } else if (interrupted.filter(row -> NodeKind.AI.equals(row.getNodeKind())
+                || NodeKind.COMMAND.equals(row.getNodeKind())).isPresent()) {
+            throw new ConflictException("Interrupted attempt checkpoint is required");
+        }
+        interrupted.ifPresent(attempt -> {
+            attempt.setCurrentLine(false);
+            nodeExecutionRepository.save(attempt);
+        });
+        recordCrashRecovery(run, actorId, RunStatus.QUEUED, interrupted.map(NodeExecutionEntity::getId).orElse(null));
+        return true;
+    }
+
+    private RunEntity recordCrashRecovery(RunEntity run, String actorId, RunStatus nextStatus, UUID interruptedAttempt) {
+        externalGateBindingRepository.assertRunAdaptersAvailable(run.getId());
+        run.setStatus(nextStatus);
+        if (nextStatus == RunStatus.QUEUED) {
+            run.setQueuedAt(clockPort.now());
+            run.setQueuedReason(null);
+        }
         run.setFinishedAt(null);
         run.setErrorCode(null);
         run.setErrorMessage(null);
         runRepository.save(run);
         syncScheduleLastRunStatus(run);
         appendAuditInternal(
-                runId,
-                null,
+                run.getId(),
+                interruptedAttempt,
                 null,
                 AuditEvent.RUN_CRASH_RECOVERY_REQUESTED,
                 ActorType.HUMAN,

@@ -153,7 +153,7 @@ public class RevisitWorkspaceService {
                 operationRoot, target.getNodeId(), frozen);
     }
 
-    private void requireWorkspace(RunEntity run) {
+    public void requireWorkspace(RunEntity run) {
         if (!Files.isDirectory(runWorkspacePaths.resolveRunWorkspaceRoot(run))) {
             throw new ConflictException("WORKSPACE_MISSING: run workspace is absent");
         }

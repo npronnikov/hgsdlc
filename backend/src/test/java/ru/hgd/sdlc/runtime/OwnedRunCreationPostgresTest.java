@@ -55,6 +55,8 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
+import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
@@ -63,6 +65,7 @@ import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.NodeFailureException;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
+import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.project.service.ProjectLaunchProfileService;
 import ru.hgd.sdlc.application.settings.mcp.CreateMcpServerSettingCommand;
@@ -139,6 +142,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @SpyBean RunStateTxService state;
     @Autowired OwnedRunWorkspacePreparation preparation;
     @Autowired OwnedRunStartupRecovery startupRecovery;
+    @Autowired OwnedRunCrashRecovery crashRecovery;
+    @SpyBean RevisitWorkspaceService revisitWorkspace;
     @SpyBean NodeExecutionTxService nodeTransactions;
     @Autowired CheckpointService checkpoints;
     @Autowired RunWorkspacePaths workspacePaths;
@@ -696,6 +701,68 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     AND event_type IN ('node_execution_succeeded', 'transition_applied')
                     """, Integer.class, runId, attemptId));
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void manualRecoveryRestoresTheExactCrashedAttemptUnlessStopWins(boolean stopDuringRestore) throws Exception {
+        flow = createOwnedAiFlow();
+        var originalWorker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(originalWorker, runId).orElseThrow().fence()));
+        var queued = queue.findOwnedRun(originalWorker, runId).orElseThrow().fence();
+        var run = runRepository.findById(runId).orElseThrow();
+        var initial = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId).nodeId(queued.nodeId())
+                .nodeKind("ai").attemptNo(1).build();
+        var checkpoint = checkpoints.preparePreAttemptCheckpoint(run, initial);
+        assertTrue(nodeTransactions.recordStart(queued, new NodeExecutionTxService.AttemptPlan(
+                initial.getId(), "ai", 1, checkpoint),
+                new NodeExecutionTxService.SessionRef("isolated-before-crash", null, null, null)));
+        Path readme = Path.of(run.getWorkspaceRoot()).resolve("main/README.md");
+        Files.writeString(readme, "uncommitted edit from the interrupted attempt");
+
+        var registration = registry.findByWorkerId(originalWorker.workerId()).orElseThrow().registration();
+        var replacement = new Identity(originalWorker.workerId(), UUID.randomUUID());
+        var session = new WorkerRegistrationSession(replacement, registration.endpoint(), registration.workspaceRoot(),
+                registration.executionProfileKey(), registry, () -> 2, () -> true, () -> true);
+        session.registerStarting();
+        jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = 17 WHERE worker_id = ?",
+                replacement.workerId());
+        assertTrue(session.publishReady(17, startupRecovery::reconcileBeforeReady));
+        var crashed = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
+        var admin = userRepository.findByUsername("admin").orElseThrow();
+        var activities = new RunActivityRegistry();
+        if (stopDuringRestore) {
+            doAnswer(call -> {
+                mockMvc.perform(post("/api/runs/{runId}/cancel", runId).header("Authorization", "Bearer " + token))
+                        .andExpect(status().isAccepted());
+                return call.callRealMethod();
+            }).when(revisitWorkspace).restoreCheckpoint(any(), any());
+            assertFalse(crashRecovery.recover(crashed, admin, activities));
+            assertEquals("STOPPING", runRepository.findById(runId).orElseThrow().getStatus().name());
+            return;
+        }
+
+        assertTrue(crashRecovery.recover(crashed, admin, activities));
+        assertEquals("# Runtime integration test", Files.readString(readme).trim());
+        assertFalse(crashRecovery.recover(crashed, admin, activities));
+        verify(revisitWorkspace).restoreCheckpoint(any(), any());
+        var recovered = runRepository.findById(runId).orElseThrow();
+        assertEquals("QUEUED", recovered.getStatus().name());
+        assertEquals("build", recovered.getCurrentNodeId());
+        assertEquals("CRASHED", jdbcTemplate.queryForObject(
+                "SELECT status FROM node_executions WHERE id = ?", String.class, initial.getId()));
+        assertEquals(1, jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE run_id = ? AND event_type = 'run_crash_recovery_requested'
+                """, Integer.class, runId));
+        var second = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId).nodeId(queued.nodeId())
+                .nodeKind("ai").attemptNo(2).build();
+        var secondCheckpoint = checkpoints.preparePreAttemptCheckpoint(recovered, second);
+        assertTrue(nodeTransactions.recordStart(queue.findOwnedRun(replacement, runId).orElseThrow().fence(),
+                new NodeExecutionTxService.AttemptPlan(second.getId(), "ai", 2, secondCheckpoint),
+                new NodeExecutionTxService.SessionRef("isolated-after-crash", null, null, null)));
+        assertEquals("isolated-after-crash", jdbcTemplate.queryForObject(
+                "SELECT agent_session_id FROM node_executions WHERE id = ?", String.class, second.getId()));
     }
 
     @Test
