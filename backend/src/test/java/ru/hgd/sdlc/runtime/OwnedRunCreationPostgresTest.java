@@ -811,6 +811,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
                 .nodeId(queued.nodeId()).nodeKind("ai").attemptNo(1).build();
         var acp = mock(AcpRuntimePort.class);
+        boolean repairRequested = expected == AiSummaryOutcome.REPAIRED || expected == AiSummaryOutcome.REPAIR_STOP_UNCONFIRMED;
         when(acp.prepareNodeTurn(any())).thenAnswer(call -> new AcpPreparedTurn("summary-session", null, () -> {
             if (expected == AiSummaryOutcome.STOPPED) {
                 try {
@@ -823,14 +824,31 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             if (expected == AiSummaryOutcome.PROMPT_FAILED) {
                 throw new AcpRuntimeException("TRANSIENT_AGENT_ERROR", "Prompt failed after durable attempt start");
             }
-            String actions = expected == AiSummaryOutcome.INVALID ? "true" : "[\"generated output\"]";
+            boolean invalid = expected == AiSummaryOutcome.INVALID || repairRequested;
+            String actions = invalid ? "true" : "[\"generated output\"]";
             return new AcpTurnResult("summary-session", null, "end_turn", """
                     STEP_SUMMARY:
                     ```json
                     {"step_id":"build","attempt":1,"status":"success","actions":%s}
                     ```
                     """.formatted(actions));
-        }, () -> {}));
+        }, () -> {}, () -> {}, repairRequested ? turn -> {
+            assertEquals(2, turn.turnNo());
+            assertTrue(turn.reply().contains("step-summary.json"));
+            return new AcpPreparedTurn("summary-session", null, () -> {
+                assertEquals("RUNNING", runRepository.findById(runId).orElseThrow().getStatus().name());
+                assertEquals(1, count("node_executions"));
+                if (expected == AiSummaryOutcome.REPAIR_STOP_UNCONFIRMED) {
+                    throw new AcpRuntimeException("ACP_COMPLETION_STOP_UNCONFIRMED", "The correction still has writers");
+                }
+                return new AcpTurnResult("summary-session", null, "end_turn", """
+                        STEP_SUMMARY:
+                        ```json
+                        {"step_id":"build","attempt":1,"status":"success","actions":["corrected output"]}
+                        ```
+                        """);
+            }, () -> {});
+        } : null));
         doCallRealMethod().when(acp).prompt(any());
         var starter = new OwnedAcpAttemptStart(acp, nodeTransactions, preparation, checkpoints);
 
@@ -841,21 +859,29 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var actual = attempts.findByIdAndRunId(attempt.getId(), runId).orElseThrow();
         assertEquals(expected.attemptStatus, actual.getStatus().name());
         var after = runRepository.findById(runId).orElseThrow();
-        assertEquals(stopped || promptFailed ? "build" : "complete", after.getCurrentNodeId());
-        assertEquals(stopped ? "STOPPING" : "QUEUED", after.getStatus().name());
-        assertEquals(invalid ? "NODE_SUMMARY_VALIDATION_FAILED" : null, after.getErrorCode());
+        boolean writersRemain = expected == AiSummaryOutcome.REPAIR_STOP_UNCONFIRMED;
+        assertEquals(stopped || promptFailed || writersRemain ? "build" : "complete", after.getCurrentNodeId());
+        assertEquals(stopped ? "STOPPING" : writersRemain ? "FAILED" : "QUEUED", after.getStatus().name());
+        String errorCode = invalid ? "NODE_SUMMARY_VALIDATION_FAILED" : null;
+        assertEquals(writersRemain ? "ACP_COMPLETION_STOP_UNCONFIRMED" : errorCode, after.getErrorCode());
         if (promptFailed) {
             assertEquals("TRANSIENT_AGENT_ERROR", actual.getErrorCode());
             assertFalse(actual.getCurrentLine());
         }
-        if (expected == AiSummaryOutcome.VALID) {
-            assertEquals("generated output", objectMapper.readTree(actual.getStepSummaryJson()).path("actions")
-                    .get(0).asText());
+        if (expected == AiSummaryOutcome.VALID || expected == AiSummaryOutcome.REPAIRED) {
+            String action = expected == AiSummaryOutcome.REPAIRED ? "corrected output" : "generated output";
+            assertEquals(action, objectMapper.readTree(actual.getStepSummaryJson()).path("actions").get(0).asText());
+        }
+        if (expected == AiSummaryOutcome.REPAIRED) {
+            verify(acp, times(2)).prompt(any());
+            verify(acp).prepareNodeTurn(any());
+            assertEquals(1, count("node_executions"));
         }
     }
 
     private enum AiSummaryOutcome {
-        VALID("SUCCEEDED"), INVALID("FAILED"), STOPPED("RUNNING"), PROMPT_FAILED("FAILED");
+        VALID("SUCCEEDED"), INVALID("FAILED"), STOPPED("RUNNING"), PROMPT_FAILED("FAILED"),
+        REPAIRED("SUCCEEDED"), REPAIR_STOP_UNCONFIRMED("FAILED");
 
         private final String attemptStatus;
 

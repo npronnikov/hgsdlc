@@ -146,6 +146,43 @@ class AcpRuntimeAdapterTest {
     }
 
     @Test
+    void preparedFollowupSendsOnlyTheCorrectionOnTheSameProcessAndSession() throws Exception {
+        var manager = Mockito.mock(AcpProcessManager.class);
+        var adapter = new AcpRuntimeAdapter(manager, settingsService(), new ObjectMapper());
+        var connection = Mockito.mock(AcpClientSideConnection.class);
+        var run = RunEntity.builder().id(UUID.randomUUID()).build();
+        var process = runProcess(run, connection);
+        Path promptPath = Files.writeString(tempDir.resolve("prompt.md"), "make a change");
+        var request = new AcpRuntimePort.NodeTurnRequest(run, null, null, "qwen", tempDir, promptPath,
+                tempDir.resolve("stdout.log"), null, null, null, null, null, null, null, List.of(), Map.of(), "");
+        Mockito.when(manager.ensureRunProcess(run, "qwen", List.of(), Map.of(), "", null)).thenReturn(process);
+        Mockito.when(connection.newSession(tempDir, Duration.ofSeconds(30)))
+                .thenReturn(new AcpClientSideConnection.SessionResult("session-1", null));
+        Mockito.when(manager.beginPreparedPrompt(process)).thenReturn(true);
+        Mockito.when(connection.prompt(Mockito.eq("session-1"), Mockito.anyString(), Mockito.eq(AcpTurnPolicy.AI_NODE),
+                Mockito.any(AcpTurnListener.class), Mockito.any(Duration.class)))
+                .thenReturn(new AcpClientSideConnection.PromptTurnResult("end_turn", "ok"));
+
+        var prepared = adapter.prepareNodeTurn(request);
+        try (prepared) {
+            Assertions.assertEquals("ok", adapter.prompt(prepared).text());
+        }
+        try (var followup = prepared.followup(2, System.nanoTime() + Duration.ofSeconds(20).toNanos(),
+                "fix the output schema").orElseThrow()) {
+            Assertions.assertEquals("session-1", followup.sessionId());
+            Assertions.assertEquals("ok", adapter.prompt(followup).text());
+        }
+
+        Mockito.verify(manager).ensureRunProcess(run, "qwen", List.of(), Map.of(), "", null);
+        Mockito.verify(connection).newSession(tempDir, Duration.ofSeconds(30));
+        Mockito.verify(connection, Mockito.never()).loadSession(Mockito.any(), Mockito.anyString(), Mockito.any());
+        var prompts = org.mockito.ArgumentCaptor.forClass(String.class);
+        Mockito.verify(connection, Mockito.times(2)).prompt(Mockito.eq("session-1"), prompts.capture(),
+                Mockito.eq(AcpTurnPolicy.AI_NODE), Mockito.any(AcpTurnListener.class), Mockito.any(Duration.class));
+        Assertions.assertEquals(List.of("make a change", "fix the output schema"), prompts.getAllValues());
+    }
+
+    @Test
     void ownedPreparationStopsTheProcessIfTheResolvedModelIsGone() throws Exception {
         var manager = Mockito.mock(AcpProcessManager.class);
         var adapter = new AcpRuntimeAdapter(manager, settingsService(), new ObjectMapper());

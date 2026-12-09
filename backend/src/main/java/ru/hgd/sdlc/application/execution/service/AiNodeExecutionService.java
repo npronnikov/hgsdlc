@@ -257,55 +257,149 @@ public class AiNodeExecutionService {
 
     private boolean executeOwnedTurn(RunStepService steps, OwnedTurnContext context,
             Supplier<Optional<OwnedAcpAttemptStart.StartedTurn>> invoke) {
-        long stdoutOffset = context.turnNo() == 1 ? 0 : logSize(context.stdout());
-        long stderrOffset = context.turnNo() == 1 ? 0 : logSize(context.stderr());
-        Optional<OwnedAcpAttemptStart.StartedTurn> started;
-        try {
-            started = invoke.get();
-        } catch (OwnedAcpAttemptStart.PromptFailure failure) {
-            var work = failure.work();
-            if (!steps.isCurrentOwnedRun(work)) {
+        OwnedRepair repair = null;
+        while (true) {
+            long stdoutOffset = context.turnNo() == 1 ? 0 : logSize(context.stdout());
+            long stderrOffset = context.turnNo() == 1 ? 0 : logSize(context.stderr());
+            Optional<OwnedAcpAttemptStart.StartedTurn> started;
+            try {
+                started = invoke.get();
+            } catch (OwnedAcpAttemptStart.PromptFailure failure) {
+                var work = failure.work();
+                if (!steps.isCurrentOwnedRun(work)) {
+                    return false;
+                }
+                var execution = nodeExecutionRepository.findByIdAndRunId(work.attemptId(), work.runId()).orElseThrow();
+                tokenUsageCaptureService.captureOwnedAiTurn(work, execution, context.codingAgent(),
+                        context.stdout(), context.stderr(), null, context.turnNo(), stdoutOffset, stderrOffset);
+                var error = failure.error();
+                if ("RUN_MODEL_UNAVAILABLE".equals(error.getErrorCode())) {
+                    runModelResolutionService.invalidateModels(context.codingAgent());
+                }
+                if (repair != null) {
+                    return failOwnedRepair(steps, context, repair, error);
+                }
+                return steps.finishOwnedFailure(work, new RunStepService.NodeFailureException(error.getErrorCode(),
+                        error.getMessage(), false, error.getDetails()));
+            } catch (RuntimeException failure) {
+                if (repair != null) {
+                    return failOwnedRepair(steps, context, repair, failure);
+                }
+                throw failure;
+            }
+            if (started.isEmpty() || !steps.isCurrentOwnedRun(started.get().work())) {
                 return false;
             }
+            var completed = started.get();
+            var work = completed.work();
             var execution = nodeExecutionRepository.findByIdAndRunId(work.attemptId(), work.runId()).orElseThrow();
             tokenUsageCaptureService.captureOwnedAiTurn(work, execution, context.codingAgent(),
-                    context.stdout(), context.stderr(), null, context.turnNo(), stdoutOffset, stderrOffset);
-            var error = failure.error();
-            if ("RUN_MODEL_UNAVAILABLE".equals(error.getErrorCode())) {
-                runModelResolutionService.invalidateModels(context.codingAgent());
+                    context.stdout(), context.stderr(), 0, context.turnNo(), stdoutOffset, stderrOffset);
+            var baseline = context.baseline().withActiveNanos(context.baseline().activeNanos() + completed.activeNanos());
+            String clarificationState = context.clarificationAvailable() ? jsonPayloads.toJson(baseline) : null;
+            if (!nodeExecutionTxService.recordOwnedTurnFinished(work, clarificationState,
+                    Duration.ofNanos(baseline.activeNanos()).toMillis(), context.codingAgent(),
+                    finishedInvocationPayload(context.node(), context.promptChecksum(), context.stdout(),
+                            context.stderr(), context.turnNo(), completed.result(), completed.activeNanos()))) {
+                return false;
             }
-            return steps.finishOwnedFailure(work, new RunStepService.NodeFailureException(error.getErrorCode(),
-                    error.getMessage(), false, error.getDetails()));
-        }
-        if (started.isEmpty() || !steps.isCurrentOwnedRun(started.get().work())) {
-            return false;
-        }
-        var completed = started.get();
-        var work = completed.work();
-        var execution = nodeExecutionRepository.findByIdAndRunId(work.attemptId(), work.runId()).orElseThrow();
-        tokenUsageCaptureService.captureOwnedAiTurn(work, execution, context.codingAgent(),
-                context.stdout(), context.stderr(), 0, context.turnNo(), stdoutOffset, stderrOffset);
-        var baseline = context.baseline().withActiveNanos(context.baseline().activeNanos() + completed.activeNanos());
-        String clarificationState = context.clarificationAvailable() ? jsonPayloads.toJson(baseline) : null;
-        if (!nodeExecutionTxService.recordOwnedTurnFinished(work, clarificationState,
-                Duration.ofNanos(baseline.activeNanos()).toMillis(), context.codingAgent(),
-                finishedInvocationPayload(context.node(), context.promptChecksum(), context.stdout(),
-                        context.stderr(), context.turnNo(), completed.result(), completed.activeNanos()))) {
-            return false;
-        }
-        try {
-            return completeOwnedTurn(steps, context, execution, completed);
-        } catch (RunStepService.NodeFailureException ex) {
-            return steps.finishOwnedFailure(work, ex);
+            var previous = repair == null ? null : repair.previousSummary();
+            TurnPreparation result = null;
+            List<Map<String, Object>> unsatisfied = new ArrayList<>();
+            try {
+                result = prepareTurnResult(context.run(), execution, context.clarificationAvailable(), completed.result(),
+                        previous == null ? null : previous.fileSummary(), previous == null ? null : previous.stepSummaryJson());
+                boolean applied = completeOwnedTurn(steps, context, execution, work, result, unsatisfied);
+                if (applied && repair != null) {
+                    auditOwnedRepairSucceeded(context, repair);
+                }
+                return applied;
+            } catch (RunStepService.NodeFailureException ex) {
+                if (repair != null && "AI_CLARIFICATION_INVALID".equals(ex.getErrorCode())) {
+                    return failOwnedRepair(steps, context, repair, ex);
+                }
+                if (!steps.isCurrentOwnedRun(work)) {
+                    return false;
+                }
+                int repairs = repair == null ? 0 : repair.number();
+                var next = planOwnedRepair(steps, context, baseline, completed, execution, result, ex, unsatisfied, repairs);
+                if (next.isEmpty()) {
+                    return steps.finishOwnedFailure(work, ex);
+                }
+                context = next.get().context();
+                invoke = next.get().invoke();
+                repair = next.get().repair();
+            }
         }
     }
 
+    private Optional<OwnedRetry> planOwnedRepair(RunStepService steps, OwnedTurnContext context,
+            AttemptState baseline, OwnedAcpAttemptStart.StartedTurn completed, NodeExecutionEntity execution,
+            TurnPreparation result, RunStepService.NodeFailureException failure, List<Map<String, Object>> unsatisfied,
+            int repairs) {
+        var work = completed.work();
+        if (!completed.prepared().canFollowup()) {
+            return Optional.empty();
+        }
+        var plan = planContinuation(context.run(), context.node(), execution, context.run().getAiSessionMode(), failure,
+                execution.getAgentSessionId(), context.turnNo(), repairs, unsatisfied);
+        if (plan == null) {
+            return Optional.empty();
+        }
+        var previous = "NODE_VALIDATION_FAILED".equals(failure.getErrorCode()) ? result : null;
+        var repair = new OwnedRepair(work, repairs + 1, failure, previous);
+        var next = new OwnedTurnContext(context.run(), context.node(), context.codingAgent(), context.stdout(),
+                context.stderr(), null, context.clarificationAvailable(), context.turnNo() + 1, baseline);
+        return Optional.of(new OwnedRetry(next, () -> {
+            var continuation = ownedContinuation(next.turnNo(), plan.reply(), baseline);
+            var followup = completed.prepared().followup(next.turnNo(), continuation.deadlineNanos(), plan.reply());
+            try (var prepared = followup.orElseThrow()) {
+                if (!steps.isCurrentOwnedRun(work)) {
+                    return Optional.empty();
+                }
+                prepareTurn(context.run(), execution, context.clarificationAvailable());
+                if (!steps.isCurrentOwnedRun(work)) {
+                    return Optional.empty();
+                }
+                return Optional.of(OwnedAcpAttemptStart.prompt(completed.acp(), prepared, work));
+            }
+        }, repair));
+    }
+
+    private boolean failOwnedRepair(RunStepService steps, OwnedTurnContext context, OwnedRepair repair,
+            RuntimeException failure) {
+        if (!steps.isCurrentOwnedRun(repair.work())) {
+            return false;
+        }
+        var execution = nodeExecutionRepository.findByIdAndRunId(repair.work().attemptId(), repair.work().runId())
+                .orElseThrow();
+        auditContinuationFailed(context.run(), execution, context.node(), context.turnNo(), repair.number(),
+                repair.originalFailure(), failure);
+        if (failure instanceof AcpRuntimeException acpFailure
+                && "ACP_COMPLETION_STOP_UNCONFIRMED".equals(acpFailure.getErrorCode())) {
+            return steps.finishOwnedFailure(repair.work(), new RunStepService.NodeFailureException(
+                    acpFailure.getErrorCode(), acpFailure.getMessage(), false, acpFailure.getDetails()));
+        }
+        return steps.finishOwnedFailure(repair.work(), repair.originalFailure());
+    }
+
+    private void auditOwnedRepairSucceeded(OwnedTurnContext context, OwnedRepair repair) {
+        auditTxService.appendAudit(repair.work().runId(), repair.work().attemptId(), null,
+                "ai_retry_continuation_succeeded", ActorType.SYSTEM, "runtime",
+                jsonPayloads.mapOf("node_id", context.node().getId(), "turn_no", context.turnNo(),
+                        "continuation_no", repair.number(), "error_code", repair.originalFailure().getErrorCode()));
+    }
+
+    private record OwnedRetry(OwnedTurnContext context, Supplier<Optional<OwnedAcpAttemptStart.StartedTurn>> invoke,
+                              OwnedRepair repair) {}
+
+    private record OwnedRepair(RunWork work, int number, RunStepService.NodeFailureException originalFailure,
+                               TurnPreparation previousSummary) {}
+
     private boolean completeOwnedTurn(RunStepService steps, OwnedTurnContext turn, NodeExecutionEntity execution,
-            OwnedAcpAttemptStart.StartedTurn completed) {
+            RunWork work, TurnPreparation result, List<Map<String, Object>> unsatisfied) {
         var run = turn.run();
         var node = turn.node();
-        var work = completed.work();
-        var result = prepareTurnResult(run, execution, turn.clarificationAvailable(), completed.result(), null, null);
         String summary = result.stepSummaryJson();
         JsonNode parsed = result.fileSummary() == null ? readSummary(summary) : result.fileSummary();
         if (parsed != null && "needs_input".equals(parsed.path("status").textValue())) {
@@ -317,8 +411,8 @@ public class AiNodeExecutionService {
             }
         }
         var baseline = turn.baseline();
-        nodeExecutionSupportService.validateNodeOutputs(run, node, execution, baseline.mutations(),
-                baseline.globProduced(), baseline.explicitProduced(), baseline.policy());
+        nodeExecutionSupportService.validateNodeOutputsCollectingFailures(run, node, execution, baseline.mutations(),
+                baseline.globProduced(), baseline.explicitProduced(), baseline.policy(), unsatisfied);
         String handlerName = resolveRoute(run, node, execution, summary);
         var handler = node.getHandler(handlerName);
         enforceLoopLimit(run, node, execution, handlerName, handler, 1);

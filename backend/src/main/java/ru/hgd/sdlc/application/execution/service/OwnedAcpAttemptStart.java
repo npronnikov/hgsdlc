@@ -73,7 +73,7 @@ public class OwnedAcpAttemptStart {
         long startedAt = System.nanoTime();
         try {
             AcpTurnResult result = acp.prompt(prepared);
-            return new StartedTurn(work, result, System.nanoTime() - startedAt);
+            return new StartedTurn(work, result, System.nanoTime() - startedAt, prepared, acp);
         } catch (AcpRuntimeException failure) {
             throw new PromptFailure(work, failure);
         }
@@ -84,7 +84,8 @@ public class OwnedAcpAttemptStart {
     public record PreparedInvocation(AcpRuntimePort.NodeTurnRequest request, String clarificationBaseline,
                                      Runnable traceStart) {}
 
-    public record StartedTurn(RunWork work, AcpTurnResult result, long activeNanos) {}
+    public record StartedTurn(RunWork work, AcpTurnResult result, long activeNanos, AcpPreparedTurn prepared,
+                              AcpRuntimePort acp) {}
 
     static final class PromptFailure extends RuntimeException {
         private final RunWork work;

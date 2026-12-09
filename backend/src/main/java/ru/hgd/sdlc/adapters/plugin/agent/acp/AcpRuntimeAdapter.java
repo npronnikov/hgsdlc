@@ -29,6 +29,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 
 @Component
 @Profile("!e2e")
@@ -168,18 +169,37 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                     nodeTurnTimeout(request)
             );
             String prompt = isReplyTurn(request) ? request.clarificationTurn().reply() : readPrompt(request);
-            return new AcpPreparedTurn(session.sessionId(), modelSelection,
-                    () -> sendNodePrompt(request, process, session.sessionId(), modelSelection, prompt, checkTrackedProcess),
-                    () -> flushNodeStderr(request, connection),
-                    () -> {
-                        if (checkTrackedProcess) {
-                            processManager.stopPreparedProcess(process, "ACP attempt start did not send a prompt");
-                        }
-                    });
+            return prepareConnectedTurn(request, process, session.sessionId(), modelSelection, prompt, checkTrackedProcess);
         } catch (RuntimeException failure) {
             flushNodeStderr(request, connection);
             throw failure;
         }
+    }
+
+    private AcpPreparedTurn prepareConnectedTurn(NodeTurnRequest request, AcpRunProcess process, String sessionId,
+            AcpModelSelection modelSelection, String prompt, boolean checkTrackedProcess) {
+        Function<AcpPreparedTurn.Followup, AcpPreparedTurn> followup = null;
+        if (checkTrackedProcess) {
+            followup = next -> prepareConnectedTurn(followupRequest(request, sessionId, next), process, sessionId,
+                    modelSelection, next.reply(), true);
+        }
+        return new AcpPreparedTurn(sessionId, modelSelection,
+                () -> sendNodePrompt(request, process, sessionId, modelSelection, prompt, checkTrackedProcess),
+                () -> flushNodeStderr(request, process.connection()),
+                () -> {
+                    if (checkTrackedProcess) {
+                        processManager.stopPreparedProcess(process, "ACP attempt start did not send a prompt");
+                    }
+                }, followup);
+    }
+
+    private NodeTurnRequest followupRequest(NodeTurnRequest previous, String sessionId, AcpPreparedTurn.Followup turn) {
+        return new NodeTurnRequest(previous.run(), previous.node(), previous.execution(), previous.codingAgent(),
+                previous.runWorkspaceRoot(), null, previous.stdoutPath(), previous.stderrPath(), previous.requestedModel(),
+                previous.sessionMode(), AcpSessionOperation.LOAD_SESSION, sessionId, "explicit", "retry_continuation",
+                previous.additionalCliArgs(), previous.environment(), previous.mcpConfigFingerprint(),
+                previous.readOnlyRoots(), new TurnContinuation(turn.turnNo(), turn.deadlineNanos(), turn.reply(),
+                        ignored -> {}));
     }
 
     private AcpTurnResult sendNodePrompt(NodeTurnRequest request, AcpRunProcess process, String sessionId,

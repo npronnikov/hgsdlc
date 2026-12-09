@@ -3,6 +3,8 @@ package ru.hgd.sdlc.application.execution.acp;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 
 import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /** A prepared session and exactly one opportunity to send the prompt. */
@@ -12,6 +14,8 @@ public final class AcpPreparedTurn implements AutoCloseable {
     private Supplier<AcpTurnResult> sendPrompt;
     private Runnable cleanup;
     private final Runnable discard;
+    private Function<Followup, AcpPreparedTurn> prepareFollowup;
+    private boolean completed;
 
     public AcpPreparedTurn(String sessionId, AcpModelSelection modelSelection, Supplier<AcpTurnResult> sendPrompt,
             Runnable cleanup) {
@@ -20,11 +24,17 @@ public final class AcpPreparedTurn implements AutoCloseable {
 
     public AcpPreparedTurn(String sessionId, AcpModelSelection modelSelection, Supplier<AcpTurnResult> sendPrompt,
             Runnable cleanup, Runnable discard) {
+        this(sessionId, modelSelection, sendPrompt, cleanup, discard, null);
+    }
+
+    public AcpPreparedTurn(String sessionId, AcpModelSelection modelSelection, Supplier<AcpTurnResult> sendPrompt,
+            Runnable cleanup, Runnable discard, Function<Followup, AcpPreparedTurn> prepareFollowup) {
         this.sessionId = Objects.requireNonNull(sessionId);
         this.modelSelection = modelSelection;
         this.sendPrompt = Objects.requireNonNull(sendPrompt);
         this.cleanup = Objects.requireNonNull(cleanup);
         this.discard = Objects.requireNonNull(discard);
+        this.prepareFollowup = prepareFollowup;
     }
 
     public String sessionId() {
@@ -41,8 +51,26 @@ public final class AcpPreparedTurn implements AutoCloseable {
         }
         var send = sendPrompt;
         sendPrompt = null;
-        return send.get();
+        var result = send.get();
+        completed = true;
+        return result;
     }
+
+    public synchronized boolean canFollowup() {
+        return completed && cleanup == null && prepareFollowup != null;
+    }
+
+    /** After cleanup, a successful turn can prepare one explicit correction on the same connection. */
+    public synchronized Optional<AcpPreparedTurn> followup(int turnNo, long deadlineNanos, String reply) {
+        if (!canFollowup()) {
+            return Optional.empty();
+        }
+        var prepare = prepareFollowup;
+        prepareFollowup = null;
+        return Optional.of(prepare.apply(new Followup(turnNo, deadlineNanos, reply)));
+    }
+
+    public record Followup(int turnNo, long deadlineNanos, String reply) {}
 
     @Override
     public synchronized void close() {
