@@ -21,6 +21,8 @@ import ru.hgd.sdlc.adapters.rest.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.rest.GlobalExceptionHandler;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
+import ru.hgd.sdlc.adapters.rest.runtime.GateReviewController;
+import ru.hgd.sdlc.adapters.rest.runtime.GateReviewRestMapper;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
@@ -41,6 +43,8 @@ import ru.hgd.sdlc.application.execution.service.RuntimeQueryService;
 import ru.hgd.sdlc.application.execution.service.RunCodeEditService;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.execution.service.GateReviewCommentService;
+import ru.hgd.sdlc.application.execution.service.GateReviewQueryService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
@@ -78,8 +82,10 @@ class WorkerOwnerReadRoutingTest {
     @Mock RunCodeViewService localFiles;
     @Mock RunCodeEditService localEdits;
     @Mock ExecutionGateInstanceRepository gates;
+    @Mock GateReviewCommentService gateComments;
     @InjectMocks RuntimeQueryService queries;
     @InjectMocks RuntimeCommandService commands;
+    @InjectMocks GateReviewQueryService reviews;
 
     @AfterEach
     void clearAuthentication() {
@@ -149,6 +155,13 @@ class WorkerOwnerReadRoutingTest {
                     exchange.getResponseHeaders().set("Content-Type", "application/json");
                     exchange.sendResponseHeaders(200, response.length);
                     exchange.getResponseBody().write(response);
+                } else if ("confirm-gate-context".equals(operation)) {
+                    assertEquals(gateId.toString(), request.path("gate_id").asText());
+                    assertEquals("review", request.path("selection").path("selectedText").asText());
+                    byte[] response = "{\"context_signature\":\"confirmed-on-worker\"}".getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().set("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(200, response.length);
+                    exchange.getResponseBody().write(response);
                 } else {
                     Object body;
                     if ("node-log".equals(operation)) {
@@ -181,13 +194,15 @@ class WorkerOwnerReadRoutingTest {
             var client = new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper);
             ReflectionTestUtils.setField(queries, "ownerWorkspaceReader", client);
             ReflectionTestUtils.setField(commands, "ownerWorkspaceWriter", client);
+            ReflectionTestUtils.setField(reviews, "ownerGateContext", client);
             ReflectionTestUtils.setField(commands, "gates", gates);
-            var mvc = MockMvcBuilders.standaloneSetup(controller)
+            var mvc = MockMvcBuilders.standaloneSetup(controller, new GateReviewController(reviews, new GateReviewRestMapper(mapper)))
                     .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                     .setControllerAdvice(new ApiResponseBodyAdvice(), new GlobalExceptionHandler()).build();
             var actor = mock(User.class);
             SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
             when(authorization.requireGateRespond(gateId, actor)).thenReturn(GateInstanceEntity.builder().id(gateId).runId(runId).build());
+            when(gateComments.requireContextRun(gateId, actor)).thenReturn(runId);
             var request = get("/api/runs/{runId}/tree", runId).param("path", "main/sources")
                     .header("Authorization", "Bearer client-test-token");
 
@@ -223,10 +238,18 @@ class WorkerOwnerReadRoutingTest {
             mvc.perform(get("/api/gates/{gateId}/diff", gateId).param("path", "main/review.txt")
                             .param("review_head_sha", "shown-head").header("Authorization", "Bearer client-test-token"))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.data.patch").value("patch from owner"));
-            assertEquals(9, calls.get());
+            mvc.perform(post("/api/runtime/gates/{gateId}/review-comments/context", gateId)
+                            .header("Authorization", "Bearer client-test-token").contentType("application/json").content("""
+                            {"repository_alias":"main","file_path":"review.txt","diff_side":"HEAD",
+                             "base_sha":"base","head_sha":"head","selected_text":"review",
+                             "range":{"start_line":1,"start_column":1,"end_line":1,"end_column":7}}
+                            """))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.context_signature").value("confirmed-on-worker"));
+            assertEquals(10, calls.get());
             verify(authorization, times(6)).requireRunView(runId, actor);
             verify(authorization, times(2)).requireRunOperate(runId, actor);
             verify(registry, times(2)).findRoutes();
+            verify(gateComments, never()).confirmContext(eq(gateId), any(), eq(actor));
             verifyNoInteractions(localFiles, localEdits);
         } finally {
             worker.stop(0);
@@ -242,7 +265,7 @@ class WorkerOwnerReadRoutingTest {
         when(session.canAccessOwnedWorkspace()).thenReturn(true);
         var registry = new StaticListableBeanFactory(Map.of("registration", session));
         var endpoint = new WorkerRunWorkspaceController(registry.getBeanProvider(WorkerRegistrationSession.class), queue,
-                queries, commands, registry.getBeanProvider(RunActivityRegistry.class), gates);
+                queries, commands, registry.getBeanProvider(RunActivityRegistry.class), gates, reviews);
         var mvc = MockMvcBuilders.standaloneSetup(endpoint)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
@@ -273,6 +296,19 @@ class WorkerOwnerReadRoutingTest {
         when(localFiles.listTree(runId, "main/sources")).thenReturn(new RunCodeTreeResult(true, "main/sources", List.of()));
         mvc.perform(post(uri).contentType("application/json").content(request.formatted(current.incarnationId())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.path").value("main/sources"));
+        UUID ownedGate = UUID.randomUUID();
+        when(gates.findRunIdByGateId(ownedGate)).thenReturn(Optional.of(runId));
+        when(gateComments.confirmContext(eq(ownedGate), any(), eq(actor))).thenReturn("worker-proof");
+        String context = """
+                {"worker_id":"worker-0","incarnation_id":"%s","gate_id":"%s",
+                 "selection":{"selectedText":"review"}}
+                """;
+        mvc.perform(post("/internal/worker/runs/{runId}/confirm-gate-context", runId)
+                        .contentType("application/json").content(context.formatted(current.incarnationId(), ownedGate)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.context_signature").value("worker-proof"));
+        mvc.perform(post("/internal/worker/runs/{runId}/confirm-gate-context", runId)
+                        .contentType("application/json").content(context.formatted(current.incarnationId(), foreignGate)))
+                .andExpect(status().isNotFound());
         when(authorization.requireRunView(runId, actor)).thenThrow(new AccessDeniedException("Access revoked"));
         mvc.perform(post(uri).contentType("application/json").content(request.formatted(current.incarnationId())))
                 .andExpect(status().isForbidden());
@@ -293,7 +329,7 @@ class WorkerOwnerReadRoutingTest {
         var registry = new StaticListableBeanFactory(Map.of("registration", session, "writers", writers));
         ReflectionTestUtils.setField(commands, "gates", gates);
         var endpoint = new WorkerRunWorkspaceController(registry.getBeanProvider(WorkerRegistrationSession.class), queue,
-                queries, commands, registry.getBeanProvider(RunActivityRegistry.class), gates);
+                queries, commands, registry.getBeanProvider(RunActivityRegistry.class), gates, reviews);
         var mvc = MockMvcBuilders.standaloneSetup(endpoint)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler()).build();

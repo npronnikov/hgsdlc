@@ -72,8 +72,7 @@ public class GateReviewCommentService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public String confirmContext(UUID gateId, CreateGateReviewCommentCommand selection, User actor) {
         var gate = getGate(gateId);
-        var run = policy.requireMutationAccess(gate.getRunId(), actor);
-        policy.requireDiscussionAction(gate, run, discussionSlots(gateId), actor);
+        var run = requireContextAccess(gate, actor);
         if (selection == null || selection.selectedText() == null || selection.range() == null
                 || actor.getId() == null) {
             throw new ValidationException("A file selection and actor identity are required");
@@ -100,6 +99,17 @@ public class GateReviewCommentService {
                 (currentRun, currentGate) -> policy.requireDiscussionAction(currentGate, currentRun,
                         discussionSlots(gateId), actor));
         return signature;
+    }
+
+    @Transactional(readOnly = true)
+    public UUID requireContextRun(UUID gateId, User actor) {
+        return requireContextAccess(getGate(gateId), actor).getId();
+    }
+
+    private RunEntity requireContextAccess(GateInstanceEntity gate, User actor) {
+        var run = policy.requireMutationAccess(gate.getRunId(), actor);
+        policy.requireDiscussionAction(gate, run, discussionSlots(gate.getId()), actor);
+        return run;
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

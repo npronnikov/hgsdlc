@@ -30,6 +30,12 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
     private final JsonPayloads json;
     private final GateReviewService reviews;
     private final GateReviewCommentService commentService;
+    private RunOwnerGateContext ownerGateContext;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOwnerGateContext(RunOwnerGateContext ownerGateContext) {
+        this.ownerGateContext = ownerGateContext;
+    }
     private final GateReviewCommentResultAssembler commentResults;
     private final GateReviewDiscussionSnapshot discussionSnapshot;
     private final GateReviewStateResultAssembler stateResults;
@@ -154,6 +160,15 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
 
     @Override public String confirmCommentContext(UUID gateId, CreateGateReviewCommentCommand selection, User actor) {
         return commentService.confirmContext(gateId, selection, actor);
+    }
+
+    @Override
+    public String confirmCommentContext(UUID gateId, CreateGateReviewCommentCommand selection, User actor,
+            String authorization) {
+        if (ownerGateContext == null) {
+            return confirmCommentContext(gateId, selection, actor);
+        }
+        return ownerGateContext.confirmComment(commentService.requireContextRun(gateId, actor), gateId, selection, authorization);
     }
 
     @Override public GateReviewCommentResult createComment(UUID id, CreateGateReviewCommentCommand command, User actor) {

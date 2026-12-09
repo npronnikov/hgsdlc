@@ -4,10 +4,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.access.AccessDeniedException;
 import ru.hgd.sdlc.application.auth.exception.AuthException;
+import ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceReader;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceWriter;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerGateContext;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
@@ -35,7 +37,7 @@ import java.time.Duration;
 import java.util.UUID;
 import java.util.function.Function;
 
-public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwnerWorkspaceWriter {
+public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwnerWorkspaceWriter, RunOwnerGateContext {
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
 
     private final RunWorkerQueueRepository queue;
@@ -103,6 +105,13 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
     public SaveRunFileResult saveFile(UUID runId, String path, String content, String baseHash, String authorization) {
         return exchange(runId, "save-file", authorization, SaveRunFileResult.class,
                 identity -> new WorkerRunFileEditRequest(identity.workerId(), identity.incarnationId(), path, content, baseHash));
+    }
+
+    @Override
+    public String confirmComment(UUID runId, UUID gateId, CreateGateReviewCommentCommand selection, String authorization) {
+        return exchange(runId, "confirm-gate-context", authorization, WorkerGateContextRequest.Confirmation.class,
+                identity -> new WorkerGateContextRequest(identity.workerId(), identity.incarnationId(), gateId, selection))
+                .contextSignature();
     }
 
     private <T> T exchange(UUID runId, String operation, String authorization, Class<T> resultType,

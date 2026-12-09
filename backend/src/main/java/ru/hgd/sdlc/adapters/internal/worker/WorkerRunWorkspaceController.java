@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
@@ -35,16 +36,19 @@ public class WorkerRunWorkspaceController {
     private final ExecutionCommandUseCase commands;
     private final ObjectProvider<RunActivityRegistry> activities;
     private final ExecutionGateInstanceRepository gates;
+    private final ExecutionGateReviewUseCase reviews;
 
     public WorkerRunWorkspaceController(ObjectProvider<WorkerRegistrationSession> registration,
             RunWorkerQueueRepository queue, ExecutionQueryUseCase queries, ExecutionCommandUseCase commands,
-            ObjectProvider<RunActivityRegistry> activities, ExecutionGateInstanceRepository gates) {
+            ObjectProvider<RunActivityRegistry> activities, ExecutionGateInstanceRepository gates,
+            ExecutionGateReviewUseCase reviews) {
         this.registration = registration;
         this.queue = queue;
         this.queries = queries;
         this.commands = commands;
         this.activities = activities;
         this.gates = gates;
+        this.reviews = reviews;
     }
 
     @PostMapping(WorkerRunWorkspaceRequest.PATH + "{operation:tree|changes|diff|file|file-raw|artifact|node-log|gate-changes|gate-diff}")
@@ -87,6 +91,20 @@ public class WorkerRunWorkspaceController {
         } catch (RunActivityRegistry.RunStoppingException stopped) {
             throw new ConflictException("workspace_busy: Run is stopping");
         }
+    }
+
+    @PostMapping(WorkerRunWorkspaceRequest.PATH + "confirm-gate-context")
+    ResponseEntity<WorkerGateContextRequest.Confirmation> confirmGateContext(@PathVariable UUID runId,
+            @RequestBody WorkerGateContextRequest request, @AuthenticationPrincipal User actor) {
+        if (!isCurrentOwner(runId, request.workerId(), request.incarnationId(), actor)) {
+            return staleOwner();
+        }
+        if (request.gateId() == null) {
+            throw new ValidationException("A Gate ID is required");
+        }
+        UUID gateId = requireOwnedGate(runId, request.gateId());
+        return ResponseEntity.ok(new WorkerGateContextRequest.Confirmation(
+                reviews.confirmCommentContext(gateId, request.selection(), actor)));
     }
 
     private boolean isCurrentOwner(UUID runId, String workerId, UUID incarnationId, User actor) {

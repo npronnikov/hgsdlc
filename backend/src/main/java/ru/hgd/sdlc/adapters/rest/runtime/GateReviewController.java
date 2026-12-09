@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.rest.runtime;
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -69,8 +70,9 @@ public class GateReviewController {
 
     @PostMapping("/review-comments/context")
     public Map<String, String> confirmContext(@PathVariable UUID gateId, @RequestBody CommentRequest body,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @AuthenticationPrincipal User actor) {
-        return Map.of("context_signature", reviews.confirmCommentContext(gateId, commentCommand(body, null), actor));
+        return Map.of("context_signature", reviews.confirmCommentContext(gateId, commentCommand(body, null), actor, authorization));
     }
 
     private CreateGateReviewCommentCommand commentCommand(CommentRequest body, UUID requestId) {
