@@ -1,0 +1,41 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hgsdlc-api
+  namespace: hgsdlc-worker-v2-split-check
+spec:
+  template:
+    spec:
+      containers:
+        - name: api
+          command: [java, -cp, '/app/app.jar:/run/hgsdlc-test-schema', org.springframework.boot.loader.launch.JarLauncher]
+          env:
+            - name: SPRING_LIQUIBASE_ENABLED
+              value: "true"
+            - name: SPRING_LIQUIBASE_CHANGE_LOG
+              value: classpath:db/changelog/test-worker-execution-v2-schema.yaml
+            - name: INITIAL_ADMIN_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: split-bootstrap
+                  key: username
+            - name: INITIAL_ADMIN_PASSWORD_FILE
+              value: /run/hgsdlc-bootstrap/password
+          volumeMounts:
+            - name: test-schema
+              mountPath: /run/hgsdlc-test-schema
+              readOnly: true
+            - name: initial-admin
+              mountPath: /run/hgsdlc-bootstrap
+              readOnly: true
+      volumes:
+        - name: test-schema
+          configMap:
+            name: split-test-schema
+            items:
+              - key: test-worker-execution-v2-schema.yaml
+                path: db/changelog/test-worker-execution-v2-schema.yaml
+        - name: initial-admin
+          secret:
+            secretName: split-bootstrap
+            defaultMode: 0440

@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: hgsdlc-worker-v2-split-check
+resources:
+  - api.yaml
+  - worker.yaml
+configMapGenerator:
+  - name: split-runtime
+    literals:
+      - db-url=jdbc:postgresql://split-postgres:5432/hgsdlc_split
+      - cluster-id=docker-desktop
+      - cluster-domain=cluster.local
+      - execution-profile-key=default
+      - workspace-volume-id=7d835e9c-9ef6-48b4-9f48-43d7292a513f

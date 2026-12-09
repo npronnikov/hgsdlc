@@ -1,0 +1,234 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: split-workspace
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: hgsdlc-local-retain
+  resources:
+    requests:
+      storage: 16Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hgsdlc-workers
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: hgsdlc-worker
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: hgsdlc-worker
+spec:
+  serviceName: hgsdlc-workers
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: hgsdlc-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: hgsdlc-worker
+    spec:
+      automountServiceAccountToken: false
+      hostPID: false
+      shareProcessNamespace: false
+      restartPolicy: Always
+      terminationGracePeriodSeconds: 180
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: workspace-identity
+          image: hgsdlc-worker-v2/worker-runtime:d4-local
+          imagePullPolicy: Never
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            readOnlyRootFilesystem: true
+          command:
+            - /bin/bash
+            - -ec
+            - |
+              umask 077
+              marker=/workspace/.hgsdlc-volume-id
+              if [[ ! -e "$marker" && ! -L "$marker" ]]; then
+                pending=$(mktemp /workspace/.volume-id.XXXXXXXX)
+                trap 'rm -f -- "$pending"' EXIT
+                printf '%s\n' "$WORKSPACE_VOLUME_ID" > "$pending"
+                sync "$pending"
+                ln -T "$pending" "$marker"
+                rm -- "$pending"
+                sync -f /workspace
+              fi
+              if [[ -L "$marker" || ! -f "$marker" || $(<"$marker") != "$WORKSPACE_VOLUME_ID" ]]; then
+                echo 'Workspace volume identity does not match this stand' >&2
+                exit 1
+              fi
+              mkdir -p "/workspace/.qwen-runtime/$POD_NAME"
+              mkdir -p /worker-home/.qwen
+          env:
+            - name: WORKSPACE_VOLUME_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: split-runtime
+                  key: workspace-volume-id
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+            - name: home
+              mountPath: /worker-home
+      containers:
+        - name: worker
+          image: hgsdlc-worker-v2/worker-runtime:d4-local
+          imagePullPolicy: Never
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+            readOnlyRootFilesystem: true
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: HGSDLC_APPLICATION_ROLE
+              value: worker
+            - name: HGSDLC_WORKER_ENABLED
+              value: "true"
+            - name: HGSDLC_WORKER_EXECUTION_PROFILE_KEY
+              valueFrom:
+                configMapKeyRef:
+                  name: split-runtime
+                  key: execution-profile-key
+            - name: HGSDLC_CLUSTER_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: split-runtime
+                  key: cluster-id
+            - name: HGSDLC_CLUSTER_DOMAIN
+              valueFrom:
+                configMapKeyRef:
+                  name: split-runtime
+                  key: cluster-domain
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: HGSDLC_WORKER_ID
+              value: $(HGSDLC_CLUSTER_ID)/$(POD_NAMESPACE)/$(POD_NAME)
+            - name: HGSDLC_WORKER_ENDPOINT
+              value: http://$(POD_NAME).hgsdlc-workers.$(POD_NAMESPACE).svc.$(HGSDLC_CLUSTER_DOMAIN):8080
+            - name: HGSDLC_WORKER_WORKSPACE_ROOT
+              value: /tmp/workspace
+            - name: HGSDLC_WORKER_WORKSPACE_VOLUME_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: split-runtime
+                  key: workspace-volume-id
+            - name: HGSDLC_WORKER_LOCAL_CONTROL_ENABLED
+              value: "true"
+            - name: SERVER_FORWARD_HEADERS_STRATEGY
+              value: none
+            - name: SERVER_SHUTDOWN
+              value: graceful
+            - name: RUNTIME_WORKER_SHUTDOWN_DRAIN_TIMEOUT
+              value: 120s
+            - name: SPRING_LIQUIBASE_ENABLED
+              value: "false"
+            - name: DB_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: split-runtime
+                  key: db-url
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: split-postgres
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: split-postgres
+                  key: password
+            - name: HGSDLC_SECRET_STORE_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: split-secret-store
+                  key: encryption-key
+            - name: QWEN_RUNTIME_DIR
+              value: /tmp/workspace/.qwen-runtime/$(POD_NAME)
+            - name: LOGGING_FILE_NAME
+              value: /tmp/hgsdlc-app.log
+          lifecycle:
+            preStop:
+              exec:
+                command:
+                  - curl
+                  - --fail
+                  - --silent
+                  - --show-error
+                  - --max-time
+                  - "125"
+                  - --request
+                  - POST
+                  - http://127.0.0.1:8080/internal/worker/control/drain
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 2
+            failureThreshold: 90
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 5
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: workspace
+              mountPath: /tmp/workspace
+            - name: home
+              mountPath: /home/app
+            - name: qwen-settings
+              mountPath: /home/app/.qwen/settings.json
+              subPath: settings.json
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: workspace
+          persistentVolumeClaim:
+            claimName: split-workspace
+        - name: home
+          emptyDir: {}
+        - name: qwen-settings
+          secret:
+            secretName: split-qwen
+            defaultMode: 0440

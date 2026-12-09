@@ -1,0 +1,58 @@
+package ru.hgd.sdlc.bootstrap;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
+import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
+import org.springframework.web.servlet.function.RouterFunction;
+import org.springframework.web.servlet.function.RouterFunctions;
+import org.springframework.web.servlet.function.ServerResponse;
+import ru.hgd.sdlc.adapters.rest.auth.JsonAuthErrorHandler;
+
+import java.time.Duration;
+
+@Configuration(proxyBeanMethods = false)
+@ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
+class WorkerDrainConfiguration {
+    private static final String PATH = "/internal/worker/control/drain";
+    private static final String LOOPBACK = "127.0.0.1";
+
+    @Bean
+    @ConditionalOnProperty(name = {"hgsdlc.worker.enabled", "hgsdlc.worker.local-control-enabled"}, havingValue = "true")
+    RouterFunction<ServerResponse> workerDrainRoute(WorkerRuntimeLifecycle lifecycle,
+            @Value("${runtime.worker.shutdown-drain-timeout:120s}") Duration timeout) {
+        if (timeout.isNegative() || timeout.isZero()) {
+            throw new IllegalStateException("Worker shutdown drain timeout must be positive");
+        }
+        return RouterFunctions.route().POST(PATH, request -> {
+            lifecycle.beginDrain(timeout);
+            return ServerResponse.noContent().build();
+        }).build();
+    }
+
+    @Bean
+    @Order(1)
+    @ConditionalOnProperty(name = {"hgsdlc.worker.enabled", "hgsdlc.worker.local-control-enabled"}, havingValue = "true")
+    SecurityFilterChain workerDrainSecurity(HttpSecurity http, JsonAuthErrorHandler errors,
+            @Value("${server.forward-headers-strategy:}") String forwardHeaders) throws Exception {
+        if (!"none".equalsIgnoreCase(forwardHeaders)) {
+            throw new IllegalStateException("Local worker control requires server.forward-headers-strategy=none");
+        }
+        return http.securityMatcher(new AntPathRequestMatcher(PATH, "POST"))
+                .csrf(csrf -> csrf.disable())
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .authorizeHttpRequests(requests -> requests.anyRequest().access((authentication, context) -> {
+                    var request = context.getRequest();
+                    return new AuthorizationDecision(LOOPBACK.equals(request.getRemoteAddr())
+                            && LOOPBACK.equals(request.getLocalAddr()));
+                }))
+                .exceptionHandling(exceptions -> exceptions.authenticationEntryPoint(errors).accessDeniedHandler(errors))
+                .build();
+    }
+}

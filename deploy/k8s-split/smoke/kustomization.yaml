@@ -1,0 +1,13 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../workloads
+patches:
+  - path: api-test-schema.yaml
+  - target:
+      kind: StatefulSet
+      name: hgsdlc-worker
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 0

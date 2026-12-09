@@ -1,0 +1,74 @@
+# Изолированный split-стенд D4
+
+Стенд рассчитан на контекст `docker-desktop` и namespace `hgsdlc-worker-v2-split-check`. PostgreSQL и workspace используют собственные claims класса `hgsdlc-local-retain`. Класс хранения уже должен существовать. Provisioner должен предоставлять пустой workspace, доступный на запись UID 10001, и PostgreSQL-том, доступный UID 70. `split-workspace` хранит логическую identity тома в `.hgsdlc-volume-id`. Значение для нового одноразового стенда задаёт `workspace-volume-id` в [workloads/kustomization.yaml](workloads/kustomization.yaml). Менять identity уже заполненного тома нельзя.
+
+## Образы и входные данные
+
+Из одной ревизии собрать `api-runtime` и `worker-runtime`. Использовать согласованную для стенда версию Qwen. Оба образа должны быть загружены на узел Docker Desktop. Манифесты используют `imagePullPolicy: Never`.
+
+```sh
+docker build --target api-runtime -f deploy/backend.Dockerfile \
+  -t hgsdlc-worker-v2/api-runtime:d4-local .
+docker build --target worker-runtime --build-arg QWEN_CLI_VERSION=0.20.1 \
+  -f deploy/backend.Dockerfile -t hgsdlc-worker-v2/worker-runtime:d4-local .
+```
+
+Подготовить новые файлы только для этого стенда. Использовать постоянный ключ шифрования длиной 32 байта в Base64 для его PostgreSQL. `split-qwen` читает только worker, а bootstrap-пароль монтируется только в API при отдельном применении `smoke/`.
+
+| Secret | Ключи |
+|---|---|
+| `split-postgres` | `username`, `password` |
+| `split-secret-store` | `encryption-key` |
+| `split-qwen` | `settings.json` для стендовой учётной записи Qwen |
+| `split-bootstrap` | `username`, `password` первоначального администратора, только для `smoke/` |
+
+## Одноразовая подготовка пустой PostgreSQL
+
+В корневом наборе и в `workloads/` миграции отключены на обеих ролях. `smoke/` явно включает Liquibase только в API и держит worker в нуле реплик. Overlay использует существующий тестовый wrapper changelog и только новую базу `hgsdlc_split`. `138-worker-execution-v2-schema.sql` уже входит в JAR и подключается wrapper-файлом. Этот порядок запуска предназначен для smoke на пустой БД.
+
+```sh
+ctx=docker-desktop
+ns=hgsdlc-worker-v2-split-check
+: "${D4_SECRETS_DIR:?Укажите каталог секретов стенда}"
+kubectl --context "$ctx" apply -f deploy/k8s-split/namespace.yaml
+kubectl --context "$ctx" -n "$ns" create secret generic split-postgres \
+  --from-file=username="$D4_SECRETS_DIR/db-user" --from-file=password="$D4_SECRETS_DIR/db-password"
+kubectl --context "$ctx" -n "$ns" create secret generic split-secret-store \
+  --from-file=encryption-key="$D4_SECRETS_DIR/encryption-key"
+kubectl --context "$ctx" -n "$ns" create secret generic split-qwen \
+  --from-file=settings.json="$D4_SECRETS_DIR/qwen-settings.json"
+kubectl --context "$ctx" -n "$ns" create secret generic split-bootstrap \
+  --from-file=username="$D4_SECRETS_DIR/admin-user" --from-file=password="$D4_SECRETS_DIR/admin-password"
+kubectl --context "$ctx" -n "$ns" apply -k deploy/k8s-split/database
+kubectl --context "$ctx" -n "$ns" rollout status sts/split-postgres --timeout=180s
+kubectl --context "$ctx" -n "$ns" create configmap split-test-schema \
+  --from-file=backend/src/test/resources/db/changelog/test-worker-execution-v2-schema.yaml
+kubectl --context "$ctx" -n "$ns" apply -k deploy/k8s-split/smoke
+kubectl --context "$ctx" -n "$ns" rollout status deploy/hgsdlc-api --timeout=240s
+kubectl --context "$ctx" -n "$ns" apply -k deploy/k8s-split/workloads
+kubectl --context "$ctx" -n "$ns" rollout status deploy/hgsdlc-api --timeout=240s
+kubectl --context "$ctx" -n "$ns" rollout status sts/hgsdlc-worker --timeout=240s
+```
+
+Файлы `db-user`, `db-password` и `admin-user` передаются побайтно. Записать их без завершающего перевода строки. Применение `workloads/` возвращает штатный запуск API с отключёнными миграциями. После этого временные `split-test-schema` и `split-bootstrap` больше не используются.
+
+## Наблюдение
+
+```sh
+kubectl kustomize deploy/k8s-split
+kubectl --context "$ctx" -n "$ns" get deploy,sts,pod,svc,endpointslice,pvc
+kubectl --context "$ctx" -n "$ns" port-forward svc/backend 18080:8080
+```
+
+Публичные маршруты можно проверить в другом терминале при активном port-forward.
+
+```sh
+curl --fail http://127.0.0.1:18080/actuator/health/readiness
+curl --fail http://127.0.0.1:18080/api/auth/config
+```
+
+API доступен через `backend:8080`. Worker рекламирует `http://hgsdlc-worker-0.hgsdlc-workers.hgsdlc-worker-v2-split-check.svc.cluster.local:8080`. Headless Service публикует адрес и в `STARTING` или `DRAINING`. Готовность подтверждается worker readiness и записью текущего поколения в PostgreSQL. Публичный доступ к API для smoke получается через port-forward сервиса `backend`.
+
+Штатное завершение worker начинает loopback `POST /internal/worker/control/drain` через `preStop`. Бюджет обработчика 120 секунд при общем grace period 180 секунд. Для запуска нужен образ с обработчиком `HGSDLC_WORKER_LOCAL_CONTROL_ENABLED`. Контейнер работает с личным PID namespace, Tini как PID 1, `RuntimeDefault` и без service account token.
+
+Аварийный сценарий S8 требует отдельного доверенного источника доказательств, который привяжет `worker_id`, incarnation и том к точному контейнеру и подтвердит уход прежних писателей. Базовые манифесты не подключают источник. После аварии незакрытое поколение оставляет worker в `STARTING`. Реальный Qwen, F2, публикация подтверждений и приёмка S8 проверяются отдельно.

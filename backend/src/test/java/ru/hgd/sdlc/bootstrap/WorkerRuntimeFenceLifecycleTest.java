@@ -7,6 +7,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 
+import java.time.Duration;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
@@ -16,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -23,6 +25,27 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class WorkerRuntimeFenceLifecycleTest {
+    @Test
+    void localDrainClosesAdmissionOnceBeforeSpringShutdown() throws Exception {
+        var registration = mock(WorkerRegistrationSession.class);
+        var processes = mock(WorkerRunProcesses.class);
+        var lifecycle = new WorkerRuntimeLifecycle(registration, processes, mock(OwnedRunStartupRecovery.class),
+                mock(WorkerRegistryRepository.class), mock(WorkerExecutionSettings.class), mock(WorkerSettingsApplier.class));
+
+        assertTrue(lifecycle.isReadyForTraffic());
+        lifecycle.beginDrain(Duration.ofSeconds(120));
+        assertFalse(lifecycle.isReadyForTraffic());
+        lifecycle.beginDrain();
+        lifecycle.run(null);
+
+        var stop = inOrder(processes, registration);
+        stop.verify(processes).closeWorkerAdmission();
+        stop.verify(registration).beginShutdown();
+        stop.verify(processes).finishWorkerShutdown(Duration.ofSeconds(120));
+        verify(processes).finishWorkerShutdown(any());
+        verify(registration, never()).registerStarting();
+    }
+
     @Test
     void waitsInStartingBeforeRecoveryWhenPredecessorIsUnproven() throws Exception {
         var identity = new Identity("linux-worker", UUID.randomUUID());

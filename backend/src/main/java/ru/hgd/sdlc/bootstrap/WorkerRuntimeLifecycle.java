@@ -28,6 +28,7 @@ final class WorkerRuntimeLifecycle implements ApplicationRunner {
     private boolean starting;
     private volatile boolean registered;
     private volatile boolean ready;
+    private volatile boolean draining;
 
     WorkerRuntimeLifecycle(WorkerRegistrationSession registration, WorkerRunProcesses processes,
             OwnedRunStartupRecovery recovery, WorkerRegistryRepository registry, WorkerExecutionSettings settings,
@@ -42,6 +43,9 @@ final class WorkerRuntimeLifecycle implements ApplicationRunner {
 
     @Override
     public synchronized void run(ApplicationArguments args) throws Exception {
+        if (draining) {
+            return;
+        }
         var identity = registration.identity();
         if (processes.requiresPreviousWriterProof()) {
             var previous = registry.findByWorkerId(identity.workerId()).orElse(null);
@@ -101,11 +105,19 @@ final class WorkerRuntimeLifecycle implements ApplicationRunner {
     }
 
     boolean isReadyForTraffic() {
-        return !processes.requiresPreviousWriterProof() || ready && !processes.isQuarantined();
+        return !draining && (!processes.requiresPreviousWriterProof() || ready && !processes.isQuarantined());
     }
 
     @EventListener(ContextClosedEvent.class)
-    synchronized void beginDrain() {
+    void beginDrain() {
+        beginDrain(PROCESS_STOP_TIMEOUT);
+    }
+
+    synchronized void beginDrain(Duration timeout) {
+        if (draining) {
+            return;
+        }
+        draining = true;
         starting = false;
         registered = false;
         ready = false;
@@ -114,7 +126,7 @@ final class WorkerRuntimeLifecycle implements ApplicationRunner {
             registration.beginShutdown();
         } finally {
             try {
-                processes.finishWorkerShutdown(PROCESS_STOP_TIMEOUT);
+                processes.finishWorkerShutdown(timeout);
             } catch (IOException failure) {
                 log.warn("Worker {} shut down without a clean writer marker ({})", registration.identity().workerId(),
                         failure.getClass().getSimpleName());
