@@ -46,10 +46,13 @@ public class GateReviewInstructionBuilder {
                     + "\nRange: " + comment.getStartLine() + ":" + comment.getStartColumn()
                     + "-" + comment.getEndLine() + ":" + comment.getEndColumn()
                     + "\nSelected text:\n" + quote(comment.getSelectedText());
-            blocks.add("Root: " + comment.getId() + context
-                    + "\nMessage: " + comment.getId() + "\nAuthor: " + comment.getAuthorUsername()
-                    + " (" + comment.getAuthorRole() + ")\nCreated at: " + comment.getCreatedAt()
-                    + "\nComment:\n" + quote(comment.getBody()));
+            String root = "Root: " + comment.getId() + context;
+            if (comment.getBody() != null) {
+                root += "\nMessage: " + comment.getId() + "\nAuthor: " + comment.getAuthorUsername()
+                        + " (" + comment.getAuthorRole() + ")\nCreated at: " + comment.getCreatedAt()
+                        + "\nComment:\n" + quote(comment.getBody());
+            }
+            blocks.add(root);
             comment.getReplies().stream().sorted(Comparator.comparing(GateReviewReplyEntity::getCreatedAt)
                     .thenComparing(reply -> reply.getId().toString())).forEach(reply -> blocks.add(
                             "Root: " + comment.getId() + "\nMessage: " + reply.getId()

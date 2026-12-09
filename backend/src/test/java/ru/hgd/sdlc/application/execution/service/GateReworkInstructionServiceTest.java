@@ -6,6 +6,7 @@ import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCycleRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewSlotRepository;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
+import ru.hgd.sdlc.application.execution.support.GateReviewDiscussionSnapshot;
 import ru.hgd.sdlc.application.execution.support.GateReviewInstructionBuilder;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -20,9 +21,10 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.mock;
 
 class GateReworkInstructionServiceTest {
+    private final JsonPayloads json = new JsonPayloads(new ObjectMapper());
     private final GateReworkInstructionService service = new GateReworkInstructionService(
             mock(GateReviewCycleRepository.class), mock(GateReviewSlotRepository.class),
-            new JsonPayloads(new ObjectMapper()), new GateReviewInstructionBuilder());
+            json, new GateReviewInstructionBuilder(), new GateReviewDiscussionSnapshot(json));
     private final List<GateReviewCommentEntity> comments = List.of(
             GateReviewCommentEntity.builder().id(UUID.randomUUID()).authorUsername("qa").authorRole("QA")
                     .body("unchecked general discussion").createdAt(Instant.now()).build());

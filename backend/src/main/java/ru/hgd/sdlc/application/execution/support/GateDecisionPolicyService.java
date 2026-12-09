@@ -191,7 +191,8 @@ public class GateDecisionPolicyService {
         if (!Boolean.FALSE.equals(command.keepChanges()) || !hasFileComments(comments)) return command;
         return new ReworkGateCommand(command.expectedGateVersion(), command.comment(), command.instruction(),
                 true, command.sessionPolicy(), command.reviewedArtifactVersionIds(), command.reviewCommentsIncluded(),
-                command.expectedDiscussionVersion());
+                command.expectedDiscussionVersion(), command.manualInstruction(), command.selectedMessageIds(),
+                command.selectedReviewSlotIds());
     }
 
     private boolean hasFileComments(List<GateReviewCommentEntity> comments) {

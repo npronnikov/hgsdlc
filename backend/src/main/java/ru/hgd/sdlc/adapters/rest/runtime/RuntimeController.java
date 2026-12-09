@@ -1621,11 +1621,15 @@ public class RuntimeController {
             @JsonProperty("session_policy") String sessionPolicy,
             @JsonProperty("reviewed_artifact_version_ids") List<UUID> reviewedArtifactVersionIds,
             @JsonProperty("review_comments_included") Boolean reviewCommentsIncluded,
-            @JsonProperty("expected_discussion_version") String expectedDiscussionVersion
+            @JsonProperty("expected_discussion_version") String expectedDiscussionVersion,
+            @JsonProperty("manual_instruction") String manualInstruction,
+            @JsonProperty("selected_message_ids") List<UUID> selectedMessageIds,
+            @JsonProperty("selected_review_slot_ids") List<UUID> selectedReviewSlotIds
     ) {
         public GateReworkRequest(Long expectedGateVersion, String comment, String instruction, Boolean keepChanges,
                 String sessionPolicy, List<UUID> reviewedArtifactVersionIds) {
-            this(expectedGateVersion, comment, instruction, keepChanges, sessionPolicy, reviewedArtifactVersionIds, null, null);
+            this(expectedGateVersion, comment, instruction, keepChanges, sessionPolicy,
+                    reviewedArtifactVersionIds, null, null, null, null, null);
         }
     }
 

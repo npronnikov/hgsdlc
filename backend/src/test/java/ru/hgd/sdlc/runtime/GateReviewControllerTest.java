@@ -818,6 +818,42 @@ class GateReviewControllerTest extends RuntimeIntegrationTestBase {
         assertEquals(200, write(poToken, endpoint, body, key.toString()).getResponse().getStatus());
     }
 
+    @Test void reworkBuildsItsInstructionFromConfirmedStoredMessages() throws Exception {
+        var sha = prepareGit();
+        executions.save(NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(run.getId()).nodeId("work")
+                .nodeKind("command").attemptNo(1).status(NodeExecutionStatus.SUCCEEDED)
+                .startedAt(Instant.now().minusSeconds(60)).finishedAt(Instant.now().minusSeconds(50))
+                .preAttemptSha(sha).checkpointRef("refs/test/work/base").build());
+        var rootRequest = commentBody(sha);
+        rootRequest.put("body", "unselected root body");
+        var root = data(write(poToken, "review-comments", rootRequest, null));
+        var replyPath = "review-comments/" + root.path("id").asText() + "/replies";
+        var selectedReply = data(write(poToken, replyPath,
+                Map.of("body", "confirmed reply body", "client_request_id", UUID.randomUUID().toString()), null));
+        assertEquals(200, write(poToken, replyPath,
+                Map.of("body", "unselected reply body", "client_request_id", UUID.randomUUID().toString()), null)
+                .getResponse().getStatus());
+        var body = new LinkedHashMap<String, Object>(Map.of(
+                "expected_gate_version", gate.getResourceVersion(),
+                "expected_discussion_version", readDiscussion().path("discussion_version").asText(),
+                "instruction", "unconfirmed client preview", "manual_instruction", "author instruction",
+                "review_comments_included", true, "keep_changes", true, "session_policy", "new_session",
+                "selected_message_ids", List.of(UUID.randomUUID().toString())));
+        var key = UUID.randomUUID().toString();
+        assertEquals(409, write(poToken, "request-rework", body, key).getResponse().getStatus());
+
+        body.put("selected_message_ids", List.of(selectedReply.path("id").asText()));
+        assertEquals(200, write(poToken, "request-rework", body, key).getResponse().getStatus());
+        var payload = objectMapper.readTree(gateInstanceRepository.findById(gate.getId()).orElseThrow().getPayloadJson());
+        String instruction = payload.path("instruction").asText();
+        assertTrue(instruction.contains("author instruction"));
+        assertTrue(instruction.contains("confirmed reply body"));
+        assertTrue(instruction.contains("README.md"));
+        assertFalse(instruction.contains("unselected root body"));
+        assertFalse(instruction.contains("unselected reply body"));
+        assertFalse(instruction.contains("unconfirmed client preview"));
+    }
+
     private JsonNode readDiscussion() throws Exception {
         var response = mockMvc.perform(get("/api/runtime/gates/{gateId}/review-comments", gate.getId())
                 .header("X-Include-Discussion-Version", "true").header("Authorization", "Bearer " + poToken)).andReturn();

@@ -443,7 +443,7 @@ public class GateDecisionService {
                         if (verdict == GateReviewVerdict.REWORK) {
                             var rework = (ReworkGateCommand) command;
                             var discussion = reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gateId);
-                            if (rework.expectedDiscussionVersion() != null) {
+                            if (rework.expectedDiscussionVersion() != null && rework.selectedMessageIds() == null) {
                                 discussionSnapshot.requireVersion(gateId, discussion, rework.expectedDiscussionVersion());
                             }
                             gateDecisionPolicyService.requireKeepChangesForFileComments(rework, discussion);
@@ -486,7 +486,13 @@ public class GateDecisionService {
             reworkCommandJson = jsonPayloads.toJson(new ReworkGateCommand(command.expectedGateVersion(), command.comment(),
                     command.instruction(), plan.keepChanges(), plan.sessionPolicyEffective().apiValue(),
                     command.reviewedArtifactVersionIds(), command.reviewCommentsIncluded(), command.expectedDiscussionVersion()));
-            instruction = reworkInstructions.build(ctx.gate(), command, actor, included);
+            if (actor.cycleId() == null && command.selectedMessageIds() != null) {
+                var selected = reworkInstructions.freezeSelected(ctx.gate(), command, included);
+                instruction = selected.instruction();
+                included = selected.messages();
+            } else {
+                instruction = reworkInstructions.build(ctx.gate(), command, actor, included);
+            }
             checkpoint = revisitOrchestrationService.freezeRework(ctx.run(), target, plan.keepChanges());
         }
         var approvalIdentity = verdict == GateReviewVerdict.APPROVE

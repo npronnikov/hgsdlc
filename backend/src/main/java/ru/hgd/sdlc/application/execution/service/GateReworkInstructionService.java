@@ -5,6 +5,7 @@ import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCycleRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewSlotRepository;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
+import ru.hgd.sdlc.application.execution.support.GateReviewDiscussionSnapshot;
 import ru.hgd.sdlc.application.execution.support.GateReviewInstructionBuilder;
 import ru.hgd.sdlc.application.execution.support.GateReviewInstructionBuilder.DecisionContext;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
@@ -13,10 +14,13 @@ import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateReviewCommentEntity;
 import ru.hgd.sdlc.domain.execution.GateReviewSlotEntity;
 import ru.hgd.sdlc.domain.execution.GateReviewSlotStatus;
+import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -27,13 +31,15 @@ public class GateReworkInstructionService {
     private final GateReviewSlotRepository slots;
     private final JsonPayloads json;
     private final GateReviewInstructionBuilder builder;
+    private final GateReviewDiscussionSnapshot discussionSnapshot;
 
     public GateReworkInstructionService(GateReviewCycleRepository cycles, GateReviewSlotRepository slots,
-            JsonPayloads json, GateReviewInstructionBuilder builder) {
+            JsonPayloads json, GateReviewInstructionBuilder builder, GateReviewDiscussionSnapshot discussionSnapshot) {
         this.cycles = cycles;
         this.slots = slots;
         this.json = json;
         this.builder = builder;
+        this.discussionSnapshot = discussionSnapshot;
     }
 
     public String build(GateInstanceEntity gate, ReworkGateCommand command, GateDecisionExecution actor,
@@ -71,6 +77,45 @@ public class GateReworkInstructionService {
         }
         return builder.build(command.instruction(), comments, decisions);
     }
+
+    public FrozenDiscussion freezeSelected(GateInstanceEntity gate, ReworkGateCommand command,
+            List<GateReviewCommentEntity> comments) {
+        var selected = discussionSnapshot.select(gate.getId(), comments, command.expectedDiscussionVersion(),
+                command.selectedMessageIds());
+        var reviewerDecisions = selectedReviewerDecisions(gate, command);
+        String instruction = builder.build(command.manualInstruction(), selected, reviewerDecisions);
+        if (TextUtil.trimToNull(instruction) == null) {
+            throw new ValidationException("Rework requires an instruction or confirmed review messages");
+        }
+        return new FrozenDiscussion(instruction, selected, reviewerDecisions);
+    }
+
+    private List<DecisionContext> selectedReviewerDecisions(GateInstanceEntity gate, ReworkGateCommand command) {
+        var ids = command.selectedReviewSlotIds();
+        if (ids == null || ids.isEmpty()) return List.of();
+        var remaining = new LinkedHashSet<>(ids);
+        if (remaining.contains(null) || remaining.size() != ids.size()) {
+            throw new ValidationException("selected_review_slot_ids must contain distinct identifiers");
+        }
+        var cycle = cycles.findByGateId(gate.getId())
+                .orElseThrow(() -> new ConflictException("No review cycle belongs to this Gate"));
+        var decisions = slots.findByCycleId(cycle.getId()).stream()
+                .filter(slot -> cycle.getId().equals(slot.getReviewCycleId())
+                        && slot.getStatus() == GateReviewSlotStatus.REWORK_REQUESTED
+                        && TextUtil.trimToNull(slot.getDecisionComment()) != null && remaining.remove(slot.getId()))
+                .sorted(Comparator.comparing(GateReviewSlotEntity::getDecidedAt,
+                        Comparator.nullsLast(Comparator.naturalOrder())).thenComparing(slot -> slot.getId().toString()))
+                .map(slot -> new DecisionContext("Reviewer decision", slot.getReviewerUsername(), slot.getReviewerRole().name(),
+                        "REWORK", null, slot.getDecisionComment()))
+                .toList();
+        if (!remaining.isEmpty()) {
+            throw new ConflictException("The selected reviewer decision is absent from the Gate review");
+        }
+        return decisions;
+    }
+
+    public record FrozenDiscussion(String instruction, List<GateReviewCommentEntity> messages,
+                                   List<DecisionContext> reviewerDecisions) {}
 
     private String text(Map<String, Object> payload, String key) {
         return payload.get(key) instanceof String value ? value : null;

@@ -289,7 +289,10 @@ public class RuntimeRestMapper {
                 request.sessionPolicy(),
                 request.reviewedArtifactVersionIds(),
                 request.reviewCommentsIncluded(),
-                request.expectedDiscussionVersion()
+                request.expectedDiscussionVersion(),
+                request.manualInstruction(),
+                request.selectedMessageIds(),
+                request.selectedReviewSlotIds()
         );
     }
 
