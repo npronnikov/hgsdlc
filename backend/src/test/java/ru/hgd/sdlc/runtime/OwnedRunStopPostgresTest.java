@@ -30,6 +30,8 @@ import ru.hgd.sdlc.application.execution.service.OwnedAcpProcessState;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopHandler;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
@@ -86,6 +88,7 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Autowired OwnedRunStopService stops;
+    @Autowired OwnedRunStartupRecovery startupRecovery;
     @Autowired WorkerRegistryRepository registry;
     @Autowired RunWorkerQueueRepository queue;
     @Autowired RunStateTxService state;
@@ -356,6 +359,65 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
                 "SELECT status FROM node_executions WHERE id = ?", String.class, attempt));
         assertEquals(1, jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM audit_events WHERE run_id = ?", Integer.class, run));
+    }
+
+    @Test
+    void replacementReconcilesOnlyItsInterruptedRunsBeforePublishingReadiness() {
+        var old = registerWorker();
+        var other = registerWorker();
+        UUID running = UUID.randomUUID();
+        UUID runningAttempt = UUID.randomUUID();
+        UUID stopping = UUID.randomUUID();
+        UUID stoppingAttempt = UUID.randomUUID();
+        UUID publishing = UUID.randomUUID();
+        UUID pendingPublish = UUID.randomUUID();
+        UUID queued = UUID.randomUUID();
+        UUID waiting = UUID.randomUUID();
+        UUID unrelated = UUID.randomUUID();
+        insertRun(old, running, runningAttempt, RunStatus.RUNNING, "RUNNING");
+        insertRun(old, stopping, stoppingAttempt, RunStatus.STOPPING, "RUNNING");
+        insertRun(old, publishing, UUID.randomUUID(), RunStatus.WAITING_PUBLISH, "SUCCEEDED");
+        jdbcTemplate.update("UPDATE runs SET publish_status = 'RUNNING' WHERE id = ?", publishing);
+        insertRun(old, pendingPublish, UUID.randomUUID(), RunStatus.WAITING_PUBLISH, "SUCCEEDED");
+        insertRun(old, queued, UUID.randomUUID(), RunStatus.QUEUED, "SUCCEEDED");
+        insertRun(old, waiting, UUID.randomUUID(), RunStatus.WAITING_GATE, "WAITING_GATE");
+        insertRun(other, unrelated, UUID.randomUUID(), RunStatus.RUNNING, "RUNNING");
+        jdbcTemplate.update("UPDATE runs SET acp_process_status = 'ACTIVE', acp_process_pid = 321 WHERE id = ?", running);
+
+        var replacement = new Identity(old.workerId(), UUID.randomUUID());
+        var recovered = new AtomicBoolean();
+        var session = new WorkerRegistrationSession(replacement, URI.create("http://" + old.workerId() + ":8080"),
+                tempDir.toString(), "qwen", registry, () -> 1, () -> true, recovered::get);
+        session.registerStarting();
+        jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = 7 WHERE worker_id = ?", old.workerId());
+
+        assertFalse(session.publishReady(7, startupRecovery::reconcileBeforeReady));
+        assertEquals(RunStatus.RUNNING, runRepository.findStatusById(running).orElseThrow());
+        assertEquals(RunStatus.STOPPING, runRepository.findStatusById(stopping).orElseThrow());
+
+        recovered.set(true);
+        assertFalse(session.publishReady(7, worker -> false));
+        assertEquals(WorkerRegistryRepository.State.STARTING,
+                registry.findByWorkerId(old.workerId()).orElseThrow().state());
+        assertTrue(session.publishReady(7, worker -> {
+            assertEquals(WorkerRegistryRepository.State.STARTING, registry.findByWorkerId(worker.workerId()).orElseThrow().state());
+            return startupRecovery.reconcileBeforeReady(worker);
+        }));
+
+        assertEquals(RunStatus.CRASHED, runRepository.findStatusById(running).orElseThrow());
+        assertEquals("CRASHED", jdbcTemplate.queryForObject(
+                "SELECT status FROM node_executions WHERE id = ?", String.class, runningAttempt));
+        assertNull(runRepository.findById(running).orElseThrow().getAcpProcessPid());
+        assertEquals(RunStatus.CANCELLED, runRepository.findStatusById(stopping).orElseThrow());
+        assertEquals("CANCELLED", jdbcTemplate.queryForObject(
+                "SELECT status FROM node_executions WHERE id = ?", String.class, stoppingAttempt));
+        assertEquals(RunStatus.PUBLISH_FAILED, runRepository.findStatusById(publishing).orElseThrow());
+        assertEquals("PUBLISH_INTERRUPTED", runRepository.findById(publishing).orElseThrow().getErrorCode());
+
+        assertEquals(RunStatus.PUBLISH_FAILED, runRepository.findStatusById(pendingPublish).orElseThrow());
+        assertEquals(RunStatus.QUEUED, runRepository.findStatusById(queued).orElseThrow());
+        assertEquals(RunStatus.WAITING_GATE, runRepository.findStatusById(waiting).orElseThrow());
+        assertEquals(RunStatus.RUNNING, runRepository.findStatusById(unrelated).orElseThrow());
     }
 
     private Identity registerWorker() {

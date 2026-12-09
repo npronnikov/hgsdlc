@@ -29,6 +29,8 @@ public interface RunWorkerQueueRepository {
     /** Locks the worker, optional schedule and Run in the caller's transaction. */
     boolean lockForTransition(RunWork fence, RunStatus expectedStatus);
 
+    List<OwnedRun> findInterruptedRuns(Identity owner, UUID afterRunId, int limit);
+
     List<DueRun> findDueOwned(String workerId, DueRun after, int limit);
 
     Map<String, Long> countReadyByWorker(Collection<String> workerIds);

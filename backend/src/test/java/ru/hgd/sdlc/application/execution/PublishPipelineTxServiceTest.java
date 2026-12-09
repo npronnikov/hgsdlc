@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -105,7 +106,8 @@ class PublishPipelineTxServiceTest {
                 Mockito.mock(ExecutionAuditEventRepository.class),
                 Mockito.mock(RunRepositoryRepository.class),
                 new JsonPayloads(new ObjectMapper()),
-                Mockito.mock(AfterCommitHookDispatcher.class)
+                Mockito.mock(AfterCommitHookDispatcher.class),
+                Mockito.mock(RunWorkerQueueRepository.class)
         );
 
         RunEntity updated = service.markPublishAwaitingMerge(run.getId());
@@ -134,7 +136,8 @@ class PublishPipelineTxServiceTest {
                 auditEventRepository,
                 Mockito.mock(RunRepositoryRepository.class),
                 new JsonPayloads(new ObjectMapper()),
-                Mockito.mock(AfterCommitHookDispatcher.class)
+                Mockito.mock(AfterCommitHookDispatcher.class),
+                Mockito.mock(RunWorkerQueueRepository.class)
         );
 
         RunEntity updated = service.markPublishCompleted(runId, "publish_pr_group_merged", Map.of("repositories", 2));
@@ -162,7 +165,8 @@ class PublishPipelineTxServiceTest {
                 auditEventRepository,
                 Mockito.mock(RunRepositoryRepository.class),
                 new JsonPayloads(new ObjectMapper()),
-                Mockito.mock(AfterCommitHookDispatcher.class)
+                Mockito.mock(AfterCommitHookDispatcher.class),
+                Mockito.mock(RunWorkerQueueRepository.class)
         );
 
         RunEntity updated = service.markPublishCompleted(runId, "publish_pr_group_merged", Map.of("repositories", 2));
@@ -193,7 +197,8 @@ class PublishPipelineTxServiceTest {
                 auditEventRepository,
                 runRepositoryRepository,
                 new JsonPayloads(new ObjectMapper()),
-                Mockito.mock(AfterCommitHookDispatcher.class)
+                Mockito.mock(AfterCommitHookDispatcher.class),
+                Mockito.mock(RunWorkerQueueRepository.class)
         );
 
         RunEntity updated = service.markPublishPrRejected(runId, List.of("web"), 2);
@@ -245,7 +250,8 @@ class PublishPipelineTxServiceTest {
                 auditEventRepository,
                 runRepositoryRepository,
                 new JsonPayloads(new ObjectMapper()),
-                Mockito.mock(AfterCommitHookDispatcher.class)
+                Mockito.mock(AfterCommitHookDispatcher.class),
+                Mockito.mock(RunWorkerQueueRepository.class)
         );
 
         service.markPublishPrRejected(runId, List.of("web"), 1);
@@ -277,7 +283,8 @@ class PublishPipelineTxServiceTest {
                 Mockito.mock(ExecutionAuditEventRepository.class),
                 Mockito.mock(RunRepositoryRepository.class),
                 new JsonPayloads(new ObjectMapper()),
-                Mockito.mock(AfterCommitHookDispatcher.class)
+                Mockito.mock(AfterCommitHookDispatcher.class),
+                Mockito.mock(RunWorkerQueueRepository.class)
         );
 
         RunEntity updated = service.markPublishPrRejected(runId, List.of("web"), 1);
@@ -311,7 +318,8 @@ class PublishPipelineTxServiceTest {
                 auditEventRepository,
                 Mockito.mock(RunRepositoryRepository.class),
                 new JsonPayloads(new ObjectMapper()),
-                Mockito.mock(AfterCommitHookDispatcher.class)
+                Mockito.mock(AfterCommitHookDispatcher.class),
+                Mockito.mock(RunWorkerQueueRepository.class)
         );
     }
 

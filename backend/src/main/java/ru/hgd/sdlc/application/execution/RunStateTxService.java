@@ -1508,6 +1508,42 @@ public class RunStateTxService {
             return run;
         }
 
+        var attempt = nodeExecutionRepository.findByRunIdAndStatusInOrderByStartedAtDesc(
+                runId, List.of(NodeExecutionStatus.CREATED, NodeExecutionStatus.RUNNING)).stream().findFirst();
+        return recordInterruptedExecution(run, attempt, reason);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean reconcileInterruptedOwnedExecution(RunWork work, RunStatus interruptedStatus) {
+        if (interruptedStatus != RunStatus.RUNNING && interruptedStatus != RunStatus.STOPPING) {
+            throw new IllegalArgumentException("Expected a running or stopping Run");
+        }
+        if (!workerQueue.lockForTransition(work, interruptedStatus)) {
+            return false;
+        }
+
+        var run = getRun(work.runId());
+        if (interruptedStatus == RunStatus.STOPPING) {
+            completeOwnedStop(run, work.workerId());
+            return true;
+        }
+
+        var attempt = Optional.ofNullable(work.attemptId())
+                .flatMap(id -> nodeExecutionRepository.findByIdAndRunId(id, work.runId()))
+                .filter(row -> row.getStatus() == NodeExecutionStatus.RUNNING
+                        || row.getStatus() == NodeExecutionStatus.CREATED);
+        if (run.getAcpProcessPid() != null || run.getAcpProcessStatus() == AcpProcessStatus.ACTIVE
+                || run.getAcpProcessStatus() == AcpProcessStatus.IDLE) {
+            run.setAcpProcessPid(null);
+            run.setAcpProcessStatus(AcpProcessStatus.SUSPENDED);
+            run.setAcpProcessLastSeenAt(clockPort.now());
+        }
+        recordInterruptedExecution(run, attempt, "worker_restart_reconciliation");
+        return true;
+    }
+
+    private RunEntity recordInterruptedExecution(RunEntity run, Optional<NodeExecutionEntity> attempt, String reason) {
+        UUID runId = run.getId();
         Instant now = clockPort.now();
         run.setStatus(RunStatus.CRASHED);
         run.setErrorCode("RUNTIME_CRASHED");
@@ -1516,19 +1552,13 @@ public class RunStateTxService {
         runRepository.save(run);
         syncScheduleLastRunStatus(run);
 
-        NodeExecutionEntity crashedExecution = nodeExecutionRepository.findByRunIdAndStatusInOrderByStartedAtDesc(
-                        runId,
-                        List.of(NodeExecutionStatus.CREATED, NodeExecutionStatus.RUNNING)
-                ).stream()
-                .findFirst()
-                .map(execution -> {
-                    execution.setStatus(NodeExecutionStatus.CRASHED);
-                    execution.setErrorCode("RUNTIME_CRASHED");
-                    execution.setErrorMessage("Execution crashed after backend restart reconciliation");
-                    execution.setFinishedAt(now);
-                    return nodeExecutionRepository.save(execution);
-                })
-                .orElse(null);
+        NodeExecutionEntity crashedExecution = attempt.map(execution -> {
+            execution.setStatus(NodeExecutionStatus.CRASHED);
+            execution.setErrorCode("RUNTIME_CRASHED");
+            execution.setErrorMessage("Execution crashed after backend restart reconciliation");
+            execution.setFinishedAt(now);
+            return nodeExecutionRepository.save(execution);
+        }).orElse(null);
 
         appendAuditInternal(
                 runId,

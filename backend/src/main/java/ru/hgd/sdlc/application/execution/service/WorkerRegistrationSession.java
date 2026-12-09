@@ -10,6 +10,7 @@ import java.net.URI;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
+import java.util.function.Predicate;
 
 /** One JVM generation; the workspace callbacks are supplied by process and volume recovery. */
 public class WorkerRegistrationSession {
@@ -63,8 +64,11 @@ public class WorkerRegistrationSession {
         phase = Phase.STARTING;
     }
 
-    public synchronized boolean publishReady(long settingsRevision) {
+    public synchronized boolean publishReady(long settingsRevision, Predicate<Identity> reconcileInterruptedRuns) {
         if (phase != Phase.STARTING || !checkWorkspace() || !previousWritersGone.getAsBoolean()) {
+            return false;
+        }
+        if (!reconcileInterruptedRuns.test(identity()) || !checkWorkspace()) {
             return false;
         }
         if (!registry.markReady(identity(), settingsRevision)) {

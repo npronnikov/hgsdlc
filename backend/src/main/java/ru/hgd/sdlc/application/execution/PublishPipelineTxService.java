@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
@@ -43,6 +44,7 @@ public class PublishPipelineTxService {
     private final RunRepositoryRepository runRepositoryRepository;
     private final JsonPayloads jsonPayloads;
     private final AfterCommitHookDispatcher hookDispatcher;
+    private final RunWorkerQueueRepository workerQueue;
 
     public PublishPipelineTxService(
             ExecutionRunRepository runRepository,
@@ -51,7 +53,8 @@ public class PublishPipelineTxService {
             ExecutionAuditEventRepository auditEventRepository,
             RunRepositoryRepository runRepositoryRepository,
             JsonPayloads jsonPayloads,
-            AfterCommitHookDispatcher hookDispatcher
+            AfterCommitHookDispatcher hookDispatcher,
+            RunWorkerQueueRepository workerQueue
     ) {
         this.runRepository = runRepository;
         this.runScheduleRepository = runScheduleRepository;
@@ -60,6 +63,7 @@ public class PublishPipelineTxService {
         this.runRepositoryRepository = runRepositoryRepository;
         this.jsonPayloads = jsonPayloads;
         this.hookDispatcher = hookDispatcher;
+        this.workerQueue = workerQueue;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -231,6 +235,22 @@ public class PublishPipelineTxService {
         if (run.getStatus().isStoppingOrCancelled()) {
             return run;
         }
+        return recordPublishFailure(run, step, errorCode, errorMessage);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean interruptOwnedPublish(RunWork work) {
+        if (!workerQueue.lockForTransition(work, RunStatus.WAITING_PUBLISH)) {
+            return false;
+        }
+        RunEntity run = runRepository.findById(work.runId())
+                .orElseThrow(() -> new NotFoundException("Run not found: " + work.runId()));
+        recordPublishFailure(run, "publish", "PUBLISH_INTERRUPTED",
+                "Publish interrupted by worker restart reconciliation; retry publish manually");
+        return true;
+    }
+
+    private RunEntity recordPublishFailure(RunEntity run, String step, String errorCode, String errorMessage) {
         run.setStatus(RunStatus.PUBLISH_FAILED);
         run.setPublishStatus(RunPublishStatus.FAILED);
         String normalizedStep = TextUtil.trimToNull(step);
@@ -241,7 +261,7 @@ public class PublishPipelineTxService {
         runRepository.save(run);
         syncScheduleLastRunStatus(run);
         appendAuditInternal(
-                runId,
+                run.getId(),
                 null,
                 null,
                 "publish_failed",

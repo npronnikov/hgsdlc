@@ -209,15 +209,15 @@ class WorkerRegistryPostgresTest {
         assertThat(worker.acceptsWork()).isFalse();
         applySettings(worker.identity(), 7);
 
-        assertThat(worker.publishReady(7)).isFalse();
+        assertThat(worker.publishReady(7, ignored -> true)).isFalse();
         capacity.set(5);
         assertThat(worker.heartbeat()).isTrue();
         assertThat(entry(worker.identity()).state()).isEqualTo(State.STARTING);
         assertThat(entry(worker.identity()).registration().capacity()).isEqualTo(5);
 
         recovered.set(true);
-        assertThat(worker.publishReady(8)).isFalse();
-        assertThat(worker.publishReady(7)).isTrue();
+        assertThat(worker.publishReady(8, ignored -> true)).isFalse();
+        assertThat(worker.publishReady(7, ignored -> true)).isTrue();
         assertThat(worker.acceptsWork()).isTrue();
         assertThat(entry(worker.identity()).state()).isEqualTo(State.READY);
     }
@@ -242,7 +242,7 @@ class WorkerRegistryPostgresTest {
             firstSession.registerStarting();
             applySettings(first, 7);
             processes.recoverPreviousLaunches(timeout);
-            assertThat(firstSession.publishReady(7)).isTrue();
+            assertThat(firstSession.publishReady(7, ignored -> true)).isTrue();
             previous = processes.spawn(new ProcessExecutionRequest(UUID.randomUUID(), List.of("/bin/sleep", "120"),
                     volume, 120, null, null, true));
         }
@@ -260,14 +260,14 @@ class WorkerRegistryPostgresTest {
                 applySettings(next, 7);
                 assertThat(registry.heartbeat(first, 1)).isFalse();
                 assertThat(entry(next).state()).isEqualTo(State.STARTING);
-                assertThat(replacement.publishReady(7)).isFalse();
+                assertThat(replacement.publishReady(7, ignored -> true)).isFalse();
                 assertThat(replacement.acceptsWork()).isFalse();
                 assertThat(previous.isAlive()).isTrue();
 
                 processes.recoverPreviousLaunches(timeout);
                 assertThat(previous.waitFor(5, TimeUnit.SECONDS)).isTrue();
                 assertThat(tickets.readAll()).isEmpty();
-                assertThat(replacement.publishReady(7)).isTrue();
+                assertThat(replacement.publishReady(7, ignored -> true)).isTrue();
                 assertThat(entry(next).state()).isEqualTo(State.READY);
             } finally {
                 if (!processes.previousWritersGone()) {
@@ -285,7 +285,7 @@ class WorkerRegistryPostgresTest {
         var original = session("worker-0", exclusive, recovered, capacity);
         original.registerStarting();
         applySettings(original.identity(), 7);
-        assertThat(original.publishReady(7)).isTrue();
+        assertThat(original.publishReady(7, ignored -> true)).isTrue();
 
         var replacement = session("worker-0", exclusive, recovered, capacity);
         assertThat(replacement.identity().incarnationId()).isNotEqualTo(original.identity().incarnationId());
@@ -295,7 +295,7 @@ class WorkerRegistryPostgresTest {
         assertThat(entry(replacement.identity()).state()).isEqualTo(State.STARTING);
 
         applySettings(replacement.identity(), 7);
-        assertThat(replacement.publishReady(7)).isTrue();
+        assertThat(replacement.publishReady(7, ignored -> true)).isTrue();
         replacement.beginShutdown();
         assertThat(replacement.acceptsWork()).isFalse();
         assertThat(replacement.heartbeat()).isTrue();

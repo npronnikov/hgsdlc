@@ -55,6 +55,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
@@ -137,6 +138,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @SpyBean RunWorkspaceBootstrap bootstrap;
     @SpyBean RunStateTxService state;
     @Autowired OwnedRunWorkspacePreparation preparation;
+    @Autowired OwnedRunStartupRecovery startupRecovery;
     @SpyBean NodeExecutionTxService nodeTransactions;
     @Autowired CheckpointService checkpoints;
     @Autowired RunWorkspacePaths workspacePaths;
@@ -716,7 +718,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             registration.registerStarting();
             jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = 17 WHERE worker_id = ?", worker.workerId());
             processes.recoverPreviousLaunches(Duration.ofSeconds(4));
-            assertTrue(registration.publishReady(17));
+            assertTrue(registration.publishReady(17, startupRecovery::reconcileBeforeReady));
 
             var launcher = new AcpProcessLauncher(settingsService, objectMapper, processes);
             var manager = new AcpProcessManager(settingsService, workspacePaths, runRepository, objectMapper,
