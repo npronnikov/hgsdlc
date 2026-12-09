@@ -7,6 +7,26 @@ COPY backend/src ./src
 
 RUN chmod +x ./gradlew && ./gradlew --no-daemon clean bootJar -PskipFrontend=true
 
+# Build for the target image architecture. Bookworm's glibc is compatible with Noble's.
+FROM rust:1.84.0-bookworm@sha256:e6e40c05cfe7dd55ad13794333d31b6d0818f0c6086876e7dc65871e6c8c0b21 AS process-supervisor-builder
+WORKDIR /workspace/process-supervisor
+
+COPY native/process-supervisor/Cargo.toml native/process-supervisor/Cargo.lock ./
+COPY native/process-supervisor/src ./src
+COPY native/process-supervisor/LICENSE-zeroshot native/process-supervisor/UPSTREAM.md ./
+
+RUN cargo build --locked --release \
+    && install -d /out/licenses \
+    && install -m 0444 LICENSE-zeroshot UPSTREAM.md /out/licenses/ \
+    && test -d "${CARGO_HOME:?}/registry/src" \
+    && for crate in "${CARGO_HOME}"/registry/src/*/*; do \
+        for notice in "${crate}"/LICENSE* "${crate}"/NOTICE* "${crate}"/COPYING* "${crate}"/UNLICENSE; do \
+            if [ -f "${notice}" ]; then \
+                install -D -m 0444 "${notice}" "/out/licenses/$(basename "${crate}")/$(basename "${notice}")" || exit 1; \
+            fi; \
+        done; \
+    done
+
 FROM eclipse-temurin:21-jre-noble AS backend-base
 
 LABEL org.hgsdlc.auth-initialization="explicit-v1"
@@ -58,6 +78,10 @@ USER app
 ENTRYPOINT ["/usr/bin/tini", "--", "/app/backend-entrypoint.sh"]
 
 FROM agent-runtime AS worker-runtime
+COPY --from=process-supervisor-builder --chown=0:0 --chmod=0555 \
+    /workspace/process-supervisor/target/release/hgsdlc-process-supervisor /usr/local/bin/hgsdlc-process-supervisor
+COPY --from=process-supervisor-builder --chown=0:0 \
+    /out/licenses/ /usr/local/share/licenses/hgsdlc-process-supervisor/
 ENV HGSDLC_APPLICATION_ROLE=worker
 
 # Keep the combined runtime as the default for existing builds.
