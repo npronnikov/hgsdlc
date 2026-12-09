@@ -259,6 +259,24 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     }
 
     @Override
+    public GateChangesResult findGateChanges(UUID gateId, User user, String authorization) {
+        var gate = authorizationService.requireGateRespond(gateId, user);
+        if (ownerWorkspaceReader == null) {
+            return findGateChanges(gateId, user);
+        }
+        return ownerWorkspaceReader.readGateChanges(gate.getRunId(), gateId, authorization);
+    }
+
+    @Override
+    public GateDiffResult findGateDiff(UUID gateId, String path, String reviewHeadSha, User user, String authorization) {
+        var gate = authorizationService.requireGateRespond(gateId, user);
+        if (ownerWorkspaceReader == null) {
+            return findGateDiff(gateId, path, reviewHeadSha, user);
+        }
+        return ownerWorkspaceReader.readGateDiff(gate.getRunId(), gateId, path, reviewHeadSha, authorization);
+    }
+
+    @Override
     @Transactional(readOnly = true)
     public GateCommandStatusResult findGateCommandStatus(UUID gateId, UUID commandId, User user) {
         var gate = requireGateView(gateId, user);

@@ -2,6 +2,8 @@ package ru.hgd.sdlc.application.execution.port.out;
 
 import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult;
 import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
+import ru.hgd.sdlc.application.execution.result.GateChangesResult;
+import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogSource;
 import ru.hgd.sdlc.application.execution.result.RunCodeChangesResult;
@@ -15,6 +17,10 @@ public interface RunOwnerWorkspaceReader {
     RunCodeTreeResult readTree(UUID runId, String path, String authorization);
 
     RunCodeChangesResult readChanges(UUID runId, String authorization);
+
+    GateChangesResult readGateChanges(UUID runId, UUID gateId, String authorization);
+
+    GateDiffResult readGateDiff(UUID runId, UUID gateId, String path, String reviewHeadSha, String authorization);
 
     RunFileDiffResult readDiff(UUID runId, String path, String authorization);
 

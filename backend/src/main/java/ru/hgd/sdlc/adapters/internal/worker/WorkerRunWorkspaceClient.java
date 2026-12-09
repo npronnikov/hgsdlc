@@ -11,6 +11,8 @@ import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceWriter;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
+import ru.hgd.sdlc.application.execution.result.GateChangesResult;
+import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogSource;
 import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult;
@@ -56,6 +58,18 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
     @Override
     public RunCodeChangesResult readChanges(UUID runId, String authorization) {
         return exchange(runId, "changes", authorization, RunCodeChangesResult.class, identity -> new WorkerRunWorkspaceRequest(identity, null));
+    }
+
+    @Override
+    public GateChangesResult readGateChanges(UUID runId, UUID gateId, String authorization) {
+        return exchange(runId, "gate-changes", authorization, GateChangesResult.class,
+                identity -> WorkerRunWorkspaceRequest.forGate(identity, gateId, null, null));
+    }
+
+    @Override
+    public GateDiffResult readGateDiff(UUID runId, UUID gateId, String path, String reviewHeadSha, String authorization) {
+        return exchange(runId, "gate-diff", authorization, GateDiffResult.class,
+                identity -> WorkerRunWorkspaceRequest.forGate(identity, gateId, path, reviewHeadSha));
     }
 
     @Override

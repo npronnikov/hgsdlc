@@ -713,10 +713,10 @@ public class RuntimeController {
     @GetMapping("/gates/{gateId}/changes")
     public GateChangesResponse gateChanges(
             @PathVariable UUID gateId,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireGateRespond(gateId, user);
-        GateChangesResult result = executionQueryUseCase.findGateChanges(gateId, user);
+        GateChangesResult result = executionQueryUseCase.findGateChanges(gateId, user, authorization);
         return mapper.toGateChangesResponse(result);
     }
 
@@ -725,10 +725,10 @@ public class RuntimeController {
             @PathVariable UUID gateId,
             @RequestParam("path") String path,
             @RequestParam(name = "review_head_sha", required = false) String reviewHeadSha,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireGateRespond(gateId, user);
-        GateDiffResult result = executionQueryUseCase.findGateDiff(gateId, path, reviewHeadSha, user);
+        GateDiffResult result = executionQueryUseCase.findGateDiff(gateId, path, reviewHeadSha, user, authorization);
         return mapper.toGateDiffResponse(result);
     }
 

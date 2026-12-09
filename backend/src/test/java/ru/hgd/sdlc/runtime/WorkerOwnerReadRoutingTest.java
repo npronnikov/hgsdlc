@@ -32,6 +32,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State
 import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult;
 import ru.hgd.sdlc.application.execution.result.RunRawFileResult;
 import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
+import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
@@ -43,6 +44,7 @@ import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.net.InetSocketAddress;
@@ -91,6 +93,7 @@ class WorkerOwnerReadRoutingTest {
         UUID runId = UUID.randomUUID();
         UUID attemptId = UUID.randomUUID();
         UUID artifactId = UUID.randomUUID();
+        UUID gateId = UUID.randomUUID();
         var current = new Identity("worker-0", UUID.randomUUID());
         var replacement = new Identity(current.workerId(), UUID.randomUUID());
         var calls = new AtomicInteger();
@@ -137,6 +140,15 @@ class WorkerOwnerReadRoutingTest {
                     exchange.getResponseHeaders().set("Content-Type", "application/json");
                     exchange.sendResponseHeaders(currentBase ? 200 : 409, response.length);
                     exchange.getResponseBody().write(response);
+                } else if ("gate-diff".equals(operation)) {
+                    assertEquals(gateId.toString(), request.path("item_id").asText());
+                    assertEquals("main/review.txt", path);
+                    assertEquals("shown-head", request.path("review_head_sha").asText());
+                    var diff = new GateDiffResult(gateId, runId, path, "patch from owner", "base", "updated");
+                    byte[] response = mapper.writeValueAsBytes(diff);
+                    exchange.getResponseHeaders().set("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(200, response.length);
+                    exchange.getResponseBody().write(response);
                 } else {
                     Object body;
                     if ("node-log".equals(operation)) {
@@ -175,6 +187,7 @@ class WorkerOwnerReadRoutingTest {
                     .setControllerAdvice(new ApiResponseBodyAdvice(), new GlobalExceptionHandler()).build();
             var actor = mock(User.class);
             SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
+            when(authorization.requireGateRespond(gateId, actor)).thenReturn(GateInstanceEntity.builder().id(gateId).runId(runId).build());
             var request = get("/api/runs/{runId}/tree", runId).param("path", "main/sources")
                     .header("Authorization", "Bearer client-test-token");
 
@@ -207,7 +220,10 @@ class WorkerOwnerReadRoutingTest {
                             .header("Authorization", "Bearer client-test-token").contentType("application/json")
                             .content(edit.formatted("stale-hash")))
                     .andExpect(status().isConflict()).andExpect(jsonPath("$.error.message").value("stale: file changed on disk"));
-            assertEquals(8, calls.get());
+            mvc.perform(get("/api/gates/{gateId}/diff", gateId).param("path", "main/review.txt")
+                            .param("review_head_sha", "shown-head").header("Authorization", "Bearer client-test-token"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.patch").value("patch from owner"));
+            assertEquals(9, calls.get());
             verify(authorization, times(6)).requireRunView(runId, actor);
             verify(authorization, times(2)).requireRunOperate(runId, actor);
             verify(registry, times(2)).findRoutes();
@@ -226,7 +242,7 @@ class WorkerOwnerReadRoutingTest {
         when(session.canAccessOwnedWorkspace()).thenReturn(true);
         var registry = new StaticListableBeanFactory(Map.of("registration", session));
         var endpoint = new WorkerRunWorkspaceController(registry.getBeanProvider(WorkerRegistrationSession.class), queue,
-                queries, commands, registry.getBeanProvider(RunActivityRegistry.class));
+                queries, commands, registry.getBeanProvider(RunActivityRegistry.class), gates);
         var mvc = MockMvcBuilders.standaloneSetup(endpoint)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
@@ -247,6 +263,13 @@ class WorkerOwnerReadRoutingTest {
 
         var fence = new RunWork(runId, current.workerId(), current.incarnationId(), 1L, "prepare", null);
         when(queue.findOwnedRun(current, runId)).thenReturn(Optional.of(new RunWorkerQueueRepository.OwnedRun(fence, RunStatus.QUEUED)));
+        UUID foreignGate = UUID.randomUUID();
+        when(gates.findRunIdByGateId(foreignGate)).thenReturn(Optional.of(UUID.randomUUID()));
+        mvc.perform(post("/internal/worker/runs/{runId}/gate-diff", runId).contentType("application/json").content("""
+                        {"worker_id":"worker-0","incarnation_id":"%s","item_id":"%s","path":"main/sources/secret.txt"}
+                        """.formatted(current.incarnationId(), foreignGate)))
+                .andExpect(status().isNotFound());
+        verifyNoInteractions(localFiles, authorization);
         when(localFiles.listTree(runId, "main/sources")).thenReturn(new RunCodeTreeResult(true, "main/sources", List.of()));
         mvc.perform(post(uri).contentType("application/json").content(request.formatted(current.incarnationId())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.path").value("main/sources"));
@@ -270,7 +293,7 @@ class WorkerOwnerReadRoutingTest {
         var registry = new StaticListableBeanFactory(Map.of("registration", session, "writers", writers));
         ReflectionTestUtils.setField(commands, "gates", gates);
         var endpoint = new WorkerRunWorkspaceController(registry.getBeanProvider(WorkerRegistrationSession.class), queue,
-                queries, commands, registry.getBeanProvider(RunActivityRegistry.class));
+                queries, commands, registry.getBeanProvider(RunActivityRegistry.class), gates);
         var mvc = MockMvcBuilders.standaloneSetup(endpoint)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler()).build();

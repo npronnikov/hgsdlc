@@ -13,6 +13,7 @@ import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.NodeLogSource;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
@@ -20,6 +21,7 @@ import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.UUID;
@@ -32,18 +34,20 @@ public class WorkerRunWorkspaceController {
     private final ExecutionQueryUseCase queries;
     private final ExecutionCommandUseCase commands;
     private final ObjectProvider<RunActivityRegistry> activities;
+    private final ExecutionGateInstanceRepository gates;
 
     public WorkerRunWorkspaceController(ObjectProvider<WorkerRegistrationSession> registration,
             RunWorkerQueueRepository queue, ExecutionQueryUseCase queries, ExecutionCommandUseCase commands,
-            ObjectProvider<RunActivityRegistry> activities) {
+            ObjectProvider<RunActivityRegistry> activities, ExecutionGateInstanceRepository gates) {
         this.registration = registration;
         this.queue = queue;
         this.queries = queries;
         this.commands = commands;
         this.activities = activities;
+        this.gates = gates;
     }
 
-    @PostMapping(WorkerRunWorkspaceRequest.PATH + "{operation:tree|changes|diff|file|file-raw|artifact|node-log}")
+    @PostMapping(WorkerRunWorkspaceRequest.PATH + "{operation:tree|changes|diff|file|file-raw|artifact|node-log|gate-changes|gate-diff}")
     ResponseEntity<?> read(@PathVariable UUID runId, @PathVariable String operation, @RequestBody WorkerRunWorkspaceRequest request,
             @AuthenticationPrincipal User actor) {
         if (!isCurrentOwner(runId, request.workerId(), request.incarnationId(), actor)) {
@@ -55,6 +59,9 @@ public class WorkerRunWorkspaceController {
             case "diff" -> queries.findRunFileDiff(runId, request.path(), actor);
             case "file" -> queries.findRunFileContent(runId, request.path(), actor);
             case "file-raw" -> queries.findRunRawFile(runId, request.path(), actor);
+            case "gate-changes" -> queries.findGateChanges(requireOwnedGate(runId, request.requireItemId()), actor, null);
+            case "gate-diff" -> queries.findGateDiff(requireOwnedGate(runId, request.requireItemId()), request.path(),
+                    request.reviewHeadSha(), actor, null);
             case "artifact" -> queries.findArtifactContent(runId, request.requireItemId(), actor, null);
             case "node-log" -> queries.findNodeLog(runId, request.requireItemId(), request.offset() == null ? 0 : request.offset(),
                     request.source() == null ? NodeLogSource.STDOUT : request.source(), actor, null);
@@ -96,6 +103,13 @@ public class WorkerRunWorkspaceController {
         var identity = new Identity(workerId, incarnationId);
         return identity.equals(session.identity()) && session.canAccessOwnedWorkspace()
                 && queue.findOwnedRun(identity, runId).isPresent();
+    }
+
+    private UUID requireOwnedGate(UUID runId, UUID gateId) {
+        if (gates.findRunIdByGateId(gateId).filter(runId::equals).isEmpty()) {
+            throw new NotFoundException("Gate not found: " + gateId);
+        }
+        return gateId;
     }
 
     private <T> ResponseEntity<T> staleOwner() {
