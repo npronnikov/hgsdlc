@@ -25,6 +25,27 @@ Pod `pid-namespace-recycle-probe` запустил отделившийся пр
 
 Это наблюдение относится к рестарту контейнера в том же Pod на одном узле. S5 ещё требует проверяемого механизма допуска новой JVM и отдельного отрицательного сценария без подтверждения. Замена Pod и потеря узла относятся к последующей приёмке.
 
+## Подготовка D4. Доказательство завершения прежнего контейнера
+
+Повторная проверка `pid-namespace-recycle-probe` в `hgsdlc-worker-v2-check` прочитала сохранённые данные пробы без её перезапуска. В Pod API доступны UID `000a5c16-3ccc-4b91-96c6-be650cfc689e`, узел `desktop-control-plane`, `hostPID=false`, `shareProcessNamespace=false` и `restartCount=1`. Pod подключал PVC `workspace` в `/workspace`. У claim UID `4a8eaf6b-e052-4be5-827f-41c8cbe31b40`, статус `Bound`, режим `ReadWriteOnce` и `spec.volumeName=pvc-4a8eaf6b-e052-4be5-827f-41c8cbe31b40`.
+
+| Наблюдение | Данные |
+|---|---|
+| `lastState.terminated` контейнера `check` | `containerd://117f432bbad460350e5c4011404e22ffd47545dddc9fed5d742b6637a928ea8c`, код 42, выход `17:24:35Z` |
+| `state.terminated` того же контейнера | `containerd://f93f32bc110b7ab5c6f9cf748bed3931451889279462e0f67ef9d94b58469f08`, старт `17:24:35Z`, выход `17:24:38Z`, код 0 |
+| Лог пробы | Tini был PID 1. PID namespace сменился с `4026534769` на `4026534231`. Файл на том же PVC сохранился, число записей осталось равным двум за три секунды. |
+| История | `get events` по Pod вернул пустой список. `logs --previous` сообщил, что прежний лог недоступен. Его окончание осталось в `lastState.terminated.message`. |
+
+Для воспроизведения чтения использовать `kubectl --context docker-desktop -n hgsdlc-worker-v2-check` с `get pod pid-namespace-recycle-probe -o json`, `logs pod/pid-namespace-recycle-probe`, `logs pod/pid-namespace-recycle-probe --previous` и `get pvc workspace -o json`. Headlamp показывает Pod status/YAML, Events и Logs из Kubernetes API при соответствующих правах. Эти представления дают тот же источник наблюдения. [Headlamp](https://headlamp.dev/blog/2026/05/15/kubernetes-dashboard-migration/)
+
+В Headlamp, запущенном из shell и открытом во встроенном браузере, у пробы видны один рестарт и текущий container ID. Карточка PVC `workspace` показывает `Bound` и `ReadWriteOnce`.
+
+Для D4 доверенный издатель должен до допуска писателей сохранить связь `{workerId, incarnationId, volumeId}` с точным `containerID`, Pod UID, именем контейнера, узлом и реально подключённым томом. Downward API передаёт Pod UID и имя узла. Kubernetes status/CRI дают ID контейнера. UUID поколения JVM и идентификатор тома HGSDLC нужно связать с ними отдельно. `lastState` хранит последнее завершение, поэтому при повторных рестартах эту связь и подтверждение завершения следует сохранять вне worker до вытеснения истории или очистки CRI. [Downward API](https://kubernetes.io/docs/concepts/workloads/pods/downward-api/) · [CRI v1](https://github.com/kubernetes/cri-api/blob/master/pkg/apis/runtime/v1/api.proto)
+
+`CONTAINER_TERMINATED` можно выдать после авторитетного подтверждения выхода именно связанного старого контейнера и проверки контракта приватного PID namespace с Tini как PID 1 на целевом runtime. CRI v1 даёт состояние и время выхода для точного ID и поток событий runtime. Завершение init приватного PID namespace приводит к завершению его процессов ядром. Доступ к CRI нужен только доверенной инфраструктуре. При потере узла, неизвестном состоянии runtime или отсутствии точной связи требуется подтверждённое завершение старого контейнера либо необратимая изоляция его доступа к тому. Файл S5 размещается по идентификатору старой incarnation в отдельном read-only mount. При отсутствии доказательства новый worker остаётся `STARTING`. [Linux PID namespaces](https://man7.org/linux/man-pages/man7/pid_namespaces.7.html) · [CRI v1](https://github.com/kubernetes/cri-api/blob/master/pkg/apis/runtime/v1/api.proto)
+
+Эта проверка подтверждает смену контейнера и остановку тестового писателя в существующей пробе. Для D4 остаются привязка реального поколения JVM к containerID, независимое наблюдение через CRI, штатная выдача подтверждения и проверка обоих исходов допуска на реальном worker.
+
 ## Нативный supervisor, S0–S3
 
 ARM64-бинарник `hgsdlc-process-supervisor 1.0.0` с SHA-256 `6135783d0cbeeef1d414e66240706897489231cc173568cef6e5a62ac515d556` прошёл `self-check` в Pod `native-supervisor-final`. Контейнер работал с Tini как PID 1, от UID 10001, под `RuntimeDefault`, без capabilities и с корневой файловой системой только для чтения. В контейнере подтверждены активный seccomp-фильтр и нулевой набор effective capabilities. Прошли четыре проверки управляющего сокета.
@@ -33,3 +54,11 @@ ARM64-бинарник `hgsdlc-process-supervisor 1.0.0` с SHA-256 `6135783d0cb
 - После возобновления принудительно приостановленного helper команда `START`, пришедшая через 10,3 секунды после `READY`, была отклонена.
 - При выходе корневой команды с кодом 37 supervisor подтвердил завершение отделившегося писателя, и файл перестал меняться.
 - При отключении владельца управляющего сокета активный писатель остановился. Supervisor завершился без положительного подтверждения владельцу.
+
+## Поставка worker, S6
+
+Образ `hgsdlc-s6/worker-runtime:arm64-final` собран для Linux ARM64. Манифест образа имеет digest `sha256:eeee79552d3a8a8063797594a8a060afd11f160ce1f927bee8b7005138246194`. Docker подтвердил ARM64 ELF, наличие динамических библиотек и запуск JVM непосредственным потомком Tini через штатный entrypoint. Сборки worker, API и combined содержат JAR с одним SHA-256 `e479cde44b11cba5541db4fc672cac09049f0ae3b2863ce8619903f33bf38df8`. Бинарник supervisor и его лицензии входят в `worker-runtime`. Для owned standalone на Linux можно использовать этот же образ с `HGSDLC_APPLICATION_ROLE=standalone` и `HGSDLC_WORKER_ENABLED=true`.
+
+Начальные пробы получили `ErrImageNeverPull` и `ImagePullBackOff`: новый образ отсутствовал в хранилище containerd узла. Импорт через `docker image save --platform linux/arm64` и `ctr --namespace k8s.io images import --platform linux/arm64 -` доставил локальный образ в `desktop-control-plane`. Pod `worker-image-s6-local` в `hgsdlc-worker-v2-check` использовал `imagePullPolicy: Never`. Headlamp подтвердил `Completed`, код выхода 0, отсутствие рестартов и imageID `sha256:5c3f9b484ebe4325c7aa3f4b160162c465a1944824f8273b08929c3613df9073`.
+
+Проверка подтвердила UID 10001, Tini как PID 1, активный фильтр `RuntimeDefault`, нулевые effective capabilities и успешный `hgsdlc-process-supervisor self-check`. SHA-256 бинарника `07110d09d0a165797436704135c4ed64362b73ef37f38504a031772a0c190a3a` совпал со сборкой Docker. Pod использовал только `emptyDir` и запускал проверку бинарника. Полная приёмка приложения и аварийный сценарий реального worker остаются в S7/D4.
