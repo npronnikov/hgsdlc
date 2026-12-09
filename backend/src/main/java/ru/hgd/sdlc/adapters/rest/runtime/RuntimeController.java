@@ -538,9 +538,9 @@ public class RuntimeController {
 
     /** Живое состояние PR-группы рана (merged/closed из SCM) для вкладки «Публикация». */
     @GetMapping("/runs/{runId}/pr-states")
-    public List<PrStateResponse> listPrStates(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
-        authorizationService.requireRunView(runId, user);
-        return executionQueryUseCase.findRunPrStates(runId).stream()
+    public List<PrStateResponse> listPrStates(@PathVariable UUID runId, @AuthenticationPrincipal User user,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        return executionQueryUseCase.findRunPrStates(runId, user, authorization).stream()
                 .map(PrStateResponse::from)
                 .toList();
     }

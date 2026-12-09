@@ -56,7 +56,7 @@ public class WorkerRunWorkspaceController {
         this.crashRecovery = crashRecovery;
     }
 
-    @PostMapping(WorkerRunWorkspaceRequest.PATH + "{operation:tree|changes|diff|file|file-raw|artifact|node-log|gate-changes|gate-diff}")
+    @PostMapping(WorkerRunWorkspaceRequest.PATH + "{operation:tree|changes|diff|file|file-raw|artifact|node-log|gate-changes|gate-diff|pr-states}")
     ResponseEntity<?> read(@PathVariable UUID runId, @PathVariable String operation, @RequestBody WorkerRunWorkspaceRequest request,
             @AuthenticationPrincipal User actor) {
         if (access.findOwnedRun(runId, request.workerId(), request.incarnationId(), actor).isEmpty()) {
@@ -71,6 +71,7 @@ public class WorkerRunWorkspaceController {
             case "gate-changes" -> queries.findGateChanges(access.requireOwnedGate(runId, request.requireItemId()), actor, null);
             case "gate-diff" -> queries.findGateDiff(access.requireOwnedGate(runId, request.requireItemId()), request.path(),
                     request.reviewHeadSha(), actor, null);
+            case "pr-states" -> queries.findRunPrStates(runId, actor, null);
             case "artifact" -> queries.findArtifactContent(runId, request.requireItemId(), actor, null);
             case "node-log" -> queries.findNodeLog(runId, request.requireItemId(), request.offset() == null ? 0 : request.offset(),
                     request.source() == null ? NodeLogSource.STDOUT : request.source(), actor, null);

@@ -26,7 +26,7 @@ public interface ExecutionQueryUseCase extends ExecutionFindUseCase, ExecutionLi
 
     List<RunRepositoryEntity> findRunRepositories(UUID runId);
 
-    List<RunPrStateView> findRunPrStates(UUID runId);
+    List<RunPrStateView> findRunPrStates(UUID runId, User user, String authorization);
 
     List<String> retryableNodeErrorCodes();
 

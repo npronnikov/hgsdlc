@@ -26,6 +26,7 @@ import ru.hgd.sdlc.application.execution.result.RunCodeChangesResult;
 import ru.hgd.sdlc.application.execution.result.RunFileContentResult;
 import ru.hgd.sdlc.application.execution.result.RunFileDiffResult;
 import ru.hgd.sdlc.application.execution.result.RunRawFileResult;
+import ru.hgd.sdlc.application.execution.result.RunPrStateView;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.result.TakeoverResult;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -39,6 +40,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 import java.util.function.Function;
 
@@ -93,6 +95,12 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
     @Override
     public RunRawFileResult readRawFile(UUID runId, String path, String authorization) {
         return exchange(runId, "file-raw", authorization, RunRawFileResult.class, identity -> new WorkerRunWorkspaceRequest(identity, path));
+    }
+
+    @Override
+    public List<RunPrStateView> readPrStates(UUID runId, String authorization) {
+        return List.of(exchange(runId, "pr-states", authorization, RunPrStateView[].class,
+                identity -> new WorkerRunWorkspaceRequest(identity, null)));
     }
 
     @Override

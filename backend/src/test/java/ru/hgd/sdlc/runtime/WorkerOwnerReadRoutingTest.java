@@ -29,12 +29,14 @@ import ru.hgd.sdlc.application.execution.result.TakeoverResult;
 import ru.hgd.sdlc.application.execution.service.GateDecisionService;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult;
 import ru.hgd.sdlc.application.execution.result.RunRawFileResult;
+import ru.hgd.sdlc.application.execution.result.RunPrStateView;
 import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
 import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
@@ -42,6 +44,7 @@ import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 import ru.hgd.sdlc.application.execution.service.RuntimeQueryService;
+import ru.hgd.sdlc.application.execution.service.RunPrStateService;
 import ru.hgd.sdlc.application.execution.service.RunCodeEditService;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
@@ -56,6 +59,7 @@ import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -86,6 +90,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class WorkerOwnerReadRoutingTest {
     @Mock AuthorizationService authorization;
     @Mock RunCodeViewService localFiles;
+    @Mock ExecutionRunRepository runs;
+    @Mock RunPrStateService localPrStates;
     @Mock RunCodeEditService localEdits;
     @Mock ExecutionGateInstanceRepository gates;
     @Mock GateReviewCommentService gateComments;
@@ -98,6 +104,84 @@ class WorkerOwnerReadRoutingTest {
     @AfterEach
     void clearAuthentication() {
         SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void livePrStatesUseAssignedWorkerAndRecheckAccessBeforeLocalScmFetch() throws Exception {
+        var queue = mock(RunWorkerQueueRepository.class);
+        var registry = mock(WorkerRegistryRepository.class);
+        var runId = UUID.randomUUID();
+        var identity = new Identity("worker-0", UUID.randomUUID());
+        var actor = mock(User.class);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
+        var localState = new RunPrStateView("main", "https://scm.example/pull/42", 42, false, false, null, false);
+        var workerStates = List.of(new RunPrStateView("main", "https://scm.example/pull/42", 42, true, false, "merged-sha", false),
+                new RunPrStateView("docs", "https://scm.example/pull/43", 43, null, null, null, true));
+        var run = RunEntity.builder().id(runId).build();
+        when(runs.findById(runId)).thenReturn(Optional.of(run));
+        when(localPrStates.fetchPrStates(runId)).thenReturn(List.of(localState));
+        var mapper = new ObjectMapper();
+        var worker = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        worker.createContext("/internal/worker/runs/" + runId + "/pr-states", exchange -> {
+            try (exchange) {
+                assertEquals("POST", exchange.getRequestMethod());
+                assertEquals("Bearer client-test-token", exchange.getRequestHeaders().getFirst("Authorization"));
+                var body = mapper.readTree(exchange.getRequestBody());
+                assertEquals(identity.workerId(), body.path("worker_id").asText());
+                assertEquals(identity.incarnationId().toString(), body.path("incarnation_id").asText());
+                byte[] response = mapper.writeValueAsBytes(workerStates);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, response.length);
+                exchange.getResponseBody().write(response);
+            }
+        });
+        worker.start();
+        var controller = new RuntimeController(commands, queries, new RuntimeRestMapper(mapper), authorization,
+                mapper, null, null, null, null, null);
+        var mvc = MockMvcBuilders.standaloneSetup(controller)
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
+                .setControllerAdvice(new ApiResponseBodyAdvice(), new GlobalExceptionHandler()).build();
+        var request = get("/api/runs/{runId}/pr-states", runId).header("Authorization", "Bearer client-test-token");
+        try {
+            var endpoint = URI.create("http://127.0.0.1:" + worker.getAddress().getPort());
+            when(queue.findOwner(runId)).thenReturn(Optional.of(identity.workerId()));
+            when(registry.findRoutes()).thenReturn(List.of(new Route(identity, endpoint, State.READY)));
+            ReflectionTestUtils.setField(queries, "ownerWorkspaceReader", new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper));
+            mvc.perform(request).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data[0].merged").value(true)).andExpect(jsonPath("$.data[0].merge_commit_sha").value("merged-sha"))
+                    .andExpect(jsonPath("$.data[1].alias").value("docs")).andExpect(jsonPath("$.data[1].unavailable").value(true));
+            verify(localPrStates, never()).fetchPrStates(runId);
+        } finally {
+            worker.stop(0);
+        }
+        mvc.perform(request).andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.error.code").value("run_worker_unavailable"));
+        ReflectionTestUtils.setField(queries, "ownerWorkspaceReader", null);
+        mvc.perform(request).andExpect(status().isOk()).andExpect(jsonPath("$.data[0].merged").value(false));
+
+        var session = mock(WorkerRegistrationSession.class);
+        when(session.identity()).thenReturn(identity);
+        when(session.canAccessOwnedWorkspace()).thenReturn(true);
+        var fence = new RunWork(runId, identity.workerId(), identity.incarnationId(), 1L, "prepare", null);
+        when(queue.findOwnedRun(identity, runId)).thenReturn(Optional.of(new RunWorkerQueueRepository.OwnedRun(fence, RunStatus.AWAITING_MERGE)));
+        var beans = new StaticListableBeanFactory(Map.of("registration", session));
+        var workerController = new WorkerRunWorkspaceController(beans.getBeanProvider(WorkerRegistrationSession.class), queue,
+                queries, commands, beans.getBeanProvider(RunActivityRegistry.class), gates, reviews,
+                beans.getBeanProvider(OwnedRunDispatcher.class), crashRecovery);
+        var workerMvc = MockMvcBuilders.standaloneSetup(workerController)
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
+                .setControllerAdvice(new GlobalExceptionHandler()).build();
+        when(authorization.requireRunView(runId, actor)).thenThrow(new AccessDeniedException("Run access revoked"))
+                .thenReturn(run);
+        String requestBody = """
+                {"worker_id":"worker-0","incarnation_id":"%s"}
+                """.formatted(identity.incarnationId());
+        var workerRequest = post("/internal/worker/runs/{runId}/pr-states", runId)
+                .contentType("application/json").content(requestBody);
+        workerMvc.perform(workerRequest).andExpect(status().isForbidden());
+        verify(localPrStates, times(1)).fetchPrStates(runId);
+        workerMvc.perform(workerRequest).andExpect(status().isOk()).andExpect(jsonPath("$[0].merged").value(false));
+        verify(localPrStates, times(2)).fetchPrStates(runId);
     }
 
     @Test

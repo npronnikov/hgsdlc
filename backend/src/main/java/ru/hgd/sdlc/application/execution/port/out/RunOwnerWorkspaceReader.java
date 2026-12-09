@@ -10,7 +10,9 @@ import ru.hgd.sdlc.application.execution.result.RunCodeChangesResult;
 import ru.hgd.sdlc.application.execution.result.RunFileContentResult;
 import ru.hgd.sdlc.application.execution.result.RunFileDiffResult;
 import ru.hgd.sdlc.application.execution.result.RunRawFileResult;
+import ru.hgd.sdlc.application.execution.result.RunPrStateView;
 
+import java.util.List;
 import java.util.UUID;
 
 public interface RunOwnerWorkspaceReader {
@@ -27,6 +29,8 @@ public interface RunOwnerWorkspaceReader {
     RunFileContentResult readFile(UUID runId, String path, String authorization);
 
     RunRawFileResult readRawFile(UUID runId, String path, String authorization);
+
+    List<RunPrStateView> readPrStates(UUID runId, String authorization);
 
     ArtifactContentResult readArtifact(UUID runId, UUID versionId, String authorization);
 

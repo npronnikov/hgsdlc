@@ -163,7 +163,11 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     }
 
     @Override
-    public List<RunPrStateView> findRunPrStates(UUID runId) {
+    public List<RunPrStateView> findRunPrStates(UUID runId, User user, String authorization) {
+        authorizationService.requireRunView(runId, user);
+        if (ownerWorkspaceReader != null) {
+            return ownerWorkspaceReader.readPrStates(runId, authorization);
+        }
         getRunEntity(runId);
         // без @Transactional(readOnly): под капотом SCM-HTTP-вызовы, read-tx на их время не нужен
         return runPrStateService.fetchPrStates(runId);
