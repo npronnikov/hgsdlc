@@ -149,7 +149,10 @@ class GateAskProcessOwnershipTest {
     @Test
     void historicalGateEndpointsConflictWhileMcpContinuationOwnsProcess() {
         setUp(true);
-        var controller = new RuntimeController(runtime, null, null, mock(AuthorizationService.class), mapper,
+        var authorization = mock(AuthorizationService.class);
+        when(authorization.requireGateRespond(eq(historicalGateId), nullable(User.class)))
+                .thenReturn(GateInstanceEntity.builder().id(historicalGateId).runId(run.getId()).build());
+        var controller = new RuntimeController(runtime, null, null, authorization, mapper,
                 null, mock(ExecutionGateReviewUseCase.class), null, null, null);
         var mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build();
         String gatePath = "/api/gates/" + historicalGateId;

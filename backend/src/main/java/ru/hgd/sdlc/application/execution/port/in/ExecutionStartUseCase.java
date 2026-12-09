@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.execution.port.in;
 
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
+import ru.hgd.sdlc.application.execution.command.GateAskCommand;
 import ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
@@ -52,6 +53,11 @@ public interface ExecutionStartUseCase {
 
     GateAskResult askGate(UUID gateId, String question, String selectedDiff, String model, String sessionId);
 
+    GateAskResult askGate(UUID runId, UUID gateId, GateAskCommand command, String authorization);
+
+    void streamGateAsk(UUID runId, UUID gateId, GateAskCommand command, String authorization,
+            Consumer<GateAskStreamEvent> eventConsumer);
+
     void streamGateAsk(
             UUID gateId,
             String question,
@@ -74,4 +80,6 @@ public interface ExecutionStartUseCase {
     GateChatModelStateResult getGateChatModelState(UUID gateId);
 
     GateChatModelStateResult getGateChatModelState(UUID gateId, String sessionId);
+
+    GateChatModelStateResult getGateChatModelState(UUID runId, UUID gateId, String sessionId, String authorization);
 }

@@ -1,0 +1,148 @@
+package ru.hgd.sdlc.adapters.internal.worker;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.adapters.rest.ApiError;
+import ru.hgd.sdlc.application.auth.exception.AuthException;
+import ru.hgd.sdlc.application.execution.command.GateAskCommand;
+import ru.hgd.sdlc.application.execution.exception.GateWorkerCallException;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerGateConversation;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.result.GateAskResult;
+import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
+import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
+import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.function.Function;
+
+import static ru.hgd.sdlc.adapters.internal.worker.WorkerGateConversationRequest.NDJSON;
+import static ru.hgd.sdlc.adapters.internal.worker.WorkerGateConversationRequest.PATH;
+
+@Component
+@ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "api")
+public class WorkerGateConversationClient implements RunOwnerGateConversation {
+    private final RunWorkerQueueRepository queue;
+    private final WorkerRouteDirectory routes;
+    private final ObjectMapper mapper;
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
+            .followRedirects(HttpClient.Redirect.NEVER).build();
+
+    public WorkerGateConversationClient(RunWorkerQueueRepository queue, WorkerRouteDirectory routes, ObjectMapper mapper) {
+        this.queue = queue;
+        this.routes = routes;
+        this.mapper = mapper;
+    }
+
+    @Override
+    public GateAskResult ask(UUID runId, UUID gateId, GateAskCommand command, String authorization) {
+        return exchange(runId, gateId, "ask", authorization, MediaType.APPLICATION_JSON_VALUE,
+                identity -> new WorkerGateConversationRequest.Ask(identity, command),
+                body -> mapper.readValue(body, GateAskResult.class));
+    }
+
+    @Override
+    public void streamAsk(UUID runId, UUID gateId, GateAskCommand command, String authorization,
+            Consumer<GateAskStreamEvent> events) {
+        exchange(runId, gateId, "ask/stream", authorization, NDJSON + ", " + MediaType.APPLICATION_JSON_VALUE,
+                identity -> new WorkerGateConversationRequest.Ask(identity, command), body -> {
+                    // Read a line only after its predecessor has been written and flushed by the caller.
+                    var lines = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8));
+                    String line;
+                    while ((line = lines.readLine()) != null) {
+                        events.accept(mapper.readValue(line, GateAskStreamEvent.class));
+                    }
+                    return null;
+                });
+    }
+
+    @Override
+    public GateChatModelStateResult models(UUID runId, UUID gateId, String sessionId, String authorization) {
+        return exchange(runId, gateId, "models", authorization, MediaType.APPLICATION_JSON_VALUE,
+                identity -> new WorkerGateConversationRequest.Models(identity, sessionId),
+                body -> mapper.readValue(body, GateChatModelStateResult.class));
+    }
+
+    private <T> T exchange(UUID runId, UUID gateId, String operation, String authorization, String accept,
+            Function<Identity, ?> payload, BodyReader<T> read) {
+        if (authorization == null || authorization.isBlank()) {
+            throw new AuthException("A user credential is required for worker I/O");
+        }
+        var destination = queue.findOwner(runId).flatMap(routes::lookup)
+                .filter(route -> route.state() == State.READY || route.state() == State.DRAINING)
+                .orElseThrow(this::unavailable);
+        URI endpoint = destination.endpoint();
+        if (endpoint.getHost() == null || endpoint.getUserInfo() != null
+                || !("http".equals(endpoint.getScheme()) || "https".equals(endpoint.getScheme()))) {
+            throw unavailable();
+        }
+        var identity = destination.identity();
+        String path = PATH.replace("{runId}", runId.toString()).replace("{gateId}", gateId.toString()) + operation;
+        try {
+            // Gate turns can run for the configured AI turn budget. The worker applies that limit.
+            var request = HttpRequest.newBuilder(endpoint.resolve(path))
+                    .header(HttpHeaders.AUTHORIZATION, authorization)
+                    .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                    .header(HttpHeaders.ACCEPT, accept)
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(payload.apply(identity))))
+                    .build();
+            var response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            // A downstream write failure exits the reader and immediately closes the worker stream.
+            try (var body = response.body()) {
+                if (response.statusCode() == 200) {
+                    return read.read(body);
+                }
+                if (response.headers().firstValue(WorkerRunWorkspaceRequest.ROUTE_STATUS)
+                        .filter(WorkerRunWorkspaceRequest.STALE::equals).isPresent()) {
+                    routes.refreshAfterMismatch(identity);
+                    throw unavailable();
+                }
+                throw workerError(response, body);
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw unavailable();
+        } catch (IOException failure) {
+            throw unavailable();
+        }
+    }
+
+    private RuntimeException workerError(HttpResponse<?> response, InputStream body) throws IOException {
+        int status = response.statusCode();
+        if (status < 400 || status >= 600) {
+            return unavailable();
+        }
+        var error = mapper.readValue(body, ApiError.class).error();
+        if (error == null || error.code() == null || error.message() == null) {
+            return unavailable();
+        }
+        return new GateWorkerCallException(status, error.code(), error.message(), error.details(),
+                response.headers().firstValue(HttpHeaders.RETRY_AFTER).orElse(null));
+    }
+
+    private RunWorkerUnavailableException unavailable() {
+        return new RunWorkerUnavailableException("The assigned Run worker is unavailable");
+    }
+
+    @FunctionalInterface
+    private interface BodyReader<T> {
+        T read(InputStream body) throws IOException;
+    }
+}

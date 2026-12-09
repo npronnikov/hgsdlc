@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.core.io.Resource;
@@ -12,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
+import ru.hgd.sdlc.application.execution.command.GateAskCommand;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
@@ -20,6 +22,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerGateConversation;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
 import ru.hgd.sdlc.application.execution.result.GateChatMessageView;
@@ -79,6 +82,13 @@ public class GateAskService {
     private final String enTemplate;
     private final String ruTemplate;
 
+    private RunOwnerGateConversation ownerConversation;
+
+    @Autowired(required = false)
+    void setOwnerConversation(RunOwnerGateConversation ownerConversation) {
+        this.ownerConversation = ownerConversation;
+    }
+
     public GateAskService(
             ExecutionGateInstanceRepository gateInstanceRepository,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
@@ -107,6 +117,29 @@ public class GateAskService {
         this.runWorkspacePaths = runWorkspacePaths;
         this.enTemplate = readResource(enTemplateResource);
         this.ruTemplate = readResource(ruTemplateResource);
+    }
+
+    public GateAskResult ask(UUID runId, UUID gateId, GateAskCommand command, String authorization) {
+        if (ownerConversation == null) {
+            return ask(gateId, command.question(), command.selectedDiff(), command.model(), command.sessionId());
+        }
+        return ownerConversation.ask(runId, gateId, command, authorization);
+    }
+
+    public void streamAsk(UUID runId, UUID gateId, GateAskCommand command, String authorization,
+            Consumer<GateAskStreamEvent> events) {
+        if (ownerConversation == null) {
+            streamAsk(gateId, command.question(), command.selectedDiff(), command.model(), command.sessionId(), events);
+            return;
+        }
+        ownerConversation.streamAsk(runId, gateId, command, authorization, events);
+    }
+
+    public GateChatModelStateResult getChatModelState(UUID runId, UUID gateId, String sessionId, String authorization) {
+        if (ownerConversation == null) {
+            return getChatModelState(gateId, sessionId);
+        }
+        return ownerConversation.models(runId, gateId, sessionId, authorization);
     }
 
     public GateAskResult ask(UUID gateId, String question, String selectedDiff) {

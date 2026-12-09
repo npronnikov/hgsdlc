@@ -21,6 +21,7 @@ import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
+import ru.hgd.sdlc.application.execution.exception.GateWorkerCallException;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.domain.shared.*;
@@ -44,7 +45,17 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(RunWorkerUnavailableException.class)
     public ResponseEntity<ApiError> handleRunWorkerUnavailable(RunWorkerUnavailableException ex) {
-        return error(HttpStatus.SERVICE_UNAVAILABLE, "run_worker_unavailable", ex.getMessage());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).contentType(MediaType.APPLICATION_JSON)
+                .body(ApiError.of("run_worker_unavailable", ex.getMessage()));
+    }
+
+    @ExceptionHandler(GateWorkerCallException.class)
+    public ResponseEntity<ApiError> handleGateWorkerCall(GateWorkerCallException ex) {
+        var response = ResponseEntity.status(ex.status()).contentType(MediaType.APPLICATION_JSON);
+        if (ex.retryAfter() != null) {
+            response.header("Retry-After", ex.retryAfter());
+        }
+        return response.body(ApiError.of(ex.code(), ex.getMessage(), ex.details()));
     }
 
     @ExceptionHandler(ValidationException.class)

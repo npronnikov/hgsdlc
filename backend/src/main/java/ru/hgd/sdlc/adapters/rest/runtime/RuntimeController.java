@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
@@ -16,6 +17,7 @@ import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBo
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
+import ru.hgd.sdlc.application.execution.command.GateAskCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionDebugContinuationUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionDebugContinuationQueryUseCase;
@@ -746,10 +748,11 @@ public class RuntimeController {
     public GateChatModelsResponse getGateChatModels(
             @PathVariable UUID gateId,
             @RequestParam(name = "session_id", required = false) String sessionId,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireGateRespond(gateId, user);
-        GateChatModelStateResult result = executionCommandUseCase.getGateChatModelState(gateId, sessionId);
+        var gate = authorizationService.requireGateRespond(gateId, user);
+        GateChatModelStateResult result = executionCommandUseCase.getGateChatModelState(gate.getRunId(), gateId, sessionId, authorization);
         return mapper.toGateChatModelsResponse(result);
     }
 
@@ -757,31 +760,25 @@ public class RuntimeController {
     public AskResponse askGate(
             @PathVariable UUID gateId,
             @RequestBody GateAskRequest request,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @AuthenticationPrincipal User user
     ) {
-        requireAssistantMutationAccess(gateId, user);
-        GateAskResult result = executionCommandUseCase.askGate(
-                gateId,
-                request.question(),
-                request.selectedDiff(),
-                request.model(),
-                request.sessionId());
+        var gate = requireAssistantMutationAccess(gateId, user);
+        GateAskResult result = executionCommandUseCase.askGate(gate.getRunId(), gateId, toGateAskCommand(request), authorization);
         return mapper.toAskResponse(result);
     }
 
     @PostMapping(value = "/gates/{gateId}/ask/stream", produces = "application/x-ndjson")
-    public StreamingResponseBody askGateStream(
+    public ResponseEntity<StreamingResponseBody> askGateStream(
             @PathVariable UUID gateId,
             @RequestBody GateAskRequest request,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @AuthenticationPrincipal User user
     ) {
-        requireAssistantMutationAccess(gateId, user);
-        return outputStream -> executionCommandUseCase.streamGateAsk(
-                gateId,
-                request.question(),
-                request.selectedDiff(),
-                request.model(),
-                request.sessionId(),
+        var gate = requireAssistantMutationAccess(gateId, user);
+        var command = toGateAskCommand(request);
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_NDJSON).body(outputStream -> executionCommandUseCase.streamGateAsk(
+                gate.getRunId(), gateId, command, authorization,
                 event -> {
                     try {
                         outputStream.write(objectMapper.writeValueAsBytes(event));
@@ -791,12 +788,16 @@ public class RuntimeController {
                         throw new RuntimeException(ex);
                     }
                 }
-        );
+        ));
     }
 
-    private void requireAssistantMutationAccess(UUID gateId, User user) {
+    private GateInstanceEntity requireAssistantMutationAccess(UUID gateId, User user) {
         gateReviews.requireAssistantMutationAccess(gateId, user);
-        authorizationService.requireGateRespond(gateId, user);
+        return authorizationService.requireGateRespond(gateId, user);
+    }
+
+    private GateAskCommand toGateAskCommand(GateAskRequest request) {
+        return new GateAskCommand(request.question(), request.selectedDiff(), request.model(), request.sessionId());
     }
 
     @GetMapping("/runs/{runId}/audit")

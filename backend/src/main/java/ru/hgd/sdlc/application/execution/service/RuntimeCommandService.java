@@ -25,6 +25,7 @@ import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.command.RunModelPreflightCommand;
 import ru.hgd.sdlc.application.execution.result.AcceptedGateReply;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
+import ru.hgd.sdlc.application.execution.command.GateAskCommand;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
 import ru.hgd.sdlc.application.execution.result.GateChatMessageView;
@@ -201,6 +202,22 @@ public class RuntimeCommandService implements
             Consumer<GateAskStreamEvent> eventConsumer
     ) {
         gateAskService.streamAsk(gateId, question, selectedDiff, model, sessionId, eventConsumer);
+    }
+
+    @Override
+    public GateAskResult askGate(UUID runId, UUID gateId, GateAskCommand command, String authorization) {
+        return gateAskService.ask(runId, gateId, command, authorization);
+    }
+
+    @Override
+    public void streamGateAsk(UUID runId, UUID gateId, GateAskCommand command, String authorization,
+            Consumer<GateAskStreamEvent> eventConsumer) {
+        gateAskService.streamAsk(runId, gateId, command, authorization, eventConsumer);
+    }
+
+    @Override
+    public GateChatModelStateResult getGateChatModelState(UUID runId, UUID gateId, String sessionId, String authorization) {
+        return gateAskService.getChatModelState(runId, gateId, sessionId, authorization);
     }
 
     public List<GateChatMessageView> getGateChatHistory(UUID gateId) {
