@@ -1546,7 +1546,9 @@ public class RuntimeController {
             @JsonProperty("closed_at") Instant closedAt,
             @JsonProperty("resource_version") long resourceVersion,
             @JsonProperty("chat_conversation_id") UUID chatConversationId,
-            @JsonProperty("chat_title") String chatTitle
+            @JsonProperty("chat_title") String chatTitle,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            @JsonProperty("latest_command_id") UUID latestCommandId
     ) {}
 
     public record ArtifactResponse(

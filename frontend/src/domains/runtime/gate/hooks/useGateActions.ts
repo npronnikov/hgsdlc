@@ -27,6 +27,8 @@ import type {
 
 import type { SubmitInputRequest } from '../api/gateApi';
 import type { ReworkDiscussionSelection } from '../model/reworkComments';
+import { isGateCommandReceipt } from '../model/reviewTypes';
+import type { GateCommandReceipt } from '../model/reviewTypes';
 import type { UseGateReviewResult } from './useGateReview';
 
 interface FrozenInputSubmission {
@@ -109,6 +111,7 @@ export interface UseGateActionsArgs {
   // refresh + onResolved
   refresh: () => Promise<void>;
   onResolved?: () => void | Promise<void>;
+  onAcceptedCommand?: (receipt: GateCommandReceipt) => void;
 }
 
 export interface UseGateActionsResult {
@@ -146,6 +149,7 @@ export function useGateActions({
   setTakeoverPanelMode,
   refresh,
   onResolved,
+  onAcceptedCommand,
 }: UseGateActionsArgs): UseGateActionsResult {
   const { t } = useTranslation();
   const visible = usePermissionVisibility();
@@ -436,8 +440,8 @@ export function useGateActions({
     if (!isCurrent()) return;
     setPendingInput(null);
     message.success(t('gate.inputSubmitted'));
-    if (typeof receipt === 'object' && receipt !== null
-        && 'command_id' in receipt && typeof receipt.command_id === 'string') {
+    if (isGateCommandReceipt(receipt)) {
+      onAcceptedCommand?.(receipt);
       await refresh();
     } else {
       await onResolved?.();
@@ -450,6 +454,7 @@ export function useGateActions({
     inputContext,
     inputStorageKey,
     isArtifactChanged,
+    onAcceptedCommand,
     onResolved,
     refresh,
     retryInput,

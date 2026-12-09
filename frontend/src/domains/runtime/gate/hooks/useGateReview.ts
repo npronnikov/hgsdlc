@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { idempotencyHeader, useRunPolling } from '@shared/index';
 import { approveGate, loadGateReview, reworkGate, startGateReview, submitGateReviewDecision } from '../api/gateApi';
 import type { ReworkRequest } from '../api/gateApi';
-import { isReviewClosed } from '../model/reviewTypes';
+import { isGateCommandReceipt, isReviewClosed } from '../model/reviewTypes';
+import type { GateCommandReceipt } from '../model/reviewTypes';
 import type { GateActionReceipt, GateReview, GateReviewState, ReviewVerdict, StartGateReviewRequest } from '../model/reviewTypes';
 
 export interface UseGateReviewArgs {
@@ -11,6 +12,7 @@ export interface UseGateReviewArgs {
   actorId?: string;
   onResolved?: () => void | Promise<void>;
   onReworkConflict?: () => void;
+  onAcceptedCommand?: (receipt: GateCommandReceipt) => void;
   /** Read comments without workspace; false reports a superseded read. clearConflict is explicit refresh only. */
   onRefreshComments?: (clearConflict?: boolean) => Promise<void | boolean>;
 }
@@ -22,7 +24,7 @@ interface PendingCommand {
   startsReworkReview?: boolean;
   send: () => Promise<GateReviewState | GateActionReceipt>;
 }
-export function useGateReview({ gateId, actorId, enabled, onResolved, onRefreshComments, onReworkConflict }: UseGateReviewArgs) {
+export function useGateReview({ gateId, actorId, enabled, onResolved, onRefreshComments, onReworkConflict, onAcceptedCommand }: UseGateReviewArgs) {
   const context = `${actorId || ''}:${gateId}`;
   const contextRef = useRef(context);
   contextRef.current = context;
@@ -41,8 +43,8 @@ export function useGateReview({ gateId, actorId, enabled, onResolved, onRefreshC
   const pending = useRef<PendingCommand | null>(null);
   const busy = useRef(false);
   const resolved = useRef(false);
-  const callbacks = useRef({ onResolved, onRefreshComments, onReworkConflict });
-  callbacks.current = { onResolved, onRefreshComments, onReworkConflict };
+  const callbacks = useRef({ onResolved, onRefreshComments, onReworkConflict, onAcceptedCommand });
+  callbacks.current = { onResolved, onRefreshComments, onReworkConflict, onAcceptedCommand };
 
   const load = useCallback(async (signal?: AbortSignal): Promise<GateReview | null> => {
     if (!enabled || !gateId) return null;
@@ -157,6 +159,7 @@ export function useGateReview({ gateId, actorId, enabled, onResolved, onRefreshC
     if (selectedRef.current !== command.gateId || command.epoch !== selectionEpoch.current) return false;
     pending.current = null;
     setCanRetry(false);
+    if (isGateCommandReceipt(receipt)) callbacks.current.onAcceptedCommand?.(receipt);
     const next = await load();
     if (command.epoch !== selectionEpoch.current) return false;
     busy.current = false;

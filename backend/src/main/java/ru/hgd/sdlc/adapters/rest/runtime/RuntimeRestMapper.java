@@ -221,6 +221,8 @@ public class RuntimeRestMapper {
         if (gate == null) {
             return null;
         }
+        var payload = gate.getGateKind() == GateKind.AI_CLARIFICATION ? new GatePayloadView(null, null)
+                : publicGatePayload(gate.getPayloadJson());
         return new RuntimeController.GateSummaryResponse(
                 gate.getId(),
                 gate.getRunId(),
@@ -229,13 +231,13 @@ public class RuntimeRestMapper {
                 gate.getGateKind().name().toLowerCase(),
                 gate.getStatus().name().toLowerCase(),
                 gate.getAssigneeRole(),
-                gate.getGateKind() == ru.hgd.sdlc.domain.execution.GateKind.AI_CLARIFICATION
-                        ? null : publicGatePayload(gate.getPayloadJson()),
+                payload.payload(),
                 gate.getOpenedAt(),
                 gate.getClosedAt(),
                 gate.getResourceVersion(),
                 chatConversationId,
-                chatTitle
+                chatTitle,
+                payload.latestCommandId()
         );
     }
 
@@ -528,15 +530,25 @@ public class RuntimeRestMapper {
         }
     }
 
-    private Object publicGatePayload(String rawJson) {
-        if (parseJson(rawJson) instanceof Map<?, ?> stored) {
-            var payload = new LinkedHashMap<>(stored);
-            payload.remove("worker_commands");
-            payload.remove("finalization_intent");
-            return payload;
+    private GatePayloadView publicGatePayload(String rawJson) {
+        if (!(parseJson(rawJson) instanceof Map<?, ?> stored)) return new GatePayloadView(null, null);
+
+        var payload = new LinkedHashMap<>(stored);
+        Object workerCommands = payload.remove("worker_commands");
+        payload.remove("finalization_intent");
+        UUID latestCommand = null;
+        if (workerCommands instanceof List<?> entries && !entries.isEmpty()
+                && entries.getLast() instanceof Map<?, ?> entry && entry.get("command_id") instanceof String id) {
+            try {
+                latestCommand = UUID.fromString(id);
+            } catch (IllegalArgumentException ignored) {
+                // Older or incompatible snapshots may have no public identifier.
+            }
         }
-        return null;
+        return new GatePayloadView(payload, latestCommand);
     }
+
+    private record GatePayloadView(Map<?, ?> payload, UUID latestCommandId) {}
 
     private Object mcpWarnings(String rawJson) {
         Object parsed = parseJson(rawJson);

@@ -92,6 +92,18 @@ export interface GateReviewDecisionRequest {
   comment?: string;
   client_request_id: string;
 }
+export type GateCommandStatus = 'accepted' | 'applied' | 'conflict' | 'invalid' | 'cancelled';
+
+export interface GateCommandReceipt {
+  command_id: string;
+  resource_version?: ReviewVersion;
+}
+
+export function isGateCommandReceipt(receipt: unknown): receipt is GateCommandReceipt {
+  return typeof receipt === 'object' && receipt !== null
+    && 'command_id' in receipt && typeof receipt.command_id === 'string';
+}
+
 export interface GateActionReceipt {
   status: string;
   resource_version?: ReviewVersion;

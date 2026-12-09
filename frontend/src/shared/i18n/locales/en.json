@@ -1384,6 +1384,13 @@
     }
   },
   "gate": {
+    "commandStatus": {
+      "accepted": "Decision accepted. Waiting to apply.",
+      "applied": "Decision applied.",
+      "conflict": "Decision could not be applied because the files changed.",
+      "invalid": "Decision could not be applied because the input is invalid.",
+      "cancelled": "Decision cancelled."
+    },
     "review": {
       "startedAt": "Started",
       "completedAt": "Completed",

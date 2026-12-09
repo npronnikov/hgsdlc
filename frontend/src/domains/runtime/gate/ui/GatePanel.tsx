@@ -54,7 +54,7 @@ export function GatePanel({
     if (!sourceReload.current) throw new Error(t('code.failedToLoadFile'));
     await sourceReload.current();
   }, [t]);
-  const g = useGate({ runId, gateId, onResolved, onSourceRefresh });
+  const g = useGate({ runId, gateId, active, onResolved, onSourceRefresh });
   const wasActive = useRef(active);
   useEffect(() => {
     if (active && !wasActive.current) void g.refresh();
@@ -204,6 +204,9 @@ export function GatePanel({
           </div>
         )}
 
+        {g.commandStatus && <Alert showIcon role="status"
+          type={g.commandStatus === 'applied' ? 'success' : g.commandStatus === 'conflict' || g.commandStatus === 'invalid' ? 'warning' : 'info'}
+          message={t(`gate.commandStatus.${g.commandStatus}`)} />}
         <GateActionRail
           participants={isApproval ? <GateReviewPanel display="participants" review={g.review} reviewerRoles={reviewerRoles}
             decisionComment={decisionComment} onDecisionCommentChange={setDecisionComment} getContainer={portalContainer || document.body} /> : undefined}

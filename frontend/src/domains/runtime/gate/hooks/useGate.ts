@@ -9,15 +9,17 @@
  *   - actions: POST-мутации с submitting
  */
 
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useAuth } from '@shared/index';
 import { createGateCodeDataSource } from '@domains/runtime/code';
 import { isReviewClosed } from '../model/reviewTypes';
+import type { GateCommandReceipt } from '../model/reviewTypes';
 import { artifactEditablePath } from '../model/gateUtils';
 import { useGateRun } from './useGateRun';
 import { useGateBuffer } from './useGateBuffer';
 import { useGateReview } from './useGateReview';
 import { useGateActions } from './useGateActions';
+import { useGateCommandStatus } from './useGateCommandStatus';
 import { useGateReviewComments } from './useGateReviewComments';
 import { useReworkComments } from './useReworkComments';
 import { composeReworkInstruction } from '../model/gateUtils';
@@ -28,15 +30,25 @@ import type { UseGateReviewCommentsResult } from './useGateReviewComments';
 export interface UseGateArgs {
   runId?: string | null;
   gateId?: string | null;
+  active?: boolean;
   onResolved?: () => void | Promise<void>;
   onRefreshComments?: () => Promise<void>;
   onSourceRefresh?: () => Promise<unknown>;
 }
 
-export function useGate({ runId, gateId, onResolved, onRefreshComments, onSourceRefresh }: UseGateArgs) {
+export function useGate({ runId, gateId, active = true, onResolved, onRefreshComments, onSourceRefresh }: UseGateArgs) {
   const { user, token } = useAuth();
   const actorId = `${token || ''}:${typeof user?.id === 'string' ? user.id : user?.username || ''}`;
   const run = useGateRun({ runId, gateId, onResolved });
+  const commandScope = JSON.stringify([actorId, runId, gateId]);
+  const [receipt, setReceipt] = useState<{ scope: string; value: GateCommandReceipt }>();
+  const onAcceptedCommand = (value: GateCommandReceipt) => setReceipt({ scope: commandScope, value });
+  const localCommand = receipt?.scope === commandScope ? receipt.value : undefined;
+  const serverCommandId = run.gate?.latest_command_id;
+  const serverHasLatest = !!serverCommandId && (!localCommand || serverCommandId === localCommand.command_id
+    || Number(run.gate?.resource_version) >= Number(localCommand.resource_version));
+  const commandId = serverHasLatest ? serverCommandId : localCommand?.command_id;
+  const commandStatus = useGateCommandStatus(commandScope, gateId, commandId, active, commandId === localCommand?.command_id);
   const commentsRef = useRef<UseGateReviewCommentsResult | null>(null);
   const resetRework = useRef<() => void>(() => {});
   const refreshComments = useCallback(async (clearConflict = false) => {
@@ -45,7 +57,7 @@ export function useGate({ runId, gateId, onResolved, onRefreshComments, onSource
     return updated ?? false;
   }, [onRefreshComments]);
   const review = useGateReview({ gateId, actorId, enabled: run.isApproval, onResolved,
-    onRefreshComments: refreshComments, onReworkConflict: () => resetRework.current() });
+    onRefreshComments: refreshComments, onReworkConflict: () => resetRework.current(), onAcceptedCommand });
   const inputDiscussionRef = useRef<{ identity: string; permissions: InputGatePermissions } | null>(null);
   const discussionIdentity = JSON.stringify([gateId, actorId]);
   if (inputDiscussionRef.current?.identity !== discussionIdentity) inputDiscussionRef.current = null;
@@ -133,6 +145,7 @@ export function useGate({ runId, gateId, onResolved, onRefreshComments, onSource
     setTakeoverPanelMode: buffer.setTakeoverPanelMode,
     refresh,
     onResolved,
+    onAcceptedCommand,
   });
 
   const canRetryInput = run.isInput && !!run.inputPermissions && !run.inputPermissionsError && actions.canRetryInput;
@@ -189,6 +202,7 @@ export function useGate({ runId, gateId, onResolved, onRefreshComments, onSource
     canStartReview: review.state?.phase === 'AWAITING_ASSIGNEE_DECISION' && run.isApproval && review.permissions?.can_start_review === true && !review.state?.cycle,
     canStartTakeover: !closed && run.isApproval && review.permissions?.can_takeover === true && !isTakeoverInProgress,
     review,
+    commandStatus,
     comments,
     reworkComments,
     reworkInstructionPreview,

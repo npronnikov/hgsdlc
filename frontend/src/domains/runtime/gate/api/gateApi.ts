@@ -24,6 +24,7 @@ import type {
 
 import type { GateReviewComment, CreateGateReviewCommentRequest } from '../model/commentTypes';
 import type { ReworkDiscussionSelection } from '../model/reworkComments';
+import type { GateCommandStatus } from '../model/reviewTypes';
 import type { GateReview, GateReviewState, StartGateReviewRequest, GateReviewDecisionRequest, GateActionReceipt } from '../model/reviewTypes';
 
 // ───────── GET ─────────
@@ -132,6 +133,14 @@ export function reworkGate(gateId: string, params: ReworkRequest, requestId?: st
       selected_review_slot_ids: params.selectedReviewSlotIds,
     }),
   });
+}
+
+export function loadGateCommandStatus(gateId: string, commandId: string, signal?: AbortSignal): Promise<{
+  gate_id: string;
+  command_id: string;
+  status: GateCommandStatus;
+}> {
+  return apiRequest(`/gates/${gateId}/commands/${commandId}`, { signal });
 }
 
 export interface TakeoverStartRequest {

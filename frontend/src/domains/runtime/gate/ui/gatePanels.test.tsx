@@ -75,15 +75,21 @@ let review: GateReview;
 let stored: ReturnType<typeof commentFixture>[];
 let postFailure: number | 'network' | null;
 let readFailure: 'review' | 'comments' | null;
+let latestCommand: string | null;
+let commandStatus: 'accepted' | 'applied';
 const gate = { gate_id: 'gate-1', gate_kind: 'human_approval', status: 'awaiting_assignee_decision',
   resource_version: 3, assignee_role: 'PRODUCT_OWNER', payload: { rework_discard_available: true } };
 beforeEach(async () => {
   authState.user = { roles: ['ADMIN'] };
   workbenchMock.Component = CapturingWorkbench;
   await i18n.changeLanguage('en'); review = activeReviewFixture(); stored = []; postFailure = null; readFailure = null;
+  latestCommand = null; commandStatus = 'accepted';
   vi.mocked(apiRequest).mockReset();
   vi.mocked(apiRequest).mockImplementation(async (path, options) => {
-    if (path === '/runs/run-1') return { run_id: 'run-1', status: 'waiting_gate', current_gate: gate };
+    if (path === '/runs/run-1') return { run_id: 'run-1', status: latestCommand ? 'queued' : 'waiting_gate',
+      current_gate: { ...gate, latest_command_id: latestCommand } };
+    if (path === '/gates/gate-1/commands/command-1') return { gate_id: 'gate-1', run_id: 'run-1',
+      command_id: 'command-1', status: commandStatus };
     if (path === '/runtime/gates/gate-1/review') {
       if (readFailure === 'review') throw new Error('review unavailable');
       return review;
@@ -112,6 +118,16 @@ async function draft() {
   fireEvent.change(await screen.findByRole('textbox', { name: 'Review comment' }), { target: { value: 'saved inline body' } });
 }
 describe('selected gate persisted comments and10.3 integration', () => {
+  it('shows acceptance separately from the result reported by the worker', async () => {
+    latestCommand = 'command-1';
+    render(<GatePanel runId="run-1" gateId="gate-1" />);
+    expect(await screen.findByText('Decision accepted. Waiting to apply.')).toBeInTheDocument();
+    expect(screen.queryByText('Decision applied.')).toBeNull();
+
+    commandStatus = 'applied';
+    expect(await screen.findByText('Decision applied.', {}, { timeout: 3500 })).toBeInTheDocument();
+  });
+
   it('opens artifact Source when a saved discussion is selected from explicit history', async () => {
     const path = '.hgsdlc/nodes/produce/attempt-1/report.md';
     stored = [commentFixture({ context_type: 'RUN_ARTIFACT', artifact_context: { workspace_path: path, content_sha256: 'a'.repeat(64) },

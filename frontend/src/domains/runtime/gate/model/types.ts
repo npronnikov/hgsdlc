@@ -78,6 +78,7 @@ export interface Gate {
   gate_id: string;
   gate_kind?: string;
   status?: string;
+  latest_command_id?: string | null;
   resource_version?: number | string;
   node_id?: string;
   node_execution_id?: string;

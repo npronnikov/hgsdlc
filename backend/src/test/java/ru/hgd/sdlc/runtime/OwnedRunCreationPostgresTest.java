@@ -1238,7 +1238,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isNotFound());
         mockMvc.perform(get("/api/runs/{runId}", runId).header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.data.current_gate.payload.worker_commands").doesNotExist());
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.current_gate.latest_command_id").value(commandId.toString()))
+                .andExpect(jsonPath("$.data.current_gate.payload.worker_commands").doesNotExist());
 
         submitApproval(gateId, firstKey, request.replace("Accepted approval", "Changed response"))
                 .andExpect(status().isConflict());
