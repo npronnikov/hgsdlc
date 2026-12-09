@@ -568,10 +568,10 @@ public class RuntimeController {
     public ArtifactContentResponse getArtifactContent(
             @PathVariable UUID runId,
             @PathVariable UUID artifactVersionId,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @AuthenticationPrincipal User user
     ) {
-        authorizationService.requireRunView(runId, user);
-        ArtifactContentResult result = executionQueryUseCase.findArtifactContent(runId, artifactVersionId);
+        ArtifactContentResult result = executionQueryUseCase.findArtifactContent(runId, artifactVersionId, user, authorization);
         return mapper.toArtifactContentResponse(result);
     }
 
@@ -845,11 +845,11 @@ public class RuntimeController {
             @PathVariable UUID nodeExecutionId,
             @AuthenticationPrincipal User user,
             @RequestParam(defaultValue = "0") long offset,
-            @RequestParam(name = "source", defaultValue = "stdout") String source
+            @RequestParam(name = "source", defaultValue = "stdout") String source,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization
     ) {
-        authorizationService.requireRunView(runId, user);
         NodeLogSource logSource = "stderr".equalsIgnoreCase(source) ? NodeLogSource.STDERR : NodeLogSource.STDOUT;
-        NodeLogResult result = executionQueryUseCase.findNodeLog(runId, nodeExecutionId, offset, logSource);
+        NodeLogResult result = executionQueryUseCase.findNodeLog(runId, nodeExecutionId, offset, logSource, user, authorization);
         return new NodeLogResponse(result.content(), result.offset(), result.running());
     }
 

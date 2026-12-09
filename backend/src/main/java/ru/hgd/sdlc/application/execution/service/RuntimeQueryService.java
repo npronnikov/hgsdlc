@@ -337,6 +337,15 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
         return new ArtifactContentResult(artifact, content);
     }
 
+    @Override
+    public ArtifactContentResult findArtifactContent(UUID runId, UUID artifactVersionId, User user, String authorization) {
+        authorizationService.requireRunView(runId, user);
+        if (ownerWorkspaceReader == null) {
+            return findArtifactContent(runId, artifactVersionId);
+        }
+        return ownerWorkspaceReader.readArtifact(runId, artifactVersionId, authorization);
+    }
+
     @Transactional(readOnly = true)
     public AuditEventEntity findAuditEvent(UUID runId, UUID eventId) {
         getRunEntity(runId);
@@ -390,6 +399,16 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     @Override
     public NodeLogResult findNodeLog(UUID runId, UUID nodeExecutionId, long offset, NodeLogSource source) {
         return nodeLogService.readNodeLog(runId, nodeExecutionId, offset, source);
+    }
+
+    @Override
+    public NodeLogResult findNodeLog(UUID runId, UUID nodeExecutionId, long offset, NodeLogSource source, User user,
+            String authorization) {
+        authorizationService.requireRunView(runId, user);
+        if (ownerWorkspaceReader == null) {
+            return findNodeLog(runId, nodeExecutionId, offset, source);
+        }
+        return ownerWorkspaceReader.readNodeLog(runId, nodeExecutionId, offset, source, authorization);
     }
 
     @Override

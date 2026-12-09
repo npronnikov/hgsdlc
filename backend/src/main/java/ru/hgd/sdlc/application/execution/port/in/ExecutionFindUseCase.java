@@ -32,9 +32,13 @@ public interface ExecutionFindUseCase {
 
     ArtifactContentResult findArtifactContent(UUID runId, UUID artifactVersionId);
 
+    ArtifactContentResult findArtifactContent(UUID runId, UUID artifactVersionId, User user, String authorization);
+
     NodeLogResult findNodeLog(UUID runId, UUID nodeExecutionId, long offset);
 
     NodeLogResult findNodeLog(UUID runId, UUID nodeExecutionId, long offset, NodeLogSource source);
+
+    NodeLogResult findNodeLog(UUID runId, UUID nodeExecutionId, long offset, NodeLogSource source, User user, String authorization);
 
     RunCodeTreeResult findRunCodeTree(UUID runId, String path, User user);
 

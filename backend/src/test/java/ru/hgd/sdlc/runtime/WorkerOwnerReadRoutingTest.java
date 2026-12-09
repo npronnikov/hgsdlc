@@ -20,6 +20,7 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceController;
 import ru.hgd.sdlc.adapters.rest.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.rest.GlobalExceptionHandler;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
+import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
@@ -29,11 +30,14 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.result.RunCodeTreeResult;
 import ru.hgd.sdlc.application.execution.result.RunRawFileResult;
+import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
+import ru.hgd.sdlc.application.execution.result.NodeLogResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 import ru.hgd.sdlc.application.execution.service.RuntimeQueryService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.net.InetSocketAddress;
@@ -70,6 +74,8 @@ class WorkerOwnerReadRoutingTest {
         var queue = mock(RunWorkerQueueRepository.class);
         var registry = mock(WorkerRegistryRepository.class);
         UUID runId = UUID.randomUUID();
+        UUID attemptId = UUID.randomUUID();
+        UUID artifactId = UUID.randomUUID();
         var current = new Identity("worker-0", UUID.randomUUID());
         var replacement = new Identity(current.workerId(), UUID.randomUUID());
         var calls = new AtomicInteger();
@@ -98,14 +104,31 @@ class WorkerOwnerReadRoutingTest {
                     exchange.getResponseHeaders().set("Content-Type", "application/json");
                     exchange.sendResponseHeaders(200, response.length);
                     exchange.getResponseBody().write(response);
-                } else {
-                    assertEquals("file-raw", operation);
+                } else if ("file-raw".equals(operation)) {
                     boolean found = "main/icon.png".equals(path);
                     byte[] response = found
                             ? mapper.writeValueAsBytes(new RunRawFileResult(runId, path, image, "image/png", image.length, false))
                             : "{\"error\":{\"code\":\"not_found\",\"message\":\"File not found\"}}".getBytes(StandardCharsets.UTF_8);
                     exchange.getResponseHeaders().set("Content-Type", "application/json");
                     exchange.sendResponseHeaders(found ? 200 : 404, response.length);
+                    exchange.getResponseBody().write(response);
+                } else {
+                    Object body;
+                    if ("node-log".equals(operation)) {
+                        assertEquals(attemptId.toString(), request.path("item_id").asText());
+                        assertEquals(47L, request.path("offset").asLong());
+                        assertEquals("STDERR", request.path("source").asText());
+                        body = new NodeLogResult("tail", 51, true);
+                    } else {
+                        assertEquals("artifact", operation);
+                        assertEquals(artifactId.toString(), request.path("item_id").asText());
+                        var artifact = ArtifactVersionEntity.builder().id(artifactId).runId(runId)
+                                .artifactKey("report").path("/worker/workspace/report.txt").build();
+                        body = new ArtifactContentResult(artifact, "worker report");
+                    }
+                    byte[] response = mapper.writeValueAsBytes(body);
+                    exchange.getResponseHeaders().set("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(200, response.length);
                     exchange.getResponseBody().write(response);
                 }
             }
@@ -116,7 +139,8 @@ class WorkerOwnerReadRoutingTest {
             when(queue.findOwner(runId)).thenReturn(Optional.of(current.workerId()));
             when(registry.findRoutes()).thenReturn(List.of(new Route(current, endpoint, State.READY)))
                     .thenReturn(List.of(new Route(replacement, endpoint, State.DRAINING)));
-            var controller = new RuntimeController(null, queries, null, authorization, mapper, null, null, null, null, null);
+            var controller = new RuntimeController(null, queries, new RuntimeRestMapper(mapper), authorization,
+                    mapper, null, null, null, null, null);
             ReflectionTestUtils.setField(queries, "ownerWorkspaceReader", new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper));
             var mvc = MockMvcBuilders.standaloneSetup(controller)
                     .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
@@ -138,8 +162,16 @@ class WorkerOwnerReadRoutingTest {
             mvc.perform(get("/api/runs/{runId}/file/raw", runId).param("path", "main/missing.png")
                             .header("Authorization", "Bearer client-test-token"))
                     .andExpect(status().isNotFound()).andExpect(jsonPath("$.error.code").value("not_found"));
-            assertEquals(4, calls.get());
-            verify(authorization, times(4)).requireRunView(runId, actor);
+            mvc.perform(get("/api/runs/{runId}/nodes/{attemptId}/log", runId, attemptId)
+                            .param("offset", "47").param("source", "stderr").header("Authorization", "Bearer client-test-token"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.content").value("tail"))
+                    .andExpect(jsonPath("$.data.offset").value(51)).andExpect(jsonPath("$.data.running").value(true));
+            mvc.perform(get("/api/runs/{runId}/artifacts/{artifactVersionId}/content", runId, artifactId)
+                            .header("Authorization", "Bearer client-test-token"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.content").value("worker report"))
+                    .andExpect(jsonPath("$.data.artifact_version_id").value(artifactId.toString()));
+            assertEquals(6, calls.get());
+            verify(authorization, times(6)).requireRunView(runId, actor);
             verify(registry, times(2)).findRoutes();
             verifyNoInteractions(localFiles);
         } finally {

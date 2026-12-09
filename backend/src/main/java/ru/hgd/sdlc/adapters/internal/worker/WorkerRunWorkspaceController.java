@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.result.NodeLogSource;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -32,7 +33,7 @@ public class WorkerRunWorkspaceController {
         this.queries = queries;
     }
 
-    @PostMapping(WorkerRunWorkspaceRequest.PATH + "{operation:tree|changes|diff|file|file-raw}")
+    @PostMapping(WorkerRunWorkspaceRequest.PATH + "{operation:tree|changes|diff|file|file-raw|artifact|node-log}")
     ResponseEntity<?> read(@PathVariable UUID runId, @PathVariable String operation, @RequestBody WorkerRunWorkspaceRequest request,
             @AuthenticationPrincipal User actor) {
         if (actor == null) {
@@ -56,6 +57,9 @@ public class WorkerRunWorkspaceController {
             case "diff" -> queries.findRunFileDiff(runId, request.path(), actor);
             case "file" -> queries.findRunFileContent(runId, request.path(), actor);
             case "file-raw" -> queries.findRunRawFile(runId, request.path(), actor);
+            case "artifact" -> queries.findArtifactContent(runId, request.requireItemId(), actor, null);
+            case "node-log" -> queries.findNodeLog(runId, request.requireItemId(), request.offset() == null ? 0 : request.offset(),
+                    request.source() == null ? NodeLogSource.STDOUT : request.source(), actor, null);
             default -> throw new ValidationException("Unknown workspace operation");
         });
     }
