@@ -90,17 +90,22 @@ public class GateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public boolean openOwnedInputGate(RunWork work, String assigneeRole, String payloadJson) {
+    public boolean openOwnedHumanGate(RunWork work, GateKind kind, String assigneeRole, String payloadJson) {
+        GateStatus initialStatus = switch (kind) {
+            case HUMAN_INPUT -> GateStatus.AWAITING_INPUT;
+            case HUMAN_APPROVAL -> GateStatus.AWAITING_ASSIGNEE_DECISION;
+            default -> throw new ConflictException("The Gate requires a different opening path");
+        };
         if (work.attemptId() == null || !workerQueue.lockForTransition(work, RunStatus.RUNNING)) {
             return false;
         }
         var run = getRun(work.runId());
         var attempt = getNodeExecution(work.runId(), work.attemptId());
-        if (attempt.getStatus() != NodeExecutionStatus.RUNNING || !NodeKind.HUMAN_INPUT.equals(attempt.getNodeKind())) {
+        if (attempt.getStatus() != NodeExecutionStatus.RUNNING
+                || !kind.name().toLowerCase(Locale.ROOT).equals(attempt.getNodeKind())) {
             return false;
         }
-        openGate(run, work.attemptId(), work.nodeId(), GateKind.HUMAN_INPUT, GateStatus.AWAITING_INPUT,
-                assigneeRole, payloadJson);
+        openGate(run, work.attemptId(), work.nodeId(), kind, initialStatus, assigneeRole, payloadJson);
         return true;
     }
 

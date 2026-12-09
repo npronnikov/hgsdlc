@@ -569,15 +569,20 @@ public class RunStateTxService {
     /** Publishes a validated AI or shell result and its ordinary Flow route together. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean completeOwnedNode(RunWork work, String route, String stepSummaryJson) {
-        return completeOwnedNode(work, route, stepSummaryJson, false);
+        return completeOwnedNode(work, route, stepSummaryJson, null);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public boolean skipOwnedInputGate(RunWork work) {
-        return completeOwnedNode(work, TransitionName.ON_SUBMIT, null, true);
+    public boolean skipOwnedHumanGate(RunWork work, GateKind kind) {
+        String route = switch (kind) {
+            case HUMAN_INPUT -> TransitionName.ON_SUBMIT;
+            case HUMAN_APPROVAL -> TransitionName.ON_APPROVE;
+            default -> throw new ConflictException("The Gate requires a different completion path");
+        };
+        return completeOwnedNode(work, route, null, kind.name().toLowerCase(java.util.Locale.ROOT));
     }
 
-    private boolean completeOwnedNode(RunWork work, String route, String stepSummaryJson, boolean skippedInput) {
+    private boolean completeOwnedNode(RunWork work, String route, String stepSummaryJson, String skippedGateKind) {
         if (work.attemptId() == null || !workerQueue.lockForTransition(work, RunStatus.RUNNING)) {
             return false;
         }
@@ -587,7 +592,7 @@ public class RunStateTxService {
             return false;
         }
         boolean executable = NodeKind.AI.equals(attempt.getNodeKind()) || NodeKind.COMMAND.equals(attempt.getNodeKind());
-        boolean matchingKind = skippedInput ? NodeKind.HUMAN_INPUT.equals(attempt.getNodeKind()) : executable;
+        boolean matchingKind = skippedGateKind == null ? executable : skippedGateKind.equals(attempt.getNodeKind());
         if (!matchingKind) {
             throw new ConflictException("The assigned attempt requires a different completion path");
         }
@@ -611,13 +616,14 @@ public class RunStateTxService {
             throw new ConflictException("Attempt route exceeded its loop limit");
         }
 
-        if (skippedInput) {
+        if (skippedGateKind != null) {
             appendAuditInternal(run.getId(), attempt.getId(), null, "gate_auto_skipped", ActorType.SYSTEM,
-                    "runtime", Map.of("node_id", node.getId(), "gate_kind", "human_input",
+                    "runtime", Map.of("node_id", node.getId(), "gate_kind", skippedGateKind,
                             "allowed_roles", node.getAllowedRoles() == null ? List.of() : node.getAllowedRoles()));
         }
         markOwnedAttemptSucceeded(attempt, stepSummaryJson);
-        moveToNode(run, attempt.getId(), null, target, skippedInput ? "auto_on_submit" : route, null, RunStatus.QUEUED);
+        moveToNode(run, attempt.getId(), null, target, skippedGateKind == null ? route : "auto_" + route,
+                null, RunStatus.QUEUED);
         return true;
     }
 

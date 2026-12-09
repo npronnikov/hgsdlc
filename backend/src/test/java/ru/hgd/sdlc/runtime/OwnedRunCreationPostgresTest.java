@@ -1120,6 +1120,86 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void ownedApprovalGateUsesTheNormalReviewContractAndGateMode(boolean skip) throws Exception {
+        flow = createOwnedApprovalFlow();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        var options = skip ? Map.<String, Object>of("gate_mode", "skip_all_gates") : Map.<String, Object>of();
+        UUID runId = UUID.fromString(createdData(submit(options)).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        var ready = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        assertTrue(steps.processOwnedExecutionStep(ready, null, null));
+        var review = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        assertEquals("review", review.nodeId());
+
+        assertTrue(steps.processOwnedExecutionStep(review, null, null));
+        assertFalse(steps.processOwnedExecutionStep(review, null, null));
+        var run = runRepository.findById(runId).orElseThrow();
+        String attemptStatus = jdbcTemplate.queryForObject("""
+                SELECT status FROM node_executions WHERE run_id = ? AND node_id = 'review'
+                """, String.class, runId);
+        if (skip) {
+            assertEquals("QUEUED", run.getStatus().name());
+            assertEquals("complete", run.getCurrentNodeId());
+            assertEquals("SUCCEEDED", attemptStatus);
+            assertEquals(0, count("gate_instances"));
+            return;
+        }
+
+        assertEquals("WAITING_GATE", run.getStatus().name());
+        assertEquals("WAITING_GATE", attemptStatus);
+        var gate = jdbcTemplate.queryForMap("""
+                SELECT status, gate_kind, assignee_role, payload_json, node_execution_id
+                  FROM gate_instances WHERE run_id = ?
+                """, runId);
+        assertEquals("AWAITING_ASSIGNEE_DECISION", gate.get("status"));
+        assertEquals("HUMAN_APPROVAL", gate.get("gate_kind"));
+        assertEquals("TEAM_MEMBER", gate.get("assignee_role"));
+        var payload = objectMapper.readTree(gate.get("payload_json").toString());
+        assertEquals("role_review_v1", payload.path("human_approval_contract").asText());
+        assertEquals("QA", payload.path("reviewers").get(0).asText());
+        UUID activeAttempt = queue.findOwnedRun(worker, runId).orElseThrow().fence().attemptId();
+        assertEquals(activeAttempt, gate.get("node_execution_id"));
+    }
+
+    private String createOwnedApprovalFlow() throws Exception {
+        return createPublishedFlow("owned-approval", """
+                id: owned-approval
+                version: "1.0"
+                canonical_name: owned-approval@1.0
+                title: Owned approval
+                status: published
+                start_node_id: prepare
+                failure_node_id: complete
+                nodes:
+                  - id: prepare
+                    title: Prepare review
+                    type: command
+                    instruction: printf 'review content' > review.txt
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success: {transition: review}
+                  - id: review
+                    title: Review
+                    type: human_approval
+                    assignee: TEAM_MEMBER
+                    reviewers: [QA]
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_approve: {transition: complete}
+                    on_rework: {transition: prepare}
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """, "prepare").getCanonicalName();
+    }
+
+    @ParameterizedTest
     @EnumSource(InputGateScenario.class)
     void ownedInputGateFreezesItsWorkspacePathAndPreviousFileHash(InputGateScenario scenario) throws Exception {
         boolean skip = scenario == InputGateScenario.SKIPPED;

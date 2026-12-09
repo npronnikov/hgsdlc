@@ -145,18 +145,27 @@ public class RunGateOrchestrationService {
         return false;
     }
 
-    boolean openOwnedInputGate(RunStepService steps, RunWork work, RunEntity run, NodeModel node,
-            NodeExecutionEntity execution) {
-        acpProcessLifecyclePort.stop(run.getId(), "leave AI section for input gate");
+    boolean openOwnedHumanGate(RunStepService steps, RunWork work, RunEntity run, NodeModel node,
+            NodeExecutionEntity execution, GateKind kind) {
+        boolean input = kind == GateKind.HUMAN_INPUT;
+        acpProcessLifecyclePort.stop(run.getId(), input ? "leave AI section for input gate" : "leave AI section for approval gate");
         if (!steps.isCurrentOwnedRun(work)) {
             return false;
         }
-        gatePayloadBuilder.createHumanInputOutputFiles(run, node, execution);
-        if (shouldSkipGate(run, node)) {
-            return runStateTxService.skipOwnedInputGate(work);
+        String assignee;
+        if (input) {
+            gatePayloadBuilder.createHumanInputOutputFiles(run, node, execution);
+            assignee = firstAllowedRole(node.getAllowedRoles());
+        } else {
+            approvalContract.requireRun(run);
+            assignee = HumanApprovalContract.assignee(node).name();
         }
-        String payload = gatePayloadBuilder.buildOwnedInputGatePayload(run, node, execution);
-        return gateTxService.openOwnedInputGate(work, firstAllowedRole(node.getAllowedRoles()), payload);
+        if (shouldSkipGate(run, node)) {
+            return runStateTxService.skipOwnedHumanGate(work, kind);
+        }
+        String payload = input ? gatePayloadBuilder.buildOwnedInputGatePayload(run, node, execution)
+                : gatePayloadBuilder.buildGatePayload(run, node, execution);
+        return gateTxService.openOwnedHumanGate(work, kind, assignee, payload);
     }
 
     public boolean completeTerminalNode(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
