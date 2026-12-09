@@ -2669,6 +2669,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
 
         var failed = runRepository.findById(runId).orElseThrow();
         assertEquals(RunStatus.PUBLISH_FAILED, failed.getStatus());
+        assertEquals("PUBLISH_REMOTE_CHANGED", failed.getErrorCode());
         assertTrue(deletedBeforePush.get());
         String selectIntent = """
                 SELECT publish_commit_sha, push_expected_remote_sha, push_status
@@ -2685,11 +2686,22 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertNotNull(otherCommit);
         assertEquals(Optional.empty(), branchSync.readRemoteHead(failed, other, "origin", other.workBranch()));
 
+        String competingCommit = runFixtureCommand(otherRemote, "git", "-c", "user.name=fixture",
+                "-c", "user.email=fixture@example.com", "commit-tree", expectedOther + "^{tree}", "-m", "competing publication");
+        runFixtureCommand(otherRemote, "git", "update-ref", otherRef, competingCommit);
+        var admin = userRepository.findByUsername("admin").orElseThrow();
+        runtimeCommands.retryOwnedPublish(queue.findOwnedRun(worker, runId).orElseThrow().fence(), admin);
+        runPublication.publishOwned(queue.findDispatchable(worker, runId).orElseThrow().fence());
+        var stillFailed = runRepository.findById(runId).orElseThrow();
+        assertEquals(RunStatus.PUBLISH_FAILED, stillFailed.getStatus());
+        assertEquals("PUBLISH_REMOTE_CHANGED", stillFailed.getErrorCode());
+        assertEquals(competingCommit, runFixtureCommand(otherRemote, "git", "rev-parse", otherRef));
+        assertEquals(otherIntent, jdbcTemplate.queryForMap(selectIntent, runId, "other"));
+
         runFixtureCommand(otherRemote, "git", "update-ref", otherRef, expectedOther);
         runFixtureCommand(other.root(), "git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.com",
                 "commit", "--allow-empty", "-m", "new local head after failed push");
         assertNotEquals(otherCommit, runFixtureCommand(other.root(), "git", "rev-parse", "HEAD"));
-        var admin = userRepository.findByUsername("admin").orElseThrow();
         runtimeCommands.retryOwnedPublish(queue.findOwnedRun(worker, runId).orElseThrow().fence(), admin);
 
         runPublication.publishOwned(queue.findDispatchable(worker, runId).orElseThrow().fence());
