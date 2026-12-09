@@ -339,7 +339,7 @@ export function FlowDebuggerPage(): JSX.Element {
         ? externalGatePreflight.error.message : null}
       onRetryExternalGatePreflight={externalGatePreflight.retry}
       preflightReady={debugLaunchReady}
-      onOk={() => { if (debugLaunchReady) void confirmRunDraft(modelPreflight.data); }}
+      onOk={() => { if (debugLaunchReady) void confirmRunDraft(modelPreflight.data, modelPreflight.retry); }}
       onCancel={() => setRunDraftModalOpen(false)}
     />
   );

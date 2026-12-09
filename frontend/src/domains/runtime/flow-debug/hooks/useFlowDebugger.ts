@@ -19,7 +19,7 @@ import { createElement, useCallback, useEffect, useMemo, useRef, useState } from
 import { Form, type FormInstance, type UploadFile } from 'antd';
 import { parse as parseYaml } from 'yaml';
 import { useTranslation } from 'react-i18next';
-import { isRunActive, message, isFormValidationError } from '@shared/index';
+import { ApiRequestError, isRunActive, message, isFormValidationError } from '@shared/index';
 import type { EnvField } from '@shared/lib/envVariables';
 
 import {
@@ -41,7 +41,7 @@ import {
   type DebugContinuationOperation,
 } from '../api/flowDebugApi';
 import { cancelRun, recoverRun, retryRun } from '@domains/runtime/run-console';
-import { fetchProjects, type RunModelPreflightResponse } from '@domains/runtime/run-launch';
+import { fetchProjects, type ModelCatalogConfirmation, type RunModelPreflightResponse } from '@domains/runtime/run-launch';
 import { repositoryAliases, type PipelineProject } from '@domains/project/pipeline';
 import {
   buildRepositoryMappingState,
@@ -203,7 +203,7 @@ export interface UseFlowDebuggerResult {
   breadcrumbProjectText: string | null;
   // Actions.
   openRunDraftDialog: () => Promise<void>;
-  confirmRunDraft: (modelPreflight?: RunModelPreflightResponse | null) => Promise<void>;
+  confirmRunDraft: (modelPreflight?: RunModelPreflightResponse | null, refreshModels?: () => void) => Promise<void>;
   publishDraftAction: (opts?: { release?: boolean }) => Promise<void>;
   retryRunAction: () => Promise<void>;
   stopRunAction: () => Promise<boolean>;
@@ -728,6 +728,8 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
   const runDraft = useCallback(async (
     values: DebugLaunchFormValues,
     confirmedModelReplacements: Array<{ node_id: string; configured_model: string; effective_model: string }>,
+    modelCatalogConfirmation?: ModelCatalogConfirmation,
+    refreshModels?: () => void,
   ): Promise<boolean> => {
     if (!flow || !selectedProjectId) {
       message.error(t('flowDebug.toastSelectProjectBeforeRun'));
@@ -768,6 +770,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
         runModel: values.run_model,
         externalGateBindings: values.external_gate_bindings,
         confirmedModelReplacements,
+        ...(modelCatalogConfirmation && { modelCatalogConfirmation }),
         userFiles: values.user_files,
         expectedDraftResourceVersion: draftVersion?.resource_version,
       });
@@ -779,6 +782,9 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
       message.success(t('flowDebug.toastDebugRunStarted'));
       return true;
     } catch (err) {
+      if (err instanceof ApiRequestError && err.code === 'RUN_MODEL_CONFIRMATION_STALE') {
+        refreshModels?.();
+      }
       message.errorFrom(err, t('flowDebug.toastFailedStartDebugRun'));
       return false;
     } finally {
@@ -852,7 +858,10 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
     flow, handleRepositoryAliasesChange, isDraftDirty, projectRepositoryAliasList, runDraftForm,
     selectedRepositoryAliases.length, setCenterTab, t]);
 
-  const confirmRunDraft = useCallback(async (modelPreflight?: RunModelPreflightResponse | null) => {
+  const confirmRunDraft = useCallback(async (
+    modelPreflight?: RunModelPreflightResponse | null,
+    refreshModels?: () => void,
+  ) => {
     try {
       const values = await runDraftForm.validateFields();
       values.env = runDraftForm.getFieldValue('env') || {};
@@ -876,7 +885,7 @@ export function useFlowDebugger(args: UseFlowDebuggerArgs): UseFlowDebuggerResul
         });
         if (!confirmed) return;
       }
-      const started = await runDraft(values, replacements);
+      const started = await runDraft(values, replacements, modelPreflight?.catalog, refreshModels);
       if (started) {
         setRunDraftModalOpen(false);
         runDraftForm.resetFields();

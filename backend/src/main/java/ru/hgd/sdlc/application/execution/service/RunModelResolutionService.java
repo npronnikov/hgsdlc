@@ -12,7 +12,9 @@ import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.model.RunModelResolution;
+import ru.hgd.sdlc.application.execution.command.RunModelCatalogConfirmation;
 import ru.hgd.sdlc.application.execution.port.out.CodingAgentModelCatalogPort;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.CatalogModels;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.RuntimeSettingsUpdatedEvent;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -68,7 +70,17 @@ public class RunModelResolutionService {
             String requestedModel,
             boolean explicitConfirmation
     ) {
+        return resolve(flow, codingAgent, requestedModel, explicitConfirmation, null);
+    }
+
+    public RunModelResolution resolve(FlowModel flow, String codingAgent, String requestedModel,
+            boolean explicitConfirmation, RunModelCatalogConfirmation confirmation) {
         var shared = catalogPort.loadSharedSnapshot(codingAgent);
+        if (confirmation != null && shared.filter(snapshot ->
+                snapshot.profileKey().equals(confirmation.profileKey())
+                        && snapshot.catalogRevision() == confirmation.catalogRevision()).isEmpty()) {
+            throw RunModelException.confirmationStale();
+        }
         if (shared.isPresent()) {
             var snapshot = shared.orElseThrow();
             return resolve(flow, snapshot.models(), requestedModel, explicitConfirmation).withCatalog(snapshot);
@@ -140,6 +152,14 @@ public class RunModelResolutionService {
                 replacements,
                 confirmation
         );
+    }
+
+    void lockConfirmedCatalogSettings(CatalogModels prepared) {
+        catalogPort.lockSettingsForConfirmation(prepared);
+    }
+
+    void lockConfirmedCatalogSnapshot(CatalogModels prepared) {
+        catalogPort.lockSnapshotForConfirmation(prepared);
     }
 
     public RunModelResolution confirmReplacements(

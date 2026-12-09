@@ -6,7 +6,10 @@ import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.web.context.WebServerApplicationContext;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.http.MediaType;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -19,7 +22,11 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
+import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController.RunCreateRequest;
+import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
+import ru.hgd.sdlc.application.execution.exception.RunModelException;
+import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.application.execution.model.ExecutionModelProfile;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.Outcome;
@@ -27,15 +34,21 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.Select
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 import ru.hgd.sdlc.support.AcpShellFixture;
 
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -44,7 +57,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -88,6 +103,12 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired
     WorkerRegistryRepository registry;
 
+    @Autowired
+    RunLifecycleService runLifecycle;
+
+    @Autowired
+    RuntimeRestMapper runtimeMapper;
+
     @BeforeEach
     void loadManifest() {
         jdbcTemplate.update("DELETE FROM agent_model_catalog");
@@ -130,30 +151,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
                 """);
         var remote = initGitRemoteRepoOnce().toUri().toString();
         var project = createProject(remote);
-        var flow = createPublishedFlow("shared-model-flow", """
-                id: shared-model-flow
-                version: "1.0"
-                canonical_name: shared-model-flow@1.0
-                title: Shared discovery
-                status: published
-                start_node_id: ai
-                failure_node_id: complete
-                nodes:
-                  - id: ai
-                    title: Run with the selected model
-                    type: ai
-                    instruction: Prepare the change.
-                    execution_context: []
-                    produced_artifacts: []
-                    expected_mutations: []
-                    on_success: {transition: complete}
-                  - id: complete
-                    title: Complete
-                    type: terminal
-                    execution_context: []
-                    produced_artifacts: []
-                    expected_mutations: []
-                """, "ai", "qwen");
+        var flow = createModelFlow("shared-model-flow");
         String token = loginFresh("admin", "admin");
         String request = objectMapper.writeValueAsString(Map.of("flow_canonical_name", flow.getCanonicalName(),
                 "project_id", project.getId()));
@@ -250,6 +248,209 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
                 """, String.class, profile.profile().key())).isEqualTo("model");
     }
 
+    @Test
+    void independentApisShareRefreshAndRejectStaleCatalogConfirmationOnCreate() throws Exception {
+        var remote = initGitRemoteRepoOnce().toUri().toString();
+        var project = createProject(remote);
+        var flow = createModelFlow("replica-model-flow");
+        String token = loginFresh("admin", "admin");
+        String request = objectMapper.writeValueAsString(Map.of("flow_canonical_name", flow.getCanonicalName(),
+                "project_id", project.getId()));
+        var ready = selection("default");
+        var worker = readyWorker(ready);
+        try (var replica = startApiReplica(); var executor = Executors.newFixedThreadPool(2)) {
+            var start = new CountDownLatch(1);
+            var first = executor.submit(() -> {
+                start.await();
+                return preflight(token, request);
+            });
+            var second = executor.submit(() -> {
+                start.await();
+                return callReplica(replica, token, "/api/runs/model-preflight", request, null);
+            });
+            start.countDown();
+            assertThat(first.get(15, TimeUnit.SECONDS).getStatus()).isEqualTo(503);
+            assertThat(second.get(15, TimeUnit.SECONDS).statusCode()).isEqualTo(503);
+            assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM agent_model_catalog", Integer.class))
+                    .isEqualTo(1);
+
+            publishCatalog(ready, worker);
+            var firstWarm = preflight(token, request);
+            var secondWarm = callReplica(replica, token, "/api/runs/model-preflight", request, null);
+            assertThat(firstWarm.getStatus()).isEqualTo(200);
+            assertThat(secondWarm.statusCode()).isEqualTo(200);
+            var catalog = objectMapper.readTree(firstWarm.getContentAsString()).at("/data/catalog");
+            assertThat(catalog).isEqualTo(objectMapper.readTree(secondWarm.body()).at("/data/catalog"));
+            assertThat(catalog.path("schema_version").asInt()).isEqualTo(1);
+
+            expireSnapshot();
+            assertThat(preflight(token, request).getStatus()).isEqualTo(503);
+            publishCatalog(ready, worker);
+
+            var launch = new LinkedHashMap<String, Object>();
+            launch.put("flow_canonical_name", flow.getCanonicalName());
+            launch.put("project_id", project.getId());
+            launch.put("feature_request", "Confirm common model catalog");
+            launch.put("publish_mode", "local");
+            launch.put("ai_session_mode", "isolated_attempt_sessions");
+            launch.put("run_model", "fixture-model");
+            launch.put("model_catalog_confirmation", catalog);
+            var key = UUID.randomUUID().toString();
+            var stale = callReplica(replica, token, "/api/runs", objectMapper.writeValueAsString(launch), key);
+            assertThat(stale.statusCode()).isEqualTo(409);
+            assertThat(objectMapper.readTree(stale.body()).at("/error/code").asText())
+                    .isEqualTo("RUN_MODEL_CONFIRMATION_STALE");
+            assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM runs WHERE project_id = ?",
+                    Integer.class, project.getId())).isZero();
+
+            var refreshed = preflight(token, request);
+            assertThat(refreshed.getStatus()).isEqualTo(200);
+            var currentCatalog = objectMapper.readTree(refreshed.getContentAsString()).at("/data/catalog");
+            assertThat(currentCatalog.path("catalog_revision").asLong()).isEqualTo(2);
+            launch.put("model_catalog_confirmation", Map.of(
+                    "schema_version", 2, "profile_key", currentCatalog.path("profile_key").asText(),
+                    "catalog_revision", 2));
+            assertThat(callReplica(replica, token, "/api/runs", objectMapper.writeValueAsString(launch), key)
+                    .statusCode()).isEqualTo(400);
+            launch.put("model_catalog_confirmation", Map.of(
+                    "schema_version", 1, "profile_key", "v1:" + "0".repeat(64), "catalog_revision", 2));
+            assertThat(callReplica(replica, token, "/api/runs", objectMapper.writeValueAsString(launch), key)
+                    .statusCode()).isEqualTo(409);
+
+            launch.put("model_catalog_confirmation", currentCatalog);
+            launch.put("confirm_model_replacements", true);
+            launch.put("confirmed_model_replacements", List.of(Map.of("node_id", "ai", "configured_model",
+                    "removed-model", "effective_model", "fixture-model")));
+            assertThat(callReplica(replica, token, "/api/runs", objectMapper.writeValueAsString(launch), key)
+                    .statusCode()).isEqualTo(409);
+            launch.remove("confirm_model_replacements");
+            launch.remove("confirmed_model_replacements");
+            String confirmedLaunch = objectMapper.writeValueAsString(launch);
+            var created = callReplica(replica, token, "/api/runs", confirmedLaunch, key);
+            assertThat(created.statusCode()).isEqualTo(201);
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT cast(model_resolution_json AS jsonb)->'catalog'->>'catalog_revision'
+                    FROM runs WHERE project_id = ?
+                    """, String.class, project.getId())).isEqualTo("2");
+
+            expireSnapshot();
+            assertThat(preflight(token, request).getStatus()).isEqualTo(503);
+            publishCatalog(ready, worker);
+            var replay = callReplica(replica, token, "/api/runs", confirmedLaunch, key);
+            assertThat(replay.statusCode()).isEqualTo(201);
+            assertThat(objectMapper.readTree(replay.body()).at("/data/run_id"))
+                    .isEqualTo(objectMapper.readTree(created.body()).at("/data/run_id"));
+            verifyNoInteractions(launcher, replica.getBean(AcpProcessLauncher.class));
+        }
+    }
+
+    @Test
+    void preparedRunCannotCommitAfterTheConfirmedCatalogWasReplaced() {
+        var project = createProject("https://example.com/catalog-fence.git");
+        var flow = createModelFlow("catalog-fence-flow");
+        var selection = selection("default");
+        var worker = readyWorker(selection);
+        assertThat(store.readOrRequest(selection)).isEmpty();
+        publishCatalog(selection, worker);
+        var request = objectMapper.convertValue(Map.of(
+                "flow_canonical_name", flow.getCanonicalName(),
+                "feature_request", "Check durable catalog confirmation",
+                "ai_session_mode", "isolated_attempt_sessions",
+                "publish_mode", "local",
+                "model_catalog_confirmation", Map.of("schema_version", 1,
+                        "profile_key", selection.profile().key(), "catalog_revision", 1)), RunCreateRequest.class);
+        var command = runtimeMapper.toCreateRunCommand(request, project.getId(), RunLaunchSource.RUN_CONSOLE);
+        var admin = userRepository.findByUsername("admin").orElseThrow();
+
+        try (var prepared = runLifecycle.prepareRun(command, admin)) {
+            expireSnapshot();
+            assertThat(store.readOrRequest(selection)).isEmpty();
+            publishCatalog(selection, worker);
+            assertThatThrownBy(prepared::persist).isInstanceOfSatisfying(RunModelException.class,
+                    failure -> assertThat(failure.getErrorCode()).isEqualTo("RUN_MODEL_CONFIRMATION_STALE"));
+            assertThat(runRepository.findById(prepared.runId())).isEmpty();
+        }
+        verifyNoInteractions(launcher);
+    }
+
+    private void expireSnapshot() {
+        jdbcTemplate.update("""
+                UPDATE agent_model_catalog SET snapshot_json = jsonb_set(cast(snapshot_json AS jsonb),
+                  '{valid_until}', to_jsonb('2000-01-01T00:00:00Z'::text))::text
+                """);
+    }
+
+    private MockHttpServletResponse preflight(String token, String request) throws Exception {
+        return mockMvc.perform(post("/api/runs/model-preflight").header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content(request)).andReturn().getResponse();
+    }
+
+    private HttpResponse<String> callReplica(ConfigurableApplicationContext replica, String token, String path,
+            String body, String idempotencyKey) throws Exception {
+        int port = ((WebServerApplicationContext) replica).getWebServer().getPort();
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .header("Authorization", "Bearer " + token)
+                .header("Content-Type", "application/json")
+                .timeout(Duration.ofSeconds(10)).POST(HttpRequest.BodyPublishers.ofString(body));
+        if (idempotencyKey != null) {
+            request.header("Idempotency-Key", idempotencyKey);
+        }
+        try (var client = HttpClient.newHttpClient()) {
+            return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+        }
+    }
+
+    private void publishCatalog(Selection selection, Identity worker) {
+        var heartbeat = Duration.ofMinutes(2);
+        var claim = store.claim(selection, worker, heartbeat).orElseThrow();
+        assertThat(store.finish(claim, Outcome.PUBLISH,
+                List.of(new AcpModelInfo("fixture-model", "Fixture", null)), heartbeat)).isTrue();
+    }
+
+    private ConfigurableApplicationContext startApiReplica() {
+        return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+                .initializers(context -> context.getBeanFactory().addBeanPostProcessor(new BeanPostProcessor() {
+                    @Override
+                    public Object postProcessAfterInitialization(Object bean, String beanName) {
+                        return bean instanceof AcpProcessLauncher ? spy(bean) : bean;
+                    }
+                }))
+                .run("--server.address=127.0.0.1", "--server.port=0",
+                        "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
+                        "--spring.datasource.username=" + POSTGRES.getUsername(),
+                        "--spring.datasource.password=" + POSTGRES.getPassword(),
+                        "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
+                        "--hgsdlc.application.role=api", "--hgsdlc.worker.enabled=true",
+                        "--hgsdlc.worker.execution-profile-key=local", "--hgsdlc.worker.model-catalog.enabled=true");
+    }
+
+    private FlowVersion createModelFlow(String id) {
+        return createPublishedFlow(id, """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Shared discovery
+                status: published
+                start_node_id: ai
+                failure_node_id: complete
+                nodes:
+                  - id: ai
+                    title: Run with the selected model
+                    type: ai
+                    instruction: Prepare the change.
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success: {transition: complete}
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(id, id), "ai", "qwen");
+    }
+
     private Selection selection(String scope) {
         long revision = jdbcTemplate.queryForObject("""
                 SELECT cast(setting_value AS BIGINT) FROM system_settings WHERE setting_key = '_internal.settings_revision'
@@ -266,7 +467,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
 
     private Identity readyWorker(Selection selection) {
         var worker = new Identity("fixture-" + UUID.randomUUID(), UUID.randomUUID());
-        assertThat(registry.insertStarting(new Registration(worker, URI.create("http://worker:8080"),
+        assertThat(registry.insertStarting(new Registration(worker, URI.create("http://127.0.0.1:1"),
                 tempDir.toString(), selection.profile().executionProfileKey(), 3))).isTrue();
         assertThat(registry.recordSettingsApplied(worker, selection.settingsRevision(), 3)).isTrue();
         assertThat(registry.markReady(worker, selection.settingsRevision())).isTrue();

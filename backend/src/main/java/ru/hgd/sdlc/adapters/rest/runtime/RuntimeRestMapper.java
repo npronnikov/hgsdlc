@@ -52,8 +52,14 @@ public class RuntimeRestMapper {
                 modelReplacements(request.confirmedModelReplacements()),
                 userFilePayloads(request.userFiles()),
                 request.externalGateBindings(),
-                request.expectedDraftResourceVersion()
+                request.expectedDraftResourceVersion(),
+                modelCatalogConfirmation(request.modelCatalogConfirmation())
         );
+    }
+
+    private RunModelCatalogConfirmation modelCatalogConfirmation(RuntimeController.ModelCatalogConfirmationRequest request) {
+        return request == null ? null : new RunModelCatalogConfirmation(
+                request.schemaVersion(), request.profileKey(), request.catalogRevision());
     }
 
     private List<UserFilePayload> userFilePayloads(List<RuntimeController.UserFileRequest> userFiles) {

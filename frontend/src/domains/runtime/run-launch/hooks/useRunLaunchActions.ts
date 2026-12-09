@@ -146,6 +146,7 @@ export function useRunLaunchActions(args: UseRunLaunchActionsArgs): UseRunLaunch
       aliasMapping,
       confirmModelReplacements: replacements.length > 0,
       confirmedModelReplacements: replacements,
+      ...(modelPreflight.data.catalog && { modelCatalogConfirmation: modelPreflight.data.catalog }),
     };
   };
 

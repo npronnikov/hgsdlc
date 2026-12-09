@@ -85,7 +85,8 @@ describe('useRunLaunchActions', () => {
       return { destroy: vi.fn(), update: vi.fn() } as never;
     });
     vi.mocked(createRun).mockResolvedValue({ run_id: 'run-1' });
-    const { result } = renderActions(preflightWithReplacement());
+    const catalog = { schema_version: 1, profile_key: 'v1:' + 'a'.repeat(64), catalog_revision: 3 } as const;
+    const { result } = renderActions({ ...preflightWithReplacement(), catalog });
 
     let first!: Promise<void>;
     let second!: Promise<void>;
@@ -103,6 +104,7 @@ describe('useRunLaunchActions', () => {
     expect(createRun).toHaveBeenCalledTimes(1);
     expect(vi.mocked(createRun).mock.calls[0]?.[0]).toEqual(expect.objectContaining({
       confirmedModelReplacements: preflightWithReplacement().unavailable_model_nodes,
+      modelCatalogConfirmation: catalog,
     }));
   });
 

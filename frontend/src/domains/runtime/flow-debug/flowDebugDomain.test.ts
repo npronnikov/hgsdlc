@@ -72,6 +72,7 @@ describe('startDebugRun — repository_aliases', () => {
   });
 
   it('sends model, gate bindings, branch choice and draft revision', async () => {
+    const catalog = { schema_version: 1, profile_key: 'v1:' + 'a'.repeat(64), catalog_revision: 3 } as const;
     await startDebugRun({
       ...baseArgs,
       repositoryAliases: ['main'],
@@ -80,6 +81,7 @@ describe('startDebugRun — repository_aliases', () => {
       runModel: 'model-b',
       externalGateBindings: { approval: 'adapter-1' },
       confirmedModelReplacements: [{ node_id: 'ai', configured_model: 'old', effective_model: 'model-b' }],
+      modelCatalogConfirmation: catalog,
       expectedDraftResourceVersion: 7,
     });
     expect(lastBody()).toMatchObject({
@@ -89,6 +91,7 @@ describe('startDebugRun — repository_aliases', () => {
       run_model: 'model-b',
       external_gate_bindings: { approval: 'adapter-1' },
       confirmed_model_replacements: [{ node_id: 'ai', configured_model: 'old', effective_model: 'model-b' }],
+      model_catalog_confirmation: catalog,
       expected_draft_resource_version: 7,
     });
   });

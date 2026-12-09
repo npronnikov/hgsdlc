@@ -62,6 +62,23 @@ describe('createRun user_files payload', () => {
     expect(capturedBody).not.toHaveProperty('outbound_hooks');
   });
 
+  it('sends the versioned model confirmation only when preflight supplied one', async () => {
+    const args = {
+      values: { project_id: 'project-1', feature_request: 'Do work' },
+      selectedFlowCanonical: 'flow@1.0',
+      launchFlow: null,
+      project: null,
+      aliasMapping: {},
+    };
+    const catalog = { schema_version: 1, profile_key: 'v1:' + 'a'.repeat(64), catalog_revision: 3 } as const;
+
+    await createRun({ ...args, modelCatalogConfirmation: catalog });
+    expect(capturedBody).toHaveProperty('model_catalog_confirmation', catalog);
+
+    await createRun(args);
+    expect(capturedBody).not.toHaveProperty('model_catalog_confirmation');
+  });
+
   it('preserves local publication mode in the launch request', async () => {
     await createRun({
       values: { project_id: 'project-1', feature_request: 'Analyze sources', publish_mode: 'local' },

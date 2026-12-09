@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -43,7 +44,7 @@ public class WorkerModelCatalogStoreImpl implements WorkerModelCatalogStore {
     @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<CatalogModels> readOrRequest(Selection selection) {
-        if (!lockCurrentSettings(selection)) {
+        if (!lockCurrentSettings(selection.settingsRevision())) {
             return Optional.empty();
         }
         String key = selection.profile().key();
@@ -70,9 +71,34 @@ public class WorkerModelCatalogStoreImpl implements WorkerModelCatalogStore {
     }
 
     @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockSettingsForConfirmation(CatalogModels prepared) {
+        if (!lockCurrentSettings(prepared.settingsRevision())) {
+            throw RunModelException.confirmationStale();
+        }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lockSnapshotForConfirmation(CatalogModels prepared) {
+        var snapshot = jdbc.query("""
+                SELECT snapshot_json FROM agent_model_catalog
+                WHERE profile_key = ? AND catalog_revision = ? FOR SHARE
+                """, (result, index) -> decode(result.getString("snapshot_json"), Snapshot.class),
+                prepared.profileKey(), prepared.catalogRevision()).stream().filter(Objects::nonNull).findFirst().orElse(null);
+        var now = jdbc.queryForObject("SELECT clock_timestamp()", OffsetDateTime.class).toInstant();
+        if (snapshot == null || snapshot.schemaVersion() != SCHEMA_VERSION || snapshot.profile() == null
+                || !prepared.profileKey().equals(snapshot.profile().key())
+                || snapshot.settingsRevision() != prepared.settingsRevision()
+                || snapshot.validUntil() == null || !snapshot.validUntil().isAfter(now)) {
+            throw RunModelException.confirmationStale();
+        }
+    }
+
+    @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<Claim> claim(Selection selection, Identity worker, Duration heartbeatTimeout) {
-        if (!lockCurrentSettings(selection) || !lockReadyWorker(selection, worker, heartbeatTimeout)) {
+        if (!lockCurrentSettings(selection.settingsRevision()) || !lockReadyWorker(selection, worker, heartbeatTimeout)) {
             return Optional.empty();
         }
         var locked = row(selection, true);
@@ -105,7 +131,7 @@ public class WorkerModelCatalogStoreImpl implements WorkerModelCatalogStore {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean finish(Claim claim, Outcome outcome, List<AcpModelInfo> models, Duration heartbeatTimeout) {
         var selection = claim.selection();
-        if (!lockCurrentSettings(selection) || !lockReadyWorker(selection, claim.worker(), heartbeatTimeout)) {
+        if (!lockCurrentSettings(selection.settingsRevision()) || !lockReadyWorker(selection, claim.worker(), heartbeatTimeout)) {
             return false;
         }
         var locked = row(selection, true);
@@ -136,11 +162,11 @@ public class WorkerModelCatalogStoreImpl implements WorkerModelCatalogStore {
         return true;
     }
 
-    private boolean lockCurrentSettings(Selection selection) {
+    private boolean lockCurrentSettings(long settingsRevision) {
         return jdbc.queryForList("""
                 SELECT setting_value FROM system_settings WHERE setting_key = ? FOR SHARE
                 """, String.class, SystemSettingStore.SETTINGS_REVISION_KEY)
-                .stream().anyMatch(Long.toString(selection.settingsRevision())::equals);
+                .stream().anyMatch(Long.toString(settingsRevision)::equals);
     }
 
     private boolean lockReadyWorker(Selection selection, Identity worker, Duration heartbeatTimeout) {

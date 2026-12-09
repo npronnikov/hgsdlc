@@ -22,6 +22,7 @@ import type {
   RunLaunchParams,
   RepositoryAliasMapping,
   RunModelPreflightResponse,
+  ModelCatalogConfirmation,
   UnavailableModelNode,
   McpRefIssue,
 } from '../model/types';
@@ -143,6 +144,7 @@ export interface CreateRunArgs {
   aliasMapping: RepositoryAliasMapping;
   confirmModelReplacements?: boolean;
   confirmedModelReplacements?: UnavailableModelNode[];
+  modelCatalogConfirmation?: ModelCatalogConfirmation;
 }
 
 /**
@@ -161,6 +163,7 @@ export async function createRun(args: CreateRunArgs, submission?: RunLaunchSubmi
     aliasMapping,
     confirmModelReplacements,
     confirmedModelReplacements,
+    modelCatalogConfirmation,
   } = args;
   const files = values.user_files || [];
   const payload = {
@@ -177,6 +180,7 @@ export async function createRun(args: CreateRunArgs, submission?: RunLaunchSubmi
     external_gate_bindings: values.external_gate_bindings || undefined,
     confirm_model_replacements: Boolean(confirmModelReplacements),
     confirmed_model_replacements: confirmedModelReplacements || [],
+    ...(modelCatalogConfirmation && { model_catalog_confirmation: modelCatalogConfirmation }),
     ...buildRepositoryLaunchPayload({
       flow: launchFlow,
       project: project ?? null,

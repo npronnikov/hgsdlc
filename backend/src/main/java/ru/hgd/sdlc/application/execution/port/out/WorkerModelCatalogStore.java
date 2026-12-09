@@ -25,6 +25,11 @@ public interface WorkerModelCatalogStore {
 
     Optional<CatalogModels> readOrRequest(Selection selection);
 
+    /** These locks are held until Run creation commits. Placement locks workers between the two calls. */
+    void lockSettingsForConfirmation(CatalogModels prepared);
+
+    void lockSnapshotForConfirmation(CatalogModels prepared);
+
     Optional<Claim> claim(Selection selection, Identity worker, Duration heartbeatTimeout);
 
     boolean finish(Claim claim, Outcome outcome, List<AcpModelInfo> models, Duration heartbeatTimeout);

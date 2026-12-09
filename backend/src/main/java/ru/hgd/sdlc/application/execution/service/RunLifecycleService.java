@@ -29,6 +29,8 @@ import ru.hgd.sdlc.application.execution.command.RunModelReplacementEntry;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshotService;
 import ru.hgd.sdlc.application.execution.model.RunModelResolution;
+import ru.hgd.sdlc.application.execution.exception.RunModelException;
+import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.CatalogModels;
 import ru.hgd.sdlc.application.execution.support.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -60,6 +62,8 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 @Service
 @RequiredArgsConstructor
@@ -191,19 +195,22 @@ public class RunLifecycleService {
         }
         flowModel.setCodingAgent(flowVersion.getCodingAgent());
         String modelResolutionJson = null;
-        if (runModelResolutionService != null && hasAiNodes(flowModel)) {
+        var modelCatalogConfirmation = command.modelCatalogConfirmation();
+        CatalogModels confirmedCatalog = null;
+        if (modelCatalogConfirmation != null && (admission == null || runModelResolutionService == null)) {
+            throw RunModelException.confirmationStale();
+        }
+        if (runModelResolutionService != null && (hasAiNodes(flowModel) || modelCatalogConfirmation != null)) {
             boolean interactiveRunConsoleLaunch = (launchSource == RunLaunchSource.RUN_CONSOLE
                     || launchSource == RunLaunchSource.FLOW_DEBUGGER) && user != null;
-            RunModelResolution modelResolution = runModelResolutionService.resolve(
-                    flowModel,
-                    flowVersion.getCodingAgent(),
-                    command.runModel(),
-                    false
-            );
+            RunModelResolution modelResolution = modelCatalogConfirmation == null
+                    ? runModelResolutionService.resolve(flowModel, flowVersion.getCodingAgent(), command.runModel(), false)
+                    : runModelResolutionService.resolve(flowModel, flowVersion.getCodingAgent(), command.runModel(), false,
+                            modelCatalogConfirmation);
             if (interactiveRunConsoleLaunch) {
                 modelResolution = runModelResolutionService.confirmReplacements(
                         modelResolution,
-                        launchSource == RunLaunchSource.FLOW_DEBUGGER
+                        launchSource == RunLaunchSource.FLOW_DEBUGGER || modelCatalogConfirmation != null
                                 ? command.confirmedModelReplacements()
                                 : Boolean.TRUE.equals(command.confirmModelReplacements())
                                 ? allReplacements(modelResolution)
@@ -213,7 +220,10 @@ public class RunLifecycleService {
             var catalog = modelResolution.catalog();
             if (catalog != null && preflight != null && (catalog.settingsRevision() != preflight.settingsRevision()
                     || !catalog.executionProfileKey().equals(preflight.profileKey()))) {
-                throw ru.hgd.sdlc.application.execution.exception.RunModelException.confirmationStale();
+                throw RunModelException.confirmationStale();
+            }
+            if (modelCatalogConfirmation != null) {
+                confirmedCatalog = catalog;
             }
             flowModel = modelResolution.resolvedFlow();
             Map<String, Object> metadata = new LinkedHashMap<>();
@@ -320,8 +330,9 @@ public class RunLifecycleService {
         var runWorkspaceRoot = admission == null
                 ? runWorkspacePaths.resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), runId)
                 : null;
-        var lockWorkerCandidates = admission == null ? null : admission.prepareInsert(preflight,
-                runUserFileService.prepareUserFiles(command.userFiles()));
+        var lockWorkerCandidates = admission == null ? null : withCatalogConfirmation(
+                admission.prepareInsert(preflight, runUserFileService.prepareUserFiles(command.userFiles())),
+                confirmedCatalog);
         List<RunUserFileService.StoredUserFile> storedUserFiles = List.of();
         McpRunSnapshot mcpSnapshot;
         Instant createdAt;
@@ -530,6 +541,19 @@ public class RunLifecycleService {
             kind = TextUtil.trimToNull(node.getType());
         }
         return "ai".equalsIgnoreCase(kind);
+    }
+
+    private Supplier<Consumer<RunEntity>> withCatalogConfirmation(Supplier<Consumer<RunEntity>> placement,
+            CatalogModels catalog) {
+        if (catalog == null) {
+            return placement;
+        }
+        return () -> {
+            runModelResolutionService.lockConfirmedCatalogSettings(catalog);
+            var insert = placement.get();
+            runModelResolutionService.lockConfirmedCatalogSnapshot(catalog);
+            return insert;
+        };
     }
 
     private List<RunModelReplacementEntry> allReplacements(RunModelResolution resolution) {

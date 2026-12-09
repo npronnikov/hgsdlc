@@ -26,6 +26,16 @@ public final class SharedWorkerModelCatalog implements CodingAgentModelCatalogPo
     }
 
     @Override
+    public void lockSettingsForConfirmation(CatalogModels prepared) {
+        store.lockSettingsForConfirmation(prepared);
+    }
+
+    @Override
+    public void lockSnapshotForConfirmation(CatalogModels prepared) {
+        store.lockSnapshotForConfirmation(prepared);
+    }
+
+    @Override
     public Optional<CatalogModels> loadSharedSnapshot(String codingAgent) {
         String agent = TextUtil.normalize(codingAgent);
         var profile = profiles.current().stream()
