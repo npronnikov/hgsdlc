@@ -176,7 +176,9 @@ public class RunLifecycleService {
         if (flowVersion.getLifecycleStatus() != null && flowVersion.getLifecycleStatus() != FlowLifecycleStatus.ACTIVE) {
             throw new ValidationException("Flow is deprecated and cannot be launched: " + command.flowCanonicalName());
         }
-        String flowYaml = catalogContentResolver.resolveFlowYaml(flowVersion);
+        String flowYaml = admission == null
+                ? catalogContentResolver.resolveFlowYaml(flowVersion)
+                : catalogContentResolver.resolveRuntimeFlowYaml(flowVersion);
         String debugFlowBaselineJson = debugMode
                 ? jsonPayloads.toJson(flowYamlParser.parseNormalizedTree(flowYaml))
                 : null;

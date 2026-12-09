@@ -366,7 +366,8 @@ public abstract class RuntimeIntegrationTestBase {
                 .startNodeId(startNodeId)
                 .codingAgent(codingAgent)
                 .flowYaml(normalizedFlowYaml)
-                .checksum(null)
+                .checksum(status == FlowStatus.PUBLISHED
+                        ? ru.hgd.sdlc.domain.shared.util.ChecksumUtil.sha256(normalizedFlowYaml) : null)
                 .teamCode("qa")
                 .platformCode("BACK")
                 .tags(List.of("runtime", "test"))

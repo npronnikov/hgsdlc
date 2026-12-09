@@ -200,7 +200,7 @@ public class AiNodeExecutionService {
     }
 
     public boolean execute(RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
-        var turn = prepareInitialTurn(run, node, execution);
+        var turn = prepareInitialTurn(run, node, execution, false);
         traceInitialTurn(run, node, execution, turn);
         var baseline = snapshotBeforeTurn(run, node, execution, turn.artifactPolicy());
         if (turn.clarificationAvailable() && !persistAttemptState(run, execution, baseline)) {
@@ -217,7 +217,7 @@ public class AiNodeExecutionService {
     public boolean executeOwned(RunStepService steps, OwnedAcpAttemptStart starter, RunWork queued, RunEntity run,
             NodeModel node, NodeExecutionEntity attempt) {
         var preparedAttempt = starter.prepareAttempt(queued, run, attempt);
-        var turn = prepareInitialTurn(run, node, attempt);
+        var turn = prepareInitialTurn(run, node, attempt, true);
         var baseline = snapshotBeforeTurn(run, node, attempt, turn.artifactPolicy());
         var invocation = prepareOwnedInvocation(run, node, attempt, turn, baseline);
         var paths = turn.invocation();
@@ -447,7 +447,7 @@ public class AiNodeExecutionService {
     /** Builds the normal prompt package after the owner has frozen the attempt checkpoint. */
     public OwnedAcpAttemptStart.PreparedInvocation prepareOwnedTurn(RunEntity run, NodeModel node,
             NodeExecutionEntity execution) {
-        var turn = prepareInitialTurn(run, node, execution);
+        var turn = prepareInitialTurn(run, node, execution, true);
         return prepareOwnedInvocation(run, node, execution, turn,
                 snapshotBeforeTurn(run, node, execution, turn.artifactPolicy()));
     }
@@ -480,7 +480,8 @@ public class AiNodeExecutionService {
         return new AcpRuntimePort.TurnContinuation(turnNo, System.nanoTime() + remaining, reply, ignored -> {});
     }
 
-    private InitialTurn prepareInitialTurn(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+    private InitialTurn prepareInitialTurn(RunEntity run, NodeModel node, NodeExecutionEntity execution,
+            boolean owned) {
         FlowModel flowModel = parseFlowSnapshot(run);
         renderAiNodeInstructionTemplate(run, flowModel, node);
         boolean clarificationAvailable = AiClarificationPolicy.isAvailable(run, node);
@@ -510,7 +511,8 @@ public class AiNodeExecutionService {
                     runWorkspacePaths.resolveNodeExecutionRoot(run, execution),
                     workflowProgress,
                     node.getModel(),
-                    clarificationAvailable));
+                    clarificationAvailable,
+                    owned));
         } catch (ru.hgd.sdlc.application.execution.exception.CodingAgentException ex) {
             throw new RunStepService.NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
         }

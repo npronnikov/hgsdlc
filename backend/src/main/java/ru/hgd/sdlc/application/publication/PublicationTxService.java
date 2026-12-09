@@ -124,9 +124,7 @@ public class PublicationTxService {
                         if (mergeCommitSha != null && !mergeCommitSha.isBlank()) {
                             flow.setPublishedCommitSha(mergeCommitSha);
                         }
-                        if (flow.getChecksum() == null || flow.getChecksum().isBlank()) {
-                            flow.setChecksum(ChecksumUtil.sha256(flow.getFlowYaml()));
-                        }
+                        recordFlowChecksum(flow);
                         if (approval != null) {
                             if (flow.getApprovedBy() == null) flow.setApprovedBy(approverId);
                             if (flow.getApprovedAt() == null) flow.setApprovedAt(approvedAt);
@@ -373,11 +371,18 @@ public class PublicationTxService {
             persistedFlow.setPublicationStatus(PublicationStatus.PUBLISHED);
             persistedFlow.setStatus(FlowStatus.PUBLISHED);
             persistedFlow.setApprovalStatus(FlowApprovalStatus.PUBLISHED);
+            recordFlowChecksum(persistedFlow);
             if (persistedFlow.getApprovedBy() == null) persistedFlow.setApprovedBy(approverId);
             if (persistedFlow.getApprovedAt() == null) persistedFlow.setApprovedAt(Instant.now());
             if (persistedFlow.getPublishedAt() == null) persistedFlow.setPublishedAt(Instant.now());
         }
         return workflowRepository.save(persistedFlow);
+    }
+
+    private static void recordFlowChecksum(FlowVersion flow) {
+        if ((flow.getChecksum() == null || flow.getChecksum().isBlank()) && flow.getFlowYaml() != null) {
+            flow.setChecksum("sha256:" + ChecksumUtil.sha256(flow.getFlowYaml()));
+        }
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

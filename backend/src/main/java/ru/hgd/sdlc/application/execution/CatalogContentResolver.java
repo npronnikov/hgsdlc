@@ -3,18 +3,27 @@ package ru.hgd.sdlc.application.execution;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.domain.catalog.skill.SkillFileEntity;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
-import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
+import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
 
 @Component
 public class CatalogContentResolver {
@@ -24,10 +33,76 @@ public class CatalogContentResolver {
 
     private final SettingsService settingsService;
     private final WorkspacePort workspacePort;
+    private final SkillPackageService skillPackages;
 
-    public CatalogContentResolver(SettingsService settingsService, WorkspacePort workspacePort) {
+    public CatalogContentResolver(SettingsService settingsService, WorkspacePort workspacePort,
+            SkillPackageService skillPackages) {
         this.settingsService = settingsService;
         this.workspacePort = workspacePort;
+        this.skillPackages = skillPackages;
+    }
+
+    public String resolveRuntimeFlowYaml(FlowVersion version) {
+        String content = requireContent(version.getFlowYaml(), "stored flow_yaml", version.getCanonicalName());
+        String checksum = version.getChecksum();
+        // Saved Flow drafts intentionally have no checksum until publication.
+        if (version.getStatus() != FlowStatus.DRAFT || hasInlineContent(checksum)) {
+            requireChecksum(checksum, ChecksumUtil.sha256(content), version.getCanonicalName());
+        }
+        return content;
+    }
+
+    public String resolveRuntimeSubagentDefinition(SubagentVersion version) {
+        String content = requireContent(version.getDefinitionContent(), "stored definition_content",
+                version.getCanonicalName());
+        requireChecksum(version.getChecksum(), ChecksumUtil.sha256(content), version.getCanonicalName());
+        return content;
+    }
+
+    public void verifyRuntimeSkillPackage(SkillVersion version, List<SkillFileEntity> files) {
+        String canonicalName = version.getCanonicalName();
+        Set<String> paths = new HashSet<>();
+        List<SkillPackageService.PreparedSkillFile> packageFiles = new ArrayList<>();
+        boolean hasEntrypoint = false;
+        for (SkillFileEntity file : files) {
+            String path;
+            try {
+                path = skillPackages.normalizePath(file.getPath());
+            } catch (ValidationException ex) {
+                throw new ValidationException("Invalid stored skill package path for " + canonicalName);
+            }
+            String content = file.getTextContent();
+            if (!Objects.equals(version.getId(), file.getSkillVersionId()) || !path.equals(file.getPath())
+                    || !paths.add(path) || "metadata.yaml".equals(path) || content == null
+                    || content.getBytes(StandardCharsets.UTF_8).length != file.getSizeBytes()) {
+                throw new ValidationException("Invalid stored skill package file for " + canonicalName);
+            }
+            hasEntrypoint |= "SKILL.md".equals(path) && !content.isBlank();
+            packageFiles.add(new SkillPackageService.PreparedSkillFile(path, file.getRole(), file.getMediaType(),
+                    file.isExecutable(), content, file.getSizeBytes()));
+        }
+        if (!hasEntrypoint) {
+            throw new ValidationException("Stored skill package is missing SKILL.md for " + canonicalName);
+        }
+        for (String path : paths) {
+            for (int separator = path.indexOf('/'); separator >= 0; separator = path.indexOf('/', separator + 1)) {
+                if (paths.contains(path.substring(0, separator))) {
+                    throw new ValidationException("Stored skill package paths conflict for " + canonicalName);
+                }
+            }
+        }
+        requireChecksum(version.getChecksum(), skillPackages.computePackageChecksum(packageFiles), canonicalName);
+    }
+
+    private void requireChecksum(String storedChecksum, String actualChecksum, String canonicalName) {
+        String expected = hasInlineContent(storedChecksum)
+                ? storedChecksum.trim().toLowerCase(Locale.ROOT) : "";
+        if (expected.startsWith("sha256:")) {
+            expected = expected.substring("sha256:".length());
+        }
+        if (!actualChecksum.equals(expected)) {
+            throw new ValidationException("Stored catalog content checksum is missing or mismatched for " + canonicalName);
+        }
     }
 
     public String resolveFlowYaml(FlowVersion flowVersion) {

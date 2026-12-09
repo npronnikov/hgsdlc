@@ -18,10 +18,12 @@ import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 
@@ -59,7 +61,8 @@ public abstract class CodingAgentPort {
         Path nodeExecutionRoot,
         List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress,
         String model,
-        boolean clarificationAvailable
+        boolean clarificationAvailable,
+        boolean owned
     ) {
         public MaterializationRequest(
                 RunEntity run, FlowModel flowModel, NodeModel node, NodeExecutionEntity execution,
@@ -67,7 +70,17 @@ public abstract class CodingAgentPort {
                 Path nodeExecutionRoot, List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress, String model
         ) {
             this(run, flowModel, node, execution, resolvedContext, projectRoot, workingRoot, nodeExecutionRoot,
-                    workflowProgress, model, AiClarificationPolicy.isAvailable(run, node));
+                    workflowProgress, model, AiClarificationPolicy.isAvailable(run, node), false);
+        }
+
+        public MaterializationRequest(
+                RunEntity run, FlowModel flowModel, NodeModel node, NodeExecutionEntity execution,
+                List<Map<String, Object>> resolvedContext, Path projectRoot, Path workingRoot,
+                Path nodeExecutionRoot, List<AgentPromptBuilder.WorkflowProgressEntry> workflowProgress, String model,
+                boolean clarificationAvailable
+        ) {
+            this(run, flowModel, node, execution, resolvedContext, projectRoot, workingRoot, nodeExecutionRoot,
+                    workflowProgress, model, clarificationAvailable, false);
         }
     }
 
@@ -85,6 +98,11 @@ public abstract class CodingAgentPort {
         Path stdoutPath = nodeExecutionRoot.resolve("agent.stdout.log");
         Path stderrPath = nodeExecutionRoot.resolve("agent.stderr.log");
 
+        if (request.owned()) {
+            requireNoSymlink(root);
+            requireNoSymlink(skillsRoot);
+            requireNoSymlink(agentsRoot);
+        }
         createDirectoriesOrThrow(root);
         createDirectoriesOrThrow(skillsRoot);
         deleteDirectoryContents(skillsRoot);
@@ -96,9 +114,20 @@ public abstract class CodingAgentPort {
         List<SubagentVersion> subagents = resolveNodeSubagents(flowModel, node);
 
         for (SkillVersion skill : skills) {
-            Path skillDir = skillsRoot.resolve(skill.getCanonicalName());
-            createDirectoriesOrThrow(skillDir);
             List<SkillFileEntity> files = skillRepository.findBySkillVersionIdOrderByPathAsc(skill.getId());
+            if (request.owned()) {
+                requireChildName(skill.getCanonicalName());
+                try {
+                    catalogContentResolver.verifyRuntimeSkillPackage(skill, files);
+                } catch (ValidationException ex) {
+                    throw new CodingAgentException("SKILL_PACKAGE_INVALID", ex.getMessage());
+                }
+            }
+            Path skillDir = skillsRoot.resolve(skill.getCanonicalName());
+            if (request.owned()) {
+                requireNoSymlink(skillDir);
+            }
+            createDirectoriesOrThrow(skillDir);
             if (files.isEmpty()) {
                 Path skillFile = skillDir.resolve("SKILL.md");
                 writeFileOrThrow(skillFile, catalogContentResolver.resolveSkillMarkdown(skill).getBytes(StandardCharsets.UTF_8));
@@ -112,7 +141,7 @@ public abstract class CodingAgentPort {
                 createDirectoriesOrThrow(filePath.getParent());
                 writeFileOrThrow(filePath, file.getTextContent().getBytes(StandardCharsets.UTF_8));
                 if (file.isExecutable()) {
-                    setExecutable(filePath);
+                    setExecutable(filePath, request.owned());
                 }
             }
         }
@@ -132,16 +161,32 @@ public abstract class CodingAgentPort {
         if (!subagents.isEmpty()) {
             createDirectoriesOrThrow(agentsRoot);
             deleteDirectoryContents(agentsRoot);
+            Map<String, String> selectedSubagents = new HashMap<>();
             for (SubagentVersion subagent : subagents) {
                 String fileName = SubagentFileTarget.fileNameFor(codingAgent(), subagent.getSubagentId());
+                if (request.owned()) {
+                    requireChildName(fileName);
+                    String selected = selectedSubagents.putIfAbsent(fileName, subagent.getCanonicalName());
+                    if (selected != null && !selected.equals(subagent.getCanonicalName())) {
+                        throw new CodingAgentException("SUBAGENT_FILE_PATH_INVALID",
+                                "Subagent versions share a target file: " + selected + ", " + subagent.getCanonicalName());
+                    }
+                }
                 Path subagentFile = agentsRoot.resolve(fileName).normalize();
                 if (!subagentFile.startsWith(agentsRoot)) {
                     throw new CodingAgentException("SUBAGENT_FILE_PATH_INVALID", "Subagent file path escapes agents root: " + fileName);
                 }
-                writeFileOrThrow(
-                        subagentFile,
-                        catalogContentResolver.resolveSubagentDefinition(subagent).getBytes(StandardCharsets.UTF_8)
-                );
+                String definition;
+                if (request.owned()) {
+                    try {
+                        definition = catalogContentResolver.resolveRuntimeSubagentDefinition(subagent);
+                    } catch (ValidationException ex) {
+                        throw new CodingAgentException("SUBAGENT_DEFINITION_INVALID", ex.getMessage());
+                    }
+                } else {
+                    definition = catalogContentResolver.resolveSubagentDefinition(subagent);
+                }
+                writeFileOrThrow(subagentFile, definition.getBytes(StandardCharsets.UTF_8));
             }
             auditTxService.appendAudit(
                 run.getId(),
@@ -243,13 +288,28 @@ public abstract class CodingAgentPort {
         }
     }
 
-    private void setExecutable(Path path) throws CodingAgentException {
-        if (path == null) {
-            return;
+    private void requireChildName(String name) throws CodingAgentException {
+        if (name == null || name.isBlank() || ".".equals(name) || "..".equals(name)
+                || name.contains("/") || name.contains("\\") || name.chars().anyMatch(Character::isISOControl)) {
+            throw new CodingAgentException("CATALOG_MATERIAL_PATH_INVALID", "Invalid catalog material name");
         }
+    }
+
+    private void requireNoSymlink(Path directory) throws CodingAgentException {
+        if (Files.isSymbolicLink(directory)) {
+            throw new CodingAgentException("CATALOG_MATERIAL_PATH_INVALID",
+                    "Catalog material directory is a symbolic link: " + directory);
+        }
+    }
+
+    private void setExecutable(Path path, boolean verify) throws CodingAgentException {
+        boolean executable;
         try {
-            path.toFile().setExecutable(true, true);
+            executable = path.toFile().setExecutable(true, true);
         } catch (RuntimeException ex) {
+            throw new CodingAgentException("AGENT_WORKSPACE_FAILED", "Failed to set executable bit: " + path);
+        }
+        if (verify && !executable) {
             throw new CodingAgentException("AGENT_WORKSPACE_FAILED", "Failed to set executable bit: " + path);
         }
     }

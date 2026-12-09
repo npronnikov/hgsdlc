@@ -319,6 +319,7 @@ class PublicationPrPollServiceTest {
         FlowVersion flow = new FlowVersion();
         flow.setFlowId("flow-item");
         flow.setVersion("1.0");
+        flow.setFlowYaml("start_node_id: review\n");
         when(workflows.findFirstByFlowIdAndVersionOrderBySavedAtDesc("flow-item", "1.0"))
                 .thenReturn(Optional.of(flow));
         when(workflows.save(any(FlowVersion.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -331,6 +332,9 @@ class PublicationPrPollServiceTest {
         org.junit.jupiter.api.Assertions.assertEquals("approver-admin", published.getApprovedBy());
         org.junit.jupiter.api.Assertions.assertNotNull(published.getApprovedAt());
         org.junit.jupiter.api.Assertions.assertEquals(FlowStatus.PUBLISHED, published.getStatus());
+        org.junit.jupiter.api.Assertions.assertEquals(
+                "sha256:" + ru.hgd.sdlc.domain.shared.util.ChecksumUtil.sha256(flow.getFlowYaml()),
+                published.getChecksum());
         org.junit.jupiter.api.Assertions.assertEquals(PublicationStatus.PUBLISHED, published.getPublicationStatus());
     }
 

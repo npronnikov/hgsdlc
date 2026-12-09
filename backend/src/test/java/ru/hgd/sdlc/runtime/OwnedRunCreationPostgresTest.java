@@ -267,6 +267,22 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void savedFlowChecksumMismatchLeavesNoOwnedRunOrReceipt() throws Exception {
+        registerWorker("worker-1", "compatible", 17);
+        var saved = flowVersionRepository.findFirstByCanonicalName(flow).orElseThrow();
+        jdbcTemplate.execute("TRUNCATE flows CASCADE");
+        saved.setResourceVersion(0);
+        saved.setChecksum("0".repeat(64));
+        flowVersionRepository.saveAndFlush(saved);
+
+        String response = submit().andExpect(status().isBadRequest()).andReturn().getResponse().getContentAsString();
+
+        String message = objectMapper.readTree(response).path("error").path("message").asText();
+        assertTrue(message.contains("checksum") && message.contains(flow));
+        assertEmptyAdmission();
+    }
+
+    @Test
     void noReadyWorkerLeavesNoRunInputOrReceiptAndAllowsRetry() throws Exception {
         submit().andExpect(status().isServiceUnavailable());
         assertEmptyAdmission();
