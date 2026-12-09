@@ -142,6 +142,8 @@ CHECK и `NOT NULL` ограничивают неизвестный или NULL 
 
 **Условие продолжения, откат и стоимость.** Сохранить текстовую ведомость с образами, командами, статусами и расхождениями. Исправить фактический сбой новым прогоном. Настоящий Qwen, права на том, пользовательский Run и потоковая передача являются условиями перехода. Откат D2 — восстановить D1-манифест и тот же PVC, без очистки. Отдельно повторять затронутые строки после изменений образа, Secret mount, storage, probes, Service или proxy; совместимость native supervisor подтверждается отдельно в S6–S8. Сложность средняя.
 
+Частичные результаты D2 и подготовка изолированного стенда описаны в [ведомости проверок Kubernetes](../../spec/execution/run_lifecycle/worker-execution-v2-kubernetes-baseline.md).
+
 ### D3. Подготовить границы HTTP и локального запуска
 
 **Цель и зависимости.** После D2 выделить ролевое связывание, которым пользуются C1–C6, S0–S8 и F-задачи. После D3 публично работает combined/standalone. Внутренние профили в этой задаче проверяются изолированно. Включение split в Kubernetes зависит от рабочего полного маршрута и ворот D4.
@@ -244,7 +246,9 @@ CHECK и `NOT NULL` ограничивают неизвестный или NULL 
 
 ### S1. Нативная сборка и CLI
 
-Создать отдельный Cargo-проект. Точку выбора платформы сохранить в [WorkerProcessConfiguration](../../../```
+Создать отдельный Cargo-проект. Точку выбора платформы сохранить в [WorkerProcessConfiguration](../../../backend/src/main/java/ru/hgd/sdlc/bootstrap/WorkerProcessConfiguration.java).
+
+```
 native/
 └── process-supervisor/
     ├── Cargo.toml
@@ -322,6 +326,8 @@ exit_failure()  # JVM обязана инициировать recycle
 - [ ] Helper не сигналит PID 1, не повышает привилегии, не решает состояние Run и не делает fallback в прямой ProcessBuilder. Аварийный recycle — политика JVM. При невозможности завершить процесс в ядре не публиковать ложный успех.
 
 ### S4. Интеграция C2 и граница Stop и START
+
+Начать S4 после проверки C6, готовности S0–S3 и включения применения ревизии F1 в штатный owner runtime роли `standalone`. F2 требуется для последующей проверки model preflight в раздельных ролях с реальным агентом.
 
 Сохранить C2-порты `spawn(LaunchTicket, ProcessExecutionRequest)` и `stopAndConfirm(LaunchTicket, Duration)` в [ManagedProcessController.PlatformProcessGroups](../../../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/shared/ManagedProcessController.java). Выбрать Linux-адаптер в [WorkerProcessConfiguration](../../../backend/src/main/java/ru/hgd/sdlc/bootstrap/WorkerProcessConfiguration.java) и провести через него штатные [AcpProcessLauncher](../../../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpProcessLauncher.java), [DefaultProcessExecutionAdapter](../../../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/shared/DefaultProcessExecutionAdapter.java) и [RunGitCommandRunner](../../../backend/src/main/java/ru/hgd/sdlc/application/execution/support/RunGitCommandRunner.java). `ManagedProcess` предоставляет stdin/stdout/stderr, root result, stop, evidence и диагностическую identity. Не публикует интерфейс произвольного kill.
 
