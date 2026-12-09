@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
 import org.junit.jupiter.api.Test;
+import ru.hgd.sdlc.application.execution.acp.AcpPreparedTurn;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
@@ -13,6 +14,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
@@ -155,6 +157,35 @@ class AcpSessionResumeTest {
         var captor = org.mockito.ArgumentCaptor.forClass(AcpSessionOperation.class);
         verify(spied, times(3)).executeNodeTurnOnce(any(), captor.capture(), any());
         assertThat(captor.getAllValues()).containsOnly(AcpSessionOperation.NEW_SESSION);
+    }
+
+    @Test
+    void preparedTurnRetriesTheSavedSessionWithBackoffBeforeReturningAnUnsentPrompt() {
+        var spied = adapter(new AcpSessionResumeProperties());
+        doNothing().when(spied).sleepBeforeRetry(any());
+        Runnable sent = mock(Runnable.class);
+        var prepared = new AcpPreparedTurn("saved-session", null, () -> {
+            sent.run();
+            return new AcpTurnResult("saved-session", null, "end_turn", "ok");
+        }, () -> {});
+        doAnswer(call -> {
+            AtomicReference<String> session = call.getArgument(2);
+            session.set("saved-session");
+            throw new AcpRuntimeException("ACP_TIMEOUT", "preparation timed out after session/new");
+        }).when(spied).prepareNodeTurnOnce(any(), eq(AcpSessionOperation.NEW_SESSION), any(), eq(true));
+        doAnswer(call -> {
+            AtomicReference<String> session = call.getArgument(2);
+            assertThat(session.get()).isEqualTo("saved-session");
+            return prepared;
+        }).when(spied).prepareNodeTurnOnce(any(), eq(AcpSessionOperation.LOAD_SESSION), any(), eq(true));
+
+        try (var result = spied.prepareNodeTurn(request(AcpSessionOperation.NEW_SESSION, null))) {
+            assertThat(result).isSameAs(prepared);
+            verify(spied).sleepBeforeRetry(Duration.ofSeconds(3));
+            org.mockito.Mockito.verifyNoInteractions(sent);
+            assertThat(spied.prompt(result).text()).isEqualTo("ok");
+        }
+        verify(sent).run();
     }
 
     @Test

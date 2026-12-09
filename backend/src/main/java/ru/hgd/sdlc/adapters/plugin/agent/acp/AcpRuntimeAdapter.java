@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 
 @Component
 @Profile("!e2e")
@@ -60,6 +61,11 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
 
     @Override
     public AcpTurnResult executeNodeTurn(NodeTurnRequest request) {
+        return withSessionResume(request, (operation, session) -> executeNodeTurnOnce(request, operation, session));
+    }
+
+    private <T> T withSessionResume(NodeTurnRequest request,
+            BiFunction<AcpSessionOperation, AtomicReference<String>, T> attemptTurn) {
         int maxAttempts = Math.max(1, sessionResumeProperties.getMaxAttempts());
         AtomicReference<String> sessionIdRef = new AtomicReference<>(
                 ru.hgd.sdlc.domain.shared.util.TextUtil.trimToNull(request.sessionId())
@@ -67,7 +73,7 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
         AcpSessionOperation operation = request.sessionOperation();
         for (int attempt = 1; ; attempt++) {
             try {
-                return executeNodeTurnOnce(request, operation, sessionIdRef);
+                return attemptTurn.apply(operation, sessionIdRef);
             } catch (AcpRuntimeException ex) {
                 boolean lastAttempt = attempt >= maxAttempts;
                 if (lastAttempt || isReplyTurn(request) || !sessionResumeProperties.isRetryable(ex.getErrorCode())) {
@@ -103,18 +109,17 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
     // чтобы сбой промпта не потерял сессию для повторной попытки
     AcpTurnResult executeNodeTurnOnce(NodeTurnRequest request, AcpSessionOperation operation,
             AtomicReference<String> sessionIdRef) {
-        try (var prepared = prepareNodeTurn(request, operation, sessionIdRef, false)) {
+        try (var prepared = prepareNodeTurnOnce(request, operation, sessionIdRef, false)) {
             return prompt(prepared);
         }
     }
 
     @Override
     public AcpPreparedTurn prepareNodeTurn(NodeTurnRequest request) {
-        return prepareNodeTurn(request, request.sessionOperation(),
-                new AtomicReference<>(TextUtil.trimToNull(request.sessionId())), true);
+        return withSessionResume(request, (operation, session) -> prepareNodeTurnOnce(request, operation, session, true));
     }
 
-    private AcpPreparedTurn prepareNodeTurn(NodeTurnRequest request, AcpSessionOperation operation,
+    AcpPreparedTurn prepareNodeTurnOnce(NodeTurnRequest request, AcpSessionOperation operation,
             AtomicReference<String> sessionIdRef, boolean checkTrackedProcess) {
         AcpRunProcess process = processManager.ensureRunProcess(
                 request.run(),
