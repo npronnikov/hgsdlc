@@ -30,6 +30,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class RunExecutionColumnCleanupPostgresTest {
     private static final String MASTER = "db/changelog/db.changelog-master.yaml";
     private static final String BEFORE = "before-run-execution-cleanup.yaml";
+    private static final String CLEANUP = "db/changelog/137-run-execution-column-cleanup.sql";
     private static final String LAST_LEGACY_INCLUDE = "      file: db/changelog/136-run-artifact-review-comments.sql\n";
     private static final String AUDIT = "db/maintenance/audit-run-execution-column-cleanup.sql";
 
@@ -119,8 +120,8 @@ class RunExecutionColumnCleanupPostgresTest {
         var checksums = jdbc.queryForList("SELECT id, author, filename, md5sum FROM databasechangelog ORDER BY orderexecuted");
         var bindings = jdbc.queryForList("SELECT id FROM run_repositories WHERE run_id=? ORDER BY selection_order", UUID.class, run);
 
-        migrate(dataSource(), MASTER);
-        migrate(dataSource(), MASTER);
+        migrate(dataSource(), CLEANUP);
+        migrate(dataSource(), CLEANUP);
 
         assertNoLegacyColumns(jdbc);
         assertThat(jdbc.queryForList("SELECT id FROM runs", UUID.class)).containsExactlyInAnyOrder(run, legacy, created);
@@ -155,11 +156,11 @@ class RunExecutionColumnCleanupPostgresTest {
         insertBinding(jdbc, conflict, "web", 0, null);
         insertBinding(jdbc, conflict, "api", 1, "unattributed");
 
-        assertThatThrownBy(() -> migrate(dataSource(), MASTER))
+        assertThatThrownBy(() -> migrate(dataSource(), CLEANUP))
                 .hasStackTraceContaining("gate_mode_conflict")
                 .hasStackTraceContaining(conflict.toString());
         jdbc.update("UPDATE runs SET skip_gates=false WHERE id=?", conflict);
-        assertThatThrownBy(() -> migrate(dataSource(), MASTER))
+        assertThatThrownBy(() -> migrate(dataSource(), CLEANUP))
                 .hasStackTraceContaining("legacy_sha_unattributed")
                 .hasStackTraceContaining(conflict.toString());
 
