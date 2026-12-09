@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
+import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.settings.SettingsService;
@@ -116,7 +117,21 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
 
     @Override
     public AcpPreparedTurn prepareNodeTurn(NodeTurnRequest request) {
-        return withSessionResume(request, (operation, session) -> prepareNodeTurnOnce(request, operation, session, true));
+        try {
+            return withSessionResume(request, (operation, session) -> prepareNodeTurnOnce(request, operation, session, true));
+        } catch (AcpProcessLimitReachedException capacity) {
+            throw capacity;
+        } catch (RuntimeException preparationFailure) {
+            try {
+                processManager.stop(request.run().getId(), "ACP attempt preparation failed");
+            } catch (RuntimeException stopFailure) {
+                if (stopFailure != preparationFailure) {
+                    stopFailure.addSuppressed(preparationFailure);
+                }
+                throw stopFailure;
+            }
+            throw preparationFailure;
+        }
     }
 
     AcpPreparedTurn prepareNodeTurnOnce(NodeTurnRequest request, AcpSessionOperation operation,

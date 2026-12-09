@@ -146,6 +146,28 @@ class AcpRuntimeAdapterTest {
     }
 
     @Test
+    void ownedPreparationStopsTheProcessIfTheResolvedModelIsGone() throws Exception {
+        var manager = Mockito.mock(AcpProcessManager.class);
+        var adapter = new AcpRuntimeAdapter(manager, settingsService(), new ObjectMapper());
+        var connection = Mockito.mock(AcpClientSideConnection.class);
+        var run = RunEntity.builder().id(UUID.randomUUID()).modelResolutionJson("{}").build();
+        var process = runProcess(run, connection);
+        Path promptPath = Files.writeString(tempDir.resolve("prompt.md"), "do work");
+        var request = new AcpRuntimePort.NodeTurnRequest(run, null, null, "qwen", tempDir, promptPath,
+                tempDir.resolve("stdout.log"), null, "removed-model", null, null, null, null, null, List.of(), Map.of(), "");
+        Mockito.when(manager.ensureRunProcess(run, "qwen", List.of(), Map.of(), "", null)).thenReturn(process);
+        Mockito.when(connection.newSession(tempDir, Duration.ofSeconds(30))).thenReturn(
+                new AcpClientSideConnection.SessionResult("session-1",
+                        new AcpClientSideConnection.SessionModelState(
+                                List.of(new AcpClientSideConnection.ModelInfo("model-a", "Model A", null)), "model-a")));
+
+        var failure = Assertions.assertThrows(AcpRuntimeException.class, () -> adapter.prepareNodeTurn(request));
+        Assertions.assertEquals("RUN_MODEL_UNAVAILABLE", failure.getErrorCode());
+        Mockito.verify(manager).stop(run.getId(), "ACP attempt preparation failed");
+        Mockito.verify(manager, Mockito.never()).beginPreparedPrompt(process);
+    }
+
+    @Test
     void preparedTurnDoesNotPromptAfterTheProcessWasRevoked() throws Exception {
         AcpProcessManager manager = Mockito.mock(AcpProcessManager.class);
         var adapter = new AcpRuntimeAdapter(manager, settingsService(), new ObjectMapper());
