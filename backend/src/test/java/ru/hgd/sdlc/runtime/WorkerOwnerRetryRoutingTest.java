@@ -44,9 +44,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class WorkerOwnerRetryRoutingTest {
     @ParameterizedTest
-    @CsvSource({"retry, FAILED, false", "retry, FAILED, true", "recover, CRASHED, true", "resume, CREATED, true",
-            "publish/retry, PUBLISH_FAILED, true"})
-    void runtimeChecksTheDurableRunStateAfterItsOwnerLosesTheHttpReply(String action, RunStatus previous, boolean committed) throws Exception {
+    @CsvSource({"retry, FAILED, FAILED, false", "retry, FAILED, QUEUED, true", "recover, CRASHED, QUEUED, true",
+            "resume, CREATED, QUEUED, true", "resume, CREATED, STOPPING, false",
+            "publish/retry, PUBLISH_FAILED, WAITING_PUBLISH, true", "publish/retry, PUBLISH_FAILED, CANCELLED, false"})
+    void runtimeChecksTheDurableRunStateAfterItsOwnerLosesTheHttpReply(String action, RunStatus previous,
+            RunStatus latest, boolean committed) throws Exception {
         UUID runId = UUID.randomUUID();
         UUID projectId = UUID.randomUUID();
         var stored = new AtomicReference<>(RunEntity.builder().id(runId).projectId(projectId)
@@ -56,7 +58,6 @@ class WorkerOwnerRetryRoutingTest {
         var identity = new Identity("worker-0", UUID.randomUUID());
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         String workerAction = "publish/retry".equals(action) ? "retry-publish" : action;
-        RunStatus completed = "publish/retry".equals(action) ? RunStatus.WAITING_PUBLISH : RunStatus.QUEUED;
         server.createContext("/internal/worker/runs/" + runId + "/" + workerAction, exchange -> {
             try (exchange) {
                 calls.incrementAndGet();
@@ -65,8 +66,8 @@ class WorkerOwnerRetryRoutingTest {
                 assertEquals("Bearer retry-test-token", exchange.getRequestHeaders().getFirst("Authorization"));
                 assertEquals(identity.incarnationId().toString(), request.path("incarnation_id").asText());
                 assertEquals(5L, request.path("expected_run_version").asLong());
-                if (committed) {
-                    stored.set(RunEntity.builder().id(runId).projectId(projectId).resourceVersion(7).status(completed).build());
+                if (latest != previous) {
+                    stored.set(RunEntity.builder().id(runId).projectId(projectId).resourceVersion(7).status(latest).build());
                 }
             }
         });
@@ -93,7 +94,7 @@ class WorkerOwnerRetryRoutingTest {
             SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
             var response = mvc.perform(post("/api/runs/{runId}/" + action, runId).header("Authorization", "Bearer retry-test-token"));
             if (committed) {
-                response.andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value(completed.name().toLowerCase(java.util.Locale.ROOT)));
+                response.andExpect(status().isOk()).andExpect(jsonPath("$.data.status").value(latest.name().toLowerCase(java.util.Locale.ROOT)));
             } else {
                 response.andExpect(status().isServiceUnavailable())
                         .andExpect(jsonPath("$.error.code").value("run_worker_unavailable"));

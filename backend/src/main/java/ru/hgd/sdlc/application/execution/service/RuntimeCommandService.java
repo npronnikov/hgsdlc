@@ -51,6 +51,7 @@ import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
@@ -257,7 +258,8 @@ public class RuntimeCommandService implements
         if (ownerLifecycle == null) {
             return resumeRun(runId);
         }
-        return observeOwnerTransition(before, user, () -> ownerLifecycle.resume(runId, before.getResourceVersion(), authorization));
+        return observeOwnerTransition(before, user, Set.of(RunStatus.QUEUED, RunStatus.RUNNING),
+                () -> ownerLifecycle.resume(runId, before.getResourceVersion(), authorization));
     }
 
     @Override
@@ -375,7 +377,8 @@ public class RuntimeCommandService implements
         if (before.getStatus() != RunStatus.CRASHED) {
             throw new ConflictException("Recovery is allowed only for crashed runs");
         }
-        return observeOwnerTransition(before, user, () -> ownerLifecycle.recover(runId, before.getResourceVersion(), authorization));
+        return observeOwnerTransition(before, user, Set.of(RunStatus.QUEUED, RunStatus.RUNNING),
+                () -> ownerLifecycle.recover(runId, before.getResourceVersion(), authorization));
     }
 
     public PurgeRunsBeforeResult purgeRunsBefore(PurgeRunsBeforeCommand command) {
@@ -401,16 +404,18 @@ public class RuntimeCommandService implements
         if (before.getStatus() != RunStatus.FAILED) {
             throw new ConflictException("Retry is allowed only for failed runs");
         }
-        return observeOwnerTransition(before, user, () -> ownerLifecycle.retry(runId, before.getResourceVersion(), authorization));
+        return observeOwnerTransition(before, user, Set.of(RunStatus.QUEUED, RunStatus.RUNNING),
+                () -> ownerLifecycle.retry(runId, before.getResourceVersion(), authorization));
     }
 
-    private RunEntity observeOwnerTransition(RunEntity before, User user, Runnable send) {
+    private RunEntity observeOwnerTransition(RunEntity before, User user, Set<RunStatus> acceptedStatuses, Runnable send) {
         UUID runId = before.getId();
         try {
             send.run();
         } catch (RunWorkerUnavailableException unknown) {
             var current = authorizationService.requireRunOperate(runId, user);
-            if (current.getResourceVersion() > before.getResourceVersion() && current.getStatus() != before.getStatus()) {
+            if (current.getResourceVersion() > before.getResourceVersion()
+                    && current.getStatus() != before.getStatus() && acceptedStatuses.contains(current.getStatus())) {
                 return current;
             }
             throw unknown;
@@ -442,7 +447,8 @@ public class RuntimeCommandService implements
         if (before.getStatus() == RunStatus.COMPLETED) {
             return before;
         }
-        return observeOwnerTransition(before, user, () -> ownerLifecycle.retryPublish(runId, before.getResourceVersion(), authorization));
+        return observeOwnerTransition(before, user, Set.of(RunStatus.WAITING_PUBLISH, RunStatus.AWAITING_MERGE, RunStatus.COMPLETED),
+                () -> ownerLifecycle.retryPublish(runId, before.getResourceVersion(), authorization));
     }
 
     @Override
