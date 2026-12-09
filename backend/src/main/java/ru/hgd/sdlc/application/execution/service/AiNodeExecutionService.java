@@ -197,6 +197,47 @@ public class AiNodeExecutionService {
     }
 
     public boolean execute(RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+        var turn = prepareInitialTurn(run, node, execution);
+        traceInitialTurn(run, node, execution, turn);
+        var baseline = snapshotBeforeTurn(run, node, execution, turn.artifactPolicy());
+        if (turn.clarificationAvailable() && !persistAttemptState(run, execution, baseline)) {
+            return false;
+        }
+        var invocation = turn.invocation();
+        return executeTurn(stepService, run, node, execution, turn.codingAgent(), turn.session(),
+                turn.runWorkspaceRoot(), invocation.promptPath(), invocation.stdoutPath(), invocation.stderrPath(),
+                invocation.promptPackage().promptChecksum(), turn.mcpConfig(), baseline, turn.clarificationAvailable(),
+                1, null);
+    }
+
+    /** Builds the normal prompt package after the owner has frozen the attempt checkpoint. */
+    public OwnedAcpAttemptStart.PreparedInvocation prepareOwnedTurn(RunEntity run, NodeModel node,
+            NodeExecutionEntity execution) {
+        var turn = prepareInitialTurn(run, node, execution);
+        var invocation = turn.invocation();
+        var selection = turn.session();
+        var mcp = turn.mcpConfig();
+        String baseline = null;
+        AcpRuntimePort.TurnContinuation continuation = null;
+        if (turn.clarificationAvailable()) {
+            int timeoutSeconds = settingsService.getAiTimeoutSeconds();
+            if (timeoutSeconds <= 0) {
+                throw new RunStepService.NodeFailureException("ACP_TIMEOUT", "The AI attempt has no active timeout", false);
+            }
+            baseline = jsonPayloads.toJson(snapshotBeforeTurn(run, node, execution, turn.artifactPolicy()));
+            continuation = new AcpRuntimePort.TurnContinuation(1,
+                    System.nanoTime() + Duration.ofSeconds(timeoutSeconds).toNanos(), null, ignored -> {});
+        }
+        var request = new AcpRuntimePort.NodeTurnRequest(run, node, execution, turn.codingAgent(),
+                turn.runWorkspaceRoot(), invocation.promptPath(), invocation.stdoutPath(), invocation.stderrPath(),
+                node.getModel(), selection.sessionMode(), selection.operation(), selection.sessionId(),
+                selection.resumeStrategy(), selection.sessionLookup(), mcp.additionalCliArgs(), mcp.environment(),
+                mcp.fingerprint(), List.of(), continuation);
+        return new OwnedAcpAttemptStart.PreparedInvocation(request, baseline,
+                () -> traceInitialTurn(run, node, execution, turn));
+    }
+
+    private InitialTurn prepareInitialTurn(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
         FlowModel flowModel = parseFlowSnapshot(run);
         renderAiNodeInstructionTemplate(run, flowModel, node);
         boolean clarificationAvailable = AiClarificationPolicy.isAvailable(run, node);
@@ -230,6 +271,13 @@ public class AiNodeExecutionService {
         } catch (ru.hgd.sdlc.application.execution.exception.CodingAgentException ex) {
             throw new RunStepService.NodeFailureException(ex.getErrorCode(), ex.getMessage(), false, ex.getDetails());
         }
+        return new InitialTurn(flowModel, strategy.codingAgent(), runWorkspaceRoot, agentInvocationContext,
+                resolvedContext, agentSessionSelection, mcpConfig, attemptArtifactPolicy, clarificationAvailable);
+    }
+
+    private void traceInitialTurn(RunEntity run, NodeModel node, NodeExecutionEntity execution, InitialTurn turn) {
+        var agentInvocationContext = turn.invocation();
+        var agentSessionSelection = turn.session();
         auditTxService.appendAudit(
                 run.getId(),
                 execution.getId(),
@@ -242,8 +290,8 @@ public class AiNodeExecutionService {
                         node,
                         execution.getAttemptNo(),
                         agentInvocationContext.promptPackage(),
-                        resolvedContext,
-                        flowModel,
+                        turn.context(),
+                        turn.flow(),
                         agentInvocationContext.promptPath().toString(),
                         agentInvocationContext.skillsRoot().toString()));
         auditTxService.appendAudit(
@@ -262,20 +310,21 @@ public class AiNodeExecutionService {
                         agentSessionSelection.resumeStrategy(),
                         agentSessionSelection.sessionLookup()));
 
-        AttemptState baseline = new AttemptState(
+    }
+
+    private AttemptState snapshotBeforeTurn(RunEntity run, NodeModel node, NodeExecutionEntity execution,
+            AttemptArtifactPolicy policy) {
+        return new AttemptState(
                 nodeExecutionSupportService.snapshotMutations(run, node.getExpectedMutations()),
                 nodeExecutionSupportService.snapshotGlobProducedArtifacts(run, execution, node.getProducedArtifacts()),
                 nodeExecutionSupportService.snapshotExplicitProducedArtifacts(run, execution, node.getProducedArtifacts()),
-                attemptArtifactPolicy, 0
-        );
-        if (clarificationAvailable && !persistAttemptState(run, execution, baseline)) {
-            return false;
-        }
-        return executeTurn(stepService, run, node, execution, strategy.codingAgent(), agentSessionSelection,
-                runWorkspaceRoot, agentInvocationContext.promptPath(), agentInvocationContext.stdoutPath(),
-                agentInvocationContext.stderrPath(), agentInvocationContext.promptPackage().promptChecksum(),
-                mcpConfig, baseline, clarificationAvailable, 1, null);
+                policy, 0);
     }
+
+    private record InitialTurn(FlowModel flow, String codingAgent, Path runWorkspaceRoot,
+                               AgentInvocationContext invocation, List<Map<String, Object>> context,
+                               AgentSessionSelection session, RenderedMcpConfig mcpConfig,
+                               AttemptArtifactPolicy artifactPolicy, boolean clarificationAvailable) {}
 
     public boolean continueClarification(
             RunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution,

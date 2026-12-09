@@ -89,6 +89,7 @@ public class NodeExecutionTxService {
                 .id(plan.attemptId()).runId(run.getId()).nodeId(work.nodeId()).nodeKind(plan.nodeKind())
                 .attemptNo(plan.attemptNo()).currentLine(run.usesPerAttemptCheckpoints() ? Boolean.TRUE : null)
                 .startedAt(now).status(NodeExecutionStatus.RUNNING)
+                .clarificationStateJson(plan.clarificationBaseline())
                 .build();
         if (checkpoint != null) {
             attempt.setPreAttemptSha(checkpoint.sha());
@@ -152,6 +153,7 @@ public class NodeExecutionTxService {
                                 && attempt.getAttemptNo() == plan.attemptNo()
                                 && plan.nodeKind().equals(attempt.getNodeKind())
                                 && containsPreparedCheckpoint(plan.checkpoint(), attempt)
+                                && Objects.equals(plan.clarificationBaseline(), attempt.getClarificationStateJson())
                                 && (session == null || (session.sessionId().equals(attempt.getAgentSessionId())
                                         && Objects.equals(session.requestedModel(), attempt.getRequestedModel())
                                         && Objects.equals(session.effectiveModel(), attempt.getEffectiveModel()))))
@@ -168,7 +170,12 @@ public class NodeExecutionTxService {
                 && Objects.equals(checkpoint.sha(), attempt.getPreAttemptSha());
     }
 
-    public record AttemptPlan(UUID attemptId, String nodeKind, int attemptNo, PreparedCheckpoint checkpoint) {}
+    public record AttemptPlan(UUID attemptId, String nodeKind, int attemptNo, PreparedCheckpoint checkpoint,
+                              String clarificationBaseline) {
+        public AttemptPlan(UUID attemptId, String nodeKind, int attemptNo, PreparedCheckpoint checkpoint) {
+            this(attemptId, nodeKind, attemptNo, checkpoint, null);
+        }
+    }
 
     public record SessionRef(String sessionId, String requestedModel, String effectiveModel, String selectionReason) {}
 

@@ -60,6 +60,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Regis
 import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
 import ru.hgd.sdlc.application.execution.service.AiClarificationGateService;
+import ru.hgd.sdlc.application.execution.service.AiNodeExecutionService;
 import ru.hgd.sdlc.application.execution.service.CommandNodeExecutionService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
@@ -157,6 +158,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @SpyBean NodeExecutionTxService nodeTransactions;
     @Autowired ExecutionNodeExecutionRepository attempts;
     @Autowired CommandNodeExecutionService commandNodes;
+    @Autowired AiNodeExecutionService aiNodes;
     @Autowired RunStepService steps;
     @Autowired CheckpointService checkpoints;
     @Autowired RunWorkspacePaths workspacePaths;
@@ -734,6 +736,41 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     AND event_type IN ('node_execution_succeeded', 'transition_applied')
                     """, Integer.class, runId, attemptId));
         }
+    }
+
+    @Test
+    void ownedAiStartBuildsTheNormalPromptAndCommitsItsClarificationBaselineBeforePrompt() throws Exception {
+        flow = createOwnedAiFlow();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        var run = runRepository.findById(runId).orElseThrow();
+        var node = objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class).getNodes().getFirst();
+        var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                .nodeId(queued.nodeId()).nodeKind("ai").attemptNo(1).build();
+        var acp = mock(AcpRuntimePort.class);
+        when(acp.prepareNodeTurn(any())).thenAnswer(call -> {
+            AcpRuntimePort.NodeTurnRequest request = call.getArgument(0);
+            assertTrue(Files.isRegularFile(request.promptPath()));
+            assertEquals(1, request.clarificationTurn().turnNo());
+            assertEquals(0, count("node_executions"));
+            return new AcpPreparedTurn("prepared-session", null, () -> {
+                var recorded = attempts.findByIdAndRunId(attempt.getId(), runId).orElseThrow();
+                assertEquals("prepared-session", recorded.getAgentSessionId());
+                assertNotNull(recorded.getCheckpointRef());
+                assertNotNull(recorded.getClarificationStateJson());
+                assertEquals(1, jdbcTemplate.queryForObject("""
+                        SELECT count(*) FROM audit_events WHERE node_execution_id = ? AND event_type = 'prompt_package_built'
+                        """, Integer.class, attempt.getId()));
+                return new AcpTurnResult("prepared-session", null, "end_turn", "normal prompt");
+            }, () -> {});
+        });
+        doCallRealMethod().when(acp).prompt(any());
+        var starter = new OwnedAcpAttemptStart(acp, nodeTransactions, preparation, checkpoints);
+
+        var result = starter.execute(queued, run, attempt, () -> aiNodes.prepareOwnedTurn(run, node, attempt));
+        assertEquals("normal prompt", result.orElseThrow().result().text());
     }
 
     @Test
