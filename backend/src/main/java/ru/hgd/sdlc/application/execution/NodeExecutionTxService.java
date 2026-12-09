@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.CheckpointService.PreparedCheckpoint;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.AuditEvent;
@@ -138,6 +139,15 @@ public class NodeExecutionTxService {
             auditSessionSelected(attempt, run.getAiSessionMode(), session.selectionReason());
         }
         return true;
+    }
+
+    /** A terminal node has no external attempt body. Its start and outcome share one commit. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean recordOwnedTerminalStart(RunWork work, AttemptPlan plan) {
+        if (!NodeKind.TERMINAL.equals(plan.nodeKind())) {
+            throw new IllegalArgumentException("The attempt must be for a terminal node");
+        }
+        return recordStart(work, plan, null);
     }
 
     /** Reads the exact committed start from the primary and rechecks ownership before external I/O. */

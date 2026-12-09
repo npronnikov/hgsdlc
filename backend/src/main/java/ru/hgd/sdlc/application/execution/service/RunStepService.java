@@ -341,7 +341,8 @@ public class RunStepService {
         var node = requireNode(parseFlowSnapshot(run), work.nodeId());
         String kind = normalizeNodeKind(node);
         if (!NodeKind.AI.equals(kind) && !NodeKind.COMMAND.equals(kind)
-                && !NodeKind.HUMAN_INPUT.equals(kind) && !NodeKind.HUMAN_APPROVAL.equals(kind)) {
+                && !NodeKind.HUMAN_INPUT.equals(kind) && !NodeKind.HUMAN_APPROVAL.equals(kind)
+                && !NodeKind.TERMINAL.equals(kind)) {
             return false;
         }
         try {
@@ -361,6 +362,7 @@ public class RunStepService {
                 case NodeKind.COMMAND -> processOwnedCommand(work, run, node, attempt);
                 case NodeKind.HUMAN_INPUT -> processOwnedHumanGate(work, run, node, attempt, GateKind.HUMAN_INPUT);
                 case NodeKind.HUMAN_APPROVAL -> processOwnedHumanGate(work, run, node, attempt, GateKind.HUMAN_APPROVAL);
+                case NodeKind.TERMINAL -> processOwnedTerminal(work, attempt);
                 default -> aiNodeExecutionService.executeOwned(this, starter, work, run, node, attempt);
             };
         } catch (AcpProcessLimitReachedException | CapacityUnavailableException capacity) {
@@ -371,6 +373,13 @@ public class RunStepService {
             }
             throw failure;
         }
+    }
+
+    private boolean processOwnedTerminal(RunWork work, NodeExecutionEntity attempt) {
+        ownedWorkspace.requireInitialReady(work);
+        acpProcessLifecyclePort.stop(work.runId(), "leave AI section at terminal node");
+        var plan = new AttemptPlan(attempt.getId(), attempt.getNodeKind(), attempt.getAttemptNo(), null);
+        return runGateOrchestrationService.completeOwnedTerminalNode(work, plan);
     }
 
     private boolean processOwnedHumanGate(RunWork work, RunEntity run, NodeModel node, NodeExecutionEntity attempt,

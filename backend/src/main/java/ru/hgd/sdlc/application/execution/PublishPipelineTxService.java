@@ -113,6 +113,12 @@ public class PublishPipelineTxService {
         return run;
     }
 
+    /** Persists the publish handoff under the owner lock held by the terminal attempt transaction. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void queueOwnedTerminalPublish(RunWork work, UUID executionId) {
+        markRunWaitingPublish(work.runId(), executionId, work.nodeId());
+    }
+
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markPublishRunning(UUID runId) {
         RunEntity run = lockRun(runId);

@@ -45,6 +45,7 @@ import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
+import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
 import ru.hgd.sdlc.application.execution.acp.AcpPreparedTurn;
@@ -95,6 +96,7 @@ import ru.hgd.sdlc.application.settings.mcp.McpSettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.auth.TeamRole;
+import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
@@ -2342,6 +2344,67 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(1, jdbcTemplate.queryForObject("""
                 SELECT COUNT(*) FROM audit_events WHERE run_id = ? AND event_type = 'publish_pr_group_merged'
                 """, Integer.class, runId));
+    }
+
+    @Test
+    void ownedTerminalRollsBackItsAttemptAndPublishesOnlyOnceAfterRetry() throws Exception {
+        var owner = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit(Map.of("publish_mode", "local"))).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
+        var queued = queue.findOwnedRun(owner, runId).orElseThrow().fence();
+        assertEquals("complete", queued.nodeId());
+        var previous = new RunWork(runId, owner.workerId(), UUID.randomUUID(), queued.resourceVersion(),
+                queued.nodeId(), queued.attemptId());
+        assertFalse(steps.processOwnedExecutionStep(previous, null, null));
+
+        var failStart = new AtomicBoolean(true);
+        var tx = AopTestUtils.<NodeExecutionTxService>getUltimateTargetObject(nodeTransactions);
+        doAnswer(call -> {
+            boolean recorded = (boolean) call.callRealMethod();
+            if (recorded && failStart.getAndSet(false)) {
+                throw new IllegalStateException("Terminal attempt transaction rolled back");
+            }
+            return recorded;
+        }).when(tx).recordStart(eq(queued), any(), isNull());
+        assertThrows(IllegalStateException.class, () -> steps.processOwnedExecutionStep(queued, null, null));
+        assertEquals(RunStatus.QUEUED, runRepository.findById(runId).orElseThrow().getStatus());
+        assertTrue(attempts.findByRunIdOrderByStartedAtAsc(runId).isEmpty());
+
+        assertTrue(steps.processOwnedExecutionStep(queued, null, null));
+        assertFalse(steps.processOwnedExecutionStep(queued, null, null));
+        var publishing = queue.findDispatchable(owner, runId).orElseThrow();
+        assertEquals(RunWorkerQueueRepository.DispatchableRun.Stage.WAITING_PUBLISH, publishing.stage());
+        var terminalAttempts = attempts.findByRunIdOrderByStartedAtAsc(runId);
+        assertEquals(1, terminalAttempts.size());
+        assertEquals("SUCCEEDED", terminalAttempts.getFirst().getStatus().name());
+        assertEquals(terminalAttempts.getFirst().getId(), publishing.fence().attemptId());
+
+        runPublication.publishOwned(publishing.fence());
+        runPublication.publishOwned(publishing.fence());
+        assertEquals(RunStatus.COMPLETED, runRepository.findById(runId).orElseThrow().getStatus());
+        assertEquals(1, jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM audit_events WHERE run_id = ? AND event_type = 'run_completed'
+                """, Integer.class, runId));
+    }
+
+    @Test
+    void ownedTerminalOnFailureFinishesWithoutPublication() throws Exception {
+        var owner = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
+        beans.getBean(AuditTxService.class).appendAudit(runId, null, null, "transition_applied", ActorType.SYSTEM,
+                "runtime", Map.of("transition", "on_failure"));
+        var queued = queue.findOwnedRun(owner, runId).orElseThrow().fence();
+
+        assertTrue(steps.processOwnedExecutionStep(queued, null, null));
+        assertFalse(steps.processOwnedExecutionStep(queued, null, null));
+        assertTrue(queue.findDispatchable(owner, runId).isEmpty());
+        var finished = runRepository.findById(runId).orElseThrow();
+        assertEquals(RunStatus.FAILED, finished.getStatus());
+        assertEquals("SKIPPED", finished.getPublishStatus().name());
+        var terminalAttempts = attempts.findByRunIdOrderByStartedAtAsc(runId);
+        assertEquals(1, terminalAttempts.size());
+        assertEquals("SUCCEEDED", terminalAttempts.getFirst().getStatus().name());
     }
 
     @Test

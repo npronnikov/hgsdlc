@@ -10,10 +10,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.GateTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
+import ru.hgd.sdlc.application.execution.NodeExecutionTxService.AttemptPlan;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
@@ -177,6 +180,19 @@ public class RunGateOrchestrationService {
         publishPipelineTxService.markRunWaitingPublish(run.getId(), execution.getId(), node.getId());
         runPublishService.dispatchPublish(run.getId());
         return false;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean completeOwnedTerminalNode(RunWork work, AttemptPlan plan) {
+        if (!nodeExecutionTxService.recordOwnedTerminalStart(work, plan)) {
+            return false;
+        }
+        if (resolveTerminalStatus(work.runId()) == RunStatus.FAILED) {
+            runStateTxService.completeOwnedTerminalFailure(work, plan.attemptId());
+        } else {
+            publishPipelineTxService.queueOwnedTerminalPublish(work, plan.attemptId());
+        }
+        return true;
     }
 
     private RunStatus resolveTerminalStatus(UUID runId) {

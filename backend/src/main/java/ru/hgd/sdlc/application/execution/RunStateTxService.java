@@ -1332,6 +1332,12 @@ public class RunStateTxService {
         return run;
     }
 
+    /** Records a failed Flow outcome under the owner lock held by the terminal attempt transaction. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void completeOwnedTerminalFailure(RunWork work, UUID executionId) {
+        completeRun(work.runId(), executionId, work.nodeId(), RunStatus.FAILED);
+    }
+
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void reserveRunForManualAiRetry(UUID runId) {
         reserveManualRetry(getRun(runId));
