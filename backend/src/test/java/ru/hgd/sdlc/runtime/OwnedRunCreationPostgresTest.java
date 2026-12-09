@@ -101,6 +101,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -1522,6 +1523,70 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             assertFalse(Files.exists(root.resolve("main/review.txt")));
         }
         assertEquals(accepted, voteRequest.call());
+        qa.setTeamId(createTeam("revoked-review-" + UUID.randomUUID()).getId());
+        userRepository.save(qa);
+        mockMvc.perform(post("/api/runtime/gates/{gateId}/review-decision", gateId)
+                        .header("Authorization", "Bearer " + qaToken).contentType("application/json").content(vote))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void concurrentApprovalReworkAndReviewStartAcceptOnlyOneGateDecision() throws Exception {
+        flow = createOwnedApprovalFlow();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        for (String phase : List.of("prepare", "review")) {
+            var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+            assertEquals(phase, work.nodeId());
+            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+        }
+        var gate = jdbcTemplate.queryForMap("SELECT id, resource_version FROM gate_instances WHERE run_id = ?", runId);
+        UUID gateId = (UUID) gate.get("id");
+        Object version = gate.get("resource_version");
+        String approval = objectMapper.writeValueAsString(Map.of("expected_gate_version", version, "comment", "Approve"));
+        Map<String, Object> rework = Map.of("expected_gate_version", version,
+                "expected_discussion_version", readApprovalDiscussionVersion(gateId), "selected_message_ids", List.of(),
+                "manual_instruction", "rework", "keep_changes", true, "session_policy", "new_session");
+        String start = objectMapper.writeValueAsString(Map.of("expected_gate_version", version,
+                "initial_verdict", "APPROVE", "client_request_id", UUID.randomUUID().toString()));
+        List<Callable<Integer>> requests = List.of(
+                () -> submitApproval(gateId, UUID.randomUUID().toString(), approval).andReturn().getResponse().getStatus(),
+                () -> submitRework(gateId, UUID.randomUUID().toString(), rework).andReturn().getResponse().getStatus(),
+                () -> mockMvc.perform(post("/api/runtime/gates/{gateId}/start-review", gateId)
+                                .header("Authorization", "Bearer " + token).contentType("application/json").content(start))
+                        .andReturn().getResponse().getStatus()
+        );
+        var ready = new CountDownLatch(requests.size());
+        var send = new CountDownLatch(1);
+        var results = new ArrayList<Integer>();
+        try (var executor = Executors.newFixedThreadPool(requests.size())) {
+            var pending = requests.stream().map(request -> executor.submit(() -> {
+                ready.countDown();
+                assertTrue(send.await(10, TimeUnit.SECONDS));
+                return request.call();
+            })).toList();
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            send.countDown();
+            for (var response : pending) {
+                results.add(response.get(10, TimeUnit.SECONDS));
+            }
+        }
+
+        assertEquals(2, results.stream().filter(code -> code == 409).count(), results.toString());
+        var run = runRepository.findById(runId).orElseThrow();
+        if (results.getLast() == 200) {
+            assertEquals("WAITING_GATE", run.getStatus().name());
+            assertEquals(1, count("gate_review_cycles"));
+            assertNull(jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, runId));
+            assertTrue(gatePayload(gateId).path("worker_commands").isMissingNode());
+        } else {
+            assertEquals(1, results.stream().filter(code -> code == 202).count(), results.toString());
+            assertEquals("QUEUED", run.getStatus().name());
+            assertEquals(0, count("gate_review_cycles"));
+            assertEquals(gateId, jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, runId));
+            assertEquals(1, gatePayload(gateId).path("worker_commands").size());
+        }
     }
 
     private String readApprovalDiscussionVersion(UUID gateId) throws Exception {
