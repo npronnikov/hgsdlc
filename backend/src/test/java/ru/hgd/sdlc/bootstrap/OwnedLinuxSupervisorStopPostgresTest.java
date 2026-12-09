@@ -15,6 +15,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.support.RunGitCommandRunner;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 import ru.hgd.sdlc.support.AcpShellFixture;
@@ -27,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
@@ -43,7 +45,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.worker.enabled=true", "hgsdlc.worker.id=linux-supervisor-test",
+        "hgsdlc.application.role=standalone", "hgsdlc.worker.enabled=true", "hgsdlc.worker.id=linux-supervisor-test",
         "hgsdlc.worker.execution-profile-key=local", "hgsdlc.worker.endpoint=http://127.0.0.1:8080"
 })
 class OwnedLinuxSupervisorStopPostgresTest extends RuntimeIntegrationTestBase {
@@ -78,6 +80,9 @@ class OwnedLinuxSupervisorStopPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired
     AcpProcessLauncher acp;
 
+    @Autowired
+    RunGitCommandRunner git;
+
     @Test
     void publicStopReapsTheDetachedTreeAndWaitsForAnAdmittedJavaWriter() throws Exception {
         var identity = resources.processes().identity();
@@ -85,18 +90,9 @@ class OwnedLinuxSupervisorStopPostgresTest extends RuntimeIntegrationTestBase {
         var tickets = new LaunchTicketStore(launchDirectory, VOLUME_ID, identity.workerId(), objectMapper);
         Path probe = Files.createDirectory(volume.resolve("native-stop-probe"));
         var remote = initGitRemoteRepoOnce().toUri().toString();
-        configureRuntime(volume, remote);
-        long desired = jdbcTemplate.queryForObject("""
-                SELECT CAST(setting_value AS BIGINT) FROM system_settings
-                WHERE setting_key = '_internal.settings_revision'
-                """, Long.class);
-        await().atMost(WAIT).untilAsserted(() -> {
-            var worker = registry.findByWorkerId(identity.workerId()).orElseThrow();
-            assertThat(worker.state()).isEqualTo(WorkerRegistryRepository.State.READY);
-            assertThat(worker.settingsAppliedRevision()).isEqualTo(desired);
-        });
+        prepareWorker(remote);
         var project = createProject(remote);
-        var flow = createPublishedFlow("linux-supervisor-stop", runningCommandFlow(launchDirectory, probe), "command");
+        var flow = createPublishedFlow("linux-supervisor-stop", runningCommandFlow("linux-supervisor-stop", launchDirectory, probe), "command");
         String token = loginFresh("admin", "admin");
         UUID runId = createRunViaApi(token, project.getId(), flow.getCanonicalName(), "Exercise Linux Stop",
                 "isolated_attempt_sessions", null);
@@ -186,6 +182,134 @@ class OwnedLinuxSupervisorStopPostgresTest extends RuntimeIntegrationTestBase {
         assertThat(tickets.readAll()).noneMatch(ticket -> ticket.runId().equals(contextId));
     }
 
+    @Test
+    void publicStopReapsSameRunAcpShellAndGitAndLeavesNeighborWriting() throws Exception {
+        var remote = initGitRemoteRepoOnce().toUri().toString();
+        prepareWorker(remote);
+        var identity = resources.processes().identity();
+        Path launchDirectory = resources.lease().launchDirectory();
+        var tickets = new LaunchTicketStore(launchDirectory, VOLUME_ID, identity.workerId(), objectMapper);
+        Path probeA = Files.createDirectory(volume.resolve("mixed-stop-a"));
+        Path probeB = Files.createDirectory(volume.resolve("mixed-stop-b"));
+        var flowA = createPublishedFlow("linux-mixed-stop-a", runningCommandFlow("linux-mixed-stop-a", launchDirectory, probeA),
+                "command");
+        var flowB = createPublishedFlow("linux-mixed-stop-b", runningCommandFlow("linux-mixed-stop-b", launchDirectory, probeB),
+                "command");
+        String token = loginFresh("admin", "admin");
+        UUID runA = createRunViaApi(token, createProject(remote).getId(), flowA.getCanonicalName(),
+                "Exercise mixed-scope Stop");
+        try {
+            UUID runB = createRunViaApi(token, createProject(remote).getId(), flowB.getCanonicalName(),
+                    "Keep neighboring Run active");
+            try {
+                awaitWrites(probeA.resolve("writer"));
+                awaitWrites(probeB.resolve("writer"));
+                Path workspaceA = Path.of(runRepository.findById(runA).orElseThrow().getWorkspaceRoot());
+                Path peer = Files.createDirectory(workspaceA.resolve("mixed-stop-peer"));
+                settingsService.updateRuntimeAgentLaunchCommand("qwen", AcpShellFixture.command(peer, "normal"), "test");
+
+                try (var executor = Executors.newSingleThreadExecutor()) {
+                    try {
+                        var agent = acp.start("qwen", workspaceA, runA, List.of(), Map.of(), Duration.ofSeconds(5));
+                        assertThat(agent.connection().newSession(workspaceA, Duration.ofSeconds(5)).sessionId())
+                                .isEqualTo("fixture-session");
+                        Path gitPid = probeA.resolve("git.pid");
+                        Path gitWrites = probeA.resolve("git-writes");
+                        Path gitStdout = probeA.resolve("git.stdout");
+                        Path gitStderr = probeA.resolve("git.stderr");
+                        String gitAlias = """
+                                alias.s7-write=!echo $$ > "$S7_GIT_PID"; while :; do printf . >> "$S7_GIT_WRITES"; sleep 0.05; done
+                                """.strip();
+                        var gitTask = executor.submit(() -> git.runGitCommand(runA, List.of("git", "-c", gitAlias,
+                                        "s7-write"), workspaceA,
+                                Map.of("S7_GIT_PID", gitPid.toString(), "S7_GIT_WRITES", gitWrites.toString()),
+                                90, gitStdout, gitStderr));
+                        awaitWrites(gitWrites);
+
+                        UUID shellTicket = UUID.fromString(Files.readString(probeA.resolve("launch.id")).trim());
+                        UUID neighborTicket = UUID.fromString(Files.readString(probeB.resolve("launch.id")).trim());
+                        var activeA = tickets.readAll().stream().filter(ticket -> ticket.runId().equals(runA)).toList();
+                        assertThat(activeA).hasSize(3);
+                        assertThat(activeA).anyMatch(ticket -> ticket.launchId().equals(shellTicket));
+                        assertThat(activeA).anyMatch(ticket -> workspaceA.equals(ticket.workingDirectory())
+                                && ticket.stdoutPath() == null && ticket.stderrPath() == null);
+                        assertThat(activeA).anyMatch(ticket -> gitStdout.equals(ticket.stdoutPath()));
+                        var helpers = activeA.stream().map(ticket -> assertHelperIdentity(launchDirectory, ticket.launchId()))
+                                .toList();
+                        var payloads = List.of(readPid(probeA.resolve("root.pid")), readPid(probeA.resolve("child.pid")),
+                                readPid(peer.resolve("pid.txt")), readPid(gitPid));
+                        assertThat(helpers).doesNotHaveDuplicates().doesNotContainAnyElementsOf(payloads);
+
+                        requestStop(token, runA);
+                        waitForRunStatus(runA, WAIT, RunStatus.CANCELLED);
+                        await().atMost(WAIT).until(() -> helpers.stream().allMatch(OwnedLinuxSupervisorStopPostgresTest::processReaped)
+                                && payloads.stream().allMatch(OwnedLinuxSupervisorStopPostgresTest::processReaped));
+                        assertThat(tickets.readAll()).noneMatch(ticket -> ticket.runId().equals(runA));
+                        try {
+                            assertThat(gitTask.get(WAIT.toMillis(), TimeUnit.MILLISECONDS).exitCode()).isNotZero();
+                        } catch (ExecutionException stopped) {
+                            assertThat(stopped.getCause()).isInstanceOf(IOException.class);
+                        }
+
+                        long neighborSize = Files.size(probeB.resolve("writer"));
+                        await().atMost(WAIT).until(() -> Files.size(probeB.resolve("writer")) > neighborSize);
+                        assertThat(runRepository.findStatusById(runB)).contains(RunStatus.RUNNING);
+                        assertThat(tickets.readAll()).anyMatch(ticket -> ticket.runId().equals(runB)
+                                && ticket.launchId().equals(neighborTicket));
+                    } finally {
+                        stopIfRunning(token, runA);
+                    }
+                }
+            } finally {
+                stopIfRunning(token, runB);
+            }
+        } finally {
+            stopIfRunning(token, runA);
+        }
+    }
+
+    private void prepareWorker(String remote) {
+        var identity = resources.processes().identity();
+        configureRuntime(volume, remote);
+        long desired = jdbcTemplate.queryForObject("""
+                SELECT CAST(setting_value AS BIGINT) FROM system_settings
+                WHERE setting_key = '_internal.settings_revision'
+                """, Long.class);
+        await().atMost(WAIT).untilAsserted(() -> {
+            var worker = registry.findByWorkerId(identity.workerId()).orElseThrow();
+            assertThat(worker.state()).isEqualTo(WorkerRegistryRepository.State.READY);
+            assertThat(worker.settingsAppliedRevision()).isEqualTo(desired);
+        });
+    }
+
+    private void awaitWrites(Path path) {
+        await().atMost(WAIT).until(() -> Files.exists(path) && Files.size(path) > 0);
+    }
+
+    private void requestStop(String token, UUID runId) throws Exception {
+        mockMvc.perform(post("/api/runs/{runId}/cancel", runId).header("Authorization", "Bearer " + token))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("stopping"));
+    }
+
+    private void stopIfRunning(String token, UUID runId) throws Exception {
+        if (runRepository.findStatusById(runId).filter(RunStatus.RUNNING::equals).isPresent()) {
+            requestStop(token, runId);
+            waitForRunStatus(runId, WAIT, RunStatus.CANCELLED);
+        }
+    }
+
+    private long assertHelperIdentity(Path launchDirectory, UUID launchId) {
+        try {
+            var metadata = objectMapper.readTree(Files.readString(launchDirectory.resolve(launchId + ".supervisor")));
+            assertThat(metadata.path("phase").asText()).isEqualTo("START_INTENT");
+            long helper = metadata.path("helperPid").asLong();
+            assertThat(helper).isPositive();
+            return helper;
+        } catch (IOException missing) {
+            throw new java.io.UncheckedIOException(missing);
+        }
+    }
+
     private static long readPid(Path path) throws IOException {
         return Long.parseLong(Files.readString(path).trim());
     }
@@ -199,11 +323,11 @@ class OwnedLinuxSupervisorStopPostgresTest extends RuntimeIntegrationTestBase {
         return Long.parseLong(stat.substring(stat.lastIndexOf(')') + 2).split(" ")[3]);
     }
 
-    private static String runningCommandFlow(Path launchDirectory, Path probe) {
+    private static String runningCommandFlow(String flowId, Path launchDirectory, Path probe) {
         return """
-                id: linux-supervisor-stop
+                id: %s
                 version: "1.0"
-                canonical_name: linux-supervisor-stop@1.0
+                canonical_name: %s@1.0
                 title: Linux supervisor Stop
                 status: published
                 start_node_id: command
@@ -234,6 +358,6 @@ class OwnedLinuxSupervisorStopPostgresTest extends RuntimeIntegrationTestBase {
                     execution_context: []
                     produced_artifacts: []
                     expected_mutations: []
-                """.formatted(launchDirectory, probe);
+                """.formatted(flowId, flowId, launchDirectory, probe);
     }
 }
