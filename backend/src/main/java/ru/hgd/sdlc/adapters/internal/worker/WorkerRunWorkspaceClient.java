@@ -141,6 +141,11 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
 
     private <T> T exchange(UUID runId, String operation, String authorization, Class<T> resultType,
             Function<Identity, ?> payloadFactory) {
+        return exchange(runId, operation, authorization, null, resultType, payloadFactory);
+    }
+
+    <T> T exchange(UUID runId, String operation, String authorization, String idempotencyKey, Class<T> resultType,
+            Function<Identity, ?> payloadFactory) {
         if (authorization == null || authorization.isBlank()) {
             throw new AuthException("A user credential is required for worker I/O");
         }
@@ -155,13 +160,15 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
         var identity = destination.identity();
         try {
             var payload = payloadFactory.apply(identity);
-            var request = HttpRequest.newBuilder(endpoint.resolve(WorkerRunWorkspaceRequest.PATH.replace("{runId}", runId.toString()) + operation))
+            var builder = HttpRequest.newBuilder(endpoint.resolve(WorkerRunWorkspaceRequest.PATH.replace("{runId}", runId.toString()) + operation))
                     .timeout(REQUEST_TIMEOUT)
                     .header(HttpHeaders.AUTHORIZATION, authorization)
                     .header(HttpHeaders.CONTENT_TYPE, "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(payload)))
-                    .build();
-            var response = http.send(request, HttpResponse.BodyHandlers.ofByteArray());
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(payload)));
+            if (idempotencyKey != null) {
+                builder.header("Idempotency-Key", idempotencyKey);
+            }
+            var response = http.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
             if (response.statusCode() == 204 && resultType == Void.class) {
                 return null;
             }

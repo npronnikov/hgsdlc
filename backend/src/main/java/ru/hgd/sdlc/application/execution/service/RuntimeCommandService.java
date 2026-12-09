@@ -409,13 +409,13 @@ public class RuntimeCommandService implements
     }
 
     @Override
-    public CaptureFailureSnapshotOutcome captureFailureSnapshot(UUID runId, String requestKey, User user) {
-        return failureSnapshotService.capture(runId, requestKey, user == null ? "system" : user.getUsername());
+    public CaptureFailureSnapshotOutcome captureFailureSnapshot(UUID runId, String requestKey, User user, String authorization) {
+        return failureSnapshotService.capture(runId, requestKey, user == null ? "system" : user.getUsername(), authorization);
     }
 
     @Override
-    public FailureSnapshotResult retryFailureSnapshotPush(UUID runId, UUID operationId, User user) {
-        return failureSnapshotService.retryPush(runId, operationId, user == null ? "system" : user.getUsername());
+    public FailureSnapshotResult retryFailureSnapshotPush(UUID runId, UUID operationId, User user, String authorization) {
+        return failureSnapshotService.retryPush(runId, operationId, user == null ? "system" : user.getUsername(), authorization);
     }
 
     @Override

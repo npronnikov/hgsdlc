@@ -1,17 +1,24 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotOperationEntity;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotStatus;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.WorkspaceCleanupReason;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 
 import java.time.Instant;
 import java.util.List;
@@ -28,30 +35,48 @@ public class FailureSnapshotTxService {
     private final FailureSnapshotRepository operations;
     private final ExecutionAuditEventRepository audits;
     private final JsonPayloads json;
+    private RunWorkerQueueRepository workers;
+
+    @Autowired
+    void setWorkerQueue(RunWorkerQueueRepository workers) {
+        this.workers = workers;
+    }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public FailureSnapshotOperationEntity update(FailureSnapshotOperationEntity previous, String statesJson,
-                                                  FailureSnapshotStatus status, boolean unresolved) {
+    public void verifyOwnedRun(OwnedRun owner) {
+        requireCurrentOwner(owner);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public FailureSnapshotOperationEntity reserve(OwnedRun owner, FailureSnapshotOperationEntity operation) {
+        requireCurrentOwner(owner);
+        return operations.createForLockedRun(operation);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public FailureSnapshotOperationEntity update(OwnedRun owner, FailureSnapshotOperationEntity previous,
+                                                  String statesJson, FailureSnapshotStatus status, boolean unresolved) {
+        requireCurrentOwner(owner);
         return operations.updateRepositoryState(previous.getId(), previous.getResourceVersion(), statesJson,
                 status, unresolved);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public FailureSnapshotOperationEntity captured(FailureSnapshotOperationEntity previous, String statesJson,
+    public FailureSnapshotOperationEntity captured(OwnedRun owner, FailureSnapshotOperationEntity previous, String statesJson,
                                                     FailureSnapshotStatus status, boolean unresolved, String alias,
                                                     String actorId, String sourceHeadSha, String snapshotSha) {
-        FailureSnapshotOperationEntity saved = update(previous, statesJson, status, unresolved);
+        FailureSnapshotOperationEntity saved = update(owner, previous, statesJson, status, unresolved);
         append(saved, CAPTURED_EVENT, actorId, alias, snapshotSha, null, null, null,
                 Map.of("source_head_sha", sourceHeadSha == null ? "" : sourceHeadSha));
         return saved;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public FailureSnapshotOperationEntity pushResult(FailureSnapshotOperationEntity previous, String statesJson,
+    public FailureSnapshotOperationEntity pushResult(OwnedRun owner, FailureSnapshotOperationEntity previous, String statesJson,
                                                       FailureSnapshotStatus status, boolean unresolved, String alias,
                                                       String actorId, String snapshotSha, String remoteSha,
                                                       String outcome, String errorCode) {
-        FailureSnapshotOperationEntity saved = update(previous, statesJson, status, unresolved);
+        FailureSnapshotOperationEntity saved = update(owner, previous, statesJson, status, unresolved);
         append(saved, PUSH_RESULT_EVENT, actorId, alias, snapshotSha, remoteSha, outcome, errorCode, Map.of());
         return saved;
     }
@@ -61,7 +86,7 @@ public class FailureSnapshotTxService {
     public FailureSnapshotOperationEntity discardLocal(FailureSnapshotOperationEntity previous, String statesJson,
                                                        FailureSnapshotStatus status, WorkspaceCleanupReason reason,
                                                        List<DiscardedPin> pins) {
-        FailureSnapshotOperationEntity saved = update(previous, statesJson, status, false);
+        FailureSnapshotOperationEntity saved = update(null, previous, statesJson, status, false);
         for (DiscardedPin pin : pins) {
             audits.save(AuditEventEntity.builder().id(UUID.randomUUID()).runId(saved.getRunId())
                     .eventType("failure_snapshot_local_discarded").eventTime(Instant.now())
@@ -74,6 +99,24 @@ public class FailureSnapshotTxService {
                     ))).build());
         }
         return saved;
+    }
+
+    private void requireCurrentOwner(OwnedRun owner) {
+        if (owner == null) {
+            return;
+        }
+        if (owner.status() == RunStatus.STOPPING || Thread.currentThread().isInterrupted()) {
+            throw new ConflictException("workspace_busy: Run is stopping");
+        }
+        var fence = owner.fence();
+        if (workers.lockForTransition(fence, owner.status())) {
+            return;
+        }
+        var identity = new Identity(fence.workerId(), fence.incarnationId());
+        if (workers.findOwnedRun(identity, fence.runId()).isEmpty()) {
+            throw new RunWorkerUnavailableException("The assigned Run worker is unavailable");
+        }
+        throw new ConflictException("Run changed during the failure snapshot operation");
     }
 
     public record DiscardedPin(String alias, String sha) { }

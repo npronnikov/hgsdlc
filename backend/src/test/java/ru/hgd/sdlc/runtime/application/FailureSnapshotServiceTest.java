@@ -4,10 +4,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.test.util.ReflectionTestUtils;
+import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerFailureSnapshot;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.CaptureFailureSnapshotOutcome;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotTxService;
@@ -33,6 +40,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -101,6 +109,89 @@ class FailureSnapshotServiceTest {
         doReturn(false).when(workspace).isDirectory(any());
         assertFalse(service.isAvailable(run, List.of(main)));
         verify(workspace).isDirectory(any());
+    }
+
+    @Test
+    void liveAvailabilityUsesTheOwnerAndPropagatesItsOutage() {
+        var owner = mock(RunOwnerFailureSnapshot.class);
+        ReflectionTestUtils.invokeMethod(service, "setOwnerRouting", owner);
+        String authorization = "Bearer snapshot-test";
+        when(owner.isAvailable(run.getId(), authorization)).thenReturn(true)
+                .thenThrow(new RunWorkerUnavailableException("Run owner is offline"));
+
+        assertTrue(service.isAvailable(run, List.of(main), authorization));
+        assertThrows(RunWorkerUnavailableException.class,
+                () -> service.isAvailable(run, List.of(main), authorization));
+        verifyNoInteractions(workspace, git);
+    }
+
+    @Test
+    void lostCaptureAcknowledgementReadsTheOriginalReceipt() throws Exception {
+        Files.createDirectory(temporary.resolve(run.getId().toString()).resolve("main"));
+        String sha = "d".repeat(40);
+        when(git.capture(eq(run), any(), any())).thenReturn(new FailureSnapshotGitService.CaptureResult(null, sha));
+        when(git.pushAndVerify(eq(run), any(), eq(sha))).thenReturn(
+                new FailureSnapshotGitService.PushOutcome(FailureSnapshotGitService.PushStatus.PUSHED, sha, null));
+        String key = UUID.randomUUID().toString();
+        String authorization = "Bearer snapshot-test";
+        var owner = mock(RunOwnerFailureSnapshot.class);
+        when(owner.capture(run.getId(), key, authorization)).thenAnswer(invocation -> {
+            service.capture(run.getId(), key, "operator");
+            throw new RunWorkerUnavailableException("Run owner disconnected");
+        });
+        ReflectionTestUtils.invokeMethod(service, "setOwnerRouting", owner);
+
+        var outcome = service.capture(run.getId(), key, "operator", authorization);
+        var receipt = service.findByRequest(run.getId(), key).orElseThrow();
+
+        assertEquals(receipt, outcome.snapshot());
+        assertEquals(receipt, service.capture(run.getId(), key, "operator", authorization).snapshot());
+        assertEquals(receipt, service.retryPush(run.getId(), receipt.operationId(), "operator", authorization));
+        verify(owner).capture(run.getId(), key, authorization);
+        verifyNoMoreInteractions(owner);
+        verify(git).capture(eq(run), any(), eq(receipt.operationId()));
+    }
+
+    @Test
+    void changedRunVersionCannotConfirmAPushAndRetryUsesTheSamePin() throws Exception {
+        Files.createDirectory(temporary.resolve(run.getId().toString()).resolve("main"));
+        var queue = mock(RunWorkerQueueRepository.class);
+        var identity = new Identity("worker", UUID.randomUUID());
+        var firstFence = new RunWork(run.getId(), identity.workerId(), identity.incarnationId(), 1, "node", null);
+        var secondFence = new RunWork(run.getId(), identity.workerId(), identity.incarnationId(), 2, "node", null);
+        var owner = new OwnedRun(firstFence, RunStatus.FAILED);
+        var current = new OwnedRun(secondFence, RunStatus.FAILED);
+        var changed = new AtomicBoolean();
+        when(queue.lockForTransition(firstFence, RunStatus.FAILED)).thenAnswer(invocation -> !changed.get());
+        when(queue.lockForTransition(secondFence, RunStatus.FAILED)).thenReturn(true);
+        when(queue.findOwnedRun(identity, run.getId())).thenReturn(Optional.of(current));
+        var transactions = new FailureSnapshotTxService(operations, audits, json);
+        ReflectionTestUtils.invokeMethod(transactions, "setWorkerQueue", queue);
+        service = new FailureSnapshotService(runs, bindings, operations, git, transactions,
+                new RunWorkflowLockService(), paths, workspace, json);
+        var pin = new FailureSnapshotGitService.CaptureResult("c".repeat(40), "d".repeat(40));
+        when(git.capture(eq(run), any(), any())).thenReturn(pin);
+        when(git.findPinnedSnapshot(eq(run), any(), any())).thenReturn(Optional.of(pin));
+        when(git.pushAndVerify(eq(run), any(), eq(pin.snapshotSha()))).thenAnswer(invocation -> {
+            changed.set(true);
+            return new FailureSnapshotGitService.PushOutcome(FailureSnapshotGitService.PushStatus.PUSHED,
+                    pin.snapshotSha(), null);
+        });
+        String key = UUID.randomUUID().toString();
+
+        assertThrows(ConflictException.class, () -> service.captureOwned(owner, key, "operator"));
+        var pending = service.findByRequest(run.getId(), key).orElseThrow();
+        assertEquals(FailureSnapshotStatus.PENDING, pending.status());
+        assertEquals(pin.snapshotSha(), pending.repositories().getFirst().snapshotSha());
+        assertEquals("PENDING", pending.repositories().getFirst().pushStatus());
+
+        var retried = service.retryPushOwned(current, pending.operationId(), "operator");
+
+        assertEquals(pending.operationId(), retried.operationId());
+        assertEquals(pin.snapshotSha(), retried.repositories().getFirst().snapshotSha());
+        assertEquals(FailureSnapshotStatus.SUCCEEDED, retried.status());
+        verify(git).capture(eq(run), any(), eq(pending.operationId()));
+        verify(git, times(2)).pushAndVerify(eq(run), any(), eq(pin.snapshotSha()));
     }
 
     @Test
@@ -530,6 +621,9 @@ class FailureSnapshotServiceTest {
             return findByRunIdAndRequestKey(operation.getRunId(), operation.getRequestKey()).orElseGet(() -> {
                 byId.put(operation.getId(), operation); return operation;
             });
+        }
+        @Override public FailureSnapshotOperationEntity createForLockedRun(FailureSnapshotOperationEntity operation) {
+            return createIfAbsent(operation);
         }
         @Override public FailureSnapshotOperationEntity updateRepositoryState(UUID id, long version, String states,
                 FailureSnapshotStatus status, boolean unresolved) {

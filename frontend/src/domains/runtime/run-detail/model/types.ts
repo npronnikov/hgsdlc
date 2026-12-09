@@ -83,7 +83,7 @@ export interface RunLike {
   publish_mode?: string | null;
   publish_error_step?: string | null;
   /** Серверный признак возможности сохранить текущее Git-дерево упавшего запуска. */
-  failure_snapshot_available?: boolean;
+  failure_snapshot_available?: boolean | null;
   error_code?: string | null;
   error_message?: string | null;
   current_node_id?: string;

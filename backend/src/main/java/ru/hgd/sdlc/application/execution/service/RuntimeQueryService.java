@@ -115,8 +115,14 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     }
 
     @Override
-    public boolean isFailureSnapshotAvailable(RunEntity run, List<RunRepositoryEntity> repositories) {
-        return failureSnapshotService.isAvailable(run, repositories);
+    public boolean isFailureSnapshotAvailable(RunEntity run, List<RunRepositoryEntity> repositories, String authorization) {
+        return failureSnapshotService.isAvailable(run, repositories, authorization);
+    }
+
+    @Override
+    public Boolean failureSnapshotAvailabilityForResponse(RunEntity run, List<RunRepositoryEntity> repositories,
+                                                          String authorization, boolean includeLiveAvailability) {
+        return failureSnapshotService.availabilityForResponse(run, repositories, authorization, includeLiveAvailability);
     }
 
     @Override

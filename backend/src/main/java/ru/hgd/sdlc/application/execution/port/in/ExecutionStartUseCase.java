@@ -43,9 +43,9 @@ public interface ExecutionStartUseCase {
 
     RunEntity retryOwnedPublish(RunWork work, User user);
 
-    CaptureFailureSnapshotOutcome captureFailureSnapshot(UUID runId, String requestKey, User user);
+    CaptureFailureSnapshotOutcome captureFailureSnapshot(UUID runId, String requestKey, User user, String authorization);
 
-    FailureSnapshotResult retryFailureSnapshotPush(UUID runId, UUID operationId, User user);
+    FailureSnapshotResult retryFailureSnapshotPush(UUID runId, UUID operationId, User user, String authorization);
 
     GateAskResult askGate(UUID gateId, String question, String selectedDiff);
 

@@ -482,11 +482,13 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
       icon: <ArrowUpOutlined />,
       label: t('runConsole.retryPublish'),
     }] : []),
-    ...(run.failure_snapshot_available ? [{
+    ...(run.failure_snapshot_available === true || run.failure_snapshot_available === null ? [{
       key: 'failure-snapshot',
       icon: <ArrowUpOutlined />,
-      label: t('runConsole.failureSnapshotAction', { branch: `failure/${runId}` }),
-      disabled: failureSnapshotBusy,
+      label: run.failure_snapshot_available === null
+        ? t('runConsole.failureSnapshotWorkerUnavailable')
+        : t('runConsole.failureSnapshotAction', { branch: `failure/${runId}` }),
+      disabled: failureSnapshotBusy || run.failure_snapshot_available === null,
     }] : []),
     ...(run.status === 'crashed' && !isRunCleared && !hasRunStartFailure(run) ? [{
       key: 'recover-run',

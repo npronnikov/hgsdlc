@@ -30,7 +30,10 @@ public interface ExecutionQueryUseCase extends ExecutionFindUseCase, ExecutionLi
 
     List<String> retryableNodeErrorCodes();
 
-    boolean isFailureSnapshotAvailable(RunEntity run, List<RunRepositoryEntity> repositories);
+    boolean isFailureSnapshotAvailable(RunEntity run, List<RunRepositoryEntity> repositories, String authorization);
+
+    Boolean failureSnapshotAvailabilityForResponse(RunEntity run, List<RunRepositoryEntity> repositories,
+                                                   String authorization, boolean includeLiveAvailability);
 
     Optional<FailureSnapshotResult> findLatestFailureSnapshot(UUID runId);
 

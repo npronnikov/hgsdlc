@@ -139,7 +139,7 @@ public class RuntimeRestMapper {
             List<RunRepositoryEntity> repositories,
             List<String> retryableNodeErrorCodes,
             boolean includeAcpProcessMetadata,
-            boolean failureSnapshotAvailable
+            Boolean failureSnapshotAvailable
     ) {
         return RuntimeController.RunResponse.from(
                 run,
@@ -166,7 +166,7 @@ public class RuntimeRestMapper {
             List<RunRepositoryEntity> repositories,
             List<String> retryableNodeErrorCodes,
             boolean includeAcpProcessMetadata,
-            boolean failureSnapshotAvailable
+            Boolean failureSnapshotAvailable
     ) {
         return RuntimeController.RunResponse.from(
                 run,

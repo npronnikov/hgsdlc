@@ -1019,6 +1019,17 @@ describe('RunDetailView cleared run actions', () => {
     expect(postedPathsContaining('/failure-snapshots')).toHaveLength(0);
   });
 
+  it('shows a disabled snapshot action while the Run worker is offline', async () => {
+    mockClearedRunApi({ ...buildRunResponse(), status: 'failed', failure_snapshot_available: null });
+    renderView();
+
+    await openRunActions();
+    const snapshot = screen.getByRole('menuitem', { name: /save to git .*run worker unavailable/i });
+    expect(snapshot).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(snapshot);
+    expect(postedPathsContaining('/failure-snapshots')).toHaveLength(0);
+  });
+
   it('hides the failure snapshot for a cleared run and does not use legacy flag', async () => {
     mockClearedRunApi({
       ...buildRunResponse(),

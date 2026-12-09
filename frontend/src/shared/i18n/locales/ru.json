@@ -2277,6 +2277,7 @@
     "noExecutionsYet": "Пока нет выполнений",
     "noRunsMatch": "Нет запусков, соответствующих текущим фильтрам",
     "failureSnapshotAction": "Отправить в Git",
+    "failureSnapshotWorkerUnavailable": "Отправить в Git (воркер запуска недоступен)",
     "failureSnapshotTitle": "Сохранить файлы упавшего запуска в Git remote?",
     "failureSnapshotContent": "Изменения будут закоммичены и отправлены в Git.",
     "failureSnapshotConfirm": "Отправить",

@@ -8,6 +8,8 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.execution.port.out.FailureSnapshotRepository;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.execution.FailureSnapshotOperationEntity;
@@ -28,6 +30,7 @@ class FailureSnapshotRepositoryTest {
     @Autowired FailureSnapshotOperationJpaRepository jpa;
     @Autowired RunJpaRepository runs;
     @Autowired JdbcTemplate jdbc;
+    @Autowired PlatformTransactionManager transactions;
 
     private final UUID runId = UUID.randomUUID();
     private final Instant now = Instant.parse("2026-01-01T10:00:00Z");
@@ -50,6 +53,22 @@ class FailureSnapshotRepositoryTest {
         assertEquals(1L, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM failure_snapshot_operations WHERE run_id = ?", Long.class, runId));
         assertThrows(DataIntegrityViolationException.class, () -> jpa.saveAndFlush(duplicate));
+    }
+
+    @Test
+    void lockedReservationKeepsTheOriginalOperationAndRollsBackWithTheRunTransaction() {
+        insertRun();
+        var first = operation("locked", now);
+        var duplicate = operation("locked", now.plusSeconds(1));
+
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            jdbc.queryForObject("SELECT id FROM runs WHERE id = ? FOR UPDATE", UUID.class, runId);
+            assertEquals(first.getId(), snapshots.createForLockedRun(first).getId());
+            assertEquals(first.getId(), snapshots.createForLockedRun(duplicate).getId());
+            status.setRollbackOnly();
+        });
+
+        assertTrue(snapshots.findByRunIdAndRequestKey(runId, "locked").isEmpty());
     }
 
     @Test

@@ -20,6 +20,9 @@ public interface FailureSnapshotRepository {
      */
     FailureSnapshotOperationEntity createIfAbsent(FailureSnapshotOperationEntity operation);
 
+    /** Reserves an operation within the transaction that holds the Run ownership lock. */
+    FailureSnapshotOperationEntity createForLockedRun(FailureSnapshotOperationEntity operation);
+
     FailureSnapshotOperationEntity updateRepositoryState(
             UUID operationId,
             long expectedResourceVersion,

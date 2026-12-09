@@ -2273,6 +2273,7 @@
     "noExecutionsYet": "No executions yet",
     "noRunsMatch": "No runs match current filters",
     "failureSnapshotAction": "Save to {{branch}}",
+    "failureSnapshotWorkerUnavailable": "Save to Git (Run worker unavailable)",
     "failureSnapshotTitle": "Save failed run files to the remote?",
     "failureSnapshotContent": "Git-tracked changes and new non-ignored files in each selected repository will be committed and pushed to the remote failure branch:",
     "failureSnapshotConfirm": "Save to remote",

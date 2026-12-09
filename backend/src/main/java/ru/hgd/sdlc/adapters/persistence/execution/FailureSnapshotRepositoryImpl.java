@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.persistence.execution;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -59,6 +60,13 @@ public class FailureSnapshotRepositoryImpl implements FailureSnapshotRepository 
             return findByRunIdAndRequestKey(operation.getRunId(), operation.getRequestKey())
                     .orElseThrow(() -> ex);
         }
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public FailureSnapshotOperationEntity createForLockedRun(FailureSnapshotOperationEntity operation) {
+        return findByRunIdAndRequestKey(operation.getRunId(), operation.getRequestKey())
+                .orElseGet(() -> repository.saveAndFlush(operation));
     }
 
     @Override
