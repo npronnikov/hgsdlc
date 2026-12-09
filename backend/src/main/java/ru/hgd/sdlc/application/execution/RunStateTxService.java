@@ -552,6 +552,53 @@ public class RunStateTxService {
         if (run.getStatus().isStoppingOrCancelled()) {
             return run;
         }
+        return moveToNode(run, nodeExecutionId, gateId, targetNodeId, transitionLabel, payloadDetails, RunStatus.RUNNING);
+    }
+
+    /** Publishes a validated AI or shell result and its ordinary Flow route together. */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean completeOwnedNode(RunWork work, String route, String stepSummaryJson) {
+        if (work.attemptId() == null || !workerQueue.lockForTransition(work, RunStatus.RUNNING)) {
+            return false;
+        }
+        var run = getRun(work.runId());
+        var attempt = getNodeExecution(work.runId(), work.attemptId());
+        if (attempt.getStatus() != NodeExecutionStatus.RUNNING) {
+            return false;
+        }
+        if (!NodeKind.AI.equals(attempt.getNodeKind()) && !NodeKind.COMMAND.equals(attempt.getNodeKind())) {
+            throw new ConflictException("The assigned attempt requires a different completion path");
+        }
+
+        var flow = jsonPayloads.parse(run.getFlowSnapshotJson(), FlowModel.class);
+        var node = flow.getNodes().stream().filter(candidate -> work.nodeId().equals(candidate.getId()))
+                .findFirst().orElseThrow(() -> new ConflictException("Current node is absent from the Flow snapshot"));
+        var handler = node.getHandler(route);
+        String target = handler == null ? null : TextUtil.trimToNull(handler.getTransition());
+        if (target == null || flow.getNodes().stream().noneMatch(candidate -> target.equals(candidate.getId()))) {
+            throw new ConflictException("Attempt route does not lead to a node in the Flow snapshot");
+        }
+        if (TransitionName.ON_REWORK.equals(route) || handler.getKeepChanges() != null || handler.getSessionPolicy() != null) {
+            throw new ConflictException("Attempt route requires a prepared revisit");
+        }
+        Integer maxLoopCount = handler.getMaxLoopCount();
+        if (maxLoopCount != null && nodeExecutionRepository.countByRunIdAndNodeIdAndStatus(
+                run.getId(), node.getId(), NodeExecutionStatus.SUCCEEDED) >= maxLoopCount) {
+            throw new ConflictException("Attempt route exceeded its loop limit");
+        }
+
+        attempt.setStatus(NodeExecutionStatus.SUCCEEDED);
+        attempt.setFinishedAt(clockPort.now());
+        attempt.setStepSummaryJson(stepSummaryJson);
+        nodeExecutionRepository.save(attempt);
+        appendAuditInternal(run.getId(), attempt.getId(), null, "node_execution_succeeded", ActorType.SYSTEM,
+                "runtime", Map.of("node_id", attempt.getNodeId(), "node_kind", attempt.getNodeKind()));
+        moveToNode(run, attempt.getId(), null, target, route, null, RunStatus.QUEUED);
+        return true;
+    }
+
+    private RunEntity moveToNode(RunEntity run, UUID nodeExecutionId, UUID gateId, String targetNodeId,
+            String transitionLabel, Map<String, Object> payloadDetails, RunStatus nextStatus) {
         if (TransitionName.IMPLICIT_FAILURE.equals(transitionLabel)) {
             String errorCode = payloadDetails == null ? null : asString(payloadDetails.get("error_code"));
             String errorMessage = payloadDetails == null ? null : asString(payloadDetails.get("error_message"));
@@ -559,7 +606,11 @@ public class RunStateTxService {
             run.setErrorMessage(errorMessage);
         }
         run.setCurrentNodeId(targetNodeId);
-        run.setStatus(RunStatus.RUNNING);
+        run.setStatus(nextStatus);
+        if (nextStatus == RunStatus.QUEUED) {
+            run.setQueuedAt(clockPort.now());
+            run.setQueuedReason(null);
+        }
         runRepository.save(run);
         syncScheduleLastRunStatus(run);
         Map<String, Object> payload = new java.util.LinkedHashMap<>();
@@ -569,7 +620,7 @@ public class RunStateTxService {
             payload.putAll(payloadDetails);
         }
         appendAuditInternal(
-                runId,
+                run.getId(),
                 nodeExecutionId,
                 gateId,
                 "transition_applied",

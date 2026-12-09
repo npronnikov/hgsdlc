@@ -637,6 +637,62 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             verify(acp).prompt(any());
             assertFalse(discarded.get());
             assertEquals(1, count("node_executions"));
+            var work = result.orElseThrow().work();
+            if (outcome == StartOutcome.STOPPED_AFTER_PROMPT) {
+                mockMvc.perform(post("/api/runs/{runId}/cancel", runId).header("Authorization", "Bearer " + token))
+                        .andExpect(status().isAccepted());
+                assertFalse(state.completeOwnedNode(work, "on_success", "{}"));
+                assertEquals("STOPPING", runRepository.findById(runId).orElseThrow().getStatus().name());
+                assertEquals("RUNNING", jdbcTemplate.queryForObject(
+                        "SELECT status FROM node_executions WHERE id = ?", String.class, attemptId));
+                return;
+            }
+
+            if (outcome == StartOutcome.REPLACED_AFTER_PROMPT) {
+                var replacement = new Identity(worker.workerId(), UUID.randomUUID());
+                var registered = registry.findByWorkerId(worker.workerId()).orElseThrow().registration();
+                assertTrue(registry.replaceStarting(new Registration(replacement, registered.endpoint(),
+                        registered.workspaceRoot(), registered.executionProfileKey(), registered.capacity()),
+                        worker.incarnationId()));
+                assertFalse(state.completeOwnedNode(work, "on_success", "{}"));
+                assertEquals("RUNNING", runRepository.findById(runId).orElseThrow().getStatus().name());
+                return;
+            }
+
+            assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class,
+                    () -> state.completeOwnedNode(work, "unknown_route", "{}"));
+            assertEquals("RUNNING", jdbcTemplate.queryForObject(
+                    "SELECT status FROM node_executions WHERE id = ?", String.class, attemptId));
+            assertEquals("build", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
+            if (outcome == StartOutcome.COMPLETION_ROLLED_BACK) {
+                RunStateTxService tx = AopTestUtils.getUltimateTargetObject(state);
+                doAnswer(call -> {
+                    assertTrue((boolean) call.callRealMethod());
+                    throw new IllegalStateException("Completion transaction rolled back");
+                }).when(tx).completeOwnedNode(work, "on_success", "{}");
+                assertThrows(IllegalStateException.class, () -> state.completeOwnedNode(work, "on_success", "{}"));
+                assertEquals("RUNNING", jdbcTemplate.queryForObject(
+                        "SELECT status FROM node_executions WHERE id = ?", String.class, attemptId));
+                assertEquals("build", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
+                assertEquals(0, jdbcTemplate.queryForObject("""
+                        SELECT count(*) FROM audit_events WHERE run_id = ? AND node_execution_id = ?
+                        AND event_type IN ('node_execution_succeeded', 'transition_applied')
+                        """, Integer.class, runId, attemptId));
+                return;
+            }
+            assertTrue(state.completeOwnedNode(work, "on_success", "{}"));
+            assertFalse(state.completeOwnedNode(work, "on_success", "{}"));
+            var nextRun = runRepository.findById(runId).orElseThrow();
+            assertEquals("QUEUED", nextRun.getStatus().name());
+            assertEquals("complete", nextRun.getCurrentNodeId());
+            assertEquals("SUCCEEDED", jdbcTemplate.queryForObject(
+                    "SELECT status FROM node_executions WHERE id = ?", String.class, attemptId));
+            assertEquals("{}", jdbcTemplate.queryForObject(
+                    "SELECT step_summary_json FROM node_executions WHERE id = ?", String.class, attemptId));
+            assertEquals(2, jdbcTemplate.queryForObject("""
+                    SELECT count(*) FROM audit_events WHERE run_id = ? AND node_execution_id = ?
+                    AND event_type IN ('node_execution_succeeded', 'transition_applied')
+                    """, Integer.class, runId, attemptId));
         }
     }
 
@@ -749,7 +805,10 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 """, "build").getCanonicalName();
     }
 
-    enum StartOutcome { COMMITTED, COMMIT_ACK_LOST, ROLLED_BACK, STOPPED }
+    enum StartOutcome {
+        COMMITTED, COMMIT_ACK_LOST, ROLLED_BACK, STOPPED, STOPPED_AFTER_PROMPT, REPLACED_AFTER_PROMPT,
+        COMPLETION_ROLLED_BACK
+    }
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
