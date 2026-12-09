@@ -21,6 +21,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 @Component
 public class GateSubmissionValidator {
@@ -101,13 +102,25 @@ public class GateSubmissionValidator {
             List<HumanInputEditableArtifact> allowedArtifacts,
             Map<String, String> checksumBeforeEdit
     ) {
+        return validateHumanInputOutputs(allowedArtifacts, checksumBeforeEdit,
+                artifact -> resolveEditablePath(run, execution, artifact.path(), artifact.scope()));
+    }
+
+    public List<String> validateFrozenHumanInputOutputs(List<HumanInputEditableArtifact> allowedArtifacts,
+            Map<String, String> checksumBeforeEdit, Map<String, Path> targets) {
+        return validateHumanInputOutputs(allowedArtifacts, checksumBeforeEdit,
+                artifact -> targets.get(artifactCompositeKey(artifact.artifactKey(), artifact.path(), artifact.scope())));
+    }
+
+    private List<String> validateHumanInputOutputs(List<HumanInputEditableArtifact> allowedArtifacts,
+            Map<String, String> checksumBeforeEdit, Function<HumanInputEditableArtifact, Path> targetPath) {
         List<String> errors = new ArrayList<>();
         for (HumanInputEditableArtifact artifact : allowedArtifacts) {
             if (!artifact.required()) {
                 continue;
             }
-            Path path = resolveEditablePath(run, execution, artifact.path(), artifact.scope());
-            if (!workspacePort.exists(path) || workspacePort.isDirectory(path)) {
+            Path path = targetPath.apply(artifact);
+            if (path == null || !workspacePort.exists(path) || workspacePort.isDirectory(path)) {
                 errors.add("Required human_input artifact missing: " + artifact.path());
                 continue;
             }
@@ -125,6 +138,22 @@ public class GateSubmissionValidator {
         }
         return errors;
     }
+
+    public OwnedInputTarget resolveOwnedInputTarget(RunEntity run, NodeExecutionEntity execution,
+            HumanInputEditableArtifact artifact) {
+        Path selected = resolveEditablePath(run, execution, artifact.path(), artifact.scope());
+        Path runPath = artifactPathResolver.resolveProducedArtifactPath(run, execution, "run", artifact.path());
+        if (selected.equals(runPath)) {
+            return new OwnedInputTarget(selected, "run", null);
+        }
+        var repository = artifactPathResolver.resolveProjectArtifactPath(run, artifact.path());
+        if (!selected.equals(repository.absolutePath())) {
+            throw new ValidationException("Editable input does not match the repository path");
+        }
+        return new OwnedInputTarget(selected, "project", repository.repoSlug());
+    }
+
+    public record OwnedInputTarget(Path path, String scope, String repositoryAlias) {}
 
     // Куда читать/писать правку human_input. Если нода реально создала файл в воркспейсе
     // (project-путь существует) — правим ЕГО: правка видна в диффе гейта и downstream-ноде,

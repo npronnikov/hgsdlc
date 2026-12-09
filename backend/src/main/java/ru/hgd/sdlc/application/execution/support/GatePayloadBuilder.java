@@ -21,6 +21,7 @@ import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
@@ -49,6 +50,13 @@ public class GatePayloadBuilder {
     private final GitReviewService gitReviewService;
     private final AuditTxService auditTxService;
     private final RunScopeSnapshotService runScopeSnapshotService;
+    private GateSubmissionValidator inputValidator;
+
+    @Autowired
+    void setInputValidator(GateSubmissionValidator inputValidator) {
+        this.inputValidator = inputValidator;
+    }
+
 
     @Autowired
     public GatePayloadBuilder(
@@ -273,9 +281,14 @@ public class GatePayloadBuilder {
         Path runScopeRoot = runWorkspacePaths.resolveRunScopeRoot(runRoot);
         Path projectRoot = runWorkspacePaths.resolveProjectRoot(run);
         for (HumanInputEditableArtifact artifact : humanInputArtifactResolver.resolve(run, node, execution)) {
-            Path outputPath = artifactPathResolver.resolveProducedArtifactPath(run, execution, "run", artifact.path());
-            String content = readFileContent(outputPath);
-            String workspacePath = toWorkspaceDisplayPath(outputPath, runScopeRoot, projectRoot);
+            var ownedTarget = freezeInputHashes ? inputValidator.resolveOwnedInputTarget(run, execution, artifact) : null;
+            Path outputPath = ownedTarget == null
+                    ? artifactPathResolver.resolveProducedArtifactPath(run, execution, "run", artifact.path())
+                    : ownedTarget.path();
+            String workspacePath = ownedTarget == null ? toWorkspaceDisplayPath(outputPath, runScopeRoot, projectRoot)
+                    : relativeInputPath(runRoot, outputPath);
+            var ownedSnapshot = ownedTarget == null ? null : readOwnedInputSnapshot(runRoot, outputPath);
+            String content = ownedSnapshot == null ? readFileContent(outputPath) : ownedSnapshot.content();
             var snapshot = jsonPayloads.mapOf(
                     "artifact_key", artifact.artifactKey(),
                     "path", artifact.path(),
@@ -286,16 +299,41 @@ public class GatePayloadBuilder {
                     "source_artifact_version_id", artifact.sourceArtifactVersionId(),
                     "source_path", artifact.sourcePath(),
                     "content", content);
-            if (freezeInputHashes) {
-                if (!outputPath.toAbsolutePath().normalize().startsWith(runScopeRoot.toAbsolutePath().normalize())) {
-                    throw new ValidationException("Editable input is outside the Run scope: " + artifact.path());
-                }
-                snapshot.put("expected_previous_sha", workspaceFs.fileChecksumOrNull(outputPath));
+            if (ownedTarget != null) {
+                snapshot.put("target_scope", ownedTarget.scope());
+                snapshot.put("repository_alias", ownedTarget.repositoryAlias());
+                snapshot.put("expected_previous_sha", ownedSnapshot.sha256());
             }
             result.add(snapshot);
         }
         return result;
     }
+
+    private String relativeInputPath(Path runRoot, Path outputPath) {
+        var root = runRoot.toAbsolutePath().normalize();
+        var output = outputPath.toAbsolutePath().normalize();
+        if (!output.startsWith(root) || output.equals(root)) {
+            throw new ValidationException("Editable input is outside the Run workspace");
+        }
+        return root.relativize(output).toString().replace('\\', '/');
+    }
+
+    private OwnedInputSnapshot readOwnedInputSnapshot(Path root, Path output) {
+        try {
+            var bytes = workspacePort.readFileSecurely(root, output, 512_000);
+            if (bytes.size() > 512_000) {
+                return new OwnedInputSnapshot(null, workspacePort.checksumFileSecurely(root, output));
+            }
+            return new OwnedInputSnapshot(new String(bytes.content(), StandardCharsets.UTF_8),
+                    ChecksumUtil.sha256(bytes.content()));
+        } catch (java.nio.file.NoSuchFileException missing) {
+            return new OwnedInputSnapshot(null, null);
+        } catch (IOException failure) {
+            throw new ValidationException("Cannot read the input snapshot");
+        }
+    }
+
+    private record OwnedInputSnapshot(String content, String sha256) {}
 
     private String toWorkspaceDisplayPath(Path outputPath, Path runScopeRoot, Path projectRoot) {
         Path normalizedOutput = outputPath.toAbsolutePath().normalize();

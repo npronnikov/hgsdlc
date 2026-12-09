@@ -154,7 +154,14 @@ public class OwnedGateInputAdmission {
             var match = matchArtifact(allowed, artifact.request());
             String workspacePath = match.path("workspace_path").asText();
             Path relative = Path.of(workspacePath);
-            if (relative.isAbsolute() || !relative.normalize().equals(relative) || !relative.startsWith(".hgsdlc")
+            String targetScope = match.path("target_scope").asText("run");
+            String alias = match.path("repository_alias").asText(null);
+            boolean validTarget = switch (targetScope) {
+                case "run" -> alias == null && relative.startsWith(".hgsdlc");
+                case "project" -> alias != null && relative.startsWith(alias);
+                default -> false;
+            };
+            if (relative.isAbsolute() || !relative.normalize().equals(relative) || !validTarget
                     || relative.getNameCount() <= 1 || !paths.add(workspacePath)) {
                 throw new ConflictException("The Gate has an invalid or repeated input file path");
             }
@@ -163,8 +170,8 @@ public class OwnedGateInputAdmission {
             }
             int fileNo = result.size();
             var ref = new FileRef(fileNo, match.path("artifact_key").asText(), match.path("scope").asText(),
-                    match.path("path").asText(), workspacePath, match.path("expected_previous_sha").asText(null),
-                    ChecksumUtil.sha256(artifact.bytes()));
+                    match.path("path").asText(), workspacePath, targetScope, alias,
+                    match.path("expected_previous_sha").asText(null), ChecksumUtil.sha256(artifact.bytes()));
             result.add(new BoundFile(ref, new AcceptedFile(fileNo, relative.getFileName().toString(), artifact.bytes())));
         }
         return result;

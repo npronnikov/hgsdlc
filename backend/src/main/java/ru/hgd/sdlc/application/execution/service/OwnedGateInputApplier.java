@@ -63,7 +63,9 @@ public class OwnedGateInputApplier {
             }
             var input = pending.get();
             Path root = workspacePaths.resolveRunWorkspaceRoot(input.run());
-            List<InputFile> files = bindFiles(root, input);
+            var targets = frozenTargets(root, input);
+            List<InputFile> files = bindFiles(input, targets);
+            var allowed = editableArtifacts.resolve(input.run(), input.node(), input.attempt());
             var prior = observeAll(root, files, false);
             if (prior.stream().anyMatch(file -> "CONFLICT".equals(file.status()))) {
                 return transitions.returnToGate(work, input.command(), "CONFLICT", observeAll(root, files, true), List.of());
@@ -103,9 +105,7 @@ public class OwnedGateInputApplier {
             if (!transitions.isCurrent(work, gateId)) {
                 return false;
             }
-            var allowed = editableArtifacts.resolve(input.run(), input.node(), input.attempt());
-            List<String> errors = validator.validateHumanInputOutputs(input.run(), input.attempt(), allowed,
-                    previousChecksums(input));
+            List<String> errors = validator.validateFrozenHumanInputOutputs(allowed, previousChecksums(input), targets);
             if (!errors.isEmpty()) {
                 return transitions.returnToGate(work, input.command(), "INVALID", observeAll(root, files, true), errors);
             }
@@ -120,7 +120,7 @@ public class OwnedGateInputApplier {
         }
     }
 
-    private List<InputFile> bindFiles(Path workspaceRoot, PendingInput input) {
+    private List<InputFile> bindFiles(PendingInput input, Map<String, Path> targets) {
         var command = input.command();
         var stored = inputs.findFiles(command.runId(), command.gateId(), command.commandId());
         if (stored.size() != command.files().size()) {
@@ -128,7 +128,6 @@ public class OwnedGateInputApplier {
         }
         var result = new ArrayList<InputFile>();
         var paths = new HashSet<Path>();
-        Path root = workspaceRoot.toAbsolutePath().normalize();
         for (int i = 0; i < stored.size(); i++) {
             var ref = command.files().get(i);
             var bytes = stored.get(i);
@@ -137,10 +136,8 @@ public class OwnedGateInputApplier {
                     || !Objects.equals(ref.expectedPreviousSha(), snapshot.path("expected_previous_sha").asText(null))) {
                 throw invalidFiles(input);
             }
-            Path path = artifactPaths.resolveProducedArtifactPath(input.run(), input.attempt(), "run", ref.path())
-                    .toAbsolutePath().normalize();
-            if (!path.startsWith(root) || !root.resolve(ref.workspacePath()).normalize().equals(path)
-                    || !path.getFileName().toString().equals(bytes.name()) || !paths.add(path)) {
+            Path path = targets.get(validator.artifactCompositeKey(ref.artifactKey(), ref.path(), ref.scope()));
+            if (path == null || !path.getFileName().toString().equals(bytes.name()) || !paths.add(path)) {
                 throw invalidFiles(input);
             }
             result.add(new InputFile(ref, path, bytes.content()));
@@ -157,6 +154,8 @@ public class OwnedGateInputApplier {
                     && Objects.equals(ref.path(), item.path("path").asText())
                     && ref.scope().equals(item.path("scope").asText())
                     && ref.workspacePath().equals(item.path("workspace_path").asText())
+                    && ref.targetScope().equals(item.path("target_scope").asText("run"))
+                    && Objects.equals(ref.repositoryAlias(), item.path("repository_alias").asText(null))
                     && item.has("expected_previous_sha")) {
                 return item;
             }
@@ -166,6 +165,41 @@ public class OwnedGateInputApplier {
 
     private BlockedCommand invalidFiles(PendingInput input) {
         return new BlockedCommand(input.command().commandId().toString(), "INVALID_GATE_INPUT_FILES");
+    }
+
+    private Map<String, Path> frozenTargets(Path workspaceRoot, PendingInput input) {
+        var result = new LinkedHashMap<String, Path>();
+        Path root = workspaceRoot.toAbsolutePath().normalize();
+        for (var artifact : input.payload().path("human_input_artifacts")) {
+            result.put(validator.artifactCompositeKey(artifact.path("artifact_key").asText(),
+                            artifact.path("path").asText(), artifact.path("scope").asText()),
+                    resolveFrozenTarget(root, input, artifact));
+        }
+        return result;
+    }
+
+    private Path resolveFrozenTarget(Path root, PendingInput input, JsonNode snapshot) {
+        String declared = snapshot.path("path").asText();
+        String scope = snapshot.path("target_scope").asText("run");
+        String alias = snapshot.path("repository_alias").asText(null);
+        Path path;
+        if ("project".equals(scope)) {
+            var repository = artifactPaths.resolveProjectArtifactPath(input.run(), declared);
+            if (!Objects.equals(alias, repository.repoSlug())) {
+                throw invalidFiles(input);
+            }
+            path = repository.absolutePath();
+        } else if ("run".equals(scope) && alias == null) {
+            path = artifactPaths.resolveProducedArtifactPath(input.run(), input.attempt(), "run", declared);
+        } else {
+            throw invalidFiles(input);
+        }
+        Path normalized = path.toAbsolutePath().normalize();
+        if (!normalized.startsWith(root) || normalized.equals(root)
+                || !root.resolve(snapshot.path("workspace_path").asText()).normalize().equals(normalized)) {
+            throw invalidFiles(input);
+        }
+        return normalized;
     }
 
     private Map<String, String> previousChecksums(PendingInput input) {
@@ -181,17 +215,22 @@ public class OwnedGateInputApplier {
     private List<FileObservation> observeAll(Path root, List<InputFile> files, boolean includePreview) throws IOException {
         var result = new ArrayList<FileObservation>();
         for (var file : files) {
-            String sha = checksum(root, file.path());
             String preview = null;
-            if (includePreview && sha != null) {
+            String sha;
+            if (includePreview) {
                 try {
                     var bytes = workspace.readFileSecurely(root, file.path(), PREVIEW_LIMIT);
                     if (bytes.size() <= PREVIEW_LIMIT) {
                         preview = new String(bytes.content(), StandardCharsets.UTF_8);
+                        sha = ChecksumUtil.sha256(bytes.content());
+                    } else {
+                        sha = checksum(root, file.path());
                     }
                 } catch (NoSuchFileException missing) {
                     sha = null;
                 }
+            } else {
+                sha = checksum(root, file.path());
             }
             result.add(new FileObservation(file.ref().workspacePath(), sha, status(file.ref(), sha), preview));
         }

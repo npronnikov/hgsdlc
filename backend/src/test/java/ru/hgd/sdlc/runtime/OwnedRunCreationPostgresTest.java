@@ -1116,8 +1116,10 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void ownedInputGateFreezesItsWorkspacePathAndPreviousFileHash(boolean skip) throws Exception {
+    @EnumSource(InputGateScenario.class)
+    void ownedInputGateFreezesItsWorkspacePathAndPreviousFileHash(InputGateScenario scenario) throws Exception {
+        boolean skip = scenario == InputGateScenario.SKIPPED;
+        boolean projectFile = scenario == InputGateScenario.PROJECT_FILE;
         flow = createPublishedFlow("owned-input-snapshot", """
                 id: owned-input-snapshot
                 version: "1.0"
@@ -1130,7 +1132,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                   - id: prepare
                     title: Prepare answer
                     type: command
-                    instruction: printf 'draft answer'
+                    instruction: %s
                     execution_context: []
                     produced_artifacts:
                       - {scope: run, path: answer.txt, required: true}
@@ -1155,7 +1157,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     execution_context: []
                     produced_artifacts: []
                     expected_mutations: []
-                """, "prepare").getCanonicalName();
+                """.formatted(projectFile ? "printf 'draft answer' | tee answer.txt" : "printf 'draft answer'"),
+                "prepare").getCanonicalName();
         var worker = registerWorker("worker-1", "compatible", 17);
         var request = skip ? Map.<String, Object>of("gate_mode", "skip_all_gates") : Map.<String, Object>of();
         UUID runId = UUID.fromString(createdData(submit(request)).path("run_id").asText());
@@ -1183,13 +1186,20 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 """, String.class, runId);
         JsonNode artifact = objectMapper.readTree(payload).path("human_input_artifacts").get(0);
         var path = Path.of(waiting.getWorkspaceRoot()).resolve(artifact.path("workspace_path").asText()).normalize();
-        assertTrue(path.startsWith(Path.of(waiting.getWorkspaceRoot()).resolve(".hgsdlc")));
+        assertTrue(path.startsWith(Path.of(waiting.getWorkspaceRoot()).resolve(projectFile ? "main" : ".hgsdlc")));
+        if (projectFile) {
+            assertEquals("main", artifact.path("repository_alias").asText());
+        }
         byte[] frozenBytes = Files.readAllBytes(path);
         String expectedSha = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
                 .digest(frozenBytes));
         var displayedContent = artifact.path("content").asText();
-        assertTrue(displayedContent.contains("## Command output"));
-        assertTrue(displayedContent.contains("draft answer"));
+        if (projectFile) {
+            assertEquals("draft answer", displayedContent);
+        } else {
+            assertTrue(displayedContent.contains("## Command output"));
+            assertTrue(displayedContent.contains("draft answer"));
+        }
         assertEquals(new String(frozenBytes, StandardCharsets.UTF_8), displayedContent);
         assertEquals(expectedSha, artifact.path("expected_previous_sha").asText());
         assertEquals("WAITING_GATE", jdbcTemplate.queryForObject("""
@@ -1266,6 +1276,10 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals("SUCCEEDED", jdbcTemplate.queryForObject("""
                 SELECT status FROM node_executions WHERE run_id = ? AND node_id = 'input'
                 """, String.class, runId));
+    }
+
+    private enum InputGateScenario {
+        RUN_SCOPE, PROJECT_FILE, SKIPPED
     }
 
     @Test

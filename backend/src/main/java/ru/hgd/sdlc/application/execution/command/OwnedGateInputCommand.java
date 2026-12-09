@@ -20,5 +20,9 @@ public record OwnedGateInputCommand(
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record FileRef(int fileNo, String artifactKey, String scope, String path, String workspacePath,
-                          String expectedPreviousSha, String sha256) {}
+                          String targetScope, String repositoryAlias, String expectedPreviousSha, String sha256) {
+        public FileRef {
+            targetScope = targetScope == null ? "run" : targetScope;
+        }
+    }
 }

@@ -124,6 +124,10 @@ public class ArtifactPathResolver {
         return resolved;
     }
 
+    public ProjectWorkspacePathResolution resolveProjectArtifactPath(RunEntity run, String path) {
+        return projectWorkspacePathResolver.resolveProjectPath(run, path);
+    }
+
     public ProjectWorkspacePathResolution resolveProjectProducedArtifactGlob(RunEntity run, String fileName) {
         return projectWorkspacePathResolver.resolveProjectGlob(run, fileName);
     }
