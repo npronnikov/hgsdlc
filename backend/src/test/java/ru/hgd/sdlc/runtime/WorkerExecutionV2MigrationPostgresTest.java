@@ -1,0 +1,489 @@
+package ru.hgd.sdlc.runtime;
+
+import liquibase.Contexts;
+import liquibase.Liquibase;
+import liquibase.database.DatabaseFactory;
+import liquibase.database.jvm.JdbcConnection;
+import liquibase.exception.LiquibaseException;
+import liquibase.resource.ClassLoaderResourceAccessor;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.adapters.persistence.externalgate.EncryptedDbSecretStore;
+import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateSecretRepository;
+import ru.hgd.sdlc.domain.externalgate.ExternalGateSecretEntity;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.Timestamp;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.TreeMap;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+@Testcontainers(disabledWithoutDocker = true)
+class WorkerExecutionV2MigrationPostgresTest {
+    private static final String MASTER = "db/changelog/db.changelog-master.yaml";
+    private static final String CUTOVER = "db/changelog/db.changelog-worker-execution-v2-cutover.yaml";
+    private static final String V2 = "db/changelog/db.changelog-worker-execution-v2.yaml";
+    private static final String CUTOVER_CONTEXT = "worker-v2-cutover";
+    private static final String SCHEMA_CONTEXT = "worker-v2-schema";
+    private static final String CUTOVER_SETTING = "_internal.worker_execution_v2_cutover";
+    private static final String SCHEMA_SETTING = "_internal.worker_execution_v2_schema";
+    private static final String CUTOVER_CHANGESET = "140-worker-execution-v2-cutover-postgresql";
+    private static final String REVISION_SETTING = "_internal.settings_revision";
+
+    // Contract inventory. Keep independent of what Liquibase actually truncates.
+    private static final List<String> CLEARED = List.of(
+            "artifact_versions", "assistant_chat_messages", "assistant_conversations", "assistant_proposals",
+            "audit_events", "benchmark_basket_cases", "benchmark_case_evidence", "benchmark_comparison_snapshots",
+            "benchmark_evaluations", "benchmark_judge_configs", "benchmark_process_metrics", "benchmark_recommendations",
+            "benchmark_run_cases", "benchmark_runs", "benchmark_user_decisions", "debug_continuations",
+            "external_gate_callback", "external_gate_exchange", "external_gate_execution", "failure_snapshot_operations",
+            "gate_conversation_link", "gate_instances", "gate_review_comments", "gate_review_cycles", "gate_review_replies",
+            "gate_review_slots", "idempotency_keys", "node_executions", "outbound_hook_record", "run_external_gate_binding",
+            "run_outbound_hook", "run_purge_audit", "run_repositories", "run_workspace_cleanup_log", "runs", "server_metric_samples");
+    private static final List<String> KEPT = List.of(
+            "api_key_allowed_projects", "api_keys", "auth_bootstrap_state", "benchmark_baskets", "benchmarks",
+            "external_adapter_config", "external_gate_secrets", "flows", "mcp_server_secrets", "mcp_server_settings",
+            "outbound_hook", "project_launch_profile", "project_publication_templates", "project_repositories", "projects",
+            "publication_approvals", "publication_jobs", "publication_requests", "run_schedules", "scm_providers", "sessions",
+            "skill_files", "skills", "subagents", "system_settings", "tags", "teams", "user_identity_links", "user_roles", "users");
+    private static final List<String> ADDED = List.of(
+            "run_workers", "run_input_files", "workspace_cleanup_jobs", "agent_model_catalog");
+    private static final List<String> CHANGELOG = List.of("databasechangelog", "databasechangeloglock");
+    private static final String MARKER_FAILURE = "worker-v2 fixture failure before cutover marker";
+    private static final byte[] TEST_KEY = new byte[32];
+    private static final byte[] TEST_SECRET = "disposable-cutover-secret".getBytes(StandardCharsets.UTF_8);
+
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    @TempDir
+    Path previousVolume;
+
+    @Test
+    void populatedUpgradeRollsBackOnMarkerFailureThenPreservesDefinitionsSecretsAndFiles() throws Exception {
+        var ds = database("populated");
+        migrate(ds, MASTER, new Contexts());
+        var jdbc = new JdbcTemplate(ds);
+        String secretRef = seed(ds, jdbc);
+        List<String> oldTables = oldTableInventory();
+        var before = snapshot(jdbc, oldTables);
+        var beforeForeignKeys = foreignKeys(jdbc);
+        var expectedPreserved = keptDefinitions(jdbc);
+        var oldHistory = snapshot(jdbc, CHANGELOG);
+        var oldFileHashes = seedPreviousFiles();
+        assertThat(setting(jdbc, CUTOVER_SETTING)).isEmpty();
+        assertThat(setting(jdbc, REVISION_SETTING)).containsExactly("41");
+
+        installMarkerFault(jdbc);
+        assertThatThrownBy(() -> migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT)))
+                .isInstanceOf(LiquibaseException.class)
+                .hasMessageContaining(MARKER_FAILURE);
+
+        assertThat(snapshot(jdbc, oldTables)).isEqualTo(before);
+        assertThat(snapshot(jdbc, CHANGELOG)).isEqualTo(oldHistory);
+        assertThat(foreignKeys(jdbc)).isEqualTo(beforeForeignKeys);
+        assertThat(fileHashes()).isEqualTo(oldFileHashes);
+        assertThat(setting(jdbc, CUTOVER_SETTING)).isEmpty();
+
+        jdbc.execute("DROP TRIGGER fail_before_cutover_marker ON system_settings");
+        jdbc.execute("DROP FUNCTION fail_before_cutover_marker()");
+        migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
+        assertThat(setting(jdbc, CUTOVER_SETTING)).containsExactly("1");
+        assertThat(setting(jdbc, SCHEMA_SETTING)).isEmpty();
+        assertThat(tableNames(jdbc)).containsExactlyInAnyOrderElementsOf(oldTables);
+        assertThat(foreignKeys(jdbc)).isEqualTo(beforeForeignKeys);
+        assertEmpty(jdbc, CLEARED);
+        assertThat(keptDefinitions(jdbc)).isEqualTo(expectedPreserved);
+        assertRuntimeReferencesReset(jdbc);
+
+        migrate(ds, V2, new Contexts(SCHEMA_CONTEXT));
+        assertV2Schema(jdbc, "41");
+        assertThat(keptDefinitions(jdbc)).isEqualTo(expectedPreserved);
+        assertRuntimeReferencesReset(jdbc);
+        assertThat(snapshot(jdbc, CHANGELOG).get("databasechangelog")).containsAll(oldHistory.get("databasechangelog"));
+        assertUnlocked(jdbc);
+        assertThat(secretStore(jdbc).resolve(secretRef)).isEqualTo(TEST_SECRET);
+        assertThat(fileHashes()).isEqualTo(oldFileHashes);
+        assertEmpty(jdbc, List.of("workspace_cleanup_jobs", "worker_metric_samples"));
+    }
+
+    @Test
+    void freshDatabaseUsesSameStagedChainAndProtectsRunCreatedAfterCutover() throws Exception {
+        var ds = database("fresh");
+        migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
+        var jdbc = new JdbcTemplate(ds);
+        assertThat(setting(jdbc, CUTOVER_SETTING)).containsExactly("1");
+        assertThat(tableNames(jdbc)).containsExactlyInAnyOrderElementsOf(oldTableInventory());
+        assertEmpty(jdbc, CLEARED);
+        migrate(ds, V2, new Contexts(SCHEMA_CONTEXT));
+        assertV2Schema(jdbc, "0");
+
+        UUID runId = UUID.randomUUID();
+        assertThatThrownBy(() -> insertRun(jdbc, runId, null))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("worker_id");
+        assertThatThrownBy(() -> insertRun(jdbc, runId, "missing-worker"))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("foreign key");
+        insertWorker(jdbc, "worker-one", true, true);
+        insertRun(jdbc, runId, "worker-one");
+        assertThatThrownBy(() -> insertWorker(jdbc, "duplicate-leader", true, false))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("uq_worker_schedule_leader");
+        assertThatThrownBy(() -> insertWorker(jdbc, "duplicate-owner", false, true))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("uq_worker_catalog_owner");
+        insertWorker(jdbc, "worker-two", false, false);
+        insertWorker(jdbc, "worker-three", false, false);
+        verifyRunRelationships(jdbc, runId);
+
+        var freshRun = snapshot(jdbc, List.of("runs", "run_workers"));
+        var completedChangelog = snapshot(jdbc, CHANGELOG);
+        migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
+        migrate(ds, V2, new Contexts(SCHEMA_CONTEXT));
+        assertThat(snapshot(jdbc, CHANGELOG)).isEqualTo(completedChangelog);
+        assertThat(snapshot(jdbc, List.of("runs", "run_workers"))).isEqualTo(freshRun);
+
+        // A missing Liquibase receipt must not defeat the committed data marker.
+        assertThat(jdbc.update("DELETE FROM databasechangelog WHERE author='hgd' AND id=?", CUTOVER_CHANGESET)).isOne();
+        migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
+        assertThat(snapshot(jdbc, List.of("runs", "run_workers"))).isEqualTo(freshRun);
+        assertThat(setting(jdbc, CUTOVER_SETTING)).containsExactly("1");
+        assertUnlocked(jdbc);
+    }
+
+    @Test
+    void cutoverRejectsAnUnexpectedForeignKeyFromPreservedData() throws Exception {
+        var ds = database("unexpected_fk");
+        migrate(ds, MASTER, new Contexts());
+        var jdbc = new JdbcTemplate(ds);
+        seed(ds, jdbc);
+        jdbc.execute("ALTER TABLE projects ADD CONSTRAINT fixture_projects_last_run_fk "
+                + "FOREIGN KEY (last_run_id) REFERENCES runs(id)");
+        var before = snapshot(jdbc, oldTableInventory());
+        var constraints = foreignKeys(jdbc);
+
+        assertThatThrownBy(() -> migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT)))
+                .isInstanceOf(LiquibaseException.class)
+                .hasMessageContaining("cannot truncate a table referenced in a foreign key constraint");
+
+        assertThat(snapshot(jdbc, oldTableInventory())).isEqualTo(before);
+        assertThat(foreignKeys(jdbc)).isEqualTo(constraints);
+        assertThat(setting(jdbc, CUTOVER_SETTING)).isEmpty();
+        assertUnlocked(jdbc);
+    }
+
+    @Test
+    void schemaStageRejectsAConnectionWithoutCommittedCutover() throws Exception {
+        var ds = database("wrong_order");
+        migrate(ds, MASTER, new Contexts());
+        var jdbc = new JdbcTemplate(ds);
+        seed(ds, jdbc);
+        var before = snapshot(jdbc, oldTableInventory());
+
+        assertThatThrownBy(() -> migrate(ds, V2, new Contexts(SCHEMA_CONTEXT)))
+                .isInstanceOf(LiquibaseException.class).hasMessageContaining(CUTOVER_SETTING);
+
+        assertThat(snapshot(jdbc, oldTableInventory())).isEqualTo(before);
+        assertThat(tableNames(jdbc)).containsExactlyInAnyOrderElementsOf(oldTableInventory());
+        assertThat(setting(jdbc, CUTOVER_SETTING)).isEmpty();
+        assertThat(setting(jdbc, SCHEMA_SETTING)).isEmpty();
+        assertUnlocked(jdbc);
+    }
+
+    private DriverManagerDataSource database(String suffix) {
+        String name = "worker_migration_" + suffix;
+        var admin = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+        new JdbcTemplate(admin).execute("CREATE DATABASE " + name);
+        String url = "jdbc:postgresql://%s:%d/%s".formatted(POSTGRES.getHost(), POSTGRES.getMappedPort(5432), name);
+        return new DriverManagerDataSource(url, POSTGRES.getUsername(), POSTGRES.getPassword());
+    }
+
+    private void migrate(DriverManagerDataSource ds, String changelog, Contexts contexts) throws Exception {
+        try (var connection = ds.getConnection(); var resources = new ClassLoaderResourceAccessor()) {
+            var database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(connection));
+            new Liquibase(changelog, resources, database).update(contexts);
+        }
+    }
+
+    private String seed(DriverManagerDataSource ds, JdbcTemplate jdbc) {
+        assertThat(tableNames(jdbc)).containsExactlyInAnyOrderElementsOf(oldTableInventory());
+        String ref = secretStore(jdbc).store(TEST_SECRET);
+        new ResourceDatabasePopulator(new ClassPathResource("db/fixtures/worker-execution-v2-pre-cutover.sql")).execute(ds);
+        assertThat(jdbc.queryForObject("SELECT secret_ref FROM external_adapter_config", String.class)).isEqualTo(ref);
+        jdbc.update("UPDATE runs SET workspace_root=? WHERE status='WAITING_GATE'",
+                previousVolume.resolve("workspace/run").toString());
+        jdbc.update("UPDATE benchmark_case_evidence SET root_path=?", previousVolume.resolve("evidence/benchmark").toString());
+        assertThat(snapshot(jdbc, CLEARED)).allSatisfy((table, rows) -> assertThat(rows).as(table).isNotEmpty());
+        assertThat(snapshot(jdbc, KEPT)).allSatisfy((table, rows) -> assertThat(rows).as(table).isNotEmpty());
+        assertThat(jdbc.queryForList("SELECT status FROM runs ORDER BY status", String.class))
+                .containsExactly("QUEUED", "RUNNING", "SUCCEEDED", "WAITING_GATE");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM run_schedules WHERE status='ACTIVE' AND queue_one_pending AND last_run_id IS NOT NULL", Integer.class))
+                .isPositive();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM projects WHERE last_run_id IS NOT NULL", Integer.class)).isPositive();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM publication_requests WHERE status='PUBLISHING'", Integer.class)).isPositive();
+        return ref;
+    }
+
+    private EncryptedDbSecretStore secretStore(JdbcTemplate jdbc) {
+        return new EncryptedDbSecretStore(new ExternalGateSecretRepository() {
+            @Override
+            public ExternalGateSecretEntity save(ExternalGateSecretEntity entity) {
+                jdbc.update("INSERT INTO external_gate_secrets(id, ciphertext, created_at) VALUES (?, ?, ?)",
+                        entity.getId(), entity.getCiphertext(), Timestamp.from(entity.getCreatedAt()));
+                return entity;
+            }
+
+            @Override
+            public Optional<ExternalGateSecretEntity> findById(UUID id) {
+                return jdbc.query("SELECT ciphertext, created_at FROM external_gate_secrets WHERE id=?", (rs, row) ->
+                        ExternalGateSecretEntity.builder().id(id).ciphertext(rs.getString(1))
+                                .createdAt(rs.getTimestamp(2).toInstant()).build(), id).stream().findFirst();
+            }
+
+            @Override
+            public void deleteById(UUID id) {
+                jdbc.update("DELETE FROM external_gate_secrets WHERE id=?", id);
+            }
+        }, TEST_KEY);
+    }
+
+    private void installMarkerFault(JdbcTemplate jdbc) {
+        jdbc.execute("""
+                CREATE FUNCTION fail_before_cutover_marker() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF NEW.setting_key = '_internal.worker_execution_v2_cutover' THEN
+                        IF EXISTS (SELECT 1 FROM runs)
+                            OR EXISTS (SELECT 1 FROM server_metric_samples)
+                            OR EXISTS (SELECT 1 FROM run_schedules WHERE last_run_id IS NOT NULL OR status <> 'PAUSED')
+                            OR EXISTS (SELECT 1 FROM projects WHERE last_run_id IS NOT NULL) THEN
+                            RAISE EXCEPTION 'fixture found marker insert before cleanup';
+                        END IF;
+                        RAISE EXCEPTION 'worker-v2 fixture failure before cutover marker';
+                    END IF;
+                    RETURN NEW;
+                END
+                $$
+                """);
+        jdbc.execute("""
+                CREATE TRIGGER fail_before_cutover_marker BEFORE INSERT ON system_settings
+                FOR EACH ROW EXECUTE FUNCTION fail_before_cutover_marker()
+                """);
+    }
+
+    private List<String> oldTableInventory() {
+        var tables = new ArrayList<>(CLEARED);
+        tables.addAll(KEPT);
+        tables.addAll(CHANGELOG);
+        assertThat(tables).hasSize(68).doesNotHaveDuplicates();
+        return tables;
+    }
+
+    private List<String> tableNames(JdbcTemplate jdbc) {
+        return jdbc.queryForList("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename", String.class);
+    }
+
+    private Map<String, List<String>> snapshot(JdbcTemplate jdbc, List<String> tables) {
+        var rows = new LinkedHashMap<String, List<String>>();
+        for (String table : tables) {
+            rows.put(table, jdbc.queryForList("SELECT to_jsonb(t)::text FROM " + table + " t ORDER BY 1", String.class));
+        }
+        return rows;
+    }
+
+    private Map<String, List<String>> keptDefinitions(JdbcTemplate jdbc) {
+        var rows = snapshot(jdbc, KEPT);
+        rows.put("projects", jdbc.queryForList(
+                "SELECT (to_jsonb(t) - 'last_run_id')::text FROM projects t ORDER BY 1", String.class));
+        rows.put("run_schedules", jdbc.queryForList("""
+                SELECT (to_jsonb(t) - ARRAY['status','queue_one_pending','last_run_id','last_run_status',
+                    'last_fire_at','next_fire_at','last_launch_error_code','last_launch_error_message','pending_fire_at'])::text
+                FROM run_schedules t ORDER BY 1
+                """, String.class));
+        rows.put("system_settings", jdbc.queryForList("""
+                SELECT to_jsonb(t)::text FROM system_settings t WHERE setting_key NOT IN (?, ?) ORDER BY 1
+                """, String.class, CUTOVER_SETTING, SCHEMA_SETTING));
+        return rows;
+    }
+
+    private List<String> foreignKeys(JdbcTemplate jdbc) {
+        return jdbc.queryForList("""
+                SELECT conrelid::regclass || ':' || conname || ':' || pg_get_constraintdef(oid)
+                FROM pg_constraint WHERE contype='f' AND connamespace='public'::regnamespace ORDER BY 1
+                """, String.class);
+    }
+
+    private List<String> setting(JdbcTemplate jdbc, String key) {
+        return jdbc.queryForList("SELECT setting_value FROM system_settings WHERE setting_key=?", String.class, key);
+    }
+
+    private void assertEmpty(JdbcTemplate jdbc, List<String> tables) {
+        for (String table : tables) {
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM " + table, Integer.class)).as(table).isZero();
+        }
+    }
+
+    private void assertUnlocked(JdbcTemplate jdbc) {
+        assertThat(jdbc.queryForObject("SELECT locked FROM databasechangeloglock WHERE id=1", Boolean.class)).isFalse();
+    }
+
+    private void assertRuntimeReferencesReset(JdbcTemplate jdbc) {
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM projects WHERE last_run_id IS NOT NULL", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM run_schedules WHERE status <> 'PAUSED' OR queue_one_pending
+                    OR last_run_id IS NOT NULL OR last_run_status IS NOT NULL OR last_fire_at IS NOT NULL OR next_fire_at IS NOT NULL
+                    OR last_launch_error_code IS NOT NULL OR last_launch_error_message IS NOT NULL
+                """, Integer.class)).isZero();
+    }
+
+    private Map<String, String> seedPreviousFiles() throws Exception {
+        for (String name : List.of(".catalog-repo/mirror/skills/review/1/SKILL.md", "workspace/run/output.txt",
+                "evidence/benchmark/result.json", "chat/conversation/history.json", "acp/session/scoped-state.json",
+                "tmp/upload.bin")) {
+            Path path = previousVolume.resolve(name);
+            Files.createDirectories(path.getParent());
+            Files.write(path, ("prior " + name + "\r\n" + '\0').getBytes(StandardCharsets.UTF_8));
+        }
+        return fileHashes();
+    }
+
+    private Map<String, String> fileHashes() throws Exception {
+        var hashes = new TreeMap<String, String>();
+        try (var paths = Files.walk(previousVolume)) {
+            for (Path path : paths.filter(Files::isRegularFile).toList()) {
+                hashes.put(previousVolume.relativize(path).toString(), ChecksumUtil.sha256(Files.readAllBytes(path)));
+            }
+        }
+        return hashes;
+    }
+
+    private void assertV2Schema(JdbcTemplate jdbc, String settingsRevision) {
+        var expectedTables = new ArrayList<>(oldTableInventory());
+        expectedTables.remove("server_metric_samples");
+        expectedTables.add("worker_metric_samples");
+        expectedTables.addAll(ADDED);
+        assertThat(tableNames(jdbc)).containsExactlyInAnyOrderElementsOf(expectedTables);
+        assertThat(setting(jdbc, CUTOVER_SETTING)).containsExactly("1");
+        assertThat(setting(jdbc, SCHEMA_SETTING)).containsExactly("1");
+        assertThat(setting(jdbc, REVISION_SETTING)).containsExactly(settingsRevision);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM run_schedules WHERE pending_fire_at IS NOT NULL", Integer.class))
+                .isZero();
+        assertThat(jdbc.queryForList("""
+                SELECT table_name || '.' || column_name || ':' || udt_name || ':' || is_nullable
+                       || coalesce(':' || character_maximum_length, '')
+                FROM information_schema.columns WHERE table_schema='public'
+                """, String.class)).contains(
+                "runs.worker_id:varchar:NO:160", "runs.pending_gate_id:uuid:YES",
+                "assistant_conversations.worker_id:varchar:YES:160", "assistant_conversations.bound_run_id:uuid:YES",
+                "benchmark_run_cases.worker_id:varchar:NO:160", "run_repositories.push_expected_remote_sha:varchar:YES:64",
+                "idempotency_keys.response_status:int4:YES", "idempotency_keys.response_json:jsonb:YES",
+                "external_gate_execution.callback_result_json:text:YES", "worker_metric_samples.worker_id:varchar:NO:160",
+                "worker_metric_samples.incarnation_id:uuid:NO", "run_schedules.pending_fire_at:timestamptz:YES");
+        assertThat(jdbc.queryForList("""
+                SELECT table_name || '.' || column_name || ':' || udt_name || ':' || is_nullable
+                       || coalesce(':' || character_maximum_length, '')
+                FROM information_schema.columns WHERE table_schema='public' AND table_name IN
+                    ('run_workers','run_input_files','workspace_cleanup_jobs','agent_model_catalog')
+                """, String.class)).containsExactlyInAnyOrder(
+                "run_workers.worker_id:varchar:NO:160", "run_workers.incarnation_id:uuid:NO",
+                "run_workers.endpoint_uri:text:NO", "run_workers.state:varchar:NO:20",
+                "run_workers.last_heartbeat_at:timestamptz:NO", "run_workers.capacity:int4:NO",
+                "run_workers.workspace_root:text:NO", "run_workers.execution_profile_key:varchar:NO:255",
+                "run_workers.settings_applied_revision:int8:NO", "run_workers.schedule_leader:bool:NO",
+                "run_workers.catalog_owner:bool:NO", "run_workers.settings_apply_json:text:YES",
+                "run_input_files.run_id:uuid:NO", "run_input_files.source_id:uuid:NO", "run_input_files.file_no:int4:NO",
+                "run_input_files.gate_id:uuid:YES", "run_input_files.file_name:varchar:NO:1024", "run_input_files.content:bytea:NO",
+                "workspace_cleanup_jobs.worker_id:varchar:NO:160", "workspace_cleanup_jobs.target_kind:varchar:NO:32",
+                "workspace_cleanup_jobs.target_key:varchar:NO:512", "workspace_cleanup_jobs.path:text:NO",
+                "workspace_cleanup_jobs.last_error:text:YES", "agent_model_catalog.profile_key:varchar:NO:255",
+                "agent_model_catalog.catalog_revision:int8:NO", "agent_model_catalog.snapshot_json:text:YES",
+                "agent_model_catalog.refresh_json:text:YES");
+        assertConstraint(jdbc, "run_workers", "PRIMARY KEY (worker_id)");
+        assertConstraint(jdbc, "agent_model_catalog", "PRIMARY KEY (profile_key)");
+        assertConstraint(jdbc, "run_input_files", "PRIMARY KEY (run_id, source_id, file_no)");
+        assertConstraint(jdbc, "workspace_cleanup_jobs", "PRIMARY KEY (worker_id, target_kind, target_key)");
+        assertConstraint(jdbc, "runs", "FOREIGN KEY (worker_id) REFERENCES run_workers(worker_id)");
+        assertConstraint(jdbc, "runs", "FOREIGN KEY (pending_gate_id) REFERENCES gate_instances(id) ON DELETE SET NULL");
+        assertConstraint(jdbc, "assistant_conversations", "FOREIGN KEY (worker_id) REFERENCES run_workers(worker_id)");
+        assertConstraint(jdbc, "benchmark_run_cases", "FOREIGN KEY (worker_id) REFERENCES run_workers(worker_id)");
+        assertConstraint(jdbc, "run_input_files", "FOREIGN KEY (run_id) REFERENCES runs(id) ON DELETE CASCADE");
+        assertConstraint(jdbc, "run_input_files", "FOREIGN KEY (gate_id) REFERENCES gate_instances(id) ON DELETE CASCADE");
+        assertConstraint(jdbc, "workspace_cleanup_jobs", "FOREIGN KEY (worker_id) REFERENCES run_workers(worker_id)");
+        assertConstraint(jdbc, "assistant_conversations", "CHECK (((bound_run_id IS NULL) OR (worker_id IS NOT NULL)))");
+        assertThat(foreignKeys(jdbc)).noneMatch(fk -> fk.startsWith("worker_metric_samples:")
+                || fk.contains("FOREIGN KEY (bound_run_id)"));
+        assertIndex(jdbc, "uq_worker_schedule_leader", "UNIQUE INDEX", "(schedule_leader) WHERE schedule_leader");
+        assertIndex(jdbc, "uq_worker_catalog_owner", "UNIQUE INDEX", "(catalog_owner) WHERE catalog_owner");
+        assertIndex(jdbc, "idx_runs_worker_dispatch", "INDEX", "(worker_id, status, created_at)");
+        assertIndex(jdbc, "idx_worker_metrics_worker_time", "INDEX", "(worker_id, captured_at");
+        assertIndex(jdbc, "idx_run_input_files_gate", "INDEX", "(gate_id)");
+        assertThat(jdbc.queryForList("SELECT indexname FROM pg_indexes WHERE schemaname='public'", String.class))
+                .doesNotContain("idx_server_metric_samples_captured_at");
+    }
+
+    private void assertConstraint(JdbcTemplate jdbc, String table, String expected) {
+        assertThat(jdbc.queryForList("""
+                SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid=to_regclass(?)
+                """, String.class, table)).as(table).contains(expected);
+    }
+
+    private void assertIndex(JdbcTemplate jdbc, String index, String kind, String columns) {
+        assertThat(jdbc.queryForObject("SELECT indexdef FROM pg_indexes WHERE schemaname='public' AND indexname=?",
+                String.class, index)).contains(kind).contains(columns);
+    }
+
+    private void insertWorker(JdbcTemplate jdbc, String name, boolean leader, boolean owner) {
+        jdbc.update("""
+                INSERT INTO run_workers(worker_id, incarnation_id, endpoint_uri, state, last_heartbeat_at,
+                                        capacity, workspace_root, execution_profile_key, schedule_leader, catalog_owner)
+                VALUES (?, ?, 'http://worker.invalid', 'READY', now(), 3, '/fixture', 'example', ?, ?)
+                """, name, UUID.randomUUID(), leader, owner);
+    }
+
+    private void insertRun(JdbcTemplate jdbc, UUID id, String worker) {
+        jdbc.update("""
+                INSERT INTO runs(id, project_id, target_branch, flow_canonical_name, flow_snapshot_json, status,
+                    current_node_id, feature_request, created_by, created_at, work_branch, gate_mode, launch_source, worker_id)
+                VALUES (?, ?, 'main', 'fixture@1', '{}', 'QUEUED', 'build', 'fixture', 'fixture', now(), 'work',
+                    'REQUIRE_ALL_GATES', 'RUN_CONSOLE', ?)
+                """, id, UUID.randomUUID(), worker);
+    }
+
+    private void verifyRunRelationships(JdbcTemplate jdbc, UUID runId) {
+        UUID execution = UUID.randomUUID();
+        UUID gate = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO node_executions(id, run_id, node_id, node_kind, attempt_no, status, started_at)
+                VALUES (?, ?, 'review', 'human_input', 1, 'WAITING_GATE', now())
+                """, execution, runId);
+        jdbc.update("""
+                INSERT INTO gate_instances(id, run_id, node_execution_id, node_id, gate_kind, status, opened_at)
+                VALUES (?, ?, ?, 'review', 'HUMAN_INPUT', 'AWAITING_INPUT', now())
+                """, gate, runId, execution);
+        jdbc.update("UPDATE runs SET pending_gate_id=? WHERE id=?", gate, runId);
+        byte[] bytes = {0, 10, 13, -1};
+        jdbc.update("INSERT INTO run_input_files VALUES (?, ?, 0, ?, 'gate.bin', ?)", runId, gate, gate, bytes);
+        jdbc.update("INSERT INTO run_input_files VALUES (?, ?, 0, NULL, 'run.bin', ?)", runId, runId, bytes);
+        assertThat(jdbc.queryForObject("SELECT content FROM run_input_files WHERE gate_id=?", byte[].class, gate))
+                .isEqualTo(bytes);
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO run_input_files VALUES (?, ?, 0, NULL, 'wrong.bin', ?)",
+                runId, UUID.randomUUID(), bytes)).isInstanceOf(DataIntegrityViolationException.class);
+        jdbc.update("DELETE FROM gate_instances WHERE id=?", gate);
+        assertThat(jdbc.queryForObject("SELECT pending_gate_id FROM runs WHERE id=?", UUID.class, runId)).isNull();
+        assertThat(jdbc.queryForList("SELECT file_name FROM run_input_files", String.class)).containsExactly("run.bin");
+    }
+}

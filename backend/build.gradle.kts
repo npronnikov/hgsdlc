@@ -107,6 +107,7 @@ tasks.withType<Test> {
 tasks.named<Test>("test") {
     exclude("**/ExternalAdapterProjectMigrationPostgresTest.class")
     exclude("**/RunExecutionColumnCleanupPostgresTest.class")
+    exclude("**/WorkerExecutionV2MigrationPostgresTest.class")
 }
 
 tasks.register<Test>("postgresMigrationTest") {
@@ -119,6 +120,7 @@ tasks.register<Test>("postgresMigrationTest") {
         includeTestsMatching("*.ExternalAdapterProjectMigrationPostgresTest")
         includeTestsMatching("*.AiClarificationMigrationPostgresTest")
         includeTestsMatching("*.RunExecutionColumnCleanupPostgresTest")
+        includeTestsMatching("*.WorkerExecutionV2MigrationPostgresTest")
     }
     maxParallelForks = 1
 }
