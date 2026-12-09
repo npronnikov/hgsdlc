@@ -60,6 +60,8 @@ public final class AcpShellFixture {
                         if [[ "$request" =~ $id_pattern ]]; then
                             id="${BASH_REMATCH[1]}"
                             case "$request" in
+                                *'"method":"session/load"'*)
+                                    printf '{"jsonrpc":"2.0","id":%%s,"result":{"sessionId":"fixture-session","models":{"availableModels":[{"modelId":"fixture-model","name":"Fixture","description":"local peer"}],"currentModelId":"fixture-model"}}}\n' "$id" ;;
                                 *'"method":"qwen/status/session/tasks"'*)
                                     printf '{"jsonrpc":"2.0","id":%%s,"result":{"v":1,"sessionId":"fixture-session","tasks":[]}}\n' "$id" ;;
                                 *'"method":"session/prompt"'*)

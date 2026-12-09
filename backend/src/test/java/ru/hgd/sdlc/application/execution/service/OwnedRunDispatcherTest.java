@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -101,6 +102,46 @@ class OwnedRunDispatcherTest {
 
         pool.removeFirst().run();
         assertEquals(List.of(replacement), advances);
+        assertTrue(pool.isEmpty());
+    }
+
+    @Test
+    void adjacentAiNodesStayInOneTaskAndTheShellStartsInANewTask() {
+        var firstAi = work(runId, 10, Stage.QUEUED);
+        var secondAi = work(runId, 12, Stage.QUEUED);
+        var shell = work(runId, 14, Stage.QUEUED);
+        var current = new AtomicReference<>(firstAi);
+        when(queue.findDispatchable(worker, runId)).thenAnswer(ignored -> Optional.ofNullable(current.get()));
+        dispatcher = new OwnedRunDispatcher(worker, queue, () -> accepting, pool::add, run -> {
+            advances.add(run);
+            current.set(run.equals(firstAi) ? secondAi : run.equals(secondAi) ? shell : null);
+        }, stops::add, new RunActivityRegistry(), (previous, next) -> next.equals(secondAi.fence()));
+
+        dispatcher.wake(runId);
+        assertEquals(1, pool.size());
+        pool.removeFirst().run();
+        assertEquals(List.of(firstAi, secondAi), advances);
+        assertEquals(1, pool.size());
+        pool.removeFirst().run();
+        assertEquals(List.of(firstAi, secondAi, shell), advances);
+        assertTrue(pool.isEmpty());
+    }
+
+    @Test
+    void stopBetweenAdjacentNodesSignalsTheControlPathBeforeAnyNextTick() {
+        var first = work(runId, 10, Stage.QUEUED);
+        var stopping = work(runId, 12, Stage.STOPPING);
+        var current = new AtomicReference<>(first);
+        when(queue.findDispatchable(worker, runId)).thenAnswer(ignored -> Optional.of(current.get()));
+        dispatcher = new OwnedRunDispatcher(worker, queue, () -> accepting, pool::add, run -> {
+            advances.add(run);
+            current.set(stopping);
+        }, stops::add, new RunActivityRegistry(), (previous, next) -> true);
+
+        dispatcher.wake(runId);
+        pool.removeFirst().run();
+        assertEquals(List.of(first), advances);
+        assertEquals(List.of(stopping.fence()), stops);
         assertTrue(pool.isEmpty());
     }
 

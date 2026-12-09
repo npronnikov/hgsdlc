@@ -94,6 +94,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.ArrayDeque;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -995,7 +996,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Test
     @EnabledOnOs(OS.MAC)
     void nativeAcpPeerReceivesPromptOnlyAfterItsAttemptCommits() throws Exception {
-        flow = createOwnedAiFlow();
+        flow = createNativeAdjacentAiFlow();
         Path peer = tempDir.resolve("acp-commit-peer");
         settingsService.updateRuntimeAgentLaunchCommand("qwen", AcpShellFixture.command(peer, "prompt-ok"), "test");
 
@@ -1018,7 +1019,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             var manager = new AcpProcessManager(settingsService, workspacePaths, runRepository, objectMapper,
                     event -> {}, launcher, Duration.ofSeconds(2));
             beans.autowireBean(manager);
-            UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+            UUID runId = UUID.fromString(createdData(submit(Map.of("ai_session_mode", "shared_run_session"))).path("run_id").asText());
             try {
                 assertNativePromptOrder(peer, worker, registration, processes, manager, runId);
             } finally {
@@ -1034,33 +1035,94 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var created = queue.findOwnedRun(worker, runId).orElseThrow().fence();
         assertTrue(preparation.prepare(created));
         var run = runRepository.findById(runId).orElseThrow();
-        var node = objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class).getNodes().getFirst();
-        var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
-                .nodeId(node.getId()).nodeKind("ai").attemptNo(1).build();
+        var flow = objectMapper.readValue(run.getFlowSnapshotJson(), FlowModel.class);
         var root = Path.of(run.getWorkspaceRoot());
         Path prompt = Files.writeString(root.resolve(".hgsdlc/fixture-prompt.md"), "Check this change.");
-        var request = new AcpRuntimePort.NodeTurnRequest(run, node, attempt, "qwen", root, prompt,
-                root.resolve(".hgsdlc/logs/agent.stdout.log"), root.resolve(".hgsdlc/logs/agent.stderr.log"),
-                "fixture-model", run.getAiSessionMode(), null, null, null, null, List.of(), Map.of(), "");
-
         var adapter = spy(new AcpRuntimeAdapter(manager, settingsService, objectMapper));
         doAnswer(call -> {
-            assertEquals(List.of("initialize", "session/new"), acpMethods(peer));
+            List<String> methods = acpMethods(peer);
+            assertTrue(List.of("session/new", "session/load").contains(methods.getLast()));
             assertEquals("RUNNING", runRepository.findById(runId).orElseThrow().getStatus().name());
-            assertEquals("fixture-session", jdbcTemplate.queryForObject(
-                    "SELECT agent_session_id FROM node_executions WHERE id = ?", String.class, attempt.getId()));
+            assertEquals("fixture-session", jdbcTemplate.queryForObject("""
+                    SELECT agent_session_id FROM node_executions WHERE run_id = ? AND status = 'RUNNING'
+                    """, String.class, runId));
             return call.callRealMethod();
         }).when(adapter).prompt(any());
+
         var starter = new OwnedAcpAttemptStart(adapter, nodeTransactions, preparation, checkpoints);
-        var started = new AtomicReference<OwnedAcpAttemptStart.StartedTurn>();
-        var dispatcher = new OwnedRunDispatcher(worker, queue, registration::acceptsWork, Runnable::run,
-                work -> started.set(starter.execute(work.fence(), request).orElseThrow()),
-                stopped -> fail("Run was not stopped"), processes.activities());
+        var executor = new ArrayDeque<Runnable>();
+        List<UUID> completed = new java.util.ArrayList<>();
+        var dispatcher = new OwnedRunDispatcher(worker, queue, registration::acceptsWork, executor::add, dispatch -> {
+            var work = dispatch.fence();
+            var node = flow.getNodes().stream().filter(candidate -> candidate.getId().equals(work.nodeId()))
+                    .findFirst().orElseThrow();
+            var current = runRepository.findById(runId).orElseThrow();
+            boolean firstNode = "build".equals(node.getId());
+            if (!firstNode) {
+                var drift = assertThrows(AcpRuntimeException.class, () -> manager.ensureRunProcess(
+                        current, "qwen", List.of(), Map.of(), "different-mcp", null));
+                assertEquals("ACP_SECTION_CONFIGURATION_CHANGED", drift.getErrorCode());
+            }
+            var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                    .nodeId(node.getId()).nodeKind("ai").attemptNo(1).build();
+            var request = new AcpRuntimePort.NodeTurnRequest(current, node, attempt, "qwen", root, prompt,
+                    root.resolve(".hgsdlc/logs/agent.stdout.log"), root.resolve(".hgsdlc/logs/agent.stderr.log"),
+                    "fixture-model", current.getAiSessionMode(), firstNode ? AcpSessionOperation.NEW_SESSION
+                            : AcpSessionOperation.LOAD_SESSION, current.getRunSessionId(), null, null, List.of(), Map.of(), "");
+            var result = starter.execute(work, request).orElseThrow();
+            assertEquals("end_turn", result.result().stopReason());
+            assertTrue(state.completeOwnedNode(result.work(), "on_success", null));
+            completed.add(result.work().attemptId());
+        }, stopped -> fail("Run was not stopped"), processes.activities(), steps::continuesOwnedAiSection);
 
         dispatcher.wake(runId);
-        assertEquals("end_turn", started.get().result().stopReason());
+        assertEquals(1, executor.size());
+        executor.removeFirst().run();
+        assertEquals(2, completed.size());
+        assertNotEquals(completed.getFirst(), completed.getLast());
+        assertEquals(1, executor.size());
+        assertEquals("complete", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
         assertEquals(List.of("initialize", "session/new", "qwen/status/session/tasks", "session/prompt",
+                "qwen/status/session/tasks", "session/load", "qwen/status/session/tasks", "session/prompt",
                 "qwen/status/session/tasks"), acpMethods(peer));
+    }
+
+    private String createNativeAdjacentAiFlow() throws Exception {
+        return createPublishedFlow("native-adjacent-ai", """
+                id: native-adjacent-ai
+                version: "1.0"
+                canonical_name: native-adjacent-ai@1.0
+                title: Native adjacent AI nodes
+                status: published
+                start_node_id: build
+                nodes:
+                  - id: build
+                    title: Build
+                    type: ai
+                    routing_type: static
+                    instruction: Prepare the change.
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success: {transition: verify}
+                    on_failure: {transition: complete}
+                  - id: verify
+                    title: Verify
+                    type: ai
+                    routing_type: static
+                    instruction: Verify the change.
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success: {transition: complete}
+                    on_failure: {transition: complete}
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """, "build").getCanonicalName();
     }
 
     private List<String> acpMethods(Path peer) throws Exception {

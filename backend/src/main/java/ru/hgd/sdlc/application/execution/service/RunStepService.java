@@ -344,6 +344,21 @@ public class RunStepService {
                 failure.getAuditEventType(), failure.getDetails(), new RunStateTxService.RetryLimit(retry.attempts(), usedRetries));
     }
 
+    /** The dispatcher retains its executor thread only after an ordinary transition between AI nodes. */
+    public boolean continuesOwnedAiSection(RunWork previous, RunWork next) {
+        if (previous.nodeId().equals(next.nodeId()) || next.resourceVersion() != previous.resourceVersion() + 2) {
+            return false;
+        }
+        var run = getRunEntity(next.runId());
+        if (run.getStatus() != RunStatus.QUEUED || run.getQueuedGateId() != null
+                || run.getResourceVersion() != next.resourceVersion()) {
+            return false;
+        }
+        FlowModel flow = parseFlowSnapshot(run);
+        return NodeKind.AI.equals(normalizeNodeKind(requireNode(flow, previous.nodeId())))
+                && NodeKind.AI.equals(normalizeNodeKind(requireNode(flow, next.nodeId())));
+    }
+
     private boolean isCurrentOwnedRun(RunWork work) {
         return workerQueue.findOwnedRun(new Identity(work.workerId(), work.incarnationId()), work.runId())
                 .filter(row -> row.status() == RunStatus.RUNNING && work.equals(row.fence())).isPresent();

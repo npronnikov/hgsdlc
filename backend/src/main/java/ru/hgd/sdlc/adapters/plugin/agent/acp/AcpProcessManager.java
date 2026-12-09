@@ -179,7 +179,13 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         if (unconfirmedStops.containsKey(runId)) throw unconfirmedStops.get(runId);
         AcpRunProcess existing = processes.get(runId);
         if (existing != null && existing.process().isAlive()) {
-            if (!existing.mcpConfigFingerprint().equals(fingerprint)) {
+            boolean sameMcp = existing.mcpConfigFingerprint().equals(fingerprint);
+            if (processLauncher.managedWorker() != null
+                    && (!sameMcp || !existing.codingAgent().equals(TextUtil.normalize(codingAgent)))) {
+                throw new AcpRuntimeException("ACP_SECTION_CONFIGURATION_CHANGED",
+                        "The ACP process configuration cannot change inside an AI section");
+            }
+            if (!sameMcp) {
                 removeAndDestroy(runId, AcpProcessStatus.STOPPED, "MCP configuration changed");
             } else {
                 existing.mark(AcpProcessStatus.IDLE, Instant.now());
