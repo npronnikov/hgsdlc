@@ -100,6 +100,10 @@ public class WorkerRegistrationSession {
         return phase == Phase.ACTIVE && checkWorkspace();
     }
 
+    public synchronized boolean canServeOwnedReads() {
+        return (phase == Phase.ACTIVE || phase == Phase.SHUTTING_DOWN) && checkWorkspace();
+    }
+
     public synchronized void beginShutdown() {
         if (phase != Phase.NEW && phase != Phase.LOST && checkWorkspace()) {
             phase = Phase.SHUTTING_DOWN;

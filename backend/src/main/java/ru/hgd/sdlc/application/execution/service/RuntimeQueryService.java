@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -76,6 +77,12 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final HumanApprovalContract approvalContract;
     private final AiClarificationGateService clarifications;
     private final JsonPayloads json;
+    private RunOwnerTreeReader ownerTreeReader;
+
+    @Autowired(required = false)
+    void setOwnerTreeReader(RunOwnerTreeReader ownerTreeReader) {
+        this.ownerTreeReader = ownerTreeReader;
+    }
 
     @Override
     @Transactional(readOnly = true)
@@ -390,6 +397,15 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     public RunCodeTreeResult findRunCodeTree(UUID runId, String path, User user) {
         authorizationService.requireRunView(runId, user);
         return runCodeViewService.listTree(runId, path);
+    }
+
+    @Override
+    public RunCodeTreeResult findRunCodeTree(UUID runId, String path, User user, String authorization) {
+        if (ownerTreeReader == null) {
+            return findRunCodeTree(runId, path, user);
+        }
+        authorizationService.requireRunView(runId, user);
+        return ownerTreeReader.read(runId, path, authorization);
     }
 
     @Override

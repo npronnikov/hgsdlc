@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import lombok.RequiredArgsConstructor;
 
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -856,9 +857,10 @@ public class RuntimeController {
     public RunTreeResponse runCodeTree(
             @PathVariable UUID runId,
             @RequestParam(name = "path", required = false) String path,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @AuthenticationPrincipal User user
     ) {
-        RunCodeTreeResult result = executionQueryUseCase.findRunCodeTree(runId, path, user);
+        RunCodeTreeResult result = executionQueryUseCase.findRunCodeTree(runId, path, user, authorization);
         return new RunTreeResponse(
                 result.workspaceReady(),
                 result.path(),

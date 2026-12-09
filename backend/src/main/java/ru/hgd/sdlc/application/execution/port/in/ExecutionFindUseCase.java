@@ -38,6 +38,8 @@ public interface ExecutionFindUseCase {
 
     RunCodeTreeResult findRunCodeTree(UUID runId, String path, User user);
 
+    RunCodeTreeResult findRunCodeTree(UUID runId, String path, User user, String authorization);
+
     RunCodeChangesResult findRunCodeChanges(UUID runId, User user);
 
     RunFileDiffResult findRunFileDiff(UUID runId, String path, User user);
