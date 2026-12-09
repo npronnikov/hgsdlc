@@ -3,20 +3,29 @@ package ru.hgd.sdlc.bootstrap;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.DefaultApplicationArguments;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpCapacityScheduler;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
 import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrap;
 import ru.hgd.sdlc.application.auth.initialize.SeedUserInitializer;
 import ru.hgd.sdlc.application.execution.RuntimeRecoveryInitializer;
+import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchWorker;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGatePollingWorker;
 import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitializer;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
         "hgsdlc.application.role=worker",
@@ -31,6 +40,22 @@ class WorkerRoleContextTest {
     @Qualifier("requestMappingHandlerMapping")
     RequestMappingHandlerMapping mappings;
 
+    @Autowired
+    RuntimeRecoveryInitializer recovery;
+
+    @SpyBean
+    RuntimeCommandService commands;
+
+    @MockBean
+    ExternalGatePollingWorker gates;
+
+    @Test
+    void splitWorkerDoesNotRunGlobalStartupRecovery() {
+        recovery.run(new DefaultApplicationArguments());
+        verify(commands, never()).recoverActiveRuns();
+        verify(gates, never()).recoverAfterRestart();
+    }
+
     @Test
     void workerStartsRuntimeWithoutPublicRoutesOrDataSeeders() {
         assertThat(context.getBeansOfType(RuntimeRecoveryInitializer.class)).hasSize(1);
@@ -38,6 +63,8 @@ class WorkerRoleContextTest {
         assertThat(context.getBeansOfType(ScheduledTaskHolder.class).values())
                 .anySatisfy(holder -> assertThat(holder.getScheduledTasks()).isNotEmpty());
         assertThat(context.getBeansOfType(AcpProcessSweeper.class)).hasSize(1);
+        assertThat(context.getBeansOfType(AcpCapacityScheduler.class)).isEmpty();
+        assertThat(context.getBeansOfType(ExternalGateDispatchWorker.class)).isEmpty();
         assertThat(context.getBeansOfType(ProcessExecutionPort.class)).hasSize(1);
         assertThat(context.getBeansOfType(SeedUserInitializer.class)).isEmpty();
         assertThat(context.getBeansOfType(InitialAdminBootstrap.class)).isEmpty();

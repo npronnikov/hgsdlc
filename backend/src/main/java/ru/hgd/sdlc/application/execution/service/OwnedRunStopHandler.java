@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /** Processes Stop on the worker's control executor, independently of its Run slots. */
 public final class OwnedRunStopHandler implements Consumer<RunWork> {
@@ -24,10 +25,17 @@ public final class OwnedRunStopHandler implements Consumer<RunWork> {
     private final AcpProcessLifecyclePort acp;
     private final OwnedRunStopService stops;
     private final Duration timeout;
+    private final Predicate<RunWork> currentStop;
     private final Set<UUID> pending = ConcurrentHashMap.newKeySet();
 
     public OwnedRunStopHandler(Executor controlExecutor, RunStopProcessPort processes,
             AcpProcessLifecyclePort acp, OwnedRunStopService stops, Duration timeout) {
+        this(controlExecutor, processes, acp, stops, timeout, work -> true);
+    }
+
+    public OwnedRunStopHandler(Executor controlExecutor, RunStopProcessPort processes,
+            AcpProcessLifecyclePort acp, OwnedRunStopService stops, Duration timeout, Predicate<RunWork> currentStop) {
+        this.currentStop = currentStop;
         this.controlExecutor = controlExecutor;
         this.processes = processes;
         this.acp = acp;
@@ -50,7 +58,7 @@ public final class OwnedRunStopHandler implements Consumer<RunWork> {
 
     private void finish(RunWork work) {
         try {
-            if (processes.stopAndConfirm(work, timeout)) {
+            if (currentStop.test(work) && processes.stopAndConfirm(work, timeout)) {
                 // ACP may still update its local marker and persisted process status during cleanup.
                 acp.stop(work.runId(), "run cancelled");
                 stops.finishStop(work);

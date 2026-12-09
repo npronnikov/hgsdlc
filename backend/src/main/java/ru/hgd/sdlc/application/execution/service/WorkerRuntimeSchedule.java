@@ -20,6 +20,7 @@ public class WorkerRuntimeSchedule {
         HEARTBEAT("heartbeat-interval", 60),
         QUEUE_POLL("queue-poll-interval", 30),
         STALE_AFTER("heartbeat-stale-after", 120),
+        SETTINGS_POLL("settings-poll-interval", 60),
         ROUTE_REFRESH("registry-refresh-interval", 60);
 
         private final String key;
@@ -44,9 +45,21 @@ public class WorkerRuntimeSchedule {
 
     public void registerWorkerTasks(ScheduledTaskRegistrar tasks, WorkerRegistrationSession session,
             OwnedRunDispatcher dispatcher) {
+        registerWorkerTasks(tasks, session, dispatcher, null);
+    }
+
+    public void registerWorkerTasks(ScheduledTaskRegistrar tasks, WorkerRegistrationSession session,
+            OwnedRunDispatcher dispatcher, Runnable checkReadiness) {
         tasks.addTriggerTask(session::heartbeat, delayAfterCompletion(Interval.HEARTBEAT));
         tasks.addTriggerTask(() -> dispatcher.poll(PAGE_SIZE), delayAfterCompletion(Interval.QUEUE_POLL));
         tasks.addTriggerTask(this::sweepStaleHeartbeats, delayAfterCompletion(Interval.HEARTBEAT));
+        if (checkReadiness != null) {
+            tasks.addTriggerTask(checkReadiness, delayAfterCompletion(Interval.SETTINGS_POLL));
+        }
+    }
+
+    public static Duration heartbeatStaleAfter(SystemSettingStore settings) {
+        return interval(settings, Interval.STALE_AFTER);
     }
 
     public void registerRouteRefresh(ScheduledTaskRegistrar tasks) {
@@ -63,7 +76,7 @@ public class WorkerRuntimeSchedule {
     }
 
     private void sweepStaleHeartbeats() {
-        Duration staleAfter = interval(Interval.STALE_AFTER);
+        Duration staleAfter = heartbeatStaleAfter(settings);
         String cursor = null;
         while (true) {
             var stale = registry.findStaleHeartbeats(staleAfter, cursor, PAGE_SIZE);
@@ -78,10 +91,10 @@ public class WorkerRuntimeSchedule {
     private Trigger delayAfterCompletion(Interval timer) {
         return context -> context.lastCompletion() == null
                 ? context.getClock().instant()
-                : context.lastCompletion().plus(interval(timer));
+                : context.lastCompletion().plus(interval(settings, timer));
     }
 
-    private Duration interval(Interval timer) {
+    private static Duration interval(SystemSettingStore settings, Interval timer) {
         try {
             return settings.findSetting(timer.key)
                     .map(SystemSetting::getSettingValue)

@@ -67,8 +67,13 @@ class ApiRoleContextTest {
         assertThat(context.getBeansOfType(RunWorkspaceCleanupJob.class)).isEmpty();
         assertThat(context.getBeansOfType(ServerMetricSamplerJob.class)).isEmpty();
         assertThat(context.getBeansOfType(RuntimeExecutorSizing.class)).isEmpty();
-        assertThat(context.getBeansOfType(ScheduledTaskHolder.class).values())
-                .allSatisfy(holder -> assertThat(holder.getScheduledTasks()).isEmpty());
+        assertThat(context.getBeansOfType(ScheduledTaskHolder.class)).allSatisfy((name, holder) -> {
+            if ("workerOwnerRouteRefresh".equals(name)) {
+                assertThat(holder.getScheduledTasks()).hasSize(1);
+            } else {
+                assertThat(holder.getScheduledTasks()).isEmpty();
+            }
+        }).containsKey("workerOwnerRouteRefresh");
         assertThat(context.getBean(RuntimeStartupAdmission.class).isReady()).isFalse();
         assertThat(context.getBean("applicationTaskExecutor")).isInstanceOf(AsyncTaskExecutor.class);
         assertThat(context.getBeansOfType(StaticFrontendController.class)).isEmpty();

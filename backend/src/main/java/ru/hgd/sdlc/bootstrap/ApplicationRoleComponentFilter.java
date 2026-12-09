@@ -17,6 +17,7 @@ import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.service.RuntimeExecutorSizing;
 import ru.hgd.sdlc.application.externalgate.service.ExternalAdapterSecretCleanupJob;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchWorker;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGatePollingWorker;
 import ru.hgd.sdlc.application.publication.PublicationPrPollService;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
 import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitializer;
@@ -45,6 +46,15 @@ final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAwa
             RuntimeSchedulingConfig.class.getName(),
             ServerMetricSamplerJob.class.getName());
 
+    // These jobs read or mutate Runs globally. Owned dispatch replaces ACP promotion, and the
+    // other jobs need their own owner/leader scopes before they can run in a managed worker.
+    private static final Set<String> GLOBAL_RUN_JOBS = Set.of(
+            AcpCapacityScheduler.class.getName(),
+            ExternalGateDispatchWorker.class.getName(),
+            ExternalGatePollingWorker.class.getName(),
+            RunScheduleDispatchJob.class.getName(),
+            RunWorkspaceCleanupJob.class.getName());
+
     private ApplicationRole role;
 
     @Override
@@ -64,7 +74,7 @@ final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAwa
         if (role == ApplicationRole.API) {
             return RUNTIME_BACKGROUND_COMPONENTS.contains(name);
         }
-        return PUBLIC_INITIALIZERS.contains(name)
+        return GLOBAL_RUN_JOBS.contains(name) || PUBLIC_INITIALIZERS.contains(name)
                 || (name.startsWith(PUBLIC_REST_PACKAGE)
                         && reader.getAnnotationMetadata().isAnnotated(Controller.class.getName()));
     }

@@ -1,0 +1,186 @@
+package ru.hgd.sdlc.bootstrap;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import ru.hgd.sdlc.adapters.plugin.shared.ExitEvidence;
+import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicket;
+import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
+import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
+import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.DispatchableRun;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.DispatchableRun.Stage;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Entry;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
+import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
+import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
+import ru.hgd.sdlc.application.execution.service.RunPublishService;
+import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.domain.settings.SystemSetting;
+
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class WorkerRuntimeCompositionTest {
+    private static final URI ENDPOINT = URI.create("http://worker-0:8080");
+    private static final String PROFILE = "qwen";
+    private static final String REVISION_SETTING = "_internal.settings_revision";
+
+    @TempDir
+    Path volume;
+
+    @Test
+    void startsWithExclusiveLeaseAndWaitsForSettingsBeforeDispatchingOwnedRuns() throws Exception {
+        var identity = new Identity("worker-0", UUID.randomUUID());
+        var volumeId = UUID.randomUUID();
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), volumeId.toString());
+        var registry = mock(WorkerRegistryRepository.class);
+        var queue = mock(RunWorkerQueueRepository.class);
+        var settings = mock(SystemSettingStore.class);
+        var startupRecovery = mock(OwnedRunStartupRecovery.class);
+        var platform = mock(ManagedProcessController.PlatformProcessGroups.class);
+        when(settings.getAcpMaxLiveProcesses()).thenReturn(2);
+        when(settings.findSetting(REVISION_SETTING)).thenReturn(setting("17"));
+        when(registry.insertStarting(any())).thenReturn(true);
+        when(registry.markReady(identity, 17)).thenReturn(true);
+        when(startupRecovery.reconcileBeforeReady(identity)).thenReturn(true);
+        var registration = new Registration(identity, ENDPOINT, volume.toRealPath().toString(), PROFILE, 2);
+        var applied = new AtomicLong(-1);
+        when(registry.findByWorkerId(identity.workerId())).thenAnswer(call -> Optional.of(
+                new Entry(registration, State.STARTING, Instant.now(), applied.get(), false, false, null)));
+        try (var lease = WorkerWorkspaceLease.acquire(volume, volumeId, identity.workerId());
+                var controls = new WorkerRuntimeConfiguration().workerControlExecutor()) {
+            var tickets = new LaunchTicketStore(lease.launchDirectory(), volumeId, identity.workerId(), new ObjectMapper());
+            var previous = new LaunchTicket(volumeId, identity.workerId(), UUID.randomUUID(), UUID.randomUUID(),
+                    UUID.randomUUID(), volume.toRealPath(), null, null);
+            tickets.persist(previous);
+            when(platform.stopAndConfirm(eq(previous), any())).thenReturn(new ExitEvidence(true, ""));
+            var processes = new WorkerRunProcesses(lease, volumeId, identity, new ManagedProcessController(tickets, platform));
+            var resources = new WorkerProcessConfiguration.WorkerProcessResources(volume.toRealPath(), lease, processes);
+            var wiring = new WorkerRuntimeConfiguration();
+            var session = wiring.workerRegistrationSession(resources, ENDPOINT, PROFILE, registry, settings);
+            var lifecycle = wiring.workerRuntimeLifecycle(session, processes, startupRecovery, registry, settings);
+            var tasks = new ArrayDeque<Runnable>();
+            var workspace = mock(OwnedRunWorkspacePreparation.class);
+            var steps = mock(RunStepService.class);
+            var acpStart = mock(OwnedAcpAttemptStart.class);
+            var clarification = mock(OwnedAcpClarification.class);
+            var publish = mock(RunPublishService.class);
+            var acp = mock(AcpProcessLifecyclePort.class);
+            var stops = mock(OwnedRunStopService.class);
+            var activities = new WorkerProcessConfiguration().workerRunActivities(processes);
+            assertThat(activities).isSameAs(processes.activities());
+            var dispatcher = wiring.ownedRunDispatcher(session, queue, tasks::add, processes, workspace, steps,
+                    acpStart, clarification, publish, acp, stops, controls, activities);
+            var created = dispatch(identity, queue, Stage.CREATED);
+
+            lifecycle.run(null);
+            dispatcher.wake(created.runId());
+            assertThat(tasks).isEmpty();
+            assertThat(tickets.readAll()).isEmpty();
+            verify(startupRecovery, never()).reconcileBeforeReady(any());
+            verify(registry, never()).markReady(any(), eq(17L));
+
+            applied.set(17);
+            lifecycle.publishReadyIfSettingsApplied();
+            var startup = inOrder(registry, platform, startupRecovery);
+            startup.verify(registry).insertStarting(registration);
+            startup.verify(platform).stopAndConfirm(eq(previous), any());
+            startup.verify(startupRecovery).reconcileBeforeReady(identity);
+            startup.verify(registry).markReady(identity, 17);
+
+            var queued = dispatch(identity, queue, Stage.QUEUED);
+            var publishing = dispatch(identity, queue, Stage.WAITING_PUBLISH);
+            for (RunWork work : new RunWork[] {created, queued, publishing}) {
+                dispatcher.wake(work.runId());
+                tasks.remove().run();
+            }
+            verify(workspace).prepare(created);
+            verify(steps).processOwnedExecutionStep(queued, acpStart, clarification);
+            verify(publish).publishOwned(publishing);
+
+            var stopping = dispatch(identity, queue, Stage.STOPPING);
+            when(queue.findOwnedRun(identity, stopping.runId())).thenReturn(Optional.of(
+                    new RunWorkerQueueRepository.OwnedRun(stopping, ru.hgd.sdlc.domain.execution.RunStatus.STOPPING)));
+            dispatcher.wake(stopping.runId());
+            await().atMost(2, TimeUnit.SECONDS).untilAsserted(() -> verify(stops).finishStop(stopping));
+            assertThatThrownBy(() -> processes.activities().enterWriter(stopping.runId()))
+                    .isInstanceOf(IllegalStateException.class);
+            assertThat(tasks).isEmpty();
+
+            lifecycle.beginDrain();
+            verify(registry).beginDrain(identity);
+            assertThat(session.acceptsWork()).isFalse();
+            assertThat(session.canAccessOwnedWorkspace()).isTrue();
+        }
+    }
+
+    @Test
+    void managedWorkerFailsBootIfTheMountedWorkspaceDoesNotMatch() throws Exception {
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), UUID.randomUUID().toString());
+        new ApplicationContextRunner().withUserConfiguration(WorkerProcessConfiguration.class)
+                .withBean(ObjectMapper.class, ObjectMapper::new)
+                .withPropertyValues("hgsdlc.application.role=worker", "hgsdlc.worker.enabled=true",
+                        "hgsdlc.worker.id=worker-0", "hgsdlc.worker.workspace-root=" + volume,
+                        "hgsdlc.worker.workspace-volume-id=" + UUID.randomUUID(),
+                        "hgsdlc.worker.process-cgroup=" + volume)
+                .run(context -> assertThat(context.getStartupFailure())
+                        .hasRootCauseMessage("Worker workspace volume ID does not match the configured volume"));
+    }
+
+    @Test
+    void apiPlacementRequiresTheCurrentRevisionAndHonorsWorkerFreshnessSetting() {
+        var settings = mock(SystemSettingStore.class);
+        var requirements = new OwnedRunApiConfiguration().ownedPlacementRequirements(PROFILE, settings);
+        assertThatThrownBy(requirements::current).isInstanceOf(RunWorkerUnavailableException.class);
+        when(settings.findSetting(REVISION_SETTING)).thenReturn(setting("17")).thenReturn(setting("18"));
+        when(settings.findSetting("runtime.worker.heartbeat-stale-after")).thenReturn(setting("37s"));
+        var first = requirements.current();
+        assertThat(first.profileKey()).isEqualTo(PROFILE);
+        assertThat(first.heartbeatTimeout()).isEqualTo(Duration.ofSeconds(37));
+        assertThat(first.settingsRevision()).isEqualTo(17);
+        assertThat(requirements.current().settingsRevision()).isEqualTo(18);
+    }
+
+    private RunWork dispatch(Identity identity, RunWorkerQueueRepository queue, Stage stage) {
+        var work = new RunWork(UUID.randomUUID(), identity.workerId(), identity.incarnationId(), 1, "build", null);
+        when(queue.findDispatchable(identity, work.runId())).thenReturn(Optional.of(new DispatchableRun(work, stage)));
+        return work;
+    }
+
+    private Optional<SystemSetting> setting(String value) {
+        return Optional.of(SystemSetting.builder().settingValue(value).build());
+    }
+}

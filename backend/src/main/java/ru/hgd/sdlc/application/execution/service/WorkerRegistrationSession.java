@@ -105,7 +105,11 @@ public class WorkerRegistrationSession {
     }
 
     public synchronized void beginShutdown() {
-        if (phase != Phase.NEW && phase != Phase.LOST && checkWorkspace()) {
+        if (phase == Phase.STARTING) {
+            phase = Phase.LOST;
+            return;
+        }
+        if (phase == Phase.ACTIVE && checkWorkspace()) {
             phase = Phase.SHUTTING_DOWN;
             registry.beginDrain(identity());
         }
