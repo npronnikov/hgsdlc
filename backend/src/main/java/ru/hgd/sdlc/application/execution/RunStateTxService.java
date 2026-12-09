@@ -1345,12 +1345,23 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void releaseRunRetryReservation(UUID runId) {
-        runRepository.findById(runId).ifPresent(run -> {
-            if (run.getStatus() == RunStatus.FAILED && run.getExternalGateRetryReservedAt() != null) {
-                run.setExternalGateRetryReservedAt(null);
-                runRepository.save(run);
-            }
-        });
+        runRepository.findById(runId).ifPresent(this::clearFailedRunRetryReservation);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean releaseOwnedRetryReservation(RunWork work) {
+        if (!workerQueue.lockForTransition(work, RunStatus.FAILED)) {
+            return false;
+        }
+        clearFailedRunRetryReservation(getRun(work.runId()));
+        return true;
+    }
+
+    private void clearFailedRunRetryReservation(RunEntity run) {
+        if (run.getStatus() == RunStatus.FAILED && run.getExternalGateRetryReservedAt() != null) {
+            run.setExternalGateRetryReservedAt(null);
+            runRepository.save(run);
+        }
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

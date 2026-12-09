@@ -122,7 +122,8 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
                 FROM runs r
                 JOIN run_workers w ON w.worker_id = r.worker_id
                 WHERE r.worker_id = :workerId AND w.incarnation_id = :incarnationId AND w.state = 'STARTING'
-                  AND r.status IN ('RUNNING', 'STOPPING', 'WAITING_PUBLISH')
+                  AND (r.status IN ('RUNNING', 'STOPPING', 'WAITING_PUBLISH')
+                       OR (r.status = 'FAILED' AND r.external_gate_retry_reserved_at IS NOT NULL))
                   AND (CAST(:afterRunId AS uuid) IS NULL OR r.id > :afterRunId)
                 ORDER BY r.id
                 LIMIT :limit

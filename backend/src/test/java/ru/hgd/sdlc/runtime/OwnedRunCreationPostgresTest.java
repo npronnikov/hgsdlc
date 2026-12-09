@@ -87,6 +87,7 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
@@ -2200,6 +2201,30 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 .contentType("application/json").content(submission.toString()));
     }
 
+    @Test
+    void startupClearsOnlyTheReplacementWorkersInterruptedRetryReservations() throws Exception {
+        var firstWorker = registerWorker("worker-1", "compatible", 17);
+        UUID firstRun = UUID.fromString(createdData(submit()).path("run_id").asText());
+        jdbcTemplate.update("UPDATE runs SET status = 'FAILED' WHERE id = ?", firstRun);
+        assertTrue(registry.beginDrain(firstWorker));
+        var otherWorker = registerWorker("worker-2", "compatible", 17);
+        UUID otherRun = UUID.fromString(createdData(submit(Map.of(), UUID.randomUUID().toString())).path("run_id").asText());
+        assertEquals(firstWorker.workerId(), queue.findOwner(firstRun).orElseThrow());
+        assertEquals(otherWorker.workerId(), queue.findOwner(otherRun).orElseThrow());
+        jdbcTemplate.update("""
+                UPDATE runs SET status = 'FAILED', external_gate_retry_reserved_at = now() WHERE id IN (?, ?)
+                """, firstRun, otherRun);
+
+        var replacement = startOwnedInputWorker(firstWorker);
+        assertTrue(startupRecovery.reconcileBeforeReady(replacement));
+        var interrupted = runRepository.findById(firstRun).orElseThrow();
+        var foreign = runRepository.findById(otherRun).orElseThrow();
+        assertEquals(RunStatus.FAILED, interrupted.getStatus());
+        assertEquals(RunStatus.FAILED, foreign.getStatus());
+        assertNull(interrupted.getExternalGateRetryReservedAt());
+        assertNotNull(foreign.getExternalGateRetryReservedAt());
+    }
+
     private Identity replaceOwnedInputWorker(Identity worker) {
         var replacement = startOwnedInputWorker(worker);
         assertTrue(registry.markReady(replacement, 17));
@@ -2789,6 +2814,10 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private ResultActions submit(Map<String, Object> options) throws Exception {
+        return submit(options, key);
+    }
+
+    private ResultActions submit(Map<String, Object> options, String requestKey) throws Exception {
         var body = new LinkedHashMap<String, Object>(Map.of(
                 "project_id", projectId,
                 "flow_canonical_name", flow,
@@ -2802,7 +2831,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         body.putAll(options);
         return mockMvc.perform(post("/api/runs")
                 .header("Authorization", "Bearer " + token)
-                .header("Idempotency-Key", key)
+                .header("Idempotency-Key", requestKey)
                 .contentType("application/json")
                 .content(objectMapper.writeValueAsBytes(body)));
     }

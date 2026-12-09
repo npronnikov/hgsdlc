@@ -28,6 +28,7 @@ public class OwnedRunStartupRecovery {
             var runs = queue.findInterruptedRuns(worker, afterRunId, PAGE_SIZE);
             for (var run : runs) {
                 boolean reconciled = switch (run.status()) {
+                    case FAILED -> state.releaseOwnedRetryReservation(run.fence());
                     case WAITING_PUBLISH -> publish.interruptOwnedPublish(run.fence());
                     case STOPPING -> gateInputTransitions.finishStop(run.fence(), gateInputs.observeForStop(run.fence()));
                     default -> state.reconcileInterruptedOwnedExecution(run.fence(), run.status());
