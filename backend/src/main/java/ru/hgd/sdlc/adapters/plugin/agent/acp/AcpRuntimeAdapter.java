@@ -5,6 +5,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
+import ru.hgd.sdlc.application.execution.acp.AcpPreparedTurn;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Component
 @Profile("!e2e")
@@ -59,7 +61,7 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
     @Override
     public AcpTurnResult executeNodeTurn(NodeTurnRequest request) {
         int maxAttempts = Math.max(1, sessionResumeProperties.getMaxAttempts());
-        java.util.concurrent.atomic.AtomicReference<String> sessionIdRef = new java.util.concurrent.atomic.AtomicReference<>(
+        AtomicReference<String> sessionIdRef = new AtomicReference<>(
                 ru.hgd.sdlc.domain.shared.util.TextUtil.trimToNull(request.sessionId())
         );
         AcpSessionOperation operation = request.sessionOperation();
@@ -99,11 +101,21 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
 
     // attempt-логика одной попытки; sessionIdRef фиксирует id сразу после создания,
     // чтобы сбой промпта не потерял сессию для повторной попытки
-    AcpTurnResult executeNodeTurnOnce(
-            NodeTurnRequest request,
-            AcpSessionOperation operation,
-            java.util.concurrent.atomic.AtomicReference<String> sessionIdRef
-    ) {
+    AcpTurnResult executeNodeTurnOnce(NodeTurnRequest request, AcpSessionOperation operation,
+            AtomicReference<String> sessionIdRef) {
+        try (var prepared = prepareNodeTurn(request, operation, sessionIdRef, false)) {
+            return prompt(prepared);
+        }
+    }
+
+    @Override
+    public AcpPreparedTurn prepareNodeTurn(NodeTurnRequest request) {
+        return prepareNodeTurn(request, request.sessionOperation(),
+                new AtomicReference<>(TextUtil.trimToNull(request.sessionId())), true);
+    }
+
+    private AcpPreparedTurn prepareNodeTurn(NodeTurnRequest request, AcpSessionOperation operation,
+            AtomicReference<String> sessionIdRef, boolean checkTrackedProcess) {
         AcpRunProcess process = processManager.ensureRunProcess(
                 request.run(),
                 request.codingAgent(),
@@ -134,43 +146,57 @@ public class AcpRuntimeAdapter implements AcpRuntimePort {
                     nodeTurnTimeout(request)
             );
             String prompt = isReplyTurn(request) ? request.clarificationTurn().reply() : readPrompt(request);
-            try (AcpFileLogTurnListener listener = new AcpFileLogTurnListener(
-                    AcpTurnPolicy.AI_NODE,
-                    request.stdoutPath(),
-                    objectMapper,
-                    isReplyTurn(request)
-            )) {
+            return new AcpPreparedTurn(session.sessionId(), modelSelection,
+                    () -> sendNodePrompt(request, process, session.sessionId(), modelSelection, prompt, checkTrackedProcess),
+                    () -> flushNodeStderr(request, connection));
+        } catch (RuntimeException failure) {
+            flushNodeStderr(request, connection);
+            throw failure;
+        }
+    }
+
+    private AcpTurnResult sendNodePrompt(NodeTurnRequest request, AcpRunProcess process, String sessionId,
+            AcpModelSelection modelSelection, String prompt, boolean checkTrackedProcess) {
+        if (checkTrackedProcess && !processManager.beginPreparedPrompt(process)) {
+            throw new AcpRuntimeException("ACP_PREPARED_PROCESS_REVOKED", "ACP process changed before prompt");
+        }
+        try (AcpFileLogTurnListener listener = new AcpFileLogTurnListener(
+                AcpTurnPolicy.AI_NODE,
+                request.stdoutPath(),
+                objectMapper,
+                isReplyTurn(request)
+        )) {
+            if (!checkTrackedProcess) {
                 processManager.markStatus(request.run().getId(), AcpProcessStatus.ACTIVE);
-                Duration promptTimeout = nodeTurnTimeout(request);
-                AcpClientSideConnection.PromptTurnResult promptResult = request.readOnlyRoots().isEmpty() ? connection.prompt(
-                        session.sessionId(),
-                        prompt,
-                        AcpTurnPolicy.AI_NODE,
-                        listener,
-                        promptTimeout
-                ) : connection.prompt(session.sessionId(), prompt, AcpTurnPolicy.AI_NODE, listener,
-                        promptTimeout, request.readOnlyRoots());
-                listener.done(promptResult.stopReason());
-                return new AcpTurnResult(
-                        session.sessionId(),
-                        modelSelection,
-                        promptResult.stopReason(),
-                        promptResult.text()
-                );
-            } catch (RuntimeException ex) {
-                if (isTimeout(ex) || ex instanceof AcpRuntimeException acp && acp.getErrorCode().startsWith("ACP_COMPLETION_")) {
+            }
+            Duration promptTimeout = nodeTurnTimeout(request);
+            AcpClientSideConnection connection = process.connection();
+            AcpClientSideConnection.PromptTurnResult promptResult = request.readOnlyRoots().isEmpty()
+                    ? connection.prompt(sessionId, prompt, AcpTurnPolicy.AI_NODE, listener, promptTimeout)
+                    : connection.prompt(sessionId, prompt, AcpTurnPolicy.AI_NODE, listener,
+                            promptTimeout, request.readOnlyRoots());
+            listener.done(promptResult.stopReason());
+            return new AcpTurnResult(sessionId, modelSelection, promptResult.stopReason(), promptResult.text());
+        } catch (RuntimeException ex) {
+            if (isTimeout(ex) || ex instanceof AcpRuntimeException acp && acp.getErrorCode().startsWith("ACP_COMPLETION_")) {
+                if (checkTrackedProcess) {
+                    processManager.stopPreparedProcess(process, "ACP attempt completion failed");
+                } else {
                     processManager.stop(request.run().getId(), "ACP attempt completion failed");
                 }
-                throw ex;
-            } finally {
+            }
+            throw ex;
+        } finally {
+            if (checkTrackedProcess) {
+                processManager.finishPreparedPrompt(process);
+            } else {
                 processManager.markStatus(request.run().getId(), AcpProcessStatus.IDLE);
             }
-        } finally {
-            // covers spawn-of-session/model/prompt failures alike; take-and-clear gives
-            // each node attempt its own stderr window in agent.stderr.log
-            String stderrTail = connection.takeStderrTail();
-            AcpStderrLogWriter.write(request.stderrPath(), stderrTail, isReplyTurn(request));
         }
+    }
+
+    private void flushNodeStderr(NodeTurnRequest request, AcpClientSideConnection connection) {
+        AcpStderrLogWriter.write(request.stderrPath(), connection.takeStderrTail(), isReplyTurn(request));
     }
 
     @Override

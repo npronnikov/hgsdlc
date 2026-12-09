@@ -112,6 +112,61 @@ class AcpRuntimeAdapterTest {
     }
 
     @Test
+    void preparedTurnExposesSessionAndModelBeforeSendingThePrompt() throws Exception {
+        AcpProcessManager manager = Mockito.mock(AcpProcessManager.class);
+        var adapter = new AcpRuntimeAdapter(manager, settingsService(), new ObjectMapper());
+        var connection = Mockito.mock(AcpClientSideConnection.class);
+        var run = RunEntity.builder().id(UUID.randomUUID()).modelResolutionJson("{}").build();
+        var process = runProcess(run, connection);
+        Path promptPath = Files.writeString(tempDir.resolve("prompt.md"), "do work");
+        var request = new AcpRuntimePort.NodeTurnRequest(run, null, null, "qwen", tempDir, promptPath,
+                tempDir.resolve("stdout.log"), null, "model-a", null, null, null, null, null, List.of(), Map.of(), "");
+        Mockito.when(manager.ensureRunProcess(run, "qwen", List.of(), Map.of(), "", null)).thenReturn(process);
+        Mockito.when(connection.newSession(tempDir, Duration.ofSeconds(30))).thenReturn(
+                new AcpClientSideConnection.SessionResult("session-1",
+                        new AcpClientSideConnection.SessionModelState(
+                                List.of(new AcpClientSideConnection.ModelInfo("model-a", "Model A", null)), "model-a")));
+        Mockito.when(manager.beginPreparedPrompt(process)).thenReturn(true);
+        Mockito.when(connection.prompt(Mockito.eq("session-1"), Mockito.eq("do work"),
+                Mockito.eq(AcpTurnPolicy.AI_NODE), Mockito.any(AcpTurnListener.class), Mockito.eq(Duration.ofSeconds(30))))
+                .thenReturn(new AcpClientSideConnection.PromptTurnResult("end_turn", "ok"));
+
+        try (var prepared = adapter.prepareNodeTurn(request)) {
+            Assertions.assertEquals("session-1", prepared.sessionId());
+            Assertions.assertEquals("model-a", prepared.modelSelection().effectiveModel());
+            Mockito.verify(connection).newSession(tempDir, Duration.ofSeconds(30));
+            Mockito.verifyNoMoreInteractions(connection);
+            Mockito.verify(manager, Mockito.never()).beginPreparedPrompt(process);
+
+            Assertions.assertEquals("ok", adapter.prompt(prepared).text());
+            Assertions.assertThrows(AcpRuntimeException.class, () -> adapter.prompt(prepared));
+        }
+        Mockito.verify(connection, Mockito.times(1)).prompt(Mockito.eq("session-1"), Mockito.eq("do work"),
+                Mockito.eq(AcpTurnPolicy.AI_NODE), Mockito.any(AcpTurnListener.class), Mockito.eq(Duration.ofSeconds(30)));
+    }
+
+    @Test
+    void preparedTurnDoesNotPromptAfterTheProcessWasRevoked() throws Exception {
+        AcpProcessManager manager = Mockito.mock(AcpProcessManager.class);
+        var adapter = new AcpRuntimeAdapter(manager, settingsService(), new ObjectMapper());
+        var connection = Mockito.mock(AcpClientSideConnection.class);
+        var run = RunEntity.builder().id(UUID.randomUUID()).build();
+        var process = runProcess(run, connection);
+        Path promptPath = Files.writeString(tempDir.resolve("prompt.md"), "do work");
+        var request = new AcpRuntimePort.NodeTurnRequest(run, null, null, "claude", tempDir, promptPath,
+                tempDir.resolve("stdout.log"), null, null, null, null, null, null, null, List.of(), Map.of(), "");
+        Mockito.when(manager.ensureRunProcess(run, "claude", List.of(), Map.of(), "", null)).thenReturn(process);
+        Mockito.when(connection.newSession(tempDir, Duration.ofSeconds(30)))
+                .thenReturn(new AcpClientSideConnection.SessionResult("session-1", null));
+
+        try (var prepared = adapter.prepareNodeTurn(request)) {
+            Mockito.verify(connection).newSession(tempDir, Duration.ofSeconds(30));
+            Assertions.assertThrows(AcpRuntimeException.class, () -> adapter.prompt(prepared));
+            Mockito.verifyNoMoreInteractions(connection);
+        }
+    }
+
+    @Test
     void judgeTurnPassesReadOnlyRootsToConnection() throws Exception {
         AcpProcessManager processManager = Mockito.mock(AcpProcessManager.class);
         AcpRuntimeAdapter adapter = new AcpRuntimeAdapter(processManager, settingsService(), new ObjectMapper());

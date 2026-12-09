@@ -2,6 +2,7 @@ package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.execution.acp.AcpPreparedTurn;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
@@ -52,6 +53,15 @@ public class StubAcpRuntimeAdapter implements AcpRuntimePort {
     private static final String STUB_SESSION_ID = "e2e-stub-session";
     private static final String CLARIFICATION_SCENARIO = "E2E_SCENARIO_TWO_CLARIFICATIONS";
     private final ConcurrentMap<UUID, String> firstClarificationAnswers = new ConcurrentHashMap<>();
+
+    @Override
+    public AcpPreparedTurn prepareNodeTurn(NodeTurnRequest request) {
+        String instruction = request.node().getInstruction();
+        String session = instruction != null && CLARIFICATION_SCENARIO.equals(instruction.strip())
+                ? STUB_SESSION_ID + "-" + request.execution().getId()
+                : STUB_SESSION_ID;
+        return new AcpPreparedTurn(session, null, () -> executeNodeTurn(request), () -> {});
+    }
 
     @Override
     public AcpTurnResult executeNodeTurn(NodeTurnRequest request) {

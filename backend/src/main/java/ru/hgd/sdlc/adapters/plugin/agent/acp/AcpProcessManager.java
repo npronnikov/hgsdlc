@@ -525,6 +525,35 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         return List.copyOf(processes.values());
     }
 
+    synchronized boolean beginPreparedPrompt(AcpRunProcess process) {
+        UUID runId = process.runId();
+        if (processes.get(runId) != process || !process.process().isAlive()
+                || process.connection().hasFailed() || unconfirmedStops.containsKey(runId)) {
+            return false;
+        }
+        markStatus(runId, AcpProcessStatus.ACTIVE);
+        return true;
+    }
+
+    synchronized void finishPreparedPrompt(AcpRunProcess process) {
+        if (processes.get(process.runId()) == process) {
+            markStatus(process.runId(), AcpProcessStatus.IDLE);
+        }
+    }
+
+    void stopPreparedProcess(AcpRunProcess expected, String reason) {
+        AcpRunProcess stopped;
+        synchronized (this) {
+            if (processes.get(expected.runId()) != expected) {
+                return;
+            }
+            stopped = removeAndDestroy(expected.runId(), AcpProcessStatus.STOPPED, reason);
+        }
+        if (stopped != null) {
+            publishSlotFreed();
+        }
+    }
+
     synchronized void markStatus(UUID runId, AcpProcessStatus status) {
         AcpRunProcess process = processes.get(runId);
         if (process == null || !process.process().isAlive() || unconfirmedStops.containsKey(runId)) {

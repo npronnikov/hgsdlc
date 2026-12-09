@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.execution.port.out;
 
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.acp.AcpPreparedTurn;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
@@ -17,6 +18,12 @@ import java.util.function.Consumer;
 
 public interface AcpRuntimePort {
     AcpTurnResult executeNodeTurn(NodeTurnRequest request);
+
+    AcpPreparedTurn prepareNodeTurn(NodeTurnRequest request);
+
+    default AcpTurnResult prompt(AcpPreparedTurn turn) {
+        return turn.prompt();
+    }
 
     AcpTurnResult executeAskTurn(AskTurnRequest request, AcpTurnListener listener);
 

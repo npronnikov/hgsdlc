@@ -24,6 +24,7 @@ import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
+import ru.hgd.sdlc.application.execution.acp.AcpPreparedTurn;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
@@ -66,6 +67,14 @@ public class RuntimeIntegrationTestConfig {
     @Primary
     public AcpRuntimePort stubAcpRuntimePort() {
         return new AcpRuntimePort() {
+            @Override
+            public AcpPreparedTurn prepareNodeTurn(NodeTurnRequest request) {
+                String session = request.sessionOperation() == ru.hgd.sdlc.application.execution.acp.AcpSessionOperation.LOAD_SESSION
+                        ? request.sessionId() : "stub-acp-session-" + request.execution().getId();
+                var model = new AcpModelSelection(request.requestedModel(), request.requestedModel(), "requested");
+                return new AcpPreparedTurn(session, model, () -> executeNodeTurn(request), () -> {});
+            }
+
             @Override
             public AcpTurnResult executeNodeTurn(NodeTurnRequest request) {
                 try {
