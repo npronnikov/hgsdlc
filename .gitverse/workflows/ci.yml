@@ -52,6 +52,115 @@ jobs:
       - name: Test
         run: ./gradlew test --no-daemon --stacktrace --build-cache
 
+  process-supervisor-linux:
+    name: Worker supervisor (Linux)
+    runs-on: java
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install Linux test dependencies
+        run: |
+          test "$(uname -s)" = Linux
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl postgresql python3 util-linux
+          if ! command -v rustup >/dev/null; then
+            installer=$(mktemp)
+            trap 'rm -f -- "$installer"' EXIT
+            curl --fail --silent --show-error --location --retry 3 https://sh.rustup.rs -o "$installer"
+            sh "$installer" -y --profile minimal --default-toolchain none --no-modify-path
+            printf '%s\n' "${CARGO_HOME:-$HOME/.cargo}/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Check and build the native supervisor
+        working-directory: native/process-supervisor
+        run: |
+          export CARGO_TARGET_DIR="$PWD/target"
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --locked --release
+          target/release/hgsdlc-process-supervisor self-check
+
+      # The job container runs its own PostgreSQL. OwnedRunStopPostgresTest requires
+      # Docker. OwnedLinuxWorkerFencePostgresTest requires an external read-only
+      # proof mount. Those fixtures are available on the acceptance stands.
+      - name: Test Java owner and Stop with the real Linux supervisor
+        working-directory: backend
+        run: |
+          export HGSDLC_TEST_SUPERVISOR_BINARY="$GITHUB_WORKSPACE/native/process-supervisor/target/release/hgsdlc-process-supervisor"
+          test -x "$HGSDLC_TEST_SUPERVISOR_BINARY"
+
+          pg_ctl=$(find /usr/lib/postgresql -path '*/bin/pg_ctl' -type f | sort -V | tail -n 1)
+          test -x "$pg_ctl"
+          pg_bin=$(dirname "$pg_ctl")
+          pg_work=$(mktemp -d /tmp/hgsdlc-s7-pg.XXXXXXXX)
+          pg_port=55432
+          trap 'runuser -u postgres -- "$pg_ctl" -D "$pg_work/data" -m immediate -w stop >/dev/null 2>&1 || true; rm -rf -- "$pg_work"' EXIT
+          chown postgres:postgres "$pg_work"
+          install -o postgres -g postgres -m 0600 /dev/null "$pg_work/password"
+          node -p "require('node:crypto').randomBytes(24).toString('hex')" > "$pg_work/password"
+          export HGSDLC_TEST_NATIVE_POSTGRES_PASSWORD="$(cat "$pg_work/password")"
+          runuser -u postgres -- "$pg_bin/initdb" -D "$pg_work/data" -U s7 \
+            --encoding=UTF8 --locale=C --auth-local=trust --auth-host=scram-sha-256 --pwfile="$pg_work/password"
+          rm -- "$pg_work/password"
+          runuser -u postgres -- "$pg_ctl" -D "$pg_work/data" -l "$pg_work/postgres.log" \
+            -o "-h 127.0.0.1 -p $pg_port -k $pg_work" -w -t 30 start
+          runuser -u postgres -- "$pg_bin/createdb" -h "$pg_work" -p "$pg_port" -U s7 s7
+
+          classes=(
+            AcpProcessLauncherTest
+            AcpProcessManagerTest
+            AcpProcessSweeperTest
+            AcpCapacityAdmissionTest
+            AcpRuntimeAdapterTest
+            AcpCodingAgentModelCatalogAdapterTest
+            'AssistantAcpSessionStore*Test'
+            DefaultProcessExecutionAdapterTest
+            RecoveryCleanupIntegrationTest
+            ManagedProcessControllerTest
+            WorkerRunStartAdmissionTest
+            PreviousWriterFenceTest
+            RunActivityRegistryQuarantineTest
+            WorkerRecycleTest
+            WorkerRuntimeFenceLifecycleTest
+            LinuxSubreaperProcessLauncherTest
+            OwnedLinuxSupervisorStopPostgresTest
+          )
+          filters=()
+          for test_class in "${classes[@]}"; do
+            filters+=(--tests "*$test_class")
+          done
+          ./gradlew test --rerun -PskipFrontend=true --no-daemon --stacktrace --build-cache \
+            -Dhgsdlc.process-supervisor.path="$HGSDLC_TEST_SUPERVISOR_BINARY" \
+            -Dhgsdlc.test.native-postgres.url="jdbc:postgresql://127.0.0.1:$pg_port/s7" \
+            -Dhgsdlc.test.native-postgres.username=s7 "${filters[@]}"
+
+          python3 - "${classes[@]}" <<'PY'
+          import sys
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          results = Path('build/test-results/test')
+          executed = 0
+          for test_class in sys.argv[1:]:
+              reports = sorted(results.glob(f'TEST-*.{test_class}.xml'))
+              if not reports:
+                  sys.exit(f'No test report for {test_class}')
+              for report in reports:
+                  suite = ElementTree.parse(report).getroot()
+                  tests = int(suite.attrib['tests'])
+                  skipped = int(suite.attrib['skipped'])
+                  if tests == 0 or skipped:
+                      sys.exit(f'{report.name}: {tests} tests, {skipped} skipped')
+                  executed += tests
+          print(f'Linux supervisor gate: {executed} Java tests, 0 skipped')
+          PY
+
   frontend-checks:
     name: Frontend (typecheck + lint)
     runs-on: ui
