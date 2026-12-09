@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository.PushIntent;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
@@ -24,6 +25,7 @@ import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 
@@ -31,6 +33,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -247,6 +250,40 @@ public class PublishPipelineTxService {
                 .orElseThrow(() -> new NotFoundException("Run not found: " + work.runId()));
         recordPublishFailure(run, "publish", "PUBLISH_INTERRUPTED",
                 "Publish interrupted by worker restart reconciliation; retry publish manually");
+        return true;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Optional<PushIntent> reserveOwnedPush(RunWork work, String alias, String commitSha, String expectedRemoteSha) {
+        if (!workerQueue.lockForTransition(work, RunStatus.WAITING_PUBLISH)) {
+            return Optional.empty();
+        }
+        var existing = runRepositoryRepository.findPushIntent(work.runId(), alias);
+        if (existing.isPresent()) {
+            if (!existing.get().commitSha().equals(commitSha)) {
+                throw new ConflictException("The publish commit differs from the reserved push");
+            }
+            return existing;
+        }
+        if (!runRepositoryRepository.reservePush(work.runId(), alias, commitSha, expectedRemoteSha)) {
+            throw new ConflictException("The repository is unavailable for push");
+        }
+        appendAuditInternal(work.runId(), null, null, "publish_push_reserved", ActorType.SYSTEM, "runtime",
+                jsonPayloads.mapOf("alias", alias, "commit_sha", commitSha, "expected_remote_sha", expectedRemoteSha));
+        return Optional.of(new PushIntent(commitSha, expectedRemoteSha, RunPublishStatus.RUNNING));
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean finishOwnedPush(RunWork work, String alias, PushIntent intent, RunPublishStatus outcome) {
+        if (outcome != RunPublishStatus.SUCCEEDED && outcome != RunPublishStatus.UNKNOWN && outcome != RunPublishStatus.FAILED) {
+            throw new IllegalArgumentException("Unsupported push outcome");
+        }
+        if (!workerQueue.lockForTransition(work, RunStatus.WAITING_PUBLISH)
+                || !runRepositoryRepository.finishPush(work.runId(), alias, intent, outcome)) {
+            return false;
+        }
+        appendAuditInternal(work.runId(), null, null, "publish_push_reconciled", ActorType.SYSTEM, "runtime",
+                jsonPayloads.mapOf("alias", alias, "commit_sha", intent.commitSha(), "status", outcome.name()));
         return true;
     }
 

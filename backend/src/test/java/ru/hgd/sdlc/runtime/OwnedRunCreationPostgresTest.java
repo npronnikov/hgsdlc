@@ -42,6 +42,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
@@ -89,6 +90,7 @@ import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
@@ -162,6 +164,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @SpyBean WorkspacePort workspace;
     @SpyBean OwnedGateInputRepository gateInputFiles;
     @SpyBean RunStateTxService state;
+    @Autowired PublishPipelineTxService publication;
     @Autowired OwnedRunWorkspacePreparation preparation;
     @Autowired OwnedRunStartupRecovery startupRecovery;
     @Autowired OwnedRunCrashRecovery crashRecovery;
@@ -2258,6 +2261,37 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class, () -> runtimeCommands.retryOwnedRun(failed, admin));
         assertEquals(1, jdbcTemplate.queryForObject("SELECT count(*) FROM audit_events WHERE run_id = ? AND event_type = 'run_retry_requested'",
                 Integer.class, runId));
+    }
+
+    @Test
+    void pushIntentKeepsTheOriginalMissingRefAndRejectsLateCompletion() throws Exception {
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit(Map.of("publish_mode", "branch"))).path("run_id").asText());
+        jdbcTemplate.update("UPDATE runs SET status = 'WAITING_PUBLISH', publish_status = 'RUNNING' WHERE id = ?", runId);
+        var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        String sha = "a".repeat(40);
+        String changedRemote = "b".repeat(40);
+        var reserved = publication.reserveOwnedPush(work, "main", sha, null).orElseThrow();
+        assertEquals(sha, reserved.commitSha());
+        assertNull(reserved.expectedRemoteSha());
+        assertEquals(RunPublishStatus.RUNNING, reserved.status());
+        assertEquals(reserved, publication.reserveOwnedPush(work, "main", sha, changedRemote).orElseThrow());
+        assertTrue(publication.finishOwnedPush(work, "main", reserved, RunPublishStatus.UNKNOWN));
+
+        var replacement = replaceOwnedInputWorker(worker);
+        assertFalse(publication.finishOwnedPush(work, "main", reserved, RunPublishStatus.SUCCEEDED));
+        var current = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
+        var pending = publication.reserveOwnedPush(current, "main", sha, changedRemote).orElseThrow();
+        assertNull(pending.expectedRemoteSha());
+        assertEquals(RunPublishStatus.UNKNOWN, pending.status());
+        assertTrue(publication.finishOwnedPush(current, "main", pending, RunPublishStatus.SUCCEEDED));
+        assertEquals("SUCCEEDED", jdbcTemplate.queryForObject("""
+                SELECT push_status FROM run_repositories WHERE run_id = ? AND alias = 'main'
+                """, String.class, runId));
+        assertEquals(64, jdbcTemplate.queryForObject("""
+                SELECT character_maximum_length FROM information_schema.columns
+                WHERE table_name = 'run_repositories' AND column_name = 'push_expected_remote_sha'
+                """, Integer.class));
     }
 
     private Identity replaceOwnedInputWorker(Identity worker) {

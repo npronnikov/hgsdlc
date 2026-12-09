@@ -43,3 +43,7 @@ CREATE INDEX idx_run_input_files_gate ON run_input_files(gate_id);
 --changeset hgd:138-add-pending-gate-reference dbms:postgresql,h2 labels:run-pending-gate
 ALTER TABLE runs ADD COLUMN pending_gate_id uuid REFERENCES gate_instances(id) ON DELETE SET NULL;
 --rollback ALTER TABLE runs DROP COLUMN pending_gate_id;
+
+--changeset hgd:138-add-publish-remote-expectation dbms:postgresql,h2 labels:run-push-intent
+ALTER TABLE run_repositories ADD COLUMN push_expected_remote_sha varchar(64);
+--rollback ALTER TABLE run_repositories DROP COLUMN push_expected_remote_sha;
