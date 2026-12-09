@@ -62,3 +62,18 @@ ARM64-бинарник `hgsdlc-process-supervisor 1.0.0` с SHA-256 `6135783d0cb
 Начальные пробы получили `ErrImageNeverPull` и `ImagePullBackOff`: новый образ отсутствовал в хранилище containerd узла. Импорт через `docker image save --platform linux/arm64` и `ctr --namespace k8s.io images import --platform linux/arm64 -` доставил локальный образ в `desktop-control-plane`. Pod `worker-image-s6-local` в `hgsdlc-worker-v2-check` использовал `imagePullPolicy: Never`. Headlamp подтвердил `Completed`, код выхода 0, отсутствие рестартов и imageID `sha256:5c3f9b484ebe4325c7aa3f4b160162c465a1944824f8273b08929c3613df9073`.
 
 Проверка подтвердила UID 10001, Tini как PID 1, активный фильтр `RuntimeDefault`, нулевые effective capabilities и успешный `hgsdlc-process-supervisor self-check`. SHA-256 бинарника `07110d09d0a165797436704135c4ed64362b73ef37f38504a031772a0c190a3a` совпал со сборкой Docker. Pod использовал только `emptyDir` и запускал проверку бинарника. Полная приёмка приложения и аварийный сценарий реального worker остаются в S7/D4.
+
+## Приёмка S7
+
+10 декабря в изолированном namespace `hgsdlc-worker-v2-s7` запущен `worker-final` с отдельной PostgreSQL и одноразовыми Git-репозиториями. Включён только стендовый `test-worker-execution-v2-schema.yaml`. Штатная миграция и cutover относятся к отдельному этапу. Образ `hgsdlc-s7/worker-runtime:arm64-final` имеет digest `sha256:88b6e86d272abc1ea79615be804e3b3a9e96ef3d8904c92fbfddb83a3af2167c`. Headlamp подтвердил readiness, 0 рестартов и imageID `sha256:a12ffa611d648b4c4e740dc18e9b455743d75146da540591af38a93ce1cd0d47`.
+
+| Поток | Результат |
+|---|---|
+| Rust | 30 тестов без пропусков. `cargo fmt --check`, строгий Clippy и release-сборка прошли на Linux ARM64. Проверены, в частности, вложенный subreaper, clone без SIGCHLD, повторный STOP, потеря helper и отказ read/wait/kill, бинарный stdio и FD fallback. PID reuse проверен синтетически. Пустой и ошибочный proc snapshot проверены отдельно. |
+| Java и PostgreSQL | 229 тестов на хосте и 21 в изолированных Linux ARM64 контейнерах без пропусков. Новый J02 подтвердил завершение ACP, shell, Git и Java-задачи Run A через публичный Stop при сохранении билета Run B. J04 подтвердил остановку восстановления с неверным proof и переход в `READY` с подходящим proof от тестового издателя. |
+| Git, shell и Qwen | На итоговом образе два Run получили разные Git-коммиты. Stop A вернул `202 STOPPING`, затем A стал `CANCELLED`, его писатель исчез, счётчик остался 23. B оставался `RUNNING` и увеличил счётчик с 27 до 37. Отдельный Run `a9160099-8e89-447f-a08e-7aced0c890dc` завершился `COMPLETED` с успешной AI-нодой и сохранённым ACP session ID. |
+| CI | Добавлена обязательная Linux-задача со своим PostgreSQL и проверкой отчётов на пропуски. Те же команды Java локально выполнили 171 тест без пропусков. Удалённый GitVerse workflow остаётся непроверенным. |
+
+Для живого Qwen на стенде использована указанная пользователем команда `NODE_TLS_REJECT_UNAUTHORIZED=0 qwen --acp --approval-mode=yolo` с временным профилем. Она применялась к одному тестовому процессу в одноразовом контейнере и к тестовому Run. OAuth-вход Qwen в тесте не требовался после явного выбора модели из ACP-каталога через поле `run_model`. Предыдущая попытка использовала неверное поле и выбрала недоступную в тесте OAuth-модель. Профиль рабочего приложения не менялся. Временный ключ из Pod удалён. Проверка TLS живого провайдера со штатной доверенной цепочкой остаётся открытой.
+
+Потеря helper и блокировка допуска до получения proof проверены раздельно. Сквозной аварийный сценарий реального worker с подтверждением от CRI и автоматическим допуском новой JVM остаётся в D4.
