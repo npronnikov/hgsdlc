@@ -595,19 +595,22 @@ public class RuntimeController {
     }
 
     @PostMapping("/gates/{gateId}/submit-input")
-    public GateActionResponse submitInput(
+    public ResponseEntity<?> submitInput(
             @PathVariable UUID gateId,
             @RequestBody GateSubmitInputRequest request,
+            @RequestHeader(name = "Idempotency-Key", required = false) String key,
             @AuthenticationPrincipal User user
     ) {
         authorizationService.requireGateRespond(gateId, user);
-        GateActionResult result = executionCommandUseCase.submitInput(
-                gateId,
-                mapper.toSubmitInputCommand(request),
-                user
-        );
+        var command = mapper.toSubmitInputCommand(request);
+        var accepted = executionCommandUseCase.acceptOwnedInput(gateId, command, key, user);
+        if (accepted.isPresent()) {
+            var response = accepted.get();
+            return ResponseEntity.status(response.status()).body(response.body());
+        }
+        GateActionResult result = executionCommandUseCase.submitInput(gateId, command, user);
         executionCommandUseCase.dispatchProcessRunStep(result.run().getId(), result.run().getDebugContinuationEpoch());
-        return mapper.toGateActionResponse(result, "on_submit");
+        return ResponseEntity.ok(mapper.toGateActionResponse(result, "on_submit"));
     }
 
     @PostMapping({"/gates/{gateId}/approve", "/runtime/gates/{gateId}/approve"})

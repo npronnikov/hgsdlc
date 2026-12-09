@@ -20,6 +20,7 @@ import ru.hgd.sdlc.application.execution.port.out.GateReviewCommentRepository;
 import ru.hgd.sdlc.application.execution.support.GateReviewRequestReceiptService;
 import ru.hgd.sdlc.application.execution.support.GateFinalizationIntent;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
+import ru.hgd.sdlc.application.execution.result.AcceptedGateReply;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
@@ -30,6 +31,7 @@ import ru.hgd.sdlc.application.execution.support.GateTransitionService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
+import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
@@ -53,6 +55,7 @@ import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.GateReviewVerdict;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
 
@@ -134,6 +137,18 @@ public class GateDecisionService {
         this.reworkInstructions = reworkInstructions;
         this.reviewReceipts = reviewReceipts;
         this.events = events;
+    }
+
+    private OwnedGateInputAdmission ownedInputAdmission;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOwnedInputAdmission(OwnedGateInputAdmission ownedInputAdmission) {
+        this.ownedInputAdmission = ownedInputAdmission;
+    }
+
+    public Optional<OperationGateway.Response<AcceptedGateReply>> acceptOwnedInput(UUID gateId,
+            SubmitInputCommand command, String key, User user) {
+        return Optional.ofNullable(ownedInputAdmission).map(admission -> admission.accept(gateId, command, key, user));
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

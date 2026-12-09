@@ -63,6 +63,7 @@ import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
 import ru.hgd.sdlc.application.execution.service.AiClarificationGateService;
 import ru.hgd.sdlc.application.execution.service.AiNodeExecutionService;
 import ru.hgd.sdlc.application.execution.service.CommandNodeExecutionService;
+import ru.hgd.sdlc.application.execution.service.OwnedGateInputAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
@@ -124,6 +125,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Import({RuntimeIntegrationTestConfig.class, OwnedRunAdmission.class, OwnedRunStopService.class,
+        OwnedGateInputAdmission.class,
         OwnedRunCreationPostgresTest.RequirementsConfig.class})
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext
@@ -1193,6 +1195,56 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals("WAITING_GATE", jdbcTemplate.queryForObject("""
                 SELECT status FROM node_executions WHERE run_id = ? AND node_id = 'input'
                 """, String.class, runId));
+
+        var gate = jdbcTemplate.queryForMap("""
+                SELECT id, resource_version FROM gate_instances WHERE run_id = ? AND gate_kind = 'HUMAN_INPUT'
+                """, runId);
+        var gateId = (UUID) gate.get("id");
+        var submission = objectMapper.createObjectNode()
+                .put("expected_gate_version", ((Number) gate.get("resource_version")).longValue());
+        String answer = "confirmed answer";
+        submission.putArray("artifacts").addObject()
+                .put("artifact_key", artifact.path("artifact_key").asText())
+                .put("path", artifact.path("path").asText())
+                .put("scope", "run")
+                .put("content_base64", Base64.getEncoder().encodeToString(answer.getBytes(StandardCharsets.UTF_8)));
+        jdbcTemplate.update("UPDATE run_workers SET state = 'UNREACHABLE' WHERE worker_id = ?", worker.workerId());
+        assertTrue(queue.findOwnedRun(worker, runId).isEmpty());
+        String key = UUID.randomUUID().toString();
+        Callable<org.springframework.test.web.servlet.MvcResult> submitInput = () ->
+                mockMvc.perform(post("/api/gates/{gateId}/submit-input", gateId)
+                        .header("Authorization", "Bearer " + token).header("Idempotency-Key", key)
+                        .contentType("application/json").content(submission.toString())).andReturn();
+        org.springframework.test.web.servlet.MvcResult first;
+        org.springframework.test.web.servlet.MvcResult concurrent;
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var a = executor.submit(submitInput);
+            var b = executor.submit(submitInput);
+            first = a.get(10, TimeUnit.SECONDS);
+            concurrent = b.get(10, TimeUnit.SECONDS);
+        }
+        assertEquals(202, first.getResponse().getStatus());
+        assertEquals(202, concurrent.getResponse().getStatus());
+        JsonNode receipt = objectMapper.readTree(first.getResponse().getContentAsString()).path("data");
+        JsonNode replay = objectMapper.readTree(concurrent.getResponse().getContentAsString()).path("data");
+        assertEquals(receipt, replay);
+        var commandId = UUID.fromString(receipt.path("command_id").asText());
+        assertEquals(gateId, jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, runId));
+        assertEquals("QUEUED", runRepository.findById(runId).orElseThrow().getStatus().name());
+        assertEquals("AWAITING_INPUT", jdbcTemplate.queryForObject(
+                "SELECT status FROM gate_instances WHERE id = ?", String.class, gateId));
+        assertArrayEquals(frozenBytes, Files.readAllBytes(path));
+        assertEquals(answer, jdbcTemplate.queryForObject("""
+                SELECT convert_from(content, 'UTF8') FROM run_input_files WHERE source_id = ? AND gate_id = ?
+                """, String.class, commandId, gateId));
+        String accepted = jdbcTemplate.queryForObject("SELECT payload_json FROM gate_instances WHERE id = ?",
+                String.class, gateId);
+        var commands = objectMapper.readTree(accepted).path("worker_commands");
+        assertEquals(1, commands.size());
+        assertEquals(commandId.toString(), commands.get(0).path("command_id").asText());
+        assertEquals(expectedSha, commands.get(0).path("files").get(0).path("expected_previous_sha").asText());
+        submission.put("comment", "modified body");
+        assertEquals(409, submitInput.call().getResponse().getStatus());
     }
 
     @Test

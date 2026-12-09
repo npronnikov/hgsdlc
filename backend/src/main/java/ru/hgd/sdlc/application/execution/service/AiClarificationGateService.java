@@ -130,7 +130,7 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
         execution.setStatus(NodeExecutionStatus.WAITING_GATE);
         executions.save(execution);
         run.setStatus(RunStatus.WAITING_GATE);
-        runState.saveClarificationRunState(run, gate, "gate_opened", ActorType.SYSTEM, "runtime",
+        runState.saveGateRunState(run, gate, "gate_opened", ActorType.SYSTEM, "runtime",
                 Map.of("gate_kind", "ai_clarification", "turn_no", turnNo));
         return Optional.of(gate);
     }
@@ -202,7 +202,7 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
         run.setQueuedGateId(gateId);
         run.setQueuedAt(now);
         run.setQueuedReason(QUEUE_REASON);
-        runState.saveClarificationRunState(run, gate, AuditEvent.GATE_INPUT_SUBMITTED, ActorType.HUMAN,
+        runState.saveGateRunState(run, gate, AuditEvent.GATE_INPUT_SUBMITTED, ActorType.HUMAN,
                 user.getId().toString(), Map.of("gate_kind", "ai_clarification",
                         "decision_id", decisionId, "queued_reason", QUEUE_REASON));
         return new Decision(gateId, decisionId, run.getStatus());
@@ -273,7 +273,7 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
         run.setQueuedGateId(null);
         run.setQueuedAt(null);
         run.setQueuedReason(null);
-        runState.saveClarificationRunState(run, gate, AuditEvent.RUN_RESUMED, ActorType.SYSTEM, "runtime",
+        runState.saveGateRunState(run, gate, AuditEvent.RUN_RESUMED, ActorType.SYSTEM, "runtime",
                 Map.of("queued_reason", QUEUE_REASON, "turn_no", gate.getClarificationTurn()));
         return Optional.of(answer.continuation());
     }

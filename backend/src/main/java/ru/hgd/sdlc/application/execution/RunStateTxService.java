@@ -384,7 +384,7 @@ public class RunStateTxService {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public void saveClarificationRunState(RunEntity run, GateInstanceEntity gate, String event,
+    public void saveGateRunState(RunEntity run, GateInstanceEntity gate, String event,
                                           ActorType actorType, String actor, Map<String, Object> details) {
         runRepository.save(run);
         syncScheduleLastRunStatus(run);

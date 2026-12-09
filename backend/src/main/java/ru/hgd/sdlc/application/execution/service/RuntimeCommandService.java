@@ -19,6 +19,7 @@ import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.command.RunModelPreflightCommand;
+import ru.hgd.sdlc.application.execution.result.AcceptedGateReply;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
@@ -33,6 +34,7 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionInputUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionReworkUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
 import ru.hgd.sdlc.application.execution.port.in.RunModelPreflightUseCase;
+import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -40,6 +42,7 @@ import ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
@@ -223,6 +226,12 @@ public class RuntimeCommandService implements
 
     public RunEntity cancelRun(UUID runId, User user) {
         return runLifecycleService.cancelRun(runId, user);
+    }
+
+    @Override
+    public Optional<OperationGateway.Response<AcceptedGateReply>> acceptOwnedInput(UUID gateId,
+            SubmitInputCommand command, String key, User user) {
+        return gateDecisionService.acceptOwnedInput(gateId, command, key, user);
     }
 
     public GateActionResult submitInput(UUID gateId, SubmitInputCommand command, User user) {
