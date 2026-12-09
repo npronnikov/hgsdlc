@@ -338,8 +338,18 @@ public abstract class RuntimeIntegrationTestBase {
         return createFlowVersion(flowId, flowYaml, startNodeId, FlowStatus.DRAFT, "codex");
     }
 
+    protected FlowVersion createDraftFlow(String flowId, String flowYaml, String startNodeId,
+            PublicationStatus publicationStatus) {
+        return createFlowVersion(flowId, flowYaml, startNodeId, FlowStatus.DRAFT, "codex", publicationStatus);
+    }
+
     private FlowVersion createFlowVersion(String flowId, String flowYaml, String startNodeId, FlowStatus status,
             String codingAgent) {
+        return createFlowVersion(flowId, flowYaml, startNodeId, status, codingAgent, PublicationStatus.PUBLISHED);
+    }
+
+    private FlowVersion createFlowVersion(String flowId, String flowYaml, String startNodeId, FlowStatus status,
+            String codingAgent, PublicationStatus publicationStatus) {
         String normalizedFlowYaml = normalizeLegacyFlowYaml(flowYaml, startNodeId);
         String version = "1.0";
         Instant now = Instant.now();
@@ -369,7 +379,7 @@ public abstract class RuntimeIntegrationTestBase {
                 .sourceRef("local")
                 .sourcePath(sourcePath)
                 .lifecycleStatus(FlowLifecycleStatus.ACTIVE)
-                .publicationStatus(PublicationStatus.PUBLISHED)
+                .publicationStatus(publicationStatus)
                 .scope("organization")
                 .publishedCommitSha(null)
                 .publishedPrUrl(null)

@@ -8,6 +8,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -117,19 +118,28 @@ public class DebugContinuationOptionsService {
         }
         if (run.getStatus() == RunStatus.CANCELLED) {
             String fromStatus = null;
+            String requestedFrom = null;
             for (var event : audits.findByRunIdOrderBySequenceNoAsc(run.getId())) {
                 if ("publish_started".equals(event.getEventType())
                         || "publish_target_push_started".equals(event.getEventType())) {
                     return "PUBLISH_ALREADY_STARTED";
                 }
-                if ("run_cancelled".equals(event.getEventType())) {
+                boolean stopRequested = AuditEvent.RUN_STOP_REQUESTED.equals(event.getEventType());
+                if (stopRequested || AuditEvent.RUN_CANCELLED.equals(event.getEventType())) {
                     Object recorded;
                     try {
                         recorded = jsonPayloads.parseMap(event.getPayloadJson()).get("from_status");
                     } catch (ValidationException ex) {
                         return "RUN_NOT_ELIGIBLE";
                     }
-                    fromStatus = recorded instanceof String value ? value : null;
+                    String previous = recorded instanceof String value ? value : null;
+                    if (stopRequested) {
+                        requestedFrom = previous;
+                    } else {
+                        // Owned Stop records the original phase when entering STOPPING.
+                        fromStatus = "stopping".equals(previous) ? requestedFrom : previous;
+                        requestedFrom = null;
+                    }
                 }
             }
             if (fromStatus == null || !List.of("running", "queued", "waiting_gate", "human_takeover",

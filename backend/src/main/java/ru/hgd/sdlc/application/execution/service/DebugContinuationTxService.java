@@ -1,12 +1,15 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.support.CurrentRunLineService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
@@ -19,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.Objects;
+import java.util.Optional;
 
 @Service
 public class DebugContinuationTxService {
@@ -28,6 +32,12 @@ public class DebugContinuationTxService {
     private final DebugContinuationRepository continuations;
     private final CurrentRunLineService currentLine;
     private final JsonPayloads json;
+    private RunWorkerQueueRepository queue;
+
+    @Autowired
+    void configureQueue(RunWorkerQueueRepository queue) {
+        this.queue = queue;
+    }
 
     public DebugContinuationTxService(ExecutionRunRepository runs,
             ExecutionNodeExecutionRepository executions, ExecutionAuditEventRepository audits,
@@ -43,6 +53,13 @@ public class DebugContinuationTxService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public DebugContinuationEntity prepare(UUID runId, String requestKey, UUID checkpointExecutionId,
             long draftVersion, long expectedRunVersion, String frozenPayloadJson) {
+        return prepare(null, null, runId, requestKey, checkpointExecutionId, draftVersion, expectedRunVersion, frozenPayloadJson);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public DebugContinuationEntity prepare(RunWork work, RunStatus status, UUID runId, String requestKey,
+            UUID checkpointExecutionId, long draftVersion, long expectedRunVersion, String frozenPayloadJson) {
+        requireWork(work, status, runId);
         RunEntity run = lockedRun(runId);
         var existing = continuations.findByRunIdAndRequestKey(runId, requestKey);
         if (existing.isPresent()) {
@@ -80,6 +97,12 @@ public class DebugContinuationTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public DebugContinuationEntity markRestoring(UUID runId, UUID operationId) {
+        return markRestoring(null, null, runId, operationId);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public DebugContinuationEntity markRestoring(RunWork work, RunStatus status, UUID runId, UUID operationId) {
+        requireWork(work, status, runId);
         lockedRun(runId);
         DebugContinuationEntity operation = requireOperation(runId, operationId);
         if (operation.getStatus() == DebugContinuationStatus.COMMITTED
@@ -97,6 +120,12 @@ public class DebugContinuationTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public DebugContinuationEntity markNeedsRestore(UUID runId, UUID operationId, String failureCode) {
+        return markNeedsRestore(null, null, runId, operationId, failureCode);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public DebugContinuationEntity markNeedsRestore(RunWork work, RunStatus status, UUID runId, UUID operationId, String failureCode) {
+        requireWork(work, status, runId);
         lockedRun(runId);
         DebugContinuationEntity operation = requireOperation(runId, operationId);
         if (operation.getStatus() == DebugContinuationStatus.COMMITTED
@@ -109,6 +138,12 @@ public class DebugContinuationTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity commit(UUID runId, UUID operationId, UUID checkpointExecutionId, String actorId) {
+        return commit(null, null, runId, operationId, checkpointExecutionId, actorId);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public RunEntity commit(RunWork work, RunStatus status, UUID runId, UUID operationId, UUID checkpointExecutionId, String actorId) {
+        requireWork(work, status, runId);
         RunEntity run = lockedRun(runId);
         DebugContinuationEntity operation = requireOperation(runId, operationId);
         if (operation.getStatus() == DebugContinuationStatus.COMMITTED
@@ -144,9 +179,9 @@ public class DebugContinuationTxService {
         run.setErrorCode(null);
         run.setErrorMessage(null);
         run.setFinishedAt(null);
-        run.setStatus(RunStatus.RUNNING);
-        run.setQueuedReason(null);
-        run.setQueuedAt(null);
+        run.setStatus(work == null ? RunStatus.RUNNING : RunStatus.QUEUED);
+        run.setQueuedReason(work == null ? null : "executor_capacity");
+        run.setQueuedAt(work == null ? null : Instant.now());
         run.setRunSessionId(null);
         run.setDebugNewSessionPending(true);
         run.setDebugContinuationEpoch(run.getDebugContinuationEpoch() + 1);
@@ -166,6 +201,16 @@ public class DebugContinuationTxService {
                         "new_epoch", run.getDebugContinuationEpoch())))
                 .build());
         return run;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
+    public DebugContinuationEntity readOperation(UUID runId, UUID operationId) {
+        return requireOperation(runId, operationId);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW, readOnly = true)
+    public Optional<DebugContinuationEntity> readRequest(UUID runId, String requestKey) {
+        return continuations.findByRunIdAndRequestKey(runId, requestKey);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -228,6 +273,29 @@ public class DebugContinuationTxService {
             continuations.save(operation);
         }
         return true;
+    }
+
+    /** The owned attempt start already holds the Run and worker locks. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void acknowledgeOwnedDispatch(RunEntity run) {
+        if (run.getDebugContinuationEpoch() == 0) {
+            return;
+        }
+        continuations.findLatestByRunId(run.getId())
+                .filter(operation -> operation.getStatus() == DebugContinuationStatus.NEEDS_DISPATCH)
+                .filter(operation -> Objects.equals(operation.getDispatchEpoch(), run.getDebugContinuationEpoch()))
+                .ifPresent(operation -> {
+                    operation.setStatus(DebugContinuationStatus.COMMITTED);
+                    operation.setFailureCode(null);
+                    operation.setUpdatedAt(Instant.now());
+                    continuations.save(operation);
+                });
+    }
+
+    private void requireWork(RunWork work, RunStatus status, UUID runId) {
+        if (work != null && (!work.runId().equals(runId) || !queue.lockForTransition(work, status))) {
+            throw new ConflictException("RUN_VERSION_CHANGED");
+        }
     }
 
     private void requireDispatchEpoch(RunEntity run, DebugContinuationEntity operation) {

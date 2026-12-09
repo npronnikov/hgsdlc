@@ -1,9 +1,12 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionDebugContinuationQueryUseCase;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerDebugContinuation;
 import ru.hgd.sdlc.application.execution.result.DebugContinuationOptionsResult;
 import ru.hgd.sdlc.application.execution.support.DebugContinuationOptionsService;
 import ru.hgd.sdlc.application.execution.support.DebugFlowCompatibilityService;
@@ -21,6 +24,7 @@ public class DebugContinuationQueryService implements ExecutionDebugContinuation
     private final DebugFlowCompatibilityService compatibility;
     private final DebugContinuationOptionsService continuationOptions;
     private final DebugWorkerEpochService workers;
+    private RunOwnerDebugContinuation ownerRouting;
 
     public DebugContinuationQueryService(WorkflowRepository workflows, DebugFlowCompatibilityService compatibility,
             DebugContinuationOptionsService continuationOptions, DebugWorkerEpochService workers) {
@@ -28,6 +32,17 @@ public class DebugContinuationQueryService implements ExecutionDebugContinuation
         this.compatibility = compatibility;
         this.continuationOptions = continuationOptions;
         this.workers = workers;
+    }
+
+    @Autowired(required = false)
+    void setOwnerRouting(RunOwnerDebugContinuation ownerRouting) {
+        this.ownerRouting = ownerRouting;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public DebugContinuationOptionsResult options(RunEntity run, String nodeId, String authorization) {
+        return ownerRouting == null ? options(run, nodeId) : ownerRouting.options(run.getId(), nodeId, authorization);
     }
 
     @Override

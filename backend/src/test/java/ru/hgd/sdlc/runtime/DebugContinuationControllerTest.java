@@ -10,6 +10,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MvcResult;
+import ru.hgd.sdlc.application.execution.result.DebugContinuationOperation;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationService;
 import ru.hgd.sdlc.application.execution.support.DebugContinuationOptionsService;
 import ru.hgd.sdlc.application.execution.support.DebugFlowCompatibilityService;
@@ -132,7 +133,7 @@ class DebugContinuationControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.attempts[0].reason").value("FLOW_CHANGED_NEW_RUN_REQUIRED"));
 
         when(continuations.continueRun(eq(run.getId()), anyString(), any(), eq(draftVersion),
-                eq(run.getResourceVersion()), any())).thenThrow(new ValidationException("FLOW_CHANGED_NEW_RUN_REQUIRED"));
+                eq(run.getResourceVersion()), any(), eq("Bearer " + adminToken))).thenThrow(new ValidationException("FLOW_CHANGED_NEW_RUN_REQUIRED"));
         postContinuation(Map.of("checkpoint_node_execution_id", UUID.randomUUID(),
                 "expected_draft_resource_version", draftVersion,
                 "expected_run_resource_version", run.getResourceVersion()))
@@ -161,7 +162,7 @@ class DebugContinuationControllerTest extends RuntimeIntegrationTestBase {
         Map<String, Object> body = Map.of("checkpoint_node_execution_id", UUID.randomUUID(),
                 "expected_draft_resource_version", draftVersion,
                 "expected_run_resource_version", run.getResourceVersion());
-        when(continuations.continueRun(eq(run.getId()), anyString(), any(), anyLong(), anyLong(), any()))
+        when(continuations.continueRun(eq(run.getId()), anyString(), any(), anyLong(), anyLong(), any(), eq("Bearer " + adminToken)))
                 .thenThrow(new ConflictException("RUN_VERSION_CHANGED"))
                 .thenThrow(new ConflictException("Frozen checkpoint execution changed"))
                 .thenThrow(new ConflictException("WORKSPACE_MISSING: /secret/workspace"))
@@ -186,7 +187,7 @@ class DebugContinuationControllerTest extends RuntimeIntegrationTestBase {
 
     @Test
     void postRejectsStaleVersionsAndUnexpectedPayloadFields() throws Exception {
-        when(continuations.continueRun(eq(run.getId()), anyString(), any(), anyLong(), anyLong(), any()))
+        when(continuations.continueRun(eq(run.getId()), anyString(), any(), anyLong(), anyLong(), any(), eq("Bearer " + adminToken)))
                 .thenThrow(new ValidationException("FLOW_DRAFT_VERSION_CHANGED"));
         postContinuation(Map.of("checkpoint_node_execution_id", UUID.randomUUID(),
                 "expected_draft_resource_version", draftVersion + 1,
@@ -210,7 +211,8 @@ class DebugContinuationControllerTest extends RuntimeIntegrationTestBase {
                 .status(DebugContinuationStatus.NEEDS_RESTORE).failureCode("WORKSPACE_MISSING")
                 .frozenPayloadJson("secret: do-not-echo").build();
         when(continuations.current(eq(run.getId()), any())).thenReturn(operation);
-        when(continuations.retryRestore(eq(run.getId()), eq(operationId), any())).thenReturn(operation);
+        when(continuations.retryRestore(eq(run.getId()), eq(operationId), any(), eq("Bearer " + adminToken)))
+                .thenReturn(DebugContinuationOperation.from(operation));
 
         MvcResult current = mockMvc.perform(get("/api/runs/{runId}/debug-continuations/current", run.getId())
                         .header("Authorization", "Bearer " + adminToken))
@@ -236,7 +238,8 @@ class DebugContinuationControllerTest extends RuntimeIntegrationTestBase {
                 .status(DebugContinuationStatus.NEEDS_DISPATCH).failureCode("DISPATCH_REJECTED")
                 .frozenPayloadJson("secret: do-not-echo").build();
         when(continuations.current(eq(run.getId()), any())).thenReturn(operation);
-        when(continuations.retryRestore(eq(run.getId()), eq(operationId), any())).thenReturn(operation);
+        when(continuations.retryRestore(eq(run.getId()), eq(operationId), any(), eq("Bearer " + adminToken)))
+                .thenReturn(DebugContinuationOperation.from(operation));
 
         mockMvc.perform(get("/api/runs/{runId}/debug-continuations/current", run.getId())
                         .header("Authorization", "Bearer " + adminToken))
@@ -247,7 +250,7 @@ class DebugContinuationControllerTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.operation_id").value(operationId.toString()));
-        verify(continuations).retryRestore(eq(run.getId()), eq(operationId), any());
+        verify(continuations).retryRestore(eq(run.getId()), eq(operationId), any(), eq("Bearer " + adminToken));
     }
 
     @Test

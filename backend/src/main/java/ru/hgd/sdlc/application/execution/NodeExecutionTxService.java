@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.execution;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import org.springframework.transaction.annotation.Propagation;
@@ -12,6 +13,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.service.DebugContinuationTxService;
 import ru.hgd.sdlc.application.execution.support.CheckpointService.PreparedCheckpoint;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
@@ -45,6 +47,12 @@ public class NodeExecutionTxService {
     private final JsonPayloads jsonPayloads;
     private final RunWorkerQueueRepository workerQueue;
     private final ExecutionRunScheduleRepository schedules;
+    private DebugContinuationTxService debugContinuation;
+
+    @Autowired
+    void configureDebugContinuation(DebugContinuationTxService debugContinuation) {
+        this.debugContinuation = debugContinuation;
+    }
 
     public NodeExecutionTxService(
             ExecutionRunRepository runRepository,
@@ -131,6 +139,9 @@ public class NodeExecutionTxService {
             appendAuditInternal(run.getId(), null, null, AuditEvent.RUN_STARTED, ActorType.SYSTEM, "runtime", Map.of());
         }
         auditAttemptStarted(attempt);
+        if (run.getDebugContinuationEpoch() > 0) {
+            debugContinuation.acknowledgeOwnedDispatch(run);
+        }
         if (checkpoint != null) {
             appendAuditInternal(run.getId(), attempt.getId(), null, checkpoint.auditEvent(),
                     ActorType.SYSTEM, "runtime", jsonPayloads.mapOf("repositories", checkpoint.repositories()));

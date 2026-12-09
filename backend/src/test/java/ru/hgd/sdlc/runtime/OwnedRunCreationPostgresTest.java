@@ -19,6 +19,7 @@ import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.util.AopTestUtils;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -51,6 +52,7 @@ import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
 import ru.hgd.sdlc.application.execution.acp.AcpPreparedTurn;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.TakeoverCompletionMode;
@@ -61,6 +63,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerDebugContinuation;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -81,6 +84,8 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopHandler;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
+import ru.hgd.sdlc.application.execution.service.DebugContinuationService;
+import ru.hgd.sdlc.application.execution.result.DebugContinuationOperation;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
@@ -96,6 +101,8 @@ import ru.hgd.sdlc.application.settings.mcp.McpSettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.auth.TeamRole;
+import ru.hgd.sdlc.domain.publication.PublicationStatus;
+import ru.hgd.sdlc.domain.execution.DebugContinuationStatus;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -2405,6 +2412,93 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var terminalAttempts = attempts.findByRunIdOrderByStartedAtAsc(runId);
         assertEquals(1, terminalAttempts.size());
         assertEquals("SUCCEEDED", terminalAttempts.getFirst().getStatus().name());
+    }
+
+    @Test
+    void ownedDebugRestoresOneOperationAcrossWorkerReplacementsAndDispatchesOneAttempt() throws Exception {
+        var owner = registerWorker("worker-1", "compatible", 17);
+        var draft = createDraftFlow("owned-debug", """
+                id: owned-debug
+                version: "1.0"
+                canonical_name: owned-debug@1.0
+                title: Owned debug
+                status: draft
+                start_node_id: prepare
+                failure_node_id: complete
+                nodes:
+                  - id: prepare
+                    title: Prepare
+                    type: command
+                    instruction: printf 'work' > debug.txt
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                    on_success: {transition: complete}
+                  - id: complete
+                    title: Complete
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """, "prepare", PublicationStatus.DRAFT);
+        long draftVersion = draft.getResourceVersion();
+        flow = draft.getCanonicalName();
+        UUID runId = UUID.fromString(createdData(submit(Map.of("debug_mode", true,
+                "expected_draft_resource_version", draftVersion))).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
+        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence(), null, null));
+        var anchor = attempts.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "prepare").getFirst();
+        assertNotNull(anchor.getCheckpointRef());
+        Path output = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot(), "main", "debug.txt");
+        assertEquals("work", Files.readString(output));
+
+        var actor = userRepository.findByUsername("admin").orElseThrow();
+        stops.requestStop(runId, actor, ignored -> {});
+        assertTrue(stops.finishStop(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
+        var stopped = queue.findOwnedRun(owner, runId).orElseThrow();
+        assertEquals(RunStatus.CANCELLED, stopped.status());
+        var continuation = beans.getBean(DebugContinuationService.class);
+        doThrow(new IllegalStateException("restore interrupted")).doCallRealMethod()
+                .when(revisitWorkspace).restoreCheckpoint(any(), any());
+        String requestKey = UUID.randomUUID().toString();
+        assertThrows(IllegalStateException.class, () -> continuation.continueOwned(stopped.fence(), stopped.status(),
+                requestKey, anchor.getId(), draftVersion, stopped.fence().resourceVersion(), actor));
+        var interrupted = continuation.current(runId, actor);
+        assertEquals(DebugContinuationStatus.NEEDS_RESTORE, interrupted.getStatus());
+
+        var replacement = replaceOwnedInputWorker(owner);
+        assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class, () -> continuation.retryOwned(stopped.fence(),
+                stopped.status(), interrupted.getId(), actor));
+        var current = queue.findOwnedRun(replacement, runId).orElseThrow();
+        var ownerTransport = mock(RunOwnerDebugContinuation.class);
+        String authorization = "Bearer " + token;
+        when(ownerTransport.retryRestore(runId, interrupted.getId(), authorization)).thenAnswer(request -> {
+            continuation.retryOwned(current.fence(), current.status(), interrupted.getId(), actor);
+            throw new RunWorkerUnavailableException("Worker reply was lost");
+        });
+        Object continuationTarget = AopTestUtils.getUltimateTargetObject(continuation);
+        DebugContinuationOperation recovered;
+        ReflectionTestUtils.setField(continuationTarget, "owner", ownerTransport);
+        try {
+            recovered = continuation.retryRestore(runId, interrupted.getId(), actor, authorization);
+        } finally {
+            ReflectionTestUtils.setField(continuationTarget, "owner", null);
+        }
+        verify(ownerTransport).retryRestore(runId, interrupted.getId(), authorization);
+        assertEquals(interrupted.getId(), recovered.operationId());
+        assertEquals(DebugContinuationStatus.NEEDS_DISPATCH, recovered.status());
+        assertFalse(Files.exists(output));
+
+        var finalWorker = replaceOwnedInputWorker(replacement);
+        var scheduled = queue.findDispatchable(finalWorker, runId).orElseThrow().fence();
+        assertEquals("prepare", scheduled.nodeId());
+        assertTrue(steps.processOwnedExecutionStep(scheduled, null, null));
+        assertFalse(steps.processOwnedExecutionStep(scheduled, null, null));
+        assertEquals("work", Files.readString(output));
+        var receipt = continuation.current(runId, actor);
+        assertEquals(interrupted.getId(), receipt.getId());
+        assertEquals(DebugContinuationStatus.COMMITTED, receipt.getStatus());
+        assertEquals(2, attempts.findByRunIdAndNodeIdOrderByAttemptNoDesc(runId, "prepare").size());
     }
 
     @Test

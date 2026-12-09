@@ -27,7 +27,6 @@ import ru.hgd.sdlc.application.execution.result.*;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
-import ru.hgd.sdlc.domain.execution.DebugContinuationEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -161,8 +160,9 @@ public class RuntimeController {
     @GetMapping("/runs/{runId}/debug-continuation/options")
     public DebugContinuationOptionsResponse getDebugContinuationOptions(@PathVariable UUID runId,
             @RequestParam(name = "node_id", required = false) String nodeId,
-            @AuthenticationPrincipal User user) {
-        var result = debugContinuationQueries.options(requireDebugContinuationRights(runId, user), nodeId);
+            @AuthenticationPrincipal User user,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
+        var result = debugContinuationQueries.options(requireDebugContinuationRights(runId, user), nodeId, authorization);
         return new DebugContinuationOptionsResponse(result.compatible(), result.reason(), result.changedPaths(),
                 result.draftResourceVersion(), result.runResourceVersion(),
                 result.attempts() == null ? null : result.attempts().stream()
@@ -175,7 +175,8 @@ public class RuntimeController {
     @PostMapping("/runs/{runId}/debug-continuations")
     public DebugContinuationOperationResponse createDebugContinuation(@PathVariable UUID runId,
             @RequestHeader("Idempotency-Key") String requestKey,
-            @RequestBody JsonNode request, @AuthenticationPrincipal User user) {
+            @RequestBody JsonNode request, @AuthenticationPrincipal User user,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         requireDebugContinuationRights(runId, user);
         if (request == null || !request.isObject() || request.size() != 3
                 || !request.has("checkpoint_node_execution_id")
@@ -198,7 +199,7 @@ public class RuntimeController {
         }
         try {
             return DebugContinuationOperationResponse.from(debugContinuations.continueRun(runId, requestKey,
-                    checkpointId, draftVersion.longValue(), runVersion.longValue(), user));
+                    checkpointId, draftVersion.longValue(), runVersion.longValue(), user, authorization));
         } catch (ValidationException ex) {
             throw new ConflictException(safeCompatibilityReason(ex.getMessage()));
         } catch (ConflictException ex) {
@@ -210,15 +211,16 @@ public class RuntimeController {
     public DebugContinuationOperationResponse getCurrentDebugContinuation(@PathVariable UUID runId,
             @AuthenticationPrincipal User user) {
         requireDebugContinuationRights(runId, user);
-        return DebugContinuationOperationResponse.from(debugContinuations.current(runId, user));
+        return DebugContinuationOperationResponse.from(DebugContinuationOperation.from(debugContinuations.current(runId, user)));
     }
 
     @PostMapping("/runs/{runId}/debug-continuations/{operationId}/retry")
     public DebugContinuationOperationResponse retryDebugContinuation(@PathVariable UUID runId,
-            @PathVariable UUID operationId, @AuthenticationPrincipal User user) {
+            @PathVariable UUID operationId, @AuthenticationPrincipal User user,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         requireDebugContinuationRights(runId, user);
         try {
-            return DebugContinuationOperationResponse.from(debugContinuations.retryRestore(runId, operationId, user));
+            return DebugContinuationOperationResponse.from(debugContinuations.retryRestore(runId, operationId, user, authorization));
         } catch (ConflictException ex) {
             throw new ConflictException(safeContinuationConflict(ex.getMessage()));
         }
@@ -265,9 +267,9 @@ public class RuntimeController {
     public record DebugContinuationOperationResponse(@JsonProperty("operation_id") UUID operationId,
             @JsonProperty("checkpoint_node_execution_id") UUID checkpointNodeExecutionId,
             String status, String error) {
-        static DebugContinuationOperationResponse from(DebugContinuationEntity operation) {
-            return operation == null ? null : new DebugContinuationOperationResponse(operation.getId(),
-                    operation.getCheckpointNodeExecutionId(), operation.getStatus().name(), operation.getFailureCode());
+        static DebugContinuationOperationResponse from(DebugContinuationOperation operation) {
+            return operation == null ? null : new DebugContinuationOperationResponse(operation.operationId(),
+                    operation.checkpointNodeExecutionId(), operation.status().name(), operation.error());
         }
     }
 

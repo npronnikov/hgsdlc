@@ -7,11 +7,32 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 public final class RunActivityRegistry {
     private final Map<UUID, Entry> runs = new HashMap<>();
 
     public Permit enterWriter(UUID runId) {
+        return enter(runId, false);
+    }
+
+    public synchronized Permit enterWhenIdle(UUID runId) {
+        Entry entry = runs.get(runId);
+        if (entry != null && !entry.active.isEmpty()) {
+            throw new RunStoppingException();
+        }
+        return enter(runId, false);
+    }
+
+    /** Called after durable cancellation has confirmed that this Run's writers exited. */
+    public synchronized Permit enterAfterCancellation(UUID runId, BooleanSupplier stillCancelled) {
+        Entry entry = runs.get(runId);
+        if ((entry != null && !entry.active.isEmpty()) || !stillCancelled.getAsBoolean()) {
+            throw new RunStoppingException();
+        }
+        if (entry != null && entry.stopping) {
+            runs.remove(runId);
+        }
         return enter(runId, false);
     }
 
