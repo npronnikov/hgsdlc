@@ -63,10 +63,12 @@ public interface RunRepositoryJpaRepository extends JpaRepository<RunRepositoryE
         String getCommitSha();
         String getExpectedRemoteSha();
         String getStatus();
+        long getRepositoryVersion();
     }
 
     @Query(value = """
-            SELECT publish_commit_sha AS "commitSha", push_expected_remote_sha AS "expectedRemoteSha", push_status AS "status"
+            SELECT publish_commit_sha AS "commitSha", push_expected_remote_sha AS "expectedRemoteSha",
+                push_status AS "status", resource_version AS "repositoryVersion"
             FROM run_repositories
             WHERE run_id = :runId AND alias = :alias AND publish_commit_sha IS NOT NULL
                 AND push_status IN ('RUNNING', 'UNKNOWN', 'SUCCEEDED', 'FAILED')
@@ -79,10 +81,12 @@ public interface RunRepositoryJpaRepository extends JpaRepository<RunRepositoryE
             SET publish_commit_sha = :commitSha, push_expected_remote_sha = :expectedRemoteSha,
                 push_status = 'RUNNING', updated_at = :updatedAt, resource_version = resource_version + 1
             WHERE run_id = :runId AND alias = :alias AND push_status = 'PENDING'
+                AND resource_version = :repositoryVersion
                 AND (publish_commit_sha IS NULL OR publish_commit_sha = :commitSha)
             """, nativeQuery = true)
     int reservePush(@Param("runId") UUID runId, @Param("alias") String alias, @Param("commitSha") String commitSha,
-            @Param("expectedRemoteSha") String expectedRemoteSha, @Param("updatedAt") Instant updatedAt);
+            @Param("expectedRemoteSha") String expectedRemoteSha, @Param("repositoryVersion") long repositoryVersion,
+            @Param("updatedAt") Instant updatedAt);
 
     @Modifying
     @Query(value = """
@@ -90,11 +94,13 @@ public interface RunRepositoryJpaRepository extends JpaRepository<RunRepositoryE
             SET push_status = :outcome, updated_at = :updatedAt, resource_version = resource_version + 1
             WHERE run_id = :runId AND alias = :alias AND publish_commit_sha = :commitSha
                 AND push_expected_remote_sha IS NOT DISTINCT FROM :expectedRemoteSha
-                AND push_status = :previousStatus AND push_status IN ('RUNNING', 'UNKNOWN')
+                AND push_status = :previousStatus AND push_status IN ('RUNNING', 'UNKNOWN', 'FAILED')
+                AND resource_version = :repositoryVersion
             """, nativeQuery = true)
     int finishPush(@Param("runId") UUID runId, @Param("alias") String alias, @Param("commitSha") String commitSha,
             @Param("expectedRemoteSha") String expectedRemoteSha, @Param("previousStatus") String previousStatus,
-            @Param("outcome") String outcome, @Param("updatedAt") Instant updatedAt);
+            @Param("repositoryVersion") long repositoryVersion, @Param("outcome") String outcome,
+            @Param("updatedAt") Instant updatedAt);
 
     @Modifying
     @Query("delete from RunRepositoryEntity repo where repo.runId in :runIds")

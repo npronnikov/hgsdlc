@@ -11,7 +11,11 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository.PushIntent;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
+import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
@@ -71,6 +75,7 @@ public class RunPublishService {
     private final AcpProcessLifecyclePort acpProcessLifecyclePort;
     private final ScmProviderConfigService scmProviderConfigService;
     private final RunWorkflowLockService runWorkflowLockService;
+    private RunWorkerQueueRepository workerQueue;
     private ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService workerEpochs;
     private final ConcurrentMap<UUID, Object> publishLocks = new ConcurrentHashMap<>();
 
@@ -559,6 +564,98 @@ public class RunPublishService {
             return "repository";
         }
         return normalized.replaceAll("[^A-Za-z0-9._-]", "_");
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setWorkerQueue(RunWorkerQueueRepository workerQueue) {
+        this.workerQueue = workerQueue;
+    }
+
+    @Transactional(propagation = Propagation.NEVER)
+    public void reconcileOwnedPush(RunWork work, RunEntity run, RunRepositoryWorkspace repository, String commitSha) {
+        if (!work.runId().equals(run.getId()) || !work.runId().equals(repository.runId())
+                || work.resourceVersion() != run.getResourceVersion()) {
+            throw new ConflictException("The publish workspace does not match the Run");
+        }
+        requireCurrentPush(work);
+        boolean direct = run.getPublishMode() == RunPublishMode.DIRECT_PUSH;
+        String branch = direct ? repository.targetBranch() : repository.workBranch();
+        var saved = runRepositoryRepository.findPushIntent(work.runId(), repository.alias());
+        if (saved.isPresent() && saved.get().status() == RunPublishStatus.SUCCEEDED) {
+            return;
+        }
+
+        PushIntent intent;
+        String remote;
+        if (saved.isPresent()) {
+            intent = saved.get();
+            runBranchSyncService.pinPublishCommit(run, repository, intent.commitSha());
+            remote = observeReservedPush(work, run, repository, branch, intent);
+        } else {
+            runBranchSyncService.pinPublishCommit(run, repository, commitSha);
+            remote = runBranchSyncService.readRemoteHead(run, repository, "origin", branch).orElse(null);
+            if (direct && remote == null) {
+                throw new PublishException("push", "PUBLISH_TARGET_MISSING", "The target ref must exist for direct push");
+            }
+            intent = publishPipelineTxService.reserveOwnedPush(work, repository.alias(), commitSha, remote)
+                    .orElseThrow(() -> new ConflictException("The Run changed before the push reservation"));
+        }
+        if (intent.commitSha().equals(remote)) {
+            finishOwnedPush(work, repository, intent, RunPublishStatus.SUCCEEDED);
+            return;
+        }
+        requireExpectedRemote(work, repository, intent, remote);
+        requireCurrentPush(work);
+        if (runRepositoryRepository.findPushIntent(work.runId(), repository.alias()).filter(intent::equals).isEmpty()) {
+            throw new ConflictException("The push reservation changed before Git I/O");
+        }
+
+        String pushFailure = "PUBLISH_PUSH_UNCONFIRMED";
+        try {
+            runBranchSyncService.pushCommitWithLease(run, repository, "origin", branch, intent.commitSha(),
+                    intent.expectedRemoteSha(), direct);
+        } catch (RunBranchSyncService.BranchSyncException failure) {
+            pushFailure = failure.errorCode();
+        }
+        String after = observeReservedPush(work, run, repository, branch, intent);
+        if (intent.commitSha().equals(after)) {
+            finishOwnedPush(work, repository, intent, RunPublishStatus.SUCCEEDED);
+            return;
+        }
+        requireExpectedRemote(work, repository, intent, after);
+        finishOwnedPush(work, repository, intent, RunPublishStatus.FAILED);
+        throw new PublishException("push", pushFailure, "The remote ref still points to the expected pre-push value");
+    }
+
+    private String observeReservedPush(RunWork work, RunEntity run, RunRepositoryWorkspace repository, String branch,
+            PushIntent intent) {
+        requireCurrentPush(work);
+        try {
+            return runBranchSyncService.readRemoteHead(run, repository, "origin", branch).orElse(null);
+        } catch (RunBranchSyncService.BranchSyncException failure) {
+            finishOwnedPush(work, repository, intent, RunPublishStatus.UNKNOWN);
+            throw new PublishException("push", "PUBLISH_PUSH_UNKNOWN", "The remote ref could not be verified after reserving the push");
+        }
+    }
+
+    private void requireExpectedRemote(RunWork work, RunRepositoryWorkspace repository, PushIntent intent, String observed) {
+        if (!Objects.equals(intent.expectedRemoteSha(), observed)) {
+            finishOwnedPush(work, repository, intent, RunPublishStatus.FAILED);
+            throw new PublishException("push", "PUBLISH_REMOTE_CHANGED", "The remote ref differs from the reserved expectation");
+        }
+    }
+
+    private void finishOwnedPush(RunWork work, RunRepositoryWorkspace repository, PushIntent intent, RunPublishStatus outcome) {
+        if (!publishPipelineTxService.finishOwnedPush(work, repository.alias(), intent, outcome)) {
+            throw new ConflictException("The Run or repository changed before the push outcome could be recorded");
+        }
+    }
+
+    private void requireCurrentPush(RunWork work) {
+        if (workerQueue.findOwnedRun(new Identity(work.workerId(), work.incarnationId()), work.runId())
+                .filter(row -> row.status() == RunStatus.WAITING_PUBLISH && row.fence().equals(work)).isEmpty()) {
+            throw new ConflictException("The Run changed before owner-side Git I/O");
+        }
     }
 
     private void pushWorkBranch(RunEntity run, List<RunRepositoryWorkspace> repositories) {

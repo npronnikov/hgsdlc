@@ -76,6 +76,9 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopHandler;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
+import ru.hgd.sdlc.application.execution.service.RunPublishService;
+import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
+import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.NodeFailureException;
@@ -110,6 +113,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -165,6 +169,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @SpyBean OwnedGateInputRepository gateInputFiles;
     @SpyBean RunStateTxService state;
     @Autowired PublishPipelineTxService publication;
+    @Autowired RunPublishService runPublication;
+    @Autowired RunRepositoryWorkspaceService publicationWorkspaces;
+    @SpyBean RunBranchSyncService branchSync;
     @Autowired OwnedRunWorkspacePreparation preparation;
     @Autowired OwnedRunStartupRecovery startupRecovery;
     @Autowired OwnedRunCrashRecovery crashRecovery;
@@ -2284,7 +2291,10 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var pending = publication.reserveOwnedPush(current, "main", sha, changedRemote).orElseThrow();
         assertNull(pending.expectedRemoteSha());
         assertEquals(RunPublishStatus.UNKNOWN, pending.status());
-        assertTrue(publication.finishOwnedPush(current, "main", pending, RunPublishStatus.SUCCEEDED));
+        jdbcTemplate.update("UPDATE run_repositories SET resource_version = resource_version + 1 WHERE run_id = ? AND alias = 'main'", runId);
+        assertFalse(publication.finishOwnedPush(current, "main", pending, RunPublishStatus.SUCCEEDED));
+        var refreshed = publication.reserveOwnedPush(current, "main", sha, changedRemote).orElseThrow();
+        assertTrue(publication.finishOwnedPush(current, "main", refreshed, RunPublishStatus.SUCCEEDED));
         assertEquals("SUCCEEDED", jdbcTemplate.queryForObject("""
                 SELECT push_status FROM run_repositories WHERE run_id = ? AND alias = 'main'
                 """, String.class, runId));
@@ -2292,6 +2302,55 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 SELECT character_maximum_length FROM information_schema.columns
                 WHERE table_name = 'run_repositories' AND column_name = 'push_expected_remote_sha'
                 """, Integer.class));
+    }
+
+    @Test
+    void ownedPushReconcilesACommitAlreadySentBeforeTheScmReplyWasLost() throws Exception {
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit(Map.of("publish_mode", "branch"))).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        jdbcTemplate.update("UPDATE runs SET status = 'WAITING_PUBLISH', publish_status = 'RUNNING' WHERE id = ?", runId);
+        var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        var run = runRepository.findById(runId).orElseThrow();
+        var repo = publicationWorkspaces.repositoriesForRun(run).getFirst();
+        runFixtureCommand(repo.root(), "git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.com",
+                "commit", "--allow-empty", "-m", "reserved publication");
+        String reservedSha = runFixtureCommand(repo.root(), "git", "rev-parse", "HEAD");
+        var sent = new AtomicBoolean();
+        var lostObservation = new AtomicBoolean();
+        doAnswer(call -> {
+            if (sent.get() && lostObservation.compareAndSet(false, true)) {
+                throw new RunBranchSyncService.BranchSyncException("remote_ref", "PUBLISH_REMOTE_REF_UNAVAILABLE", "Lost SCM reply");
+            }
+            return call.callRealMethod();
+        }).when(branchSync).readRemoteHead(eq(run), eq(repo), eq("origin"), eq(repo.workBranch()));
+        doAnswer(call -> {
+            call.callRealMethod();
+            sent.set(true);
+            throw new RunBranchSyncService.BranchSyncException("push", "PUBLISH_PUSH_UNCONFIRMED", "Lost SCM reply");
+        }).when(branchSync).pushCommitWithLease(eq(run), eq(repo), eq("origin"), eq(repo.workBranch()), eq(reservedSha),
+                isNull(), eq(false));
+
+        assertThrows(RuntimeException.class, () -> runPublication.reconcileOwnedPush(work, run, repo, reservedSha));
+        assertTrue(sent.get());
+        assertEquals("UNKNOWN", jdbcTemplate.queryForObject("""
+                SELECT push_status FROM run_repositories WHERE run_id = ? AND alias = 'main'
+                """, String.class, runId));
+        assertEquals(Optional.of(reservedSha), branchSync.readRemoteHead(run, repo, "origin", repo.workBranch()));
+        runFixtureCommand(repo.root(), "git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.com",
+                "commit", "--allow-empty", "-m", "new local head");
+        String newHead = runFixtureCommand(repo.root(), "git", "rev-parse", "HEAD");
+        assertNotEquals(reservedSha, newHead);
+
+        var replacement = replaceOwnedInputWorker(worker);
+        var resumed = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
+        runPublication.reconcileOwnedPush(resumed, run, repo, newHead);
+        assertEquals("SUCCEEDED", jdbcTemplate.queryForObject("""
+                SELECT push_status FROM run_repositories WHERE run_id = ? AND alias = 'main'
+                """, String.class, runId));
+        assertEquals(Optional.of(reservedSha), branchSync.readRemoteHead(run, repo, "origin", repo.workBranch()));
+        verify(branchSync, times(1)).pushCommitWithLease(any(), eq(repo), eq("origin"), eq(repo.workBranch()), anyString(),
+                nullable(String.class), eq(false));
     }
 
     private Identity replaceOwnedInputWorker(Identity worker) {

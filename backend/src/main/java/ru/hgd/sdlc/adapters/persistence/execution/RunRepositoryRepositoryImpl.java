@@ -78,17 +78,17 @@ public class RunRepositoryRepositoryImpl implements RunRepositoryRepository {
     @Transactional(readOnly = true)
     public Optional<PushIntent> findPushIntent(UUID runId, String alias) {
         return repository.findPushIntent(runId, alias).map(row -> new PushIntent(row.getCommitSha(),
-                row.getExpectedRemoteSha(), RunPublishStatus.valueOf(row.getStatus())));
+                row.getExpectedRemoteSha(), RunPublishStatus.valueOf(row.getStatus()), row.getRepositoryVersion()));
     }
 
     @Override
-    public boolean reservePush(UUID runId, String alias, String commitSha, String expectedRemoteSha) {
-        return repository.reservePush(runId, alias, commitSha, expectedRemoteSha, Instant.now()) == 1;
+    public boolean reservePush(UUID runId, String alias, String commitSha, String expectedRemoteSha, long repositoryVersion) {
+        return repository.reservePush(runId, alias, commitSha, expectedRemoteSha, repositoryVersion, Instant.now()) == 1;
     }
 
     @Override
     public boolean finishPush(UUID runId, String alias, PushIntent intent, RunPublishStatus outcome) {
         return repository.finishPush(runId, alias, intent.commitSha(), intent.expectedRemoteSha(), intent.status().name(),
-                outcome.name(), Instant.now()) == 1;
+                intent.repositoryVersion(), outcome.name(), Instant.now()) == 1;
     }
 }

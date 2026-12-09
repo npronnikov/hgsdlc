@@ -265,12 +265,14 @@ public class PublishPipelineTxService {
             }
             return existing;
         }
-        if (!runRepositoryRepository.reservePush(work.runId(), alias, commitSha, expectedRemoteSha)) {
+        var repo = runRepositoryRepository.findByRunIdAndAlias(work.runId(), alias)
+                .orElseThrow(() -> new NotFoundException("Repository is not selected for this Run: " + alias));
+        if (!runRepositoryRepository.reservePush(work.runId(), alias, commitSha, expectedRemoteSha, repo.getResourceVersion())) {
             throw new ConflictException("The repository is unavailable for push");
         }
         appendAuditInternal(work.runId(), null, null, "publish_push_reserved", ActorType.SYSTEM, "runtime",
                 jsonPayloads.mapOf("alias", alias, "commit_sha", commitSha, "expected_remote_sha", expectedRemoteSha));
-        return Optional.of(new PushIntent(commitSha, expectedRemoteSha, RunPublishStatus.RUNNING));
+        return Optional.of(new PushIntent(commitSha, expectedRemoteSha, RunPublishStatus.RUNNING, repo.getResourceVersion() + 1));
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

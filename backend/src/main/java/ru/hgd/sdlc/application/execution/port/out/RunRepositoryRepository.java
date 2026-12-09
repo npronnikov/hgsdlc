@@ -9,7 +9,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface RunRepositoryRepository {
-    record PushIntent(String commitSha, String expectedRemoteSha, RunPublishStatus status) {}
+    record PushIntent(String commitSha, String expectedRemoteSha, RunPublishStatus status, long repositoryVersion) {}
 
     List<RunRepositoryEntity> findByRunIdOrderBySelectionOrderAscAliasAsc(UUID runId);
 
@@ -34,7 +34,7 @@ public interface RunRepositoryRepository {
 
     Optional<PushIntent> findPushIntent(UUID runId, String alias);
 
-    boolean reservePush(UUID runId, String alias, String commitSha, String expectedRemoteSha);
+    boolean reservePush(UUID runId, String alias, String commitSha, String expectedRemoteSha, long repositoryVersion);
 
     boolean finishPush(UUID runId, String alias, PushIntent intent, RunPublishStatus outcome);
 }
