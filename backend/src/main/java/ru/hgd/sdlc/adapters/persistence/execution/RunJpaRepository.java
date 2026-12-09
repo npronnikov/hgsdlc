@@ -40,6 +40,25 @@ public interface RunJpaRepository extends JpaRepository<RunEntity, UUID> {
     @Modifying
     @Query("""
             update RunEntity r
+            set r.acpProcessStatus = :status, r.acpProcessPid = :pid, r.acpProcessStartedAt = :startedAt,
+                r.acpProcessLastSeenAt = :lastSeenAt, r.acpProcessCommand = :command
+            where r.id = :runId
+            """)
+    int recordAcpProcess(@Param("runId") UUID runId, @Param("status") AcpProcessStatus status, @Param("pid") Long pid,
+            @Param("startedAt") Instant startedAt, @Param("lastSeenAt") Instant lastSeenAt, @Param("command") String command);
+
+    @Modifying
+    @Query("""
+            update RunEntity r
+            set r.acpProcessStatus = :status, r.acpProcessPid = null, r.acpProcessLastSeenAt = :lastSeenAt
+            where r.id = :runId
+            """)
+    int clearAcpProcess(@Param("runId") UUID runId, @Param("status") AcpProcessStatus status,
+            @Param("lastSeenAt") Instant lastSeenAt);
+
+    @Modifying
+    @Query("""
+            update RunEntity r
             set r.clearedAt = :clearedAt, r.resourceVersion = r.resourceVersion + 1
             where r.id = :id and r.clearedAt is null and r.benchmarkProtected = false
               and r.queuedGateId is null

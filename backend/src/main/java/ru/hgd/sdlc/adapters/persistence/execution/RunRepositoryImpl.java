@@ -52,6 +52,17 @@ public class RunRepositoryImpl implements ExecutionRunRepository {
         return repository.save(run);
     }
     @Override
+    public int recordAcpProcess(UUID runId, AcpProcessStatus status, Long pid, Instant startedAt, Instant lastSeenAt,
+            String command) {
+        return repository.recordAcpProcess(runId, status, pid, startedAt, lastSeenAt, command);
+    }
+
+    @Override
+    public int clearAcpProcess(UUID runId, AcpProcessStatus status, Instant lastSeenAt) {
+        return repository.clearAcpProcess(runId, status, lastSeenAt);
+    }
+
+    @Override
     public Optional<RunEntity> findByIdForUpdate(UUID id) {
         return repository.findByIdForUpdate(id);
     }

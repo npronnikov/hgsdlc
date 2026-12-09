@@ -285,6 +285,27 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void preparingAgentProcessKeepsTheQueuedWorkTokenValidUntilTheBusinessStateChanges() {
+        var worker = registerWorker();
+        var run = UUID.randomUUID();
+        insertRun(worker, run, UUID.randomUUID(), RunStatus.QUEUED, "COMPLETED");
+        var queued = queue.findOwnedRun(worker, run).orElseThrow();
+        var now = Instant.parse("2026-01-02T03:04:05Z");
+        var process = new OwnedAcpProcessState.ProcessState(AcpProcessStatus.IDLE, 111L, now, now, "agent");
+
+        assertTrue(acpState.record(queued, process));
+        assertEquals(queued, queue.findOwnedRun(worker, run).orElseThrow());
+        assertEquals(111L, runRepository.findById(run).orElseThrow().getAcpProcessPid());
+        new TransactionTemplate(transactions).executeWithoutResult(
+                tx -> assertTrue(queue.lockForTransition(queued.fence(), RunStatus.QUEUED)));
+
+        stops.requestStop(run, null, locked -> {});
+        assertEquals(RunStatus.STOPPING, queue.findOwnedRun(worker, run).orElseThrow().status());
+        assertFalse(acpState.record(queued, process));
+        assertEquals(111L, runRepository.findById(run).orElseThrow().getAcpProcessPid());
+    }
+
+    @Test
     void replacedWorkerCannotWriteOrClearProcessStateAndStopRejectsLateAcpUpdates() {
         var original = registerWorker();
         var run = UUID.randomUUID();

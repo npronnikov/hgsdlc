@@ -9,7 +9,6 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
-import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -30,39 +29,15 @@ public class OwnedAcpProcessState {
         if (expected.status().isStoppingOrCancelled()) {
             return false;
         }
-        var run = lockCurrentRun(expected);
-        if (run.isEmpty()) {
-            return false;
-        }
-        var current = run.get();
-        current.setAcpProcessStatus(process.status());
-        current.setAcpProcessPid(process.pid());
-        current.setAcpProcessStartedAt(process.startedAt());
-        current.setAcpProcessLastSeenAt(process.lastSeenAt());
-        current.setAcpProcessCommand(process.command());
-        runs.save(current);
-        return true;
+        return queue.lockForTransition(expected.fence(), expected.status())
+                && runs.recordAcpProcess(expected.fence().runId(), process.status(), process.pid(),
+                        process.startedAt(), process.lastSeenAt(), process.command()) == 1;
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean clear(OwnedRun expected, AcpProcessStatus status, Instant lastSeenAt) {
-        var run = lockCurrentRun(expected);
-        if (run.isEmpty()) {
-            return false;
-        }
-        var current = run.get();
-        current.setAcpProcessStatus(status);
-        current.setAcpProcessPid(null);
-        current.setAcpProcessLastSeenAt(lastSeenAt);
-        runs.save(current);
-        return true;
-    }
-
-    private Optional<RunEntity> lockCurrentRun(OwnedRun expected) {
-        if (!queue.lockForTransition(expected.fence(), expected.status())) {
-            return Optional.empty();
-        }
-        return runs.findByIdForUpdate(expected.fence().runId());
+        return queue.lockForTransition(expected.fence(), expected.status())
+                && runs.clearAcpProcess(expected.fence().runId(), status, lastSeenAt) == 1;
     }
 
     public record ProcessState(AcpProcessStatus status, Long pid, Instant startedAt, Instant lastSeenAt,

@@ -26,6 +26,12 @@ public interface ExecutionRunRepository {
 
     RunEntity save(RunEntity run);
 
+    /** Called under the owned Run transition lock. Process telemetry leaves the work version intact. */
+    int recordAcpProcess(UUID runId, AcpProcessStatus status, Long pid, Instant startedAt, Instant lastSeenAt, String command);
+
+    /** Clears PID while retaining the last known command and start time for diagnostics. */
+    int clearAcpProcess(UUID runId, AcpProcessStatus status, Instant lastSeenAt);
+
     List<RunEntity> saveAll(List<RunEntity> runs);
 
     void flush();
