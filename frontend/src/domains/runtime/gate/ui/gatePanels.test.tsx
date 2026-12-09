@@ -77,13 +77,15 @@ let postFailure: number | 'network' | null;
 let readFailure: 'review' | 'comments' | null;
 let latestCommand: string | null;
 let commandStatus: 'accepted' | 'applied';
+let confirmedContextRequired: boolean;
+let ownerAvailable: boolean;
 const gate = { gate_id: 'gate-1', gate_kind: 'human_approval', status: 'awaiting_assignee_decision',
   resource_version: 3, assignee_role: 'PRODUCT_OWNER', payload: { rework_discard_available: true } };
 beforeEach(async () => {
   authState.user = { roles: ['ADMIN'] };
   workbenchMock.Component = CapturingWorkbench;
   await i18n.changeLanguage('en'); review = activeReviewFixture(); stored = []; postFailure = null; readFailure = null;
-  latestCommand = null; commandStatus = 'accepted';
+  latestCommand = null; commandStatus = 'accepted'; confirmedContextRequired = false; ownerAvailable = true;
   vi.mocked(apiRequest).mockReset();
   vi.mocked(apiRequest).mockImplementation(async (path, options) => {
     if (path === '/runs/run-1') return { run_id: 'run-1', status: latestCommand ? 'queued' : 'waiting_gate',
@@ -95,6 +97,10 @@ beforeEach(async () => {
       return review;
     }
     if (path === '/gates/gate-1/changes') return {};
+    if (path === '/runtime/gates/gate-1/review-comments/context') {
+      if (!ownerAvailable) throw Object.assign(new Error('worker offline'), { status: 503 });
+      return { context_signature: 'confirmed-selection' };
+    }
     if (path.endsWith('/review-comments')) {
       if (options?.method === 'POST') {
         if (postFailure === 'network') throw new TypeError('network');
@@ -106,7 +112,8 @@ beforeEach(async () => {
         return comment;
       }
       if (readFailure === 'comments') throw new Error('comments unavailable');
-      return stored;
+      return confirmedContextRequired ? { comments: stored, discussion_version: 'version',
+        confirmed_context_required: true } : stored;
     }
     if (path.endsWith('/request-rework')) return { status: 'rework_requested' };
     if (path.endsWith('/start-review')) return activeReviewFixture();
@@ -118,6 +125,29 @@ async function draft() {
   fireEvent.change(await screen.findByRole('textbox', { name: 'Review comment' }), { target: { value: 'saved inline body' } });
 }
 describe('selected gate persisted comments and10.3 integration', () => {
+  it('keeps the confirmed selection when the worker goes offline before the comment is sent', async () => {
+    confirmedContextRequired = true;
+    render(<GatePanel runId="run-1" gateId="gate-1" />);
+    await draft();
+    await waitFor(() => {
+      const confirmed = vi.mocked(apiRequest).mock.calls.find(([path]) => path.endsWith('/review-comments/context'));
+      expect(JSON.parse(String(confirmed?.[1]?.body))).toMatchObject({
+        file_path: 'src/a.ts', selected_text: 'old',
+      });
+    });
+    const submit = await screen.findByRole('button', { name: 'Save comment' });
+    await waitFor(() => expect(submit).toBeEnabled());
+    ownerAvailable = false;
+    fireEvent.click(submit);
+    await waitFor(() => {
+      const submitted = vi.mocked(apiRequest).mock.calls.find(([path, opts]) =>
+        path.endsWith('/review-comments') && opts?.method === 'POST');
+      expect(JSON.parse(String(submitted?.[1]?.body))).toMatchObject({
+        context_signature: 'confirmed-selection', selected_text: 'old', body: 'saved inline body',
+      });
+    });
+  });
+
   it('shows acceptance separately from the result reported by the worker', async () => {
     latestCommand = 'command-1';
     render(<GatePanel runId="run-1" gateId="gate-1" />);

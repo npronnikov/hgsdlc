@@ -22,7 +22,7 @@ import type {
   AnswerClarificationReceipt,
 } from '../model/types';
 
-import type { GateReviewComment, CreateGateReviewCommentRequest } from '../model/commentTypes';
+import type { GateReviewComment, CreateGateReviewCommentRequest, GateReviewCommentSelection } from '../model/commentTypes';
 import type { ReworkDiscussionSelection } from '../model/reworkComments';
 import type { GateCommandStatus } from '../model/reviewTypes';
 import type { GateReview, GateReviewState, StartGateReviewRequest, GateReviewDecisionRequest, GateActionReceipt } from '../model/reviewTypes';
@@ -217,6 +217,7 @@ export function extractArtifacts(gate: Gate | null): GateArtifact[] {
 
 interface GateReviewDiscussion {
   discussion_version?: string;
+  confirmed_context_required?: boolean;
   comments: GateReviewComment[];
 }
 
@@ -227,6 +228,13 @@ export async function loadGateReviewComments(gateId: string, signal?: AbortSigna
   });
   return Array.isArray(discussion) ? { comments: discussion } : discussion;
 }
+export function confirmGateReviewCommentContext(gateId: string, selection: GateReviewCommentSelection,
+  signal: AbortSignal): Promise<{ context_signature: string }> {
+  return apiRequest(`/runtime/gates/${gateId}/review-comments/context`, {
+    method: 'POST', signal, body: JSON.stringify(selection),
+  });
+}
+
 export function createGateReviewComment(gateId: string, command: CreateGateReviewCommentRequest, requestId: string): Promise<GateReviewComment> {
   return apiRequest(`/runtime/gates/${gateId}/review-comments`, {
     method: 'POST', headers: { 'Idempotency-Key': requestId }, body: JSON.stringify(command),
