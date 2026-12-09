@@ -70,6 +70,7 @@ import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
+import ru.hgd.sdlc.application.execution.service.OwnedRunStopHandler;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.CheckpointService;
@@ -154,6 +155,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired OwnedRunWorkspacePreparation preparation;
     @Autowired OwnedRunStartupRecovery startupRecovery;
     @Autowired OwnedRunCrashRecovery crashRecovery;
+    @Autowired OwnedRunStopService stops;
     @SpyBean AiClarificationGateService clarifications;
     @SpyBean RevisitWorkspaceService revisitWorkspace;
     @SpyBean NodeExecutionTxService nodeTransactions;
@@ -1338,14 +1340,16 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 "SELECT agent_session_id FROM node_executions WHERE id = ?", String.class, second.getId()));
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     @EnabledOnOs(OS.MAC)
-    void nativeAcpPeerReceivesPromptOnlyAfterItsAttemptCommits() throws Exception {
+    void nativeAcpPeerReceivesPromptOnlyAfterItsAttemptCommits(boolean stopDuringInitialize) throws Exception {
         settingsService.updateRuntimeCodingAgent("qwen", "test");
         flow = createNativeAdjacentAiFlow();
         Path peer = tempDir.resolve("acp-commit-peer");
+        String mode = stopDuringInitialize ? "initialize-held" : "prompt-ok";
         settingsService.updateRuntimeAgentLaunchCommand("qwen",
-                AcpShellFixture.command(peer, "prompt-ok", "e2e-default"), "test");
+                AcpShellFixture.command(peer, mode, "e2e-default"), "test");
 
         var worker = new Identity("worker-1", UUID.randomUUID());
         UUID instanceId = UUID.randomUUID();
@@ -1368,7 +1372,11 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             beans.autowireBean(manager);
             UUID runId = UUID.fromString(createdData(submit(Map.of("ai_session_mode", "shared_run_session"))).path("run_id").asText());
             try {
-                assertNativePromptOrder(peer, worker, registration, processes, manager, runId);
+                if (stopDuringInitialize) {
+                    assertStopDuringNativeInitialize(peer, worker, registration, processes, manager, runId);
+                } else {
+                    assertNativePromptOrder(peer, worker, registration, processes, manager, runId);
+                }
             } finally {
                 manager.stop(runId, "test finished");
                 AcpShellFixture.cleanup(peer);
@@ -1426,6 +1434,35 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(List.of("initialize", "session/new", "qwen/status/session/tasks", "session/prompt",
                 "qwen/status/session/tasks", "session/load", "qwen/status/session/tasks", "session/prompt",
                 "qwen/status/session/tasks"), acpMethods(peer));
+    }
+
+    private void assertStopDuringNativeInitialize(Path peer, Identity worker, WorkerRegistrationSession registration,
+            WorkerRunProcesses processes, AcpProcessManager manager, UUID runId) throws Exception {
+        var created = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        assertTrue(preparation.prepare(created));
+        var adapter = new AcpRuntimeAdapter(manager, settingsService, objectMapper);
+        var starter = new OwnedAcpAttemptStart(adapter, nodeTransactions, preparation, checkpoints);
+        var clarification = new OwnedAcpClarification(clarifications, queue, manager, adapter);
+        var stopHandler = new OwnedRunStopHandler(Runnable::run, processes, manager, stops, Duration.ofSeconds(5));
+        var dispatcher = new OwnedRunDispatcher(worker, queue, registration::acceptsWork, Runnable::run,
+                dispatch -> assertFalse(steps.processOwnedExecutionStep(dispatch.fence(), starter, clarification)),
+                stopHandler, processes.activities(), steps::continuesOwnedAiSection);
+        try (var concurrent = Executors.newSingleThreadExecutor()) {
+            var initializing = concurrent.submit(() -> dispatcher.wake(runId));
+            await().atMost(Duration.ofSeconds(5)).until(() -> Files.isRegularFile(peer.resolve("requests.jsonl"))
+                    && acpMethods(peer).contains("initialize"));
+            assertEquals("QUEUED", runRepository.findById(runId).orElseThrow().getStatus().name());
+            assertEquals(0, count("node_executions"));
+
+            mockMvc.perform(post("/api/runs/{runId}/cancel", runId).header("Authorization", "Bearer " + token))
+                    .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.status").value("stopping"));
+            dispatcher.wake(runId);
+            initializing.get(7, TimeUnit.SECONDS);
+            assertEquals("CANCELLED", runRepository.findById(runId).orElseThrow().getStatus().name());
+            assertEquals(0, count("node_executions"));
+            assertEquals(List.of("initialize"), acpMethods(peer));
+            AcpShellFixture.assertStopped(peer);
+        }
     }
 
     private String createNativeAdjacentAiFlow() throws Exception {

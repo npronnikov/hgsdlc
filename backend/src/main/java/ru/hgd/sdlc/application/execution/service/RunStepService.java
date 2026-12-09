@@ -317,8 +317,7 @@ public class RunStepService {
     /** Advances an execution node from the dispatcher's per-Run writer registration. */
     @Transactional(propagation = Propagation.NEVER)
     public boolean processOwnedExecutionStep(RunWork work, OwnedAcpAttemptStart starter, OwnedAcpClarification clarification) {
-        var owned = workerQueue.findOwnedRun(new Identity(work.workerId(), work.incarnationId()), work.runId());
-        if (owned.filter(row -> row.status() == RunStatus.QUEUED && work.equals(row.fence())).isEmpty()) {
+        if (!isOwnedWorkAt(work, RunStatus.QUEUED)) {
             return false;
         }
         var run = getRunEntity(work.runId());
@@ -349,6 +348,11 @@ public class RunStepService {
             return aiNodeExecutionService.executeOwned(this, starter, work, run, node, attempt);
         } catch (AcpProcessLimitReachedException | CapacityUnavailableException capacity) {
             return false;
+        } catch (AcpRuntimeException failure) {
+            if (!isOwnedWorkAt(work, RunStatus.QUEUED)) {
+                return false;
+            }
+            throw failure;
         }
     }
 
@@ -464,8 +468,12 @@ public class RunStepService {
     }
 
     boolean isCurrentOwnedRun(RunWork work) {
+        return isOwnedWorkAt(work, RunStatus.RUNNING);
+    }
+
+    private boolean isOwnedWorkAt(RunWork work, RunStatus status) {
         return workerQueue.findOwnedRun(new Identity(work.workerId(), work.incarnationId()), work.runId())
-                .filter(row -> row.status() == RunStatus.RUNNING && work.equals(row.fence())).isPresent();
+                .filter(row -> row.status() == status && work.equals(row.fence())).isPresent();
     }
 
     private boolean isRetryable(RetryPolicy policy, String errorCode) {
