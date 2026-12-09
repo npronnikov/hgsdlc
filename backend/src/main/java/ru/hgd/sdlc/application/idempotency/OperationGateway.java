@@ -17,6 +17,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -46,14 +47,22 @@ public class OperationGateway {
     @Transactional(propagation = Propagation.NEVER)
     public <C, T> Response<T> command(Request<T> request, Runnable requireAccess, Supplier<C> lockResource,
             Function<C, Response<T>> apply) {
-        return execute(request, requireAccess, lockResource, apply);
+        return execute(request, requireAccess, () -> null, lockResource, (resource, ignored) -> apply.apply(resource));
     }
 
     @Transactional(propagation = Propagation.NEVER)
     public <C, T> Response<T> acceptAndWake(Request<T> request, Runnable requireAccess, Supplier<C> lockResource,
             Function<C, Acceptance<T>> accept) {
-        return execute(request, requireAccess, lockResource, resource -> {
-            Acceptance<T> accepted = accept.apply(resource);
+        return acceptPreparedAndWake(request, requireAccess, () -> null, lockResource,
+                (resource, ignored) -> accept.apply(resource));
+    }
+
+    /** Validation and conversion can run without holding business or receipt locks. */
+    @Transactional(propagation = Propagation.NEVER)
+    public <P, C, T> Response<T> acceptPreparedAndWake(Request<T> request, Runnable requireAccess,
+            Supplier<P> prepare, Supplier<C> lockResource, BiFunction<C, P, Acceptance<T>> accept) {
+        return execute(request, requireAccess, prepare, lockResource, (resource, prepared) -> {
+            Acceptance<T> accepted = accept.apply(resource, prepared);
             wakeup.wakeAfterCommit(accepted.runId());
             return accepted.response();
         });
@@ -66,10 +75,21 @@ public class OperationGateway {
         return findResponse(request).orElseGet(invokeOwner);
     }
 
-    private <C, T> Response<T> execute(Request<T> request, Runnable requireAccess, Supplier<C> lockResource,
-            Function<C, Response<T>> apply) {
+    private <P, C, T> Response<T> execute(Request<T> request, Runnable requireAccess, Supplier<P> prepare,
+            Supplier<C> lockResource, BiFunction<C, P, Response<T>> apply) {
         requireAccess.run();
-        return findResponse(request).orElseGet(() -> transaction.execute(status -> {
+        var existing = findResponse(request);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        P prepared;
+        try {
+            prepared = prepare.get();
+        } catch (RuntimeException failure) {
+            requireAccess.run();
+            return findResponse(request).orElseThrow(() -> failure);
+        }
+        return transaction.execute(status -> {
             // Business rows precede the scoped key. The lock callback only loads the current resource;
             // status/version checks for a new command belong in apply, after the replay check.
             C resource = lockResource.get();
@@ -85,7 +105,7 @@ public class OperationGateway {
             if (!receipts.reserveInCurrentTransaction(reservation)) {
                 return findResponse(request).orElseThrow(() -> new ConflictException("Operation receipt disappeared"));
             }
-            Response<T> response = apply.apply(resource);
+            Response<T> response = apply.apply(resource, prepared);
             try {
                 reservation.setResponseJson(mapper.writeValueAsString(response.body()));
             } catch (JsonProcessingException e) {
@@ -94,7 +114,7 @@ public class OperationGateway {
             reservation.setCompletedAt(Instant.now());
             receipts.completeOperation(reservation, response.status());
             return response;
-        }));
+        });
     }
 
     private <T> Optional<Response<T>> findResponse(Request<T> request) {

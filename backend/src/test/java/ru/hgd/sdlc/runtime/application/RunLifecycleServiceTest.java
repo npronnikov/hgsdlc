@@ -927,7 +927,8 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
-                Mockito.any()
+                Mockito.any(),
+                Mockito.isNull()
         )).thenAnswer((invocation) -> RunEntity.builder()
                 .id(invocation.getArgument(0))
                 .flowSnapshotJson(invocation.getArgument(4))
@@ -968,7 +969,8 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.any(),
                 Mockito.any(),
-                Mockito.any()
+                Mockito.any(),
+                Mockito.isNull()
         );
         FlowModel savedSnapshot = objectMapper.readValue(flowSnapshotCaptor.getValue(), FlowModel.class);
         NodeModel savedNode = savedSnapshot.getNodes().getFirst();
@@ -1049,7 +1051,8 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.any(),
                 Mockito.any(),
-                Mockito.any()
+                Mockito.any(),
+                Mockito.isNull()
         );
         verifyRunRepositoriesPassedToCreateRun((List<RunRepositoryEntity> saved) ->
                 saved.size() == 2
@@ -1196,7 +1199,8 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.any(),
                 Mockito.any(),
-                Mockito.any()
+                Mockito.any(),
+                Mockito.isNull()
         );
         FlowModel savedSnapshot = objectMapper.readValue(flowSnapshotCaptor.getValue(), FlowModel.class);
         Assertions.assertEquals(
@@ -1391,7 +1395,8 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.any(),
                 Mockito.any(),
-                Mockito.any()
+                Mockito.any(),
+                Mockito.isNull()
         );
         verifyRunRepositoriesPassedToCreateRun((List<RunRepositoryEntity> saved) ->
                 saved.stream().anyMatch(repo -> "main".equals(repo.getAlias())
@@ -1447,7 +1452,8 @@ class RunLifecycleServiceTest {
                 Mockito.any(), Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
-                Mockito.any()
+                Mockito.any(),
+                Mockito.isNull()
         )).thenThrow(insertFailure);
         if (outcome.equals("unavailable")) {
             Mockito.when(runStateTxService.isRunAbsentAfterCreation(Mockito.any(), Mockito.any()))
@@ -1719,7 +1725,8 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
-                Mockito.any()
+                Mockito.any(),
+                Mockito.isNull()
         )).thenAnswer(invocation -> RunEntity.builder()
                 .id(invocation.getArgument(0))
                 .aiSessionMode(invocation.getArgument(7))
@@ -1760,7 +1767,8 @@ class RunLifecycleServiceTest {
                 Mockito.isNull(),
                 Mockito.any(),
                 Mockito.any(),
-                Mockito.any()
+                Mockito.any(),
+                Mockito.isNull()
         );
     }
 
@@ -1790,7 +1798,8 @@ class RunLifecycleServiceTest {
                 Mockito.argThat(repositoriesMatcher), Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
-                Mockito.any()
+                Mockito.any(),
+                Mockito.isNull()
         );
     }
 
@@ -1804,7 +1813,8 @@ class RunLifecycleServiceTest {
                 Mockito.any(), Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
-                Mockito.any()
+                Mockito.any(),
+                Mockito.isNull()
         )).thenAnswer(invocation -> {
             captured.set(invocation.getArguments());
             return RunEntity.builder()
@@ -1990,7 +2000,8 @@ class RunLifecycleServiceTest {
                 Mockito.any(),
                 Mockito.any(),
                 Mockito.any(),
-                Mockito.any()
+                Mockito.any(),
+                Mockito.isNull()
         )).thenAnswer((invocation) -> RunEntity.builder()
                 .id(invocation.getArgument(0))
                 .status(RunStatus.CREATED)

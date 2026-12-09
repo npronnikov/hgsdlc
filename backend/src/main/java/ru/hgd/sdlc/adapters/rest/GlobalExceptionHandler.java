@@ -22,6 +22,7 @@ import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedExcepti
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.domain.shared.*;
 
 import java.util.HashMap;
@@ -39,6 +40,11 @@ public class GlobalExceptionHandler {
             default -> HttpStatus.BAD_REQUEST;
         };
         return ResponseEntity.status(status).body(ApiError.of(ex.getErrorCode(), ex.getMessage()));
+    }
+
+    @ExceptionHandler(RunWorkerUnavailableException.class)
+    public ResponseEntity<ApiError> handleRunWorkerUnavailable(RunWorkerUnavailableException ex) {
+        return error(HttpStatus.SERVICE_UNAVAILABLE, "run_worker_unavailable", ex.getMessage());
     }
 
     @ExceptionHandler(ValidationException.class)

@@ -51,7 +51,7 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
         configureRuntime(tempDir.resolve("workspace"), repoUrl);
         settingsService.updateAllowParallelRuns(false, "test");
         project = createProject(repoUrl);
-        flow = createPublishedFlow("schedule-runtime-flow", terminalOnlyFlowYaml("schedule-runtime-flow"), "complete");
+        flow = createPublishedFlow("schedule-runtime-flow", terminalFlowFixtureYaml("schedule-runtime-flow"), "complete");
     }
 
     @Test
@@ -322,27 +322,5 @@ class RunScheduleRuntimeIntegrationTest extends RuntimeIntegrationTestBase {
                 .gateMode(RunGateMode.REQUIRE_ALL_GATES)
                 .debugMode(false)
                 .build();
-    }
-
-    private String terminalOnlyFlowYaml(String flowId) {
-        return """
-                id: %s
-                version: "1.0"
-                canonical_name: %s@1.0
-                title: Terminal Flow
-                description: Schedule runtime flow
-                status: published
-                start_node_id: complete
-                fail_on_missing_declared_output: true
-                fail_on_missing_expected_mutation: true
-
-                nodes:
-                  - id: complete
-                    title: Terminal
-                    type: terminal
-                    execution_context: []
-                    produced_artifacts: []
-                    expected_mutations: []
-                """.formatted(flowId, flowId);
     }
 }

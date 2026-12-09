@@ -58,6 +58,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Consumer;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
 import ru.hgd.sdlc.application.execution.support.GateReviewOutcomeTxService;
@@ -124,7 +125,8 @@ public class RunStateTxService {
             String mcpSnapshotJson,
             FlowModel flowModel,
             Map<String, String> externalGateChoices,
-            String debugFlowBaselineJson
+            String debugFlowBaselineJson,
+            Consumer<RunEntity> insertOwnedRun
     ) {
         creationGuard.check(projectId, targetBranch, debugMode, launchSource);
         RunEntity entity = RunEntity.builder()
@@ -158,7 +160,11 @@ public class RunStateTxService {
                 .gateMode(gateMode)
                 .debugMode(debugMode)
                 .build();
-        runRepository.save(entity);
+        if (insertOwnedRun == null) {
+            runRepository.save(entity);
+        } else {
+            insertOwnedRun.accept(entity);
+        }
         if (repositories != null && !repositories.isEmpty()) {
             runRepositoryRepository.saveAll(repositories);
         }

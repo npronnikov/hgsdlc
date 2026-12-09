@@ -585,6 +585,28 @@ public abstract class RuntimeIntegrationTestBase {
         return null;
     }
 
+    protected String terminalFlowFixtureYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Terminal Flow
+                description: Schedule runtime flow
+                status: published
+                start_node_id: complete
+                fail_on_missing_declared_output: true
+                fail_on_missing_expected_mutation: true
+
+                nodes:
+                  - id: complete
+                    title: Terminal
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+
     protected String publicationGateFlowYaml(String flowId) {
         return """
                 id: %s

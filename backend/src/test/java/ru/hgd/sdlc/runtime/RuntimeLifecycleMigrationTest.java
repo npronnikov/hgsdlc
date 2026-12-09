@@ -682,6 +682,7 @@ class RuntimeLifecycleMigrationTest extends RuntimeIntegrationTestBase {
                 null,
                 null,
                 java.util.Map.of(),
+                null,
                 null
         );
 

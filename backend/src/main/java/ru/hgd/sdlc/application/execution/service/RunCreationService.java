@@ -1,0 +1,37 @@
+package ru.hgd.sdlc.application.execution.service;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
+import ru.hgd.sdlc.application.execution.port.in.RunCreationUseCase;
+import ru.hgd.sdlc.application.idempotency.OperationGateway;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
+
+import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.Supplier;
+
+@Service
+@RequiredArgsConstructor
+public class RunCreationService implements RunCreationUseCase {
+    private final RunLifecycleService lifecycle;
+    private final OperationGateway operations;
+    private final ProjectRepository projects;
+
+    @Override
+    public <T> T createWithReceipt(OperationGateway.Request<T> receipt, UUID projectId, User actor,
+            Runnable requireAccess, Supplier<CreateRunCommand> command, Function<RunEntity, T> response) {
+        return operations.acceptPreparedAndWake(receipt, requireAccess,
+                () -> lifecycle.prepareRun(command.get(), actor),
+                () -> projects.lockById(projectId)
+                        .orElseThrow(() -> new NotFoundException("Project not found: " + projectId)),
+                (project, prepared) -> {
+                    RunEntity run = prepared.persist();
+                    return new OperationGateway.Acceptance<>(run.getId(),
+                            new OperationGateway.Response<>(201, response.apply(run)));
+                }).body();
+    }
+}

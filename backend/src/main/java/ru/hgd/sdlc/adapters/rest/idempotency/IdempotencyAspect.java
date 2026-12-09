@@ -4,11 +4,14 @@ import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.reflect.MethodSignature;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import ru.hgd.sdlc.adapters.rest.auth.ApiKeyAuthFilter.ApiKeyPrincipal;
+import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.idempotency.IdempotencyService;
+import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.domain.auth.User;
 
 import java.util.LinkedHashMap;
@@ -17,10 +20,14 @@ import java.util.Map;
 @Aspect
 @Component
 public class IdempotencyAspect {
-    private final IdempotencyService idempotencyService;
+    private static final String DELEGATED_RECEIPT = IdempotencyAspect.class.getName() + ".delegatedReceipt";
 
-    public IdempotencyAspect(IdempotencyService idempotencyService) {
+    private final IdempotencyService idempotencyService;
+    private final ObjectProvider<OwnedRunAdmission> ownedRuns;
+
+    public IdempotencyAspect(IdempotencyService idempotencyService, ObjectProvider<OwnedRunAdmission> ownedRuns) {
         this.idempotencyService = idempotencyService;
+        this.ownedRuns = ownedRuns;
     }
 
     @Around("@annotation(idempotent)")
@@ -39,6 +46,16 @@ public class IdempotencyAspect {
         Map<String, Object> payload = buildPayload(attributes, joinPoint.getArgs());
         String requestHash = idempotencyService.hashPayload(payload);
 
+        if (idempotent.runCreation() && ownedRuns.getIfAvailable() != null) {
+            attributes.getRequest().setAttribute(DELEGATED_RECEIPT,
+                    new DelegatedReceipt(idempotencyKey, scope, requestHash));
+            try {
+                return joinPoint.proceed();
+            } finally {
+                attributes.getRequest().removeAttribute(DELEGATED_RECEIPT);
+            }
+        }
+
         @SuppressWarnings("unchecked")
         Class<Object> responseType = (Class<Object>) ((MethodSignature) joinPoint.getSignature()).getReturnType();
 
@@ -50,6 +67,16 @@ public class IdempotencyAspect {
                 () -> proceed(joinPoint)
         );
     }
+
+    public static <T> OperationGateway.Request<T> delegatedRequest(Class<T> responseType) {
+        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes
+                && attributes.getRequest().getAttribute(DELEGATED_RECEIPT) instanceof DelegatedReceipt receipt) {
+            return new OperationGateway.Request<>(receipt.key(), receipt.scope(), receipt.hash(), responseType);
+        }
+        return null;
+    }
+
+    private record DelegatedReceipt(String key, String scope, String hash) {}
 
     private Object proceed(ProceedingJoinPoint joinPoint) {
         try {

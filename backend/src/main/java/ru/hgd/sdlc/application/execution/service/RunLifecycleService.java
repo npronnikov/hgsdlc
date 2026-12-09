@@ -106,6 +106,12 @@ public class RunLifecycleService {
     private RunRepositoryRepository continuationRepositories;
     private DebugContinuationTxService continuationTx;
     private ObjectProvider<OwnedRunStopService> ownedStops;
+    private ObjectProvider<OwnedRunAdmission> ownedAdmission;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void setOwnedRunAdmission(ObjectProvider<OwnedRunAdmission> ownedAdmission) {
+        this.ownedAdmission = ownedAdmission;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     void setOwnedRunStopService(ObjectProvider<OwnedRunStopService> ownedStops) {
@@ -148,6 +154,8 @@ public class RunLifecycleService {
         if (project.getStatus() != ProjectStatus.ACTIVE) {
             throw new ValidationException("Project is archived and cannot be launched: " + command.projectId());
         }
+        var admission = ownedAdmission == null ? null : ownedAdmission.getIfAvailable();
+        var preflight = admission == null ? null : admission.preflight();
         FlowVersion flowVersion = flowVersionRepository.findFirstByCanonicalName(command.flowCanonicalName())
                 .orElseThrow(() -> new NotFoundException("Flow not found: " + command.flowCanonicalName()));
         boolean debugMode = Boolean.TRUE.equals(command.debugMode());
@@ -245,7 +253,7 @@ public class RunLifecycleService {
         if (TextUtil.trimToNull(normalizedBranch) == null) {
             throw new ValidationException("primary repository target branch is required");
         }
-        if (!debugMode && !settingsService.isAllowParallelRuns()) {
+        if (admission == null && !debugMode && !settingsService.isAllowParallelRuns()) {
             Optional<ExecutionRunRepository.BlockingRun> blockingRun = runRepository.findLatestActiveNonBenchmarkNonDebugRunByProjectBranchAndStatuses(
                     project.getId(), normalizedBranch, RunStatus.parallelBlockingStatuses(launchSource)
             );
@@ -293,13 +301,19 @@ public class RunLifecycleService {
                         .map(repository -> Map.of("repo_url", repository.getRepoUrl(), "work_branch", workBranch))
                         .toList());
 
-        var runWorkspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), runId);
+        var runWorkspaceRoot = admission == null
+                ? runWorkspacePaths.resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), runId)
+                : null;
+        var insertOwnedRun = admission == null ? null : admission.prepareInsert(preflight,
+                runUserFileService.prepareUserFiles(command.userFiles()));
         List<RunUserFileService.StoredUserFile> storedUserFiles = List.of();
         McpRunSnapshot mcpSnapshot;
         Instant createdAt;
         try {
-            storedUserFiles = runUserFileService.storeUserFiles(runWorkspaceRoot, command.userFiles());
-            workspaceFs.createDirectories(runWorkspaceRoot);
+            if (admission == null) {
+                storedUserFiles = runUserFileService.storeUserFiles(runWorkspaceRoot, command.userFiles());
+                workspaceFs.createDirectories(runWorkspaceRoot);
+            }
 
             String launchParamsJson = jsonPayloads.toJson(new RunLaunchSnapshot(
                     command.featureRequest().trim(),
@@ -387,7 +401,7 @@ public class RunLifecycleService {
                         environmentJson,
                         launchParamsJson,
                         manifestJson,
-                        runWorkspaceRoot.toString(),
+                        runWorkspaceRoot == null ? null : runWorkspaceRoot.toString(),
                         createdBy,
                         createdAt,
                         gateMode,
@@ -398,7 +412,8 @@ public class RunLifecycleService {
                         mcpSnapshotJson,
                         preparedFlow,
                         command.externalGateBindings(),
-                        debugFlowBaselineJson
+                        debugFlowBaselineJson,
+                        insertOwnedRun
                 );
                 if (!preparedUserFiles.isEmpty()) {
                     // Optional audit runs only after the transaction that owns creation commits.
@@ -415,6 +430,9 @@ public class RunLifecycleService {
                 }
                 return run;
             }, () -> {
+                if (admission != null) {
+                    return;
+                }
                 // A commit/afterCommit failure may have left a durable Run. Never remove its files.
                 try {
                     if (runStateTxService.isRunAbsentAfterCreation(project.getId(), runId)) {
@@ -425,7 +443,9 @@ public class RunLifecycleService {
                 }
             });
         } catch (RuntimeException e) {
-            bestEffortDeleteRunWorkspace(runWorkspaceRoot);
+            if (admission == null) {
+                bestEffortDeleteRunWorkspace(runWorkspaceRoot);
+            }
             throw e;
         }
     }

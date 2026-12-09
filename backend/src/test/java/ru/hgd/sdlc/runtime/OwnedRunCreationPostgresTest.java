@@ -1,0 +1,240 @@
+package ru.hgd.sdlc.runtime;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.context.annotation.Import;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.util.AopTestUtils;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
+import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.runtime.application.RuntimeIntegrationTestConfig;
+import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
+
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.time.Duration;
+import java.util.Base64;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest(classes = HgdSdlcApplication.class)
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@Import({RuntimeIntegrationTestConfig.class, OwnedRunAdmission.class, OwnedRunCreationPostgresTest.RequirementsConfig.class})
+@Testcontainers(disabledWithoutDocker = true)
+@DirtiesContext
+class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.liquibase.change-log",
+                () -> "classpath:db/changelog/test-worker-execution-v2-schema.yaml");
+    }
+
+    @TestConfiguration
+    static class RequirementsConfig {
+        @Bean
+        OwnedRunAdmission.PlacementRequirements placementRequirements() {
+            return () -> new OwnedRunAdmission.Requirements("compatible", 17, Duration.ofMinutes(2));
+        }
+    }
+
+    @Autowired WorkerRegistryRepository registry;
+    @Autowired PlatformTransactionManager transactions;
+    @SpyBean OwnedRunCreationRepository ownedCreation;
+    @MockBean RunWorkerAdapter workerTransport;
+    private UUID projectId;
+    private String flow;
+    private String token;
+    private final String key = UUID.randomUUID().toString();
+    private final byte[] original = "Первый\r\n".getBytes(StandardCharsets.UTF_8);
+
+    @BeforeEach
+    void configureLaunch() throws Exception {
+        jdbcTemplate.execute("TRUNCATE flows, runs CASCADE");
+        resetRuntimeData();
+        jdbcTemplate.update("DELETE FROM run_workers");
+        String repo = initGitRemoteRepoOnce().toUri().toString();
+        configureRuntime(tempDir.resolve("api-workspace"), repo);
+        projectId = createProject(repo).getId();
+        flow = createPublishedFlow("worker-owned-create", terminalFlowFixtureYaml("worker-owned-create"), "complete")
+                .getCanonicalName();
+        token = loginFresh("admin", "admin");
+    }
+
+    @Test
+    void assignsReadyWorkerAndReplaysCreatedResponseWhenOriginalResponseIsLost() throws Exception {
+        var worker = registerWorker("worker-1", "compatible", 17);
+        registerWorker("worker-0", "incompatible", 17);
+        registerWorker("worker-old-settings", "compatible", 16);
+        var independentRead = new TransactionTemplate(transactions);
+        independentRead.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        doAnswer(call -> {
+            UUID id = call.getArgument(0);
+            independentRead.executeWithoutResult(status -> {
+                assertEquals(2, jdbcTemplate.queryForObject("SELECT count(*) FROM run_input_files WHERE run_id = ?",
+                        Integer.class, id));
+                assertEquals(201, jdbcTemplate.queryForObject(
+                        "SELECT response_status FROM idempotency_keys WHERE idempotency_key = ?", Integer.class, key));
+            });
+            return null;
+        }).when(workerTransport).wake(any());
+        String created = submit().andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        UUID run = UUID.fromString(objectMapper.readTree(created).path("data").path("run_id").asText());
+        var row = runRepository.findById(run).orElseThrow();
+        assertEquals("CREATED", row.getStatus().name());
+        assertEquals(tempDir.resolve("worker-pvc").resolve(worker.workerId()).resolve(run.toString()).toString(),
+                row.getWorkspaceRoot());
+        assertEquals(worker.workerId(), jdbcTemplate.queryForObject("SELECT worker_id FROM runs WHERE id = ?",
+                String.class, run));
+        assertEquals(1, count("run_repositories"));
+        assertArrayEquals(original, jdbcTemplate.queryForObject("""
+                SELECT content FROM run_input_files WHERE run_id = ? AND source_id = ? AND file_no = 0 AND gate_id IS NULL
+                """, byte[].class, run, run));
+
+        registry.beginDrain(worker);
+        assertEquals(objectMapper.readTree(created).path("data"), objectMapper.readTree(
+                submit().andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("data"));
+        assertEquals(1, count("runs"));
+        verify(workerTransport).wake(run);
+        assertFalse(Files.exists(tempDir.resolve("api-workspace").resolve(run.toString())));
+        assertFalse(Files.exists(tempDir.resolve("worker-pvc")));
+    }
+
+    @Test
+    void noReadyWorkerLeavesNoRunInputOrReceiptAndAllowsRetry() throws Exception {
+        submit().andExpect(status().isServiceUnavailable());
+        assertEmptyAdmission();
+        registerWorker("worker-1", "compatible", 17);
+        submit().andExpect(status().isCreated());
+    }
+
+    @Test
+    void failureInsertingSecondFileRollsBackRunAndReceiptAndSameKeyCanRetry() throws Exception {
+        registerWorker("worker-1", "compatible", 17);
+        OwnedRunCreationRepository target = AopTestUtils.getUltimateTargetObject(ownedCreation);
+        doAnswer(call -> {
+            UUID id = call.getArgument(0);
+            assertEquals(1, count("run_input_files"));
+            assertEquals(1, count("runs"));
+            assertEquals(1, count("idempotency_keys"));
+            jdbcTemplate.update("""
+                    INSERT INTO run_input_files (run_id, source_id, file_no, file_name, content)
+                    VALUES (?, ?, -1, ?, ?)
+                    """, id, id, call.getArgument(2), (byte[]) call.getArgument(3));
+            return null;
+        }).when(target).insertLaunchFile(any(), eq(1), anyString(), any(byte[].class));
+
+        submit().andExpect(status().isInternalServerError());
+        assertEmptyAdmission();
+        assertEquals(0, jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM audit_events WHERE event_type = 'run_created'", Integer.class));
+
+        reset(target);
+        submit().andExpect(status().isCreated());
+        assertEquals(2, count("run_input_files"));
+        assertEquals(1, count("runs"));
+        assertEquals(1, count("idempotency_keys"));
+    }
+
+    @Test
+    void concurrentRequestsWithSameKeyShareOneAssignmentAndReceipt() throws Exception {
+        registerWorker("worker-1", "compatible", 17);
+        var ready = new CountDownLatch(2);
+        var start = new CountDownLatch(1);
+        Callable<JsonNode> launch = () -> {
+            ready.countDown();
+            assertTrue(start.await(10, TimeUnit.SECONDS));
+            var response = submit().andExpect(status().isCreated()).andReturn().getResponse();
+            return objectMapper.readTree(response.getContentAsString()).path("data");
+        };
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var first = pool.submit(launch);
+            var second = pool.submit(launch);
+            assertTrue(ready.await(10, TimeUnit.SECONDS));
+            start.countDown();
+            assertEquals(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS));
+        }
+        assertEquals(1, count("runs"));
+        assertEquals(2, count("run_input_files"));
+        assertEquals(1, count("idempotency_keys"));
+        verify(workerTransport, times(1)).wake(any());
+    }
+
+    private ResultActions submit() throws Exception {
+        return mockMvc.perform(post("/api/runs")
+                .header("Authorization", "Bearer " + token)
+                .header("Idempotency-Key", key)
+                .contentType("application/json")
+                .content(objectMapper.writeValueAsBytes(Map.of(
+                        "project_id", projectId,
+                        "flow_canonical_name", flow,
+                        "feature_request", "prepare on assigned worker",
+                        "publish_mode", "local",
+                        "ai_session_mode", "isolated_attempt_sessions",
+                        "user_files", List.of(
+                                Map.of("name", "first.txt", "content_base64", Base64.getEncoder().encodeToString(original)),
+                                Map.of("name", "second.txt", "content_base64", "c2Vjb25k")
+                        )))));
+    }
+
+    private Identity registerWorker(String id, String profile, int revision) {
+        var identity = new Identity(id, UUID.randomUUID());
+        assertTrue(registry.insertStarting(new Registration(identity, URI.create("http://" + id + ":8080/internal"),
+                tempDir.resolve("worker-pvc").resolve(id).toString(), profile, 2)));
+        jdbcTemplate.update("UPDATE run_workers SET settings_applied_revision = ? WHERE worker_id = ?", revision, id);
+        assertTrue(registry.markReady(identity, revision));
+        return identity;
+    }
+
+    private void assertEmptyAdmission() {
+        assertEquals(0, count("runs"));
+        assertEquals(0, count("run_repositories"));
+        assertEquals(0, count("run_input_files"));
+        assertEquals(0, count("idempotency_keys"));
+        verifyNoInteractions(workerTransport);
+    }
+
+    private int count(String table) {
+        return jdbcTemplate.queryForObject("SELECT count(*) FROM " + table, Integer.class);
+    }
+}

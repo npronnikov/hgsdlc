@@ -105,7 +105,7 @@ public class RuntimeController {
     }
 
     @PostMapping("/runs")
-    @Idempotent(scope = "runs.create")
+    @Idempotent(scope = "runs.create", runCreation = true)
     @ResponseStatus(HttpStatus.CREATED)
     public RunCreateResponse createRun(
             @RequestBody RunCreateRequest request,
@@ -118,7 +118,7 @@ public class RuntimeController {
     }
 
     @PostMapping("/projects/{projectId}/runs")
-    @Idempotent(scope = "runs.project.create")
+    @Idempotent(scope = "runs.project.create", runCreation = true)
     @ResponseStatus(HttpStatus.CREATED)
     public RunCreateResponse createProjectRun(
             @PathVariable UUID projectId,
