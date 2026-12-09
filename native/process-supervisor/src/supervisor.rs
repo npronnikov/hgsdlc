@@ -132,13 +132,14 @@ impl Supervisor {
     linux::enable_subreaper()?;
     let payload = Payload::new(argv)?;
     self.send(Message::Ready)?;
+    let start_deadline = Instant::now() + START_TIMEOUT;
 
-    if let Some(finish) = self.admission()? {
+    if let Some(finish) = self.admission(start_deadline)? {
       fd::close_stdio();
       return self.clean(finish);
     }
     let channel = self.channel.as_ref().ok_or_else(owner_lost)?;
-    self.root = Some(payload.spawn(channel.raw_fd(), &self.signals)?);
+    self.root = Some(payload.spawn(channel.raw_fd(), &self.signals, start_deadline)?);
     let root_pid = self.root.as_ref().unwrap().pid;
 
     // Once the PID is recorded, all paths go through cleanup, including
@@ -152,8 +153,7 @@ impl Supervisor {
     self.clean(finish)
   }
 
-  fn admission(&mut self) -> io::Result<Option<Finish>> {
-    let deadline = Instant::now() + START_TIMEOUT;
+  fn admission(&mut self, deadline: Instant) -> io::Result<Option<Finish>> {
     while Instant::now() < deadline {
       let (commands, stop_signal) = self.events(deadline, true)?;
       if self.channel.is_none() {
@@ -163,15 +163,21 @@ impl Supervisor {
         return Ok(Some(Finish::Confirm(Reason::NeverStarted)));
       }
       if commands.start {
+        if Instant::now() >= deadline {
+          break;
+        }
         // Pick up STOP/EOF/signals that became visible while parsing START.
         let (commands, stop_signal) = self.events(Instant::now(), false)?;
-        return if self.channel.is_none() {
-          Ok(Some(Finish::OwnerLost))
-        } else if commands.stop || stop_signal {
-          Ok(Some(Finish::Confirm(Reason::NeverStarted)))
-        } else {
-          Ok(None)
-        };
+        if self.channel.is_none() {
+          return Ok(Some(Finish::OwnerLost));
+        }
+        if commands.stop || stop_signal {
+          return Ok(Some(Finish::Confirm(Reason::NeverStarted)));
+        }
+        if Instant::now() >= deadline {
+          break;
+        }
+        return Ok(None);
       }
     }
     Err(io::Error::new(

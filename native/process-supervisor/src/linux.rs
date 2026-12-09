@@ -162,7 +162,12 @@ impl Payload {
     Ok(Self { argv: args, paths })
   }
 
-  pub fn spawn(&self, channel: RawFd, signals: &Signals) -> io::Result<Root> {
+  pub fn spawn(
+    &self,
+    channel: RawFd,
+    signals: &Signals,
+    start_deadline: Instant,
+  ) -> io::Result<Root> {
     let mut argv: Vec<_> = self.argv.iter().map(|arg| arg.as_ptr()).collect();
     argv.push(ptr::null());
 
@@ -174,6 +179,12 @@ impl Payload {
     let reader = fd::above_stdio(reader)?;
     let writer = fd::above_stdio(writer)?;
 
+    if Instant::now() >= start_deadline {
+      return Err(io::Error::new(
+        io::ErrorKind::TimedOut,
+        "START deadline expired before fork",
+      ));
+    }
     // SAFETY: fork runs in this single-threaded helper. The child uses only
     // syscalls and prepared C strings until exec or _exit.
     let pid = unsafe { libc::fork() };
