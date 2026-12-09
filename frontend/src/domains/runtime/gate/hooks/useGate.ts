@@ -103,6 +103,7 @@ export function useGate({ runId, gateId, onResolved, onRefreshComments, onSource
     approvalReview: run.isApproval ? review : undefined,
     gateId,
     gateExpectedVersion: gate?.resource_version,
+    inputDraftKey: user ? inputBufferKey : undefined,
     approveComment: buffer.approveComment,
     reworkComment: run.isApproval ? '' : buffer.reworkComment,
     reworkInstruction: reworkInstructionPreview,
@@ -123,6 +124,8 @@ export function useGate({ runId, gateId, onResolved, onRefreshComments, onSource
     refresh,
     onResolved,
   });
+
+  const canRetryInput = run.isInput && !!run.inputPermissions && !run.inputPermissionsError && actions.canRetryInput;
 
   // Data source, привязывающий общий workbench к эндпоинтам гейта. Пересобираем по gateId и
   // (для takeover-диффа) review head SHA.
@@ -166,6 +169,7 @@ export function useGate({ runId, gateId, onResolved, onRefreshComments, onSource
     canUseRework: (run.isInput && run.canUseRework) || (!closed && run.isApproval && review.permissions?.can_rework === true),
     isTakeoverInProgress,
     canSubmitInput: run.canSubmitInput,
+    canRetryInput,
     canViewCode: run.canViewCode,
     inputCodeReady: run.inputCodeReady,
     inputPermissions: run.inputPermissions,
@@ -231,7 +235,7 @@ export function useGate({ runId, gateId, onResolved, onRefreshComments, onSource
     refresh,
     approve: actions.approve,
     requestRework: () => run.isInput && !run.canUseRework ? Promise.resolve(false) : actions.requestRework(),
-    submitInput: () => run.canSubmitInput ? actions.submitInput() : Promise.resolve(),
+    submitInput: () => run.canSubmitInput || canRetryInput ? actions.submitInput() : Promise.resolve(),
     startTakeover: (mode?: Parameters<typeof actions.startTakeover>[0]) => review.permissions?.can_takeover && review.canSend ? actions.startTakeover(mode) : Promise.resolve({ status: 'failed' as const }),
     continueTakeover: (options: Parameters<typeof actions.continueTakeover>[0]) => review.permissions?.can_takeover && review.canSend ? actions.continueTakeover(options) : Promise.resolve(false),
     // The existing local request contract belongs exclusively to human_input.

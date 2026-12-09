@@ -884,6 +884,75 @@ beforeEach(() => {
   vi.mocked(takeoverStart).mockReset();
 });
 
+function inputArgs(): UseGateActionsArgs {
+  return {
+    ...args(), approvalReview: undefined, inputDraftKey: 'run/gate-1/actor',
+    editableArtifacts: [{ artifact_key: 'answer', path: 'answer.txt', scope: 'run', required: true }],
+    isArtifactChanged: () => true,
+    bufferContentForArtifact: () => 'original answer',
+  };
+}
+
+it('retries HUMAN_INPUT with the original body and key after reopening', async () => {
+  const props = inputArgs();
+  vi.mocked(apiRequest).mockClear();
+  vi.mocked(apiRequest).mockRejectedValueOnce(new TypeError('network')).mockResolvedValueOnce({});
+  const original = renderHook(() => useGateActions(props));
+
+  await act(async () => { await original.result.current.submitInput(); });
+  original.unmount();
+
+  const updated = { ...props, gateExpectedVersion: 8, bufferContentForArtifact: () => 'edited answer' };
+  const otherActor = renderHook(() => useGateActions({ ...updated, inputDraftKey: 'run/gate-1/other' }));
+  expect(otherActor.result.current.canRetryInput).toBe(false);
+  otherActor.unmount();
+  const reopened = renderHook(() => useGateActions(updated));
+  expect(reopened.result.current.canRetryInput).toBe(true);
+  await act(async () => { await reopened.result.current.submitInput(); });
+
+  const sends = vi.mocked(apiRequest).mock.calls.filter(([url]) => url === '/gates/gate-1/submit-input');
+  expect(sends).toHaveLength(2);
+  expect(sends[0]?.[1]).toEqual(sends[1]?.[1]);
+  expect(sends[0]?.[1]?.headers).toHaveProperty('Idempotency-Key');
+  expect(JSON.parse(String(sends[1]?.[1]?.body))).toMatchObject({
+    expected_gate_version: 3, artifacts: [{ content_base64: btoa('original answer') }],
+  });
+  expect(reopened.result.current.canRetryInput).toBe(false);
+});
+
+it.each([
+  [{ command_id: 'accepted-input', next_run_status: 'queued' }, true],
+  [{ status: 'approved' }, false],
+])('uses the receipt to distinguish pending input from synchronous completion', async (reply, queued) => {
+  const props = inputArgs();
+  vi.mocked(apiRequest).mockResolvedValueOnce(reply);
+  const hook = renderHook(() => useGateActions(props));
+  await act(async () => { await hook.result.current.submitInput(); });
+  expect(props.refresh).toHaveBeenCalledTimes(queued ? 1 : 0);
+  expect(props.onResolved).toHaveBeenCalledTimes(queued ? 0 : 1);
+});
+
+it('keeps unsent edits and creates a new request after a definitive conflict', async () => {
+  const props = inputArgs();
+  vi.mocked(apiRequest).mockClear();
+  vi.mocked(apiRequest).mockRejectedValueOnce(Object.assign(new Error('version conflict'), { status: 409 }))
+    .mockResolvedValueOnce({});
+  const hook = renderHook((current) => useGateActions(current), { initialProps: props });
+
+  await act(async () => { await hook.result.current.submitInput(); });
+  expect(props.refresh).toHaveBeenCalledOnce();
+  expect(hook.result.current.canRetryInput).toBe(false);
+  hook.rerender({ ...props, gateExpectedVersion: 8, bufferContentForArtifact: () => 'edited answer' });
+  await act(async () => { await hook.result.current.submitInput(); });
+
+  const sends = vi.mocked(apiRequest).mock.calls.filter(([url]) => url === '/gates/gate-1/submit-input');
+  expect(sends).toHaveLength(2);
+  expect(sends[0]?.[1]?.headers).not.toEqual(sends[1]?.[1]?.headers);
+  expect(JSON.parse(String(sends[1]?.[1]?.body))).toMatchObject({
+    expected_gate_version: 8, artifacts: [{ content_base64: btoa('edited answer') }],
+  });
+});
+
 describe('takeover action lifetime', () => {
   it('hides an opened unchanged-takeover confirmation on denial and prevents its retry', async () => {
     vi.mocked(takeoverEnd).mockRejectedValueOnce(new Error('Takeover branch has no new commits to continue'));

@@ -182,10 +182,10 @@ export interface SubmitInputRequest {
   edits: SubmitInputEdit[];
 }
 
-export function submitInput(gateId: string, params: SubmitInputRequest): Promise<unknown> {
+export function submitInput(gateId: string, params: SubmitInputRequest, requestId?: string): Promise<unknown> {
   return apiRequest(`/gates/${gateId}/submit-input`, {
     method: 'POST',
-    headers: withIdempotencyKey(),
+    headers: requestId ? { 'Idempotency-Key': requestId } : withIdempotencyKey(),
     body: JSON.stringify(buildSubmitInputPayload(params)),
   });
 }

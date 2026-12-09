@@ -237,6 +237,7 @@ export function GatePanel({
           onReworkOpen={() => setActiveActionPanel('rework')}
           onSubmitInput={submitInput}
           canSubmitInput={g.canSubmitInput}
+          canRetryInput={g.canRetryInput}
           onTakeoverStart={(mode) => {
             setTakeoverStartMode(mode);
             setTakeoverPanelMode('start');

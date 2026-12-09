@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { usePermissionModal } from '@shared/rbac/PermissionModal';
 import { usePermissionVisibility } from '@shared/rbac/PermissionVisibility';
-import { isHumanForm, message, validateHumanForm } from '@shared/index';
+import { idempotencyHeader, isHumanForm, message, validateHumanForm } from '@shared/index';
 import {
   reworkGate,
   submitInput as submitInputApi,
@@ -25,11 +25,44 @@ import type {
   TakeoverStartMode,
 } from '../model/types';
 
+import type { SubmitInputRequest } from '../api/gateApi';
 import type { UseGateReviewResult } from './useGateReview';
+
+interface FrozenInputSubmission {
+  context: string;
+  requestId: string;
+  params: SubmitInputRequest;
+}
+
+function readInputSubmission(storageKey?: string): FrozenInputSubmission | null {
+  if (!storageKey) return null;
+  try {
+    const raw = sessionStorage.getItem(storageKey);
+    const saved: FrozenInputSubmission | null = raw ? JSON.parse(raw) : null;
+    return saved && typeof saved.context === 'string' && typeof saved.requestId === 'string'
+      && Array.isArray(saved.params?.edits) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+function updateInputSubmission(storageKey: string | undefined, submission: FrozenInputSubmission, keep: boolean) {
+  if (!storageKey) return;
+  try {
+    if (keep) {
+      sessionStorage.setItem(storageKey, JSON.stringify(submission));
+    } else if (readInputSubmission(storageKey)?.requestId === submission.requestId) {
+      sessionStorage.removeItem(storageKey);
+    }
+  } catch {
+    // The mounted form retains the frozen request when browser storage is unavailable or full.
+  }
+}
 
 export interface UseGateActionsArgs {
   approvalReview?: UseGateReviewResult;
   gateId?: string | null;
+  inputDraftKey?: string;
   // gate (для expected_gate_version и выхода из submit-флоу)
   gateExpectedVersion: number | string | undefined;
   // comments / policy
@@ -82,12 +115,14 @@ export interface UseGateActionsResult {
   requestRework: () => Promise<boolean>;
   startTakeover: (mode?: TakeoverStartMode) => Promise<StartTakeoverResult>;
   continueTakeover: (options: ContinueTakeoverOptions) => Promise<boolean>;
+  canRetryInput: boolean;
   submitInput: () => Promise<void>;
 }
 
 export function useGateActions({
   approvalReview,
   gateId,
+  inputDraftKey,
   gateExpectedVersion,
   approveComment,
   reworkComment,
@@ -120,12 +155,22 @@ export function useGateActions({
   // Gate IDs alone cannot distinguish A → B → A or a response after unmount.
   const selectionEpoch = useRef(0);
   const takeoverSequence = useRef(0);
+  const inputContext = inputDraftKey ?? gateId ?? '';
+  const inputStorageKey = inputDraftKey ? 'hgsdlc.gate.input.' + inputDraftKey : undefined;
+  const [pendingInput, setPendingInput] = useState(() => readInputSubmission(inputStorageKey));
+  const activeInput = useRef<FrozenInputSubmission | null>(null);
+  const retryInput = pendingInput?.context === inputContext ? pendingInput : null;
+
+  useEffect(() => {
+    setPendingInput(readInputSubmission(inputStorageKey));
+  }, [inputStorageKey]);
+
 
   useEffect(() => {
     ++selectionEpoch.current;
     setSubmitting(null);
     return () => { ++selectionEpoch.current; };
-  }, [gateId]);
+  }, [gateId, inputContext]);
 
   const beginTakeover = useCallback(() => {
     const epoch = selectionEpoch.current;
@@ -302,67 +347,107 @@ export function useGateActions({
   );
 
   const submitInput = useCallback(async (): Promise<void> => {
-    if (!gateId || gateExpectedVersion === undefined) return;
-    // У гейта вообще нет редактируемых артефактов → редактировать/отправлять нечего.
-    if (editableArtifacts.length === 0) {
-      message.warning(t('gate.noEditableArtifacts'));
-      return;
-    }
-    const changedArtifacts = editableArtifacts
-      .filter((artifact) => isArtifactChanged(artifact))
-      .map((artifact) => ({
-        artifact,
-        content: bufferContentForArtifact(artifact),
-      }));
+    if (!gateId || !permissionVisible.current || activeInput.current?.context === inputContext) return;
 
-    // Pre-submit guard: обязательные (required) артефакты, которые ещё не изменены.
-    const unmodifiedRequired = editableArtifacts.filter(
-      (artifact) => artifact && artifact.required && !isArtifactChanged(artifact),
-    );
-    if (unmodifiedRequired.length > 0) {
-      const names = unmodifiedRequired.map((artifact) => artifact.path).join(', ');
-      message.warning(t('gate.mustModifyRequired', { names }));
-      return;
-    }
-    if (changedArtifacts.length === 0) {
-      message.warning(t('gate.noChangedArtifacts'));
-      return;
-    }
-    for (const { content } of changedArtifacts) {
-      const formError = validateHumanForm(isHumanForm(content));
-      if (formError) {
-        message.warning(formError);
+    let draft = retryInput;
+    if (!draft) {
+      if (gateExpectedVersion === undefined) return;
+      // У гейта вообще нет редактируемых артефактов → редактировать/отправлять нечего.
+      if (editableArtifacts.length === 0) {
+        message.warning(t('gate.noEditableArtifacts'));
         return;
       }
+      const changedArtifacts = editableArtifacts
+        .filter((artifact) => isArtifactChanged(artifact))
+        .map((artifact) => ({
+          artifact,
+          content: bufferContentForArtifact(artifact),
+        }));
+
+      // Pre-submit guard: обязательные (required) артефакты, которые ещё не изменены.
+      const unmodifiedRequired = editableArtifacts.filter(
+        (artifact) => artifact && artifact.required && !isArtifactChanged(artifact),
+      );
+      if (unmodifiedRequired.length > 0) {
+        const names = unmodifiedRequired.map((artifact) => artifact.path).join(', ');
+        message.warning(t('gate.mustModifyRequired', { names }));
+        return;
+      }
+      if (changedArtifacts.length === 0) {
+        message.warning(t('gate.noChangedArtifacts'));
+        return;
+      }
+      for (const { content } of changedArtifacts) {
+        const formError = validateHumanForm(isHumanForm(content));
+        if (formError) {
+          message.warning(formError);
+          return;
+        }
+      }
+      draft = {
+        context: inputContext,
+        requestId: idempotencyHeader(),
+        params: {
+          expectedGateVersion: gateExpectedVersion,
+          comment: 'submitted from unified human gate',
+          edits: changedArtifacts.map(({ artifact, content }) => ({
+            artifactKey: artifact.artifact_key,
+            path: artifact.path,
+            scope: artifact.scope || 'run',
+            content: content || '',
+          })),
+        },
+      };
     }
+
+    const submission = draft;
+    const epoch = selectionEpoch.current;
+    const isCurrent = () => epoch === selectionEpoch.current && selectedGate.current === gateId;
+    activeInput.current = submission;
+    setPendingInput(submission);
+    updateInputSubmission(inputStorageKey, submission, true);
     setSubmitting('submit');
+    let receipt: unknown;
     try {
-      await submitInputApi(gateId, {
-        expectedGateVersion: gateExpectedVersion,
-        comment: 'submitted from unified human gate',
-        edits: changedArtifacts.map(({ artifact, content }) => ({
-          artifactKey: artifact.artifact_key,
-          path: artifact.path,
-          scope: artifact.scope || 'run',
-          content: content || '',
-        })),
-      });
-      message.success(t('gate.inputSubmitted'));
-      await onResolved?.();
+      receipt = await submitInputApi(gateId, submission.params, submission.requestId);
     } catch (err) {
-      message.errorFrom(err, t('gate.submitInputFailed'));
-      await refresh();
+      const httpStatus = (err as { status?: number } | null)?.status;
+      const uncertain = httpStatus === undefined || httpStatus >= 500;
+      if (!uncertain) {
+        updateInputSubmission(inputStorageKey, submission, false);
+        if (isCurrent()) setPendingInput(null);
+      }
+      if (isCurrent()) {
+        message.errorFrom(err, t('gate.submitInputFailed'));
+        if (!uncertain) await refresh();
+      }
+      return;
     } finally {
-      setSubmitting(null);
+      if (activeInput.current === submission) activeInput.current = null;
+      if (isCurrent()) setSubmitting(null);
+    }
+
+    updateInputSubmission(inputStorageKey, submission, false);
+    if (!isCurrent()) return;
+    setPendingInput(null);
+    message.success(t('gate.inputSubmitted'));
+    if (typeof receipt === 'object' && receipt !== null
+        && 'command_id' in receipt && typeof receipt.command_id === 'string') {
+      await refresh();
+    } else {
+      await onResolved?.();
     }
   }, [
     bufferContentForArtifact,
     editableArtifacts,
     gateExpectedVersion,
     gateId,
+    inputContext,
+    inputStorageKey,
     isArtifactChanged,
     onResolved,
     refresh,
+    retryInput,
     t,
   ]);
 
@@ -372,6 +457,7 @@ export function useGateActions({
     requestRework,
     startTakeover,
     continueTakeover,
+    canRetryInput: !!retryInput && submitting !== 'submit',
     submitInput,
   };
 }

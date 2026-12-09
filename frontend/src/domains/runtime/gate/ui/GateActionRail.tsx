@@ -70,6 +70,7 @@ export interface GateActionRailProps {
   onStartReviewRework: () => void;
   isInput: boolean;
   canSubmitInput?: boolean;
+  canRetryInput?: boolean;
   canUseRework: boolean;
   isTakeoverInProgress: boolean;
   canStartTakeover: boolean;
@@ -125,6 +126,7 @@ export function GateActionRail({
   isApproval, canApprove, canRework, canStartReview, actionsDisabled, onStartReviewApprove, onStartReviewRework,
   isInput,
   canSubmitInput,
+  canRetryInput,
   canUseRework,
   isTakeoverInProgress,
   canStartTakeover,
@@ -299,7 +301,7 @@ export function GateActionRail({
               getPopupContainer={() => getContainer || document.body}>
               <Button type="primary" icon={<HolderOutlined aria-hidden="true" />}>{t('gate.review.actions')} <GateReviewIcon name="down" /></Button>
             </Dropdown>}
-          </Space> : !isGateWaitingForAnotherRole && (
+          </Space> : (!isGateWaitingForAnotherRole || (isInput && canRetryInput)) && (
             <Space className="human-approval-summary-actions">
               {isApproval && canApprove && !isTakeoverInProgress && (
                 <Button
@@ -311,7 +313,7 @@ export function GateActionRail({
                   {t('common.approve')}
                 </Button>
               )}
-              {isInput && canSubmitInput === true && (
+              {isInput && (canSubmitInput === true || canRetryInput) && (
                 <Button
                   size="small"
                   data-testid={TESTIDS.gate.submitInput}
@@ -319,7 +321,7 @@ export function GateActionRail({
                   loading={submitting === 'submit'}
                   type="primary"
                 >
-                  {t('gate.submitInput')}
+                  {canRetryInput ? t('gate.review.retry') : t('gate.submitInput')}
                 </Button>
               )}
               {canRework && !isTakeoverInProgress && (

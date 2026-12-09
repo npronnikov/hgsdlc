@@ -671,6 +671,15 @@ describe('GateActionRail', () => {
     expect(screen.queryByRole('button', { name: 'Submit input' })).toBeNull();
   });
 
+  it('offers receipt recovery while a new input submission is disabled', () => {
+    const onSubmitInput = vi.fn();
+    render(<GateActionRail {...base} isApproval={false} isInput canSubmitInput={false}
+      isGateWaitingForAnotherRole canRetryInput onSubmitInput={onSubmitInput} />);
+    expect(screen.queryByRole('button', { name: 'Submit input' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry original request' }));
+    expect(onSubmitInput).toHaveBeenCalledOnce();
+  });
+
   it('waiting-for-another-role скрывает кнопки действий', () => {
     render(<GateActionRail {...base} isGateWaitingForAnotherRole />);
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
