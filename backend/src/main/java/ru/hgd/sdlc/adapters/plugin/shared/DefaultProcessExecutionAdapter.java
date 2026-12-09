@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.plugin.shared;
 
+import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController.StartUnconfirmedException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
@@ -21,7 +22,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
     private static final int CANCEL_POLL_INTERVAL_SECONDS = 5;
-    private static final Duration GROUP_STOP_TIMEOUT = Duration.ofSeconds(5);
+    private static final Duration GROUP_STOP_TIMEOUT = Duration.ofSeconds(10);
     private final ExecutionRunRepository runRepository;
     private final BooleanSupplier windowsDetector;
     private final WorkerRunProcesses workerProcesses;
@@ -87,6 +88,15 @@ public class DefaultProcessExecutionAdapter implements ProcessExecutionPort {
                     request.stdoutPath().toString(),
                     request.stderrPath().toString()
             );
+        } catch (LinuxSubreaperProcessLauncher.PayloadExecException failure) {
+            throw new IOException("Supervisor could not execute the command", failure);
+        } catch (StartUnconfirmedException pending) {
+            try {
+                confirmGroupExit(pending.process());
+            } catch (IOException cleanupFailure) {
+                pending.addSuppressed(cleanupFailure);
+            }
+            throw pending;
         } finally {
             if (preparedCommand != null) {
                 deleteTemporaryScript(preparedCommand.temporaryScript());

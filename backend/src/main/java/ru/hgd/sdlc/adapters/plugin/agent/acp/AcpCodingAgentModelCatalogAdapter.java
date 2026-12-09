@@ -345,6 +345,7 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
         Path workspace = null;
         AcpProcessLauncher.StartedAcpProcess started = null;
         UUID slot = null;
+        boolean cleanupDeferred = false;
         long deadline = System.nanoTime() + probeTimeout.toNanos();
         try {
             workspace = Files.createTempDirectory(temporaryRoot, "hgsdlc-model-probe-");
@@ -371,6 +372,10 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
                     .map(model -> new AcpModelInfo(model.modelId(), model.name(), model.description()))
                     .toList();
         } catch (Exception ex) {
+            if (ex instanceof AcpProcessLauncher.ManagedStopUnconfirmed pending) {
+                deferProbeCleanup(pending.started(), codingAgent, workspace, slot);
+                cleanupDeferred = true;
+            }
             if (ex instanceof AcpProcessLimitReachedException limitReached) {
                 throw limitReached;
             }
@@ -379,41 +384,51 @@ public class AcpCodingAgentModelCatalogAdapter implements CodingAgentModelCatalo
             }
             throw RunModelException.catalogUnavailable();
         } finally {
-            try {
-                if (started != null) {
-                    launcher.stop(started);
-                }
-            } catch (RuntimeException ex) {
-                log.warn(
-                        "ACP model probe process cleanup failed coding_agent={} workspace={}",
-                        codingAgent,
-                        workspace,
-                        ex
-                );
-            } finally {
-                if (slot != null) {
-                    processManager.releaseTransientSlot(slot);
-                }
-                if (workspace != null) {
-                    try {
-                        boolean deleted = FileSystemUtils.deleteRecursively(workspace);
-                        if (!deleted && Files.exists(workspace)) {
-                            log.warn(
-                                    "ACP model probe workspace cleanup failed coding_agent={} workspace={}",
-                                    codingAgent,
-                                    workspace
-                            );
-                        }
-                    } catch (IOException | RuntimeException ex) {
-                        log.warn(
-                                "ACP model probe workspace cleanup failed coding_agent={} workspace={}",
-                                codingAgent,
-                                workspace,
-                                ex
-                        );
-                    }
-                }
+            if (!cleanupDeferred && !stopAndCleanProbe(started, codingAgent, workspace, slot)) {
+                throw RunModelException.catalogUnavailable();
             }
+        }
+    }
+
+    private boolean stopAndCleanProbe(AcpProcessLauncher.StartedAcpProcess started, String codingAgent,
+            Path workspace, UUID slot) {
+        try {
+            if (started != null) {
+                launcher.stop(started);
+            }
+        } catch (RuntimeException failure) {
+            log.warn("ACP model probe process cleanup failed coding_agent={} workspace={}", codingAgent, workspace,
+                    failure);
+            if (launcher.hasManagedGroup(started.process())) {
+                deferProbeCleanup(started, codingAgent, workspace, slot);
+                return false;
+            }
+        }
+        cleanProbe(codingAgent, workspace, slot);
+        return true;
+    }
+
+    private void deferProbeCleanup(AcpProcessLauncher.StartedAcpProcess started, String codingAgent, Path workspace,
+            UUID slot) {
+        launcher.deferCleanup(started, () -> cleanProbe(codingAgent, workspace, slot));
+    }
+
+    private void cleanProbe(String codingAgent, Path workspace, UUID slot) {
+        if (slot != null) {
+            processManager.releaseTransientSlot(slot);
+        }
+        if (workspace == null) {
+            return;
+        }
+        try {
+            boolean deleted = FileSystemUtils.deleteRecursively(workspace);
+            if (!deleted && Files.exists(workspace)) {
+                log.warn("ACP model probe workspace cleanup failed coding_agent={} workspace={}", codingAgent,
+                        workspace);
+            }
+        } catch (IOException | RuntimeException failure) {
+            log.warn("ACP model probe workspace cleanup failed coding_agent={} workspace={}", codingAgent,
+                    workspace, failure);
         }
     }
 

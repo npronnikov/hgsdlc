@@ -12,6 +12,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -63,6 +64,26 @@ public class LaunchTicketStore {
         }
     }
 
+    void recordSupervisorStart(LaunchTicket ticket, long helperPid) throws IOException {
+        requireStored(ticket);
+        if (helperPid <= 1) {
+            throw new IllegalArgumentException("Invalid process supervisor PID");
+        }
+        var intent = mapper.createObjectNode().put("protocolVersion", 1)
+                .put("phase", "START_INTENT").put("helperPid", helperPid);
+        publish(supervisorPath(ticket.launchId()), mapper.writeValueAsBytes(intent));
+    }
+
+    boolean isSupervisorLaunch(LaunchTicket ticket) throws IOException {
+        try {
+            Files.readAttributes(supervisorPath(ticket.launchId()), BasicFileAttributes.class,
+                    LinkOption.NOFOLLOW_LINKS);
+            return true;
+        } catch (NoSuchFileException absent) {
+            return false;
+        }
+    }
+
     private void publish(Path destination, byte[] bytes) throws IOException {
         var buffer = ByteBuffer.wrap(bytes);
         Path pending = Files.createTempFile(directory, ".launch-", ".pending");
@@ -75,9 +96,23 @@ public class LaunchTicketStore {
             }
             // Publishing a link is atomic and refuses to replace an existing launch ID.
             Files.createLink(destination, pending);
-            flushDirectory(directory);
+            try {
+                flushDirectory(directory);
+            } catch (IOException failure) {
+                throw new LinkedPublicationException(failure);
+            }
         } finally {
-            Files.deleteIfExists(pending);
+            try {
+                Files.deleteIfExists(pending);
+            } catch (IOException ignored) {
+                // A staging file cannot authorize a launch and is ignored by readAll.
+            }
+        }
+    }
+
+    static final class LinkedPublicationException extends IOException {
+        LinkedPublicationException(IOException cause) {
+            super("Could not confirm durable launch metadata", cause);
         }
     }
 
@@ -125,6 +160,7 @@ public class LaunchTicketStore {
     void retire(LaunchTicket ticket) throws IOException {
         requireStored(ticket);
         Files.deleteIfExists(identityPath(ticket.launchId()));
+        Files.deleteIfExists(supervisorPath(ticket.launchId()));
         Files.delete(path(ticket.launchId()));
         flushDirectory(directory);
     }
@@ -152,6 +188,10 @@ public class LaunchTicketStore {
 
     private Path identityPath(UUID launchId) {
         return directory.resolve(launchId + ".identity");
+    }
+
+    private Path supervisorPath(UUID launchId) {
+        return directory.resolve(launchId + ".supervisor");
     }
 
     private void flushDirectory(Path directory) throws IOException {

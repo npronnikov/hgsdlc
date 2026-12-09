@@ -214,12 +214,11 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         UUID runId = run.getId();
         AcpProcessLauncher.StartedAcpProcess started = null;
         AcpRunProcess candidate = null;
+        Path workspaceRoot = null;
         try {
-            Path workspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
+            workspaceRoot = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
             started = processLauncher.start(codingAgent, workspaceRoot, runId, additionalCliArgs, environment, stderrDumpPath);
-            candidate = new AcpRunProcess(runId, TextUtil.normalize(codingAgent), started.command(), started.process(),
-                    started.connection(), workspaceRoot, started.startedAt(), fingerprint,
-                    new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.now()));
+            candidate = createTrackedProcess(runId, codingAgent, fingerprint, workspaceRoot, started);
             requireRunAdmission(runId);
             writeProcessMarker(candidate);
             persistProcessState(runId, candidate, AcpProcessStatus.IDLE, started.process().pid());
@@ -228,14 +227,16 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
             }
             return candidate;
         } catch (IOException | RuntimeException failure) {
+            if (failure instanceof AcpProcessLauncher.ManagedStopUnconfirmed pending) {
+                var tracked = createTrackedProcess(runId, codingAgent, fingerprint, workspaceRoot, pending.started());
+                retainUnconfirmedProcess(tracked, consumer, pending);
+                throw pending;
+            }
             try {
                 cleanupFailedSpawn(started, stderrDumpPath);
             } catch (RuntimeException unconfirmed) {
-                synchronized (this) {
-                    if (candidate != null) {
-                        registerStartedProcess(candidate, consumer);
-                        unconfirmedStops.put(runId, unconfirmed);
-                    }
+                if (candidate != null) {
+                    retainUnconfirmedProcess(candidate, consumer, unconfirmed);
                 }
                 unconfirmed.addSuppressed(failure);
                 throw unconfirmed;
@@ -256,6 +257,19 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
                 notifyAll();
             }
         }
+    }
+
+    private AcpRunProcess createTrackedProcess(UUID runId, String codingAgent, String fingerprint, Path workspaceRoot,
+            AcpProcessLauncher.StartedAcpProcess started) {
+        return new AcpRunProcess(runId, TextUtil.normalize(codingAgent), started.command(), started.process(),
+                started.connection(), workspaceRoot, started.startedAt(), fingerprint,
+                new AcpRunProcess.State(AcpProcessStatus.IDLE, Instant.now()));
+    }
+
+    private synchronized void retainUnconfirmedProcess(AcpRunProcess process, Consumer consumer,
+            RuntimeException failure) {
+        registerStartedProcess(process, consumer);
+        unconfirmedStops.put(process.runId(), failure);
     }
 
     private void registerStartedProcess(AcpRunProcess process, Consumer consumer) {
@@ -341,7 +355,8 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         boolean released;
         synchronized (this) {
             if (!runProcessOwners.remove(runId, RunProcessOwner.CONTINUATION)) return;
-            released = !startingRuns.contains(runId) && reservations.remove(runId) != null;
+            released = !startingRuns.contains(runId) && !unconfirmedStops.containsKey(runId)
+                    && reservations.remove(runId) != null;
         }
         if (released) publishSlotFreed();
     }
@@ -445,7 +460,8 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
 
     public synchronized void cancelTurn(UUID runId, String sessionId) {
         AcpRunProcess process = processes.get(runId);
-        if (process == null || !process.process().isAlive() || TextUtil.trimToNull(sessionId) == null) {
+        if (process == null || unconfirmedStops.containsKey(runId) || !process.process().isAlive()
+                || TextUtil.trimToNull(sessionId) == null) {
             return;
         }
         try {
@@ -461,6 +477,10 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     @Override
     public CleanupResult cleanupOrphan(UUID runId, Long pid, Instant startedAt, String command,
                                         AcpProcessStatus resultStatus) {
+        if (processLauncher.managedWorker() != null) {
+            // The owned runtime establishes exit through tickets and the worker's previous-writer fence.
+            return CleanupResult.SKIPPED;
+        }
         if (pid == null) {
             persistStopped(runId, resultStatus);
             return CleanupResult.CLEANED;
@@ -534,7 +554,7 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
     synchronized boolean beginPreparedPrompt(AcpRunProcess process) {
         UUID runId = process.runId();
         if (processes.get(runId) != process || !process.process().isAlive()
-                || process.connection().hasFailed() || unconfirmedStops.containsKey(runId)) {
+                || unconfirmedStops.containsKey(runId) || process.connection().hasFailed()) {
             return false;
         }
         markStatus(runId, AcpProcessStatus.ACTIVE);
@@ -774,8 +794,12 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         Files.createDirectories(marker.getParent());
         ObjectNode node = objectMapper.createObjectNode();
         node.put("run_id", process.runId().toString());
-        node.put("pid", process.process().pid());
-        node.put("command", process.command());
+        if (processLauncher.hasManagedGroup(process.process())) {
+            node.put("diagnostic_pid", process.process().pid());
+        } else {
+            node.put("pid", process.process().pid());
+            node.put("command", process.command());
+        }
         node.put("started_at", process.startedAt() == null ? null : process.startedAt().toString());
         node.put("backend_pid", ProcessHandle.current().pid());
         Files.writeString(marker, objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(node));

@@ -100,12 +100,15 @@ public final class WorkerWorkspaceLease implements AutoCloseable {
 
     private static Path directory(Path path) throws IOException {
         try {
-            return Files.createDirectory(path);
+            Files.createDirectory(path);
         } catch (FileAlreadyExistsException existing) {
             if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
                 throw new IOException("Worker metadata location is not a directory", existing);
             }
-            return path;
         }
+        try (var parent = FileChannel.open(path.getParent(), StandardOpenOption.READ)) {
+            parent.force(true);
+        }
+        return path;
     }
 }

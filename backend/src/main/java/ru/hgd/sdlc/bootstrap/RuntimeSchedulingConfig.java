@@ -15,17 +15,19 @@ class RuntimeSchedulingConfig {
     private final RuntimeStartupAdmission startupAdmission;
     private final AssistantAcpSessionStore assistantSessions;
     private final ApplicationRole role;
+    private final boolean ownedRuntime;
 
     RuntimeSchedulingConfig(RuntimeStartupAdmission startupAdmission, AssistantAcpSessionStore assistantSessions,
             Environment environment) {
         this.startupAdmission = startupAdmission;
         this.assistantSessions = assistantSessions;
         this.role = ApplicationRole.read(environment);
+        this.ownedRuntime = environment.getProperty("hgsdlc.worker.enabled", Boolean.class, false);
     }
 
     @PostConstruct
     void recoverAssistantWorkspaces() {
-        if (role == ApplicationRole.STANDALONE) {
+        if (role == ApplicationRole.STANDALONE && !ownedRuntime) {
             assistantSessions.cleanupOrphanWorkspaces();
         }
     }

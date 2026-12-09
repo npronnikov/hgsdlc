@@ -522,6 +522,40 @@ class AcpProcessManagerTest {
     }
 
     @Test
+    void failedManagedInitializeKeepsCapacityUntilASecondStopConfirmsExit() {
+        var settings = Mockito.mock(SettingsService.class);
+        Mockito.when(settings.getAcpCapacityLimits())
+                .thenReturn(new ru.hgd.sdlc.application.settings.AcpCapacityLimits(3, 1, 1));
+        var runs = Mockito.mock(ExecutionRunRepository.class);
+        var workspaces = Mockito.mock(RunWorkspacePaths.class);
+        var launcher = Mockito.mock(AcpProcessLauncher.class);
+        var manager = new AcpProcessManager(settings, workspaces, runs, new ObjectMapper(),
+                Mockito.mock(ApplicationEventPublisher.class), launcher);
+        var run = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.RUNNING).build();
+        var process = Mockito.mock(Process.class);
+        var connection = Mockito.mock(AcpClientSideConnection.class);
+        var started = new AcpProcessLauncher.StartedAcpProcess("fixture", process, connection);
+        var unconfirmed = new AcpProcessLauncher.ManagedStopUnconfirmed(started,
+                new ru.hgd.sdlc.application.execution.exception.AcpRuntimeException(
+                        "ACP_COMPLETION_STOP_UNCONFIRMED", "missing exit proof"));
+        Mockito.when(workspaces.resolveRunWorkspaceRoot(run)).thenReturn(tempDir);
+        Mockito.when(launcher.start(
+                Mockito.eq("qwen"), Mockito.eq(tempDir), Mockito.eq(run.getId()), Mockito.any(), Mockito.any(),
+                Mockito.nullable(Path.class))).thenThrow(unconfirmed);
+        Mockito.when(launcher.hasManagedGroup(process)).thenReturn(true);
+
+        Assertions.assertSame(unconfirmed, Assertions.assertThrows(
+                AcpProcessLauncher.ManagedStopUnconfirmed.class, () -> manager.ensureRunProcess(run, "qwen")));
+        Assertions.assertEquals(1, manager.liveCount());
+        Assertions.assertSame(unconfirmed, Assertions.assertThrows(
+                AcpProcessLauncher.ManagedStopUnconfirmed.class, () -> manager.ensureRunProcess(run, "qwen")));
+
+        manager.stop(run.getId(), "retry");
+        Mockito.verify(launcher).stop(started);
+        Assertions.assertEquals(0, manager.liveCount());
+    }
+
+    @Test
     void shutdownStopsIdleAndActiveTrackedProcesses() throws Exception {
         SettingsService settingsService = Mockito.mock(SettingsService.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
@@ -594,6 +628,23 @@ class AcpProcessManagerTest {
         Mockito.verify(runRepository).save(idleRun);
         Mockito.verify(runRepository).save(activeRun);
         Mockito.verify(eventPublisher, Mockito.never()).publishEvent(Mockito.any(AcpSlotFreedEvent.class));
+    }
+
+    @Test
+    void ownedOrphanCleanupDoesNotTreatRecordedPidAsProofOfTermination() {
+        var runs = Mockito.mock(ExecutionRunRepository.class);
+        var launcher = Mockito.mock(AcpProcessLauncher.class);
+        Mockito.when(launcher.managedWorker()).thenReturn(
+                new ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity("worker", UUID.randomUUID()));
+        var manager = new AcpProcessManager(Mockito.mock(SettingsService.class), Mockito.mock(RunWorkspacePaths.class),
+                runs, new ObjectMapper(), Mockito.mock(ApplicationEventPublisher.class), launcher);
+        var runId = UUID.randomUUID();
+
+        var result = manager.cleanupOrphan(runId, Long.MAX_VALUE, Instant.EPOCH, "diagnostic",
+                AcpProcessStatus.STOPPED);
+
+        org.junit.jupiter.api.Assertions.assertEquals(AcpProcessLifecyclePort.CleanupResult.SKIPPED, result);
+        Mockito.verifyNoInteractions(runs);
     }
 
     @Test

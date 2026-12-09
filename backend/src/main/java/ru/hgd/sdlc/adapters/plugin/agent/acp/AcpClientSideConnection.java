@@ -33,6 +33,7 @@ public class AcpClientSideConnection implements AutoCloseable {
     private final Path workspaceRoot;
     private final Process process;
     private final AcpJsonRpcClient client;
+    private final Runnable confirmExitBeforeClose;
     private final String codingAgent;
     private final RunActivityRegistry activities;
     private final UUID runId;
@@ -58,12 +59,18 @@ public class AcpClientSideConnection implements AutoCloseable {
 
     AcpClientSideConnection(Process process, Path workspaceRoot, ObjectMapper objectMapper, String codingAgent,
             RunActivityRegistry activities, UUID runId) {
+        this(process, workspaceRoot, objectMapper, codingAgent, activities, runId, null);
+    }
+
+    AcpClientSideConnection(Process process, Path workspaceRoot, ObjectMapper objectMapper, String codingAgent,
+            RunActivityRegistry activities, UUID runId, Runnable confirmExitBeforeClose) {
         this.activities = activities;
         this.runId = runId;
         this.codingAgent = codingAgent;
         this.objectMapper = objectMapper;
         this.workspaceRoot = workspaceRoot.toAbsolutePath().normalize();
         this.process = process;
+        this.confirmExitBeforeClose = confirmExitBeforeClose;
         this.client = new AcpJsonRpcClient(
                 process,
                 objectMapper,
@@ -606,7 +613,16 @@ public class AcpClientSideConnection implements AutoCloseable {
 
     @Override
     public void close() {
-        client.close();
+        if (confirmExitBeforeClose == null) {
+            client.close();
+        } else {
+            confirmExitBeforeClose.run();
+            closeTransport();
+        }
+    }
+
+    void closeTransport() {
+        client.closeTransport();
     }
 
     private record TurnScope(

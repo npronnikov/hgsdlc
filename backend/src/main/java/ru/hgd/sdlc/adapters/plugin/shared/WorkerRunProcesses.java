@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.plugin.shared;
 
+import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController.StartUnconfirmedException;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.RunStopProcessPort;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -26,6 +27,7 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
     private final ManagedProcessController controller;
     private final RunActivityRegistry activities = new RunActivityRegistry();
     private final Map<Process, Group> groups = Collections.synchronizedMap(new WeakHashMap<>());
+    private final Map<UUID, Group> unconfirmedGroups = new ConcurrentHashMap<>();
     private final Set<UUID> stopsInProgress = ConcurrentHashMap.newKeySet();
     private volatile boolean recovered;
 
@@ -67,9 +69,18 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
                 request.environment(), request.timeoutSeconds(), ticket.stdoutPath(), ticket.stderrPath(),
                 request.cancelOnRunCancellation(), request.stdoutReadLimitBytes());
         try (var launch = activities.enterLaunch(ticket.runId())) {
-            var started = controller.spawn(ticket, command);
-            groups.put(started.process(), new Group(ticket));
-            return started.process();
+            var group = new Group(ticket);
+            try {
+                var started = controller.spawn(ticket, command,
+                        () -> previousWritersGone() && launch.authorizeStart());
+                groups.put(started.process(), group);
+                return started.process();
+            } catch (StartUnconfirmedException pending) {
+                // Publish the exact group before releasing the launch permit to Stop.
+                holdForExit(group);
+                groups.put(pending.process(), group);
+                throw pending;
+            }
         } catch (RunActivityRegistry.RunStoppingException stopped) {
             throw new ProcessCancelledException(stopped.getMessage());
         }
@@ -107,26 +118,36 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
             return false;
         }
         try {
+            // Signal existing supervisors while any in-flight launch makes its START decision.
+            controller.findRunLaunches(runId).forEach(controller::requestStop);
             if (!stop.awaitLaunches(remaining(deadline))) {
                 return false;
             }
-            // Include tickets left by a spawn with an unknown outcome.
-            for (var ticket : controller.findRunLaunches(runId)) {
-                if (!stopLaunch(ticket, deadline)) {
-                    return false;
-                }
+            // Include every launch, even those with no returned Process or an unconfirmed sibling.
+            var launches = controller.findRunLaunches(runId);
+            launches.forEach(controller::requestStop);
+            boolean groupsExited = true;
+            for (var ticket : launches) {
+                groupsExited &= stopLaunch(ticket, deadline);
             }
-            return stop.awaitWriters(remaining(deadline));
+            return groupsExited && stop.awaitWriters(remaining(deadline));
         } finally {
             stopsInProgress.remove(runId);
         }
     }
 
+    private void holdForExit(Group group) {
+        activities.holdForUnconfirmedProcess(group.ticket.runId(), group.ticket.launchId());
+        unconfirmedGroups.put(group.ticket.launchId(), group);
+    }
+
     private boolean stopLaunch(LaunchTicket ticket, long deadline) throws IOException, InterruptedException {
-        Group group;
-        synchronized (groups) {
-            group = groups.values().stream().filter(candidate -> candidate.ticket.equals(ticket))
-                    .findFirst().orElse(null);
+        Group group = unconfirmedGroups.get(ticket.launchId());
+        if (group == null) {
+            synchronized (groups) {
+                group = groups.values().stream().filter(candidate -> candidate.ticket.equals(ticket))
+                        .findFirst().orElse(null);
+            }
         }
         if (group != null) {
             return stopGroup(group, deadline).groupExited();
@@ -152,9 +173,19 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
                 return new ExitEvidence(false, "Process group stop timed out");
             }
             requireWorkspace();
-            var evidence = controller.stopAndConfirm(group.ticket, remaining);
+            ExitEvidence evidence;
+            try {
+                evidence = controller.stopAndConfirm(group.ticket, remaining);
+            } catch (IOException | InterruptedException | RuntimeException failure) {
+                holdForExit(group);
+                throw failure;
+            }
             if (evidence.groupExited()) {
                 group.exitEvidence = evidence;
+                unconfirmedGroups.remove(group.ticket.launchId(), group);
+                activities.confirmProcessExit(group.ticket.runId(), group.ticket.launchId());
+            } else {
+                holdForExit(group);
             }
             return evidence;
         } finally {

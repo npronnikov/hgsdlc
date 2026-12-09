@@ -44,6 +44,7 @@ public class AcpJsonRpcClient implements AutoCloseable {
     private final ConcurrentHashMap<Long, CompletableFuture<JsonNode>> pending = new ConcurrentHashMap<>();
     private final ArrayDeque<String> stderrTailLines = new ArrayDeque<>();
     private int stderrTailChars = 0;
+    private final AtomicBoolean closed = new AtomicBoolean(false);
     private final AtomicBoolean streamsAtEof = new AtomicBoolean(false);
     private final CompletableFuture<Throwable> failureSignal = new CompletableFuture<>();
     private final Map<String, RequestHandler> requestHandlers;
@@ -122,6 +123,9 @@ public class AcpJsonRpcClient implements AutoCloseable {
 
     private void writeLine(ObjectNode envelope) {
         synchronized (writeLock) {
+            if (closed.get()) {
+                throw transportClosed();
+            }
             try {
                 stdin.write(objectMapper.writeValueAsString(envelope));
                 stdin.write('\n');
@@ -161,11 +165,7 @@ public class AcpJsonRpcClient implements AutoCloseable {
             log.warn("ACP stdout closed: {}", ex.getMessage());
         } finally {
             streamsAtEof.set(true);
-            AcpRuntimeException closed = new AcpRuntimeException(
-                    "ACP_PROCESS_TERMINATED",
-                    "ACP process terminated before responding"
-            );
-            completePendingExceptionally(closed);
+            completePendingExceptionally(transportClosed());
         }
     }
 
@@ -321,12 +321,42 @@ public class AcpJsonRpcClient implements AutoCloseable {
 
     @Override
     public void close() {
+        close(true);
+    }
+
+    void closeTransport() {
+        close(false);
+    }
+
+    private void close(boolean destroyProcess) {
+        if (!closed.compareAndSet(false, true)) {
+            return;
+        }
         try {
             stdin.close();
         } catch (IOException ignored) {
         }
-        process.destroy();
-        stdoutThread.interrupt();
-        stderrThread.interrupt();
+        try {
+            if (destroyProcess) {
+                process.destroy();
+            } else {
+                closeOutputStreams();
+            }
+        } finally {
+            stdoutThread.interrupt();
+            stderrThread.interrupt();
+            completePendingExceptionally(transportClosed());
+        }
+    }
+
+    private void closeOutputStreams() {
+        try (var stdout = process.getInputStream(); var stderr = process.getErrorStream()) {
+            // The owner has already confirmed exit.
+        } catch (IOException ignored) {
+        }
+    }
+
+    private AcpRuntimeException transportClosed() {
+        return new AcpRuntimeException("ACP_PROCESS_TERMINATED", "ACP process terminated before responding");
     }
 }

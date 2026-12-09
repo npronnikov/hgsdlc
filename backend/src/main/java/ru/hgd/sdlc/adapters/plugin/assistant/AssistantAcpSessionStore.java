@@ -288,7 +288,11 @@ public class AssistantAcpSessionStore {
             created = wrap(createSession(key), key);
             created.setCapacityOwner(slot);
         } catch (Exception ex) {
-            processManager.releaseAssistantSlot(slot);
+            if (ex instanceof PendingAssistantCleanup pending) {
+                processLauncher.deferCleanup(pending.started, () -> finishCleanup(slot, pending.workspace));
+            } else {
+                processManager.releaseAssistantSlot(slot);
+            }
             throw ex instanceof AcpRuntimeException acp
                     ? acp
                     : new AcpRuntimeException("ACP_ASSISTANT_FAILED", "Assistant session failed: " + ex.getMessage());
@@ -318,6 +322,7 @@ public class AssistantAcpSessionStore {
 
     // Spawn seam: tests override this instead of spawning a real agent process.
     RawSession createSession(String key) throws Exception {
+        AcpProcessLauncher.StartedAcpProcess started = null;
         Process process = null;
         AcpClientSideConnection connection = null;
         Path workspace = null;
@@ -336,28 +341,24 @@ public class AssistantAcpSessionStore {
             // a second full turn budget would push spawn+prompt past the async request-timeout.
             Duration handshakeTimeout = Duration.ofSeconds(
                     Math.min(limits().turnTimeout().toSeconds(), HANDSHAKE_TIMEOUT_SECONDS));
-            AcpProcessLauncher.StartedAcpProcess started = processLauncher.start(
+            started = processLauncher.start(
                     agent, workspace, UUID.randomUUID(), List.of(), Map.of(), handshakeTimeout);
             process = started.process();
             connection = started.connection();
             AcpClientSideConnection.SessionResult created = connection.newSession(workspace, handshakeTimeout);
             return new RawSession(connection, created.sessionId(), created.models(), workspace, process);
         } catch (Exception ex) {
-            // A throw after spawn must not leave a live agent tree or a temp workspace behind:
-            // the session is not yet in `sessions`, so no sweeper/eviction path would ever clean it.
-            if (process != null) {
-                try {
-                    processManager.destroyProcessTree(process);
-                } catch (Exception killEx) {
-                    log.debug("assistant failed-spawn process destroy failed: {}", killEx.getMessage());
-                }
+            if (ex instanceof AcpProcessLauncher.ManagedStopUnconfirmed pending) {
+                throw new PendingAssistantCleanup(pending, workspace);
             }
-            if (connection != null) {
+            if (started != null && processLauncher.hasManagedGroup(process)) {
                 try {
-                    connection.close();
-                } catch (Exception closeEx) {
-                    log.debug("assistant failed-spawn connection close failed: {}", closeEx.getMessage());
+                    processLauncher.stop(started);
+                } catch (AcpProcessLauncher.ManagedStopUnconfirmed pending) {
+                    throw new PendingAssistantCleanup(pending, workspace);
                 }
+            } else {
+                closeUnmanaged(process, connection);
             }
             if (workspace != null) {
                 deleteQuiet(workspace);
@@ -493,18 +494,58 @@ public class AssistantAcpSessionStore {
         userTurnCounters.clear();
     }
 
-    private void closeQuiet(Session s) {
-        try {
-            processManager.destroyProcessTree(s.getProcess());
-        } catch (Exception ex) {
-            log.debug("assistant process tree destroy failed: {}", ex.getMessage());
+    private void closeQuiet(Session session) {
+        UUID slot = session.getCapacityOwner();
+        Path workspace = session.getWorkspace();
+        Process process = session.getProcess();
+        AcpClientSideConnection connection = session.getConnection();
+        if (processLauncher.hasManagedGroup(process)) {
+            var started = new AcpProcessLauncher.StartedAcpProcess("", process, connection);
+            try {
+                processLauncher.stop(started);
+            } catch (AcpProcessLauncher.ManagedStopUnconfirmed pending) {
+                processLauncher.deferCleanup(pending.started(), () -> finishCleanup(slot, workspace));
+                return;
+            }
+        } else {
+            closeUnmanaged(process, connection);
         }
-        try {
-            s.getConnection().close();
-        } catch (Exception ignored) {
+        finishCleanup(slot, workspace);
+    }
+
+    private void closeUnmanaged(Process process, AcpClientSideConnection connection) {
+        if (process != null) {
+            try {
+                processManager.destroyProcessTree(process);
+            } catch (Exception ex) {
+                log.debug("assistant process tree destroy failed: {}", ex.getMessage());
+            }
         }
-        processManager.releaseAssistantSlot(s.getCapacityOwner());
-        deleteQuiet(s.getWorkspace());
+        if (connection != null) {
+            try {
+                connection.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void finishCleanup(UUID slot, Path workspace) {
+        processManager.releaseAssistantSlot(slot);
+        if (workspace != null) {
+            deleteQuiet(workspace);
+        }
+    }
+
+    private static final class PendingAssistantCleanup extends AcpRuntimeException {
+        private final AcpProcessLauncher.StartedAcpProcess started;
+        private final Path workspace;
+
+        private PendingAssistantCleanup(AcpProcessLauncher.ManagedStopUnconfirmed failure, Path workspace) {
+            super("ACP_ASSISTANT_FAILED", "Assistant process stop could not be confirmed");
+            initCause(failure);
+            this.started = failure.started();
+            this.workspace = workspace;
+        }
     }
 
     private static void deleteQuiet(Path dir) {

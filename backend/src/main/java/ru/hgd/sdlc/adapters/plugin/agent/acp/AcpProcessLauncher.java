@@ -1,9 +1,13 @@
 package ru.hgd.sdlc.adapters.plugin.agent.acp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController.StartUnconfirmedException;
 import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
@@ -25,17 +29,21 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 
 @Component
 public class AcpProcessLauncher {
+    private static final Logger log = LoggerFactory.getLogger(AcpProcessLauncher.class);
     private static final Duration PROCESS_TERMINATION_WAIT = Duration.ofSeconds(2);
+    private static final Duration MANAGED_PROCESS_TERMINATION_WAIT = Duration.ofSeconds(10);
     // Run path: same handshake cap as the assistant path (AssistantAcpSessionStore) — a hung agent must not block a run forever.
     private static final Duration DEFAULT_HANDSHAKE_TIMEOUT = Duration.ofSeconds(240);
 
     private final SettingsService settingsService;
     private final ObjectMapper objectMapper;
     private final WorkerRunProcesses workerProcesses;
+    private final ConcurrentLinkedQueue<DeferredCleanup> deferredCleanups = new ConcurrentLinkedQueue<>();
 
     @Autowired
     public AcpProcessLauncher(SettingsService settingsService, ObjectMapper objectMapper,
@@ -105,6 +113,7 @@ public class AcpProcessLauncher {
         String command = appendCliArgs(settingsService.getRuntimeAgentLaunchCommand(codingAgent), additionalCliArgs);
         Process process = null;
         AcpClientSideConnection connection = null;
+        Instant startedAt = null;
         try {
             Files.createDirectories(workspaceRoot);
             ProcessBuilder builder = new ProcessBuilder(ProcessShells.bashCommand(command));
@@ -118,19 +127,25 @@ public class AcpProcessLauncher {
                     ? builder.start()
                     : workerProcesses.spawn(new ProcessExecutionRequest(contextId, builder.command(), workspaceRoot,
                             builder.environment(), 0, null, null, false));
-            Instant startedAt = process.info().startInstant().orElse(null);
+            // The Process identity supplied by a supervisor is diagnostic.
+            startedAt = process.info().startInstant().orElse(null);
+            Process startedProcess = process;
             connection = new AcpClientSideConnection(process, workspaceRoot, objectMapper, codingAgent,
-                    workerProcesses == null ? null : workerProcesses.activities(), contextId);
+                    workerProcesses == null ? null : workerProcesses.activities(), contextId,
+                    workerProcesses == null ? null : () -> confirmManagedExit(startedProcess));
             connection.initialize(initializationTimeout);
             return new StartedAcpProcess(command, process, connection, startedAt);
         } catch (ProcessCancelledException stopped) {
-            cleanupFailedSpawn(process, connection, stderrDumpPath);
+            cleanupFailedSpawn(new StartedAcpProcess(command, process, connection, startedAt), stderrDumpPath, stopped);
             throw new AcpRuntimeException("RUN_CANCELLED", stopped.getMessage());
+        } catch (StartUnconfirmedException uncertain) {
+            cleanupManagedFailedSpawn(new StartedAcpProcess(command, uncertain.process(), null), stderrDumpPath, uncertain);
+            throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "ACP process startup could not be confirmed");
         } catch (IOException ex) {
-            cleanupFailedSpawn(process, connection, stderrDumpPath);
+            cleanupFailedSpawn(new StartedAcpProcess(command, process, connection, startedAt), stderrDumpPath, ex);
             throw new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to start ACP process: " + ex.getMessage());
         } catch (RuntimeException ex) {
-            cleanupFailedSpawn(process, connection, stderrDumpPath);
+            cleanupFailedSpawn(new StartedAcpProcess(command, process, connection, startedAt), stderrDumpPath, ex);
             throw ex instanceof AcpRuntimeException
                     ? ex
                     : new AcpRuntimeException("ACP_PROCESS_START_FAILED", "Failed to initialize ACP process: " + ex.getMessage());
@@ -151,7 +166,11 @@ public class AcpProcessLauncher {
         if (started == null) {
             return;
         }
-        closeAndStop(started.process(), started.connection());
+        if (hasManagedGroup(started.process())) {
+            stopManaged(started);
+        } else {
+            closeAndStopUnmanaged(started.process(), started.connection());
+        }
     }
 
     public void stopProcessTree(Process process) {
@@ -169,15 +188,11 @@ public class AcpProcessLauncher {
     // dump the tail, then kill the whole tree so the agent can't outlive the failure.
     // The tree must be terminated before close(): close()'s Process.destroy() slams the
     // pipes first and the agent would die of SIGPIPE before its TERM handler runs.
-    private void cleanupFailedSpawn(Process process, AcpClientSideConnection connection, Path stderrDumpPath) {
+    private void cleanupFailedSpawn(StartedAcpProcess started, Path stderrDumpPath, Exception startupFailure) {
+        Process process = started.process();
+        AcpClientSideConnection connection = started.connection();
         if (hasManagedGroup(process)) {
-            try {
-                if (connection != null) {
-                    AcpStderrLogWriter.write(stderrDumpPath, connection.takeStderrTail());
-                }
-            } finally {
-                closeAndStop(process, connection);
-            }
+            cleanupManagedFailedSpawn(started, stderrDumpPath, startupFailure);
             return;
         }
         List<ProcessHandle> processTree = process == null
@@ -195,16 +210,44 @@ public class AcpProcessLauncher {
         }
     }
 
-    private void closeAndStop(Process process, AcpClientSideConnection connection) {
-        if (hasManagedGroup(process)) {
-            confirmManagedExit(process);
-            if (connection != null) {
-                connection.close();
-            } else {
-                closeManagedPipes(process);
-            }
-            return;
+    private void cleanupManagedFailedSpawn(StartedAcpProcess started, Path stderrDumpPath, Exception startupFailure) {
+        try {
+            stopManaged(started, stderrDumpPath);
+        } catch (ManagedStopUnconfirmed unconfirmed) {
+            dumpStderr(started, stderrDumpPath);
+            unconfirmed.addSuppressed(startupFailure);
+            throw unconfirmed;
         }
+    }
+
+    private void stopManaged(StartedAcpProcess started) {
+        stopManaged(started, null);
+    }
+
+    private void stopManaged(StartedAcpProcess started, Path stderrDumpPath) {
+        try {
+            confirmManagedExit(started.process());
+        } catch (AcpRuntimeException failure) {
+            throw new ManagedStopUnconfirmed(started, failure);
+        }
+        try {
+            dumpStderr(started, stderrDumpPath);
+        } finally {
+            if (started.connection() != null) {
+                started.connection().closeTransport();
+            } else {
+                closeManagedPipes(started.process());
+            }
+        }
+    }
+
+    private void dumpStderr(StartedAcpProcess started, Path stderrDumpPath) {
+        if (stderrDumpPath != null && started.connection() != null) {
+            AcpStderrLogWriter.write(stderrDumpPath, started.connection().takeStderrTail());
+        }
+    }
+
+    private void closeAndStopUnmanaged(Process process, AcpClientSideConnection connection) {
         List<ProcessHandle> processTree = process == null
                 ? List.of()
                 : captureProcessTree(process.toHandle());
@@ -221,19 +264,47 @@ public class AcpProcessLauncher {
         return workerProcesses == null ? null : workerProcesses.identity();
     }
 
-    boolean hasManagedGroup(Process process) {
+    public boolean hasManagedGroup(Process process) {
         return workerProcesses != null && process != null && workerProcesses.manages(process);
+    }
+
+    public void deferCleanup(StartedAcpProcess started, Runnable afterStop) {
+        deferredCleanups.add(new DeferredCleanup(started, afterStop));
+    }
+
+    @Scheduled(initialDelay = 60_000L, fixedDelay = 60_000L)
+    void retryDeferredCleanup() {
+        for (int remaining = deferredCleanups.size(); remaining > 0; remaining--) {
+            DeferredCleanup pending = deferredCleanups.poll();
+            if (pending == null) {
+                return;
+            }
+            try {
+                stopManaged(pending.started());
+            } catch (ManagedStopUnconfirmed unconfirmed) {
+                deferredCleanups.add(pending);
+                continue;
+            }
+            try {
+                pending.afterStop().run();
+            } catch (RuntimeException failure) {
+                log.warn("ACP post-stop cleanup failed ({})", failure.getClass().getSimpleName());
+            }
+        }
     }
 
     private void confirmManagedExit(Process process) {
         boolean interrupted = Thread.interrupted();
         try {
-            workerProcesses.stopAndConfirm(process, PROCESS_TERMINATION_WAIT);
+            workerProcesses.stopAndConfirm(process, MANAGED_PROCESS_TERMINATION_WAIT);
         } catch (InterruptedException stopped) {
             interrupted = true;
             throw new AcpRuntimeException("ACP_COMPLETION_STOP_UNCONFIRMED", "ACP process group stop was interrupted");
         } catch (IOException failure) {
-            throw new AcpRuntimeException("ACP_COMPLETION_STOP_UNCONFIRMED", failure.getMessage());
+            var unconfirmed = new AcpRuntimeException("ACP_COMPLETION_STOP_UNCONFIRMED",
+                    "ACP process exit could not be verified");
+            unconfirmed.initCause(failure);
+            throw unconfirmed;
         } finally {
             if (interrupted) {
                 Thread.currentThread().interrupt();
@@ -331,6 +402,22 @@ public class AcpProcessLauncher {
             }
         }
         return true;
+    }
+
+    private record DeferredCleanup(StartedAcpProcess started, Runnable afterStop) {}
+
+    public static final class ManagedStopUnconfirmed extends AcpRuntimeException {
+        private final StartedAcpProcess started;
+
+        ManagedStopUnconfirmed(StartedAcpProcess started, AcpRuntimeException failure) {
+            super(failure.getErrorCode(), failure.getMessage());
+            initCause(failure);
+            this.started = started;
+        }
+
+        public StartedAcpProcess started() {
+            return started;
+        }
     }
 
     public record StartedAcpProcess(

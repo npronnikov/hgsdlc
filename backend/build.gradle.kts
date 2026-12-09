@@ -96,6 +96,10 @@ tasks.withType<Test> {
     // Spring from scratch (Liquibase+H2 is ~5-7s per boot); 32 keeps every
     // distinct context alive until the run ends.
     systemProperty("spring.test.context.cache.maxSize", "32")
+    listOf("hgsdlc.process-supervisor.path", "hgsdlc.test.native-postgres.url",
+        "hgsdlc.test.native-postgres.username").forEach { key ->
+        System.getProperty(key)?.let { systemProperty(key, it) }
+    }
     System.getProperty("runtime.snapshot.update")?.let { systemProperty("runtime.snapshot.update", it) }
 }
 

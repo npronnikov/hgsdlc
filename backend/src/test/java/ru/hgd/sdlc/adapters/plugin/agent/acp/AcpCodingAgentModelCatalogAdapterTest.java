@@ -868,6 +868,33 @@ class AcpCodingAgentModelCatalogAdapterTest {
         Mockito.verify(processManager).releaseTransientSlot(Mockito.any());
     }
 
+    @Test
+    void unconfirmedManagedProbeRetainsWorkspaceAndCapacity() {
+        var connection = Mockito.mock(AcpClientSideConnection.class);
+        Mockito.when(connection.newSession(Mockito.any(), Mockito.any(Duration.class)))
+                .thenReturn(new AcpClientSideConnection.SessionResult(
+                        "session", new AcpClientSideConnection.SessionModelState(List.of(), null)));
+        var launcher = Mockito.mock(AcpProcessLauncher.class);
+        var processManager = Mockito.mock(AcpProcessManager.class);
+        var slot = UUID.randomUUID();
+        Mockito.when(processManager.acquireTransientSlot()).thenReturn(slot);
+        var started = new AcpProcessLauncher.StartedAcpProcess("codex-acp", Mockito.mock(Process.class), connection);
+        var workspace = org.mockito.ArgumentCaptor.forClass(Path.class);
+        Mockito.when(launcher.start(
+                Mockito.eq("codex"), workspace.capture(), Mockito.any(UUID.class), Mockito.eq(List.of()),
+                Mockito.eq(Map.of()), Mockito.any(Duration.class))).thenReturn(started);
+        Mockito.when(launcher.hasManagedGroup(started.process())).thenReturn(true);
+        Mockito.doThrow(AcpCompletionBarrier.error("STOP_UNCONFIRMED", "missing exit proof"))
+                .when(launcher).stop(started);
+        var adapter = new AcpCodingAgentModelCatalogAdapter(launcher, processManager, tempDir);
+
+        Assertions.assertThrows(ru.hgd.sdlc.application.execution.exception.RunModelException.class,
+                () -> adapter.loadModels("codex"));
+
+        Mockito.verify(processManager, Mockito.never()).releaseTransientSlot(slot);
+        Assertions.assertTrue(Files.isDirectory(workspace.getValue()));
+    }
+
     private AcpProcessLauncher launcherReturning(AcpClientSideConnection connection) {
         AcpProcessLauncher launcher = Mockito.mock(AcpProcessLauncher.class);
         Mockito.when(launcher.start(

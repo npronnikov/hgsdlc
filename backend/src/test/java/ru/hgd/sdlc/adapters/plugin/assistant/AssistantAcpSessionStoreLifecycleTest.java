@@ -6,6 +6,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.mockito.InOrder;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpClientSideConnection;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
 import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
@@ -64,6 +65,12 @@ class AssistantAcpSessionStoreLifecycleTest {
     private AssistantAcpSessionStore newStore(
             int maxSessions, AcpProcessManager processManager, SpawnFn spawn
     ) {
+        return newStore(maxSessions, processManager, mock(AcpProcessLauncher.class), spawn);
+    }
+
+    private AssistantAcpSessionStore newStore(
+            int maxSessions, AcpProcessManager processManager, AcpProcessLauncher launcher, SpawnFn spawn
+    ) {
         SettingsService settings = mock(SettingsService.class);
         when(settings.getAssistantStalenessMarginTokens()).thenReturn(130000);
         when(settings.getAssistantCharsPerToken()).thenReturn(3);
@@ -72,7 +79,7 @@ class AssistantAcpSessionStoreLifecycleTest {
         when(settings.getAcpMaxLiveProcesses()).thenReturn(64);
         when(processManager.liveCount()).thenReturn(0);
         return new AssistantAcpSessionStore(
-                mock(AcpProcessLauncher.class),
+                launcher,
                 mock(PageSkillResolver.class),
                 settings,
                 processManager,
@@ -266,6 +273,27 @@ class AssistantAcpSessionStoreLifecycleTest {
         order.verify(pm).destroyProcessTree(process);
         order.verify(conn).close();
         verify(pm).releaseAssistantSlot(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void unconfirmedManagedEvictionRetainsAssistantWorkspaceAndSlot() throws Exception {
+        AcpProcessManager manager = mock(AcpProcessManager.class);
+        Process process = mock(Process.class);
+        var connection = connection(true, false);
+        var worker = mock(WorkerRunProcesses.class);
+        when(worker.manages(process)).thenReturn(true);
+        org.mockito.Mockito.doThrow(new java.io.IOException("no exit proof"))
+                .when(worker).stopAndConfirm(eq(process), any());
+        var launcher = new AcpProcessLauncher(mock(SettingsService.class), new com.fasterxml.jackson.databind.ObjectMapper(), worker);
+        var session = raw(connection, process);
+        var store = newStore(2, manager, launcher, key -> session);
+
+        store.acquire("assistant");
+        store.evict("assistant");
+
+        verify(worker).stopAndConfirm(eq(process), any());
+        verify(manager, never()).releaseAssistantSlot(any());
+        assertTrue(java.nio.file.Files.isDirectory(session.workspace()));
     }
 
     @Test

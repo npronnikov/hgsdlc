@@ -24,8 +24,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -43,7 +45,7 @@ class ManagedProcessControllerTest {
         var request = request(ticket);
         var child = mock(Process.class);
         Duration timeout = Duration.ofSeconds(2);
-        when(backend.spawn(ticket, request)).thenAnswer(call -> {
+        when(backend.spawn(eq(ticket), eq(request), any())).thenAnswer(call -> {
             assertEquals(List.of(ticket), store(ticket).readAll());
             return child;
         });
@@ -68,7 +70,7 @@ class ManagedProcessControllerTest {
         var store = store(ticket);
         var backend = mock(ManagedProcessController.PlatformProcessGroups.class);
         var request = request(ticket);
-        when(backend.spawn(ticket, request)).thenThrow(new IOException("spawn outcome unavailable"));
+        when(backend.spawn(eq(ticket), eq(request), any())).thenThrow(new IOException("spawn outcome unavailable"));
         var controller = new ManagedProcessController(store, backend);
 
         assertThrows(IOException.class, () -> controller.spawn(ticket, request));
@@ -85,7 +87,7 @@ class ManagedProcessControllerTest {
         var request = request(ticket);
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
-        when(backend.spawn(ticket, request)).thenAnswer(call -> {
+        when(backend.spawn(eq(ticket), eq(request), any())).thenAnswer(call -> {
             entered.countDown();
             assertTrue(release.await(5, TimeUnit.SECONDS));
             return mock(Process.class);
@@ -123,6 +125,37 @@ class ManagedProcessControllerTest {
         assertThrows(IOException.class, () -> new LaunchTicketStore(temp.resolve("launches"),
                 ticket.instanceId(), "different-worker", new ObjectMapper()).readAll());
         verifyNoInteractions(backend);
+    }
+
+    @Test
+    void legacyLauncherCannotRetireAnUnresolvedSupervisorTicket() throws Exception {
+        var ticket = ticket();
+        var store = store(ticket);
+        store.persist(ticket);
+        store.recordSupervisorStart(ticket, 123);
+        var legacy = mock(ManagedProcessController.PlatformProcessGroups.class);
+        var controller = new ManagedProcessController(store, legacy);
+
+        assertFalse(controller.stopAndConfirm(ticket, Duration.ofSeconds(1)).groupExited());
+        verify(legacy, never()).stopAndConfirm(any(), any());
+        assertEquals(List.of(ticket), store.readAll());
+        assertTrue(store.isSupervisorLaunch(ticket));
+    }
+
+    @Test
+    void uncertainDirectorySyncBeforeSpawnRetiresOnlyTheTicketCreatedByThisCall() throws Exception {
+        var ticket = ticket();
+        var store = spy(store(ticket));
+        doAnswer(call -> {
+            call.callRealMethod();
+            throw new LaunchTicketStore.LinkedPublicationException(new IOException("directory sync failed"));
+        }).when(store).persist(ticket);
+        var platform = mock(ManagedProcessController.PlatformProcessGroups.class);
+
+        assertThrows(LaunchTicketStore.LinkedPublicationException.class,
+                () -> new ManagedProcessController(store, platform).spawn(ticket, request(ticket)));
+        assertTrue(store.readAll().isEmpty());
+        verify(platform, never()).spawn(any(), any(), any());
     }
 
     private LaunchTicket ticket() {

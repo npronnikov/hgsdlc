@@ -343,6 +343,19 @@ exit_failure()  # JVM обязана инициировать recycle
 
 - [ ] В [RunStateTxService](../../../backend/src/main/java/ru/hgd/sdlc/application/execution/RunStateTxService.java) финальный guard проверяет владельца, incarnation и `STOPPING` после барьера писателей и повторной сверки билетов. Сохранить барьер C4 между записью начала попытки и первым prompt. Сценарии закрепить в [ManagedProcessControllerTest](../../../backend/src/test/java/ru/hgd/sdlc/adapters/plugin/shared/ManagedProcessControllerTest.java), [OwnedRunStopPostgresTest](../../../backend/src/test/java/ru/hgd/sdlc/runtime/OwnedRunStopPostgresTest.java) и на штатном ACP с [AcpShellFixture](../../../backend/src/test/java/ru/hgd/sdlc/support/AcpShellFixture.java).
 
+Для Linux с включённым owner runtime путь к бинарнику задаётся через `hgsdlc.process-supervisor.path`, по умолчанию `/usr/local/bin/hgsdlc-process-supervisor`. Приватный каталог сокетов по умолчанию создаётся для JVM во временном каталоге. При явной настройке `hgsdlc.process-supervisor.control-root` требуется локальный путь вне рабочего тома с правами `0700`. Запуск с явно заданным `hgsdlc.worker.process-cgroup` сохраняет прежний адаптер C2. Одновременно задавать два адаптера нельзя. При смене адаптера прежние незакрытые билеты требуют подтверждения завершения.
+
+Штатную точку входа `standalone` проверяет `OwnedLinuxSupervisorStopPostgresTest`. Для запуска нужны Linux, собранный бинарник и отдельная одноразовая PostgreSQL. Пароль тестовой БД передаётся через `HGSDLC_TEST_NATIVE_POSTGRES_PASSWORD`.
+
+```sh
+./gradlew test --tests '*OwnedLinuxSupervisorStopPostgresTest' \
+  -Dhgsdlc.process-supervisor.path=/usr/local/bin/hgsdlc-process-supervisor \
+  -Dhgsdlc.test.native-postgres.url=jdbc:postgresql://127.0.0.1:5432/s4 \
+  -Dhgsdlc.test.native-postgres.username=s4
+```
+
+На Linux ARM64 с отдельной PostgreSQL проверены штатный ACP-сеанс и Stop через публичный API. Командная нода читает билет и фазу `START_INTENT` до первой записи. После выхода helper и отделившегося писателя Run остаётся в `STOPPING`, пока открыт допуск тестового Java-писателя. После его выхода Run становится `CANCELLED`. При неизвестном исходе `START` или завершения процесса повторная работа с его workspace ждёт подтверждения. Подтверждение после потери JVM относится к S5.
+
 ### S5. Аварийный recycle и допуск новой JVM
 
 - [ ] Однократный аварийный переход worker: при потере helper, неверном terminal evidence или timeout немедленно закрыть общий admission, запретить новые spawn и fenced work, снять readiness, записать структурную диагностику best effort и инициировать ограниченное по времени завершение JVM. Stop A остаётся STOPPING; соседние запуски могут прерваться. Не зависеть бесконечно от shutdown hooks, БД или blocked threads; после ограниченного best-effort drain — контролируемый fatal exit/halt. Проверить реальный Tini и kubelet lifecycle. Независимый liveness watchdog для полной зависшей JVM; временная недоступность БД сама по себе не должна создавать restart-loop. Нормальный self-recycle не требует API Kubernetes.
