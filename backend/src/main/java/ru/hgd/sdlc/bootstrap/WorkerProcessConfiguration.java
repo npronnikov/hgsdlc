@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.jna.Platform;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
@@ -37,6 +38,7 @@ class WorkerProcessConfiguration {
 
     @Bean
     @ConditionalOnProperty(name = "hgsdlc.worker.enabled", havingValue = "true")
+    @DependsOnDatabaseInitialization
     WorkerProcessResources workerProcessResources(
             @Value("${hgsdlc.worker.id}") String workerId,
             @Value("${hgsdlc.worker.workspace-root}") String workspaceRoot,

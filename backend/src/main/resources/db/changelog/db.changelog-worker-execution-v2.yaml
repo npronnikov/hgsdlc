@@ -1,0 +1,12 @@
+databaseChangeLog:
+  - preConditions:
+      - onFail: HALT
+      - onError: HALT
+      - onFailMessage: worker-v2-cutover must complete before worker-v2-schema (_internal.worker_execution_v2_cutover=1 required)
+      - sqlCheck:
+          expectedResult: "1"
+          sql: SELECT COUNT(*) FROM system_settings WHERE setting_key = '_internal.worker_execution_v2_cutover' AND setting_value = '1'
+  - include:
+      file: db/changelog/db.changelog-worker-execution-v2-cutover.yaml
+  - include:
+      file: db/changelog/138-worker-execution-v2-schema.sql

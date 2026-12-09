@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.bootstrap;
 
 import jakarta.persistence.EntityManager;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.jdbc.JdbcConnectionDetails;
 import org.springframework.boot.jdbc.DatabaseDriver;
 import org.springframework.context.annotation.Bean;
@@ -212,6 +213,7 @@ public class PersistenceAdaptersConfig {
     }
 
     @Bean
+    @ConditionalOnProperty(name = WorkerSchemaRuntimeConfiguration.SCHEMA_ENABLED, havingValue = "false", matchIfMissing = true)
     public ServerMetricSampleRepository serverMetricSampleRepository(
             ServerMetricSampleJpaRepository serverMetricSampleRepository
     ) {
