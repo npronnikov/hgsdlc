@@ -106,6 +106,7 @@ class WorkerRuntimeConfiguration {
 
     @Bean
     @Primary
+    @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "standalone", matchIfMissing = true)
     RunWorkerAdapter localOwnedRunWakeAdapter(ObjectProvider<OwnedRunDispatcher> dispatchers) {
         return runId -> dispatchers.getObject().wake(runId);
     }

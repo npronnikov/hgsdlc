@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.bootstrap;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
@@ -54,10 +55,13 @@ class WorkerWakeConfiguration {
 
     @Bean
     @Primary
-    @ConditionalOnProperty(name = "hgsdlc.worker.enabled", havingValue = "false", matchIfMissing = true)
-    RunWorkerAdapter unavailableWorkerWakeAdapter() {
+    RunWorkerAdapter localOwnedRunWakeAdapter(ObjectProvider<OwnedRunDispatcher> dispatchers) {
         return runId -> {
-            throw new RunWorkerUnavailableException("Worker dispatch is unavailable");
+            var dispatcher = dispatchers.getIfAvailable();
+            if (dispatcher == null) {
+                throw new RunWorkerUnavailableException("Worker dispatch is unavailable");
+            }
+            dispatcher.wake(runId);
         };
     }
 }
