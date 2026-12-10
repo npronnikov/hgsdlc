@@ -788,7 +788,7 @@ public class RuntimeController {
             @AuthenticationPrincipal User user
     ) {
         var gate = requireAssistantMutationAccess(gateId, user);
-        GateAskResult result = executionCommandUseCase.askGate(gate.getRunId(), gateId, toGateAskCommand(request), authorization);
+        GateAskResult result = executionCommandUseCase.askGate(gate.getRunId(), gateId, toGateAskCommand(request), authorization, user);
         return mapper.toAskResponse(result);
     }
 
@@ -802,7 +802,7 @@ public class RuntimeController {
         var gate = requireAssistantMutationAccess(gateId, user);
         var command = toGateAskCommand(request);
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_NDJSON).body(outputStream -> executionCommandUseCase.streamGateAsk(
-                gate.getRunId(), gateId, command, authorization,
+                gate.getRunId(), gateId, command, authorization, user,
                 event -> {
                     try {
                         outputStream.write(objectMapper.writeValueAsBytes(event));

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
@@ -16,6 +17,9 @@ import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
 import ru.hgd.sdlc.application.execution.command.GateAskCommand;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -45,6 +49,7 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.UnprocessableEntityException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -83,6 +88,20 @@ public class GateAskService {
     private final String ruTemplate;
 
     private RunOwnerGateConversation ownerConversation;
+    private boolean ownedGateBinding;
+    private ObjectProvider<WorkerRegistrationSession> registration;
+    private AuthorizationService authorizationService;
+    private ExecutionGateReviewUseCase gateReviews;
+
+    @Autowired
+    void configureOwnedGateBinding(@Value("${hgsdlc.worker.schema-v2.enabled:false}") boolean enabled,
+            ObjectProvider<WorkerRegistrationSession> registration, AuthorizationService authorizationService,
+            @Lazy ExecutionGateReviewUseCase gateReviews) {
+        this.ownedGateBinding = enabled;
+        this.registration = registration;
+        this.authorizationService = authorizationService;
+        this.gateReviews = gateReviews;
+    }
 
     @Autowired(required = false)
     void setOwnerConversation(RunOwnerGateConversation ownerConversation) {
@@ -119,20 +138,22 @@ public class GateAskService {
         this.ruTemplate = readResource(ruTemplateResource);
     }
 
-    public GateAskResult ask(UUID runId, UUID gateId, GateAskCommand command, String authorization) {
-        if (ownerConversation == null) {
-            return ask(gateId, command.question(), command.selectedDiff(), command.model(), command.sessionId());
+    public GateAskResult ask(UUID runId, UUID gateId, GateAskCommand command, String authorization, User actor) {
+        if (ownerConversation != null) {
+            return ownerConversation.ask(runId, gateId, command, authorization);
         }
-        return ownerConversation.ask(runId, gateId, command, authorization);
+        return withGateAskProcess(gateId, command.sessionId(), context -> executeAsk(gateId, context,
+                command.question(), command.selectedDiff(), command.model(), event -> {}, true, actor));
     }
 
-    public void streamAsk(UUID runId, UUID gateId, GateAskCommand command, String authorization,
+    public void streamAsk(UUID runId, UUID gateId, GateAskCommand command, String authorization, User actor,
             Consumer<GateAskStreamEvent> events) {
-        if (ownerConversation == null) {
-            streamAsk(gateId, command.question(), command.selectedDiff(), command.model(), command.sessionId(), events);
+        if (ownerConversation != null) {
+            ownerConversation.streamAsk(runId, gateId, command, authorization, events);
             return;
         }
-        ownerConversation.streamAsk(runId, gateId, command, authorization, events);
+        withGateAskProcess(gateId, command.sessionId(), context -> executeAsk(gateId, context,
+                command.question(), command.selectedDiff(), command.model(), events, false, actor));
     }
 
     public GateChatModelStateResult getChatModelState(UUID runId, UUID gateId, String sessionId, String authorization) {
@@ -152,7 +173,7 @@ public class GateAskService {
 
     public GateAskResult ask(UUID gateId, String question, String selectedDiff, String model, String sessionId) {
         return withGateAskProcess(gateId, sessionId,
-                context -> executeAsk(gateId, context, question, selectedDiff, model, event -> {}, true));
+                context -> executeAsk(gateId, context, question, selectedDiff, model, event -> {}, true, null));
     }
 
     public void streamAsk(
@@ -174,7 +195,7 @@ public class GateAskService {
             Consumer<GateAskStreamEvent> eventConsumer
     ) {
         withGateAskProcess(gateId, sessionId,
-                context -> executeAsk(gateId, context, question, selectedDiff, model, eventConsumer, false));
+                context -> executeAsk(gateId, context, question, selectedDiff, model, eventConsumer, false, null));
     }
 
     private GateAskResult executeAsk(
@@ -184,13 +205,15 @@ public class GateAskService {
             String selectedDiff,
             String model,
             Consumer<GateAskStreamEvent> eventConsumer,
-            boolean throwOnError
+            boolean throwOnError,
+            User actor
     ) {
         NodeExecutionEntity gateExecution = context.gateExecution();
         RunEntity run = context.run();
         String sessionId = context.sessionId();
 
-        UUID conversationId = resolveGateConversationId(gateId, run, gateExecution.getNodeId());
+        UUID conversationId = ownedGateBinding ? resolveOwnedGateConversation(context, actor)
+                : resolveGateConversationId(gateId, run, gateExecution.getNodeId());
         List<GateChatMessageView> history = gateChatStore.findMessagesByGateId(gateId);
 
         String nodeInstruction = resolveNodeInstruction(run, gateExecution.getNodeId());
@@ -323,14 +346,35 @@ public class GateAskService {
     // Lazy 1:1 conversation backing the gate chat; owner is the run creator (nominal — gate-RBAC governs access),
     // fallback to the first user keeps owner_user_id NOT-NULL for system-launched runs.
     protected UUID resolveGateConversationId(UUID gateId, RunEntity run, String nodeId) {
-        UUID ownerUserId = userRepository.findByUsername(run.getCreatedBy())
+        return gateChatStore.resolveOrCreateConversation(
+                gateId, resolveGateOwnerUserId(gateId, run), run.getFlowSnapshotJson(), nodeId);
+    }
+
+    private UUID resolveOwnedGateConversation(AskSessionContext context, User actor) {
+        authorizationService.requireAuthenticated(actor, "Authentication is required for Gate Ask");
+        var local = registration.getIfAvailable();
+        if (local == null || !local.acceptsWork()) {
+            throw new RunWorkerUnavailableException("The assigned Gate worker is unavailable");
+        }
+        UUID gateId = context.gate().getId();
+        var run = context.run();
+        return gateChatStore.resolveOwnedConversation(local.identity(), run, context.gate(),
+                resolveGateOwnerUserId(gateId, run), () -> {
+                    var current = userRepository.findById(actor.getId())
+                            .orElseThrow(() -> new ForbiddenException("The Gate user is no longer available"));
+                    authorizationService.requireGateRespond(gateId, current);
+                    gateReviews.requireAssistantMutationAccess(gateId, current);
+                });
+    }
+
+    private UUID resolveGateOwnerUserId(UUID gateId, RunEntity run) {
+        return userRepository.findByUsername(run.getCreatedBy())
                 .map(User::getId)
                 .orElseGet(() -> userRepository.findAllByOrderByCreatedAtAsc().stream()
                         .findFirst()
                         .map(User::getId)
                         .orElseThrow(() -> new IllegalStateException(
                                 "No users exist to own a gate conversation for gate " + gateId)));
-        return gateChatStore.resolveOrCreateConversation(gateId, ownerUserId, run.getFlowSnapshotJson(), nodeId);
     }
 
     private String buildPrompt(
@@ -512,7 +556,7 @@ public class GateAskService {
         if (reserved.contains(sessionId)) {
             throw new UnprocessableEntityException("The agent session is reserved for AI clarification");
         }
-        return new AskSessionContext(gateExecution, run, sessionId, reserved);
+        return new AskSessionContext(gate, gateExecution, run, sessionId, reserved);
     }
 
     private Set<String> reservedSessionIds(RunEntity run) {
@@ -582,6 +626,7 @@ public class GateAskService {
     }
 
     private record AskSessionContext(
+            GateInstanceEntity gate,
             NodeExecutionEntity gateExecution,
             RunEntity run,
             String sessionId,

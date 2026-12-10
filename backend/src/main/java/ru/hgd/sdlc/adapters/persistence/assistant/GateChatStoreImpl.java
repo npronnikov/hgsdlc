@@ -5,19 +5,27 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.result.GateChatInfoView;
 import ru.hgd.sdlc.application.execution.result.GateChatMessageView;
 import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
 import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
 import ru.hgd.sdlc.domain.assistant.ConversationKind;
 import ru.hgd.sdlc.domain.execution.GateConversationLink;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
+import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 
 import java.time.Instant;
 import java.util.Collection;
@@ -41,6 +49,8 @@ public class GateChatStoreImpl implements GateChatStore {
     private final AssistantConversationRepository conversationRepository;
     private final AssistantChatMessageRepository messageRepository;
     private final ObjectMapper objectMapper;
+    private final WorkerRegistryRepository registry;
+    private final JdbcTemplate jdbc;
 
     @Override
     public UUID resolveOrCreateConversation(UUID gateId, UUID ownerUserId, String flowSnapshotJson, String nodeId) {
@@ -70,6 +80,42 @@ public class GateChatStoreImpl implements GateChatStore {
                 .createdAt(now)
                 .build());
         return conversation.getId();
+    }
+
+    @Override
+    public UUID resolveOwnedConversation(Identity owner, RunEntity run, GateInstanceEntity gate, UUID ownerUserId,
+            Runnable requireAccess) {
+        if (!registry.lockCurrentIncarnation(owner) || registry.findByWorkerId(owner.workerId())
+                .filter(entry -> entry.state() == State.READY || entry.state() == State.DRAINING).isEmpty()) {
+            throw new RunWorkerUnavailableException("The assigned Gate worker is unavailable");
+        }
+        UUID runId = run.getId();
+        if (jdbc.queryForList("""
+                SELECT id FROM runs WHERE id=? AND worker_id=? FOR UPDATE
+                """, UUID.class, runId, owner.workerId()).isEmpty()) {
+            throw new RunWorkerUnavailableException("The worker no longer owns this Run");
+        }
+        if (jdbc.queryForList("""
+                SELECT id FROM runs WHERE id=? AND resource_version=? AND cleared_at IS NULL
+                    AND status NOT IN ('STOPPING', 'CANCELLED')
+                """, UUID.class, runId, run.getResourceVersion()).isEmpty()
+                || jdbc.queryForList("""
+                SELECT id FROM gate_instances WHERE id=? AND run_id=? AND resource_version=? FOR UPDATE
+                """, UUID.class, gate.getId(), runId, gate.getResourceVersion()).isEmpty()) {
+            throw new ConflictException("The Run or Gate changed before the conversation was bound");
+        }
+        requireAccess.run();
+        UUID conversationId = resolveOrCreateConversation(
+                gate.getId(), ownerUserId, run.getFlowSnapshotJson(), gate.getNodeId());
+        linkRepository.flush();
+        if (jdbc.update("""
+                UPDATE assistant_conversations SET worker_id=?, bound_run_id=?
+                WHERE id=? AND deleted_at IS NULL AND conversation_kind='GATE'
+                    AND ((worker_id IS NULL AND bound_run_id IS NULL) OR (worker_id=? AND bound_run_id=?))
+                """, owner.workerId(), runId, conversationId, owner.workerId(), runId) != 1) {
+            throw new ConflictException("The Gate conversation binding changed");
+        }
+        return conversationId;
     }
 
     private String resolveChatTitle(String flowSnapshotJson, String nodeId) {

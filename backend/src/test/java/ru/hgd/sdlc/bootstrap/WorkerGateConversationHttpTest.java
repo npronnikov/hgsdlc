@@ -12,6 +12,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import ru.hgd.sdlc.application.auth.AuthService;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.command.GateAskCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
@@ -100,7 +101,8 @@ class WorkerGateConversationHttpTest {
         mvc.perform(post(base + "/models").contentType(MediaType.APPLICATION_JSON).content(body.formatted(identity.incarnationId()))
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.error.message").value("Gate access revoked"));
-        when(commands.askGate(gateId, "why", null, null, "active")).thenReturn(new GateAskResult("worker answer"));
+        var command = new GateAskCommand("why", null, null, "active");
+        when(commands.askGate(runId, gateId, command, null, actor)).thenReturn(new GateAskResult("worker answer"));
         mvc.perform(post(base + "/ask").contentType(MediaType.APPLICATION_JSON).content(body.formatted(identity.incarnationId()))
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.answer").value("worker answer"));
@@ -108,7 +110,7 @@ class WorkerGateConversationHttpTest {
             Consumer<GateAskStreamEvent> events = call.getArgument(5);
             events.accept(new GateAskStreamEvent("message", "worker chunk"));
             return null;
-        }).when(commands).streamGateAsk(eq(gateId), eq("why"), eq(null), eq(null), eq("active"), any());
+        }).when(commands).streamGateAsk(eq(runId), eq(gateId), eq(command), eq(null), eq(actor), any());
         var streaming = mvc.perform(post(base + "/ask/stream").contentType(MediaType.APPLICATION_JSON)
                         .accept(MediaType.APPLICATION_NDJSON).content(body.formatted(identity.incarnationId()))
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))

@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.execution.command.GateAskCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
 import ru.hgd.sdlc.application.execution.result.GateAskResult;
@@ -49,8 +50,7 @@ public class WorkerGateConversationController {
             return staleOwner();
         }
         requireAskAccess(runId, gateId, actor);
-        return ResponseEntity.ok(commands.askGate(gateId, request.question(), request.selectedDiff(), request.model(),
-                request.sessionId()));
+        return ResponseEntity.ok(commands.askGate(runId, gateId, toCommand(request), null, actor));
     }
 
     @PostMapping(value = PATH + "ask/stream", consumes = MediaType.APPLICATION_JSON_VALUE, produces = NDJSON)
@@ -61,7 +61,7 @@ public class WorkerGateConversationController {
         }
         requireAskAccess(runId, gateId, actor);
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_NDJSON).body(output -> commands.streamGateAsk(
-                gateId, request.question(), request.selectedDiff(), request.model(), request.sessionId(), event -> {
+                runId, gateId, toCommand(request), null, actor, event -> {
                     try {
                         output.write(mapper.writeValueAsBytes(event));
                         output.write('\n');
@@ -81,6 +81,10 @@ public class WorkerGateConversationController {
         access.requireOwnedGate(runId, gateId);
         authorization.requireGateRespond(gateId, actor);
         return ResponseEntity.ok(commands.getGateChatModelState(gateId, request.sessionId()));
+    }
+
+    private GateAskCommand toCommand(WorkerGateConversationRequest.Ask request) {
+        return new GateAskCommand(request.question(), request.selectedDiff(), request.model(), request.sessionId());
     }
 
     private void requireAskAccess(UUID runId, UUID gateId, User actor) {

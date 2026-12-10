@@ -210,14 +210,14 @@ public class RuntimeCommandService implements
     }
 
     @Override
-    public GateAskResult askGate(UUID runId, UUID gateId, GateAskCommand command, String authorization) {
-        return gateAskService.ask(runId, gateId, command, authorization);
+    public GateAskResult askGate(UUID runId, UUID gateId, GateAskCommand command, String authorization, User actor) {
+        return gateAskService.ask(runId, gateId, command, authorization, actor);
     }
 
     @Override
-    public void streamGateAsk(UUID runId, UUID gateId, GateAskCommand command, String authorization,
+    public void streamGateAsk(UUID runId, UUID gateId, GateAskCommand command, String authorization, User actor,
             Consumer<GateAskStreamEvent> eventConsumer) {
-        gateAskService.streamAsk(runId, gateId, command, authorization, eventConsumer);
+        gateAskService.streamAsk(runId, gateId, command, authorization, actor, eventConsumer);
     }
 
     @Override

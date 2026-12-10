@@ -53,9 +53,9 @@ public interface ExecutionStartUseCase {
 
     GateAskResult askGate(UUID gateId, String question, String selectedDiff, String model, String sessionId);
 
-    GateAskResult askGate(UUID runId, UUID gateId, GateAskCommand command, String authorization);
+    GateAskResult askGate(UUID runId, UUID gateId, GateAskCommand command, String authorization, User actor);
 
-    void streamGateAsk(UUID runId, UUID gateId, GateAskCommand command, String authorization,
+    void streamGateAsk(UUID runId, UUID gateId, GateAskCommand command, String authorization, User actor,
             Consumer<GateAskStreamEvent> eventConsumer);
 
     void streamGateAsk(

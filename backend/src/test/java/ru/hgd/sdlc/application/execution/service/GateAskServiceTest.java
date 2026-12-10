@@ -5,8 +5,13 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.core.io.ByteArrayResource;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.execution.command.GateAskCommand;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.acp.AcpModelSelection;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionModels;
@@ -33,12 +38,14 @@ import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.UnprocessableEntityException;
 
 import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -86,6 +93,40 @@ class GateAskServiceTest {
                 Mockito.any(UUID.class),
                 Mockito.contains("\"nodes\":[{\"id\":\"review\""),
                 Mockito.eq("review"));
+    }
+
+    @Test
+    void ownedAskRechecksTheCurrentActorBeforeStartingAcp() {
+        UUID gateId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        TestFixture fixture = fixture(gateId, runId, UUID.randomUUID());
+        var local = Mockito.mock(WorkerRegistrationSession.class);
+        var identity = new Identity("actual-gate-worker", UUID.randomUUID());
+        Mockito.when(local.identity()).thenReturn(identity);
+        Mockito.when(local.acceptsWork()).thenReturn(true);
+        var authorization = Mockito.mock(AuthorizationService.class);
+        var reviews = Mockito.mock(ExecutionGateReviewUseCase.class);
+        var workers = new StaticListableBeanFactory(Map.of("local", local));
+        fixture.service().configureOwnedGateBinding(true, workers.getBeanProvider(WorkerRegistrationSession.class),
+                authorization, reviews);
+
+        var actor = Mockito.mock(User.class);
+        var current = Mockito.mock(User.class);
+        UUID actorId = UUID.randomUUID();
+        Mockito.when(actor.getId()).thenReturn(actorId);
+        Mockito.when(fixture.userRepository().findById(actorId)).thenReturn(Optional.of(current));
+        Mockito.doThrow(new ForbiddenException("The assignee changed"))
+                .when(reviews).requireAssistantMutationAccess(gateId, current);
+        Mockito.when(fixture.gateChatStore().resolveOwnedConversation(Mockito.eq(identity), Mockito.same(fixture.run()),
+                Mockito.same(fixture.gate()), Mockito.any(), Mockito.any())).thenAnswer(invocation -> {
+                    invocation.getArgument(4, Runnable.class).run();
+                    return UUID.randomUUID();
+                });
+
+        Assertions.assertThrows(ForbiddenException.class, () -> fixture.service().ask(
+                runId, gateId, new GateAskCommand("Question", null, null, null), null, actor));
+        Mockito.verify(authorization).requireGateRespond(gateId, current);
+        Mockito.verifyNoInteractions(fixture.acpRuntimePort());
     }
 
     @Test
@@ -547,7 +588,8 @@ class GateAskServiceTest {
                 gateExecution,
                 nodeExecutionRepository,
                 gateChatStore,
-                acpRuntimePort
+                acpRuntimePort,
+                userRepository
         );
     }
 
@@ -558,7 +600,8 @@ class GateAskServiceTest {
             NodeExecutionEntity gateExecution,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             GateChatStore gateChatStore,
-            AcpRuntimePort acpRuntimePort
+            AcpRuntimePort acpRuntimePort,
+            UserRepository userRepository
     ) {
     }
 }
