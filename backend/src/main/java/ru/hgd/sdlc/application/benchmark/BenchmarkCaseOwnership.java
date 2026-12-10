@@ -44,8 +44,8 @@ class BenchmarkCaseOwnership {
                 .orElseThrow(BenchmarkCaseOwnership::unavailable);
     }
 
-    void requireSourceOwner(UUID sourceRunId, Identity identity) {
-        if (queue.findOwner(sourceRunId).filter(identity.workerId()::equals).isEmpty()) {
+    void requireRunOwner(UUID runId, Identity identity) {
+        if (queue.findOwner(runId).filter(identity.workerId()::equals).isEmpty()) {
             throw unavailable();
         }
     }
@@ -61,7 +61,7 @@ class BenchmarkCaseOwnership {
         if (local == null || !local.acceptsWork() || !identity.equals(local.identity())) {
             throw unavailable();
         }
-        requireSourceOwner(source.getId(), identity);
+        requireRunOwner(source.getId(), identity);
         var registered = requireReadyRegistration(identity).registration();
         var expected = paths.resolveRunWorkspaceRoot(registered.workspaceRoot(), source.getId());
         if (!expected.equals(paths.resolveRunWorkspaceRoot(source))) {
@@ -79,20 +79,25 @@ class BenchmarkCaseOwnership {
 
     void requireCanonicalDirectory(Path path) throws IOException {
         if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) || !path.equals(path.toRealPath())) {
-            throw new IOException("Source Run contains a missing or redirected directory: " + path.getFileName());
+            throw new IOException("Benchmark Run contains a missing or redirected directory: " + path.getFileName());
         }
     }
 
     String git(UUID sourceRunId, Path repo, String... arguments) throws IOException {
+        return git(sourceRunId, repo, 30, false, arguments);
+    }
+
+    String git(UUID runId, Path repo, int timeout, boolean cancelOnRunCancellation, String... arguments)
+            throws IOException {
         var command = new ArrayList<>(List.of("git", "-C", repo.toString()));
         command.addAll(List.of(arguments));
         Path scratch = Files.createTempDirectory("hgsdlc-benchmark-git-");
         Path stdout = scratch.resolve("stdout");
         Path stderr = scratch.resolve("stderr");
         try {
-            var result = processes.execute(new ProcessExecutionRequest(sourceRunId, command, repo,
-                    Map.of("GIT_OPTIONAL_LOCKS", "0", "GIT_NO_LAZY_FETCH", "1"), 30,
-                    stdout, stderr, false, 64 * 1024));
+            var result = processes.execute(new ProcessExecutionRequest(runId, command, repo,
+                    Map.of("GIT_OPTIONAL_LOCKS", "0", "GIT_NO_LAZY_FETCH", "1", "GIT_NO_REPLACE_OBJECTS", "1"),
+                    timeout, stdout, stderr, cancelOnRunCancellation, 64 * 1024));
             if (result.exitCode() != 0) {
                 throw new IOException("Local Git validation failed: " + result.stderr().strip());
             }

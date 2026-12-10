@@ -171,7 +171,7 @@ public class BenchmarkBasketService {
             health = requireHealthy(inspect(run, basket.aliases(), null));
         } else {
             requireCurrentProjectAccess(basket.projectId(), actor.getId());
-            ownership.requireSourceOwner(sourceRunId, prepared.owner());
+            ownership.requireRunOwner(sourceRunId, prepared.owner());
             if (prepared.basketVersion() != basket.resourceVersion() || prepared.runVersion() != run.getResourceVersion()) {
                 throw new ConflictException("Benchmark basket or source changed before adding the case");
             }
@@ -322,7 +322,7 @@ public class BenchmarkBasketService {
         return actual.equals(aliases);
     }
 
-    private Health inspect(RunEntity run, List<String> aliases, Identity owner) {
+    Health inspect(RunEntity run, List<String> aliases, Identity owner) {
         Instant checkedAt = Instant.now();
         try {
             if (run.getStatus() != RunStatus.COMPLETED || run.getClearedAt() != null) {
@@ -441,7 +441,7 @@ public class BenchmarkBasketService {
         }
     }
 
-    private static List<String> normalizeAliases(List<String> aliases) {
+    static List<String> normalizeAliases(List<String> aliases) {
         if (aliases == null || aliases.isEmpty()) throw new ValidationException("repository_aliases are required");
         TreeSet<String> result = new TreeSet<>();
         for (String alias : aliases) {
