@@ -500,7 +500,10 @@ class WorkerBenchmarkPostgresTest {
                     feature_request,status,judge_status,availability_status,worker_id)
                 VALUES (?,?,2,?,'{}','sibling','JUDGING','PENDING','HEALTHY',?)
                 """, secondCase, created.id(), UUID.randomUUID(), other.workerId());
-        jdbc.update("UPDATE benchmark_run_cases SET status='JUDGING',judge_status='PENDING' WHERE id=?", caseId);
+        jdbc.update("""
+                UPDATE benchmark_run_cases SET status='JUDGING',judge_status='PENDING',
+                    candidate_run_id=source_run_id,candidate_run_uuid=source_run_uuid WHERE id=?
+                """, caseId);
         var judge = new OwnedBenchmarkJudgeRepository(jdbc,
                 new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)),
                 candidateDispatch(mock(RunStateTxService.class)));
@@ -532,7 +535,46 @@ class WorkerBenchmarkPostgresTest {
 
         var sibling = judge.pending(other.workerId()).getFirst();
         var claim = transaction.execute(ignored -> judge.claim(sibling, other)).orElseThrow();
-        transaction.executeWithoutResult(ignored -> judge.evidenceFailed(claim, "Unavailable"));
+        transaction.executeWithoutResult(ignored -> judge.evidenceFailed(claim, null, "Unavailable"));
+        assertThat(jdbc.queryForObject("SELECT status FROM benchmark_runs WHERE id=?", String.class, created.id()))
+                .isEqualTo("COMPLETED");
+    }
+
+    @Test
+    void purgeDuringJudgeAttemptPreservesUnavailabilityAndDiscardsItsVerdict() {
+        var created = launch(service());
+        UUID caseId = created.cases().getFirst().id();
+        var owner = new Identity(workerId, incarnation);
+        jdbc.update("""
+                UPDATE benchmark_run_cases SET status='JUDGING',judge_status='PENDING',
+                    candidate_run_id=source_run_id,candidate_run_uuid=source_run_uuid WHERE id=?
+                """, caseId);
+        var judge = new OwnedBenchmarkJudgeRepository(jdbc,
+                new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)),
+                candidateDispatch(mock(RunStateTxService.class)));
+        var pending = new OwnedBenchmarkJudgeRepository.Pending(caseId, created.id());
+        var claim = transaction.execute(ignored -> judge.claim(pending, owner)).orElseThrow();
+        var attempt = transaction.execute(ignored -> judge.startAttempt(claim));
+        transaction.executeWithoutResult(ignored -> {
+            jdbc.update("""
+                    UPDATE benchmark_run_cases SET availability_status='UNAVAILABLE',
+                        health_reason='Source or candidate Run explicitly purged' WHERE id=?
+                    """, caseId);
+            jdbc.update("DELETE FROM runs WHERE id=?", source);
+        });
+
+        transaction.executeWithoutResult(ignored -> judge.finish(claim, attempt,
+                new BenchmarkJudgeService.Result("{}", null, "{}", null)));
+
+        assertThat(jdbc.queryForMap("""
+                SELECT status, availability_status, health_reason FROM benchmark_run_cases WHERE id=?
+                """, caseId)).containsEntry("status", "EVIDENCE_FAILED")
+                .containsEntry("availability_status", "UNAVAILABLE")
+                .containsEntry("health_reason", "Source or candidate Run explicitly purged");
+        assertThat(jdbc.queryForMap("""
+                SELECT status, challenger_result_json FROM benchmark_evaluations WHERE id=?
+                """, attempt.id())).containsEntry("status", "INTERRUPTED")
+                .containsEntry("challenger_result_json", null);
         assertThat(jdbc.queryForObject("SELECT status FROM benchmark_runs WHERE id=?", String.class, created.id()))
                 .isEqualTo("COMPLETED");
     }

@@ -121,8 +121,26 @@ class OwnedBenchmarkJudgeRepository {
     }
 
     @Transactional
-    public void evidenceFailed(Claim claim, String reason) {
-        lockClaim(claim);
+    public void evidenceFailed(Claim claim, Attempt attempt, String reason) {
+        boolean inputsStillLinked = lockClaim(claim);
+        discardAttempt(claim, attempt, inputsStillLinked ? reason : "Source or candidate Run explicitly purged");
+    }
+
+    private void discardAttempt(Claim claim, Attempt attempt, String reason) {
+        if (attempt != null) {
+            int interrupted = jdbc.update("""
+                    UPDATE benchmark_evaluations SET status='INTERRUPTED', validation_errors_json=?,
+                        finished_at=clock_timestamp()
+                    WHERE id=? AND run_case_id=? AND status='RUNNING'
+                    """, BenchmarkJudgeService.toErrorJson(reason), attempt.id(), claim.caseId());
+            if (interrupted != 1) {
+                throw stale();
+            }
+        }
+        markEvidenceFailed(claim, reason);
+    }
+
+    private void markEvidenceFailed(Claim claim, String reason) {
         int updated = jdbc.update("""
                 UPDATE benchmark_run_cases c SET status='EVIDENCE_FAILED', judge_status='NOT_RUN',
                     error_code='EVIDENCE_FAILED', error_message=?, availability_status='UNAVAILABLE',
@@ -135,7 +153,10 @@ class OwnedBenchmarkJudgeRepository {
 
     @Transactional
     public void finish(Claim claim, Attempt attempt, BenchmarkJudgeService.Result result) {
-        lockClaim(claim);
+        if (!lockClaim(claim)) {
+            discardAttempt(claim, attempt, "Source or candidate Run explicitly purged");
+            return;
+        }
         int evaluation = jdbc.update("""
                 UPDATE benchmark_evaluations SET status=?, raw_response=?, reference_result_json=?,
                     challenger_result_json=?, validation_errors_json=?, finished_at=clock_timestamp()
@@ -163,12 +184,18 @@ class OwnedBenchmarkJudgeRepository {
         dispatch.finishParentIfTerminal(claim.benchmarkId());
     }
 
-    private void lockClaim(Claim claim) {
-        if (!lockOwnerAndParent(claim.benchmarkId(), claim.owner())
-                || jdbc.queryForList("SELECT c.id FROM benchmark_run_cases c WHERE " + CURRENT + " FOR UPDATE",
-                        UUID.class, claim.caseId(), claim.benchmarkId(), claim.owner().workerId(), claim.token()).isEmpty()) {
+    private boolean lockClaim(Claim claim) {
+        if (!lockOwnerAndParent(claim.benchmarkId(), claim.owner())) {
             throw stale();
         }
+        var rows = jdbc.queryForList("""
+                SELECT c.source_run_id=? AND c.candidate_run_id=? FROM benchmark_run_cases c WHERE
+                """ + CURRENT + " FOR UPDATE", Boolean.class, claim.sourceId(), claim.candidateId(),
+                claim.caseId(), claim.benchmarkId(), claim.owner().workerId(), claim.token());
+        if (rows.isEmpty()) {
+            throw stale();
+        }
+        return Boolean.TRUE.equals(rows.getFirst());
     }
 
     private boolean lockOwnerAndParent(UUID benchmarkId, Identity owner) {

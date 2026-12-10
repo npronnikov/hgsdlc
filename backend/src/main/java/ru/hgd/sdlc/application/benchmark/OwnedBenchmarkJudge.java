@@ -9,6 +9,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudgeRepository.Attempt;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudgeRepository.Claim;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudgeRepository.Pending;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
@@ -21,7 +22,9 @@ import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
+import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -84,17 +87,12 @@ class OwnedBenchmarkJudge {
             return;
         }
         Runnable requireCurrent = () -> {
-            if (!local.acceptsWork() || !claims.isCurrent(claim)) {
+            if (Thread.currentThread().isInterrupted() || !local.acceptsWork() || !claims.isCurrent(claim)) {
                 throw new RunWorkerUnavailableException("The benchmark Judge claim is no longer current");
             }
         };
-        requireCurrent.run();
-        Verified verified;
-        try {
-            verified = verifyEvidence(claim, requireCurrent);
-        } catch (IOException | IllegalArgumentException invalid) {
-            log.warn("Benchmark Judge evidence unavailable for case {}", item.caseId(), invalid);
-            claims.evidenceFailed(claim, invalid.getMessage() == null ? "Frozen Judge evidence is unavailable" : invalid.getMessage());
+        var verified = verifyOrFail(claim, null, requireCurrent);
+        if (verified == null) {
             return;
         }
 
@@ -106,7 +104,26 @@ class OwnedBenchmarkJudge {
         // Keep the claim and writer permit until the supervisor confirms ACP and its children exited.
         acp.stop(item.caseId(), "Final Judge attempt finished");
         requireCurrent.run();
+        // A native tool launched by the agent can bypass ACP's file API.
+        if (result.valid() && verifyOrFail(claim, attempt, requireCurrent) == null) {
+            return;
+        }
         claims.finish(claim, attempt, result);
+    }
+
+    private Verified verifyOrFail(Claim claim, Attempt attempt, Runnable requireCurrent) {
+        requireCurrent.run();
+        try {
+            return verifyEvidence(claim, requireCurrent);
+        } catch (ProcessCancelledException cancelled) {
+            throw new RunWorkerUnavailableException("The benchmark Judge evidence check was interrupted");
+        } catch (IOException | IllegalArgumentException | ValidationException invalid) {
+            requireCurrent.run();
+            log.warn("Benchmark Judge evidence unavailable for case {}", claim.caseId(), invalid);
+            claims.evidenceFailed(claim, attempt,
+                    invalid.getMessage() == null ? "Frozen Judge evidence is unavailable" : invalid.getMessage());
+            return null;
+        }
     }
 
     private Verified verifyEvidence(Claim claim, Runnable requireCurrent) throws IOException {
