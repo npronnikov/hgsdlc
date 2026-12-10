@@ -52,6 +52,26 @@ kubectl --context "$ctx" -n "$ns" rollout status sts/hgsdlc-worker --timeout=240
 
 Файлы `db-user`, `db-password` и `admin-user` передаются побайтно. Записать их без завершающего перевода строки. Применение `workloads/` возвращает штатный запуск API с отключёнными миграциями. После этого временные `split-test-schema` и `split-bootstrap` больше не используются.
 
+## Публичный frontend
+
+После запуска `workloads/` можно отдельно развернуть frontend. Собрать Kubernetes-образ из той же ревизии и загрузить его на узел Docker Desktop. Nginx запускается с UID 101, профилем `RuntimeDefault` и файловой системой только для чтения. PID и временные файлы хранятся в `emptyDir`. Сервис принимает запросы на порту 80, контейнер слушает 8080, а Nginx проксирует `/api/` на `backend:8080`.
+
+```sh
+frontend_platform=linux/$(kubectl --context "$ctx" get node desktop-control-plane \
+  -o jsonpath='{.status.nodeInfo.architecture}')
+docker build --platform "$frontend_platform" --target kubernetes -f deploy/frontend.Dockerfile \
+  -t hgsdlc-worker-v2/frontend:d4-local .
+docker image save --platform "$frontend_platform" hgsdlc-worker-v2/frontend:d4-local | \
+  docker exec -i desktop-control-plane ctr --namespace k8s.io images import \
+    --platform "$frontend_platform" -
+kubectl kustomize deploy/k8s-split/frontend
+kubectl --context "$ctx" -n "$ns" apply -k deploy/k8s-split/frontend
+kubectl --context "$ctx" -n "$ns" rollout status deploy/frontend --timeout=120s
+kubectl --context "$ctx" -n "$ns" port-forward svc/frontend 18081:80
+```
+
+С активным port-forward открыть `http://127.0.0.1:18081/` или проверить прокси командой `curl --fail http://127.0.0.1:18081/api/auth/config`.
+
 ## Наблюдение
 
 ```sh
