@@ -68,16 +68,31 @@ public final class RunActivityRegistry {
         return enter(runId, true);
     }
 
+    /** Excludes new writers and launches until cleanup ends, including previously stopped Runs. */
+    public synchronized Permit tryBeginCleanup(UUID runId) {
+        if (!isOpen()) {
+            return null;
+        }
+        Entry entry = runs.computeIfAbsent(runId, ignored -> new Entry());
+        if (hasPending(entry, false)) {
+            return null;
+        }
+        var permit = new Permit(runId, entry, false, true);
+        entry.cleanup = true;
+        entry.active.add(permit);
+        return permit;
+    }
+
     private synchronized Permit enter(UUID runId, boolean launch) {
         requireOpen();
         Entry entry = runs.computeIfAbsent(runId, ignored -> new Entry());
-        if (entry.stopping) {
+        if (entry.stopping || entry.cleanup) {
             throw new RunStoppingException();
         }
         if (!entry.unconfirmed.isEmpty()) {
             throw new RunStoppingException("Run is waiting for process exit confirmation");
         }
-        var permit = new Permit(runId, entry, launch);
+        var permit = new Permit(runId, entry, launch, false);
         entry.active.add(permit);
         return permit;
     }
@@ -171,13 +186,15 @@ public final class RunActivityRegistry {
         private final Entry entry;
         private final Thread thread = Thread.currentThread();
         private final boolean launch;
+        private final boolean cleanup;
         private boolean startAuthorized;
         private boolean permitClosed;
 
-        private Permit(UUID runId, Entry entry, boolean launch) {
+        private Permit(UUID runId, Entry entry, boolean launch, boolean cleanup) {
             this.runId = runId;
             this.entry = entry;
             this.launch = launch;
+            this.cleanup = cleanup;
         }
 
         /** Grants the single permission to send START. No I/O runs under this lock. */
@@ -207,6 +224,9 @@ public final class RunActivityRegistry {
             }
             synchronized (RunActivityRegistry.this) {
                 if (entry.active.remove(this)) {
+                    if (cleanup) {
+                        entry.cleanup = false;
+                    }
                     releaseIdleEntry(runId, entry);
                     RunActivityRegistry.this.notifyAll();
                 }
@@ -244,5 +264,6 @@ public final class RunActivityRegistry {
         private final Set<Permit> active = new HashSet<>();
         private final Set<UUID> unconfirmed = new HashSet<>();
         private boolean stopping;
+        private boolean cleanup;
     }
 }
