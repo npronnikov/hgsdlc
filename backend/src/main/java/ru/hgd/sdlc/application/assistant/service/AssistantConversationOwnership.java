@@ -92,10 +92,7 @@ public class AssistantConversationOwnership {
                 if (!locked.equals(before)) {
                     return null;
                 }
-                Registration registration = ready(owner.workerId());
-                if (!registration.identity().equals(owner)) {
-                    throw unavailable();
-                }
+                Registration registration = requireCurrentOwner(owner, locked.workerId() != null);
                 if (locked.workerId() == null) {
                     store.bind(id, user.getId(), new Binding(owner.workerId(), run));
                 }
@@ -112,7 +109,11 @@ public class AssistantConversationOwnership {
         chats.requireAssistantKind(id, user.getId());
         Binding binding = read(id, user);
         authorizeBoundRun(binding, user);
-        return Optional.ofNullable(binding.workerId()).map(this::ready);
+        return Optional.ofNullable(binding.workerId()).map(workerId -> transaction.execute(status -> {
+            Identity owner = availableOwner(workerId, true).identity();
+            lockBoundIncarnation(owner);
+            return requireCurrentOwner(owner, true);
+        }));
     }
 
     /** Recheck a current address and the authorized conversation immediately before local I/O. */
@@ -123,7 +124,7 @@ public class AssistantConversationOwnership {
         }
         var conversation = chats.requireAssistantKind(id, user.getId());
         Binding binding = read(id, user);
-        if (!addressed.workerId().equals(binding.workerId()) || !addressed.equals(ready(binding.workerId()).identity())) {
+        if (!addressed.workerId().equals(binding.workerId())) {
             throw unavailable();
         }
         if (context != null) {
@@ -133,26 +134,53 @@ public class AssistantConversationOwnership {
         if (binding.runId() != null && queue.findOwner(binding.runId()).filter(addressed.workerId()::equals).isEmpty()) {
             throw unavailable();
         }
+        transaction.executeWithoutResult(status -> {
+            lockBoundIncarnation(addressed);
+            requireCurrentOwner(addressed, true);
+        });
+        if (!session.acceptsWork()) {
+            throw unavailable();
+        }
     }
 
     private Identity lockOwner(Binding before, UUID run) {
-        if (before.workerId() == null && run == null) {
+        if (before.workerId() != null) {
+            Identity owner = availableOwner(before.workerId(), true).identity();
+            lockBoundIncarnation(owner);
+            return owner;
+        }
+        if (run == null) {
             var profile = requirements.current();
             return placement.select(profile.profileKey(), profile.settingsRevision(), profile.heartbeatTimeout())
                     .orElseThrow(this::unavailable);
         }
-        String workerId = before.workerId() == null ? queue.findOwner(run).orElseThrow(this::unavailable) : before.workerId();
-        Identity identity = ready(workerId).identity();
+        String workerId = queue.findOwner(run).orElseThrow(this::unavailable);
+        Identity identity = availableOwner(workerId, false).identity();
         if (!registry.lockReadyIncarnations(Set.of(identity))) {
             throw unavailable();
         }
         return identity;
     }
 
-    private Registration ready(String workerId) {
+    private void lockBoundIncarnation(Identity owner) {
+        if (!registry.lockCurrentIncarnation(owner)) {
+            throw unavailable();
+        }
+    }
+
+    private Registration requireCurrentOwner(Identity owner, boolean allowDraining) {
+        Registration registration = availableOwner(owner.workerId(), allowDraining);
+        if (!registration.identity().equals(owner)) {
+            throw unavailable();
+        }
+        return registration;
+    }
+
+    private Registration availableOwner(String workerId, boolean allowDraining) {
         var timeout = WorkerRuntimeSchedule.heartbeatStaleAfter(settings);
-        return registry.findByWorkerId(workerId).filter(entry -> entry.state() == State.READY
-                        && entry.lastHeartbeatAt().isAfter(store.now().minus(timeout)))
+        return registry.findByWorkerId(workerId)
+                .filter(entry -> entry.state() == State.READY || (allowDraining && entry.state() == State.DRAINING))
+                .filter(entry -> entry.lastHeartbeatAt().isAfter(store.now().minus(timeout)))
                 .orElseThrow(this::unavailable).registration();
     }
 
