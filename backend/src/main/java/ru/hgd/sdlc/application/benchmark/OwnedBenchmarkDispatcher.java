@@ -35,7 +35,7 @@ import java.util.stream.Collectors;
 @Component
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "hgsdlc.worker.schema-v2.enabled", havingValue = "true")
-class OwnedBenchmarkDispatcher {
+public class OwnedBenchmarkDispatcher {
     private static final Logger log = LoggerFactory.getLogger(OwnedBenchmarkDispatcher.class);
 
     private final ObjectProvider<WorkerRegistrationSession> registration;

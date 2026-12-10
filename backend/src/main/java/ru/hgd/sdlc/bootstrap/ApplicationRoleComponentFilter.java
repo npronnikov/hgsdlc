@@ -11,6 +11,10 @@ import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessSweeper;
 import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrap;
 import ru.hgd.sdlc.application.auth.initialize.SeedUserInitializer;
 import ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceService;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatcher;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceService;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateDispatch;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
 import ru.hgd.sdlc.application.execution.RuntimeRecoveryInitializer;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupJob;
@@ -36,6 +40,10 @@ final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAwa
             AcpCapacityScheduler.class.getName(),
             AcpProcessSweeper.class.getName(),
             BenchmarkEvidenceService.class.getName(),
+            OwnedBenchmarkDispatcher.class.getName(),
+            OwnedBenchmarkEvidenceService.class.getName(),
+            OwnedBenchmarkGateDispatch.class.getName(),
+            OwnedBenchmarkJudge.class.getName(),
             ExternalAdapterSecretCleanupJob.class.getName(),
             ExternalGateDispatchWorker.class.getName(),
             PublicationPrPollService.class.getName(),

@@ -4,7 +4,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.core.type.classreading.SimpleMetadataReaderFactory;
 import org.springframework.dao.TransientDataAccessResourceException;
+import org.springframework.mock.env.MockEnvironment;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatcher;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceService;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateDispatch;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
@@ -98,6 +104,27 @@ class ApplicationRoleContextTest {
                     assertThat(refreshed.await(Duration.ofSeconds(3).toMillis(), TimeUnit.MILLISECONDS)).isTrue();
                     assertThat(context.getBean(WorkerRouteDirectory.class).lookup("worker-0")).contains(replacement);
                 });
+    }
+
+    @Test
+    void benchmarkExecutionComponentsAreExcludedFromTheApiRole() throws Exception {
+        var filter = new ApplicationRoleComponentFilter();
+        var readers = new SimpleMetadataReaderFactory();
+        filter.setEnvironment(new MockEnvironment().withProperty("hgsdlc.application.role", "api")
+                .withProperty("hgsdlc.worker.enabled", "true"));
+        var services = List.of(OwnedBenchmarkDispatcher.class, OwnedBenchmarkEvidenceService.class,
+                OwnedBenchmarkGateDispatch.class, OwnedBenchmarkJudge.class);
+        for (Class<?> service : services) {
+            assertThat(filter.match(readers.getMetadataReader(service.getName()), readers))
+                    .as(service.getSimpleName()).isTrue();
+        }
+
+        filter.setEnvironment(new MockEnvironment().withProperty("hgsdlc.application.role", "worker")
+                .withProperty("hgsdlc.worker.enabled", "true"));
+        for (Class<?> service : services) {
+            assertThat(filter.match(readers.getMetadataReader(service.getName()), readers))
+                    .as(service.getSimpleName()).isFalse();
+        }
     }
 
     @Test

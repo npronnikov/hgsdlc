@@ -37,7 +37,7 @@ import java.util.UUID;
 @Component
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "hgsdlc.worker.schema-v2.enabled", havingValue = "true")
-class OwnedBenchmarkJudge {
+public class OwnedBenchmarkJudge {
     private static final Logger log = LoggerFactory.getLogger(OwnedBenchmarkJudge.class);
     private final ObjectProvider<WorkerRegistrationSession> registration;
     private final ObjectProvider<RunActivityRegistry> activities;

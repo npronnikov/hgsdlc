@@ -53,7 +53,7 @@ import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceService.require
 @Service
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "hgsdlc.worker.schema-v2.enabled", havingValue = "true")
-class OwnedBenchmarkEvidenceService {
+public class OwnedBenchmarkEvidenceService {
     private static final Logger log = LoggerFactory.getLogger(OwnedBenchmarkEvidenceService.class);
 
     private final JdbcTemplate jdbc;

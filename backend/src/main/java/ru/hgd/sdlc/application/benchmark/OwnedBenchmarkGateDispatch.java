@@ -16,7 +16,7 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 @Component
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = {"hgsdlc.worker.enabled", "hgsdlc.worker.schema-v2.enabled"}, havingValue = "true")
-class OwnedBenchmarkGateDispatch {
+public class OwnedBenchmarkGateDispatch {
     private static final Logger log = LoggerFactory.getLogger(OwnedBenchmarkGateDispatch.class);
 
     private final ObjectProvider<WorkerRegistrationSession> registration;
