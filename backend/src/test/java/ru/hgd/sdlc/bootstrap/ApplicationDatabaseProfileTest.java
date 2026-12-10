@@ -2,11 +2,13 @@ package ru.hgd.sdlc.bootstrap;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcessor;
+import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
+
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ApplicationDatabaseProfileTest {
     @Test
@@ -27,11 +29,27 @@ class ApplicationDatabaseProfileTest {
     }
 
     @Test
-    void e2eStillSelectsAnIsolatedH2Database() {
+    void e2eUsesTheDedicatedFileDatabase() {
+        var environment = configuration("e2e");
+        environment.getPropertySources().addFirst(new MapPropertySource("stand", Map.of(
+                "DB_URL", "jdbc:postgresql://another-environment:5432/hgsdlc",
+                "DB_USERNAME", "unrelated",
+                "DB_PASSWORD", "unrelated",
+                "HGSDLC_E2E_DB_PATH", "/tmp/e2e-stand/database")));
+
+        assertEquals("jdbc:h2:file:/tmp/e2e-stand/database;MODE=PostgreSQL",
+                environment.getRequiredProperty("spring.datasource.url"));
+        assertEquals("sa", environment.getRequiredProperty("spring.datasource.username"));
+        assertEquals("", environment.getRequiredProperty("spring.datasource.password"));
+        assertEquals("true", environment.getRequiredProperty("spring.liquibase.enabled"));
+        assertEquals("false", environment.getRequiredProperty("spring.h2.console.enabled"));
+    }
+
+    @Test
+    void e2eRequiresTheDedicatedDatabasePath() {
         var environment = configuration("e2e");
 
-        assertTrue(environment.getRequiredProperty("spring.datasource.url").startsWith("jdbc:h2:mem:hgsdlc_e2e;"));
-        assertEquals("false", environment.getRequiredProperty("spring.h2.console.enabled"));
+        assertThrows(IllegalArgumentException.class, () -> environment.getRequiredProperty("spring.datasource.url"));
     }
 
     private StandardEnvironment configuration(String... profiles) {

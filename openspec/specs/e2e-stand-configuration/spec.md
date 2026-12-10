@@ -17,16 +17,20 @@ Backend SHALL запускаться с единственным активны�
 
 ### Requirement: Isolated test database and schema
 
-Профиль `e2e` SHALL использовать тестовую БД в памяти, создавать схему штатными миграциями и проверять её соответствие модели. Значения `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` SHALL NOT перенаправлять этот профиль на внешнюю БД. Явные переопределения стандартных настроек datasource средствами запуска находятся вне этой гарантии.
+Раннер E2E SHALL создавать отдельную файловую H2 для каждого прогона. При штатном старте `standalone` Liquibase SHALL применять миграции Worker v2 к этой БД до проверки схемы Hibernate и начала работы воркера. Раннер SHALL подключать Liquibase и backend к одному файлу независимо от унаследованных настроек подключения.
 
 #### Scenario: Unrelated database environment is present
-- **WHEN** процесс с единственным профилем `e2e` получает переменные `DB_URL`, `DB_USERNAME`, `DB_PASSWORD` для другого окружения
-- **THEN** backend использует свою БД в памяти и тестовые credentials
+- **WHEN** раннер наследует настройки подключения другого окружения
+- **THEN** миграции и backend используют новую файловую H2 и тестовые credentials
 - **AND** миграции создают команду `Default Team` с UUID `00000000-0000-0000-0000-000000000001`
 
-#### Scenario: A new backend process starts
-- **WHEN** завершается процесс E2E-backend и запускается новый процесс с тем же профилем
-- **THEN** новая тестовая БД не содержит данные предыдущего процесса
+#### Scenario: A new E2E stand starts
+- **WHEN** раннер запускает следующий стенд с тем же индексом или отдельный стенд параллельно
+- **THEN** каждый стенд получает новую БД и уникальный workspace с собственным UUID тома
+
+#### Scenario: A schema migration fails
+- **WHEN** Liquibase завершает миграцию ошибкой при штатном запуске backend
+- **THEN** раннер завершает прогон до запуска Playwright и сохраняет сообщение об ошибке в `backend.log`
 
 ### Requirement: Test administrator authentication
 

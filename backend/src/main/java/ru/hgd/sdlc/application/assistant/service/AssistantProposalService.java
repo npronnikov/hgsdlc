@@ -14,6 +14,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import ru.hgd.sdlc.application.assistant.model.AssistantEventType;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.assistant.AssistantProposalEntity;
 import ru.hgd.sdlc.domain.assistant.ProposalKind;
 import ru.hgd.sdlc.domain.assistant.ProposalStatus;
@@ -48,7 +49,7 @@ public class AssistantProposalService {
     private final AssistantEventBus eventBus;
     private final ObjectMapper objectMapper;
 
-    @Value("${hgsdlc.worker.schema-v2.enabled:false}")
+    @Value(WorkerExecutionMode.V2_EXPRESSION)
     private boolean chatOnly;
 
     /**

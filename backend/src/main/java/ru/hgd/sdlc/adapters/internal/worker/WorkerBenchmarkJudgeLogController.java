@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogService.LogChunk;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -21,7 +22,7 @@ import java.util.UUID;
 
 @RestController
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
-@Conditional(WorkerBenchmarkSourceController.WorkerSchemaV2.class)
+@Conditional(WorkerExecutionMode.V2Schema.class)
 @PreAuthorize("hasAnyRole('ADMIN','FLOW_CONFIGURATOR')")
 public class WorkerBenchmarkJudgeLogController {
     static final String PATH = "/internal/worker/benchmarks/{runId}/cases/{caseId}/evaluations/{evaluationId}/log";

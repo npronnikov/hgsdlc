@@ -10,6 +10,7 @@
 - [Подготовка VM](#подготовка-vm)
 - [Images и env](#images-и-env)
 - [Авторизация Qwen в контейнере](#авторизация-qwen-в-контейнере)
+- [Подготовить workspace и БД](#подготовить-workspace-и-бд)
 - [Первый запуск](#первый-запуск)
 - [Проверка](#проверка)
 - [Остановка](#остановка)
@@ -81,7 +82,7 @@ cp .env.prod.example .env.prod
 HG SDLC не выполняет интерактивный login внутри backend-контейнера. Подготовьте рабочий Qwen `settings.json` на доверенной машине согласно способу авторизации вашей поставки Qwen, проверьте его локальным Qwen CLI и перенесите на VM:
 
 ```bash
-sudo install -m 600 /path/to/qwen-settings.json /opt/hgsdlc/secrets/qwen-settings.json
+sudo install -o 10001 -g 10001 -m 600 /path/to/qwen-settings.json /opt/hgsdlc/secrets/qwen-settings.json
 ```
 
 Compose монтирует файл read-only в `/home/app/.qwen/settings.json`. Контейнер запускается от пользователя `app`, поэтому файл должен быть доступен для чтения контейнеру. Если ваша конфигурация использует переменные окружения, добавьте их через защищённый механизм deployment, а не в Flow YAML или Git.
@@ -95,6 +96,12 @@ Qwen credentials на host
   → qwen --acp внутри backend
 ```
 
+## Подготовить workspace и БД
+
+Дайте пользователю контейнера с UID `10001` доступ на запись в `WORKSPACE_HOST_PATH`. При первом запуске `standalone` создаёт `.hgsdlc-volume-id` в этом каталоге. Для заранее подготовленного тома можно указать его UUID в `HGSDLC_WORKER_WORKSPACE_VOLUME_ID` в `.env.prod`. При обновлении сохраните прежние UUID, каталог и явно заданный `HGSDLC_WORKER_ID`. Для новой установки используется `worker_solo`.
+
+Backend применяет миграции Liquibase при запуске. Для новой базы переход выполняется в ходе `bootstrap.sh`, для установленной системы — при запуске новой версии через `deploy.sh`. [Порядок обновления](../operations/upgrading.md#обновление)
+
 ## Первый запуск
 
 Создайте одноразовый пароль первого администратора без записи в history:
@@ -102,7 +109,7 @@ Qwen credentials на host
 ```bash
 read -rsp "Initial admin password: " HGSDLC_INITIAL_ADMIN_PASSWORD
 printf '\n'
-sudo install -m 600 /dev/null /opt/hgsdlc/secrets/initial-admin-password
+sudo install -o 10001 -g 10001 -m 600 /dev/null /opt/hgsdlc/secrets/initial-admin-password
 printf '%s' "$HGSDLC_INITIAL_ADMIN_PASSWORD" | sudo tee /opt/hgsdlc/secrets/initial-admin-password >/dev/null
 unset HGSDLC_INITIAL_ADMIN_PASSWORD
 ```

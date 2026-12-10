@@ -23,6 +23,7 @@ import ru.hgd.sdlc.adapters.rest.SseStreamHub;
 import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
 import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
 import ru.hgd.sdlc.application.assistant.service.SecretRedactor;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.assistant.AssistantProposalEntity;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -45,7 +46,7 @@ public class AssistantProposalController {
     private final AssistantEventBus eventBus;
     private final ObjectMapper objectMapper;
 
-    @Value("${hgsdlc.worker.schema-v2.enabled:false}")
+    @Value(WorkerExecutionMode.V2_EXPRESSION)
     private boolean chatOnly;
 
     @GetMapping("/capabilities")

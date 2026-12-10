@@ -11,6 +11,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 
@@ -29,7 +30,7 @@ public class BenchmarkDeletionService {
     private WorkspaceCleanupQueue queue;
 
     @Autowired
-    void configureQueue(@Value("${hgsdlc.worker.schema-v2.enabled:false}") boolean schemaV2,
+    void configureQueue(@Value(WorkerExecutionMode.V2_EXPRESSION) boolean schemaV2,
             ObjectProvider<WorkspaceCleanupQueue> queues) {
         queue = schemaV2 ? queues.getObject() : null;
     }

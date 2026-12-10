@@ -1,7 +1,8 @@
 package ru.hgd.sdlc.adapters.internal.worker;
 
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.AccessDeniedException;
@@ -16,6 +17,7 @@ import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.assistant.service.AssistantConversationOwnership;
 import ru.hgd.sdlc.application.assistant.service.AssistantTurnExecution;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.auth.User;
 
 import java.util.UUID;
@@ -24,7 +26,8 @@ import static ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationRe
 
 @RestController
 @RequiredArgsConstructor
-@ConditionalOnExpression("'worker' == '${hgsdlc.application.role:standalone}' && ${hgsdlc.worker.schema-v2.enabled:false}")
+@ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
+@Conditional(WorkerExecutionMode.V2Schema.class)
 class WorkerAssistantConversationController {
     private final AssistantConversationOwnership ownership;
     private final AssistantTurnExecution turns;

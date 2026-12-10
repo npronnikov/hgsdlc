@@ -22,10 +22,6 @@ CREATE UNIQUE INDEX uq_worker_catalog_owner ON run_workers(catalog_owner) WHERE 
 --changeset hgd:138-add-operation-response-status
 ALTER TABLE idempotency_keys ADD COLUMN response_status integer;
 
---changeset hgd:138-add-run-worker dbms:postgresql labels:run-owner
-ALTER TABLE runs ADD COLUMN worker_id varchar(160) NOT NULL REFERENCES run_workers(worker_id);
-CREATE INDEX idx_runs_worker_dispatch ON runs(worker_id, status, created_at);
-
 --changeset hgd:138-create-run-input-files dbms:postgresql,h2 labels:run-input-files
 CREATE TABLE run_input_files (
     run_id uuid NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
@@ -74,9 +70,29 @@ CREATE UNIQUE INDEX uq_worker_catalog_owner ON run_workers(catalog_owner_key);
 --changeset hgd:138-bind-worker-workspace-h2 dbms:h2 context:@worker-v2-schema
 ALTER TABLE run_workers ADD COLUMN workspace_binding_id uuid;
 
+--changeset hgd:138-register-legacy-history-owner dbms:postgresql,h2 context:@worker-v2-schema
+-- The archive can own foreign keys but has no workspace, capacity, or live endpoint.
+INSERT INTO run_workers (worker_id, incarnation_id, endpoint_uri, state, last_heartbeat_at, capacity,
+    workspace_root, execution_profile_key)
+SELECT '_internal.worker_v1_history', CAST('00000000-0000-0000-0000-000000000001' AS uuid),
+    'http://worker-v1-history.invalid', 'UNREACHABLE', CURRENT_TIMESTAMP, 0, 'unavailable', 'legacy'
+WHERE (EXISTS (SELECT 1 FROM runs) OR EXISTS (SELECT 1 FROM benchmark_run_cases))
+    AND NOT EXISTS (SELECT 1 FROM system_settings WHERE setting_key = '_internal.worker_execution_v2_cutover')
+    AND NOT EXISTS (SELECT 1 FROM run_workers WHERE worker_id = '_internal.worker_v1_history');
+
+--changeset hgd:138-add-run-worker dbms:postgresql labels:run-owner
+--validCheckSum: 9:787f1f5a3f366b4d7df08e233faa332c
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS worker_id varchar(160) DEFAULT '_internal.worker_v1_history'
+    NOT NULL REFERENCES run_workers(worker_id);
+ALTER TABLE runs ALTER COLUMN worker_id DROP DEFAULT;
+CREATE INDEX IF NOT EXISTS idx_runs_worker_dispatch ON runs(worker_id, status, created_at);
+
 --changeset hgd:138-add-run-worker-h2 dbms:h2 context:@worker-v2-schema
-ALTER TABLE runs ADD COLUMN worker_id varchar(160) NOT NULL REFERENCES run_workers(worker_id);
-CREATE INDEX idx_runs_worker_dispatch ON runs(worker_id, status, created_at);
+--validCheckSum: 9:787f1f5a3f366b4d7df08e233faa332c
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS worker_id varchar(160) DEFAULT '_internal.worker_v1_history'
+    NOT NULL REFERENCES run_workers(worker_id);
+ALTER TABLE runs ALTER COLUMN worker_id DROP DEFAULT;
+CREATE INDEX IF NOT EXISTS idx_runs_worker_dispatch ON runs(worker_id, status, created_at);
 
 --changeset hgd:138-run-input-file-lob-h2 dbms:h2 context:@worker-v2-schema
 ALTER TABLE run_input_files ALTER COLUMN content BINARY LARGE OBJECT;
@@ -107,7 +123,10 @@ ALTER TABLE assistant_conversations ADD CONSTRAINT chk_assistant_bound_run_owner
     CHECK (bound_run_id IS NULL OR worker_id IS NOT NULL);
 
 --changeset hgd:138-add-benchmark-case-owner dbms:postgresql,h2 context:@worker-v2-schema
-ALTER TABLE benchmark_run_cases ADD COLUMN worker_id varchar(160) NOT NULL REFERENCES run_workers(worker_id);
+--validCheckSum: 9:9c9f047c97d6be3b82960899dad029be
+ALTER TABLE benchmark_run_cases ADD COLUMN IF NOT EXISTS worker_id varchar(160) DEFAULT '_internal.worker_v1_history'
+    NOT NULL REFERENCES run_workers(worker_id);
+ALTER TABLE benchmark_run_cases ALTER COLUMN worker_id DROP DEFAULT;
 
 --changeset hgd:138-add-external-gate-callback-result dbms:postgresql,h2 context:@worker-v2-schema
 ALTER TABLE external_gate_execution ADD COLUMN callback_result_json text;
@@ -116,11 +135,16 @@ ALTER TABLE external_gate_execution ADD COLUMN callback_result_json text;
 ALTER TABLE run_schedules ADD COLUMN pending_fire_at timestamp with time zone;
 
 --changeset hgd:138-rename-worker-metrics dbms:postgresql,h2 context:@worker-v2-schema
-ALTER TABLE server_metric_samples RENAME TO worker_metric_samples;
-ALTER TABLE worker_metric_samples ADD COLUMN worker_id varchar(160) NOT NULL;
-ALTER TABLE worker_metric_samples ADD COLUMN incarnation_id uuid NOT NULL;
-DROP INDEX idx_server_metric_samples_captured_at;
-CREATE INDEX idx_worker_metrics_worker_time ON worker_metric_samples(worker_id, captured_at);
+--validCheckSum: 9:b850044f55d04e7fadde1c354e65aa25
+ALTER TABLE IF EXISTS server_metric_samples RENAME TO worker_metric_samples;
+ALTER TABLE worker_metric_samples ADD COLUMN IF NOT EXISTS worker_id varchar(160)
+    DEFAULT '_internal.worker_v1_history' NOT NULL;
+ALTER TABLE worker_metric_samples ADD COLUMN IF NOT EXISTS incarnation_id uuid
+    DEFAULT '00000000-0000-0000-0000-000000000001' NOT NULL;
+ALTER TABLE worker_metric_samples ALTER COLUMN worker_id DROP DEFAULT;
+ALTER TABLE worker_metric_samples ALTER COLUMN incarnation_id DROP DEFAULT;
+DROP INDEX IF EXISTS idx_server_metric_samples_captured_at;
+CREATE INDEX IF NOT EXISTS idx_worker_metrics_worker_time ON worker_metric_samples(worker_id, captured_at);
 
 --changeset hgd:138-mark-worker-execution-v2-schema dbms:postgresql,h2 context:@worker-v2-schema
 INSERT INTO system_settings (setting_key, setting_value, updated_at, updated_by)

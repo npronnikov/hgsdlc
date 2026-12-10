@@ -7,9 +7,11 @@ import org.hibernate.engine.jdbc.env.spi.JdbcEnvironment;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.beans.factory.config.BeanPostProcessor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.liquibase.LiquibaseProperties;
 import org.springframework.boot.autoconfigure.orm.jpa.HibernatePropertiesCustomizer;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -17,6 +19,7 @@ import ru.hgd.sdlc.adapters.persistence.serverstate.WorkerMetricSampleRepository
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRuntimeSchedule;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleLeadership;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 
@@ -24,9 +27,8 @@ import javax.sql.DataSource;
 import java.util.Locale;
 
 @Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(LiquibaseProperties.class)
 class WorkerSchemaRuntimeConfiguration {
-    static final String SCHEMA_ENABLED = "hgsdlc.worker.schema-v2.enabled";
-
     @Bean
     static BeanFactoryPostProcessor workerSchemaOptions(Environment environment) {
         return factory -> {
@@ -38,46 +40,37 @@ class WorkerSchemaRuntimeConfiguration {
                     || contexts.contains(WorkerSchemaMigration.SCHEMA)) {
                 throw new IllegalStateException("Use --hgsdlc.schema-migrate-only=true for worker execution v2 migrations");
             }
-            if (environment.getProperty(SCHEMA_ENABLED, Boolean.class, false)
-                    && !environment.getProperty("hgsdlc.worker.enabled", Boolean.class, false)) {
-                throw new IllegalStateException(SCHEMA_ENABLED + " requires hgsdlc.worker.enabled=true");
+            if (WorkerExecutionMode.from(environment).schemaV2()
+                    && environment.getProperty("spring.liquibase.drop-first", Boolean.class, false)) {
+                throw new IllegalStateException("spring.liquibase.drop-first is unsupported for worker execution v2 startup");
             }
         };
     }
 
     @Bean
-    @ConditionalOnProperty(name = SCHEMA_ENABLED, havingValue = "false", matchIfMissing = true)
+    @Conditional(WorkerExecutionMode.PreviousSchema.class)
     static BeanPostProcessor legacyDatabaseAdmission() {
         return new BeanPostProcessor() {
             @Override
             public Object postProcessAfterInitialization(Object bean, String beanName) {
                 if (bean instanceof DataSource dataSource && WorkerSchemaMarkers.migrationStarted(dataSource)) {
                     throw new IllegalStateException("Worker execution v2 migration has started. Complete both migration "
-                            + "targets and set " + SCHEMA_ENABLED + "=true before starting the application");
+                            + "targets before starting the application");
                 }
                 return bean;
             }
         };
     }
 
-    // Replaces automatic Liquibase and retains Spring Boot's database initialization ordering.
+    // Keep Spring Boot's database initialization ordering with the v2 changelog and transaction handling.
     @Bean
-    @ConditionalOnProperty(name = SCHEMA_ENABLED, havingValue = "true")
-    SpringLiquibase workerSchemaVerification(DataSource dataSource) {
-        var verifier = new SpringLiquibase() {
-            @Override
-            public void afterPropertiesSet() {
-                if (!WorkerSchemaMarkers.schemaComplete(getDataSource())) {
-                    throw new IllegalStateException("Worker execution v2 requires completed cutover and schema migrations");
-                }
-            }
-        };
-        verifier.setDataSource(dataSource);
-        return verifier;
+    @Conditional(WorkerExecutionMode.V2Schema.class)
+    SpringLiquibase workerSchemaLiquibase(DataSource dataSource, LiquibaseProperties properties) {
+        return WorkerSchemaMigration.runtimeLiquibase(dataSource, properties);
     }
 
     @Bean
-    @ConditionalOnProperty(name = SCHEMA_ENABLED, havingValue = "true")
+    @Conditional(WorkerExecutionMode.V2Schema.class)
     HibernatePropertiesCustomizer workerMetricsTableName() {
         var names = new CamelCaseToUnderscoresNamingStrategy() {
             @Override
@@ -92,7 +85,7 @@ class WorkerSchemaRuntimeConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(name = SCHEMA_ENABLED, havingValue = "true")
+    @Conditional(WorkerExecutionMode.V2Schema.class)
     ServerMetricSampleRepository workerMetricSampleRepository(JdbcTemplate jdbc,
             ObjectProvider<WorkerRegistrationSession> workers, SystemSettingStore settings,
             ObjectProvider<WorkerScheduleLeadership> leaders) {

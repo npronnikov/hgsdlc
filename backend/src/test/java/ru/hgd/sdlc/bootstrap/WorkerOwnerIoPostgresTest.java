@@ -76,7 +76,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"server.address=127.0.0.1",
-        "hgsdlc.application.role=api", "hgsdlc.worker.enabled=true", "hgsdlc.worker.schema-v2.enabled=true",
+        "hgsdlc.application.role=api", "hgsdlc.test.worker-fixture=v2",
         "hgsdlc.worker.execution-profile-key=assistant-test"
 })
 class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
@@ -344,7 +344,7 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
                             "--spring.datasource.username=" + POSTGRES.getUsername(),
                             "--spring.datasource.password=" + POSTGRES.getPassword(),
                             "--spring.jmx.enabled=false", "--hgsdlc.application.role=worker",
-                            "--hgsdlc.worker.enabled=true", "--hgsdlc.worker.schema-v2.enabled=true",
+                            "--hgsdlc.test.worker-fixture=v2",
                             "--hgsdlc.worker.execution-profile-key=assistant-test",
                             "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port);
             assertThat(worker.getBean(WorkerRegistrationSession.class).acceptsWork()).isTrue();

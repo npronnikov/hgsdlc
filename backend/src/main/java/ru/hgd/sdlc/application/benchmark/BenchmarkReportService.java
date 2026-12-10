@@ -16,6 +16,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleLeadership;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -149,7 +150,7 @@ public class BenchmarkReportService {
         return ids.getFirst();
     }
 
-    @Value("${hgsdlc.worker.schema-v2.enabled:false}")
+    @Value(WorkerExecutionMode.V2_EXPRESSION)
     private boolean ownerSchemaEnabled;
 
     @Scheduled(fixedDelayString = "${benchmark.comparison-interval-ms:10000}",

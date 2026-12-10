@@ -238,24 +238,28 @@ Backend использует единственный профиль `e2e` и ф
 с глобальной ролью `ADMIN`, без командной роли; пользователей сценариев создают сами тесты.
 Параметры первоначального администратора `INITIAL_ADMIN_*` не нужны.
 
-База — H2 в памяти: `jdbc:h2:mem:hgsdlc_e2e;DB_CLOSE_DELAY=-1;MODE=PostgreSQL`,
-пользователь `sa`, пароль пустой. Liquibase создаёт схему и Default Team, Hibernate
-проверяет схему (`ddl-auto: validate`). После завершения JVM данные исчезают;
-новый процесс начинает с чистой БД. Переменные `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`
-не меняют эти профильные настройки. Прямые переопределения `SPRING_DATASOURCE_*`
-и аргументы командной строки сохраняют стандартный приоритет Spring Boot.
-Порт можно задать через `SERVER_PORT`.
+Каждый прогон создаёт файловую H2 в уникальном подкаталоге `e2e/.run/inst-N`.
+Профиль строит адрес `jdbc:h2:file:${HGSDLC_E2E_DB_PATH};MODE=PostgreSQL` и использует
+пользователя `sa` с пустым паролем. При запуске backend в роли `standalone` Liquibase
+создаёт общую схему Worker v2 и Default Team в этой H2. После миграции backend
+проверяет маркеры и схему Hibernate. Раннер ждёт HTTP 200 от `/actuator/health/readiness`.
 
 Профиль активирует существующие `StubAcpRuntimeAdapter` (AI-ноды и gate-ask),
 `StubCodingAgentModelCatalogAdapter` (список моделей) и `E2eStubCodingAgentSeed`
-(выбор `claude` и отдельный `workspace_root`). Если задан `HGSDLC_E2E_WORKSPACE_ROOT`,
-он должен быть абсолютным; иначе backend создаёт уникальный временный каталог.
-`run-local.sh` создаёт отдельный workspace на каждый запуск и удаляет его после
-остановки стенда. `global-setup.ts` проверяет workspace до запуска тестов.
+(выбор `claude` и `workspace_root`). Раннер создаёт workspace с новым UUID тома
+в файле `.hgsdlc-volume-id` и задаёт этот каталог воркеру и заглушке. `global-setup.ts`
+сверяет путь до запуска тестов. При обычном завершении раннер удаляет файл H2 и workspace.
+С `--keep-up` стенд и данные остаются доступны для отладки.
 В профиле `e2e` URL каталога пустой: тест импорта явно задаёт локальный Git snapshot,
 остальные сценарии создают team-компоненты через API. Реальный CLI агента не нужен.
-Среде нужны Git, Bash и общий доступ backend и Playwright к локальным git-фикстурам.
+Среде нужны Java 21, Node.js, Git, Bash и общий доступ backend и Playwright к локальным git-фикстурам.
 Заглушка не исполняет инструкции по созданию файлов.
+
+На macOS standalone использует встроенный адаптер процессов. На Linux используется
+супервизор из `native/process-supervisor/target/release` после `cargo build --release --locked`,
+из `/usr/local/bin` или по абсолютному пути `HGSDLC_PROCESS_SUPERVISOR_PATH`.
+CI получает бинарник из задачи сборки Linux-супервизора и вызывает тот же раннер.
+[Сборка супервизора](../native/process-supervisor/README.md)
 
 Smoke-сценарии используют собственную фикстуру `e2e/fixtures/flows/smoke.yaml`.
 Её command-нода детерминированно создаёт файлы для код-ревью и human-form опросник;
@@ -270,6 +274,7 @@ cd e2e && npm install && npx playwright install --with-deps chromium
 export HGSDLC_SECRET_STORE_ENCRYPTION_KEY="$(openssl rand -base64 32)"
 ./scripts/run-local.sh                       # все e2e-тесты (be :18080, fe :14173)
 ./scripts/run-local.sh -- tests/gate-rework  # один сценарий
+./scripts/run-local.sh -- --workers=1       # последовательный прогон
 ./scripts/run-local.sh --skip-build          # переиспользовать готовый frontend/dist
 ./scripts/run-local.sh --help                # порты, --keep-up, параллельные --instance
 ```
@@ -286,8 +291,8 @@ Playwright оставляет HTML-отчёт (`reporter: html`, `open: never`) 
 
 Скрипт отказывает, если нужный порт занят. `--skip-backend` требует явного
 `E2E_ALLOW_EXTERNAL_BACKEND=1` и не подходит для обычного регрессионного прогона:
-он может направить тесты на чужой backend. Для диагностики падения смотреть текст
-Playwright и `e2e/.run/inst-N/backend.log`; screenshot/video/trace отключены.
+он может направить тесты на чужой backend. Для диагностики падения смотрите вывод
+Playwright и `e2e/.run/inst-N/backend.log`, где также сохраняется вывод Liquibase.
 
 Новые клиентские сценарии:
 
@@ -300,16 +305,37 @@ Playwright и `e2e/.run/inst-N/backend.log`; screenshot/video/trace отключ
 
 Все эти сценарии работают без внешнего GitHub/GitVerse и не выполняют push в них.
 
-Или вручную (стенд на портах по умолчанию :8080/:4173):
+### Ручной запуск для демо-фикстур
+
+Из корня репозитория подготовьте отдельный стенд. На Linux укажите абсолютный путь
+`HGSDLC_PROCESS_SUPERVISOR_PATH`, если бинарник находится вне `/usr/local/bin`.
+Пример запускает backend на порту 8080. Задайте `SERVER_PORT`, чтобы выбрать другой порт.
 
 ```bash
-# 1. backend (H2, профиль e2e — активирует заглушку claude-агента):
-cd backend && HGSDLC_SECRET_STORE_ENCRYPTION_KEY="$(openssl rand -base64 32)" \
-  SPRING_PROFILES_ACTIVE=e2e ./gradlew bootRun
-# 2. frontend preview:
-cd frontend && npm run build && npm run preview   # :4173
-# 3. e2e-тесты:
-cd e2e && npx playwright test                 # все сценарии
+(
+  set -e
+  e2e_stand="$(mktemp -d)"
+  trap 'rm -rf -- "$e2e_stand"' EXIT
+  export HGSDLC_E2E_DB_PATH="$e2e_stand/database"
+  export HGSDLC_E2E_WORKSPACE_ROOT="$e2e_stand/workspace"
+  export HGSDLC_WORKER_WORKSPACE_ROOT="$HGSDLC_E2E_WORKSPACE_ROOT"
+  export HGSDLC_WORKER_WORKSPACE_VOLUME_ID="$(node -p "require('node:crypto').randomUUID()")"
+  export HGSDLC_SECRET_STORE_ENCRYPTION_KEY="$(openssl rand -base64 32)"
+  export SERVER_PORT="${SERVER_PORT:-8080}"
+  export HGSDLC_WORKER_ENDPOINT="http://127.0.0.1:$SERVER_PORT"
+  export HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL="$HGSDLC_WORKER_ENDPOINT"
+  export HGSDLC_APPLICATION_ROLE=standalone SPRING_PROFILES_ACTIVE=e2e
+  export SPRING_DATASOURCE_URL="jdbc:h2:file:$HGSDLC_E2E_DB_PATH;MODE=PostgreSQL"
+  export SPRING_DATASOURCE_HIKARI_JDBC_URL="$SPRING_DATASOURCE_URL"
+  export SPRING_LIQUIBASE_ENABLED=true SPRING_LIQUIBASE_DROP_FIRST=false
+  unset SPRING_APPLICATION_JSON JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS
+  unset SPRING_LIQUIBASE_URL SPRING_LIQUIBASE_USER SPRING_LIQUIBASE_PASSWORD \
+    SPRING_LIQUIBASE_DRIVER_CLASS_NAME SPRING_LIQUIBASE_CHANGE_LOG SPRING_LIQUIBASE_CONTEXTS
+  mkdir "$HGSDLC_E2E_WORKSPACE_ROOT"
+  printf '%s\n' "$HGSDLC_WORKER_WORKSPACE_VOLUME_ID" > "$HGSDLC_E2E_WORKSPACE_ROOT/.hgsdlc-volume-id"
+  cd backend
+  ./gradlew bootRun
+)
 ```
 
 `global-setup.ts` выполняет вход через реальную страницу `/#/login` в браузере (chromium) и сохраняет

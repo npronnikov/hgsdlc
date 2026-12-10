@@ -35,7 +35,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 @Testcontainers(disabledWithoutDocker = true)
 @ActiveProfiles("test")
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.application.role=api", "hgsdlc.worker.enabled=true", "hgsdlc.worker.schema-v2.enabled=true",
+        "hgsdlc.application.role=api", "hgsdlc.test.worker-fixture=v2",
         "hgsdlc.worker.execution-profile-key=cleanup-test"
 })
 class OwnedCleanupAdmissionPostgresTest {

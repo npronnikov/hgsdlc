@@ -6,7 +6,7 @@ import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatchRepository.Claim;
@@ -24,6 +24,7 @@ import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.NodeFailureException;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceManifest;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
@@ -37,7 +38,7 @@ import java.util.stream.Collectors;
 
 @Component
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "hgsdlc.worker.schema-v2.enabled", havingValue = "true")
+@Conditional(WorkerExecutionMode.V2Schema.class)
 public class OwnedBenchmarkDispatcher {
     private static final Logger log = LoggerFactory.getLogger(OwnedBenchmarkDispatcher.class);
 

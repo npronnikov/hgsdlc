@@ -18,6 +18,7 @@ import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGatePurgeRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -68,7 +69,7 @@ public class RunCleanupTxService {
     private final RunExternalGateBindingRepository externalGateBindingRepository;
 
     @Autowired
-    void configureQueue(@Value("${hgsdlc.worker.schema-v2.enabled:false}") boolean schemaV2,
+    void configureQueue(@Value(WorkerExecutionMode.V2_EXPRESSION) boolean schemaV2,
             ObjectProvider<WorkspaceCleanupQueue> queues) {
         queue = schemaV2 ? queues.getObject() : null;
     }

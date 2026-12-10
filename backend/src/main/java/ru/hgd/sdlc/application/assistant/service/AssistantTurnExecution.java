@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -35,7 +36,7 @@ public class AssistantTurnExecution {
     private final AssistantStreamHandler streamHandler;
     private final AuthorizationService authorizationService;
     private final BenchmarkAssistantArtifacts benchmarkArtifacts;
-    @Value("${hgsdlc.worker.schema-v2.enabled:false}")
+    @Value(WorkerExecutionMode.V2_EXPRESSION)
     private boolean owned;
     private final Set<UUID> activeConversations = ConcurrentHashMap.newKeySet();
 

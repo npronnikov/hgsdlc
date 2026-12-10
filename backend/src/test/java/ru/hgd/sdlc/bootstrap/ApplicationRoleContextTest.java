@@ -110,8 +110,7 @@ class ApplicationRoleContextTest {
     void benchmarkExecutionComponentsAreExcludedFromTheApiRole() throws Exception {
         var filter = new ApplicationRoleComponentFilter();
         var readers = new SimpleMetadataReaderFactory();
-        filter.setEnvironment(new MockEnvironment().withProperty("hgsdlc.application.role", "api")
-                .withProperty("hgsdlc.worker.enabled", "true"));
+        filter.setEnvironment(new MockEnvironment().withProperty("hgsdlc.application.role", "api"));
         var services = List.of(OwnedBenchmarkDispatcher.class, OwnedBenchmarkEvidenceService.class,
                 OwnedBenchmarkGateDispatch.class, OwnedBenchmarkJudge.class);
         for (Class<?> service : services) {
@@ -119,8 +118,7 @@ class ApplicationRoleContextTest {
                     .as(service.getSimpleName()).isTrue();
         }
 
-        filter.setEnvironment(new MockEnvironment().withProperty("hgsdlc.application.role", "worker")
-                .withProperty("hgsdlc.worker.enabled", "true"));
+        filter.setEnvironment(new MockEnvironment().withProperty("hgsdlc.application.role", "worker"));
         for (Class<?> service : services) {
             assertThat(filter.match(readers.getMetadataReader(service.getName()), readers))
                     .as(service.getSimpleName()).isFalse();

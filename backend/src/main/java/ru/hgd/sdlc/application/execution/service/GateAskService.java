@@ -38,6 +38,7 @@ import ru.hgd.sdlc.application.execution.result.GateChatSessionInfoResult;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
@@ -102,7 +103,7 @@ public class GateAskService {
     private ExecutionGateReviewUseCase gateReviews;
 
     @Autowired
-    void configureOwnedGateBinding(@Value("${hgsdlc.worker.schema-v2.enabled:false}") boolean enabled,
+    void configureOwnedGateBinding(@Value(WorkerExecutionMode.V2_EXPRESSION) boolean enabled,
             ObjectProvider<WorkerRegistrationSession> registration, AuthorizationService authorizationService,
             @Lazy ExecutionGateReviewUseCase gateReviews) {
         this.ownedGateBinding = enabled;

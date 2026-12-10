@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import lombok.RequiredArgsConstructor;
 
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -23,7 +24,7 @@ public class RuntimeSettingsAssembler {
     private final AgentTemplateLoader agentTemplateLoader;
     private final ScmProviderConfigService scmProviderConfigService;
     private final ApplicationEventPublisher eventPublisher;
-    @Value("${hgsdlc.worker.enabled:false}")
+    @Value(WorkerExecutionMode.MANAGED_EXPRESSION)
     private boolean ownedWorkerEnabled;
     @Autowired(required = false)
     private CatalogMirrorCleanup catalogCleanup;

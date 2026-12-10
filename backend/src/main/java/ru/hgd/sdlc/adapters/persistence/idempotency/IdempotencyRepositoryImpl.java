@@ -1,7 +1,9 @@
 package ru.hgd.sdlc.adapters.persistence.idempotency;
 
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.domain.idempotency.IdempotencyRecord;
 
@@ -10,8 +12,11 @@ import java.util.UUID;
 @Transactional
 public class IdempotencyRepositoryImpl implements IdempotencyRepository {
     private final IdempotencyJpaRepository repository;
-    public IdempotencyRepositoryImpl(IdempotencyJpaRepository repository) {
+    private final RuntimePersistenceDialect dialect;
+
+    public IdempotencyRepositoryImpl(IdempotencyJpaRepository repository, JdbcTemplate jdbc) {
         this.repository = repository;
+        dialect = RuntimePersistenceDialect.from(jdbc);
     }
     @Override
     public Optional<IdempotencyRecord> findById(UUID id) {
@@ -24,6 +29,10 @@ public class IdempotencyRepositoryImpl implements IdempotencyRepository {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean reserveInCurrentTransaction(IdempotencyRecord reservation) {
+        if (dialect == RuntimePersistenceDialect.H2) {
+            return repository.insertReservationH2(reservation.getId(), reservation.getIdempotencyKey(),
+                    reservation.getScope(), reservation.getRequestHash(), reservation.getCreatedAt()) == 1;
+        }
         return repository.insertReservation(
                 reservation.getId(),
                 reservation.getIdempotencyKey(),

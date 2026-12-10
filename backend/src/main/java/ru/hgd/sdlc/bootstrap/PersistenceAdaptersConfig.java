@@ -1,11 +1,12 @@
 package ru.hgd.sdlc.bootstrap;
 
 import jakarta.persistence.EntityManager;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.jdbc.JdbcConnectionDetails;
 import org.springframework.boot.jdbc.DatabaseDriver;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.adapters.persistence.auth.ApiKeyJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.auth.ApiKeyRepositoryImpl;
@@ -69,6 +70,7 @@ import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
@@ -165,8 +167,8 @@ public class PersistenceAdaptersConfig {
     }
 
     @Bean
-    public IdempotencyRepository idempotencyRepository(IdempotencyJpaRepository idempotencyRepository) {
-        return new IdempotencyRepositoryImpl(idempotencyRepository);
+    public IdempotencyRepository idempotencyRepository(IdempotencyJpaRepository idempotencyRepository, JdbcTemplate jdbc) {
+        return new IdempotencyRepositoryImpl(idempotencyRepository, jdbc);
     }
 
     @Bean
@@ -213,7 +215,7 @@ public class PersistenceAdaptersConfig {
     }
 
     @Bean
-    @ConditionalOnProperty(name = WorkerSchemaRuntimeConfiguration.SCHEMA_ENABLED, havingValue = "false", matchIfMissing = true)
+    @Conditional(WorkerExecutionMode.PreviousSchema.class)
     public ServerMetricSampleRepository serverMetricSampleRepository(
             ServerMetricSampleJpaRepository serverMetricSampleRepository
     ) {

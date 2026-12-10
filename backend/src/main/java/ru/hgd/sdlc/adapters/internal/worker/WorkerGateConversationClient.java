@@ -21,6 +21,7 @@ import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -57,7 +58,7 @@ public class WorkerGateConversationClient implements RunOwnerGateConversation {
 
     @Autowired
     public WorkerGateConversationClient(RunWorkerQueueRepository queue, WorkerRouteDirectory routes, ObjectMapper mapper,
-            SettingsService settings, @Value("${hgsdlc.worker.schema-v2.enabled:false}") boolean ownedGateBinding) {
+            SettingsService settings, @Value(WorkerExecutionMode.V2_EXPRESSION) boolean ownedGateBinding) {
         this(queue, routes, mapper, sessionId -> responseHeaderTimeout(settings, ownedGateBinding, sessionId));
     }
 

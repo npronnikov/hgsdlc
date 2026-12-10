@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.core.task.AsyncTaskExecutor;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.config.ScheduledTaskHolder;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -29,11 +30,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
         "hgsdlc.application.role=api",
-        "spring.datasource.url=jdbc:h2:mem:hgsdlc_api_role;MODE=PostgreSQL"
+        "hgsdlc.test.worker-fixture=v2"
 })
 @ActiveProfiles("test")
 @ResourceLock(Resources.SYSTEM_PROPERTIES)
 class ApiRoleContextTest {
+    private static final String DATABASE = "jdbc:h2:mem:hgsdlc_api_role;DB_CLOSE_DELAY=-1;MODE=PostgreSQL";
     private static final String TEMP_DIRECTORY_PROPERTY = "java.io.tmpdir";
     private static Path tempDirectory;
     private static Path orphanWorkspace;
@@ -41,9 +43,14 @@ class ApiRoleContextTest {
 
     @Autowired
     ApplicationContext context;
+    @Autowired
+    JdbcTemplate jdbc;
 
     @DynamicPropertySource
-    static void createOrphanWorkspaceBeforeContextStarts(DynamicPropertyRegistry registry) throws IOException {
+    static void prepareFixturesBeforeContextStarts(DynamicPropertyRegistry registry) throws IOException {
+        WorkerSchemaTestDatabase.migrate(DATABASE, "sa", "");
+        registry.add("spring.datasource.url", () -> DATABASE);
+
         tempDirectory = Files.createTempDirectory("hgsdlc-api-role-test-");
         orphanWorkspace = Files.createDirectory(tempDirectory.resolve("hgsdlc-assistant-orphan"));
         previousTempDirectory = System.setProperty(TEMP_DIRECTORY_PROPERTY, tempDirectory.toString());
@@ -74,7 +81,8 @@ class ApiRoleContextTest {
                 assertThat(holder.getScheduledTasks()).isEmpty();
             }
         }).containsKey("workerOwnerRouteRefresh");
-        assertThat(context.getBean(RuntimeStartupAdmission.class).isReady()).isFalse();
+        assertThat(context.getBean(RuntimeStartupAdmission.class).isReady()).isTrue();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM run_workers", Long.class)).isZero();
         assertThat(context.getBean("applicationTaskExecutor")).isInstanceOf(AsyncTaskExecutor.class);
         assertThat(context.getBeansOfType(StaticFrontendController.class)).isEmpty();
     }

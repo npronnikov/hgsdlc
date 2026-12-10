@@ -8,6 +8,7 @@ import liquibase.exception.LiquibaseException;
 import liquibase.resource.ClassLoaderResourceAccessor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -19,10 +20,13 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.persistence.externalgate.EncryptedDbSecretStore;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateSecretRepository;
 import ru.hgd.sdlc.application.execution.CatalogContentResolver;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateSecretEntity;
+import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Worker;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import java.nio.charset.StandardCharsets;
@@ -81,6 +85,86 @@ class WorkerExecutionV2MigrationPostgresTest {
 
     @TempDir
     Path previousVolume;
+
+    @Test
+    void normalBootUpgradesPopulatedDatabaseAndPreservesHistoryOnRestart() throws Exception {
+        var ds = database("runtime_upgrade");
+        migrate(ds, MASTER, new Contexts());
+        var jdbc = new JdbcTemplate(ds);
+        seed(ds, jdbc);
+        jdbc.update("UPDATE runs SET status='COMPLETED' WHERE status='SUCCEEDED'");
+        jdbc.update("UPDATE idempotency_keys SET scope='runs.create'");
+        var before = snapshot(jdbc, CLEARED);
+        var projectLinks = jdbc.queryForList("SELECT last_run_id FROM projects WHERE last_run_id IS NOT NULL", UUID.class);
+
+        bootApi(ds);
+
+        assertThat(setting(jdbc, CUTOVER_SETTING)).containsExactly("1");
+        assertThat(setting(jdbc, SCHEMA_SETTING)).containsExactly("1");
+        assertThat(setting(jdbc, COMPATIBILITY_SETTING)).containsExactly("1");
+        assertThat(jdbc.queryForList("SELECT id FROM databasechangelog WHERE id LIKE '140-%'", String.class)).isEmpty();
+        for (String table : CLEARED) {
+            if (List.of("audit_events", "server_metric_samples").contains(table)) continue;
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM " + table, Integer.class))
+                    .as(table).isEqualTo(before.get(table).size());
+        }
+        assertThat(jdbc.queryForList("SELECT status FROM runs ORDER BY status", String.class))
+                .containsExactly("CANCELLED", "CANCELLED", "CANCELLED", "COMPLETED");
+        assertThat(jdbc.queryForList("SELECT DISTINCT worker_id FROM runs", String.class))
+                .containsExactly(WorkerRegistryRepository.LEGACY_HISTORY_OWNER);
+        assertThat(jdbc.queryForList("SELECT payload_json::jsonb->>'from_status' FROM audit_events WHERE event_type='run_cancelled'",
+                String.class)).containsExactlyInAnyOrder("queued", "running", "waiting_gate");
+        assertThat(snapshot(jdbc, List.of("assistant_chat_messages", "artifact_versions", "benchmark_case_evidence",
+                "external_gate_exchange"))).allSatisfy((table, rows) -> assertThat(rows).as(table).isEqualTo(before.get(table)));
+        assertThat(jdbc.queryForList("SELECT last_run_id FROM projects WHERE last_run_id IS NOT NULL", UUID.class))
+                .containsExactlyElementsOf(projectLinks);
+        assertThat(jdbc.queryForMap("SELECT status, last_run_id, last_run_status, queue_one_pending FROM run_schedules"))
+                .containsEntry("status", "PAUSED").containsEntry("last_run_id", projectLinks.getFirst())
+                .containsEntry("last_run_status", "cancelled").containsEntry("queue_one_pending", false);
+        assertThat(jdbc.queryForObject("SELECT status FROM gate_instances", String.class)).isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("SELECT status FROM benchmark_run_cases", String.class)).isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("SELECT response_status FROM idempotency_keys", Integer.class)).isEqualTo(201);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM worker_metric_samples", Integer.class))
+                .isEqualTo(before.get("server_metric_samples").size());
+
+        var migrated = snapshot(jdbc, List.of("runs", "audit_events", "run_workers", "run_schedules", "worker_metric_samples"));
+        bootApi(ds);
+        assertThat(snapshot(jdbc, List.copyOf(migrated.keySet()))).isEqualTo(migrated);
+        migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
+        assertThat(snapshot(jdbc, List.copyOf(migrated.keySet()))).isEqualTo(migrated);
+    }
+
+    @Test
+    void normalBootAcceptsOriginalSchemaReceiptsAndRetainsV2Work() throws Exception {
+        var ds = database("runtime_previous_v2");
+        migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
+        migrate(ds, V2, new Contexts(SCHEMA_CONTEXT));
+        var jdbc = new JdbcTemplate(ds);
+        jdbc.update("UPDATE databasechangelog SET md5sum=? WHERE id='138-add-run-worker'",
+                "9:787f1f5a3f366b4d7df08e233faa332c");
+        jdbc.update("UPDATE databasechangelog SET md5sum=? WHERE id='138-add-benchmark-case-owner'",
+                "9:9c9f047c97d6be3b82960899dad029be");
+        jdbc.update("UPDATE databasechangelog SET md5sum=? WHERE id='138-rename-worker-metrics'",
+                "9:b850044f55d04e7fadde1c354e65aa25");
+        insertWorker(jdbc, "worker-one", true, true);
+        insertRun(jdbc, UUID.randomUUID(), "worker-one");
+        var before = snapshot(jdbc, List.of("runs", "run_workers"));
+
+        bootApi(ds, "worker-one");
+
+        assertThat(snapshot(jdbc, List.copyOf(before.keySet()))).isEqualTo(before);
+    }
+
+    private void bootApi(DriverManagerDataSource ds, String... liveWorkers) {
+        try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+                .run("--server.port=0", "--hgsdlc.application.role=api", "--hgsdlc.test.worker-fixture=v2",
+                        "--spring.datasource.url=" + ds.getUrl(), "--spring.datasource.username=" + ds.getUsername(),
+                        "--spring.datasource.password=" + ds.getPassword())) {
+            var metrics = context.getBean(ServerMetricSampleRepository.class);
+            assertThat(metrics.findWorkers()).extracting(Worker::workerId)
+                    .containsExactly(liveWorkers);
+        }
+    }
 
     @Test
     void populatedUpgradeRollsBackOnMarkerFailureThenPreservesDefinitionsSecretsAndFiles() throws Exception {

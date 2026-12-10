@@ -8,6 +8,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
@@ -22,7 +23,7 @@ class RuntimeSchedulingConfig {
         this.startupAdmission = startupAdmission;
         this.assistantSessions = assistantSessions;
         this.role = ApplicationRole.read(environment);
-        this.ownedRuntime = environment.getProperty("hgsdlc.worker.enabled", Boolean.class, false);
+        this.ownedRuntime = WorkerExecutionMode.from(environment).managed();
     }
 
     @PostConstruct

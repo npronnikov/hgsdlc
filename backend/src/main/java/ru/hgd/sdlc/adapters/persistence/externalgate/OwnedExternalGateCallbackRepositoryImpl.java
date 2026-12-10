@@ -1,9 +1,10 @@
 package ru.hgd.sdlc.adapters.persistence.externalgate;
 
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.externalgate.port.out.OwnedExternalGateCallbackRepository;
 
 import java.time.Instant;
@@ -13,7 +14,7 @@ import java.util.UUID;
 
 @Repository
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "hgsdlc.worker.schema-v2.enabled", havingValue = "true")
+@Conditional(WorkerExecutionMode.V2Schema.class)
 public class OwnedExternalGateCallbackRepositoryImpl implements OwnedExternalGateCallbackRepository {
     private final JdbcTemplate jdbc;
 

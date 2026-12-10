@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.bootstrap;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
@@ -16,13 +15,13 @@ import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupJob;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
 
 @Configuration(proxyBeanMethods = false)
-@Conditional(WorkerRuntimeConfiguration.RuntimeRole.class)
-@ConditionalOnProperty(name = {"hgsdlc.worker.enabled", WorkerSchemaRuntimeConfiguration.SCHEMA_ENABLED}, havingValue = "true")
+@Conditional({WorkerExecutionMode.V2Schema.class, WorkerRuntimeConfiguration.RuntimeRole.class})
 class WorkerRetentionConfiguration {
     @Bean
     OwnedRunWorkspaceRetention ownedRunWorkspaceRetention(WorkerRegistrationSession registration,

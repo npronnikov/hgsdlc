@@ -1,10 +1,11 @@
 package ru.hgd.sdlc.application.settings;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Job;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.port.out.CatalogMirrorCleanupStore;
 import ru.hgd.sdlc.application.settings.port.out.CatalogMirrorCleanupStore.Owner;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -13,7 +14,7 @@ import java.nio.file.Path;
 import java.util.Optional;
 
 @Service
-@ConditionalOnProperty(name = "hgsdlc.worker.schema-v2.enabled", havingValue = "true")
+@Conditional(WorkerExecutionMode.V2Schema.class)
 public class CatalogMirrorCleanup {
     private final WorkspaceCleanupQueue queue;
     private final CatalogMirrorCleanupStore state;

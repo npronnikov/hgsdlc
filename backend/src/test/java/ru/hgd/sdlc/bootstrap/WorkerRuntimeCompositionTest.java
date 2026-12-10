@@ -2,9 +2,13 @@ package ru.hgd.sdlc.bootstrap;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.mock.env.MockEnvironment;
 import ru.hgd.sdlc.adapters.plugin.shared.ExitEvidence;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicket;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
@@ -41,6 +45,7 @@ import ru.hgd.sdlc.domain.settings.SystemSetting;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -67,6 +72,90 @@ class WorkerRuntimeCompositionTest {
 
     @TempDir
     Path volume;
+
+    @Test
+    void applicationConfigurationDefinesTheStandaloneWorkerDefaults() {
+        new ApplicationContextRunner().withInitializer(new ConfigDataApplicationContextInitializer())
+                .run(context -> {
+                    assertThat(context.getEnvironment().getProperty("hgsdlc.worker.standalone-id"))
+                            .isEqualTo("worker_solo");
+                    assertThat(context.getEnvironment().getProperty("hgsdlc.worker.standalone-workspace-root"))
+                            .isEqualTo("/tmp/workspace");
+                });
+    }
+
+    @Test
+    @EnabledOnOs({OS.MAC, OS.LINUX})
+    void localStandaloneCreatesAndReopensTheDefaultWorkspaceWithoutWorkerConfiguration() throws Exception {
+        var supervisor = Files.writeString(volume.resolve("supervisor"), """
+                #!/bin/sh
+                test "$#" -eq 1 && test "$1" = self-check
+                """);
+        Files.setPosixFilePermissions(supervisor, PosixFilePermissions.fromString("rwx------"));
+        var registry = mock(WorkerRegistryRepository.class);
+        Path root = volume.resolve("workspace");
+        var runner = new ApplicationContextRunner().withInitializer(new ConfigDataApplicationContextInitializer())
+                .withUserConfiguration(WorkerProcessConfiguration.class)
+                .withPropertyValues("spring.profiles.active=local", "hgsdlc.worker.standalone-workspace-root=" + root,
+                        "hgsdlc.process-supervisor.path=" + supervisor)
+                .withBean(ObjectMapper.class, ObjectMapper::new)
+                .withBean(WorkerRegistryRepository.class, () -> registry);
+        Path marker = root.resolve(".hgsdlc-volume-id");
+        runner.run(context -> {
+            assertThat(context).hasNotFailed();
+            var resources = context.getBean(WorkerProcessConfiguration.WorkerProcessResources.class);
+            try (var lease = resources.lease()) {
+                assertThat(resources.root()).isEqualTo(root.toRealPath());
+                UUID.fromString(Files.readString(marker).trim());
+                var identity = resources.processes().identity();
+                assertThat(identity.workerId()).isEqualTo("worker_solo");
+                var registration = new Registration(identity, ENDPOINT, resources.root().toString(), PROFILE,
+                        0, lease.workspaceBindingId());
+                assertThat(registration.workspaceBindingId()).isNotNull();
+                when(registry.findByWorkerId("worker_solo")).thenReturn(Optional.of(
+                        new Entry(registration, State.UNREACHABLE, Instant.now(), -1, false, false, null)));
+            }
+        });
+        String persistedVolume = Files.readString(marker);
+        runner.run(context -> {
+            assertThat(context).hasNotFailed();
+            var resources = context.getBean(WorkerProcessConfiguration.WorkerProcessResources.class);
+            try (var lease = resources.lease()) {
+                assertThat(Files.readString(marker)).isEqualTo(persistedVolume);
+                assertThat(lease.workspaceBindingId()).isEqualTo(
+                        registry.findByWorkerId("worker_solo").orElseThrow().registration().workspaceBindingId());
+            }
+        });
+    }
+
+    @Test
+    void standaloneRegistersItsDefaultEndpointWhenTheOverrideIsBlank() {
+        var identity = new Identity("worker_solo", UUID.randomUUID());
+        var processes = mock(WorkerRunProcesses.class);
+        var lease = mock(WorkerWorkspaceLease.class);
+        var registry = mock(WorkerRegistryRepository.class);
+        var resources = new WorkerProcessConfiguration.WorkerProcessResources(volume, lease, processes);
+        var environment = new MockEnvironment().withProperty("hgsdlc.worker.standalone-endpoint", ENDPOINT.toString());
+        when(processes.identity()).thenReturn(identity);
+        when(lease.verifyMountedVolume()).thenReturn(true);
+        when(registry.insertStarting(any(Registration.class))).thenReturn(true);
+
+        new WorkerRuntimeConfiguration().workerRegistrationSession(resources, URI.create(""), PROFILE,
+                registry, environment).registerStarting();
+
+        verify(registry).insertStarting(new Registration(identity, ENDPOINT, volume.toString(), PROFILE, 0, null));
+    }
+
+    @Test
+    void splitWorkerRequiresAnExplicitId() {
+        new ApplicationContextRunner().withUserConfiguration(WorkerProcessConfiguration.class)
+                .withPropertyValues("hgsdlc.application.role=worker", "hgsdlc.worker.workspace-root=" + volume,
+                        "hgsdlc.worker.workspace-volume-id=" + UUID.randomUUID())
+                .withBean(ObjectMapper.class, ObjectMapper::new)
+                .withBean(WorkerRegistryRepository.class, () -> mock(WorkerRegistryRepository.class))
+                .run(context -> assertThat(context.getStartupFailure())
+                        .hasRootCauseMessage("Set hgsdlc.worker.id for the worker role"));
+    }
 
     @Test
     void startsWithExclusiveLeaseAndWaitsForSettingsBeforeDispatchingOwnedRuns() throws Exception {
@@ -96,7 +185,7 @@ class WorkerRuntimeCompositionTest {
             var processes = new WorkerRunProcesses(lease, volumeId, identity, new ManagedProcessController(tickets, platform));
             var resources = new WorkerProcessConfiguration.WorkerProcessResources(volume.toRealPath(), lease, processes);
             var wiring = new WorkerRuntimeConfiguration();
-            var session = wiring.workerRegistrationSession(resources, ENDPOINT, PROFILE, registry);
+            var session = wiring.workerRegistrationSession(resources, ENDPOINT, PROFILE, registry, new MockEnvironment());
             var lifecycle = wiring.workerRuntimeLifecycle(session, processes, startupRecovery, registry, settings, mock(WorkerSettingsApplier.class));
             var tasks = new ArrayDeque<Runnable>();
             var workspace = mock(OwnedRunWorkspacePreparation.class);
@@ -182,7 +271,7 @@ class WorkerRuntimeCompositionTest {
         new ApplicationContextRunner().withUserConfiguration(WorkerProcessConfiguration.class)
                 .withBean(ObjectMapper.class, ObjectMapper::new)
                 .withBean(WorkerRegistryRepository.class, () -> mock(WorkerRegistryRepository.class))
-                .withPropertyValues("hgsdlc.application.role=worker", "hgsdlc.worker.enabled=true",
+                .withPropertyValues("hgsdlc.application.role=worker",
                         "hgsdlc.worker.id=worker-0", "hgsdlc.worker.workspace-root=" + volume,
                         "hgsdlc.worker.workspace-volume-id=" + UUID.randomUUID(),
                         "hgsdlc.worker.process-cgroup=" + volume)
@@ -203,7 +292,7 @@ class WorkerRuntimeCompositionTest {
         new ApplicationContextRunner().withUserConfiguration(WorkerProcessConfiguration.class)
                 .withBean(ObjectMapper.class, ObjectMapper::new)
                 .withBean(WorkerRegistryRepository.class, () -> mock(WorkerRegistryRepository.class))
-                .withPropertyValues("hgsdlc.application.role=worker", "hgsdlc.worker.enabled=true",
+                .withPropertyValues("hgsdlc.application.role=worker",
                         "hgsdlc.worker.id=worker-0", "hgsdlc.worker.workspace-root=" + volume,
                         "hgsdlc.worker.workspace-volume-id=" + volumeId,
                         "hgsdlc.worker.process-cgroup=" + volume)

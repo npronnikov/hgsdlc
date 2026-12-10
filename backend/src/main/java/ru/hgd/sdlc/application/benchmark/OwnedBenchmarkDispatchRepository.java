@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.application.benchmark;
 
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.PreparedRunCreation;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceManifest;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 
@@ -22,7 +23,7 @@ import java.util.UUID;
 
 @Repository
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "hgsdlc.worker.schema-v2.enabled", havingValue = "true")
+@Conditional(WorkerExecutionMode.V2Schema.class)
 class OwnedBenchmarkDispatchRepository {
     private final JdbcTemplate jdbc;
     private final ProjectRepository projects;

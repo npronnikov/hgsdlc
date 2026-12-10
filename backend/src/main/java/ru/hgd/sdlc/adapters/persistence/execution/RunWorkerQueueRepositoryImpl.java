@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.time.OffsetDateTime;
@@ -69,7 +70,7 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
 
     @Autowired
     public RunWorkerQueueRepositoryImpl(NamedParameterJdbcTemplate jdbc, WorkerRegistryRepository registry,
-            @Value("${hgsdlc.worker.schema-v2.enabled:false}") boolean schemaV2Enabled) {
+            @Value(WorkerExecutionMode.V2_EXPRESSION) boolean schemaV2Enabled) {
         this.jdbc = jdbc;
         this.registry = registry;
         this.schemaV2Enabled = schemaV2Enabled;

@@ -2,7 +2,7 @@ package ru.hgd.sdlc.application.benchmark;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -29,7 +30,7 @@ import java.util.UUID;
 /** Admits source inspection only inside the current owner's workspace on the DB2 schema. */
 @Component
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "hgsdlc.worker.schema-v2.enabled", havingValue = "true")
+@Conditional(WorkerExecutionMode.V2Schema.class)
 class BenchmarkCaseOwnership {
     private final ObjectProvider<WorkerRegistrationSession> localWorkers;
     private final WorkerRegistryRepository registry;

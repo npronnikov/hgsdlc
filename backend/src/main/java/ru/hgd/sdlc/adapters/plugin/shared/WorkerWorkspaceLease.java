@@ -9,10 +9,12 @@ import java.nio.channels.FileLock;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -42,6 +44,27 @@ public final class WorkerWorkspaceLease implements AutoCloseable {
         this.lockPath = lockPath;
         this.channel = channel;
         this.lock = lock;
+    }
+
+    public static UUID standaloneVolumeId(Path mount, boolean initialize) throws IOException {
+        if (initialize) {
+            Files.createDirectories(mount, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
+        }
+        Path marker = mount.resolve(VOLUME_ID_FILE);
+        if (initialize && Files.notExists(marker, LinkOption.NOFOLLOW_LINKS)) {
+            publishVolumeId(marker);
+        }
+        try {
+            UUID volumeId = readIdentity(marker, "Invalid standalone workspace volume ID");
+            if (initialize) {
+                try (var parent = FileChannel.open(mount, StandardOpenOption.READ)) {
+                    parent.force(true);
+                }
+            }
+            return volumeId;
+        } catch (NoSuchFileException missing) {
+            throw new IOException("Standalone worker requires its original workspace and .hgsdlc-volume-id", missing);
+        }
     }
 
     /** The caller keeps this handle until process and Java writer shutdown completes. */
@@ -126,6 +149,10 @@ public final class WorkerWorkspaceLease implements AutoCloseable {
     }
 
     private static UUID readWorkspaceBinding(Path marker) throws IOException {
+        return readIdentity(marker, "Invalid worker workspace binding");
+    }
+
+    private static UUID readIdentity(Path marker, String error) throws IOException {
         try (var input = Files.newInputStream(marker, LinkOption.NOFOLLOW_LINKS)) {
             String value = new String(input.readNBytes(64), UTF_8).trim();
             UUID identity = UUID.fromString(value);
@@ -133,22 +160,41 @@ public final class WorkerWorkspaceLease implements AutoCloseable {
                 return identity;
             }
         } catch (IllegalArgumentException invalid) {
-            throw new IOException("Invalid worker workspace binding", invalid);
+            throw new IOException(error, invalid);
         }
-        throw new IOException("Invalid worker workspace binding");
+        throw new IOException(error);
+    }
+
+    private static void publishVolumeId(Path marker) throws IOException {
+        Path pending = Files.createTempFile(marker.getParent(), ".hgsdlc-volume-id-", ".tmp");
+        try {
+            writeIdentity(pending, UUID.randomUUID());
+            // First startup can race before either instance acquires a worker lease.
+            try {
+                Files.createLink(marker, pending);
+            } catch (FileAlreadyExistsException published) {
+                // Reuse the identifier published by the other instance.
+            }
+        } finally {
+            Files.deleteIfExists(pending);
+        }
     }
 
     private static void publishWorkspaceBinding(Path marker, UUID identity) throws IOException {
         Path pending = Files.createTempFile(marker.getParent(), ".volume-binding-", ".tmp");
         try {
-            var bytes = ByteBuffer.wrap(identity.toString().getBytes(UTF_8));
-            try (var file = FileChannel.open(pending, StandardOpenOption.WRITE)) {
-                while (bytes.hasRemaining()) file.write(bytes);
-                file.force(true);
-            }
+            writeIdentity(pending, identity);
             Files.move(pending, marker, StandardCopyOption.ATOMIC_MOVE);
         } finally {
             Files.deleteIfExists(pending);
+        }
+    }
+
+    private static void writeIdentity(Path file, UUID identity) throws IOException {
+        var bytes = ByteBuffer.wrap(identity.toString().getBytes(UTF_8));
+        try (var channel = FileChannel.open(file, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+            while (bytes.hasRemaining()) channel.write(bytes);
+            channel.force(true);
         }
     }
 

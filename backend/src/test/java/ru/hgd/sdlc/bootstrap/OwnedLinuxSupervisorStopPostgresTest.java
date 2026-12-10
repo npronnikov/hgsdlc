@@ -45,7 +45,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.application.role=standalone", "hgsdlc.worker.enabled=true", "hgsdlc.worker.id=linux-supervisor-test",
+        "hgsdlc.application.role=standalone", "hgsdlc.test.worker-fixture=foundation", "hgsdlc.worker.id=linux-supervisor-test",
         "hgsdlc.worker.execution-profile-key=local", "hgsdlc.worker.endpoint=http://127.0.0.1:8080"
 })
 class OwnedLinuxSupervisorStopPostgresTest extends RuntimeIntegrationTestBase {

@@ -33,8 +33,9 @@ class WorkerSchemaMigration {
     static final String SCHEMA = "worker-v2-schema";
     static final String CUTOVER_CHANGELOG = "db.changelog-worker-execution-v2-cutover.yaml";
     static final String SCHEMA_CHANGELOG = "db.changelog-worker-execution-v2.yaml";
+    private static final String RUNTIME_CHANGELOG = "db.changelog-worker-execution-v2-runtime.yaml";
 
-    private static final class AtomicSchemaLiquibase extends SpringLiquibase {
+    private static class AtomicSchemaLiquibase extends SpringLiquibase {
         @Override
         protected Database createDatabase(Connection connection, ResourceAccessor resources) throws DatabaseException {
             var database = super.createDatabase(connection, resources);
@@ -52,7 +53,7 @@ class WorkerSchemaMigration {
         }
     }
 
-    /** Liquibase 4.27 commits a transactional changeset before recording it. Keep DB2 and its receipt together. */
+    /** Liquibase 4.27 commits a transactional changeset before recording it. Keep v2 changes and receipts together. */
     private static final class AtomicSchemaDatabase extends PostgresDatabase {
         private boolean awaitingReceipt;
 
@@ -61,7 +62,8 @@ class WorkerSchemaMigration {
                 throws LiquibaseException {
             var set = change.getChangeSet();
             if (set.isRunInTransaction() && (set.getFilePath().endsWith("/138-worker-execution-v2-schema.sql")
-                    || set.getFilePath().endsWith("/141-worker-execution-v2-compatibility.sql"))) {
+                    || set.getFilePath().endsWith("/141-worker-execution-v2-compatibility.sql")
+                    || set.getFilePath().endsWith("/143-worker-execution-v2-preserve-history.sql"))) {
                 awaitingReceipt = true;
             }
             // A pre-fix DB2 could commit its SQL and then lose the Liquibase history row.
@@ -141,6 +143,21 @@ class WorkerSchemaMigration {
         }
     }
 
+    static SpringLiquibase runtimeLiquibase(DataSource dataSource, LiquibaseProperties properties) {
+        var liquibase = new AtomicSchemaLiquibase() {
+            @Override
+            public void afterPropertiesSet() throws LiquibaseException {
+                super.afterPropertiesSet();
+                if (!WorkerSchemaMarkers.schemaComplete(getDataSource())) {
+                    throw new IllegalStateException("Worker execution v2 requires completed cutover and schema migrations");
+                }
+            }
+        };
+        liquibase.setShouldRun(properties.isEnabled());
+        configure(liquibase, dataSource, properties, RUNTIME_CHANGELOG, SCHEMA);
+        return liquibase;
+    }
+
     static boolean requested(ApplicationArguments arguments) {
         var mode = arguments.getOptionValues(MODE);
         if (List.of("true").equals(mode)) {
@@ -170,14 +187,8 @@ class WorkerSchemaMigration {
             var properties = context.getBean(LiquibaseProperties.class);
             var liquibase = SCHEMA.equals(target) ? new AtomicSchemaLiquibase() : new SpringLiquibase();
             liquibase.setResourceLoader(context);
-            liquibase.setDataSource(dataSource);
-            liquibase.setChangeLog("classpath:db/changelog/" + (CUTOVER.equals(target) ? CUTOVER_CHANGELOG : SCHEMA_CHANGELOG));
-            liquibase.setContexts(target);
-            liquibase.setDefaultSchema(properties.getDefaultSchema());
-            liquibase.setLiquibaseSchema(properties.getLiquibaseSchema());
-            liquibase.setLiquibaseTablespace(properties.getLiquibaseTablespace());
-            liquibase.setDatabaseChangeLogTable(properties.getDatabaseChangeLogTable());
-            liquibase.setDatabaseChangeLogLockTable(properties.getDatabaseChangeLogLockTable());
+            configure(liquibase, dataSource, properties,
+                    CUTOVER.equals(target) ? CUTOVER_CHANGELOG : SCHEMA_CHANGELOG, target);
             liquibase.afterPropertiesSet();
             boolean complete = CUTOVER.equals(target) ? WorkerSchemaMarkers.cutoverComplete(dataSource)
                     : WorkerSchemaMarkers.schemaComplete(dataSource);
@@ -187,5 +198,17 @@ class WorkerSchemaMigration {
         } catch (LiquibaseException ex) {
             throw new IllegalStateException("Schema migration failed for " + target, ex);
         }
+    }
+
+    private static void configure(SpringLiquibase liquibase, DataSource dataSource, LiquibaseProperties properties,
+            String changelog, String context) {
+        liquibase.setDataSource(dataSource);
+        liquibase.setChangeLog("classpath:db/changelog/" + changelog);
+        liquibase.setContexts(context);
+        liquibase.setDefaultSchema(properties.getDefaultSchema());
+        liquibase.setLiquibaseSchema(properties.getLiquibaseSchema());
+        liquibase.setLiquibaseTablespace(properties.getLiquibaseTablespace());
+        liquibase.setDatabaseChangeLogTable(properties.getDatabaseChangeLogTable());
+        liquibase.setDatabaseChangeLogLockTable(properties.getDatabaseChangeLogLockTable());
     }
 }

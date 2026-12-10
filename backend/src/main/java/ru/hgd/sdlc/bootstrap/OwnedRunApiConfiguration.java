@@ -12,10 +12,10 @@ import org.springframework.context.annotation.Import;
 import org.springframework.core.type.AnnotatedTypeMetadata;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(name = "hgsdlc.worker.enabled", havingValue = "true")
-@Conditional(OwnedRunApiConfiguration.ApiRole.class)
+@Conditional({WorkerExecutionMode.Managed.class, OwnedRunApiConfiguration.ApiRole.class})
 @Import(OwnedRunStopService.class)
 class OwnedRunApiConfiguration {
     @Bean

@@ -2,7 +2,7 @@ package ru.hgd.sdlc.application.serverstate.service;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
@@ -15,6 +15,7 @@ import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
 import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
 import ru.hgd.sdlc.application.serverstate.port.out.WorkerObservabilityTransport;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
@@ -33,7 +34,7 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 @Service
-@ConditionalOnProperty(name = "hgsdlc.worker.schema-v2.enabled", havingValue = "true")
+@Conditional(WorkerExecutionMode.V2Schema.class)
 public class WorkerLiveObservability {
     private final ServerMetricSampleRepository samples;
     private final WorkerRouteDirectory routes;

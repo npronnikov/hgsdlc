@@ -89,7 +89,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @SpringBootTest(classes = HgdSdlcApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
-        "hgsdlc.application.role=api", "hgsdlc.worker.enabled=true", "hgsdlc.worker.schema-v2.enabled=true",
+        "hgsdlc.application.role=api", "hgsdlc.test.worker-fixture=v2",
         "hgsdlc.worker.execution-profile-key=external-gate-test"
 })
 class OwnedExternalGateCallbackPostgresTest {

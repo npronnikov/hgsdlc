@@ -20,8 +20,6 @@ spec:
           env:
             - name: SPRING_PROFILES_ACTIVE
               value: prod,postgres
-            - name: HGSDLC_WORKER_SCHEMA_V2_ENABLED
-              value: "true"
             - name: HGSDLC_WORKER_MODEL_CATALOG_ENABLED
               value: "true"
             - name: HGSDLC_WORKER_WORKSPACE_VOLUME_ID

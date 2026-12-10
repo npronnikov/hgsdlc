@@ -35,7 +35,7 @@ import static org.awaitility.Awaitility.await;
 @ActiveProfiles("test")
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.worker.enabled=true", "hgsdlc.worker.id=linux-fence-test",
+        "hgsdlc.test.worker-fixture=foundation", "hgsdlc.worker.id=linux-fence-test",
         "hgsdlc.worker.execution-profile-key=local", "hgsdlc.worker.endpoint=http://127.0.0.1:8080",
         "hgsdlc.worker.settings-poll-interval=200ms"
 })

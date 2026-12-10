@@ -17,8 +17,7 @@ import static org.mockito.Mockito.mock;
 
 class WorkerBenchmarkReportConfigurationTest {
     private final ApplicationContextRunner contextRunner = new ApplicationContextRunner()
-            .withUserConfiguration(WorkerBenchmarkReportConfiguration.class)
-            .withPropertyValues("hgsdlc.worker.enabled=true", "hgsdlc.worker.schema-v2.enabled=true");
+            .withUserConfiguration(WorkerBenchmarkReportConfiguration.class);
 
     @ParameterizedTest
     @ValueSource(strings = {"worker", "standalone"})
@@ -44,7 +43,7 @@ class WorkerBenchmarkReportConfigurationTest {
 
     @Test
     void legacyStandaloneUsesItsExistingReportTimer() {
-        contextRunner.withPropertyValues("hgsdlc.worker.schema-v2.enabled=false")
+        contextRunner.withPropertyValues("hgsdlc.test.worker-fixture=foundation")
                 .run(context -> assertThat(context)
                         .doesNotHaveBean(WorkerScheduleLeadership.class)
                         .doesNotHaveBean(WorkerBenchmarkReportTimer.class));

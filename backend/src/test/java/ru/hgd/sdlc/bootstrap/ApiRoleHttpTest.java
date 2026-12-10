@@ -11,6 +11,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
 
 import java.util.concurrent.atomic.AtomicReference;
@@ -25,10 +27,18 @@ import static org.mockito.Mockito.doAnswer;
         properties = {
                 "server.address=127.0.0.1",
                 "hgsdlc.application.role=api",
-                "spring.datasource.url=jdbc:h2:mem:hgsdlc_api_http;MODE=PostgreSQL"
+                "hgsdlc.test.worker-fixture=v2"
         })
 @ActiveProfiles("test")
 class ApiRoleHttpTest {
+    private static final String DATABASE = "jdbc:h2:mem:hgsdlc_api_http;DB_CLOSE_DELAY=-1;MODE=PostgreSQL";
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        WorkerSchemaTestDatabase.migrate(DATABASE, "sa", "");
+        registry.add("spring.datasource.url", () -> DATABASE);
+    }
+
     @Autowired
     TestRestTemplate http;
     @Autowired

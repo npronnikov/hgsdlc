@@ -65,7 +65,7 @@ public record WorkerObservabilityTestWorker(ConfigurableApplicationContext conte
                             "--spring.datasource.password=" + databasePassword,
                             "--spring.jmx.enabled=false", "--runtime.app-logs.poll-millis=100",
                             "--logging.file.name=" + file, "--hgsdlc.application.role=worker",
-                            "--hgsdlc.worker.enabled=true", "--hgsdlc.worker.schema-v2.enabled=true",
+                            "--hgsdlc.test.worker-fixture=v2",
                             "--hgsdlc.worker.execution-profile-key=test",
                             "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port);
             return new WorkerObservabilityTestWorker(context, identity, file, lease);

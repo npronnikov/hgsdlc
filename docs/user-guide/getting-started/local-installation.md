@@ -1,6 +1,6 @@
 # Локальная установка из исходников
 
-Для standalone-разработки используйте `deploy/compose.dev.yaml` и `deploy/standalone.dev.env.example`. Для разработки в Kubernetes используйте отдельные манифесты и инструкцию стенда. [Kubernetes для разработки](../../../deploy/k8s/README.md)
+При разработке из исходников backend, frontend и coding agent запускаются на хосте. PostgreSQL можно подключить по `DB_URL` или запустить в Docker через `deploy/compose.dev.yaml`. [Kubernetes для разработки](../../../deploy/k8s/README.md) · [План локальных профилей v2](../../superpowers/plans/2026-12-11-local-deployment-profiles.md)
 
 ## Оглавление
 
@@ -22,6 +22,8 @@ cd hgsdlc
 Все следующие команды выполняются относительно корня клонированного репозитория.
 
 ## Запустить PostgreSQL
+
+Если у вас есть PostgreSQL, укажите её параметры в [конфигурации backend](#запустить-backend). Следующая команда поднимает отдельную БД для разработки.
 
 ```bash
 docker compose -f deploy/compose.dev.yaml up -d
@@ -68,16 +70,27 @@ export HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL='http://127.0.0.1:8080'
 
 Скопируйте `deploy/standalone.dev.env.example` в отдельный файл вне репозитория. Укажите адрес, пользователя и пароль вашей PostgreSQL. Если ключ шифрования уже задан в окружении, сохраните его значение в этом файле.
 
+Роль `standalone` по умолчанию использует `/tmp/workspace` и регистрирует `worker_solo`. При первом запуске она создаёт каталог и сохраняет UUID в `.hgsdlc-volume-id`. Для другого пути задайте абсолютный `HGSDLC_WORKER_WORKSPACE_ROOT`. Чтобы подключить свой заранее подготовленный том, задайте его UUID в `HGSDLC_WORKER_WORKSPACE_VOLUME_ID`.
+
+Сохраняйте workspace зарегистрированного воркера между запусками, включая `.hgsdlc-volume-id` и `.hgsdlc-workers`. Если система очищает `/tmp`, используйте постоянный каталог. При обновлении установки сохраните ранее заданный `HGSDLC_WORKER_ID`.
+
+На Linux укажите путь к нативному supervisor в `HGSDLC_PROCESS_SUPERVISOR_PATH`. Соберите его командой `cargo build --release --locked --manifest-path native/process-supervisor/Cargo.toml` из корня репозитория. На macOS `standalone` использует встроенную поддержку групп процессов.
+
 ```bash
 HGSDLC_STANDALONE_ENV_FILE=/absolute/path/to/standalone.dev.env
 set -a
 source "$HGSDLC_STANDALONE_ENV_FILE"
 set +a
 cd backend
+```
+
+Для существующей БД сначала остановите прежние процессы приложения. Запустите backend обычной командой.
+
+```bash
 ./gradlew bootRun
 ```
 
-`bootRun` по умолчанию использует профили `local,postgres`. Профиль `local` включает development seed, профиль `postgres` подключает PostgreSQL. При запуске JAR без профиля `postgres` задайте `DB_URL`, `DB_USERNAME` и `DB_PASSWORD`. Liquibase применит миграции автоматически. Backend доступен на `http://localhost:8080`.
+`bootRun` по умолчанию использует роль `standalone` и профили `local,postgres`. Профиль `local` включает development seed, профиль `postgres` подключает PostgreSQL. При запуске Liquibase создаёт или обновляет схему, затем backend регистрирует встроенного воркера. Backend доступен на `http://localhost:8080`. [Переход существующей базы](../operations/upgrading.md#обновление)
 
 Если Java 21 не выбрана автоматически, сначала настройте `JAVA_HOME` способом вашей ОС.
 
@@ -101,11 +114,11 @@ curl -fsS http://localhost:8080/actuator/health
 
 Ожидается статус `UP`. Откройте frontend и войдите как `admin / admin`. Эти credentials существуют только для локальной разработки.
 
-Перейдите к [настройке coding agent](coding-agents.md), прежде чем запускать Flow с AI-нодой.
+Перед запуском Flow с AI-нодой установите Qwen или другой [поддерживаемый coding agent](coding-agents.md). Там же описано, как задать постоянную папку сессий.
 
 ## Остановить систему
 
-Остановите backend и frontend сочетанием `Ctrl+C`, затем PostgreSQL:
+Остановите backend и frontend сочетанием `Ctrl+C`. Если PostgreSQL запускалась через `deploy/compose.dev.yaml`, остановите её следующей командой.
 
 ```bash
 docker compose -f deploy/compose.dev.yaml down

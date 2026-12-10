@@ -99,8 +99,6 @@ spec:
           env:
             - name: HGSDLC_APPLICATION_ROLE
               value: worker
-            - name: HGSDLC_WORKER_ENABLED
-              value: "true"
             - name: HGSDLC_WORKER_EXECUTION_PROFILE_KEY
               valueFrom:
                 configMapKeyRef:
@@ -143,8 +141,6 @@ spec:
               value: graceful
             - name: RUNTIME_WORKER_SHUTDOWN_DRAIN_TIMEOUT
               value: 120s
-            - name: SPRING_LIQUIBASE_ENABLED
-              value: "false"
             - name: DB_URL
               valueFrom:
                 configMapKeyRef:

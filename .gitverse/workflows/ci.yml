@@ -86,6 +86,14 @@ jobs:
           cargo build --locked --release
           target/release/hgsdlc-process-supervisor self-check
 
+      - name: Upload the native supervisor for E2E
+        uses: actions/upload-artifact@3257ff7686350dafcc73fa80b6bdcc5406d92d6b # v4
+        with:
+          name: linux-process-supervisor
+          path: native/process-supervisor/target/release/hgsdlc-process-supervisor
+          if-no-files-found: error
+          retention-days: 1
+
       # The job container runs its own PostgreSQL. OwnedRunStopPostgresTest requires
       # Docker. OwnedLinuxWorkerFencePostgresTest requires an external read-only
       # proof mount. Those fixtures are available on the acceptance stands.
@@ -234,19 +242,15 @@ jobs:
         || github.event_name == 'pull_request'
         || (github.event_name == 'workflow_dispatch' && inputs.run_e2e)
       }}
-    needs: [backend-build, frontend-checks, frontend-build]
+    needs: [backend-build, frontend-checks, frontend-build, process-supervisor-linux]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      # Backend на H2, профиль e2e активирует стаб claude-агента (для ai-stub-agent теста).
-      - name: Start backend (H2, e2e profile)
-        working-directory: backend
-        env:
-          HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL: http://127.0.0.1:8080
-        run: |
-          # Одноразовый ключ только для эфемерной H2 этого тестового стенда.
-          export HGSDLC_SECRET_STORE_ENCRYPTION_KEY="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64'))")"
-          SPRING_PROFILES_ACTIVE=e2e ./gradlew bootRun --no-daemon --build-cache > "$GITHUB_WORKSPACE/backend.log" 2>&1 &
+      - name: Download the native supervisor
+        uses: actions/download-artifact@e5c0ee82315e923039d348f4c93b05b04b1475a7 # v4
+        with:
+          name: linux-process-supervisor
+          path: native/process-supervisor/target/release
 
       - name: Download frontend dist
         uses: actions/download-artifact@e5c0ee82315e923039d348f4c93b05b04b1475a7 # v4
@@ -254,19 +258,9 @@ jobs:
           name: frontend-dist
           path: frontend/dist
 
-      - name: Install frontend deps (for vite preview CLI) & start preview
+      - name: Install frontend deps for vite preview
         working-directory: frontend
-        env:
-          VITE_PREVIEW_PORT: '4173'
-        run: |
-          npm ci --no-audit --no-fund
-          npx vite preview --strictPort > "$GITHUB_WORKSPACE/preview.log" 2>&1 &
-
-      - name: Wait for stand
-        run: |
-          chmod +x e2e/scripts/wait-for.sh
-          e2e/scripts/wait-for.sh http://127.0.0.1:8080/api/flows 180
-          e2e/scripts/wait-for.sh http://127.0.0.1:4173 60
+        run: npm ci --no-audit --no-fund
 
       # Браузер и системные депы уже в образе hgsdlc-ci (jdk21-pw1.61); шаг —
       # верификация версии (no-op при совпадении, скачает shell при бампе playwright).
@@ -276,13 +270,14 @@ jobs:
           npm ci --no-audit --no-fund
           npx playwright install chromium --only-shell
 
-      - name: Run Playwright
-        working-directory: e2e
-        env:
-          E2E_BASE_URL: http://127.0.0.1:4173
-        run: npx playwright test
+      - name: Run Playwright on the isolated Worker v2 stand
+        run: |
+          export HGSDLC_PROCESS_SUPERVISOR_PATH="$GITHUB_WORKSPACE/native/process-supervisor/target/release/hgsdlc-process-supervisor"
+          chmod +x "$HGSDLC_PROCESS_SUPERVISOR_PATH"
+          export HGSDLC_SECRET_STORE_ENCRYPTION_KEY="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64'))")"
+          e2e/scripts/run-local.sh --skip-build -b 8080 -f 4173
 
-      # Единственный диагностический артефакт CI: логи фоновых bootRun/preview,
+      # Единственный диагностический артефакт CI: логи миграций, backend и preview,
       # которых в логе джобы нет. Отчёты (Gradle HTML, Playwright трейсы/видео
       # ~100MB за прогон) не заливаем — дублируют вывод джобы и исчерпали
       # storage-квоту артефактов GitVerse (2026-10-24).
@@ -293,6 +288,7 @@ jobs:
         with:
           name: e2e-stand-logs
           path: |
-            backend.log
-            preview.log
+            e2e/.run/inst-0/backend.log
+            e2e/.run/inst-0/frontend.log
+          include-hidden-files: true
           retention-days: 3

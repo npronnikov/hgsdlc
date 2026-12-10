@@ -24,7 +24,7 @@ docker build --target worker-runtime --build-arg QWEN_CLI_VERSION=0.20.1 \
 
 ## Одноразовая подготовка пустой PostgreSQL
 
-В корневом наборе и в `workloads/` миграции отключены на обеих ролях. `smoke/` явно включает Liquibase только в API и держит worker в нуле реплик. Overlay использует существующий тестовый wrapper changelog и только новую базу `hgsdlc_split`. `138-worker-execution-v2-schema.sql` уже входит в JAR и подключается wrapper-файлом. Этот порядок запуска предназначен для smoke на пустой БД.
+Сначала поднимите PostgreSQL. В overlay `smoke/` API применяет миграции Liquibase при старте, затем создаёт первого администратора. Worker остаётся в нуле реплик.
 
 ```sh
 ctx=docker-desktop
@@ -41,8 +41,6 @@ kubectl --context "$ctx" -n "$ns" create secret generic split-bootstrap \
   --from-file=username="$D4_SECRETS_DIR/admin-user" --from-file=password="$D4_SECRETS_DIR/admin-password"
 kubectl --context "$ctx" -n "$ns" apply -k deploy/k8s-split/database
 kubectl --context "$ctx" -n "$ns" rollout status sts/split-postgres --timeout=180s
-kubectl --context "$ctx" -n "$ns" create configmap split-test-schema \
-  --from-file=backend/src/test/resources/db/changelog/test-worker-execution-v2-schema.yaml
 kubectl --context "$ctx" -n "$ns" apply -k deploy/k8s-split/smoke
 kubectl --context "$ctx" -n "$ns" rollout status deploy/hgsdlc-api --timeout=240s
 kubectl --context "$ctx" -n "$ns" apply -k deploy/k8s-split/workloads
@@ -50,7 +48,7 @@ kubectl --context "$ctx" -n "$ns" rollout status deploy/hgsdlc-api --timeout=240
 kubectl --context "$ctx" -n "$ns" rollout status sts/hgsdlc-worker --timeout=240s
 ```
 
-Файлы `db-user`, `db-password` и `admin-user` передаются побайтно. Записать их без завершающего перевода строки. Применение `workloads/` возвращает штатный запуск API с отключёнными миграциями. После этого временные `split-test-schema` и `split-bootstrap` больше не используются.
+Файлы `db-user`, `db-password` и `admin-user` передаются побайтно. Запишите их без завершающего перевода строки. Применение `workloads/` убирает bootstrap-монтирование из API и запускает worker на подготовленной схеме.
 
 ## Публичный frontend
 

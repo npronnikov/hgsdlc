@@ -7,7 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -25,6 +25,7 @@ import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.PreparedRevisit;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.RevisitProgress;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.GateOutcome;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ProtocolException;
 import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort.ExternalGateTransportException;
@@ -56,7 +57,7 @@ import java.util.UUID;
 
 /** Runs in the owning dispatcher's per-Run reservation and writer permit. */
 @Service
-@ConditionalOnProperty(name = "hgsdlc.worker.schema-v2.enabled", havingValue = "true")
+@Conditional(WorkerExecutionMode.V2Schema.class)
 public class OwnedExternalGateCallbackResolver {
     private static final Logger log = LoggerFactory.getLogger(OwnedExternalGateCallbackResolver.class);
 

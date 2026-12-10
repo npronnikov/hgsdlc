@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.bootstrap;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
@@ -10,11 +9,11 @@ import ru.hgd.sdlc.application.benchmark.BenchmarkReportService;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleLeadership;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(name = {"hgsdlc.worker.enabled", WorkerSchemaRuntimeConfiguration.SCHEMA_ENABLED}, havingValue = "true")
-@Conditional(WorkerRuntimeConfiguration.RuntimeRole.class)
+@Conditional({WorkerExecutionMode.V2Schema.class, WorkerRuntimeConfiguration.RuntimeRole.class})
 class WorkerBenchmarkReportConfiguration {
     @Bean
     WorkerScheduleLeadership workerScheduleLeadership(WorkerRegistrationSession session, WorkerRegistryRepository registry,

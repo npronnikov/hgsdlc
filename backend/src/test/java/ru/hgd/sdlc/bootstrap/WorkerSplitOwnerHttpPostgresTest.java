@@ -70,10 +70,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 @SpringBootTest(classes = HgdSdlcApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"server.address=127.0.0.1", "hgsdlc.application.role=api", "hgsdlc.worker.enabled=true",
+        properties = {"server.address=127.0.0.1", "hgsdlc.application.role=api", "hgsdlc.test.worker-fixture=v2",
                 "hgsdlc.worker.execution-profile-key=split-http"})
 class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
-    private static final String SCHEMA = "classpath:db/changelog/test-worker-execution-v2-schema.yaml";
     private static final String OWNER_FILE = "main/owner.txt";
 
     @Container
@@ -81,10 +80,10 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
+        WorkerSchemaTestDatabase.migrate(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
-        registry.add("spring.liquibase.change-log", () -> SCHEMA);
     }
 
     @LocalServerPort
@@ -297,7 +296,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                         "--spring.datasource.username=" + POSTGRES.getUsername(),
                         "--spring.datasource.password=" + POSTGRES.getPassword(),
                         "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
-                        "--hgsdlc.application.role=api", "--hgsdlc.worker.enabled=true",
+                        "--hgsdlc.application.role=api", "--hgsdlc.test.worker-fixture=v2",
                         "--hgsdlc.worker.execution-profile-key=split-http");
     }
 
@@ -378,6 +377,8 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         var lease = WorkerWorkspaceLease.acquire(root, volumeId, name);
         ConfigurableApplicationContext context = null;
         try {
+            var previous = registry.findByWorkerId(name);
+            lease.bindWorkspace(previous.map(entry -> entry.registration().workspaceBindingId()).orElse(null), previous.isPresent());
             var tickets = new LaunchTicketStore(lease.launchDirectory(), volumeId, name, new ObjectMapper());
             var processes = new WorkerRunProcesses(lease, volumeId, identity,
                     new ManagedProcessController(tickets, new MacOsProcessGroups(tickets)));
@@ -396,7 +397,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                             "--spring.datasource.username=" + POSTGRES.getUsername(),
                             "--spring.datasource.password=" + POSTGRES.getPassword(),
                             "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
-                            "--hgsdlc.application.role=worker", "--hgsdlc.worker.enabled=true",
+                            "--hgsdlc.application.role=worker", "--hgsdlc.test.worker-fixture=v2",
                             "--hgsdlc.worker.local-wake-enabled=" + localWake,
                             "--server.forward-headers-strategy=none",
                             "--hgsdlc.worker.execution-profile-key=split-http",

@@ -1,7 +1,9 @@
 package ru.hgd.sdlc.application.auth.initialize;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
@@ -12,6 +14,8 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.StubAcpRuntimeAdapter;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.StubCodingAgentModelCatalogAdapter;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
@@ -23,6 +27,10 @@ import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
 
 import javax.sql.DataSource;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.sql.SQLException;
 import java.util.Map;
 import java.util.UUID;
@@ -42,6 +50,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 @ActiveProfiles("e2e")
 @DirtiesContext
 class E2eProfileIntegrationTest {
+    private static final UUID WORKSPACE_VOLUME_ID = UUID.randomUUID();
+
+    @TempDir
+    static Path stand;
+
     @Autowired
     private ApplicationContext context;
     @Autowired
@@ -55,11 +68,34 @@ class E2eProfileIntegrationTest {
     @Autowired
     private SystemSettingStore settings;
 
+    @BeforeAll
+    static void prepareStand() throws IOException {
+        var workspace = Files.createDirectory(stand.resolve("workspace"));
+        Files.writeString(workspace.resolve(".hgsdlc-volume-id"), WORKSPACE_VOLUME_ID.toString());
+
+        // This suite exercises auth and agent stubs. The Linux browser stand uses the real supervisor.
+        var supervisor = Files.writeString(stand.resolve("supervisor"), """
+                #!/bin/sh
+                test "$#" -eq 1 && test "$1" = self-check
+                """);
+        Files.setPosixFilePermissions(supervisor, PosixFilePermissions.fromString("rwx------"));
+    }
+
+    @DynamicPropertySource
+    static void standProperties(DynamicPropertyRegistry properties) {
+        properties.add("HGSDLC_E2E_DB_PATH", () -> stand.resolve("database").toString());
+        properties.add("HGSDLC_E2E_WORKSPACE_ROOT", () -> stand.resolve("workspace").toString());
+        properties.add("hgsdlc.worker.endpoint", () -> "http://127.0.0.1:8080");
+        properties.add("hgsdlc.worker.workspace-volume-id", WORKSPACE_VOLUME_ID::toString);
+        properties.add("hgsdlc.worker.process-cgroup", () -> "");
+        properties.add("hgsdlc.process-supervisor.path", () -> stand.resolve("supervisor").toString());
+    }
+
     @Test
     void standaloneProfileUsesMigratedTestDatabaseDespiteUnrelatedDatabaseSettings() throws SQLException {
         assertThat(context.getEnvironment().getActiveProfiles()).containsExactly("e2e");
         try (var connection = dataSource.getConnection()) {
-            assertThat(connection.getMetaData().getURL()).isEqualTo("jdbc:h2:mem:hgsdlc_e2e");
+            assertThat(connection.getMetaData().getURL()).isEqualTo("jdbc:h2:file:" + stand.resolve("database"));
             assertThat(connection.getMetaData().getUserName()).isEqualTo("SA");
         }
         var defaultTeam = teamRepository.findDefaultTeam().orElseThrow();

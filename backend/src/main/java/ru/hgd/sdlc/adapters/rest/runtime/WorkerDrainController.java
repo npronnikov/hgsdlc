@@ -2,7 +2,6 @@ package ru.hgd.sdlc.adapters.rest.runtime;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.RequiredArgsConstructor;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -17,7 +16,6 @@ import java.util.UUID;
 
 @RestController
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = {"hgsdlc.worker.enabled", "hgsdlc.worker.schema-v2.enabled"}, havingValue = "true")
 public class WorkerDrainController {
     private final WorkerOperatorDrainUseCase workerDrain;
     private final AuthorizationService authorization;

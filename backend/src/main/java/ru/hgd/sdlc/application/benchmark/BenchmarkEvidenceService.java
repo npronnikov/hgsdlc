@@ -13,6 +13,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
@@ -57,7 +58,7 @@ public class BenchmarkEvidenceService {
 
     private record SavedEvidence(String root, String manifestHash) {}
 
-    @Value("${hgsdlc.worker.schema-v2.enabled:false}")
+    @Value(WorkerExecutionMode.V2_EXPRESSION)
     private boolean ownerSchemaEnabled;
 
     @Scheduled(fixedDelayString = "${benchmark.evidence-interval-ms:10000}",

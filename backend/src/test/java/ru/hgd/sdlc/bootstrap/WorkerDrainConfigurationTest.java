@@ -22,7 +22,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @WebMvcTest(properties = {
-        "hgsdlc.application.role=worker", "hgsdlc.worker.enabled=true",
+        "hgsdlc.application.role=worker",
         "hgsdlc.worker.local-control-enabled=true", "server.forward-headers-strategy=none",
         "runtime.worker.shutdown-drain-timeout=8s"
 })

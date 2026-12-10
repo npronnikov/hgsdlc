@@ -7,6 +7,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 
 import java.net.URI;
@@ -24,17 +25,19 @@ import java.util.UUID;
 public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     // A fatal UNREACHABLE differs from a missed heartbeat. Replacement clears incarnation diagnostics.
     private static final String QUARANTINE_MARKER = "{\"schema_version\":1,\"worker_quarantined\":true}";
-    private static final long SCHEDULE_LEADER_LOCK = 0x484753444C43534CL;
-    static final long CATALOG_OWNER_LOCK = 0x484753444C434154L;
     private final NamedParameterJdbcTemplate jdbc;
+    private final RuntimePersistenceDialect dialect;
 
     public WorkerRegistryRepositoryImpl(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
+        dialect = RuntimePersistenceDialect.from(jdbc.getJdbcTemplate());
     }
 
     @Override
     public List<Route> findRoutes() {
-        return jdbc.query("SELECT worker_id, incarnation_id, endpoint_uri, state FROM run_workers",
+        return jdbc.query("""
+                SELECT worker_id, incarnation_id, endpoint_uri, state FROM run_workers WHERE worker_id <> :archive
+                """, Map.of("archive", LEGACY_HISTORY_OWNER),
                 (row, index) -> new Route(
                         new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class)),
                         URI.create(row.getString("endpoint_uri")), State.valueOf(row.getString("state"))));
@@ -42,13 +45,15 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
 
     @Override
     public boolean insertStarting(Registration registration) {
+        String conflict = dialect == RuntimePersistenceDialect.H2
+                ? "ON CONFLICT DO NOTHING" : "ON CONFLICT (worker_id) DO NOTHING";
         return jdbc.update("""
                 INSERT INTO run_workers (worker_id, incarnation_id, endpoint_uri, state, last_heartbeat_at,
                     capacity, workspace_root, execution_profile_key, workspace_binding_id)
                 VALUES (:workerId, :incarnationId, :endpoint, 'STARTING', clock_timestamp(),
                     :capacity, :workspaceRoot, :profile, :workspaceBindingId)
-                ON CONFLICT (worker_id) DO NOTHING
-                """, parameters(registration)) == 1;
+                %s
+                """.formatted(conflict), parameters(registration)) == 1;
     }
 
     @Override
@@ -66,26 +71,42 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
 
     @Override
     public boolean recordSettingsApplied(Identity identity, long revision, int capacity) {
+        String applied = dialect == RuntimePersistenceDialect.H2
+                ? """
+                    CAST(JSON_OBJECT('schema_version' VALUE 1, 'revision' VALUE CAST(:revision AS bigint),
+                        'applied_at' VALUE clock_timestamp()) AS VARCHAR)
+                    """
+                : """
+                    jsonb_build_object('schema_version', 1, 'revision', CAST(:revision AS bigint),
+                        'applied_at', clock_timestamp())::text
+                    """;
         return jdbc.update("""
                 UPDATE run_workers SET settings_applied_revision = :revision, capacity = :capacity,
-                    settings_apply_json = jsonb_build_object('schema_version', 1,
-                        'revision', CAST(:revision AS bigint), 'applied_at', clock_timestamp())::text
+                    settings_apply_json = %s
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId
                     AND settings_apply_json IS DISTINCT FROM :quarantineMarker
                     AND settings_applied_revision < :revision
-                """, parameters(identity).addValue("revision", revision).addValue("capacity", capacity)) == 1;
+                """.formatted(applied),
+                parameters(identity).addValue("revision", revision).addValue("capacity", capacity)) == 1;
     }
 
     @Override
     public boolean recordSettingsApplyFailure(Identity identity, long revision) {
+        String failed = dialect == RuntimePersistenceDialect.H2
+                ? """
+                    CAST(JSON_OBJECT('schema_version' VALUE 1, 'revision' VALUE CAST(:revision AS bigint),
+                        'failed_at' VALUE clock_timestamp(), 'error' VALUE 'SETTINGS_APPLY_FAILED') AS VARCHAR)
+                    """
+                : """
+                    jsonb_build_object('schema_version', 1, 'revision', CAST(:revision AS bigint),
+                        'failed_at', clock_timestamp(), 'error', 'SETTINGS_APPLY_FAILED')::text
+                    """;
         return jdbc.update("""
-                UPDATE run_workers SET settings_apply_json = jsonb_build_object('schema_version', 1,
-                    'revision', CAST(:revision AS bigint), 'failed_at', clock_timestamp(),
-                    'error', 'SETTINGS_APPLY_FAILED')::text
+                UPDATE run_workers SET settings_apply_json = %s
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId
                     AND settings_apply_json IS DISTINCT FROM :quarantineMarker
                     AND settings_applied_revision < :revision
-                """, parameters(identity).addValue("revision", revision)) == 1;
+                """.formatted(failed), parameters(identity).addValue("revision", revision)) == 1;
     }
 
     @Override
@@ -150,11 +171,11 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                 SELECT worker_id, incarnation_id, last_heartbeat_at
                 FROM run_workers
                 WHERE state = 'READY'
-                    AND last_heartbeat_at <= statement_timestamp() - (:timeoutMillis * interval '1 millisecond')
+                    AND last_heartbeat_at <= %s
                     %s
                 ORDER BY worker_id
                 LIMIT :limit
-                """.formatted(cursor), parameters, (row, index) -> new Heartbeat(
+                """.formatted(heartbeatCutoff("statement_timestamp()"), cursor), parameters, (row, index) -> new Heartbeat(
                 new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class)),
                 row.getObject("last_heartbeat_at", OffsetDateTime.class).toInstant()));
     }
@@ -166,8 +187,8 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                 UPDATE run_workers SET state = 'UNREACHABLE', schedule_leader = false
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId AND state = 'READY'
                     AND last_heartbeat_at = :observedHeartbeat
-                    AND last_heartbeat_at <= clock_timestamp() - (:timeoutMillis * interval '1 millisecond')
-                """, parameters(identity)
+                    AND last_heartbeat_at <= %s
+                """.formatted(heartbeatCutoff("clock_timestamp()")), parameters(identity)
                 .addValue("observedHeartbeat", observedHeartbeat.atOffset(ZoneOffset.UTC))
                 .addValue("timeoutMillis", timeoutMillis)) == 1;
     }
@@ -181,8 +202,8 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                 SELECT worker_id FROM run_workers
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId
                     AND settings_apply_json IS DISTINCT FROM :quarantineMarker
-                FOR SHARE
-                """, parameters(identity), String.class).isEmpty();
+                %s
+                """.formatted(dialect.shareLock()), parameters(identity), String.class).isEmpty();
     }
 
     @Override
@@ -198,8 +219,8 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                 SELECT worker_id, incarnation_id FROM run_workers
                 WHERE worker_id IN (:workers) AND state = 'READY'
                     AND settings_apply_json IS DISTINCT FROM :quarantineMarker
-                ORDER BY worker_id FOR SHARE
-                """, Map.of("workers", workers, "quarantineMarker", QUARANTINE_MARKER),
+                ORDER BY worker_id %s
+                """.formatted(dialect.shareLock()), Map.of("workers", workers, "quarantineMarker", QUARANTINE_MARKER),
                 (row, index) -> new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class)));
         return Set.copyOf(locked).equals(identities);
     }
@@ -220,9 +241,10 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                 SELECT worker_id, incarnation_id FROM run_workers
                 WHERE worker_id IN (:lockedIds) AND state = 'READY' AND capacity > 0
                     AND execution_profile_key = :profile AND settings_applied_revision = :revision
-                    AND last_heartbeat_at > clock_timestamp() - (:timeoutMillis * interval '1 millisecond')
+                    AND last_heartbeat_at > %s
                 ORDER BY worker_id
-                """, Map.of("lockedIds", lockedIds, "profile", executionProfileKey,
+                """.formatted(heartbeatCutoff("clock_timestamp()")),
+                Map.of("lockedIds", lockedIds, "profile", executionProfileKey,
                         "revision", settingsRevision, "timeoutMillis", timeoutMillis),
                 (row, index) -> new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class)));
     }
@@ -238,11 +260,12 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
         var candidates = jdbc.query("""
                 SELECT worker_id, incarnation_id, schedule_leader FROM run_workers
                 WHERE worker_id IN (:lockedIds) AND state = 'READY'
-                    AND last_heartbeat_at > statement_timestamp() - (:timeoutMillis * interval '1 millisecond')
+                    AND last_heartbeat_at > %s
                 ORDER BY schedule_leader DESC, worker_id
-                """, Map.of("lockedIds", lockedIds, "timeoutMillis", timeoutMillis(timeout)), (row, index) ->
-                new ScheduleCandidate(new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class)),
-                        row.getBoolean("schedule_leader")));
+                """.formatted(heartbeatCutoff("statement_timestamp()")),
+                Map.of("lockedIds", lockedIds, "timeoutMillis", timeoutMillis(timeout)), (row, index) ->
+                        new ScheduleCandidate(new Identity(row.getString("worker_id"),
+                                row.getObject("incarnation_id", UUID.class)), row.getBoolean("schedule_leader")));
         if (candidates.stream().noneMatch(candidate -> candidate.identity().equals(identity))) {
             return false;
         }
@@ -269,8 +292,9 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                 SELECT EXISTS (SELECT 1 FROM run_workers
                     WHERE worker_id = :workerId AND incarnation_id = :incarnationId
                         AND state = 'READY' AND schedule_leader
-                        AND last_heartbeat_at > clock_timestamp() - (:timeoutMillis * interval '1 millisecond'))
-                """, parameters(identity).addValue("timeoutMillis", timeoutMillis(timeout)), Boolean.class));
+                        AND last_heartbeat_at > %s)
+                """.formatted(heartbeatCutoff("clock_timestamp()")),
+                parameters(identity).addValue("timeoutMillis", timeoutMillis(timeout)), Boolean.class));
     }
 
     @Override
@@ -278,7 +302,26 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Schedule leadership requires a transaction");
         }
-        jdbc.query("SELECT pg_advisory_xact_lock(:lockId)", Map.of("lockId", SCHEDULE_LEADER_LOCK), row -> {});
+        lockRegistry(jdbc, dialect, RegistryLock.SCHEDULE_LEADER);
+    }
+
+    enum RegistryLock {
+        SCHEDULE_LEADER(0x484753444C43534CL), CATALOG_OWNER(0x484753444C434154L);
+
+        private final long postgresId;
+
+        RegistryLock(long postgresId) {
+            this.postgresId = postgresId;
+        }
+    }
+
+    static void lockRegistry(NamedParameterJdbcTemplate jdbc, RuntimePersistenceDialect dialect, RegistryLock lock) {
+        if (dialect == RuntimePersistenceDialect.H2) {
+            jdbc.queryForObject("SELECT lock_name FROM worker_runtime_locks WHERE lock_name = :name FOR UPDATE",
+                    Map.of("name", lock.name()), String.class);
+        } else {
+            jdbc.query("SELECT pg_advisory_xact_lock(:lockId)", Map.of("lockId", lock.postgresId), row -> {});
+        }
     }
 
     private List<String> lockWorkersInOrder() {
@@ -296,7 +339,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
             throw new IllegalStateException("Catalog ownership requires a transaction");
         }
         // A separate statement observes the preceding claimant's commit after taking this lock.
-        jdbc.query("SELECT pg_advisory_xact_lock(:lockId)", Map.of("lockId", CATALOG_OWNER_LOCK), row -> {});
+        lockRegistry(jdbc, dialect, RegistryLock.CATALOG_OWNER);
         jdbc.update("""
                 UPDATE run_workers SET catalog_owner = true
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId AND state = 'READY'
@@ -308,13 +351,19 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     public Optional<Registration> findReadyCatalogOwner(Duration timeout) {
         return jdbc.query("""
                 SELECT worker_id, incarnation_id, endpoint_uri, workspace_root, execution_profile_key, capacity, workspace_binding_id
-                FROM run_workers WHERE catalog_owner AND state = 'READY'
-                    AND last_heartbeat_at > clock_timestamp() - (:timeoutMillis * interval '1 millisecond')
-                """, Map.of("timeoutMillis", timeoutMillis(timeout)), (row, index) -> new Registration(
+                FROM run_workers WHERE catalog_owner AND state = 'READY' AND last_heartbeat_at > %s
+                """.formatted(heartbeatCutoff("clock_timestamp()")),
+                Map.of("timeoutMillis", timeoutMillis(timeout)), (row, index) -> new Registration(
                 new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class)),
                 URI.create(row.getString("endpoint_uri")), row.getString("workspace_root"),
                 row.getString("execution_profile_key"), row.getInt("capacity"),
                 row.getObject("workspace_binding_id", UUID.class))).stream().findFirst();
+    }
+
+    private String heartbeatCutoff(String postgresClock) {
+        return dialect == RuntimePersistenceDialect.H2
+                ? "DATEADD('MILLISECOND', -CAST(:timeoutMillis AS bigint), clock_timestamp())"
+                : postgresClock + " - (:timeoutMillis * interval '1 millisecond')";
     }
 
     @Override

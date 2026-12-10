@@ -85,4 +85,5 @@ COPY --from=process-supervisor-builder --chown=0:0 \
 ENV HGSDLC_APPLICATION_ROLE=worker
 
 # Keep the combined runtime as the default for existing builds.
-FROM agent-runtime AS runtime
+FROM worker-runtime AS runtime
+ENV HGSDLC_APPLICATION_ROLE=standalone

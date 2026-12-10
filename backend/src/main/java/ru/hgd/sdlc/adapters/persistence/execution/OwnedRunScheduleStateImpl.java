@@ -1,10 +1,12 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
+import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunScheduleState;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
 import java.sql.Types;
 import java.time.Instant;
@@ -15,12 +17,14 @@ import java.util.Map;
 import java.util.UUID;
 
 @Repository
-@ConditionalOnProperty(name = "hgsdlc.worker.schema-v2.enabled", havingValue = "true")
+@Conditional(WorkerExecutionMode.V2Schema.class)
 public class OwnedRunScheduleStateImpl implements OwnedRunScheduleState {
     private final NamedParameterJdbcTemplate jdbc;
+    private final RuntimePersistenceDialect dialect;
 
     public OwnedRunScheduleStateImpl(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
+        dialect = RuntimePersistenceDialect.from(jdbc.getJdbcTemplate());
     }
 
     @Override
@@ -30,13 +34,16 @@ public class OwnedRunScheduleStateImpl implements OwnedRunScheduleState {
 
     @Override
     public List<UUID> dueIds(Instant now, UUID cursor, int limit) {
+        var utc = now.atOffset(ZoneOffset.UTC);
+        boolean h2 = dialect == RuntimePersistenceDialect.H2;
+        String cutoff = h2 ? ":now" : "(:now AT TIME ZONE 'UTC')";
         return jdbc.queryForList("""
                 SELECT id FROM run_schedules
-                WHERE status = 'ACTIVE' AND (next_fire_at <= (:now AT TIME ZONE 'UTC') OR pending_fire_at IS NOT NULL)
+                WHERE status = 'ACTIVE' AND (next_fire_at <= %s OR pending_fire_at IS NOT NULL)
                     AND (:cursor IS NULL OR id > :cursor)
                 ORDER BY id LIMIT :limit
-                """, new MapSqlParameterSource()
-                .addValue("now", now.atOffset(ZoneOffset.UTC))
+                """.formatted(cutoff), new MapSqlParameterSource()
+                .addValue("now", h2 ? utc.toLocalDateTime() : utc)
                 .addValue("cursor", cursor, Types.OTHER, "uuid")
                 .addValue("limit", limit), UUID.class);
     }

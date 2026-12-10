@@ -10,6 +10,8 @@ import java.util.Set;
 import java.util.UUID;
 
 public interface WorkerRegistryRepository {
+    String LEGACY_HISTORY_OWNER = "_internal.worker_v1_history";
+
     enum State {
         STARTING, READY, DRAINING, UNREACHABLE
     }

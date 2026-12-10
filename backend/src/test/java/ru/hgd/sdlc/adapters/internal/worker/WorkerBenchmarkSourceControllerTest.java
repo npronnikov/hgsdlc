@@ -146,7 +146,7 @@ class WorkerBenchmarkSourceControllerTest {
         var context = new AnnotationConfigWebApplicationContext();
         context.setServletContext(new MockServletContext());
         TestPropertyValues.of("hgsdlc.application.role=" + role,
-                "hgsdlc.worker.schema-v2.enabled=" + schemaV2).applyTo(context);
+                "hgsdlc.test.worker-fixture=" + (schemaV2 ? "v2" : "legacy")).applyTo(context);
         context.register(WebConfiguration.class);
         context.refresh();
         return context;

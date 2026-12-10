@@ -71,7 +71,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.application.role=api", "hgsdlc.worker.enabled=true",
+        "hgsdlc.application.role=api", "hgsdlc.test.worker-fixture=foundation",
         "hgsdlc.worker.model-catalog.enabled=true", "hgsdlc.worker.execution-profile-key=local"
 })
 class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
@@ -420,7 +420,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
                         "--spring.datasource.username=" + POSTGRES.getUsername(),
                         "--spring.datasource.password=" + POSTGRES.getPassword(),
                         "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
-                        "--hgsdlc.application.role=api", "--hgsdlc.worker.enabled=true",
+                        "--hgsdlc.application.role=api", "--hgsdlc.test.worker-fixture=foundation",
                         "--hgsdlc.worker.execution-profile-key=local", "--hgsdlc.worker.model-catalog.enabled=true");
     }
 
@@ -488,7 +488,7 @@ class WorkerModelCatalogPostgresTest extends RuntimeIntegrationTestBase {
                         "--spring.datasource.username=" + POSTGRES.getUsername(),
                         "--spring.datasource.password=" + POSTGRES.getPassword(),
                         "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
-                        "--hgsdlc.application.role=standalone", "--hgsdlc.worker.enabled=true",
+                        "--hgsdlc.application.role=standalone", "--hgsdlc.test.worker-fixture=foundation",
                         "--hgsdlc.worker.id=model-catalog-worker", "--hgsdlc.worker.execution-profile-key=local",
                         "--hgsdlc.worker.model-catalog.enabled=true", "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port,
                         "--hgsdlc.worker.workspace-root=" + root, "--hgsdlc.worker.workspace-volume-id=" + volume);

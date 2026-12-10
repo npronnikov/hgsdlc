@@ -3,7 +3,6 @@ package ru.hgd.sdlc.bootstrap;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.jna.Platform;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
@@ -21,6 +20,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -38,12 +38,12 @@ class WorkerProcessConfiguration {
     private static final Set<WorkerWorkspaceLease> JVM_LEASES = ConcurrentHashMap.newKeySet();
 
     @Bean
-    @ConditionalOnProperty(name = "hgsdlc.worker.enabled", havingValue = "true")
+    @Conditional(WorkerExecutionMode.Managed.class)
     @DependsOnDatabaseInitialization
     WorkerProcessResources workerProcessResources(
-            @Value("${hgsdlc.worker.id}") String workerId,
-            @Value("${hgsdlc.worker.workspace-root}") String workspaceRoot,
-            @Value("${hgsdlc.worker.workspace-volume-id}") UUID volumeId,
+            @Value("${hgsdlc.worker.id:}") String configuredWorkerId,
+            @Value("${hgsdlc.worker.workspace-root:}") String configuredWorkspaceRoot,
+            @Value("${hgsdlc.worker.workspace-volume-id:}") UUID configuredVolumeId,
             @Value("${hgsdlc.worker.process-cgroup:}") String delegatedCgroup,
             @Value("${hgsdlc.process-supervisor.path:}") String supervisorPath,
             @Value("${hgsdlc.process-supervisor.control-root:}") String controlRoot,
@@ -51,8 +51,32 @@ class WorkerProcessConfiguration {
             @Value("${hgsdlc.worker.startup-binding-required:false}") boolean startupBindingRequired,
             @Value("${hgsdlc.worker.startup-binding-pod-uid:}") String startupBindingPodUid,
             ObjectMapper mapper, Environment environment, WorkerRegistryRepository registry) throws IOException, InterruptedException {
+        var role = ApplicationRole.read(environment);
+        String workerId = configuredWorkerId;
+        if (workerId.isBlank()) {
+            if (role != ApplicationRole.STANDALONE) {
+                throw new IllegalStateException("Set hgsdlc.worker.id for the worker role");
+            }
+            workerId = environment.getRequiredProperty("hgsdlc.worker.standalone-id");
+        }
+        if (WorkerRegistryRepository.LEGACY_HISTORY_OWNER.equals(workerId)) {
+            throw new IllegalArgumentException("The configured worker ID is reserved for records migrated from Worker v1");
+        }
+        String workspaceRoot = role == ApplicationRole.STANDALONE && configuredWorkspaceRoot.isBlank()
+                ? environment.getRequiredProperty("hgsdlc.worker.standalone-workspace-root") : configuredWorkspaceRoot;
+        if (workspaceRoot.isBlank()) {
+            throw new IllegalStateException("Set hgsdlc.worker.workspace-root");
+        }
+        var mount = Path.of(workspaceRoot);
+        UUID volumeId = configuredVolumeId;
+        if (volumeId == null) {
+            if (role != ApplicationRole.STANDALONE) {
+                throw new IllegalStateException("Set hgsdlc.worker.workspace-volume-id for the worker role");
+            }
+            volumeId = WorkerWorkspaceLease.standaloneVolumeId(mount, registry.findByWorkerId(workerId).isEmpty());
+        }
         var identity = new Identity(workerId, UUID.randomUUID());
-        var root = Path.of(workspaceRoot).toRealPath();
+        var root = mount.toRealPath();
         var lease = WorkerWorkspaceLease.acquire(root, volumeId, identity.workerId());
         try {
             var incumbent = registry.findByWorkerId(workerId).orElse(null);
@@ -75,7 +99,7 @@ class WorkerProcessConfiguration {
             if (recycle == null && fence != null && !fence.unresolvedGenerations().isEmpty()) {
                 throw new IllegalStateException("Process adapter cannot bypass an unresolved supervisor generation");
             }
-            var platform = openPlatform(ApplicationRole.read(environment), delegatedCgroup, supervisorPath,
+            var platform = openPlatform(role, delegatedCgroup, supervisorPath,
                     controlRoot, root, lease, tickets, mapper, recycle);
             var processes = new WorkerRunProcesses(lease, volumeId, identity,
                     new ManagedProcessController(tickets, platform), recycle == null ? null : fence, recycle);
@@ -94,13 +118,13 @@ class WorkerProcessConfiguration {
     }
 
     @Bean
-    @ConditionalOnProperty(name = "hgsdlc.worker.enabled", havingValue = "true")
+    @Conditional(WorkerExecutionMode.Managed.class)
     WorkerRunProcesses workerRunProcesses(WorkerProcessResources resources) {
         return resources.processes();
     }
 
     @Bean
-    @ConditionalOnProperty(name = "hgsdlc.worker.enabled", havingValue = "true")
+    @Conditional(WorkerExecutionMode.Managed.class)
     RunActivityRegistry workerRunActivities(WorkerRunProcesses processes) {
         return processes.activities();
     }

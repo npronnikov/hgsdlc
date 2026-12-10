@@ -73,7 +73,7 @@ import static org.mockito.Mockito.when;
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 @SpringBootTest(classes = HgdSdlcApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {"server.address=127.0.0.1", "hgsdlc.application.role=api", "hgsdlc.worker.enabled=true",
+        properties = {"server.address=127.0.0.1", "hgsdlc.application.role=api", "hgsdlc.test.worker-fixture=foundation",
                 "hgsdlc.worker.execution-profile-key=catalog-owner"})
 class WorkerCatalogOwnershipPostgresTest extends RuntimeIntegrationTestBase {
     private static final String SCHEMA = "classpath:db/changelog/test-worker-execution-v2-schema.yaml";
@@ -324,7 +324,7 @@ class WorkerCatalogOwnershipPostgresTest extends RuntimeIntegrationTestBase {
                         "--spring.datasource.username=" + POSTGRES.getUsername(),
                         "--spring.datasource.password=" + POSTGRES.getPassword(),
                         "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
-                        "--hgsdlc.application.role=api", "--hgsdlc.worker.enabled=true",
+                        "--hgsdlc.application.role=api", "--hgsdlc.test.worker-fixture=foundation",
                         "--hgsdlc.worker.execution-profile-key=catalog-owner");
     }
 
@@ -371,7 +371,7 @@ class WorkerCatalogOwnershipPostgresTest extends RuntimeIntegrationTestBase {
                             "--spring.datasource.username=" + POSTGRES.getUsername(),
                             "--spring.datasource.password=" + POSTGRES.getPassword(),
                             "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
-                            "--hgsdlc.application.role=worker", "--hgsdlc.worker.enabled=true",
+                            "--hgsdlc.application.role=worker", "--hgsdlc.test.worker-fixture=foundation",
                             "--server.forward-headers-strategy=none",
                             "--publication.pr-poll-initial-delay-ms=3600000",
                             "--hgsdlc.worker.execution-profile-key=catalog-owner",

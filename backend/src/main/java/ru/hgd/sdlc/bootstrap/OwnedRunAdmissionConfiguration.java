@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.bootstrap;
 
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Condition;
 import org.springframework.context.annotation.ConditionContext;
@@ -13,11 +12,11 @@ import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException
 import ru.hgd.sdlc.application.execution.service.OwnedGateAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.execution.service.WorkerRuntimeSchedule;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(name = "hgsdlc.worker.enabled", havingValue = "true")
-@Conditional(OwnedRunAdmissionConfiguration.AdmissionRole.class)
+@Conditional({WorkerExecutionMode.Managed.class, OwnedRunAdmissionConfiguration.AdmissionRole.class})
 @Import({OwnedRunAdmission.class, OwnedGateAdmission.class})
 class OwnedRunAdmissionConfiguration {
     @Bean
@@ -37,7 +36,7 @@ class OwnedRunAdmissionConfiguration {
         public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
             var environment = context.getEnvironment();
             return ApplicationRole.read(environment) != ApplicationRole.WORKER
-                    || environment.getProperty("hgsdlc.worker.schema-v2.enabled", Boolean.class, false);
+                    || WorkerExecutionMode.from(environment).schemaV2();
         }
     }
 }

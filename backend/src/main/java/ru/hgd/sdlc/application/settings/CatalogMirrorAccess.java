@@ -10,6 +10,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRuntimeSchedule;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -34,7 +35,7 @@ public class CatalogMirrorAccess {
     public CatalogMirrorAccess(WorkerRegistryRepository registry, SystemSettingStore settings,
             ObjectProvider<WorkerRegistrationSession> registrations, ObjectProvider<RunActivityRegistry> activities,
             @Value("${hgsdlc.application.role:standalone}") String role,
-            @Value("${hgsdlc.worker.enabled:false}") boolean managed,
+            @Value(WorkerExecutionMode.MANAGED_EXPRESSION) boolean managed,
             Optional<CatalogMirrorCleanup> cleanup) {
         this.registry = registry;
         this.settings = settings;

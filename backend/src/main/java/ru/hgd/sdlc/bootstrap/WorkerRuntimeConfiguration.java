@@ -14,6 +14,7 @@ import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
+import org.springframework.core.env.Environment;
 import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.scheduling.config.ScheduledTaskRegistrar;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
@@ -37,6 +38,7 @@ import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.service.WorkerRuntimeSchedule;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWorker;
 import ru.hgd.sdlc.application.settings.ExecutionSettingsRevisions;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
@@ -55,8 +57,7 @@ import java.util.concurrent.TimeUnit;
 
 
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(name = "hgsdlc.worker.enabled", havingValue = "true")
-@Conditional(WorkerRuntimeConfiguration.RuntimeRole.class)
+@Conditional({WorkerExecutionMode.Managed.class, WorkerRuntimeConfiguration.RuntimeRole.class})
 @Import(OwnedRunStopService.class)
 class WorkerRuntimeConfiguration {
     @Value("${runtime.external-gate.dispatch-interval-ms:5000}")
@@ -67,9 +68,16 @@ class WorkerRuntimeConfiguration {
 
     @Bean
     WorkerRegistrationSession workerRegistrationSession(WorkerProcessResources resources,
-            @Value("${hgsdlc.worker.endpoint}") URI endpoint,
+            @Value("${hgsdlc.worker.endpoint:}") URI configuredEndpoint,
             @Value("${hgsdlc.worker.execution-profile-key}") String executionProfile,
-            WorkerRegistryRepository registry) {
+            WorkerRegistryRepository registry, Environment environment) {
+        URI endpoint = configuredEndpoint;
+        if (endpoint == null || endpoint.toString().isEmpty()) {
+            if (ApplicationRole.read(environment) != ApplicationRole.STANDALONE) {
+                throw new IllegalStateException("Set hgsdlc.worker.endpoint for the worker role");
+            }
+            endpoint = environment.getRequiredProperty("hgsdlc.worker.standalone-endpoint", URI.class);
+        }
         return new WorkerRegistrationSession(resources.processes().identity(), endpoint, resources.root().toString(),
                 executionProfile, registry, () -> 0,
                 () -> resources.lease().verifyMountedVolume() && !resources.processes().isQuarantined(),

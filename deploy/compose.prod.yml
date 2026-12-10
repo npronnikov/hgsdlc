@@ -22,11 +22,16 @@ services:
   backend:
     image: ${BACKEND_IMAGE_REPO}:${BACKEND_TAG}
     restart: unless-stopped
+    stop_grace_period: 60s
     depends_on:
       postgres:
         condition: service_healthy
     environment:
       SPRING_PROFILES_ACTIVE: prod
+      HGSDLC_APPLICATION_ROLE: standalone
+      HGSDLC_WORKER_ID: ${HGSDLC_WORKER_ID:-}
+      HGSDLC_WORKER_WORKSPACE_ROOT: /tmp/workspace
+      HGSDLC_WORKER_WORKSPACE_VOLUME_ID: ${HGSDLC_WORKER_WORKSPACE_VOLUME_ID:-}
       AUTH_INITIALIZATION_MODE: bootstrap
       DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
       DB_USERNAME: ${POSTGRES_USER}
@@ -55,7 +60,7 @@ services:
       - ${QWEN_SETTINGS_FILE}:/home/app/.qwen/settings.json:ro
       - ${WORKSPACE_HOST_PATH:-/opt/hgsdlc/workspace}:/tmp/workspace
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/actuator/health >/dev/null || exit 1"]
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/actuator/health/readiness >/dev/null || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 10

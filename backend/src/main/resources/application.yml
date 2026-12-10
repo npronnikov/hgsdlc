@@ -1,6 +1,15 @@
 server:
   port: 8080
 
+hgsdlc:
+  worker:
+    id: ${HGSDLC_WORKER_ID:}
+    standalone-id: worker_solo
+    standalone-endpoint: http://127.0.0.1:${server.port}
+    workspace-root: ${HGSDLC_WORKER_WORKSPACE_ROOT:}
+    workspace-volume-id: ${HGSDLC_WORKER_WORKSPACE_VOLUME_ID:}
+    standalone-workspace-root: /tmp/workspace
+    execution-profile-key: ${HGSDLC_WORKER_EXECUTION_PROFILE_KEY:default}
 
 spring:
   application:
@@ -37,8 +46,6 @@ spring:
     open-in-view: false
   liquibase:
     enabled: true
-    change-log: classpath:db/changelog/db.changelog-master.yaml
-    drop-first: ${DB_RESET:false}
   h2:
     console:
       enabled: false

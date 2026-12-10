@@ -44,7 +44,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
-        "hgsdlc.worker.enabled=true", "hgsdlc.worker.id=standalone-test",
+        "hgsdlc.test.worker-fixture=v2",
         "hgsdlc.worker.execution-profile-key=local", "hgsdlc.worker.endpoint=http://127.0.0.1:8080"
 })
 class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
@@ -59,11 +59,10 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) throws IOException {
         Files.writeString(volume.resolve(".hgsdlc-volume-id"), VOLUME_ID.toString());
+        WorkerSchemaTestDatabase.migrate(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
-        registry.add("spring.liquibase.change-log",
-                () -> "classpath:db/changelog/test-worker-execution-v2-schema.yaml");
         registry.add("hgsdlc.worker.workspace-root", volume::toString);
         registry.add("hgsdlc.worker.workspace-volume-id", VOLUME_ID::toString);
     }
@@ -81,9 +80,13 @@ class OwnedStandaloneRuntimePostgresTest extends RuntimeIntegrationTestBase {
     void publicLaunchAndStopUseTheEmbeddedOwnerAndManagedProcess() throws Exception {
         assertThat(context.getBeansOfType(RuntimeRecoveryInitializer.class)).isEmpty();
         assertThat(context.getBeansOfType(AcpCapacityScheduler.class)).isEmpty();
-        assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).isEmpty();
-        assertThat(context.getBeansOfType(RunWorkspaceCleanupJob.class)).isEmpty();
+        assertThat(context.getBeansOfType(RunScheduleDispatchJob.class)).hasSize(1);
+        assertThat(context.getBeansOfType(RunWorkspaceCleanupJob.class))
+                .containsOnlyKeys("ownedRunWorkspaceCleanupJob");
         var identity = resources.processes().identity();
+        assertThat(identity.workerId()).isEqualTo("worker_solo");
+        assertThat(jdbcTemplate.queryForList("SELECT worker_id FROM run_workers", String.class))
+                .containsExactly("worker_solo");
         assertThat(registry.findByWorkerId(identity.workerId()).orElseThrow().state()).isEqualTo(State.READY);
         var remote = initGitRemoteRepoOnce().toUri().toString();
         configureRuntime(volume, remote);

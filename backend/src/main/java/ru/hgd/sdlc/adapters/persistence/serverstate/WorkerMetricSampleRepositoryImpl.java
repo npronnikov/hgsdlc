@@ -4,6 +4,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory;
@@ -39,6 +41,7 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricSampleRepos
             row.getObject("incarnation_id", UUID.class), row.getBoolean("online"));
 
     private final JdbcTemplate jdbc;
+    private final RuntimePersistenceDialect dialect;
     private final Supplier<Identity> localWorker;
     private final Supplier<Duration> heartbeatTimeout;
     private final BooleanSupplier lockRetentionLeader;
@@ -46,6 +49,7 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricSampleRepos
     public WorkerMetricSampleRepositoryImpl(JdbcTemplate jdbc, Supplier<Identity> localWorker,
             Supplier<Duration> heartbeatTimeout, BooleanSupplier lockRetentionLeader) {
         this.jdbc = jdbc;
+        dialect = RuntimePersistenceDialect.from(jdbc);
         this.localWorker = localWorker;
         this.heartbeatTimeout = heartbeatTimeout;
         this.lockRetentionLeader = lockRetentionLeader;
@@ -66,8 +70,8 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricSampleRepos
         var heartbeat = jdbc.queryForList("""
                 SELECT last_heartbeat_at FROM run_workers
                 WHERE worker_id = ? AND incarnation_id = ? AND state IN ('READY', 'DRAINING')
-                FOR SHARE
-                """, OffsetDateTime.class, worker.workerId(), worker.incarnationId());
+                %s
+                """.formatted(dialect.shareLock()), OffsetDateTime.class, worker.workerId(), worker.incarnationId());
         if (heartbeat.isEmpty()) {
             return sample;
         }
@@ -134,12 +138,16 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricSampleRepos
     @Override
     @Transactional(readOnly = true)
     public List<Worker> findWorkers() {
-        return jdbc.query(WORKER_QUERY + " ORDER BY worker_id", WORKER, heartbeatCutoff());
+        return jdbc.query(WORKER_QUERY + " WHERE worker_id <> ? ORDER BY worker_id", WORKER, heartbeatCutoff(),
+                WorkerRegistryRepository.LEGACY_HISTORY_OWNER);
     }
 
     @Override
     @Transactional(readOnly = true)
     public Optional<Worker> findWorker(String workerId) {
+        if (WorkerRegistryRepository.LEGACY_HISTORY_OWNER.equals(workerId)) {
+            return Optional.empty();
+        }
         return jdbc.query(WORKER_QUERY + " WHERE worker_id = ?", WORKER, heartbeatCutoff(), workerId)
                 .stream().findFirst();
     }
@@ -151,8 +159,9 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricSampleRepos
                 SELECT w.worker_id, w.capacity,
                     (SELECT count(*) FROM runs r WHERE r.worker_id = w.worker_id AND r.status = 'RUNNING') AS running
                 FROM run_workers w
+                WHERE w.worker_id <> ?
                 """, (row, index) -> new WorkerLoad(row.getString("worker_id"), 0,
-                        row.getLong("running"), row.getInt("capacity")));
+                        row.getLong("running"), row.getInt("capacity")), WorkerRegistryRepository.LEGACY_HISTORY_OWNER);
     }
 
     private OffsetDateTime heartbeatCutoff() {

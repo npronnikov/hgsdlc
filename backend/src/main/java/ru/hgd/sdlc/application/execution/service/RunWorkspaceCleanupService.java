@@ -19,6 +19,7 @@ import ru.hgd.sdlc.application.execution.support.FailureSnapshotGitService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
@@ -74,7 +75,7 @@ public class RunWorkspaceCleanupService {
     private OwnedRunWorkspaceRetention ownedRetention;
 
     @Autowired
-    void configureOwnedRetention(@Value("${hgsdlc.worker.schema-v2.enabled:false}") boolean ownerScoped,
+    void configureOwnedRetention(@Value(WorkerExecutionMode.V2_EXPRESSION) boolean ownerScoped,
             ObjectProvider<OwnedRunWorkspaceRetention> retention) {
         this.ownerScoped = ownerScoped;
         this.ownedRetention = retention.getIfAvailable();

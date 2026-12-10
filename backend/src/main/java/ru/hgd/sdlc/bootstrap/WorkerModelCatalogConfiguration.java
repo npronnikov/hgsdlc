@@ -18,13 +18,15 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.service.SharedWorkerModelCatalog;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.ExecutionModelProfiles;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 
 import java.time.Duration;
 
 @Configuration(proxyBeanMethods = false)
-@ConditionalOnProperty(name = {"hgsdlc.worker.enabled", "hgsdlc.worker.model-catalog.enabled"}, havingValue = "true")
+@Conditional(WorkerExecutionMode.Managed.class)
+@ConditionalOnProperty(name = "hgsdlc.worker.model-catalog.enabled", havingValue = "true")
 class WorkerModelCatalogConfiguration {
     @Bean
     ExecutionModelProfiles executionModelProfiles(SystemSettingStore settings, ObjectMapper mapper,

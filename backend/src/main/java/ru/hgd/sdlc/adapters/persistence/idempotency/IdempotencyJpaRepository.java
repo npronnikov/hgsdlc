@@ -11,13 +11,23 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface IdempotencyJpaRepository extends JpaRepository<IdempotencyRecord, UUID> {
-    @Modifying
-    @Query(value = """
+    String INSERT_RESERVATION = """
             INSERT INTO idempotency_keys (id, idempotency_key, scope, request_hash, created_at)
             VALUES (:id, :idempotencyKey, :scope, :requestHash, :createdAt)
-            ON CONFLICT (idempotency_key, scope) DO NOTHING
-            """, nativeQuery = true)
+            """;
+
+    @Modifying
+    @Query(value = INSERT_RESERVATION + "ON CONFLICT (idempotency_key, scope) DO NOTHING", nativeQuery = true)
     int insertReservation(
+            @Param("id") UUID id,
+            @Param("idempotencyKey") String idempotencyKey,
+            @Param("scope") String scope,
+            @Param("requestHash") String requestHash,
+            @Param("createdAt") Instant createdAt);
+
+    @Modifying
+    @Query(value = INSERT_RESERVATION + "ON CONFLICT DO NOTHING", nativeQuery = true)
+    int insertReservationH2(
             @Param("id") UUID id,
             @Param("idempotencyKey") String idempotencyKey,
             @Param("scope") String scope,

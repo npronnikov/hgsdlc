@@ -12,6 +12,7 @@ import org.springframework.beans.factory.annotation.Value;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -78,7 +79,7 @@ public class AssistantAcpSessionStore {
     private AssistantConversationRepository conversations;
     @Autowired
     private ObjectProvider<RunActivityRegistry> activities;
-    @Value("${hgsdlc.worker.schema-v2.enabled:false}")
+    @Value(WorkerExecutionMode.V2_EXPRESSION)
     private boolean ownedWorkspace;
 
     private final Map<String, Session> sessions = new ConcurrentHashMap<>();

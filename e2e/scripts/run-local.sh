@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
 # Единый скрипт локального запуска e2e (Playwright) на изолированных портах.
-# Поднимает стенд (backend H2, профиль e2e — активирует заглушку claude-агента —
-# + frontend vite preview с прокси /api), ждёт готовности, запускает Playwright,
-# останавливает стенд. Несколько --instance идут параллельно без конфликтов по портам/файлам.
+# Запускает standalone на профиле e2e с временной H2 и frontend preview,
+# ждёт миграций и готовности, запускает Playwright и останавливает стенд.
+# Несколько --instance идут параллельно без конфликтов по портам и файлам.
 #
 # Примеры:
 #   e2e/scripts/run-local.sh                        # be :18080, fe :14173
@@ -14,7 +14,7 @@
 #
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 E2E_DIR="$(dirname "$SCRIPT_DIR")"
 REPO_ROOT="$(dirname "$E2E_DIR")"
 
@@ -27,11 +27,12 @@ SKIP_BUILD=0
 SKIP_BACKEND=0
 SKIP_FRONTEND=0
 KEEP_UP=0
+STAND_READY=0
 PW_ARGS=()
 
 usage() {
   cat <<'EOF'
-run-local.sh — изолированный стенд e2e (backend H2, профиль e2e + vite preview) + Playwright.
+run-local.sh — standalone e2e с файловой H2, vite preview и Playwright.
 
 Использование:
   e2e/scripts/run-local.sh [опции] [-- <аргументы playwright>]
@@ -90,27 +91,25 @@ fi
 
 RUN_DIR="$E2E_DIR/.run/inst-$INSTANCE"
 mkdir -p "$RUN_DIR/test-results" "$RUN_DIR/report"
+STAND_DIR=""
 WORKSPACE_ROOT=""
-if [[ "$SKIP_BACKEND" -eq 0 ]]; then
-  WORKSPACE_ROOT="$(mktemp -d "$RUN_DIR/workspace.XXXXXX")"
-fi
 
 BACKEND_URL="http://127.0.0.1:$BACKEND_PORT"
 FRONTEND_URL="http://127.0.0.1:$FRONTEND_PORT"
 
-# JAVA_HOME: на этой машине java на PATH — системная заглушка macOS (открывает установщик);
-# gradlew без JAVA_HOME подхватит её и завершится с ошибкой. Если JAVA_HOME уже задан —
-# используем его, иначе берём homebrew JDK 21.
-if [[ -z "${JAVA_HOME:-}" ]]; then
-  export JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
+HOST_OS="$(uname -s)"
+if [[ -z "${JAVA_HOME:-}" && "$HOST_OS" == Darwin ]]; then
+  JAVA_HOME="$(/usr/libexec/java_home -F -v 21 2>/dev/null || true)"
+  if [[ -n "$JAVA_HOME" ]]; then
+    export JAVA_HOME
+  fi
 fi
 
 echo "=== e2e stand [instance $INSTANCE] ==="
 echo "  backend : $BACKEND_URL  (profile e2e)"
 echo "  frontend: $FRONTEND_URL"
 echo "  run dir : $RUN_DIR"
-[[ -n "$WORKSPACE_ROOT" ]] && echo "  workspace: $WORKSPACE_ROOT"
-echo "  java    : $JAVA_HOME"
+echo "  java    : ${JAVA_HOME:-java из PATH}"
 
 PIDS=()
 
@@ -124,7 +123,7 @@ kill_tree() {
 
 cleanup() {
   local code=$?
-  if [[ "$KEEP_UP" -eq 1 ]]; then
+  if [[ "$KEEP_UP" -eq 1 && "$STAND_READY" -eq 1 ]]; then
     echo "--- --keep-up: стенд оставлен запущенным (backend :$BACKEND_PORT, frontend :$FRONTEND_PORT) ---"
     return
   fi
@@ -132,26 +131,89 @@ cleanup() {
   for pid in "${PIDS[@]:-}"; do
     [[ -n "$pid" ]] && kill_tree "$pid"
   done
-  if [[ -n "$WORKSPACE_ROOT" ]]; then
-    rm -rf -- "$WORKSPACE_ROOT"
+  for pid in "${PIDS[@]:-}"; do
+    [[ -n "$pid" ]] && wait "$pid" 2>/dev/null || true
+  done
+  if [[ -n "$STAND_DIR" ]]; then
+    rm -rf -- "$STAND_DIR"
   fi
   exit "$code"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-# --- backend (H2, профиль e2e — заглушка claude-агента) ---
+# --- запуск backend с автоматической миграцией H2 ---
 if [[ "$SKIP_BACKEND" -eq 0 ]]; then
+  SUPERVISOR_PATH="${HGSDLC_PROCESS_SUPERVISOR_PATH:-}"
+  case "$HOST_OS" in
+    Darwin) ;;
+    Linux)
+      if [[ -z "${HGSDLC_WORKER_PROCESS_CGROUP:-}" ]]; then
+        if [[ -z "$SUPERVISOR_PATH" ]]; then
+          SUPERVISOR_PATH="$REPO_ROOT/native/process-supervisor/target/release/hgsdlc-process-supervisor"
+          if [[ ! -x "$SUPERVISOR_PATH" ]]; then
+            SUPERVISOR_PATH=/usr/local/bin/hgsdlc-process-supervisor
+          fi
+        fi
+        if [[ ! -f "$SUPERVISOR_PATH" || ! -x "$SUPERVISOR_PATH" ]]; then
+          echo 'Linux: соберите native/process-supervisor командой cargo build --release --locked или задайте HGSDLC_PROCESS_SUPERVISOR_PATH.' >&2
+          exit 2
+        fi
+        if [[ "$SUPERVISOR_PATH" != /* ]]; then
+          SUPERVISOR_PATH="$(pwd -P)/$SUPERVISOR_PATH"
+        fi
+      fi
+      ;;
+    *)
+      echo "Standalone e2e поддерживает Linux и macOS, обнаружена ОС $HOST_OS." >&2
+      exit 2
+      ;;
+  esac
+
+  STAND_DIR="$(mktemp -d "$RUN_DIR/stand.XXXXXX")"
+  DATABASE_PATH="$STAND_DIR/database"
+  DATABASE_URL="jdbc:h2:file:$DATABASE_PATH;MODE=PostgreSQL"
+  WORKSPACE_ROOT="$STAND_DIR/workspace"
+  mkdir "$WORKSPACE_ROOT"
+  VOLUME_ID="$(node -p "require('node:crypto').randomUUID()")"
+  printf '%s\n' "$VOLUME_ID" > "$WORKSPACE_ROOT/.hgsdlc-volume-id"
+  echo "  workspace: $WORKSPACE_ROOT"
+
+  # Liquibase и приложение подключаются к одному новому файлу даже при наличии
+  # настроек datasource для другого окружения в родительском процессе.
+  BACKEND_ENV=(
+    SPRING_APPLICATION_JSON=
+    SPRING_PROFILES_ACTIVE=e2e
+    SPRING_DATASOURCE_URL="$DATABASE_URL"
+    SPRING_DATASOURCE_HIKARI_JDBC_URL="$DATABASE_URL"
+    SPRING_DATASOURCE_DRIVER_CLASS_NAME=org.h2.Driver
+    SPRING_DATASOURCE_USERNAME=sa
+    SPRING_DATASOURCE_PASSWORD=
+    SPRING_DATASOURCE_HIKARI_USERNAME=sa
+    SPRING_DATASOURCE_HIKARI_PASSWORD=
+    SPRING_LIQUIBASE_ENABLED=true
+    SPRING_LIQUIBASE_DROP_FIRST=false
+    HGSDLC_E2E_DB_PATH="$DATABASE_PATH"
+    LOGGING_FILE_NAME=
+    SERVER_ADDRESS=127.0.0.1
+    SERVER_PORT="$BACKEND_PORT"
+    HGSDLC_APPLICATION_ROLE=standalone
+    HGSDLC_E2E_WORKSPACE_ROOT="$WORKSPACE_ROOT"
+    HGSDLC_WORKER_WORKSPACE_ROOT="$WORKSPACE_ROOT"
+    HGSDLC_WORKER_WORKSPACE_VOLUME_ID="$VOLUME_ID"
+    HGSDLC_WORKER_ENDPOINT="$BACKEND_URL"
+    HGSDLC_PROCESS_SUPERVISOR_PATH="$SUPERVISOR_PATH"
+    HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL="$BACKEND_URL"
+  )
   echo "--- старт backend на :$BACKEND_PORT (SPRING_PROFILES_ACTIVE=e2e) ---"
-  # ВАЖНО: порт/профиль передаём через env, а НЕ через --args. Приложение использует
-  # Spring Shell, чей NonInteractiveShellRunner трактует program arguments как
-  # shell-команду. Env-переменные Spring Boot биндит в server.port / spring.profiles.active,
-  # а Spring Shell их не видит.
   (
-    cd "$REPO_ROOT/backend"
-    exec env SERVER_PORT="$BACKEND_PORT" SPRING_PROFILES_ACTIVE=e2e \
-      HGSDLC_E2E_WORKSPACE_ROOT="$WORKSPACE_ROOT" \
-      HGSDLC_EXTERNAL_GATE_CALLBACK_BASE_URL="$BACKEND_URL" \
-      ./gradlew bootRun --no-daemon
+    cd "$REPO_ROOT/backend" || exit
+    # Унаследованные параметры JVM и Liquibase могут переопределить настройки стенда.
+    unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS
+    unset SPRING_LIQUIBASE_URL SPRING_LIQUIBASE_USER SPRING_LIQUIBASE_PASSWORD \
+      SPRING_LIQUIBASE_DRIVER_CLASS_NAME SPRING_LIQUIBASE_CHANGE_LOG SPRING_LIQUIBASE_CONTEXTS
+    exec env "${BACKEND_ENV[@]}" ./gradlew bootRun --no-daemon --build-cache
   ) > "$RUN_DIR/backend.log" 2>&1 &
   PIDS+=("$!")
 fi
@@ -176,8 +238,14 @@ fi
 
 # --- ждём готовности стенда ---
 echo "--- ожидание готовности стенда ---"
-"$SCRIPT_DIR/wait-for.sh" "$BACKEND_URL/api/flows" 180
-"$SCRIPT_DIR/wait-for.sh" "$FRONTEND_URL" 60
+if ! "$SCRIPT_DIR/wait-for.sh" "$BACKEND_URL/actuator/health/readiness" 180 200; then
+  if [[ "$SKIP_BACKEND" -eq 0 ]]; then
+    echo "Лог запуска backend: $RUN_DIR/backend.log" >&2
+  fi
+  exit 1
+fi
+"$SCRIPT_DIR/wait-for.sh" "$FRONTEND_URL" 60 200
+STAND_READY=1
 
 # --- прогон Playwright с изолированным состоянием и отчётами ---
 echo "--- запуск Playwright ---"

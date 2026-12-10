@@ -66,5 +66,9 @@ logging:
 # Короткий грейс TERM→SIGKILL для ACP-процессов: тестам не нужно 2s ожидания
 # перед SIGKILL (моки/быстрые потомки завершаются мгновенно)
 hgsdlc:
+  test:
+    # Existing integration tests exercise the legacy execution services directly.
+    # Tests of the deployed runtime select the v2 schema explicitly.
+    worker-fixture: legacy
   acp:
     termination-grace: 300ms

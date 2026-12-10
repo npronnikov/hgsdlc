@@ -3,11 +3,12 @@ package ru.hgd.sdlc.application.externalgate.service;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.TransactionException;
 import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.model.RequestParameterException;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
@@ -29,7 +30,7 @@ import java.util.Objects;
 /** Provider work under the owned dispatcher reservation. No provider request runs within a transaction. */
 @Service
 @RequiredArgsConstructor
-@ConditionalOnProperty(name = "hgsdlc.worker.schema-v2.enabled", havingValue = "true")
+@Conditional(WorkerExecutionMode.V2Schema.class)
 public class OwnedExternalGateWorker {
     private static final Logger log = LoggerFactory.getLogger(OwnedExternalGateWorker.class);
 

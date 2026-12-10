@@ -1,12 +1,15 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Conditional;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.adapters.persistence.RuntimePersistenceDialect;
+import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl.RegistryLock;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
 import ru.hgd.sdlc.application.settings.port.out.CatalogMirrorCleanupStore;
 
@@ -15,24 +18,25 @@ import java.util.Optional;
 import java.util.UUID;
 
 @Repository
-@ConditionalOnProperty(name = "hgsdlc.worker.schema-v2.enabled", havingValue = "true")
+@Conditional(WorkerExecutionMode.V2Schema.class)
 class CatalogMirrorCleanupStoreImpl implements CatalogMirrorCleanupStore {
     private static final String OWNER = """
             SELECT worker_id, incarnation_id, workspace_root, state FROM run_workers WHERE catalog_owner
             """;
 
     private final NamedParameterJdbcTemplate jdbc;
+    private final RuntimePersistenceDialect dialect;
 
     CatalogMirrorCleanupStoreImpl(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
+        dialect = RuntimePersistenceDialect.from(jdbc.getJdbcTemplate());
     }
 
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public Optional<Owner> lockOwner() {
-        jdbc.query("SELECT pg_advisory_xact_lock(:lockId)",
-                Map.of("lockId", WorkerRegistryRepositoryImpl.CATALOG_OWNER_LOCK), row -> {});
-        return owner(OWNER + " FOR SHARE");
+        WorkerRegistryRepositoryImpl.lockRegistry(jdbc, dialect, RegistryLock.CATALOG_OWNER);
+        return owner(OWNER + dialect.shareLock());
     }
 
     @Override

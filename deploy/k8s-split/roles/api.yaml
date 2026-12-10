@@ -49,15 +49,11 @@ spec:
           env:
             - name: HGSDLC_APPLICATION_ROLE
               value: api
-            - name: HGSDLC_WORKER_ENABLED
-              value: "true"
             - name: HGSDLC_WORKER_EXECUTION_PROFILE_KEY
               valueFrom:
                 configMapKeyRef:
                   name: split-runtime
                   key: execution-profile-key
-            - name: SPRING_LIQUIBASE_ENABLED
-              value: "false"
             - name: DB_URL
               valueFrom:
                 configMapKeyRef:

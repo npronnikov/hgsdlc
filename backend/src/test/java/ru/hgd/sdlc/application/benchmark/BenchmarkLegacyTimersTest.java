@@ -19,11 +19,11 @@ import static org.mockito.Mockito.mockingDetails;
 class BenchmarkLegacyTimersTest {
     @ParameterizedTest
     @NullSource
-    @ValueSource(strings = "true")
-    void legacyTimersOnlyTouchTheDatabaseBeforeTheSchemaV2Cutover(String schemaV2) {
+    @ValueSource(strings = "legacy")
+    void legacyTimersOnlyTouchTheDatabaseInTheLegacyFixture(String fixture) {
         try (var context = new AnnotationConfigApplicationContext()) {
-            if (schemaV2 != null) {
-                TestPropertyValues.of("hgsdlc.worker.schema-v2.enabled=" + schemaV2).applyTo(context);
+            if (fixture != null) {
+                TestPropertyValues.of("hgsdlc.test.worker-fixture=" + fixture).applyTo(context);
             }
             var jdbc = mock(JdbcTemplate.class);
             context.registerBean(PlatformTransactionManager.class,
@@ -43,7 +43,7 @@ class BenchmarkLegacyTimersTest {
                     null, null, null, null));
             context.refresh();
 
-            boolean legacy = schemaV2 == null;
+            boolean legacy = "legacy".equals(fixture);
             assertAll(
                     () -> assertDatabaseAccess(jdbc, "candidate dispatch", legacy,
                             context.getBean(BenchmarkDispatcher.class)::tick),

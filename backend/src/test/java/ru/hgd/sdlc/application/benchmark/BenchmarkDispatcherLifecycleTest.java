@@ -18,7 +18,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.boot.test.util.TestPropertyValues;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -235,7 +234,6 @@ class BenchmarkDispatcherLifecycleTest {
 
     private AnnotationConfigApplicationContext ownedCancellationContext() {
         var context = new AnnotationConfigApplicationContext();
-        TestPropertyValues.of("hgsdlc.worker.schema-v2.enabled=true").applyTo(context);
         context.registerBean(RuntimeStartupAdmission.class);
         context.registerBean(PlatformTransactionManager.class, () -> new JdbcTransactionManager(jdbc.getDataSource()));
         context.registerBean(BenchmarkDispatcher.class, () -> dispatcher);

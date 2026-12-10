@@ -438,8 +438,8 @@ class WorkerObservabilityPostgresTest {
                         "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
                         "--spring.datasource.username=" + POSTGRES.getUsername(),
                         "--spring.datasource.password=" + POSTGRES.getPassword(),
-                        "--spring.jmx.enabled=false", "--hgsdlc.application.role=api", "--hgsdlc.worker.enabled=true",
-                        "--hgsdlc.worker.schema-v2.enabled=true", "--hgsdlc.worker.execution-profile-key=test");
+                        "--spring.jmx.enabled=false", "--hgsdlc.application.role=api", "--hgsdlc.test.worker-fixture=v2",
+                        "--hgsdlc.worker.execution-profile-key=test");
     }
 
     private static URI apiUri(ConfigurableApplicationContext context, String path) {

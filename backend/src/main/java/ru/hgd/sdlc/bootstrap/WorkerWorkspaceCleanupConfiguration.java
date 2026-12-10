@@ -10,12 +10,12 @@ import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceCleanupExecutor;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
 import ru.hgd.sdlc.bootstrap.WorkerProcessConfiguration.WorkerProcessResources;
 
 @Configuration(proxyBeanMethods = false)
-@Conditional(WorkerRuntimeConfiguration.RuntimeRole.class)
-@ConditionalOnProperty(name = {"hgsdlc.worker.enabled", "hgsdlc.worker.schema-v2.enabled"}, havingValue = "true")
+@Conditional({WorkerExecutionMode.V2Schema.class, WorkerRuntimeConfiguration.RuntimeRole.class})
 class WorkerWorkspaceCleanupConfiguration {
     @Bean
     @ConditionalOnProperty(name = "hgsdlc.worker.cleanup-enabled", havingValue = "true", matchIfMissing = true)

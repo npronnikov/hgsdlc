@@ -2,6 +2,8 @@ package ru.hgd.sdlc.bootstrap;
 
 import liquibase.integration.spring.SpringLiquibase;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -31,16 +33,30 @@ class WorkerSchemaBootstrapTest {
         })).hasStackTraceContaining("worker-v2-cutover must complete before worker-v2-schema");
     }
 
-    @Test
-    void optedInRuntimeRefusesDatabaseWithoutCompletedSchema() {
+    @ParameterizedTest
+    @ValueSource(strings = {"standalone", "api", "worker"})
+    void runtimeRefusesUnmigratedDatabaseWhenLiquibaseIsDisabled(String role) {
         assertThatThrownBy(() -> {
             try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
-                    .run("--server.port=0", "--hgsdlc.application.role=api", "--hgsdlc.worker.enabled=true",
-                            "--hgsdlc.worker.schema-v2.enabled=true", "--spring.liquibase.enabled=false",
+                    .run("--server.port=0", "--hgsdlc.application.role=" + role, "--spring.liquibase.enabled=false",
+                            "--hgsdlc.test.worker-fixture=v2",
                             "--spring.datasource.url=" + newDatabase())) {
-                // Starting the application would expose public API on an unprepared database.
+                // Every runtime role requires the finalized schema.
             }
         }).hasStackTraceContaining("Worker execution v2 requires completed cutover and schema migrations");
+    }
+
+    @Test
+    void normalStartupMigratesAnEmptyDatabaseWithoutRegisteringAWorkerInApiRole() {
+        try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+                .run("--server.port=0", "--hgsdlc.application.role=api", "--hgsdlc.test.worker-fixture=v2",
+                        "--spring.datasource.url=" + newDatabase())) {
+            assertThat(WorkerSchemaMarkers.schemaComplete(context.getBean(DataSource.class))).isTrue();
+            var jdbc = context.getBean(JdbcTemplate.class);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM run_workers", Integer.class)).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM databasechangelog WHERE id LIKE '140-%'",
+                    Integer.class)).isZero();
+        }
     }
 
     @Test
@@ -95,9 +111,8 @@ class WorkerSchemaBootstrapTest {
                     """, sample, captured, incarnation);
 
             try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
-                    .run("--server.port=0", "--hgsdlc.application.role=api", "--hgsdlc.worker.enabled=true",
-                            "--hgsdlc.worker.schema-v2.enabled=true", "--hgsdlc.worker.execution-profile-key=local",
-                            "--spring.datasource.url=" + url)) {
+                    .run("--server.port=0", "--hgsdlc.application.role=api", "--hgsdlc.worker.execution-profile-key=local",
+                            "--hgsdlc.test.worker-fixture=v2", "--spring.datasource.url=" + url)) {
                 var retention = context.getBean(RunWorkspaceCleanupService.class);
                 assertThat(retention.cleanupWorkspaces(null).skipped()).isTrue();
                 assertThat(retention.cleanupWorkspacesIfLowDisk("test").skipped()).isTrue();
