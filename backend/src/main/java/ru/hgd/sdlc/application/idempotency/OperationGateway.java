@@ -133,7 +133,7 @@ public class OperationGateway {
     private <T> Optional<Response<T>> findResponse(Request<T> request) {
         IdempotencyService.validateInput(request.key(), request.scope(), request.hash());
         return receipts.findByIdempotencyKeyAndScope(request.key(), request.scope()).map(record -> {
-            if (!request.hash().equals(record.getRequestHash())) {
+            if (!request.hash().equals(record.getRequestHash()) && !record.getRequestHash().equals(request.legacyHash())) {
                 throw new ConflictException("Idempotency key reused with different request");
             }
             if (record.getCompletedAt() == null) {
@@ -149,7 +149,11 @@ public class OperationGateway {
         });
     }
 
-    public record Request<T>(String key, String scope, String hash, Class<T> responseType) {}
+    public record Request<T>(String key, String scope, String hash, Class<T> responseType, String legacyHash) {
+        public Request(String key, String scope, String hash, Class<T> responseType) {
+            this(key, scope, hash, responseType, null);
+        }
+    }
 
     public record Response<T>(int status, T body) {}
 

@@ -53,6 +53,8 @@ import ru.hgd.sdlc.application.execution.acp.AcpPreparedTurn;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
+import ru.hgd.sdlc.application.execution.command.SubmittedArtifact;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.TakeoverCompletionMode;
@@ -103,6 +105,7 @@ import ru.hgd.sdlc.application.settings.mcp.CreateMcpServerSettingCommand;
 import ru.hgd.sdlc.application.settings.mcp.McpSettingsService;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.execution.DebugContinuationStatus;
@@ -2356,6 +2359,47 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             assertEquals("revised one", Files.readString(fixture.first()));
             assertEquals("revised two", Files.readString(fixture.second()));
         }
+    }
+
+    @Test
+    void ownedInputReplaysBothHistoricalWrapperOrdersAndRejectsChangedContent() throws Exception {
+        var fixture = prepareTwoOwnedInputFiles(false);
+        UUID gateId = fixture.gateId();
+        var originalReceipt = jdbcTemplate.queryForMap("""
+                SELECT idempotency_key, request_hash, response_json FROM idempotency_keys
+                WHERE scope LIKE ? AND response_status = 202
+                """, "human_input:" + gateId + ":%");
+        String key = (String) originalReceipt.get("idempotency_key");
+        var gateCommand = gatePayload(gateId).path("worker_commands").get(0);
+        long version = gateCommand.path("expected_gate_version").asLong();
+        var artifacts = List.of("one", "two").stream()
+                .map(name -> new SubmittedArtifact(name, name + ".txt", "run",
+                        Base64.getEncoder().encodeToString(("received " + name).getBytes(StandardCharsets.UTF_8))))
+                .toList();
+        var payload = new LinkedHashMap<String, Object>();
+        payload.put("gate_id", gateId);
+        payload.put("submission", new SubmitInputCommand(version, artifacts, null));
+        String canonical = ChecksumUtil.sha256(objectMapper.writeValueAsString(payload));
+        String reversed = ChecksumUtil.sha256(objectMapper.writeValueAsString(payload.reversed()));
+        assertNotEquals(canonical, reversed);
+        assertEquals(canonical, originalReceipt.get("request_hash"));
+
+        var expectedBody = objectMapper.readTree(originalReceipt.get("response_json").toString());
+        String canonicalReplay = submitTwoInputFiles(gateId, version, key, "received")
+                .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
+        assertEquals(expectedBody, objectMapper.readTree(canonicalReplay).path("data"));
+
+        assertEquals(1, jdbcTemplate.update("UPDATE idempotency_keys SET request_hash = ? WHERE idempotency_key = ?",
+                reversed, key));
+        String legacyReplay = submitTwoInputFiles(gateId, version, key, "received")
+                .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
+        assertEquals(expectedBody, objectMapper.readTree(legacyReplay).path("data"));
+        submitTwoInputFiles(gateId, version, key, "changed")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.message").value("Idempotency key reused with different request"));
+        assertEquals(reversed, jdbcTemplate.queryForObject(
+                "SELECT request_hash FROM idempotency_keys WHERE idempotency_key = ?", String.class, key));
+        assertEquals(1, gatePayload(gateId).path("worker_commands").size());
     }
 
     private TwoInputFiles prepareTwoOwnedInputFiles(boolean failFirstAcceptance) throws Exception {

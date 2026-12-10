@@ -102,8 +102,7 @@ public class OwnedGateAdmission {
             User user) {
         gatePolicy.validateSubmitInputCommand(command);
         String scope = "human_input:" + gateId + ":" + user.getId();
-        String hash = idempotency.hashPayload(Map.of("gate_id", gateId, "submission", command));
-        var request = new OperationGateway.Request<>(requestKey(key), scope, hash, AcceptedGateReply.class);
+        var request = gateRequest(requestKey(key), scope, gateId, "submission", command, AcceptedGateReply.class);
         return gateway.acceptPreparedAndWake(request, () -> authorization.requireGateRespond(gateId, user),
                 () -> command.artifacts().stream().map(this::decodeArtifact).toList(),
                 () -> lockGate(gateId), (locked, artifacts) -> acceptLocked(locked, command, artifacts, user));
@@ -113,8 +112,7 @@ public class OwnedGateAdmission {
             String key, User user) {
         gatePolicy.validateApproveCommand(command);
         String scope = "gate_approve:" + gateId + ":" + user.getId();
-        String hash = idempotency.hashPayload(Map.of("gate_id", gateId, "approval", command));
-        var request = new OperationGateway.Request<>(requestKey(key), scope, hash, AcceptedGateReply.class);
+        var request = gateRequest(requestKey(key), scope, gateId, "approval", command, AcceptedGateReply.class);
         return gateway.acceptAndWake(request, () -> requireCurrentAssignee(gateId, user),
                 () -> lockGate(gateId), locked -> acceptApprovalLocked(locked, command, user));
     }
@@ -128,8 +126,7 @@ public class OwnedGateAdmission {
         UUID gateId = target.gateId();
         String scope = "benchmark_gate_approve:" + target.caseId() + ":" + gateId;
         String key = UUID.nameUUIDFromBytes(scope.getBytes(StandardCharsets.UTF_8)).toString();
-        String hash = idempotency.hashPayload(Map.of("gate_id", gateId, "candidate_id", target.candidateId()));
-        var request = new OperationGateway.Request<>(key, scope, hash, AcceptedGateReply.class);
+        var request = gateRequest(key, scope, gateId, "candidate_id", target.candidateId(), AcceptedGateReply.class);
         return gateway.acceptAndWake(request, () -> benchmarkCases.requireAssigned(target, owner), () -> {
             benchmarkCases.lockAutomaticCase(target, owner);
             return lockGate(gateId);
@@ -145,8 +142,7 @@ public class OwnedGateAdmission {
             String key, User user) {
         gatePolicy.validateReworkCommand(command);
         String scope = "gate_rework:" + gateId + ":" + user.getId();
-        String hash = idempotency.hashPayload(Map.of("gate_id", gateId, "rework", command));
-        var request = new OperationGateway.Request<>(requestKey(key), scope, hash, AcceptedGateReply.class);
+        var request = gateRequest(requestKey(key), scope, gateId, "rework", command, AcceptedGateReply.class);
         return gateway.acceptAndWake(request, () -> requireCurrentAssignee(gateId, user),
                 () -> lockGate(gateId), locked -> acceptReworkLocked(locked, command, user));
     }
@@ -154,8 +150,7 @@ public class OwnedGateAdmission {
     <T> T acceptDiscussionMessage(UUID gateId, String operation, UUID requestId, User user, Object command,
             Class<T> responseType, Runnable requireAccess, Function<LockedGate, T> save) {
         String scope = "owned_gate_" + operation + ":" + gateId + ":" + user.getId();
-        String hash = idempotency.hashPayload(Map.of("gate_id", gateId, "message", command));
-        var request = new OperationGateway.Request<>(requestId.toString(), scope, hash, responseType);
+        var request = gateRequest(requestId.toString(), scope, gateId, "message", command, responseType);
         return gateway.command(request, requireAccess, () -> lockGate(gateId),
                 locked -> new OperationGateway.Response<>(200, save.apply(locked))).body();
     }
@@ -163,8 +158,8 @@ public class OwnedGateAdmission {
     OperationGateway.Response<GateReviewVoteReceipt> acceptReviewVote(UUID gateId, SubmitGateReviewDecisionCommand command,
             User voter, Runnable requireAccess, Function<LockedGate, OperationGateway.Response<GateReviewVoteReceipt>> vote) {
         String scope = "owned_gate_vote:" + gateId + ":" + voter.getId();
-        String hash = idempotency.hashPayload(Map.of("gate_id", gateId, "vote", command));
-        var request = new OperationGateway.Request<>(command.clientRequestId().toString(), scope, hash, GateReviewVoteReceipt.class);
+        var request = gateRequest(command.clientRequestId().toString(), scope, gateId, "vote", command,
+                GateReviewVoteReceipt.class);
         return gateway.command(request, requireAccess, () -> lockGate(gateId), locked -> {
             var result = vote.apply(locked);
             if (result.body().accepted() != null) {
@@ -438,6 +433,16 @@ public class OwnedGateAdmission {
     private SubmittedBytes decodeArtifact(SubmittedArtifact artifact) {
         submissionValidator.validateSubmittedArtifact(artifact);
         return new SubmittedBytes(artifact, submissionValidator.decodeBase64(artifact.contentBase64()));
+    }
+
+    private <T> OperationGateway.Request<T> gateRequest(String key, String scope, UUID gateId,
+            String commandField, Object command, Class<T> responseType) {
+        var payload = new LinkedHashMap<String, Object>();
+        payload.put("gate_id", gateId);
+        payload.put(commandField, command);
+        // Earlier API JVMs serialized the two Map.of entries in either order.
+        return new OperationGateway.Request<>(key, scope, idempotency.hashPayload(payload), responseType,
+                idempotency.hashPayload(payload.reversed()));
     }
 
     private String requestKey(String value) {
