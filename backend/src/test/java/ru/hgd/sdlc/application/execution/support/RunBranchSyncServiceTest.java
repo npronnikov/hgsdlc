@@ -77,10 +77,14 @@ class RunBranchSyncServiceTest {
                 () -> service.pushCommitWithLease(run, repository, "origin", "run/test", publish, first, false));
         Assertions.assertEquals(Optional.of(concurrent), service.readRemoteHead(run, repository, "origin", "run/test"));
 
-        Assertions.assertThrows(RunBranchSyncService.BranchSyncException.class,
-                () -> service.pushCommitWithLease(run, repository, "origin", "run/test", first, concurrent, true));
+        git(root, "checkout", "--detach", first);
+        git(root, "commit", "--allow-empty", "-m", "diverging publication");
+        String divergent = git(root, "rev-parse", "HEAD").trim();
+        var nonFastForward = Assertions.assertThrows(RunBranchSyncService.BranchSyncException.class,
+                () -> service.pushCommitWithLease(run, repository, "origin", "run/test", divergent, concurrent, false));
+        Assertions.assertEquals("TARGET_NOT_ANCESTOR", nonFastForward.errorCode());
         Assertions.assertEquals(Optional.of(concurrent), service.readRemoteHead(run, repository, "origin", "run/test"));
-        service.pushCommitWithLease(run, repository, "origin", "run/test", publish, concurrent, true);
+        service.pushCommitWithLease(run, repository, "origin", "run/test", publish, concurrent, false);
         Assertions.assertEquals(Optional.of(publish), service.readRemoteHead(run, repository, "origin", "run/test"));
     }
 

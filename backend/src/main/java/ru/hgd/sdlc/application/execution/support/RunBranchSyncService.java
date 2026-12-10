@@ -151,18 +151,16 @@ public class RunBranchSyncService {
     }
 
     public void pushCommitWithLease(RunEntity run, RunRepositoryWorkspace repository, String remoteName, String branch,
-            String commitSha, String expectedRemoteSha, boolean requireFastForward) {
+            String commitSha, String expectedRemoteSha, boolean requireExistingRef) {
         if (commitSha == null || !FULL_OBJECT_ID_PATTERN.matcher(commitSha).matches()
                 || (expectedRemoteSha != null && !FULL_OBJECT_ID_PATTERN.matcher(expectedRemoteSha).matches())) {
             throw new ValidationException("A publish lease requires full Git object IDs");
         }
-        if (requireFastForward) {
-            if (expectedRemoteSha == null) {
-                throw new BranchSyncException("push", "PUBLISH_TARGET_MISSING", "The target ref must exist for direct push");
-            }
-            if (!isAncestor(run, repository, expectedRemoteSha, commitSha)) {
-                throw new BranchSyncException("push", "TARGET_NOT_ANCESTOR", "The publish commit does not fast-forward the target ref");
-            }
+        if (requireExistingRef && expectedRemoteSha == null) {
+            throw new BranchSyncException("push", "PUBLISH_TARGET_MISSING", "The target ref must exist for direct push");
+        }
+        if (expectedRemoteSha != null && !isAncestor(run, repository, expectedRemoteSha, commitSha)) {
+            throw new BranchSyncException("push", "TARGET_NOT_ANCESTOR", "The publish commit does not fast-forward the remote ref");
         }
         String ref = "refs/heads/" + branch;
         String lease = "--force-with-lease=" + ref + ":" + (expectedRemoteSha == null ? "" : expectedRemoteSha);
