@@ -480,7 +480,8 @@ public class RuntimeRestMapper {
         );
     }
 
-    public RuntimeController.AcpRuntimeStatusResponse toAcpRuntimeStatusResponse(AcpRuntimeStatusSnapshot snapshot) {
+    public RuntimeController.AcpRuntimeStatusResponse toAcpRuntimeStatusResponse(
+            AcpRuntimeStatusSnapshot snapshot, RuntimeController.WorkerMeasurement measurement) {
         return new RuntimeController.AcpRuntimeStatusResponse(
                 snapshot.maxLiveProcesses(),
                 snapshot.liveProcesses(),
@@ -494,17 +495,21 @@ public class RuntimeRestMapper {
                         ))
                         .toList(),
                 snapshot.assistantLiveProcesses(),
-                snapshot.benchmarkLiveSessions()
+                snapshot.benchmarkLiveSessions(),
+                snapshot.configuredThreads(),
+                measurement
         );
     }
 
     public RuntimeController.WorkspaceCleanupStatusResponse toWorkspaceCleanupStatusResponse(
             List<RunWorkspaceCleanupLogEntity> logEntries,
-            DiskSpaceInfo diskSpace
+            DiskSpaceInfo diskSpace,
+            RuntimeController.WorkerMeasurement measurement
     ) {
         return new RuntimeController.WorkspaceCleanupStatusResponse(
                 logEntries.stream().map(this::toWorkspaceCleanupLogEntryResponse).toList(),
-                toDiskSpaceResponse(diskSpace)
+                diskSpace == null ? null : toDiskSpaceResponse(diskSpace),
+                measurement
         );
     }
 

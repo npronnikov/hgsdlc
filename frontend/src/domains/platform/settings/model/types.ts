@@ -20,9 +20,10 @@ export interface ScmProviderConfig {
   [key: string]: unknown;
 }
 
-export interface AcpStatus {
+export interface AcpStatus extends WorkerMeasurement {
   live_processes: number;
   max_live_processes: number;
+  configured_threads?: number;
   /** Live assistant (in-app chat) ACP sessions — same capacity knob as run
    *  processes once rank#1 unifies the runtimes. Optional: older backends omit
    *  it, in which case the tag is hidden. */
@@ -241,9 +242,15 @@ export interface DiskSpaceInfo {
   total_bytes: number;
 }
 
-export interface WorkspaceCleanupStatus {
+interface WorkerMeasurement {
+  worker_id?: string;
+  incarnation_id?: string;
+  captured_at?: string;
+}
+
+export interface WorkspaceCleanupStatus extends WorkerMeasurement {
   log: WorkspaceCleanupLogEntry[];
-  disk: DiskSpaceInfo;
+  disk: DiskSpaceInfo | null;
 }
 
 export interface RunPurgeResult {
@@ -281,6 +288,9 @@ export interface ServerStateWorker {
   worker_id: string;
   incarnation_id: string;
   online: boolean;
+  queued_runs?: number;
+  running_runs?: number;
+  configured_capacity?: number;
 }
 
 export interface ServerStateWorkers {

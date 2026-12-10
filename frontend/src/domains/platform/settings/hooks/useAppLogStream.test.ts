@@ -100,6 +100,27 @@ describe('useAppLogStream', () => {
     expect(result.current.content.endsWith(line('c'))).toBe(true);
   });
 
+  it('switches workers, aborts the old stream and discards late frames', () => {
+    const streams: Array<Parameters<typeof streamAssistantEvents>[0]> = [];
+    streamMock.mockImplementation(async (request) => {
+      streams.push(request);
+      return new Promise<void>(() => {});
+    });
+    const { result, rerender } = renderHook(({ workerId }) => useAppLogStream(workerId), {
+      initialProps: { workerId: 'worker-a' },
+    });
+    act(() => streams[0]?.onEvent({ event: 'snapshot', data: '{"content":"first"}' }));
+    expect(result.current.content).toBe('first');
+
+    rerender({ workerId: 'worker-b' });
+    expect(streams[0]?.signal?.aborted).toBe(true);
+    expect(streams[1]?.path).toBe('/app-logs/stream?worker_id=worker-b');
+    expect(result.current.content).toBe('');
+    act(() => streams[1]?.onEvent({ event: 'snapshot', data: '{"content":"second"}' }));
+    act(() => streams[0]?.onEvent({ event: 'log', data: '{"content":"late"}' }));
+    expect(result.current.content).toBe('second');
+  });
+
   it('reconnects after the socket drops', async () => {
     streamMock.mockResolvedValue(); // чистый resolve = обрыв сокета
 

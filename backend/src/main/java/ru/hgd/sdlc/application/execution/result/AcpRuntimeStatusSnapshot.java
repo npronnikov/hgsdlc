@@ -10,8 +10,19 @@ public record AcpRuntimeStatusSnapshot(
         int assistantLiveProcesses,
         int benchmarkLiveSessions,
         Map<String, Integer> byAgent,
-        List<ProcessSnapshot> processes
+        List<ProcessSnapshot> processes,
+        Integer configuredThreads
 ) {
+    public AcpRuntimeStatusSnapshot(int maxLiveProcesses, int liveProcesses, int assistantLiveProcesses,
+            int benchmarkLiveSessions, Map<String, Integer> byAgent, List<ProcessSnapshot> processes) {
+        this(maxLiveProcesses, liveProcesses, assistantLiveProcesses, benchmarkLiveSessions, byAgent, processes, null);
+    }
+
+    public AcpRuntimeStatusSnapshot withConfiguredThreads(int threads) {
+        return new AcpRuntimeStatusSnapshot(maxLiveProcesses, liveProcesses, assistantLiveProcesses,
+                benchmarkLiveSessions, byAgent, processes, threads);
+    }
+
     public AcpRuntimeStatusSnapshot {
         byAgent = byAgent == null ? Map.of() : Map.copyOf(byAgent);
         processes = processes == null ? List.of() : List.copyOf(processes);

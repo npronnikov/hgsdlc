@@ -2853,6 +2853,12 @@
       "retentionDaysHint": "How many days server metric samples are kept; older ones are deleted",
       "noWorkers": "No workers registered",
       "workersFailed": "Failed to load workers",
+      "diskUnavailable": "Live disk space unavailable",
+      "workerQueued": "Queued: {{count}}",
+      "workerRunning": "Running: {{count}}",
+      "workerCapacity": "Configured ACP capacity: {{count}}",
+      "workerThreads": "Configured threads: {{count}}",
+      "workerLiveAcp": "Live run ACP: {{count}}",
       "workerOffline": "Worker offline",
       "staleData": "Data may be outdated"
     },

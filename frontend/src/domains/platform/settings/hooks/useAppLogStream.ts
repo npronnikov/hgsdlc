@@ -29,7 +29,7 @@ const RECONNECT_DELAY_MS = 5000;
 // Считаем в код-юнитах строки (консервативная оценка байтов), выравнивание по \n.
 const MAX_LOG_BUFFER_BYTES = 512 * 1024;
 
-export type AppLogStreamStatus = 'connecting' | 'live' | 'reconnecting' | 'disabled';
+export type AppLogStreamStatus = 'connecting' | 'live' | 'reconnecting' | 'disabled' | 'offline';
 
 export interface UseAppLogStreamResult {
   content: string;
@@ -64,7 +64,11 @@ function isStatus(e: unknown, status: number): boolean {
   return ((e as Error | null)?.message ?? '').startsWith(String(status));
 }
 
-export function useAppLogStream(): UseAppLogStreamResult {
+export function useAppLogStream(
+  workerId?: string,
+  enabled = true,
+  incarnationId?: string,
+): UseAppLogStreamResult {
   const [content, setContent] = useState('');
   const [status, setStatus] = useState<AppLogStreamStatus>('connecting');
   const [trimmedBytes, setTrimmedBytes] = useState(0);
@@ -90,11 +94,24 @@ export function useAppLogStream(): UseAppLogStreamResult {
   }, []);
 
   useEffect(() => {
+    replaceBuffer('');
+    setStatus('connecting');
+    if (!enabled) return;
     const controller = new AbortController();
     let stopped = false;
     let disabledSeen = false;
+    let offlineSeen = false;
+    const path = workerId == null ? APP_LOG_STREAM_PATH
+      : `${APP_LOG_STREAM_PATH}?${new URLSearchParams({ worker_id: workerId })}`;
 
     const handleFrame = ({ event, data }: AssistantSseEvent): void => {
+      if (stopped || controller.signal.aborted) return;
+      if (event === 'offline') {
+        offlineSeen = true;
+        replaceBuffer('');
+        setStatus('offline');
+        return;
+      }
       if (event === 'disabled') {
         // файловое логирование выключено: стрим завершится сам, реконнект не нужен
         disabledSeen = true;
@@ -112,6 +129,7 @@ export function useAppLogStream(): UseAppLogStreamResult {
         return;
       }
       if (event === 'snapshot' || event === 'reset') {
+        setStatus('live');
         replaceBuffer(parsed.content);
       } else if (event === 'log') {
         appendBuffer(parsed.content);
@@ -121,15 +139,21 @@ export function useAppLogStream(): UseAppLogStreamResult {
     const run = async (): Promise<void> => {
       while (!stopped && !disabledSeen) {
         try {
-          setStatus('live');
+          offlineSeen = false;
+          if (workerId == null) setStatus('live');
           await streamAssistantEvents({
-            path: APP_LOG_STREAM_PATH,
+            path,
             signal: controller.signal,
             onEvent: handleFrame,
           });
         } catch (e) {
           if (stopped || controller.signal.aborted) return;
           if (isStatus(e, 401)) return;
+          if (isStatus(e, 503)) {
+            offlineSeen = true;
+            replaceBuffer('');
+            setStatus('offline');
+          }
           // без права на журнал ретраить незачем: показываем disabled и замолкаем
           if (isStatus(e, 403)) {
             setStatus('disabled');
@@ -137,7 +161,7 @@ export function useAppLogStream(): UseAppLogStreamResult {
           }
         }
         if (stopped || disabledSeen) return;
-        setStatus('reconnecting');
+        if (!offlineSeen) setStatus('reconnecting');
         await new Promise((resolve) => setTimeout(resolve, RECONNECT_DELAY_MS));
       }
     };
@@ -147,7 +171,7 @@ export function useAppLogStream(): UseAppLogStreamResult {
       stopped = true;
       controller.abort();
     };
-  }, [appendBuffer, replaceBuffer]);
+  }, [appendBuffer, enabled, incarnationId, replaceBuffer, workerId]);
 
   return { content, status, trimmedBytes };
 }

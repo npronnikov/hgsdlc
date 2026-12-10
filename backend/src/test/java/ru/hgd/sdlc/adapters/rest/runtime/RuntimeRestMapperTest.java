@@ -335,7 +335,8 @@ class RuntimeRestMapperTest {
 
         RuntimeController.WorkspaceCleanupStatusResponse response = mapper.toWorkspaceCleanupStatusResponse(
                 List.of(entry),
-                new DiskSpaceInfo(512L, 1024L)
+                new DiskSpaceInfo(512L, 1024L),
+                null
         );
 
         RuntimeController.WorkspaceCleanupLogEntryResponse mapped = response.log().get(0);

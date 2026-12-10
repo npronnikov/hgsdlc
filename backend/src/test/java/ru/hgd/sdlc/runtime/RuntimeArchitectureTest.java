@@ -79,7 +79,8 @@ class RuntimeArchitectureTest {
                             || "RunUserFileService".equals(simpleName);
                 }
                 if (packageName.startsWith("ru.hgd.sdlc.application.serverstate.service")) {
-                    return "ServerMetricSamplerService".equals(simpleName);
+                    return "ServerMetricSamplerService".equals(simpleName)
+                            || "WorkerLiveObservability".equals(simpleName);
                 }
                 if (packageName.startsWith("ru.hgd.sdlc.domain.serverstate")) {
                     return true;

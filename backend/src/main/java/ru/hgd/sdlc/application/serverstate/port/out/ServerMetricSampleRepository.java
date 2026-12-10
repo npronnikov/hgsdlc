@@ -2,10 +2,12 @@ package ru.hgd.sdlc.application.serverstate.port.out;
 
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Worker;
+import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.WorkerLoad;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricSampleEntity;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 public interface ServerMetricSampleRepository {
     ServerMetricSampleEntity save(ServerMetricSampleEntity sample);
@@ -19,6 +21,14 @@ public interface ServerMetricSampleRepository {
     }
 
     default List<Worker> findWorkers() {
+        return List.of();
+    }
+
+    default Optional<Worker> findWorker(String workerId) {
+        return Optional.empty();
+    }
+
+    default List<WorkerLoad> findWorkerLoads() {
         return List.of();
     }
 }

@@ -23,6 +23,9 @@ import { SETTINGS_SECTIONS } from '../lib';
 import type { ProviderFormValues, SettingsFormValues } from '../model';
 import { ApiKeysSection } from './ApiKeysSection';
 import { AppLogsSection } from './AppLogsSection';
+import { useWorkerSelection } from '../hooks/useWorkerSelection';
+import { useWorkerAcpStatus } from '../hooks/useWorkerProbe';
+import { WorkerTabs } from './WorkerTabs';
 import { CatalogSettingsSection } from './CatalogSettingsSection';
 import { GitSettingsSection } from './GitSettingsSection';
 import { McpServersSection } from './McpServersSection';
@@ -63,6 +66,11 @@ export function SettingsPage(): JSX.Element {
   const effectiveSection = sections.some((s) => s.key === activeSection) ? activeSection : (sections[0]?.key as ActiveSection);
   const sectionMeta = sections.find((s) => s.key === effectiveSection);
 
+  const showAcp = activeSection === 'Runtime Settings' && !isReadOnlySettings;
+  const showMonitoring = activeSection === 'Monitoring';
+  const workerSelection = useWorkerSelection(showMonitoring || showAcp);
+  const acpStatus = useWorkerAcpStatus(workerSelection, showAcp
+    || (showMonitoring && canViewAppLogs && workerSelection.workerSelectionRequired));
   const settings = useSettings(isReadOnlySettings);
   const {
     loading,
@@ -70,7 +78,6 @@ export function SettingsPage(): JSX.Element {
     initialValues,
     scmProviderOptions,
     scmProviderConfigs,
-    acpStatus,
     codingAgentValue,
     agentSettingsDefaults,
     repairModalOpen,
@@ -158,7 +165,7 @@ export function SettingsPage(): JSX.Element {
         )}
       </HeaderActionsPortal>
 
-      <div className="settings-body">
+      <div className={showMonitoring ? 'settings-body settings-monitoring' : 'settings-body'}>
         <nav className="settings-subnav">
           {sections.map(({ key, titleKey }) => (
             <div
@@ -184,6 +191,7 @@ export function SettingsPage(): JSX.Element {
               component={false}
               disabled={isReadOnlySettings}
             >
+              {showAcp && <WorkerTabs selection={workerSelection} />}
               {activeSection === 'Runtime Settings' && (
                 <RuntimeSettingsSection
                   readOnly={isReadOnlySettings}
@@ -247,26 +255,31 @@ export function SettingsPage(): JSX.Element {
           )}
 
           {!isFormSection && !loading && activeSection === 'Monitoring' && (
-            <Tabs
-              destroyOnHidden
-              items={[
-                {
-                  key: 'memory',
-                  label: t('settingsPage.monitoringMemory'),
-                  children: <ServerStateSection mode="memory" readOnly={isReadOnlySettings} />,
-                },
-                {
-                  key: 'cleanup',
-                  label: t('settingsPage.monitoringCleanup'),
-                  children: <ServerStateSection mode="cleanup" readOnly={isReadOnlySettings} />,
-                },
-                ...(canViewAppLogs ? [{
-                  key: 'log',
-                  label: t('settingsPage.monitoringLog'),
-                  children: <AppLogsSection monacoTheme={monacoTheme} />,
-                }] : []),
-              ]}
-            />
+            <>
+              <WorkerTabs selection={workerSelection} acpStatus={acpStatus} />
+              <Tabs
+                size="small"
+                tabBarGutter={12}
+                destroyOnHidden
+                items={[
+                  {
+                    key: 'memory',
+                    label: t('settingsPage.monitoringMemory'),
+                    children: <ServerStateSection mode="memory" readOnly={isReadOnlySettings} workerSelection={workerSelection} />,
+                  },
+                  {
+                    key: 'cleanup',
+                    label: t('settingsPage.monitoringCleanup'),
+                    children: <ServerStateSection mode="cleanup" readOnly={isReadOnlySettings} workerSelection={workerSelection} />,
+                  },
+                  ...(canViewAppLogs ? [{
+                    key: 'log',
+                    label: t('settingsPage.monitoringLog'),
+                    children: <AppLogsSection monacoTheme={monacoTheme} workerSelection={workerSelection} />,
+                  }] : []),
+                ]}
+              />
+            </>
           )}
 
           {!isFormSection && !loading && activeSection === 'MCP Servers' && (

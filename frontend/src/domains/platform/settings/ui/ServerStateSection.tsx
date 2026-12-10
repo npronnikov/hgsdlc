@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { Button, Checkbox, DatePicker, Form, Input, InputNumber, Modal, Segmented, Table, Tabs, Typography } from 'antd';
+import { Button, Checkbox, DatePicker, Form, Input, InputNumber, Modal, Segmented, Table, Typography } from 'antd';
 import { LeftOutlined, RightOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
@@ -14,6 +14,8 @@ import type { Dayjs } from 'dayjs';
 import { HeaderActionsPortal } from '@app/shell';
 import { StatusTag, TESTIDS } from '@shared/index';
 import { useServerStateMetrics, useWorkspaceCleanup } from '../hooks';
+import { useWorkerDiskSpace } from '../hooks/useWorkerProbe';
+import type { WorkerSelection } from '../hooks/useWorkerSelection';
 import { formatBytes } from '../lib';
 import type {
   ServerStateSettings,
@@ -22,17 +24,20 @@ import type {
 } from '../model';
 import { ServerStateChart } from './ServerStateChart';
 import { SettingRow, SettingSection } from './SettingSection';
+import { WorkerTabs } from './WorkerTabs';
 
 const { Text } = Typography;
 
 interface ServerStateSectionProps {
   mode: 'settings' | 'memory' | 'cleanup';
   readOnly: boolean;
+  workerSelection?: WorkerSelection;
 }
 
 export function ServerStateSection({
   mode,
   readOnly,
+  workerSelection,
 }: ServerStateSectionProps): JSX.Element {
   const { t } = useTranslation();
   const {
@@ -46,12 +51,9 @@ export function ServerStateSection({
     saveSettings,
     triggerPurge,
   } = useWorkspaceCleanup(mode === 'memory' || (mode === 'settings' && readOnly));
+  const metrics = useServerStateMetrics(mode !== 'memory', workerSelection);
   const {
-    workers,
-    workerSelectionRequired,
-    workerDiscoveryFailed,
     selectedWorker,
-    selectWorker,
     windowMinutes,
     setWindowMinutes,
     stepsBack,
@@ -63,7 +65,10 @@ export function ServerStateSection({
     latest,
     intervalSeconds,
     stale,
-  } = useServerStateMetrics(mode !== 'memory');
+  } = metrics;
+  const required = workerSelection?.workerSelectionRequired === true;
+  const workerDisk = useWorkerDiskSpace(workerSelection, mode === 'cleanup' && required);
+  const disk = required ? workerDisk : status?.disk;
   const [form] = Form.useForm<ServerStateSettings>();
   const settingsApplied = useRef(false);
   const [purgeOpen, setPurgeOpen] = useState(false);
@@ -156,18 +161,7 @@ export function ServerStateSection({
         </Button>
       </HeaderActionsPortal>}
       {mode === 'memory' && <SettingSection title={t('settingsPage.serverState.chartTitle')} last>
-          {workerSelectionRequired && workers.length > 0 && (
-            <Tabs
-              size="small"
-              activeKey={selectedWorker?.worker_id}
-              onChange={selectWorker}
-              items={workers.map((worker) => ({ key: worker.worker_id, label: worker.worker_id }))}
-            />
-          )}
-          {workerDiscoveryFailed && <Text type="danger">{t('settingsPage.serverState.workersFailed')}</Text>}
-          {workerSelectionRequired && workers.length === 0 && (
-            <Text type="secondary">{t('settingsPage.serverState.noWorkers')}</Text>
-          )}
+          {workerSelection == null && <WorkerTabs selection={metrics} />}
           <div
             style={{
               display: 'flex',
@@ -357,13 +351,16 @@ export function ServerStateSection({
         title={t('settingsPage.workspaceCleanup')}
         last
       >
-      {status && (
+      {disk && (
         <Text style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
           {t('settingsPage.diskFreeSpace', {
-            free: formatBytes(status.disk.free_bytes, byteUnits),
-            total: formatBytes(status.disk.total_bytes, byteUnits),
+            free: formatBytes(disk.free_bytes, byteUnits),
+            total: formatBytes(disk.total_bytes, byteUnits),
           })}
         </Text>
+      )}
+      {required && !disk && selectedWorker && (
+        <Text type="secondary">{t('settingsPage.serverState.diskUnavailable')}</Text>
       )}
       <div>
         <div

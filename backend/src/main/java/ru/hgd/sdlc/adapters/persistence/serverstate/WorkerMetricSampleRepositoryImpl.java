@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Sample;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Worker;
+import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.WorkerLoad;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricSampleEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -17,6 +18,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -27,6 +29,14 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricSampleRepos
             row.getObject("captured_at", OffsetDateTime.class).toInstant(),
             row.getObject("cpu_percent", Double.class), row.getLong("mem_used_bytes"),
             row.getLong("mem_total_bytes"), row.getObject("incarnation_id", UUID.class));
+
+    private static final String WORKER_QUERY = """
+            SELECT worker_id, incarnation_id,
+                state IN ('READY', 'DRAINING') AND last_heartbeat_at > ? AS online
+            FROM run_workers
+            """;
+    private static final RowMapper<Worker> WORKER = (row, index) -> new Worker(row.getString("worker_id"),
+            row.getObject("incarnation_id", UUID.class), row.getBoolean("online"));
 
     private final JdbcTemplate jdbc;
     private final Supplier<Identity> localWorker;
@@ -124,14 +134,30 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricSampleRepos
     @Override
     @Transactional(readOnly = true)
     public List<Worker> findWorkers() {
-        var now = jdbc.queryForObject("SELECT CURRENT_TIMESTAMP", OffsetDateTime.class);
+        return jdbc.query(WORKER_QUERY + " ORDER BY worker_id", WORKER, heartbeatCutoff());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<Worker> findWorker(String workerId) {
+        return jdbc.query(WORKER_QUERY + " WHERE worker_id = ?", WORKER, heartbeatCutoff(), workerId)
+                .stream().findFirst();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<WorkerLoad> findWorkerLoads() {
         return jdbc.query("""
-                SELECT worker_id, incarnation_id,
-                    state IN ('READY', 'DRAINING') AND last_heartbeat_at > ? AS online
-                FROM run_workers ORDER BY worker_id
-                """, (row, index) -> new Worker(row.getString("worker_id"),
-                        row.getObject("incarnation_id", UUID.class), row.getBoolean("online")),
-                now.minus(heartbeatTimeout.get()));
+                SELECT w.worker_id, w.capacity,
+                    (SELECT count(*) FROM runs r WHERE r.worker_id = w.worker_id AND r.status = 'RUNNING') AS running
+                FROM run_workers w
+                """, (row, index) -> new WorkerLoad(row.getString("worker_id"), 0,
+                        row.getLong("running"), row.getInt("capacity")));
+    }
+
+    private OffsetDateTime heartbeatCutoff() {
+        var now = jdbc.queryForObject("SELECT CURRENT_TIMESTAMP", OffsetDateTime.class);
+        return now.minus(heartbeatTimeout.get());
     }
 
     @Override

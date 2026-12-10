@@ -5,6 +5,10 @@ import liquibase.integration.spring.SpringLiquibase;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.web.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -20,17 +24,27 @@ import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.serverstate.WorkerMetricSampleRepositoryImpl;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.bootstrap.WorkerObservabilityTestWorker;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Sample;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Worker;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricSampleEntity;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -183,6 +197,12 @@ class WorkerObservabilityPostgresTest {
             assertThat(data.path("samples")).hasSize(1);
             assertThat(data.path("latest").path("cpu_percent").asDouble()).isEqualTo(22);
             assertThat(data.path("latest").path("incarnation_id").asText()).isEqualTo(first.incarnationId().toString());
+            assertThat(get(client, apiB, "/api/runtime/acp/processes?worker_id=worker-a", token).statusCode())
+                    .isEqualTo(503);
+            assertThat(get(client, apiB, "/api/runtime/workspace-cleanup?worker_id=worker-a", token).statusCode())
+                    .isEqualTo(503);
+            assertThat(get(client, apiB, "/api/app-logs/stream?worker_id=worker-a", token).statusCode())
+                    .isEqualTo(503);
 
             var directory = get(client, apiB, "/api/runtime/server-state/workers", token);
             assertThat(directory.statusCode()).isEqualTo(200);
@@ -190,10 +210,156 @@ class WorkerObservabilityPostgresTest {
             assertThat(workers).hasSize(2);
             assertThat(workers.path(0).path("online").asBoolean()).isFalse();
             assertThat(workers.path(1).path("online").asBoolean()).isTrue();
+            assertThat(workers.path(1).path("configured_capacity").asInt()).isEqualTo(1);
+            assertThat(workers.path(1).path("queued_runs").asInt()).isZero();
+            assertThat(workers.path(1).path("running_runs").asInt()).isZero();
             assertThat(get(client, apiA, "/api/runtime/server-state/metrics" + range, token).statusCode())
                     .isEqualTo(400);
             assertThat(get(client, apiA, "/api/runtime/server-state/workers", null).statusCode()).isEqualTo(401);
         }
+    }
+
+    @Test
+    @EnabledOnOs(OS.MAC)
+    @Timeout(75)
+    void routesDistinctLiveProbesAndLogFilesAcrossTwoWorkers(@TempDir Path temp) throws Exception {
+        try (var apiA = startApi(); var apiB = startApi(); var client = HttpClient.newHttpClient();
+                var workerA = startWorker(temp, "live-a", 2); var workerB = startWorker(temp, "live-b", 3)) {
+            var mapper = apiA.getBean(ObjectMapper.class);
+            String bearer = login(client, apiA, mapper, "admin", "admin");
+            var acpA = get(client, apiA, "/api/runtime/acp/processes?worker_id=live-a", bearer);
+            var acpB = get(client, apiB, "/api/runtime/acp/processes?worker_id=live-b", bearer);
+            assertThat(acpA.statusCode()).isEqualTo(200);
+            assertThat(acpB.statusCode()).isEqualTo(200);
+            var stateA = mapper.readTree(acpA.body()).path("data");
+            var stateB = mapper.readTree(acpB.body()).path("data");
+            assertThat(stateA.path("live_processes").asInt()).isEqualTo(2);
+            assertThat(stateB.path("live_processes").asInt()).isEqualTo(3);
+            assertThat(stateA.path("worker_id").asText()).isEqualTo("live-a");
+            assertThat(stateB.path("incarnation_id").asText()).isEqualTo(workerB.identity().incarnationId().toString());
+            assertThat(stateB.path("captured_at").asText()).isNotBlank();
+            assertThat(stateB.path("configured_threads").asInt())
+                    .isGreaterThan(stateB.path("live_processes").asInt());
+
+            var diskA = get(client, apiB, "/api/runtime/workspace-cleanup?worker_id=live-a", bearer);
+            var diskB = get(client, apiA, "/api/runtime/workspace-cleanup?worker_id=live-b", bearer);
+            assertThat(diskA.statusCode()).isEqualTo(200);
+            assertThat(diskB.statusCode()).isEqualTo(200);
+            assertThat(mapper.readTree(diskA.body()).path("data").path("disk").path("free_bytes").asInt()).isEqualTo(200);
+            assertThat(mapper.readTree(diskB.body()).path("data").path("disk").path("free_bytes").asInt()).isEqualTo(300);
+
+            var stale = HttpRequest.newBuilder(apiUri(workerA.context(), "/internal/worker/observability/acp"))
+                    .header("Authorization", "Bearer " + bearer)
+                    .header("X-HGSDLC-Worker-Id", workerA.identity().workerId())
+                    .header("X-HGSDLC-Worker-Incarnation", UUID.randomUUID().toString())
+                    .GET().build();
+            assertThat(client.send(stale, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(503);
+            assertThat(get(client, workerA.context(), "/internal/worker/observability/acp", null).statusCode()).isEqualTo(401);
+            assertThat(get(client, apiA, "/api/app-logs/stream?worker_id=live-a", null).statusCode()).isEqualTo(401);
+            String member = createMember(client, apiA, mapper, bearer);
+            assertThat(get(client, apiA, "/api/runtime/acp/processes?worker_id=live-a", member).statusCode())
+                    .isEqualTo(403);
+            var direct = HttpRequest.newBuilder(apiUri(workerA.context(), "/internal/worker/observability/logs"))
+                    .header("Authorization", "Bearer " + member)
+                    .header("X-HGSDLC-Worker-Id", workerA.identity().workerId())
+                    .header("X-HGSDLC-Worker-Incarnation", workerA.identity().incarnationId().toString())
+                    .GET().build();
+            assertThat(client.send(direct, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(403);
+            assertThat(get(client, apiA, "/api/app-logs/stream?worker_id=live-a", member).statusCode()).isEqualTo(403);
+            assertThat(get(client, apiA, "/api/runtime/workspace-cleanup?worker_id=live-a", member).statusCode())
+                    .isEqualTo(200);
+            var memberDirectory = get(client, apiB, "/api/runtime/server-state/workers", member);
+            assertThat(mapper.readTree(memberDirectory.body()).path("data").path("workers").path(0).has("queued_runs"))
+                    .isFalse();
+
+            try (var logsA = openLogs(client, apiA, "live-a", bearer); var logsB = openLogs(client, apiB, "live-b", bearer)) {
+                var snapshotA = mapper.readTree(frame(logsA, "snapshot"));
+                var snapshotB = mapper.readTree(frame(logsB, "snapshot"));
+                assertThat(snapshotA.path("content").asText()).contains("live-a-only").doesNotContain("live-b-only");
+                assertThat(snapshotB.path("content").asText()).contains("live-b-only").doesNotContain("live-a-only");
+                var originalCursor = snapshotA.path("cursor").asText();
+                assertThat(originalCursor).startsWith(workerA.identity().incarnationId() + ":");
+
+                // The new file is larger than the previous offset, so a size check cannot detect replacement.
+                var replacement = workerA.logFile().resolveSibling("replacement.log");
+                Files.writeString(replacement, "live-a-rotation-marker-" + "x".repeat(8192) + "\n");
+                Files.move(replacement, workerA.logFile(), StandardCopyOption.REPLACE_EXISTING);
+                var reset = mapper.readTree(frame(logsA, "reset"));
+                assertThat(reset.path("content").asText()).contains("live-a-rotation-marker");
+                assertThat(reset.path("cursor").asText()).isNotEqualTo(originalCursor);
+                assertThat(reset.path("cursor").asText().split(":")[1]).isNotEqualTo(originalCursor.split(":")[1]);
+
+                retainRegistrationAsOffline(new Identity(workerA.identity().workerId(), UUID.randomUUID()));
+                var offline = mapper.readTree(frame(logsA, "offline"));
+                assertThat(offline.path("incarnation_id").asText()).isEqualTo(workerA.identity().incarnationId().toString());
+                assertThat(get(client, apiB, "/api/runtime/acp/processes?worker_id=live-a", bearer).statusCode())
+                        .isEqualTo(503);
+            }
+        }
+    }
+
+    private static WorkerObservabilityTestWorker startWorker(Path temp, String name, int count) throws Exception {
+        return WorkerObservabilityTestWorker.start(temp, name, count, POSTGRES.getJdbcUrl(),
+                POSTGRES.getUsername(), POSTGRES.getPassword());
+    }
+
+    private static String login(HttpClient client, ConfigurableApplicationContext context,
+            ObjectMapper mapper, String username, String password) throws Exception {
+        var request = HttpRequest.newBuilder(apiUri(context, "/api/auth/login"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(
+                        Map.of("username", username, "password", password))))
+                .build();
+        var login = client.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(login.statusCode()).isEqualTo(200);
+        return mapper.readTree(login.body()).path("data").path("token").asText();
+    }
+
+    private static String createMember(HttpClient client, ConfigurableApplicationContext context,
+            ObjectMapper mapper, String admin) throws Exception {
+        String username = "monitoring_member";
+        String password = "isolated-test-password";
+        String path = "/api/admin/users";
+        var create = HttpRequest.newBuilder(apiUri(context, path))
+                .header("Authorization", "Bearer " + admin).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(Map.of(
+                        "username", username, "password", password, "display_name", username,
+                        "roles", List.of("FLOW_CONFIGURATOR"))))).build();
+        var user = client.send(create, HttpResponse.BodyHandlers.ofString());
+        assertThat(user.statusCode()).isEqualTo(201);
+        String id = mapper.readTree(user.body()).path("data").path("id").asText();
+        var patch = HttpRequest.newBuilder(apiUri(context, path + "/" + id))
+                .header("Authorization", "Bearer " + admin).header("Content-Type", "application/json")
+                .method("PATCH", HttpRequest.BodyPublishers.ofString("""
+                        {"team_role":"TEAM_MEMBER","team_id":"00000000-0000-0000-0000-000000000001"}
+                        """)).build();
+        assertThat(client.send(patch, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(200);
+        return login(client, context, mapper, username, password);
+    }
+
+    private static BufferedReader openLogs(HttpClient client, ConfigurableApplicationContext context,
+            String workerId, String token) throws Exception {
+        var request = HttpRequest.newBuilder(apiUri(context, "/api/app-logs/stream?worker_id=" + workerId))
+                .header("Authorization", "Bearer " + token)
+                .header("Accept", "text/event-stream")
+                .GET().build();
+        var response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
+        assertThat(response.statusCode()).isEqualTo(200);
+        return new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8));
+    }
+
+    private static String frame(BufferedReader reader, String name) throws IOException {
+        String line;
+        boolean matching = false;
+        while ((line = reader.readLine()) != null) {
+            if (line.startsWith("event:")) {
+                matching = line.substring(6).strip().equals(name);
+            }
+            if (matching && line.startsWith("data:")) {
+                return line.substring(5).strip();
+            }
+        }
+        throw new AssertionError("Stream closed before " + name);
     }
 
     private static ConfigurableApplicationContext startApi() {

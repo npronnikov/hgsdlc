@@ -2857,6 +2857,12 @@
       "retentionDaysHint": "Сколько дней хранятся сэмплы метрик сервера; более старые удаляются",
       "noWorkers": "Нет зарегистрированных воркеров",
       "workersFailed": "Не удалось загрузить список воркеров",
+      "diskUnavailable": "Данные о свободном диске недоступны",
+      "workerQueued": "В очереди: {{count}}",
+      "workerRunning": "Выполняются: {{count}}",
+      "workerCapacity": "Настроенная ёмкость ACP: {{count}}",
+      "workerThreads": "Настроено потоков: {{count}}",
+      "workerLiveAcp": "Активные ACP Run: {{count}}",
       "workerOffline": "Воркер недоступен",
       "staleData": "Данные могли устареть"
     },

@@ -3,11 +3,13 @@ package ru.hgd.sdlc.adapters.rest.runtime;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import lombok.RequiredArgsConstructor;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -27,6 +29,7 @@ import ru.hgd.sdlc.application.execution.command.RunModelPreflightCommand;
 import ru.hgd.sdlc.application.execution.command.RunModelCatalogConfirmation;
 import ru.hgd.sdlc.application.execution.result.*;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
+import ru.hgd.sdlc.application.serverstate.service.WorkerLiveObservability;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -36,6 +39,9 @@ import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Sample;
+import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Worker;
+import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.WorkerLoad;
+import ru.hgd.sdlc.domain.serverstate.WorkerObservation;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -61,6 +67,12 @@ public class RuntimeController {
     private final RunCreationFacade runCreationFacade;
     private final ExecutionDebugContinuationUseCase debugContinuations;
     private final ExecutionDebugContinuationQueryUseCase debugContinuationQueries;
+    private WorkerLiveObservability workerLive;
+
+    @Autowired(required = false)
+    void setWorkerLive(WorkerLiveObservability workerLive) {
+        this.workerLive = workerLive;
+    }
 
     @GetMapping("/runtime/gates/{gateId}/permissions")
     public InputGatePermissionsResponse getInputGatePermissions(@PathVariable UUID gateId,
@@ -367,29 +379,43 @@ public class RuntimeController {
     }
 
     @GetMapping("/runtime/acp/processes")
-    public AcpRuntimeStatusResponse getAcpProcessesStatus(@AuthenticationPrincipal User user) {
-        authorizationService.requirePlatformOperator(
-                user,
-                "ACP runtime status is available only to platform operators"
-        );
-        return mapper.toAcpRuntimeStatusResponse(executionQueryUseCase.getAcpProcessesStatus());
+    public AcpRuntimeStatusResponse getAcpProcessesStatus(
+            @RequestParam(name = "worker_id", required = false) String workerId,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @AuthenticationPrincipal User user) {
+        authorizationService.requirePlatformOperator(user, "ACP runtime status is available only to platform operators");
+        if (workerLive == null) {
+            return mapper.toAcpRuntimeStatusResponse(executionQueryUseCase.getAcpProcessesStatus(), null);
+        }
+        var observation = workerLive.acp(workerId, authorization);
+        return mapper.toAcpRuntimeStatusResponse(observation.value(), WorkerMeasurement.from(observation));
     }
 
     @GetMapping("/runtime/workspace-cleanup")
-    public WorkspaceCleanupStatusResponse getWorkspaceCleanupStatus(@AuthenticationPrincipal User user) {
+    public WorkspaceCleanupStatusResponse getWorkspaceCleanupStatus(
+            @RequestParam(name = "worker_id", required = false) String workerId,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @AuthenticationPrincipal User user) {
         authorizationService.requireSettingsView(user);
-        return mapper.toWorkspaceCleanupStatusResponse(
-                executionQueryUseCase.findWorkspaceCleanupLog(),
-                executionQueryUseCase.getWorkspaceDiskSpace()
-        );
+        var log = executionQueryUseCase.findWorkspaceCleanupLog();
+        if (workerLive == null) {
+            return mapper.toWorkspaceCleanupStatusResponse(log, executionQueryUseCase.getWorkspaceDiskSpace(), null);
+        }
+        if (workerId == null) {
+            return mapper.toWorkspaceCleanupStatusResponse(log, null, null);
+        }
+        var observation = workerLive.disk(workerId, authorization);
+        return mapper.toWorkspaceCleanupStatusResponse(log, observation.value(), WorkerMeasurement.from(observation));
     }
 
     @GetMapping("/runtime/server-state/workers")
     public ServerStateWorkersResponse getServerStateWorkers(@AuthenticationPrincipal User user) {
         authorizationService.requireSettingsView(user);
+        Map<String, WorkerLoad> loads = workerLive != null && authorizationService.isPlatformOperator(user)
+                ? workerLive.loads() : Map.of();
         return new ServerStateWorkersResponse(serverMetricSamplerService.workerScoped(),
                 serverMetricSamplerService.findWorkers().stream()
-                        .map(worker -> new ServerStateWorkerResponse(worker.workerId(), worker.incarnationId(), worker.online()))
+                        .map(worker -> ServerStateWorkerResponse.from(worker, loads.get(worker.workerId())))
                         .toList());
     }
 
@@ -1376,7 +1402,9 @@ public class RuntimeController {
             @JsonProperty("by_agent") Map<String, Integer> byAgent,
             @JsonProperty("processes") List<AcpRuntimeProcessResponse> processes,
             @JsonProperty("assistant_live_sessions") int assistantLiveSessions,
-            @JsonProperty("benchmark_live_sessions") int benchmarkLiveSessions
+            @JsonProperty("benchmark_live_sessions") int benchmarkLiveSessions,
+            @JsonProperty("configured_threads") @JsonInclude(JsonInclude.Include.NON_NULL) Integer configuredThreads,
+            @JsonUnwrapped WorkerMeasurement measurement
     ) {}
 
     public record AcpRuntimeProcessResponse(
@@ -1388,8 +1416,19 @@ public class RuntimeController {
 
     public record WorkspaceCleanupStatusResponse(
             @JsonProperty("log") List<WorkspaceCleanupLogEntryResponse> log,
-            @JsonProperty("disk") DiskSpaceResponse disk
+            @JsonProperty("disk") DiskSpaceResponse disk,
+            @JsonUnwrapped WorkerMeasurement measurement
     ) {}
+
+    public record WorkerMeasurement(
+            @JsonProperty("worker_id") String workerId,
+            @JsonProperty("incarnation_id") UUID incarnationId,
+            @JsonProperty("captured_at") Instant capturedAt
+    ) {
+        private static WorkerMeasurement from(WorkerObservation<?> observation) {
+            return new WorkerMeasurement(observation.workerId(), observation.incarnationId(), observation.capturedAt());
+        }
+    }
 
     public record WorkspaceCleanupLogEntryResponse(
             @JsonProperty("run_id") UUID runId,
@@ -1413,8 +1452,17 @@ public class RuntimeController {
     public record ServerStateWorkerResponse(
             @JsonProperty("worker_id") String workerId,
             @JsonProperty("incarnation_id") UUID incarnationId,
-            @JsonProperty("online") boolean online
-    ) {}
+            @JsonProperty("online") boolean online,
+            @JsonProperty("queued_runs") @JsonInclude(JsonInclude.Include.NON_NULL) Long queuedRuns,
+            @JsonProperty("running_runs") @JsonInclude(JsonInclude.Include.NON_NULL) Long runningRuns,
+            @JsonProperty("configured_capacity") @JsonInclude(JsonInclude.Include.NON_NULL) Integer configuredCapacity
+    ) {
+        private static ServerStateWorkerResponse from(Worker worker, WorkerLoad load) {
+            return new ServerStateWorkerResponse(worker.workerId(), worker.incarnationId(), worker.online(),
+                    load == null ? null : load.queuedRuns(), load == null ? null : load.runningRuns(),
+                    load == null ? null : load.configuredCapacity());
+        }
+    }
 
     public record ServerStateMetricsResponse(
             @JsonProperty("samples") List<ServerStateMetricSampleResponse> samples,

@@ -15,7 +15,6 @@ import { message, isFormValidationError } from '@shared/index';
 import {
   createScmProvider,
   deleteScmProvider,
-  getAcpStatus,
   getAgentLaunchCommand,
   getRuntimeSettings,
   listProjectsForProviderUsage,
@@ -32,7 +31,6 @@ import {
   runtimeDataToFormValues,
 } from '../lib';
 import type {
-  AcpStatus,
   ProviderFormValues,
   ScmProviderConfig,
   ScmProviderOption,
@@ -47,7 +45,6 @@ export interface UseSettingsResult {
   initialValues: SettingsFormValues | null;
   scmProviderOptions: ScmProviderOption[];
   scmProviderConfigs: ScmProviderConfig[];
-  acpStatus: AcpStatus | null;
   codingAgentValue: string;
   agentSettingsDefaults: string;
   commandAgent: string | null;
@@ -85,7 +82,6 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
   const [initialValues, setInitialValues] = useState<SettingsFormValues | null>(null);
   const [scmProviderOptions, setScmProviderOptions] = useState<ScmProviderOption[]>([]);
   const [scmProviderConfigs, setScmProviderConfigs] = useState<ScmProviderConfig[]>([]);
-  const [acpStatus, setAcpStatus] = useState<AcpStatus | null>(null);
   const [codingAgentValue, setCodingAgentValue] = useState<string>('qwen');
   const [commandAgent, setCommandAgent] = useState<string | null>(null);
   const [agentSettingsDefaults, setAgentSettingsDefaults] = useState<string>(
@@ -105,7 +101,6 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
     setLoading(true);
     try {
       const data = await getRuntimeSettings();
-      void getAcpStatus().then(setAcpStatus);
       const configuredProviders = await listScmProviderConfigs();
       const values = runtimeDataToFormValues(data);
       setInitialValues(values);
@@ -405,7 +400,6 @@ export function useSettings(isReadOnlySettings: boolean): UseSettingsResult {
     initialValues,
     scmProviderOptions,
     scmProviderConfigs,
-    acpStatus,
     codingAgentValue,
     agentSettingsDefaults,
     commandAgent,

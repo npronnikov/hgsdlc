@@ -39,8 +39,8 @@ export async function listScmProviderConfigs(): Promise<ScmProviderConfig[]> {
 }
 
 /** GET /runtime/acp/processes. */
-export function getAcpStatus(): Promise<AcpStatus | null> {
-  return apiRequest<AcpStatus>('/runtime/acp/processes').catch(() => null);
+export function getAcpStatus(workerId?: string, signal?: AbortSignal): Promise<AcpStatus | null> {
+  return apiRequest<AcpStatus>(workerPath('/runtime/acp/processes', workerId), { signal }).catch(() => null);
 }
 
 /** GET /settings/runtime/agent-command?coding_agent=... */
@@ -251,8 +251,12 @@ export function deleteMcpServer(id: string, resourceVersion: number, projectId?:
 // === Workspace cleanup ===
 
 /** GET /runtime/workspace-cleanup. */
-export function getWorkspaceCleanupStatus(): Promise<WorkspaceCleanupStatus> {
-  return apiRequest<WorkspaceCleanupStatus>('/runtime/workspace-cleanup');
+export function getWorkspaceCleanupStatus(workerId?: string, signal?: AbortSignal): Promise<WorkspaceCleanupStatus> {
+  return apiRequest<WorkspaceCleanupStatus>(workerPath('/runtime/workspace-cleanup', workerId), { signal });
+}
+
+function workerPath(path: string, workerId?: string): string {
+  return workerId == null ? path : `${path}?${new URLSearchParams({ worker_id: workerId })}`;
 }
 
 /** POST /runs/purge. */

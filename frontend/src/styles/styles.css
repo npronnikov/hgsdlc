@@ -1609,6 +1609,31 @@ body {
   scrollbar-width: none;
 }
 
+@media (max-width: 600px) {
+  .settings-monitoring {
+    flex-direction: column;
+  }
+
+  .settings-monitoring .settings-subnav {
+    display: flex;
+    width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .settings-monitoring .settings-subnav-item {
+    flex: 0 0 auto;
+    width: auto;
+    white-space: nowrap;
+  }
+
+  .settings-monitoring .settings-content {
+    min-width: 0;
+  }
+}
+
 .settings-content.project-rules-settings-content {
   display: flex;
   flex-direction: column;
