@@ -270,6 +270,21 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
         }
     }
 
+    /** Stops only the native groups for a target whose cleanup permit already excludes new launches. */
+    boolean stopCleanupProcesses(UUID activity, Duration timeout) throws IOException, InterruptedException {
+        if (!workspace.verifyMountedVolume() || !previousWritersGone()) {
+            return false;
+        }
+        long deadline = deadline(timeout);
+        var launches = controller.findRunLaunches(activity);
+        launches.forEach(controller::requestStop);
+        boolean groupsExited = true;
+        for (var ticket : launches) {
+            groupsExited &= stopLaunch(ticket, deadline);
+        }
+        return groupsExited && !activities.hasUnconfirmedProcesses(activity);
+    }
+
     private boolean quarantineUnconfirmedStop() {
         if (recycle != null) {
             recycle.quarantine(WorkerRecycle.STOP_UNCONFIRMED);

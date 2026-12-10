@@ -10,6 +10,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -75,6 +76,8 @@ public class AssistantAcpSessionStore {
     private ObjectProvider<WorkerRegistrationSession> worker;
     @Autowired
     private AssistantConversationRepository conversations;
+    @Autowired
+    private ObjectProvider<RunActivityRegistry> activities;
     @Value("${hgsdlc.worker.schema-v2.enabled:false}")
     private boolean ownedWorkspace;
 
@@ -102,7 +105,12 @@ public class AssistantAcpSessionStore {
     }
 
     public String askStreaming(String sessionKey, String message, String model, AcpTurnListener listener) {
-        Session s = getOrCreate(sessionKey);
+        try (var writer = enterWorkspaceWriter(sessionKey)) {
+            return prompt(getOrCreate(sessionKey), message, model, listener);
+        }
+    }
+
+    private String prompt(Session s, String message, String model, AcpTurnListener listener) {
         touch(s);
         applyModel(s, model);
         try {
@@ -147,6 +155,12 @@ public class AssistantAcpSessionStore {
      * no-op: артефакты вспомогательные и не должны ронять user-turn.
      */
     public void refreshAdminArtifacts(String sessionKey) {
+        try (var writer = enterWorkspaceWriter(sessionKey)) {
+            writeAdminArtifacts(sessionKey);
+        }
+    }
+
+    private void writeAdminArtifacts(String sessionKey) {
         Session s = sessionKey == null ? null : sessions.get(sessionKey);
         if (s == null || !s.getConnection().isAlive()) {
             log.debug("assistant admin artifacts refresh skipped: no live session for {}", sessionKey);
@@ -161,6 +175,12 @@ public class AssistantAcpSessionStore {
     }
 
     public void replaceBenchmarkArtifacts(String sessionKey, Map<String, String> files) {
+        try (var writer = enterWorkspaceWriter(sessionKey)) {
+            writeBenchmarkArtifacts(sessionKey, files);
+        }
+    }
+
+    private void writeBenchmarkArtifacts(String sessionKey, Map<String, String> files) {
         Session session = sessions.get(sessionKey);
         if (session == null || !session.getConnection().isAlive()) return;
         Path root = session.getWorkspace().resolve("benchmark-context");
@@ -226,13 +246,32 @@ public class AssistantAcpSessionStore {
 
     // Use freshlyCreated from THIS call — deriving warmth separately opens an evict-between-probe-and-resolve TOCTOU.
     public TurnContext acquire(String sessionKey) {
-        Entry resolved = getOrCreateEntry(sessionKey);
-        ContextDedup dedup = new SessionDedup(
-                resolved.session().getDedup(),
-                limits().stalenessMarginChars(),
-                limits().stalenessLargeBlockFloor()
-        );
-        return new TurnContext(dedup, resolved.freshlyCreated());
+        try (var writer = enterWorkspaceWriter(sessionKey)) {
+            Entry resolved = getOrCreateEntry(sessionKey);
+            ContextDedup dedup = new SessionDedup(
+                    resolved.session().getDedup(),
+                    limits().stalenessMarginChars(),
+                    limits().stalenessLargeBlockFloor()
+            );
+            return new TurnContext(dedup, resolved.freshlyCreated());
+        }
+    }
+
+    private RunActivityRegistry.Permit enterWorkspaceWriter(String sessionKey) {
+        if (!ownedWorkspace) {
+            return null;
+        }
+        UUID conversationId = UUID.fromString(sessionKey);
+        var writer = activities.getObject().enterWriter(conversationActivityId(conversationId));
+        try {
+            if (conversations.findById(conversationId).isEmpty()) {
+                throw new NotFoundException("Assistant conversation no longer exists");
+            }
+            return writer;
+        } catch (RuntimeException | Error failure) {
+            writer.close();
+            throw failure;
+        }
     }
 
     public void evict(String sessionKey) {
@@ -272,9 +311,6 @@ public class AssistantAcpSessionStore {
 
     // Fully serialized: spawn + cap-check + eviction under one lock avoid double-spawn and over-eviction races (JMM forbids mutating the map inside its own compute).
     private synchronized Entry createOrGetSlow(String key) {
-        if (ownedWorkspace && conversations.findById(UUID.fromString(key)).isEmpty()) {
-            throw new NotFoundException("Assistant conversation no longer exists");
-        }
         Session existing = sessions.get(key);
         if (existing != null && existing.getConnection().isAlive()) {
             touch(existing);

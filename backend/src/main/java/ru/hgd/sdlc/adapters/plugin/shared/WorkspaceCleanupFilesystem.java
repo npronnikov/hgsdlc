@@ -12,6 +12,9 @@ import java.nio.file.Path;
 import java.nio.file.SecureDirectoryStream;
 import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermission;
+import java.util.HashSet;
 import java.util.Objects;
 
 /** Unlinks children through verified directory handles. Never follows links. */
@@ -26,8 +29,7 @@ final class WorkspaceCleanupFilesystem {
             if (!(stream instanceof SecureDirectoryStream<Path> root)) {
                 throw new IOException("The workspace filesystem does not support secure directory operations");
             }
-            var mounted = Files.readAttributes(volume, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (!sameEntry(mounted, attributes(root))) {
+            if (!lease.matchesMountedDirectory(attributes(root))) {
                 throw new IOException("Workspace volume changed while opening it");
             }
             requireVolume(lease);
@@ -65,6 +67,13 @@ final class WorkspaceCleanupFilesystem {
     }
 
     private void deleteContents(SecureDirectoryStream<Path> directory, Path path, FileStore store) throws IOException {
+        var permissions = directory.getFileAttributeView(PosixFileAttributeView.class);
+        if (permissions != null) {
+            var mode = new HashSet<>(permissions.readAttributes().permissions());
+            if (mode.add(PosixFilePermission.OWNER_WRITE)) {
+                permissions.setPermissions(mode);
+            }
+        }
         for (Path child : directory) {
             if (Thread.currentThread().isInterrupted()) {
                 throw new InterruptedIOException("Workspace cleanup was interrupted");
@@ -140,7 +149,7 @@ final class WorkspaceCleanupFilesystem {
         return directory.getFileAttributeView(BasicFileAttributeView.class).readAttributes();
     }
 
-    static boolean sameEntry(BasicFileAttributes expected, BasicFileAttributes current) {
+    private static boolean sameEntry(BasicFileAttributes expected, BasicFileAttributes current) {
         return expected.fileKey() != null && Objects.equals(expected.fileKey(), current.fileKey());
     }
 }

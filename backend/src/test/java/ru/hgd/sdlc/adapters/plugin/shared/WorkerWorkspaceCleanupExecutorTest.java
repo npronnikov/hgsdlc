@@ -1,0 +1,293 @@
+package ru.hgd.sdlc.adapters.plugin.shared;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
+import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Entry;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Job;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
+
+import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+class WorkerWorkspaceCleanupExecutorTest {
+    @TempDir
+    Path temporary;
+
+    private final WorkspaceCleanupQueue queue = mock(WorkspaceCleanupQueue.class);
+    private final WorkerRegistrationSession session = mock(WorkerRegistrationSession.class);
+    private final WorkerRegistryRepository registry = mock(WorkerRegistryRepository.class);
+    private final WorkerRunProcesses processes = mock(WorkerRunProcesses.class);
+    private final CatalogMirrorAccess mirror = mock(CatalogMirrorAccess.class);
+    private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    private final PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
+    private final RunActivityRegistry activities = new RunActivityRegistry();
+    private final Identity worker = new Identity("worker-0", UUID.randomUUID());
+    private final UUID volumeId = UUID.randomUUID();
+    private WorkerWorkspaceLease lease;
+    private Path volume;
+    private WorkerWorkspaceCleanupExecutor executor;
+
+    @BeforeEach
+    void prepare() throws Exception {
+        volume = Files.createDirectory(temporary.resolve("volume")).toRealPath();
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), volumeId.toString());
+        lease = WorkerWorkspaceLease.acquire(volume, volumeId, worker.workerId());
+        when(session.identity()).thenReturn(worker);
+        when(session.canAccessOwnedWorkspace()).thenReturn(true);
+        when(registry.lockCurrentIncarnation(worker)).thenReturn(true);
+        register(State.READY);
+        when(processes.previousWritersGone()).thenReturn(true);
+        when(processes.activities()).thenReturn(activities);
+        when(processes.stopCleanupProcesses(any(), any())).thenReturn(true);
+        when(transactions.getTransaction(any())).thenAnswer(call -> new SimpleTransactionStatus());
+        executor = new WorkerWorkspaceCleanupExecutor(queue, session, registry, lease, processes, mirror, volume,
+                jdbc, transactions);
+    }
+
+    @AfterEach
+    void close() throws Exception {
+        if (lease != null) {
+            lease.close();
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void abortedAcknowledgeRetriesOnVerifiedMountWithoutDeletingNeighbors() throws Exception {
+        register(State.DRAINING);
+        var run = UUID.randomUUID();
+        var job = pending(Kind.RUN, run.toString(), volume.resolve(run.toString()));
+        write(job.path().resolve("result.txt"));
+        var otherWorker = Files.createDirectory(temporary.resolve("other-volume"));
+        var neighbor = write(otherWorker.resolve(run.toString()).resolve("result.txt"));
+        doThrow(new DataAccessResourceFailureException("lost acknowledgement")).doNothing().when(queue).complete(job);
+
+        executor.poll();
+        assertThat(job.path()).doesNotExist();
+        verify(queue).recordError(eq(job), contains("DataAccessResourceFailureException"));
+
+        executor.poll();
+        verify(queue, times(2)).complete(job);
+        assertThat(neighbor).hasContent("keep");
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void keepsCurrentTargetWhileWriterIsAdmittedAndForbidsNewWritersDuringCleanup() throws Exception {
+        var run = UUID.randomUUID();
+        var job = pending(Kind.RUN, run.toString(), volume.resolve(run.toString()));
+        var target = write(job.path().resolve("workspace.txt"));
+        when(processes.stopCleanupProcesses(eq(run), any())).thenAnswer(call -> {
+            assertThatThrownBy(() -> activities.enterWriter(run))
+                    .isInstanceOf(RunActivityRegistry.RunStoppingException.class);
+            return true;
+        });
+        try (var writer = activities.enterWriter(run)) {
+            executor.poll();
+            verify(queue).recordError(eq(job), contains("admitted writers"));
+            verify(processes, never()).stopCleanupProcesses(any(), any());
+            assertThat(target).exists();
+        }
+
+        executor.poll();
+        verify(queue).complete(job);
+        assertThat(target).doesNotExist();
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void retriesAnUnconfirmedNativeStopUnderTheSameTargetPermit() throws Exception {
+        var run = UUID.randomUUID();
+        var launch = UUID.randomUUID();
+        var job = pending(Kind.RUN, run.toString(), volume.resolve(run.toString()));
+        var target = write(job.path().resolve("workspace.txt"));
+        when(processes.stopCleanupProcesses(eq(run), any())).thenAnswer(call -> {
+            activities.holdForUnconfirmedProcess(run, launch);
+            return false;
+        }).thenAnswer(call -> {
+            activities.confirmProcessExit(run, launch);
+            return true;
+        });
+
+        executor.poll();
+        verify(queue).recordError(eq(job), contains("process exit"));
+        assertThat(target).exists();
+
+        executor.poll();
+        verify(queue).complete(job);
+        assertThat(target).doesNotExist();
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void removesOneSealedBenchmarkCaseAndOnlyRemovesAnEmptyParent() throws Exception {
+        var benchmark = UUID.randomUUID();
+        var firstCase = UUID.randomUUID();
+        var secondCase = UUID.randomUUID();
+        var root = volume.resolve("benchmark-evidence").resolve(benchmark.toString());
+        var first = pending(Kind.BENCHMARK_EVIDENCE, benchmark + "/" + firstCase + "/1", root.resolve("case-1"));
+        var second = new Job(worker.workerId(), Kind.BENCHMARK_EVIDENCE, benchmark + "/" + secondCase + "/2",
+                root.resolve("case-2"));
+        var nested = write(first.path().resolve("alias").resolve("metadata.json")).getParent();
+        Files.setPosixFilePermissions(nested, PosixFilePermissions.fromString("r-xr-xr-x"));
+        Files.setPosixFilePermissions(first.path(), PosixFilePermissions.fromString("r-xr-xr-x"));
+        var survivor = write(second.path().resolve("result.json"));
+        try (var adjacentWriter = activities.enterWriter(secondCase)) {
+            executor.poll();
+            verify(processes).stopCleanupProcesses(eq(firstCase), any());
+            verify(queue).complete(first);
+            assertThat(first.path()).doesNotExist();
+            assertThat(survivor).hasContent("keep");
+        }
+
+        pending(second);
+        executor.poll();
+        verify(queue).complete(second);
+        assertThat(root).doesNotExist();
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void refusesSymlinkAtTargetAndNeverFollowsNestedLinks() throws Exception {
+        var run = UUID.randomUUID();
+        var job = pending(Kind.RUN, run.toString(), volume.resolve(run.toString()));
+        var neighbor = write(temporary.resolve("neighbor").resolve("shared.txt"));
+        Files.createSymbolicLink(job.path(), neighbor.getParent());
+
+        executor.poll();
+        verify(queue, never()).complete(job);
+        verify(queue).recordError(eq(job), contains("IOException"));
+        assertThat(neighbor).hasContent("keep");
+
+        Files.delete(job.path());
+        Files.createDirectory(job.path());
+        Files.createSymbolicLink(job.path().resolve("neighbor"), neighbor.getParent());
+        executor.poll();
+        verify(queue).complete(job);
+        assertThat(job.path()).doesNotExist();
+        assertThat(neighbor).hasContent("keep");
+    }
+
+    @Test
+    void lostMountCannotDeleteOrConfirmAlreadyAbsentTarget() throws Exception {
+        var run = UUID.randomUUID();
+        var job = pending(Kind.RUN, run.toString(), volume.resolve(run.toString()));
+        Files.writeString(volume.resolve(".hgsdlc-volume-id"), UUID.randomUUID().toString());
+
+        executor.poll();
+        verify(queue).recordError(eq(job), contains("mount"));
+        verify(queue, never()).complete(job);
+        verify(processes, never()).stopCleanupProcesses(any(), any());
+    }
+
+    @Test
+    void invalidOwnerPathOrLiveSourceNeverAuthorizesDeletion() throws Exception {
+        var run = UUID.randomUUID();
+        var target = write(volume.resolve(run.toString()).resolve("present.txt"));
+        var foreign = new Job("worker-1", Kind.RUN, run.toString(), target.getParent());
+        var wrongPath = new Job(worker.workerId(), Kind.RUN, run.toString(), target.getParent().resolve("unexpected"));
+        var liveSource = pending(Kind.RUN, run.toString(), target.getParent());
+        when(queue.pending(eq(worker.workerId()), eq(null), anyInt())).thenReturn(List.of(foreign, wrongPath, liveSource));
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq(run))).thenReturn(true);
+
+        executor.poll();
+        verify(queue).recordError(eq(foreign), contains("another worker"));
+        verify(queue).recordError(eq(wrongPath), contains("canonical target"));
+        verify(queue).recordError(eq(liveSource), contains("still active"));
+        verify(queue, never()).complete(any());
+        assertThat(target).hasContent("keep");
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    void stopsOnlyConversationActivityEvenWhenRunHasSameUuid() throws Exception {
+        var id = UUID.randomUUID();
+        var job = pending(Kind.ASSISTANT_CONVERSATION, id.toString(), volume.resolve("assistant").resolve(id.toString()));
+        var conversation = write(job.path().resolve("chat.json"));
+        var run = write(volume.resolve(id.toString()).resolve("run-log.json"));
+
+        try (var runWriter = activities.enterWriter(id)) {
+            executor.poll();
+        }
+
+        verify(processes).stopCleanupProcesses(eq(AssistantAcpSessionStore.conversationActivityId(id)), any());
+        verify(processes, never()).stopCleanupProcesses(eq(id), any());
+        verify(queue).complete(job);
+        assertThat(conversation).doesNotExist();
+        assertThat(run).hasContent("keep");
+    }
+
+    @Test
+    void doesNotTouchNewMirrorIfSelectedJobNoLongerExists() throws Exception {
+        var job = pending(Kind.CATALOG_MIRROR, "abcd1234", volume.resolve(".catalog-repo").resolve("abcd1234"));
+        var contents = write(job.path().resolve("HEAD"));
+        var lock = mock(CatalogMirrorAccess.Lease.class);
+        when(mirror.tryAcquireCleanup(worker, job.path())).thenReturn(Optional.of(lock));
+        when(queue.find(job)).thenReturn(Optional.empty());
+
+        executor.poll();
+        verify(lock).close();
+        verify(queue, never()).complete(any());
+        assertThat(contents).hasContent("keep");
+    }
+
+    private void register(State state) {
+        var registration = new Registration(worker, URI.create("http://localhost:8080"), volume.toString(), "default", 1);
+        when(registry.findByWorkerId(worker.workerId())).thenReturn(Optional.of(
+                new Entry(registration, state, Instant.now(), 1, false, false, null)));
+    }
+
+    private Job pending(Kind kind, String key, Path path) {
+        var job = new Job(worker.workerId(), kind, key, path);
+        pending(job);
+        return job;
+    }
+
+    private void pending(Job job) {
+        when(queue.pending(eq(worker.workerId()), eq(null), anyInt())).thenReturn(List.of(job));
+        when(queue.find(job)).thenReturn(Optional.of(job));
+    }
+
+    private Path write(Path path) throws Exception {
+        Files.createDirectories(path.getParent());
+        return Files.writeString(path, "keep");
+    }
+}

@@ -69,12 +69,21 @@ public final class RunActivityRegistry {
     }
 
     /** Excludes new writers and launches until cleanup ends, including previously stopped Runs. */
-    public synchronized Permit tryBeginCleanup(UUID runId) {
+    public Permit tryBeginCleanup(UUID runId) {
+        return tryBeginCleanup(runId, false);
+    }
+
+    /** The caller must confirm all pending native exits before changing the workspace. */
+    public Permit tryBeginCleanupWithProcessRecovery(UUID runId) {
+        return tryBeginCleanup(runId, true);
+    }
+
+    private synchronized Permit tryBeginCleanup(UUID runId, boolean recoverProcesses) {
         if (!isOpen()) {
             return null;
         }
         Entry entry = runs.computeIfAbsent(runId, ignored -> new Entry());
-        if (hasPending(entry, false)) {
+        if (!entry.active.isEmpty() || (!recoverProcesses && !entry.unconfirmed.isEmpty())) {
             return null;
         }
         var permit = new Permit(runId, entry, false, true);
@@ -99,6 +108,11 @@ public final class RunActivityRegistry {
 
     public synchronized void holdForUnconfirmedProcess(UUID runId, UUID launchId) {
         runs.computeIfAbsent(runId, ignored -> new Entry()).unconfirmed.add(launchId);
+    }
+
+    public synchronized boolean hasUnconfirmedProcesses(UUID runId) {
+        Entry entry = runs.get(runId);
+        return entry != null && !entry.unconfirmed.isEmpty();
     }
 
     public synchronized void confirmProcessExit(UUID runId, UUID launchId) {
