@@ -76,6 +76,7 @@ import ru.hgd.sdlc.application.execution.service.AiClarificationGateService;
 import ru.hgd.sdlc.application.execution.service.AiNodeExecutionService;
 import ru.hgd.sdlc.application.execution.service.CommandNodeExecutionService;
 import ru.hgd.sdlc.application.benchmark.BenchmarkGateOwnership.GateTarget;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkGateApproval;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.service.OwnedGateAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
@@ -157,7 +158,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Import({RuntimeIntegrationTestConfig.class, OwnedRunAdmission.class, OwnedRunStopService.class,
-        OwnedGateAdmission.class,
+        OwnedGateAdmission.class, OwnedBenchmarkGateApproval.class,
         OwnedRunCreationPostgresTest.RequirementsConfig.class})
 @Testcontainers(disabledWithoutDocker = true)
 @DirtiesContext
@@ -185,7 +186,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired WorkerRegistryRepository registry;
     @Autowired RunWorkerQueueRepository queue;
     @SpyBean RunWorkspaceBootstrap bootstrap;
-    @Autowired OwnedGateAdmission gateAdmission;
+    @Autowired OwnedBenchmarkGateApproval benchmarkApproval;
     @SpyBean WorkspacePort workspace;
     @SpyBean OwnedGateInputRepository gateInputFiles;
     @SpyBean RunStateTxService state;
@@ -1487,17 +1488,42 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var gateId = (UUID) gate.get("id");
         var target = new GateTarget(caseId, benchmark, runId, gateId,
                 ((Number) gate.get("resource_version")).longValue(), GateKind.HUMAN_APPROVAL);
+        var staleWorker = new Identity(worker.workerId(), UUID.randomUUID());
 
-        assertThrows(RunWorkerUnavailableException.class, () -> gateAdmission.acceptBenchmarkApproval(target,
-                new Identity(worker.workerId(), UUID.randomUUID())));
+        assertThrows(RunWorkerUnavailableException.class, () -> benchmarkApproval.accept(target, staleWorker));
         jdbcTemplate.update("UPDATE benchmark_runs SET gate_mode='MANUAL' WHERE id=?", benchmark);
         assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class,
-                () -> gateAdmission.acceptBenchmarkApproval(target, worker));
+                () -> benchmarkApproval.accept(target, worker));
         jdbcTemplate.update("UPDATE benchmark_runs SET gate_mode='AUTOMATIC' WHERE id=?", benchmark);
 
-        var accepted = gateAdmission.acceptBenchmarkApproval(target, worker);
+        var accepted = benchmarkApproval.accept(target, worker);
         assertEquals(202, accepted.status());
-        assertEquals(accepted, gateAdmission.acceptBenchmarkApproval(target, worker));
+        assertEquals(gateId, accepted.body().gateId());
+        assertEquals(runId, accepted.body().runId());
+        assertEquals("on_approve", accepted.body().transition());
+        assertEquals(accepted, benchmarkApproval.accept(target, worker));
+        assertThrows(RunWorkerUnavailableException.class, () -> benchmarkApproval.accept(target, staleWorker));
+
+        String scope = "benchmark_gate_approve:" + caseId + ":" + gateId;
+        String key = UUID.nameUUIDFromBytes(scope.getBytes(StandardCharsets.UTF_8)).toString();
+        var requestPayload = new LinkedHashMap<String, Object>();
+        requestPayload.put("gate_id", gateId);
+        requestPayload.put("candidate_id", runId);
+        String canonical = ChecksumUtil.sha256(objectMapper.writeValueAsString(requestPayload));
+        String legacy = ChecksumUtil.sha256(objectMapper.writeValueAsString(requestPayload.reversed()));
+        assertNotEquals(canonical, legacy);
+        assertEquals(canonical, jdbcTemplate.queryForObject("""
+                SELECT request_hash FROM idempotency_keys WHERE scope=? AND idempotency_key=? AND response_status=202
+                """, String.class, scope, key));
+        assertEquals(1, jdbcTemplate.update("""
+                UPDATE idempotency_keys SET request_hash=? WHERE scope=? AND idempotency_key=?
+                """, legacy, scope, key));
+        assertEquals(accepted, benchmarkApproval.accept(target, worker));
+
+        assertEquals(Map.of("actor_type", "SYSTEM", "actor_id", "benchmark-system"), jdbcTemplate.queryForMap("""
+                SELECT actor_type, actor_id FROM audit_events
+                WHERE run_id=? AND gate_id=? AND event_type='gate_approval_accepted'
+                """, runId, gateId));
         assertEquals(gateId, jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id=?", UUID.class, runId));
         assertEquals(1, gatePayload(gateId).path("worker_commands").size());
         var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
@@ -1506,6 +1532,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals("APPLIED", payload.path("worker_commands").get(0).path("status").asText());
         assertEquals("SYSTEM", payload.path("decision_actor_type").asText());
         assertEquals("complete", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
+        assertEquals(accepted, benchmarkApproval.accept(target, worker));
     }
 
     @Test

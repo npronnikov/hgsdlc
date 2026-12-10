@@ -104,6 +104,14 @@ class RuntimeArchitectureTest {
                 .check(RUNTIME_CLASSES);
     }
 
+    @Test
+    void ownedGateAdmissionDoesNotDependOnBenchmarkCases() {
+        noClasses()
+                .that().haveSimpleName("OwnedGateAdmission")
+                .should().dependOnClassesThat().resideInAPackage("..application.benchmark..")
+                .check(RUNTIME_CLASSES);
+    }
+
     // --- Review A13: break the application.assistant <-> application.execution cycle ---
 
     @Test
