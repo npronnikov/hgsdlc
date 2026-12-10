@@ -84,5 +84,14 @@ public interface WorkerRegistryRepository {
     /** Locks the registry for placement in the caller's PostgreSQL READ COMMITTED transaction. */
     List<Identity> lockAssignableWorkers(String executionProfileKey, long settingsRevision, Duration timeout);
 
+    /** Elects a fresh READY worker under the transaction's schedule leadership lock. */
+    boolean electScheduleLeader(Identity identity, Duration timeout);
+
+    /** Locks the role and the current leader row before the caller locks the protected records. */
+    boolean lockScheduleLeader(Identity identity, Duration timeout);
+
+    /** Rechecks readiness and freshness using the database clock with those locks already held. */
+    boolean isCurrentScheduleLeader(Identity identity, Duration timeout);
+
     Optional<Entry> findByWorkerId(String workerId);
 }

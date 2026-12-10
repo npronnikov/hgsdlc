@@ -21,6 +21,7 @@ import java.util.UUID;
 public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     // A fatal UNREACHABLE differs from a missed heartbeat. Replacement clears incarnation diagnostics.
     private static final String QUARANTINE_MARKER = "{\"schema_version\":1,\"worker_quarantined\":true}";
+    private static final long SCHEDULE_LEADER_LOCK = 0x484753444C43534CL;
     private final NamedParameterJdbcTemplate jdbc;
 
     public WorkerRegistryRepositoryImpl(NamedParameterJdbcTemplate jdbc) {
@@ -51,7 +52,8 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
         return jdbc.update("""
                 UPDATE run_workers SET incarnation_id = :incarnationId, endpoint_uri = :endpoint,
                     state = 'STARTING', last_heartbeat_at = clock_timestamp(), capacity = :capacity,
-                    execution_profile_key = :profile, settings_applied_revision = -1, settings_apply_json = NULL
+                    execution_profile_key = :profile, settings_applied_revision = -1, settings_apply_json = NULL,
+                    schedule_leader = false
                 WHERE worker_id = :workerId AND incarnation_id = :expectedIncarnationId
                     AND incarnation_id <> :incarnationId AND workspace_root = :workspaceRoot
                 """, parameters(registration).addValue("expectedIncarnationId", expectedIncarnationId)) == 1;
@@ -103,7 +105,8 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     @Override
     public boolean quarantine(Identity identity) {
         return jdbc.update("""
-                UPDATE run_workers SET state = 'UNREACHABLE', capacity = 0, settings_apply_json = :quarantineMarker
+                UPDATE run_workers SET state = 'UNREACHABLE', capacity = 0, settings_apply_json = :quarantineMarker,
+                    schedule_leader = false
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId
                 """, parameters(identity)) == 1;
     }
@@ -111,7 +114,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     @Override
     public boolean beginDrain(Identity identity) {
         return jdbc.update("""
-                UPDATE run_workers SET state = 'DRAINING'
+                UPDATE run_workers SET state = 'DRAINING', schedule_leader = false
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId
                     AND state IN ('READY', 'UNREACHABLE')
                     AND settings_apply_json IS DISTINCT FROM :quarantineMarker
@@ -146,7 +149,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     public boolean markStale(Identity identity, Instant observedHeartbeat, Duration timeout) {
         long timeoutMillis = timeoutMillis(timeout);
         return jdbc.update("""
-                UPDATE run_workers SET state = 'UNREACHABLE'
+                UPDATE run_workers SET state = 'UNREACHABLE', schedule_leader = false
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId AND state = 'READY'
                     AND last_heartbeat_at = :observedHeartbeat
                     AND last_heartbeat_at <= clock_timestamp() - (:timeoutMillis * interval '1 millisecond')
@@ -193,9 +196,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
             throw new IllegalStateException("Worker placement requires a transaction");
         }
         long timeoutMillis = timeoutMillis(timeout);
-        var lockedIds = jdbc.queryForList("""
-                SELECT worker_id FROM run_workers ORDER BY worker_id FOR UPDATE
-                """, Map.of(), String.class);
+        var lockedIds = lockWorkersInOrder();
         if (lockedIds.isEmpty()) {
             return List.of();
         }
@@ -211,6 +212,67 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                         "revision", settingsRevision, "timeoutMillis", timeoutMillis),
                 (row, index) -> new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class)));
     }
+
+    @Override
+    public boolean electScheduleLeader(Identity identity, Duration timeout) {
+        lockScheduleLeadership();
+        var lockedIds = lockWorkersInOrder();
+        if (lockedIds.isEmpty()) {
+            return false;
+        }
+        // Re-read time and eligibility after acquiring the registry locks.
+        var candidates = jdbc.query("""
+                SELECT worker_id, incarnation_id, schedule_leader FROM run_workers
+                WHERE worker_id IN (:lockedIds) AND state = 'READY'
+                    AND last_heartbeat_at > statement_timestamp() - (:timeoutMillis * interval '1 millisecond')
+                ORDER BY schedule_leader DESC, worker_id
+                """, Map.of("lockedIds", lockedIds, "timeoutMillis", timeoutMillis(timeout)), (row, index) ->
+                new ScheduleCandidate(new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class)),
+                        row.getBoolean("schedule_leader")));
+        if (candidates.stream().noneMatch(candidate -> candidate.identity().equals(identity))) {
+            return false;
+        }
+        var leader = candidates.getFirst();
+        if (!leader.incumbent()) {
+            jdbc.update("UPDATE run_workers SET schedule_leader = false WHERE schedule_leader", Map.of());
+            jdbc.update("""
+                    UPDATE run_workers SET schedule_leader = true
+                    WHERE worker_id = :workerId AND incarnation_id = :incarnationId
+                    """, parameters(leader.identity()));
+        }
+        return leader.identity().equals(identity);
+    }
+
+    @Override
+    public boolean lockScheduleLeader(Identity identity, Duration timeout) {
+        lockScheduleLeadership();
+        return lockCurrentIncarnation(identity) && isCurrentScheduleLeader(identity, timeout);
+    }
+
+    @Override
+    public boolean isCurrentScheduleLeader(Identity identity, Duration timeout) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM run_workers
+                    WHERE worker_id = :workerId AND incarnation_id = :incarnationId
+                        AND state = 'READY' AND schedule_leader
+                        AND last_heartbeat_at > clock_timestamp() - (:timeoutMillis * interval '1 millisecond'))
+                """, parameters(identity).addValue("timeoutMillis", timeoutMillis(timeout)), Boolean.class));
+    }
+
+    private void lockScheduleLeadership() {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Schedule leadership requires a transaction");
+        }
+        jdbc.query("SELECT pg_advisory_xact_lock(:lockId)", Map.of("lockId", SCHEDULE_LEADER_LOCK), row -> {});
+    }
+
+    private List<String> lockWorkersInOrder() {
+        return jdbc.queryForList("""
+                SELECT worker_id FROM run_workers ORDER BY worker_id FOR UPDATE
+                """, Map.of(), String.class);
+    }
+
+    private record ScheduleCandidate(Identity identity, boolean incumbent) {}
 
     @Override
     public Optional<Entry> findByWorkerId(String workerId) {

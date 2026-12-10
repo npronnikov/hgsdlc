@@ -161,7 +161,7 @@ class WorkerRegistryPostgresTest {
     }
 
     @Test
-    void registrationUsesDatabaseClockAndReplacementPreservesRolesButResetsReadiness() {
+    void replacementUsesDatabaseClockAndResetsReadinessAndScheduleLeadership() {
         var first = registration("dc/hgsdlc/worker-0", 3);
         var replacement = registration(first.identity().workerId(), 5);
         Instant before = databaseTime();
@@ -184,7 +184,7 @@ class WorkerRegistryPostgresTest {
         Entry transferred = entry(replacement.identity());
         assertThat(transferred.registration()).isEqualTo(replacement);
         assertThat(transferred.state()).isEqualTo(State.STARTING);
-        assertThat(transferred.scheduleLeader()).isTrue();
+        assertThat(transferred.scheduleLeader()).isFalse();
         assertThat(transferred.catalogOwner()).isTrue();
         assertThat(transferred.settingsAppliedRevision()).isEqualTo(-1);
         assertThat(transferred.settingsApplyJson()).isNull();
@@ -193,6 +193,17 @@ class WorkerRegistryPostgresTest {
         assertThat(registry.markReady(first.identity(), 7)).isFalse();
         assertThat(registry.markStale(first.identity(), started.lastHeartbeatAt(), Duration.ofSeconds(1))).isFalse();
         assertThat(entry(replacement.identity())).isEqualTo(transferred);
+    }
+
+    @Test
+    void drainingReleasesScheduleLeadership() {
+        var current = readyWorker("worker-0", 3, "qwen", 7);
+        jdbc.update("UPDATE run_workers SET schedule_leader = true WHERE worker_id = ?", current.workerId());
+
+        assertThat(registry.beginDrain(current)).isTrue();
+
+        assertThat(entry(current).state()).isEqualTo(State.DRAINING);
+        assertThat(entry(current).scheduleLeader()).isFalse();
     }
 
     @Test

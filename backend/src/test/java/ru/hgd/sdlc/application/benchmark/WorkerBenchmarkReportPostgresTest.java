@@ -6,17 +6,26 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.service.WorkerScheduleLeadership;
+import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.domain.settings.SystemSetting;
 
+import java.net.URI;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -24,12 +33,15 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 @Testcontainers(disabledWithoutDocker = true)
 class WorkerBenchmarkReportPostgresTest {
     @Container
     static final PostgreSQLContainer<?> DATABASE = new PostgreSQLContainer<>("postgres:16-alpine");
 
+    private static DriverManagerDataSource dataSource;
     private static JdbcTemplate jdbc;
     private static DataSourceTransactionManager manager;
     private static TransactionTemplate transaction;
@@ -42,12 +54,12 @@ class WorkerBenchmarkReportPostgresTest {
 
     @BeforeAll
     static void migrate() throws Exception {
-        var ds = new DriverManagerDataSource(DATABASE.getJdbcUrl(), DATABASE.getUsername(), DATABASE.getPassword());
-        jdbc = new JdbcTemplate(ds);
-        manager = new DataSourceTransactionManager(ds);
+        dataSource = new DriverManagerDataSource(DATABASE.getJdbcUrl(), DATABASE.getUsername(), DATABASE.getPassword());
+        jdbc = new JdbcTemplate(dataSource);
+        manager = new DataSourceTransactionManager(dataSource);
         transaction = new TransactionTemplate(manager);
-        migrate(ds, "-cutover", "worker-v2-cutover");
-        migrate(ds, "", "worker-v2-schema");
+        migrate(dataSource, "-cutover", "worker-v2-cutover");
+        migrate(dataSource, "", "worker-v2-schema");
     }
 
     private static void migrate(DriverManagerDataSource ds, String suffix, String context) throws Exception {
@@ -60,6 +72,7 @@ class WorkerBenchmarkReportPostgresTest {
 
     @BeforeEach
     void seed() {
+        jdbc.update("UPDATE run_workers SET last_heartbeat_at = clock_timestamp() - interval '1 day', schedule_leader = false");
         var teamId = UUID.randomUUID();
         var providerId = UUID.randomUUID();
         var projectId = UUID.randomUUID();
@@ -135,12 +148,139 @@ class WorkerBenchmarkReportPostgresTest {
         assertThat(publishedVersions()).isEmpty();
     }
 
+    @Test
+    void electedWorkerPublishesBothOwnersOnceAndFreshSuccessorPublishesTheNextVersion() throws Exception {
+        var first = worker(1, "120s");
+        var second = worker(2, "120s");
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var start = new CountDownLatch(1);
+            var firstElection = executor.submit(() -> {
+                assertThat(start.await(10, TimeUnit.SECONDS)).isTrue();
+                return first.leadership().elect();
+            });
+            var secondElection = executor.submit(() -> {
+                assertThat(start.await(10, TimeUnit.SECONDS)).isTrue();
+                return second.leadership().elect();
+            });
+            start.countDown();
+            assertThat(firstElection.get(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(secondElection.get(10, TimeUnit.SECONDS)).isFalse();
+        }
+
+        // Once the second case's evaluation is stored, its owner can be offline.
+        ageHeartbeat(second);
+        var reports = reports();
+        reports.compareIfLeader(runId, second.leadership());
+        assertThat(publishedVersions()).isEmpty();
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            Future<?> comparison = transaction.execute(ignored -> {
+                reports.compareIfLeader(runId, first.leadership());
+                return startBlockedComparison(executor,
+                        () -> reports().compareIfLeader(runId, first.leadership()));
+            });
+            comparison.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(publishedVersions()).containsExactly(1);
+        assertThat(reports.get(runId).summary().path("coverage").asDouble()).isEqualTo(1.0);
+
+        jdbc.update("""
+                INSERT INTO benchmark_evaluations(id,run_case_id,judge_config_id,attempt_no,status,schema_hash,
+                    model,instruction_hash,skills_json,subagents_json,created_at)
+                SELECT ?,run_case_id,judge_config_id,attempt_no+1,'INVALID',schema_hash,model,instruction_hash,
+                    skills_json,subagents_json,clock_timestamp()
+                FROM benchmark_evaluations WHERE id=?
+                """, UUID.randomUUID(), secondEvaluation);
+        ageHeartbeat(first);
+        reports.compareIfLeader(runId, first.leadership());
+        assertThat(publishedVersions()).containsExactly(1);
+
+        assertThat(second.session().heartbeat()).isTrue();
+        assertThat(second.leadership().elect()).isTrue();
+        assertThat(first.leadership().elect()).isFalse();
+        assertThat(first.session().heartbeat()).isTrue();
+        assertThat(first.leadership().elect()).isFalse();
+        assertThat(second.leadership().elect()).isTrue();
+        reports.compareIfLeader(runId, first.leadership());
+        reports.compareCompletedAsLeader(second.leadership());
+        reports.compareCompletedAsLeader(second.leadership());
+        assertThat(publishedVersions()).containsExactly(1, 2);
+        assertThat(reports.get(runId).summary().path("coverage").asDouble()).isEqualTo(0.5);
+    }
+
+    @Test
+    void successorAndStaleIncarnationCannotPublishUntilTheSuccessorIsElected() {
+        var first = worker(1, "120s");
+        assertThat(first.leadership().elect()).isTrue();
+
+        var successor = worker(1, "120s");
+        assertThat(first.leadership().identity().incarnationId())
+                .isNotEqualTo(successor.leadership().identity().incarnationId());
+        var reports = reports();
+        reports.compareIfLeader(runId, first.leadership());
+        reports.compareIfLeader(runId, successor.leadership());
+        assertThat(publishedVersions()).isEmpty();
+        assertThat(first.leadership().elect()).isFalse();
+        assertThat(successor.leadership().elect()).isTrue();
+        reports.compareIfLeader(runId, first.leadership());
+        assertThat(publishedVersions()).isEmpty();
+        reports.compareIfLeader(runId, successor.leadership());
+        assertThat(publishedVersions()).containsExactly(1);
+    }
+
+    @Test
+    void leaderThatExpiresWhileWaitingForTheParentCannotPublish() throws Exception {
+        var leader = worker(1, "3s");
+        assertThat(leader.leadership().elect()).isTrue();
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            Future<?> comparison = transaction.execute(ignored -> {
+                jdbc.queryForObject("SELECT id FROM benchmark_runs WHERE id=? FOR UPDATE", UUID.class, runId);
+                var blocked = startBlockedComparison(executor,
+                        () -> reports().compareIfLeader(runId, leader.leadership()));
+                await().atMost(Duration.ofSeconds(6)).until(() -> Boolean.TRUE.equals(jdbc.queryForObject("""
+                        SELECT last_heartbeat_at <= clock_timestamp() - interval '3 seconds'
+                        FROM run_workers WHERE worker_id=?
+                        """, Boolean.class, leader.leadership().identity().workerId())));
+                return blocked;
+            });
+            comparison.get(10, TimeUnit.SECONDS);
+        }
+        assertThat(publishedVersions()).isEmpty();
+
+        var next = worker(2, "3s");
+        assertThat(next.leadership().elect()).isTrue();
+        reports().compareIfLeader(runId, next.leadership());
+        assertThat(publishedVersions()).containsExactly(1);
+    }
+
+    private record ReportWorker(WorkerRegistrationSession session, WorkerScheduleLeadership leadership) {}
+
+    private ReportWorker worker(int ordinal, String staleAfter) {
+        var registry = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(dataSource));
+        var session = new WorkerRegistrationSession(workerId(ordinal), URI.create("http://worker.invalid"),
+                "/unmounted/benchmark-workspace", "local", registry, () -> 4, () -> true, () -> true);
+        session.registerStarting();
+        assertThat(session.acknowledgeSettings(1, 4)).isTrue();
+        assertThat(session.publishReady(1, ignored -> true)).isTrue();
+        var settings = mock(SystemSettingStore.class);
+        when(settings.findSetting("runtime.worker.heartbeat-stale-after"))
+                .thenReturn(Optional.of(SystemSetting.builder().settingValue(staleAfter).build()));
+        return new ReportWorker(session, new WorkerScheduleLeadership(session, registry, settings, manager));
+    }
+
+    private void ageHeartbeat(ReportWorker worker) {
+        jdbc.update("UPDATE run_workers SET last_heartbeat_at = clock_timestamp() - interval '3 minutes' WHERE worker_id=?",
+                worker.leadership().identity().workerId());
+    }
+
     private Future<?> startBlockedComparison(ExecutorService executor) {
-        var publisher = reports();
+        return startBlockedComparison(executor, () -> reports().compareIfChanged(runId));
+    }
+
+    private Future<?> startBlockedComparison(ExecutorService executor, Runnable publish) {
         var publisherPid = new CompletableFuture<Integer>();
         var comparison = executor.submit(() -> transaction.executeWithoutResult(ignored -> {
             publisherPid.complete(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
-            publisher.compareIfChanged(runId);
+            publish.run();
         }));
         int holderPid = jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class);
         await().atMost(Duration.ofSeconds(10)).until(() -> publisherPid.isDone() && Boolean.TRUE.equals(
@@ -149,7 +289,7 @@ class WorkerBenchmarkReportPostgresTest {
     }
 
     private UUID completedCase(int ordinal, String workerState, int score) {
-        var workerId = "report-" + runId + "-" + ordinal;
+        var workerId = workerId(ordinal);
         var caseId = UUID.randomUUID();
         var evaluationId = UUID.randomUUID();
         jdbc.update("""
@@ -171,6 +311,10 @@ class WorkerBenchmarkReportPostgresTest {
                 VALUES (?,?,?,1,'VALID','schema','model','instruction','[]','[]',?,now())
                 """, evaluationId, caseId, judgeId, result);
         return evaluationId;
+    }
+
+    private String workerId(int ordinal) {
+        return "report-" + runId + "-" + ordinal;
     }
 
     private List<Integer> publishedVersions() {
