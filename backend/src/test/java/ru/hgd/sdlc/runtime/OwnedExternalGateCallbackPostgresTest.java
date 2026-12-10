@@ -49,6 +49,7 @@ import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
 import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort.ExternalGateTransportException;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateTxService;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateCallbackResolver;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWork;
@@ -70,6 +71,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -754,6 +756,63 @@ class OwnedExternalGateCallbackPostgresTest {
                 """, Integer.class, gateId)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_events WHERE run_id=? AND event_type='transition_applied'",
                 Integer.class, runId)).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"STOPPING", "SUPERSEDED_ATTEMPT", "EXPIRED"})
+    void manualRetryRejectsAGateThatTheOwnerCanNoLongerDispatch(String reason) {
+        jdbc.update("""
+                UPDATE external_gate_execution SET status='DELIVERY_UNKNOWN',error_code='DELIVERY_UNKNOWN',
+                    dispatch_attempts=1 WHERE id=?
+                """, gateId);
+        switch (reason) {
+            case "STOPPING" -> jdbc.update("UPDATE runs SET status='STOPPING' WHERE id=?", runId);
+            case "SUPERSEDED_ATTEMPT" -> jdbc.update("""
+                    INSERT INTO node_executions(id,run_id,node_id,node_kind,attempt_no,status,started_at,current_line)
+                    VALUES (?,?,'gate','external_gate',2,'WAITING_EXTERNAL_GATE',now(),true)
+                    """, UUID.randomUUID(), runId);
+            case "EXPIRED" -> jdbc.update("""
+                    UPDATE external_gate_execution SET deadline_at=clock_timestamp()-interval '1 second' WHERE id=?
+                    """, gateId);
+            default -> throw new AssertionError(reason);
+        }
+
+        assertThatThrownBy(() -> gateTransactions.retryDispatch(gateId, "operator"))
+                .isInstanceOf(ValidationException.class);
+        assertThat(gateStatus()).isEqualTo("DELIVERY_UNKNOWN");
+        assertThat(jdbc.queryForObject("SELECT dispatch_attempts FROM external_gate_execution WHERE id=?",
+                Integer.class, gateId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE run_id=? AND event_type='external_gate_dispatch_retried'
+                """, Integer.class, runId)).isZero();
+    }
+
+    @Test
+    void manualRetryQueuesTheCurrentAttemptWhileTheOwnerIsOfflineAndYieldsToItsCallback() {
+        jdbc.update("""
+                UPDATE external_gate_execution SET status='DELIVERY_UNKNOWN',error_code='DELIVERY_UNKNOWN',
+                    dispatch_attempts=1 WHERE id=?
+                """, gateId);
+
+        gateTransactions.retryDispatch(gateId, "operator");
+        assertThat(gateStatus()).isEqualTo("DISPATCH_PENDING");
+        assertThat(jdbc.queryForObject("SELECT dispatch_attempts FROM external_gate_execution WHERE id=?",
+                Integer.class, gateId)).isZero();
+        assertThat(jdbc.queryForObject("""
+                SELECT actor_id FROM audit_events WHERE run_id=? AND event_type='external_gate_dispatch_retried'
+                """, String.class, runId)).isEqualTo("operator");
+
+        assertThat(deliverGenericReceipt("after-manual-retry", "success")).isEqualTo("accepted");
+        assertThatThrownBy(() -> gateTransactions.retryDispatch(gateId, "operator"))
+                .isInstanceOf(ValidationException.class).hasMessageContaining("callback");
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE run_id=? AND event_type='external_gate_dispatch_retried'
+                """, Integer.class, runId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT e.dedupe_key FROM external_gate_execution g JOIN external_gate_exchange e ON e.id=g.terminal_exchange_id
+                WHERE g.id=? AND g.callback_result_json IS NOT NULL
+                """, String.class, gateId)).isEqualTo("after-manual-retry");
+        verify(transport, never()).execute(any(), any());
     }
 
     private OwnedRunDispatcher gateDispatcher(Identity owner, OwnedExternalGateWorker runtime) {

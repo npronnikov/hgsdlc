@@ -31,6 +31,7 @@ import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
 import ru.hgd.sdlc.domain.externalgate.RunExternalGateBindingEntity;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
 import java.util.List;
@@ -461,24 +462,54 @@ public class ExternalGateTxService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ExternalGateExecutionEntity retryDispatch(UUID executionId, String actorId) {
-        var execution = ownedCallbacks == null ? requireExecution(executionId) : lockCompetingResolution(executionId);
+        boolean managed = ownedCallbacks != null;
+        var execution = managed ? lockCompetingResolution(executionId) : requireExecution(executionId);
         if (execution == null || hasAcceptedCallback(executionId)) {
-            throw new ru.hgd.sdlc.domain.shared.ValidationException("External Gate cannot be dispatched after its callback");
+            throw new ValidationException("External Gate cannot be dispatched after its callback");
         }
         if (execution.getStatus() != ExternalGateExecutionStatus.DELIVERY_UNKNOWN
                 && execution.getStatus() != ExternalGateExecutionStatus.DISPATCH_PENDING) {
-            throw new ru.hgd.sdlc.domain.shared.ValidationException(
+            throw new ValidationException(
                     "Retry dispatch is allowed only for DELIVERY_UNKNOWN gate, got " + execution.getStatus());
+        }
+
+        Instant now = Instant.now();
+        if (managed) {
+            requireCurrentRetryAttempt(execution);
+            now = ownedCallbacks.databaseNow();
+            if (!now.isBefore(execution.getDeadlineAt())) {
+                throw new ValidationException("External Gate cannot be dispatched after its deadline");
+            }
         }
         execution.setStatus(ExternalGateExecutionStatus.DISPATCH_PENDING);
         execution.setErrorCode(null);
         execution.setDispatchAttempts(0);
-        execution.setNextDispatchAt(Instant.now());
-        ExternalGateExecutionEntity saved = executionRepository.save(execution);
-        auditTxService.appendAudit(execution.getRunId(), execution.getNodeExecutionId(), null,
-                "external_gate_dispatch_retried", ActorType.HUMAN, actorId == null ? "runtime" : actorId,
-                Map.of("external_gate_id", executionId.toString()));
+        execution.setNextDispatchAt(now);
+        var saved = executionRepository.save(execution);
+        var actor = actorId == null ? "runtime" : actorId;
+        var payload = Map.of("external_gate_id", executionId.toString());
+        if (managed) {
+            auditTxService.appendAuditInCurrentTransaction(execution.getRunId(), execution.getNodeExecutionId(), null,
+                    "external_gate_dispatch_retried", ActorType.HUMAN, actor, payload);
+        } else {
+            auditTxService.appendAudit(execution.getRunId(), execution.getNodeExecutionId(), null,
+                    "external_gate_dispatch_retried", ActorType.HUMAN, actor, payload);
+        }
         return saved;
+    }
+
+    private void requireCurrentRetryAttempt(ExternalGateExecutionEntity execution) {
+        var run = runRepository.findById(execution.getRunId()).orElseThrow(); // Run is already locked.
+        if (run.getStatus() != RunStatus.WAITING_EXTERNAL_GATE || run.getClearedAt() != null
+                || !execution.getNodeId().equals(run.getCurrentNodeId())
+                || run.getDebugContinuationEpoch() != execution.getDebugContinuationEpoch()
+                || nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), execution.getNodeId())
+                        .filter(attempt -> execution.getNodeExecutionId().equals(attempt.getId()))
+                        .filter(attempt -> attempt.getStatus() == NodeExecutionStatus.WAITING_EXTERNAL_GATE)
+                        .filter(attempt -> !run.usesPerAttemptCheckpoints() || Boolean.TRUE.equals(attempt.getCurrentLine()))
+                        .isEmpty()) {
+            throw new ValidationException("External Gate dispatch can only be retried for the current waiting attempt");
+        }
     }
 
     /** Joins the current owner's Stop transaction and leaves any accepted result pinned. */
