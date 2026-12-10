@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -47,13 +48,16 @@ public class AssistantProposalService {
     private final AssistantEventBus eventBus;
     private final ObjectMapper objectMapper;
 
+    @Value("${hgsdlc.worker.schema-v2.enabled:false}")
+    private boolean chatOnly;
+
     /**
      * Strips valid proposal blocks from the reply text, persists each as PENDING and fans out an
      * SSE event. Malformed blocks stay inline (never silently swallow reply content). Joins the
      * caller's transaction so the reply and its proposals commit atomically.
      */
     public String extractAndCreate(UUID conversationId, UUID ownerUserId, String reply) {
-        return strip(conversationId, ownerUserId, reply, true);
+        return strip(conversationId, ownerUserId, reply, !chatOnly);
     }
 
     /** Strips VALID proposal blocks from a display text without persisting anything (stream flush, F12). */
@@ -72,6 +76,13 @@ public class AssistantProposalService {
             Parsed block = parse(matcher.group(1));
             if (block == null) {
                 matcher.appendReplacement(kept, Matcher.quoteReplacement(matcher.group()));
+                continue;
+            }
+            if (chatOnly) {
+                String markdown = block.yaml() == null
+                        ? "\n```json\n" + block.payloadJson() + "\n```\n"
+                        : "\n```yaml\n" + block.yaml() + "\n```\n";
+                matcher.appendReplacement(kept, Matcher.quoteReplacement(markdown));
                 continue;
             }
             if (persist) {
@@ -182,7 +193,8 @@ public class AssistantProposalService {
                 type,
                 TextUtil.truncate(title, TITLE_MAX_LENGTH),
                 description,
-                payload.toString());
+                payload.toString(),
+                textOrNull(payload.get("yaml")));
     }
 
     private String proposalEventJson(AssistantProposalEntity proposal) {
@@ -259,5 +271,5 @@ public class AssistantProposalService {
         return node != null && node.isIntegralNumber() && node.asInt() >= 1 ? node.asInt() : 0;
     }
 
-    private record Parsed(ProposalKind type, String title, String description, String payloadJson) {}
+    private record Parsed(ProposalKind type, String title, String description, String payloadJson, String yaml) {}
 }

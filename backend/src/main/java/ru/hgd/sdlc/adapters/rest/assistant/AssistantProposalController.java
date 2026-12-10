@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -44,9 +45,22 @@ public class AssistantProposalController {
     private final AssistantEventBus eventBus;
     private final ObjectMapper objectMapper;
 
+    @Value("${hgsdlc.worker.schema-v2.enabled:false}")
+    private boolean chatOnly;
+
+    @GetMapping("/capabilities")
+    public Capabilities capabilities() {
+        return new Capabilities(!chatOnly);
+    }
+
+    public record Capabilities(@JsonProperty("proposals_enabled") boolean proposalsEnabled) {}
+
     // SseEmitter parks no async worker thread, unlike an endless StreamingResponseBody loop.
     @GetMapping(value = "/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public ResponseEntity<SseEmitter> events(Authentication authentication) {
+        if (chatOnly) {
+            return ResponseEntity.noContent().build();
+        }
         User user = authentication != null && authentication.getPrincipal() instanceof User principal
                 ? principal : null;
         if (user == null) {

@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
+import ru.hgd.sdlc.application.assistant.service.AssistantTurnExecution;
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
@@ -64,7 +65,9 @@ class AssistantControllerAppLogsGateTest {
                 mock(ExecutionGateInstanceRepository.class),
                 mock(ExecutionRunScheduleRepository.class),
                 mock(TeamRepository.class));
-        controller = new AssistantController(port, chatService, streamHandler, authorizationService, mock(ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantArtifacts.class));
+        controller = new AssistantController(port, chatService, streamHandler,
+                new AssistantTurnExecution(port, chatService, streamHandler, authorizationService,
+                        mock(ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantArtifacts.class)));
 
         adminAuth = auth(user(GlobalRole.ADMIN));
         configuratorAuth = auth(user(GlobalRole.FLOW_CONFIGURATOR));

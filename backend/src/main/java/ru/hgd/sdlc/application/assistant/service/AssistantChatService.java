@@ -2,7 +2,9 @@ package ru.hgd.sdlc.application.assistant.service;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
@@ -66,6 +68,8 @@ public class AssistantChatService {
     private final AuthSessionRepository authSessionRepository;
     private final AssistantChatProperties chatProperties;
     private final AssistantProposalService assistantProposalService;
+    @Autowired(required = false)
+    private AssistantConversationOwnerStore conversationOwners;
 
     // Striped per-owner lock: serialize count-check-save so the cap survives same-owner TOCTOU (#11, single-instance).
     // Fixed preallocated stripe array instead of a per-key map — the old ConcurrentMap<UUID,Object> grew by one
@@ -252,40 +256,59 @@ public class AssistantChatService {
     // Persist USER msg before the turn (crash-safe). On key conflict: replay cached success reply, else return empty to re-run (error/abandoned), else throw if in-flight.
     @Transactional
     public Optional<String> persistUserMessage(UUID conversationId, String message, String idempotencyKey) {
-        String key = (idempotencyKey == null || idempotencyKey.isBlank()) ? null : idempotencyKey.trim();
-        String turnId = UUID.randomUUID().toString();
+        var userMessage = userMessage(conversationId, message, idempotencyKey);
         try {
-            chatMessageRepository.saveAndFlush(AssistantChatMessageEntity.builder()
-                    .id(UUID.randomUUID())
-                    .conversationId(conversationId)
-                    .role("user")
-                    .content(SecretRedactor.redact(message))
-                    .idempotencyKey(key)
-                    .turnId(turnId)
-                    .createdAt(Instant.now())
-                    .build());
-            touchConversationUpdatedAt(conversationId);
-            return Optional.empty();
+            chatMessageRepository.saveAndFlush(userMessage);
         } catch (ConflictException ex) {
-            if (key == null) {
+            if (userMessage.getIdempotencyKey() == null) {
                 throw ex;
             }
-            Optional<String> successReply = chatMessageRepository
-                    .findAgentReplyByConversationIdAndIdempotencyKey(conversationId, key);
-            if (successReply.isPresent()) {
-                return successReply;
-            }
-            // No success reply: prior turn failed, is in flight, or was abandoned.
-            if (chatMessageRepository.hasErrorAgentReplyByIdempotencyKey(conversationId, key)) {
-                return Optional.empty();
-            }
-            Optional<Instant> userCreatedAt = chatMessageRepository.findKeyedUserCreatedAt(conversationId, key);
-            if (userCreatedAt.isPresent()
-                    && userCreatedAt.get().isBefore(Instant.now().minus(ABANDONED_TURN_THRESHOLD))) {
-                return Optional.empty();
-            }
-            throw new ConflictException("A turn is already in progress for this conversation");
+            return resolveKeyedTurn(conversationId, userMessage.getIdempotencyKey());
         }
+        touchConversationUpdatedAt(conversationId);
+        return Optional.empty();
+    }
+
+    /** Serialize acceptance with soft deletion and other turns on the committed binding. */
+    @Transactional
+    public Optional<String> persistOwnedUserMessage(UUID conversationId, UUID actor, String message, String idempotencyKey) {
+        conversationOwners.lock(conversationId, actor).filter(owner -> owner.workerId() != null)
+                .orElseThrow(() -> new NotFoundException("Assigned conversation not found: " + conversationId));
+        var userMessage = userMessage(conversationId, message, idempotencyKey);
+        String key = userMessage.getIdempotencyKey();
+        if (key != null && chatMessageRepository.findKeyedUserTurnId(conversationId, key).isPresent()) {
+            return resolveKeyedTurn(conversationId, key);
+        }
+        chatMessageRepository.save(userMessage);
+        touchConversationUpdatedAt(conversationId);
+        return Optional.empty();
+    }
+
+    private AssistantChatMessageEntity userMessage(UUID conversationId, String message, String idempotencyKey) {
+        return AssistantChatMessageEntity.builder()
+                .id(UUID.randomUUID())
+                .conversationId(conversationId)
+                .role("user")
+                .content(SecretRedactor.redact(message))
+                .idempotencyKey(TextUtil.trimToNull(idempotencyKey))
+                .turnId(UUID.randomUUID().toString())
+                .createdAt(Instant.now())
+                .build();
+    }
+
+    private Optional<String> resolveKeyedTurn(UUID conversationId, String key) {
+        var success = chatMessageRepository.findAgentReplyByConversationIdAndIdempotencyKey(conversationId, key);
+        if (success.isPresent()) {
+            return success;
+        }
+        if (chatMessageRepository.hasErrorAgentReplyByIdempotencyKey(conversationId, key)) {
+            return Optional.empty();
+        }
+        var started = chatMessageRepository.findKeyedUserCreatedAt(conversationId, key);
+        if (started.isPresent() && started.get().isBefore(Instant.now().minus(ABANDONED_TURN_THRESHOLD))) {
+            return Optional.empty();
+        }
+        throw new ConflictException("A turn is already in progress for this conversation");
     }
 
     /** Persist the agent's reply (or a safe error note) AFTER the turn; returns the persisted text. */
@@ -357,6 +380,10 @@ public class AssistantChatService {
                 .buildWithCounts(historyForPrompt, context, user, dedup);
         log.debug("assistant_prompt_build conv={} inlined={} deduped={}",
                 conversationId, built.inlinedBlocks(), built.dedupedBlocks());
+        if (conversationOwners != null) {
+            return built.prompt() + "\n\nReply in ordinary chat Markdown. Include requested YAML directly in a fenced "
+                    + "yaml block. Do not emit assistant-proposal blocks in this conversation.";
+        }
         return built.prompt();
     }
 

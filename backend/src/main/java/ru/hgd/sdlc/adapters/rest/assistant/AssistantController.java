@@ -3,8 +3,10 @@ package ru.hgd.sdlc.adapters.rest.assistant;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,27 +18,22 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationClient;
 import ru.hgd.sdlc.application.assistant.model.AssistantChatModels;
-import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
-import ru.hgd.sdlc.application.assistant.model.TurnContext;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
-import ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantArtifacts;
+import ru.hgd.sdlc.application.assistant.service.AssistantConversationOwnership;
+import ru.hgd.sdlc.application.assistant.service.AssistantTurnExecution;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService.Cursor;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
-import ru.hgd.sdlc.application.assistant.service.ContextDedup;
-import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.auth.exception.AuthException;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.shared.ConflictException;
-import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 
 @Slf4j
@@ -44,14 +41,14 @@ import java.util.UUID;
 @RequestMapping("/api/assistant")
 @RequiredArgsConstructor
 public class AssistantController {
-    private static final int IDEMPOTENCY_KEY_MAX_LENGTH = 120;
-    private static final long RATE_LIMIT_RETRY_AFTER_SECONDS = 2L;
-
     private final AssistantAcpPort assistantAcpPort;
     private final AssistantChatService chatService;
     private final AssistantStreamHandler streamHandler;
-    private final AuthorizationService authorizationService;
-    private final BenchmarkAssistantArtifacts benchmarkArtifacts;
+    private final AssistantTurnExecution turns;
+    @Autowired(required = false)
+    private AssistantConversationOwnership ownership;
+    @Autowired(required = false)
+    private WorkerAssistantConversationClient workerClient;
 
     // -------------------- conversation CRUD --------------------
 
@@ -116,7 +113,21 @@ public class AssistantController {
     public ResponseEntity<Void> deleteConversation(@PathVariable UUID id, Authentication authentication) {
         User user = (User) authentication.getPrincipal();
         chatService.deleteConversation(id, user.getId());
-        assistantAcpPort.evict(id.toString());
+        if (ownership == null) {
+            assistantAcpPort.evict(id.toString());
+        } else {
+            ownership.ownerForEviction(id, user).ifPresent(owner -> {
+                try {
+                    if (workerClient != null) {
+                        workerClient.evict(owner, id);
+                    } else if (ownership.canEvictDeleted(id, user, owner.identity())) {
+                        assistantAcpPort.evict(id.toString());
+                    }
+                } catch (RunWorkerUnavailableException | AuthException | AccessDeniedException failure) {
+                    log.debug("Assistant session eviction deferred after deleting conversation {}", id);
+                }
+            });
+        }
         return ResponseEntity.noContent().build();
     }
 
@@ -146,55 +157,20 @@ public class AssistantController {
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             Authentication authentication) {
         User user = (User) authentication.getPrincipal();
-        chatService.requireAssistantKind(id, user.getId());
-        AssistantChatService.validateTurnInput(context);
-        String message = context.message();
-        String idemKey = normalizeKey(idempotencyKey);
-
-        Optional<String> replayed = chatService.findIdempotentReply(id, idemKey);
-        if (replayed.isPresent()) {
-            return new ChatResponse(replayed.get(), Instant.now().toString());
-        }
-
-        if (!assistantAcpPort.tryAcquireUserTurn(user.getId().toString())) {
-            throw new AcpRuntimeException(
-                    "ACP_ASSISTANT_BUSY",
-                    "A turn is already in progress; please retry shortly.",
-                    Map.of("retry_after_seconds", RATE_LIMIT_RETRY_AFTER_SECONDS));
-        }
-
-        Optional<String> raced = chatService.persistUserMessage(id, message, idemKey);
-        if (raced.isPresent()) {
-            assistantAcpPort.releaseUserTurn(user.getId().toString());
-            return new ChatResponse(raced.get(), Instant.now().toString());
-        }
-
-        long started = System.nanoTime();
-        AssistantScreen screen = screenOf(context);
-        try {
-            Warmth warmth = resolveWarmth(id.toString(), user);
-            refreshAdminArtifacts(user, id.toString());
-            assistantAcpPort.replaceBenchmarkArtifacts(id.toString(), benchmarkArtifacts.files(context, user));
-            String composed = chatService.buildPromptWithHistory(id, user, context, warmth.includeHistory(), warmth.dedup());
-            String reply = assistantAcpPort.ask(id.toString(), composed, context.model());
-            String persisted = chatService.saveAgentReply(id, reply, idemKey);
-            AssistantStreamHandler.logTurnEvent("ok", user.getId(), id, screen,
-                    entityCount(context), message.length(), reply == null ? 0 : reply.length(),
-                    (System.nanoTime() - started) / 1_000_000L, "end_turn", null);
-            return new ChatResponse(persisted, Instant.now().toString());
-        } catch (RuntimeException ex) {
-            // Flag the error reply so idempotency excludes it — same-key retry re-runs the agent.
-            chatService.saveAgentReply(id, AssistantStreamHandler.safeErrorMessage(ex), true, idemKey);
-            AssistantStreamHandler.logTurnEvent("error", user.getId(), id, screen,
-                    entityCount(context), message.length(), 0,
-                    (System.nanoTime() - started) / 1_000_000L, null, AssistantStreamHandler.errorCode(ex));
-            if (ex instanceof AcpRuntimeException) {
-                throw AssistantStreamHandler.rewrapForClient(ex);
+        AssistantTurnExecution.Reply result;
+        if (ownership == null) {
+            result = turns.chat(id, context, idempotencyKey, user);
+        } else {
+            AssistantChatService.validateTurnInput(context);
+            var owner = ownership.bind(id, user, context);
+            if (workerClient != null) {
+                result = workerClient.chat(owner, id, context, idempotencyKey);
+            } else {
+                ownership.requireLocal(id, user, owner.identity(), context);
+                result = turns.chat(id, context, idempotencyKey, user);
             }
-            throw ex;
-        } finally {
-            assistantAcpPort.releaseUserTurn(user.getId().toString());
         }
+        return new ChatResponse(result.reply(), result.createdAt());
     }
 
     // -------------------- chat models (selector data) --------------------
@@ -206,9 +182,19 @@ public class AssistantController {
             @PathVariable UUID id,
             Authentication authentication) {
         User user = (User) authentication.getPrincipal();
-        chatService.requireAssistantKind(id, user.getId());
-        AssistantChatModels models = assistantAcpPort.chatModels(id.toString());
-        return toChatModelsResponse(models);
+        if (ownership == null) {
+            chatService.requireAssistantKind(id, user.getId());
+            return toChatModelsResponse(assistantAcpPort.chatModels(id.toString()));
+        }
+        var owner = ownership.ownerForModels(id, user);
+        if (owner.isEmpty()) {
+            return toChatModelsResponse(AssistantChatModels.empty());
+        }
+        if (workerClient != null) {
+            return toChatModelsResponse(workerClient.models(owner.get(), id));
+        }
+        ownership.requireLocal(id, user, owner.get().identity(), null);
+        return toChatModelsResponse(assistantAcpPort.chatModels(id.toString()));
     }
 
     // Shared agent catalog (same source as the settings page): preloads the selector at
@@ -228,109 +214,28 @@ public class AssistantController {
             Authentication authentication) {
         User user = (User) authentication.getPrincipal();
 
-        chatService.requireAssistantKind(id, user.getId());
-        try {
-            AssistantChatService.validateTurnInput(context);
-        } catch (ValidationException ex) {
-            return ndjsonBody(out -> streamHandler.writeError(out, "validation_error", ex.getMessage()));
-        }
-        String message = context.message();
-        String idemKey = normalizeKey(idempotencyKey);
-
-        Optional<String> replayed = chatService.findIdempotentReply(id, idemKey);
-        if (replayed.isPresent()) {
-            return ndjsonBody(out -> streamHandler.emitCachedReply(out, replayed.get()));
-        }
-
-        AssistantScreen screen = screenOf(context);
-        String sessionKey = id.toString();
-        long started = System.nanoTime();
-        // Acquire/release deferred into the async body so the per-user turn permit is held in one context (no pinned permit if Spring never dispatches the body).
-        return ResponseEntity.ok().contentType(MediaType.APPLICATION_NDJSON).body((StreamingResponseBody) out -> {
-            if (!assistantAcpPort.tryAcquireUserTurn(user.getId().toString())) {
-                streamHandler.writeError(out, "ACP_ASSISTANT_BUSY", "A turn is already in progress; please retry shortly.");
-                return;
-            }
+        if (ownership != null) {
             try {
-                Optional<String> raced = chatService.persistUserMessage(id, message, idemKey);
-                if (raced.isPresent()) {
-                    streamHandler.emitCachedReply(out, raced.get());
-                    return;
-                }
-                Warmth warmth = resolveWarmth(sessionKey, user);
-                refreshAdminArtifacts(user, sessionKey);
-                assistantAcpPort.replaceBenchmarkArtifacts(sessionKey, benchmarkArtifacts.files(context, user));
-                String composed = chatService.buildPromptWithHistory(id, user, context, warmth.includeHistory(), warmth.dedup());
-                // streamTurn owns its terminal line and never rethrows; only the pre-stream phases above
-                // need the catch below to preserve exactly-one-terminal over the committed 200/NDJSON.
-                streamHandler.streamTurn(new AssistantStreamHandler.StreamTurnRequest(
-                        out,
-                        sessionKey,
-                        composed,
-                        id,
-                        message,
-                        user.getId(),
-                        screen,
-                        context.entityIds(),
-                        started,
-                        idemKey,
-                        (key, prompt, listener) -> assistantAcpPort.askStreaming(key, prompt, context.model(), listener),
-                        key -> assistantAcpPort.cancel(key)));
-            } catch (Exception ex) {
-                // 200 + NDJSON is already committed, so GlobalExceptionHandler cannot intercept this; emit
-                // exactly one in-band terminal so the client never hangs on EOF with no done/error event.
-                String code;
-                String msg;
-                if (ex instanceof AcpRuntimeException acp) {
-                    code = acp.getErrorCode() != null ? acp.getErrorCode() : "acp_error";
-                    msg = AssistantStreamHandler.safeErrorMessage(acp);
-                } else if (ex instanceof ConflictException) {
-                    code = "ACP_TURN_ALREADY_ACTIVE";
-                    msg = AssistantStreamHandler.safeMessageForCode(code);
-                } else if (ex instanceof NotFoundException) {
-                    code = "not_found";
-                    msg = "Conversation not found.";
-                } else {
-                    code = "acp_error";
-                    msg = AssistantStreamHandler.safeErrorMessage(ex);
-                }
-                streamHandler.writeError(out, code, msg);
-            } finally {
-                assistantAcpPort.releaseUserTurn(user.getId().toString());
+                AssistantChatService.validateTurnInput(context);
+            } catch (ValidationException ex) {
+                return ndjsonBody(out -> streamHandler.writeError(out, "validation_error", ex.getMessage()));
             }
-        });
+            var owner = ownership.bind(id, user, context);
+            if (workerClient != null) {
+                return ndjsonBody(workerClient.stream(owner, id, context, idempotencyKey));
+            }
+            ownership.requireLocal(id, user, owner.identity(), context);
+            var stream = turns.stream(id, context, idempotencyKey, user);
+            return ndjsonBody(out -> {
+                ownership.requireLocal(id, user, owner.identity(), context);
+                stream.write(out);
+            });
+        }
+        var stream = turns.stream(id, context, idempotencyKey, user);
+        return ndjsonBody(stream::write);
     }
 
     // -------------------- helpers --------------------
-
-    // Warmth is derived from the same acquire() that resolves the session, narrowing the TOCTOU to the acquire→ask window (#6).
-    private Warmth resolveWarmth(String sessionKey, User user) {
-        TurnContext turnContext = assistantAcpPort.acquire(sessionKey);
-        return new Warmth(turnContext.freshlyCreated(), turnContext.dedup());
-    }
-
-    // Свежесть лог-артефактов в воркспейсе ассистента (срез лога + закрытый скилл):
-    // обновляется перед каждым user-turn, строго под гейтом canViewAppLogs — иначе
-    // пользователь без operator-прав получит логи платформы через ассистента.
-    // Ошибки глушатся в SessionStore.
-    private void refreshAdminArtifacts(User user, String sessionKey) {
-        if (authorizationService.canViewAppLogs(user)) {
-            assistantAcpPort.refreshAdminArtifacts(sessionKey);
-        }
-    }
-
-    private static String normalizeKey(String raw) {
-        if (raw == null) {
-            return null;
-        }
-        String trimmed = raw.trim();
-        if (trimmed.isEmpty()) {
-            return null;
-        }
-        return trimmed.length() > IDEMPOTENCY_KEY_MAX_LENGTH
-                ? trimmed.substring(0, IDEMPOTENCY_KEY_MAX_LENGTH)
-                : trimmed;
-    }
 
     private static ChatModelsResponse toChatModelsResponse(AssistantChatModels models) {
         return new ChatModelsResponse(
@@ -347,17 +252,9 @@ public class AssistantController {
         return authorization.substring("Bearer ".length());
     }
 
-    private static AssistantScreen screenOf(ChatContext context) {
-        return context.ui() != null ? context.ui().screen() : null;
-    }
-
     // Stable wire token for the frontend (icon selection); never null — a legacy/missing kind reads as ASSISTANT.
     private static String kindCode(ru.hgd.sdlc.domain.assistant.ConversationKind kind) {
         return kind == ru.hgd.sdlc.domain.assistant.ConversationKind.GATE ? "GATE" : "ASSISTANT";
-    }
-
-    private static int entityCount(ChatContext context) {
-        return context.entityIds() == null ? 0 : context.entityIds().size();
     }
 
     // Cursor format: "<isoInstant>|<uuid>"; malformed -> no cursor.
@@ -392,8 +289,6 @@ public class AssistantController {
     private ResponseEntity<StreamingResponseBody> ndjsonBody(StreamingResponseBody body) {
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_NDJSON).body(body);
     }
-
-    private record Warmth(boolean includeHistory, ContextDedup dedup) {}
 
     // ---- Response records (inline, per project convention) ----
 

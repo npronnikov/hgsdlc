@@ -70,6 +70,18 @@ class AssistantProposalServiceTest {
     }
 
     @Test
+    void chatOnlyRendersSuggestedYamlWithoutPersistingAProposal() {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "chatOnly", true);
+        String reply = "Suggested flow:\n\n```assistant-proposal\n" + VALID_BLOCK + "\n```";
+        String display = service.extractAndCreate(conversationId, owner, reply);
+        assertEquals(display, service.stripValidBlocks(reply));
+        assertTrue(display.contains("```yaml\nnodes:\n  - id: n1"));
+        assertFalse(display.contains("assistant-proposal"));
+        assertTrue(events.isEmpty());
+        verify(proposalRepository, times(0)).save(any());
+    }
+
+    @Test
     void extractStripsValidBlockCreatesPendingAndPublishes() throws Exception {
         String reply = "Here is my suggestion.\n\n```assistant-proposal\n"
                 + VALID_BLOCK + "\n```\n\nHope this helps.";

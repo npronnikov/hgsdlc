@@ -1,0 +1,371 @@
+package ru.hgd.sdlc.bootstrap;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.springframework.beans.factory.support.BeanDefinitionRegistry;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.http.MediaType;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
+import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
+import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
+import ru.hgd.sdlc.adapters.plugin.shared.MacOsProcessGroups;
+import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
+import ru.hgd.sdlc.application.assistant.model.TurnContext;
+import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
+
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@Testcontainers(disabledWithoutDocker = true)
+@ActiveProfiles("test")
+@AutoConfigureMockMvc
+@DirtiesContext
+@SpringBootTest(classes = HgdSdlcApplication.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {"server.address=127.0.0.1",
+        "hgsdlc.application.role=api", "hgsdlc.worker.enabled=true", "hgsdlc.worker.schema-v2.enabled=true",
+        "hgsdlc.worker.execution-profile-key=assistant-test"
+})
+class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
+    @Container
+    static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    @DynamicPropertySource
+    static void database(DynamicPropertyRegistry registry) {
+        for (String target : List.of("worker-v2-cutover", "worker-v2-schema")) {
+            HgdSdlcApplication.main(new String[] {
+                    "--hgsdlc.schema-migrate-only=true", "--hgsdlc.schema-target=" + target,
+                    "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
+                    "--spring.datasource.username=" + POSTGRES.getUsername(),
+                    "--spring.datasource.password=" + POSTGRES.getPassword()
+            });
+        }
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+    }
+
+    @MockBean AssistantAcpPort localAcp;
+    @LocalServerPort int apiPort;
+
+    @Test
+    void splitApiKeepsHistoryWhenNoWorkerCanAcceptTheFirstTurn() throws Exception {
+        String credential = "Bearer " + loginFresh("admin", "admin");
+        UUID conversation = createConversation(credential);
+        mockMvc.perform(post("/api/assistant/conversations/{id}/chat", conversation)
+                        .header("Authorization", credential).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"message\":\"Check this project\"}"))
+                .andExpect(status().isServiceUnavailable());
+        mockMvc.perform(get("/api/assistant/conversations/{id}/messages", conversation).header("Authorization", credential))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/assistant/capabilities").header("Authorization", credential))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data.proposals_enabled").value(false));
+        mockMvc.perform(get("/api/assistant/events").header("Authorization", credential))
+                .andExpect(status().isNoContent());
+        verifyNoInteractions(localAcp);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM assistant_chat_messages WHERE conversation_id = ?",
+                Integer.class, conversation)).isZero();
+    }
+
+    @Test
+    @EnabledOnOs(OS.MAC)
+    void splitForwardsAnEarlyChunkAndFencesDirectCallsToAStaleWorker() throws Exception {
+        String credential = "Bearer " + loginFresh("admin", "admin");
+        UUID conversation = createConversation(credential);
+        var acp = mock(AssistantAcpPort.class);
+        when(acp.tryAcquireUserTurn(anyString())).thenReturn(true);
+        when(acp.acquire(anyString())).thenReturn(new TurnContext(null, true));
+        var release = new CountDownLatch(1);
+        when(acp.askStreaming(anyString(), anyString(), nullable(String.class), any())).thenAnswer(call -> {
+            var listener = call.<AcpTurnListener>getArgument(3);
+            listener.onMessage("Early chunk ".repeat(100));
+            assertThat(release.await(15, TimeUnit.SECONDS)).isTrue();
+            return "end_turn";
+        });
+        String requestBody = objectMapper.writeValueAsString(Map.of("message", "Inspect this project"));
+        Identity original;
+        try (var worker = startWorker(acp)) {
+            original = worker.identity();
+            var mvc = mockMvc.perform(post("/api/assistant/conversations/{id}/chat/stream", conversation)
+                            .header("Authorization", credential).header("Idempotency-Key", "forwarded-stream")
+                            .contentType(MediaType.APPLICATION_JSON).content(requestBody))
+                    .andExpect(request().asyncStarted()).andReturn();
+            try {
+                await().atMost(Duration.ofSeconds(8))
+                        .untilAsserted(() -> assertThat(mvc.getResponse().getContentAsString()).contains("Early chunk"));
+            } finally {
+                release.countDown();
+            }
+            mockMvc.perform(asyncDispatch(mvc)).andExpect(status().isOk());
+            assertThat(mvc.getResponse().getContentAsString()).contains("\"type\":\"done\"");
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT worker_id FROM assistant_conversations WHERE id = ?
+                    """, String.class, conversation)).isEqualTo(worker.identity().workerId());
+
+            var contradictory = objectMapper.writeValueAsString(Map.of("message", "Switch context",
+                    "entity_ids", List.of(Map.of("type", "RUN", "id", UUID.randomUUID()))));
+            mockMvc.perform(post("/api/assistant/conversations/{id}/chat", conversation)
+                            .header("Authorization", credential).contentType(MediaType.APPLICATION_JSON).content(contradictory))
+                    .andExpect(status().isConflict());
+
+            var stale = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + worker.port()
+                            + "/internal/worker/assistant/conversations/" + conversation + "/chat"))
+                    .header("Authorization", credential).header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(Map.of(
+                            "workerId", worker.identity().workerId(), "incarnationId", UUID.randomUUID(),
+                            "context", Map.of("message", "Stale request"))))).build();
+            try (var http = HttpClient.newHttpClient()) {
+                assertThat(http.send(stale, HttpResponse.BodyHandlers.discarding()).statusCode()).isEqualTo(503);
+            }
+            when(acp.tryAcquireUserTurn(anyString())).thenReturn(false);
+            mockMvc.perform(post("/api/assistant/conversations/{id}/chat", conversation)
+                            .header("Authorization", credential).contentType(MediaType.APPLICATION_JSON).content(requestBody))
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.error.code").value("ACP_ASSISTANT_BUSY"))
+                    .andExpect(header().string("Retry-After", "2"));
+            when(acp.tryAcquireUserTurn(anyString())).thenReturn(true);
+            twoFirstTurnsCanBindOnlyOneRun(credential, worker.identity(), acp);
+            canRetryFailedTurnWithoutDuplicatingTheUserMessage(credential, acp);
+            disconnectCancelsTheOwnersActiveTurn(credential, acp);
+            verifyNoInteractions(localAcp);
+        } finally {
+            release.countDown();
+        }
+
+        mockMvc.perform(get("/api/assistant/conversations/{id}/messages", conversation).header("Authorization", credential))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.data[1].role").value("agent"));
+        var replacementAcp = mock(AssistantAcpPort.class);
+        try (var replacement = startWorker(replacementAcp)) {
+            assertThat(replacement.identity().workerId()).isEqualTo(original.workerId());
+            assertThat(replacement.identity().incarnationId()).isNotEqualTo(original.incarnationId());
+            mockMvc.perform(post("/api/assistant/conversations/{id}/chat", conversation)
+                            .header("Authorization", credential).header("Idempotency-Key", "forwarded-stream")
+                            .contentType(MediaType.APPLICATION_JSON).content(requestBody))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.data.reply").value("Early chunk ".repeat(100).trim()));
+            verifyNoInteractions(replacementAcp);
+            mockMvc.perform(delete("/api/assistant/conversations/{id}", conversation)
+                            .header("Authorization", credential)).andExpect(status().isNoContent());
+            verify(replacementAcp).evict(conversation.toString());
+        }
+    }
+
+    private void twoFirstTurnsCanBindOnlyOneRun(String credential, Identity owner, AssistantAcpPort acp)
+            throws Exception {
+        UUID conversation = createConversation(credential);
+        var project = createProject(initGitRemoteRepoOnce().toUri().toString());
+        var first = seedRun(project.getId(), owner.workerId());
+        var second = seedRun(project.getId(), owner.workerId());
+        when(acp.ask(anyString(), anyString(), nullable(String.class))).thenReturn("Owner response");
+        var start = new CountDownLatch(1);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var one = executor.submit(() -> triggerForRun(start, credential, conversation, first));
+            var two = executor.submit(() -> triggerForRun(start, credential, conversation, second));
+            start.countDown();
+            int firstStatus = one.get(20, TimeUnit.SECONDS);
+            int secondStatus = two.get(20, TimeUnit.SECONDS);
+            assertThat(List.of(firstStatus, secondStatus)).containsExactlyInAnyOrder(200, 409);
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT bound_run_id FROM assistant_conversations WHERE id = ?
+                    """, UUID.class, conversation)).isEqualTo(firstStatus == 200 ? first : second);
+        }
+        verify(acp, times(1)).ask(eq(conversation.toString()), anyString(),
+                nullable(String.class));
+    }
+
+    private int triggerForRun(CountDownLatch start, String credential, UUID conversation, UUID runId) throws Exception {
+        assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+        String body = objectMapper.writeValueAsString(Map.of("message", "Inspect this Run",
+                "entity_ids", List.of(Map.of("type", "RUN", "id", runId.toString()))));
+        return mockMvc.perform(post("/api/assistant/conversations/{id}/chat", conversation)
+                        .header("Authorization", credential).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andReturn().getResponse().getStatus();
+    }
+
+    private UUID seedRun(UUID projectId, String workerId) {
+        UUID runId = UUID.randomUUID();
+        jdbcTemplate.update("""
+                INSERT INTO runs(id,project_id,target_branch,flow_canonical_name,flow_snapshot_json,status,
+                    current_node_id,feature_request,created_by,created_at,work_branch,gate_mode,launch_source,
+                    workspace_root,worker_id)
+                VALUES (?,?,'main','test@1','{}','COMPLETED','done','test','admin',now(),?,
+                    'REQUIRE_ALL_GATES','RUN_CONSOLE',?,?)
+                """, runId, projectId, "assistant-" + runId, tempDir.resolve(runId.toString()).toString(), workerId);
+        return runId;
+    }
+
+    private void canRetryFailedTurnWithoutDuplicatingTheUserMessage(String credential, AssistantAcpPort acp)
+            throws Exception {
+        UUID conversation = createConversation(credential);
+        when(acp.ask(eq(conversation.toString()), anyString(), nullable(String.class)))
+                .thenThrow(new AcpRuntimeException("ACP_ASSISTANT_FAILED", "Simulated turn failure"))
+                .thenReturn("Recovered answer");
+        var turn = post("/api/assistant/conversations/{id}/chat", conversation)
+                .header("Authorization", credential).header("Idempotency-Key", "failure-retry")
+                .contentType(MediaType.APPLICATION_JSON).content("{\"message\":\"Same question\"}");
+        mockMvc.perform(turn).andExpect(status().isServiceUnavailable());
+        mockMvc.perform(turn).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.reply").value("Recovered answer"));
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT count(*) FROM assistant_chat_messages WHERE conversation_id = ? AND role = 'user'
+                """, Integer.class, conversation)).isEqualTo(1);
+    }
+
+    private void disconnectCancelsTheOwnersActiveTurn(String credential, AssistantAcpPort acp) throws Exception {
+        UUID conversation = createConversation(credential);
+        String session = conversation.toString();
+        var cancelled = new CountDownLatch(1);
+        doAnswer(call -> {
+            cancelled.countDown();
+            return null;
+        }).when(acp).cancel(session);
+        when(acp.askStreaming(eq(session), anyString(), nullable(String.class), any())).thenAnswer(call -> {
+            AcpTurnListener listener = call.getArgument(3);
+            String piece = "Partial answer ".repeat(512);
+            for (int attempt = 0; attempt < 160 && cancelled.getCount() > 0; attempt++) {
+                listener.onMessage(piece);
+                cancelled.await(25, TimeUnit.MILLISECONDS);
+            }
+            return "end_turn";
+        });
+        var turn = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + apiPort
+                        + "/api/assistant/conversations/" + conversation + "/chat/stream"))
+                .timeout(Duration.ofSeconds(15)).header("Authorization", credential)
+                .header("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                .POST(HttpRequest.BodyPublishers.ofString("{\"message\":\"Test disconnect\"}")).build();
+        try (var http = HttpClient.newHttpClient()) {
+            var response = http.send(turn, HttpResponse.BodyHandlers.ofInputStream());
+            try (var input = response.body()) {
+                assertThat(response.statusCode()).isEqualTo(200);
+                assertThat(new String(input.readNBytes(512), java.nio.charset.StandardCharsets.UTF_8))
+                        .contains("Partial answer");
+            }
+        }
+        assertThat(cancelled.await(15, TimeUnit.SECONDS)).isTrue();
+        verify(acp, times(1)).cancel(session);
+        await().atMost(Duration.ofSeconds(8)).untilAsserted(() -> {
+            var history = jdbcTemplate.queryForList("""
+                    SELECT content FROM assistant_chat_messages WHERE conversation_id = ? AND role = 'agent'
+                    """, String.class, conversation);
+            assertThat(history).hasSize(1);
+            assertThat(history.getFirst()).contains("Partial answer").contains(AssistantStreamHandler.INTERRUPTED_NOTE);
+        });
+    }
+
+    private UUID createConversation(String credential) throws Exception {
+        var created = mockMvc.perform(post("/api/assistant/conversations").header("Authorization", credential))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return UUID.fromString(objectMapper.readTree(created).path("data").path("id").asText());
+    }
+
+    private WorkerNode startWorker(AssistantAcpPort acp) throws Exception {
+        String name = "assistant-test-0";
+        var root = Files.createDirectories(tempDir.resolve(name)).toRealPath();
+        var marker = root.resolve(".hgsdlc-volume-id");
+        if (!Files.exists(marker)) {
+            Files.writeString(marker, UUID.randomUUID().toString());
+        }
+        UUID volume = UUID.fromString(Files.readString(marker));
+        var identity = new Identity(name, UUID.randomUUID());
+        var lease = WorkerWorkspaceLease.acquire(root, volume, name);
+        ConfigurableApplicationContext worker = null;
+        try {
+            var tickets = new LaunchTicketStore(lease.launchDirectory(), volume, name, new ObjectMapper());
+            var processes = new WorkerRunProcesses(lease, volume, identity,
+                    new ManagedProcessController(tickets, new MacOsProcessGroups(tickets)));
+            var resources = new WorkerProcessConfiguration.WorkerProcessResources(root, lease, processes);
+            int port;
+            try (var socket = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
+                port = socket.getLocalPort();
+            }
+            worker = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
+                    .initializers(application -> application.addBeanFactoryPostProcessor(beans -> {
+                        var definitions = (BeanDefinitionRegistry) beans;
+                        definitions.removeBeanDefinition("workerProcessResources");
+                        beans.registerSingleton("workerProcessResources", resources);
+                        definitions.removeBeanDefinition("assistantAcpAdapter");
+                        beans.registerSingleton("assistantAcpAdapter", acp);
+                    }))
+                    .run("--server.address=127.0.0.1", "--server.port=" + port,
+                            "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
+                            "--spring.datasource.username=" + POSTGRES.getUsername(),
+                            "--spring.datasource.password=" + POSTGRES.getPassword(),
+                            "--spring.jmx.enabled=false", "--hgsdlc.application.role=worker",
+                            "--hgsdlc.worker.enabled=true", "--hgsdlc.worker.schema-v2.enabled=true",
+                            "--hgsdlc.worker.execution-profile-key=assistant-test",
+                            "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port);
+            assertThat(worker.getBean(WorkerRegistrationSession.class).acceptsWork()).isTrue();
+            return new WorkerNode(worker, identity, port, lease);
+        } catch (Exception | Error failure) {
+            if (worker != null) {
+                worker.close();
+            }
+            lease.close();
+            throw failure;
+        }
+    }
+
+    private record WorkerNode(ConfigurableApplicationContext context, Identity identity, int port,
+                              WorkerWorkspaceLease lease) implements AutoCloseable {
+        @Override
+        public void close() throws IOException {
+            try {
+                context.close();
+            } finally {
+                lease.close();
+            }
+        }
+    }
+}

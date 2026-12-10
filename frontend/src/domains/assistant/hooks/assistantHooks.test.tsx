@@ -243,6 +243,16 @@ beforeEach(() => {
 });
 
 describe('useAssistantProposalEvents (rehydrate reconcile)', () => {
+  it('keeps proposals disconnected in chat-only mode', () => {
+    streamMock.mockClear();
+    fetchMock.mockClear();
+
+    renderHook(() => useAssistantProposalEvents(false));
+
+    expect(streamMock).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('drops a local PENDING record the pending list no longer returns, keeps decided ones', async () => {
     upsertAssistantProposal(proposal('p-stale'));
     upsertAssistantProposal(proposal('p-done', 'DECLINED'));

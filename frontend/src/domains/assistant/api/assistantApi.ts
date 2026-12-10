@@ -211,6 +211,10 @@ export async function streamAssistantMessage(
 
 // ───────── Proposals (FEAT-1) ─────────
 
+export function fetchAssistantCapabilities(signal: AbortSignal): Promise<{ proposals_enabled: boolean }> {
+  return apiRequest('/assistant/capabilities', { signal });
+}
+
 /** Owner-scoped proposal list for a conversation (hydrates PENDING cards on thread switch). */
 export async function fetchProposals(
   conversationId: string,

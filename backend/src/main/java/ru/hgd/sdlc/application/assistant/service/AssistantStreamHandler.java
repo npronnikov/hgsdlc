@@ -185,7 +185,7 @@ public class AssistantStreamHandler {
                 try {
                     writeNdjsonLine(out, messageEvent(emit));
                 } catch (IOException ex) {
-                    // client gone — surface so the cancel bridge fires.
+                    cancelDisconnectedTurn(clientGone, req);
                     throw new AcpClientGoneException(ex);
                 }
             }
@@ -208,8 +208,7 @@ public class AssistantStreamHandler {
                 }
             } catch (IOException ex) {
                 log.debug("assistant stream heartbeat: write failed (client gone), aborting turn");
-                clientGone.set(true);
-                req.cancelRunner.cancel(req.sessionKey);
+                cancelDisconnectedTurn(clientGone, req);
                 ScheduledFuture<?> self = heartbeatRef.get();
                 if (self != null) {
                     self.cancel(false);
@@ -242,6 +241,9 @@ public class AssistantStreamHandler {
             log.warn("assistant stream turn failed code={} rootCause={}", errorCode(ex), rootCauseSummary(ex));
             log.debug("assistant stream turn failed: stack", ex);
             boolean gone = clientGone.get() || isClientGone(ex);
+            if (gone) {
+                cancelDisconnectedTurn(clientGone, req);
+            }
             String reply = snapshot(out, collected);
             // gone -> partial reply tagged interrupted (real text, cacheable); else a safe error note (error-flagged, not cached).
             boolean errorFlag = !gone;
@@ -266,6 +268,16 @@ public class AssistantStreamHandler {
         } finally {
             terminated.set(true);
             heartbeat.cancel(false);
+        }
+    }
+
+    private static void cancelDisconnectedTurn(AtomicBoolean clientGone, StreamTurnRequest request) {
+        if (clientGone.compareAndSet(false, true)) {
+            try {
+                request.cancelRunner.cancel(request.sessionKey);
+            } catch (RuntimeException failure) {
+                log.debug("Assistant cancel after disconnect failed", failure);
+            }
         }
     }
 

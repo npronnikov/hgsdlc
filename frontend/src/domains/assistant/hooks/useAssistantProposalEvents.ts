@@ -1,6 +1,6 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { streamAssistantEvents, type AssistantSseEvent } from '@shared/index';
-import { fetchPendingProposals } from '../api';
+import { fetchAssistantCapabilities, fetchPendingProposals } from '../api';
 import {
   dismissAssistantProposal,
   dispatchAssistantEvent,
@@ -8,6 +8,30 @@ import {
   upsertAssistantProposal,
 } from '../model';
 import { isAbort } from './assistantThreadStore';
+
+export function useAssistantProposalCapability(): boolean {
+  const [enabled, setEnabled] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    let retry: ReturnType<typeof setTimeout>;
+    const load = (): void => {
+      fetchAssistantCapabilities(controller.signal)
+        .then(({ proposals_enabled }) => {
+          if (!controller.signal.aborted) setEnabled(proposals_enabled);
+        })
+        .catch((error: unknown) => {
+          if (controller.signal.aborted || isAbort(error) || ((error as Error)?.message ?? '').startsWith('401')) return;
+          retry = setTimeout(load, RECONNECT_DELAY_MS);
+        });
+    };
+    load();
+    return () => {
+      controller.abort();
+      clearTimeout(retry);
+    };
+  }, []);
+  return enabled;
+}
 
 // Server never ends the SSE stream on purpose (heartbeat keeps it alive), so a
 // clean return means the socket dropped — resubscribe after a short delay.
@@ -17,8 +41,9 @@ const RECONNECT_DELAY_MS = 5000;
 // typed registry in model/assistantEvents (`proposal` → store cards + Flow Editor
 // preview, `proposal_decided` → decision sync). Mounted once in AssistantOverlay —
 // alive while logged in.
-export function useAssistantProposalEvents(): void {
+export function useAssistantProposalEvents(enabled = true): void {
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     let stopped = false;
 
@@ -71,5 +96,5 @@ export function useAssistantProposalEvents(): void {
       stopped = true;
       controller.abort();
     };
-  }, []);
+  }, [enabled]);
 }

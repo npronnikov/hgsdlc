@@ -46,6 +46,10 @@ public class WorkerRegistrationSession {
         return configuration.identity();
     }
 
+    public String workspaceRoot() {
+        return configuration.workspaceRoot();
+    }
+
     public String executionProfileKey() {
         return configuration.executionProfileKey();
     }

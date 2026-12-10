@@ -6,6 +6,12 @@ import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpClientSideConnection;
@@ -27,6 +33,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.Comparator;
@@ -63,6 +70,13 @@ public class AssistantAcpSessionStore {
     private final SettingsService settingsService;
     private final AcpProcessManager processManager;
     private final AppLogTailService appLogTailService;
+
+    @Autowired
+    private ObjectProvider<WorkerRegistrationSession> worker;
+    @Autowired
+    private AssistantConversationRepository conversations;
+    @Value("${hgsdlc.worker.schema-v2.enabled:false}")
+    private boolean ownedWorkspace;
 
     private final Map<String, Session> sessions = new ConcurrentHashMap<>();
     private final Map<String, SessionDedupState> dedupStates = new ConcurrentHashMap<>();
@@ -222,6 +236,16 @@ public class AssistantAcpSessionStore {
     }
 
     public void evict(String sessionKey) {
+        if (ownedWorkspace) {
+            synchronized (this) {
+                evictSession(sessionKey);
+            }
+        } else {
+            evictSession(sessionKey);
+        }
+    }
+
+    private void evictSession(String sessionKey) {
         Session removed;
         synchronized (this) {
             removed = sessions.remove(sessionKey);
@@ -248,6 +272,9 @@ public class AssistantAcpSessionStore {
 
     // Fully serialized: spawn + cap-check + eviction under one lock avoid double-spawn and over-eviction races (JMM forbids mutating the map inside its own compute).
     private synchronized Entry createOrGetSlow(String key) {
+        if (ownedWorkspace && conversations.findById(UUID.fromString(key)).isEmpty()) {
+            throw new NotFoundException("Assistant conversation no longer exists");
+        }
         Session existing = sessions.get(key);
         if (existing != null && existing.getConnection().isAlive()) {
             touch(existing);
@@ -328,7 +355,7 @@ public class AssistantAcpSessionStore {
         Path workspace = null;
         try {
             String agent = agentName();
-            workspace = Files.createTempDirectory(ASSISTANT_WORKSPACE_PREFIX);
+            workspace = createWorkspace(key);
             try {
                 // закрытые скиллы сюда не входят: они приезжают per-turn через
                 // refreshAdminArtifacts под гейтом canViewAppLogs
@@ -341,8 +368,9 @@ public class AssistantAcpSessionStore {
             // a second full turn budget would push spawn+prompt past the async request-timeout.
             Duration handshakeTimeout = Duration.ofSeconds(
                     Math.min(limits().turnTimeout().toSeconds(), HANDSHAKE_TIMEOUT_SECONDS));
+            UUID contextId = ownedWorkspace ? conversationActivityId(UUID.fromString(key)) : UUID.randomUUID();
             started = processLauncher.start(
-                    agent, workspace, UUID.randomUUID(), List.of(), Map.of(), handshakeTimeout);
+                    agent, workspace, contextId, List.of(), Map.of(), handshakeTimeout);
             process = started.process();
             connection = started.connection();
             AcpClientSideConnection.SessionResult created = connection.newSession(workspace, handshakeTimeout);
@@ -366,6 +394,33 @@ public class AssistantAcpSessionStore {
             log.error("assistant session create failed: {}", ex.getMessage(), ex);
             throw new AcpRuntimeException("ACP_ASSISTANT_FAILED", "Assistant session failed: " + ex.getMessage());
         }
+    }
+
+    /** Distinguishes an assistant writer from a Run even if their resource IDs coincide. */
+    public static UUID conversationActivityId(UUID conversation) {
+        return UUID.nameUUIDFromBytes(("hgsdlc/assistant/" + conversation).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private Path createWorkspace(String key) throws IOException {
+        if (!ownedWorkspace) {
+            return Files.createTempDirectory(ASSISTANT_WORKSPACE_PREFIX);
+        }
+        var registration = worker.getIfAvailable();
+        if (registration == null || !registration.acceptsWork()) {
+            throw new IOException("An active worker workspace is required for the assistant");
+        }
+        Path root = Path.of(registration.workspaceRoot()).toRealPath();
+        Path conversations = checkedDirectory(root.resolve("assistant"));
+        Path conversation = checkedDirectory(conversations.resolve(UUID.fromString(key).toString()));
+        return Files.createTempDirectory(conversation, "session-");
+    }
+
+    private static Path checkedDirectory(Path path) throws IOException {
+        Files.createDirectories(path);
+        if (!path.equals(path.toRealPath())) {
+            throw new IOException("Assistant workspace path resolves outside its expected location");
+        }
+        return path;
     }
 
     private int countLiveSessionsExcluding(String key) {

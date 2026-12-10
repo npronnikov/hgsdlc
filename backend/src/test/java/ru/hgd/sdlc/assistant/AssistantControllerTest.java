@@ -19,6 +19,7 @@ import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.assistant.service.AssistantEventBus;
 import ru.hgd.sdlc.application.assistant.service.AssistantProposalService;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
+import ru.hgd.sdlc.application.assistant.service.AssistantTurnExecution;
 import ru.hgd.sdlc.application.assistant.service.ContextDedup;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
@@ -88,7 +89,9 @@ class AssistantControllerTest {
         AssistantConversationRepository conversationRepository = mock(AssistantConversationRepository.class);
         streamHandler = new AssistantStreamHandler(objectMapper, chatService, new AssistantProposalService(
                 proposalRepository, conversationRepository, new AssistantEventBus(), objectMapper));
-        controller = new AssistantController(adapter, chatService, streamHandler, mock(AuthorizationService.class), mock(ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantArtifacts.class));
+        controller = new AssistantController(adapter, chatService, streamHandler,
+                new AssistantTurnExecution(adapter, chatService, streamHandler, mock(AuthorizationService.class),
+                        mock(ru.hgd.sdlc.application.assistant.service.BenchmarkAssistantArtifacts.class)));
 
         userId = UUID.randomUUID();
         user = User.builder().id(userId).build();
