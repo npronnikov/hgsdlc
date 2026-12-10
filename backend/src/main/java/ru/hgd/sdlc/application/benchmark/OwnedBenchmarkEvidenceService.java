@@ -232,22 +232,30 @@ public class OwnedBenchmarkEvidenceService {
                 throw new IOException("Saved evidence path differs from the registered worker's case path");
             }
 
-            Path staged = Files.createTempDirectory(parent, ".case-" + item.ordinal() + "-");
+            requireCurrent.run();
+            if (saved == null) {
+                createCanonicalDirectory(root);
+            } else {
+                requireRealDirectory(root);
+            }
+            Path judge = root.resolve("judge");
+            boolean frozenFilesExist = Files.exists(judge, LinkOption.NOFOLLOW_LINKS);
+            if (saved != null && !frozenFilesExist) throw new IOException("Frozen evidence directory is unavailable");
+
+            Path staged = Files.createTempDirectory(root, ".evidence-");
             FrozenEvidence frozen;
             try {
                 Path scratch = Files.createDirectory(staged.resolve("git"));
-                if (Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
+                if (frozenFilesExist) {
                     frozen = inspectFrozen(claim, root, sourceRoot, candidateRoot, frozenSource, aliases, saved,
                             scratch, requireCurrent);
                 } else {
-                    if (saved != null) throw new IOException("Frozen evidence directory is unavailable");
                     collectFiles(claim, staged, scratch, sourceRoot, candidateRoot, frozenSource, aliases, requireCurrent);
-                    Files.delete(scratch);
                     frozen = readFrozen(root, staged);
                     requireCurrent.run();
-                    requireRealDirectory(parent);
-                    // An interrupted publication leaves a complete directory; a later claim validates and reuses it.
-                    Files.move(staged, root, StandardCopyOption.ATOMIC_MOVE);
+                    requireRealDirectory(root);
+                    // Publish the complete judge directory at once, with all staging kept within the case cleanup target.
+                    Files.move(staged.resolve("judge"), judge, StandardCopyOption.ATOMIC_MOVE);
                 }
             } finally {
                 FileSystemUtils.deleteRecursively(staged);

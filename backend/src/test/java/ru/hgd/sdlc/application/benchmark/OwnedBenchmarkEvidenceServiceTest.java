@@ -54,6 +54,7 @@ public class OwnedBenchmarkEvidenceServiceTest {
     final BenchmarkBasketService baskets = mock(BenchmarkBasketService.class);
     final RunActivityRegistry activities = new RunActivityRegistry();
     final List<UUID> gitContexts = new ArrayList<>();
+    final List<Path> gitStdoutPaths = new ArrayList<>();
     JdbcTemplate jdbc;
     OwnedBenchmarkEvidenceService evidence;
     WorkerRegistrationSession registration;
@@ -170,6 +171,7 @@ public class OwnedBenchmarkEvidenceServiceTest {
         ProcessExecutionPort processes = request -> {
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
             gitContexts.add(request.runId());
+            gitStdoutPaths.add(request.stdoutPath());
             var result = processAdapter.execute(request);
             afterGit.run();
             return result;
@@ -232,7 +234,25 @@ public class OwnedBenchmarkEvidenceServiceTest {
         assertEquals("EVIDENCE_COLLECTING", status());
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM benchmark_case_evidence", Integer.class));
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM benchmark_process_metrics", Integer.class));
-        assertFalse(Files.exists(evidenceRoot));
+        assertFalse(Files.exists(evidenceRoot.resolve("judge")));
+    }
+
+    @Test
+    void retriesAnIncompleteStageAndKeepsNewStagingInsideTheCaseDirectory() throws Exception {
+        Path partial = Files.createDirectories(evidenceRoot.resolve(".evidence-interrupted/judge/patches"))
+                .resolve("partial.patch");
+        Files.writeString(partial, "incomplete");
+        afterGit = () -> assertFalse(Files.exists(evidenceRoot.resolve("judge")));
+
+        evidence.collectPending();
+
+        assertEquals("JUDGING", status());
+        assertTrue(Files.isRegularFile(evidenceRoot.resolve("judge/evidence-manifest.json")));
+        assertFalse(gitStdoutPaths.isEmpty());
+        assertTrue(gitStdoutPaths.stream().allMatch(path -> path.startsWith(evidenceRoot)));
+        try (var siblings = Files.list(evidenceRoot.getParent())) {
+            assertEquals(List.of(evidenceRoot), siblings.toList());
+        }
     }
 
     @Test
