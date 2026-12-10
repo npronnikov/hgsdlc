@@ -1,8 +1,26 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+namespace: hgsdlc
 resources:
   - namespace.yaml
   - stand-storage.yaml
   - stand-postgres.yaml
-  - stand-app.yaml
-  - frontend.yaml
+  - ../k8s-split/roles
+  - ../k8s-split/frontend
+patches:
+  - path: stand-api.yaml
+  - path: stand-worker.yaml
+configMapGenerator:
+  - name: split-runtime
+    literals:
+      - db-url=jdbc:postgresql://postgres:5432/hgsdlc
+      - cluster-id=docker-desktop
+      - cluster-domain=cluster.local
+      - execution-profile-key=default
+images:
+  - name: hgsdlc-worker-v2/api-runtime
+    newTag: dev
+  - name: hgsdlc-worker-v2/worker-runtime
+    newTag: dev
+  - name: hgsdlc-worker-v2/frontend
+    newTag: dev

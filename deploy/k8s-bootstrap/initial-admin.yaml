@@ -1,13 +1,13 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: backend
+  name: hgsdlc-api
   namespace: hgsdlc
 spec:
   template:
     spec:
       containers:
-        - name: backend
+        - name: api
           env:
             - name: INITIAL_ADMIN_USERNAME
               valueFrom:

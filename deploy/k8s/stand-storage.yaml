@@ -31,3 +31,16 @@ spec:
   resources:
     requests:
       storage: 16Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: hgsdlc-worker-evidence
+  namespace: hgsdlc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: hgsdlc-local-retain
+  resources:
+    requests:
+      storage: 256Mi

@@ -4,3 +4,10 @@ resources:
   - ../k8s
 patches:
   - path: initial-admin.yaml
+  - target:
+      kind: StatefulSet
+      name: hgsdlc-worker
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 0

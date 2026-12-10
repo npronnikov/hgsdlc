@@ -1,0 +1,74 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: hgsdlc-worker
+spec:
+  template:
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: desktop-control-plane
+      initContainers:
+        - name: workspace-identity
+          env:
+            - name: WORKSPACE_VOLUME_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: hgsdlc-worker-volume
+                  key: workspace-volume-id
+      containers:
+        - name: worker
+          env:
+            - name: SPRING_PROFILES_ACTIVE
+              value: prod,postgres
+            - name: HGSDLC_WORKER_SCHEMA_V2_ENABLED
+              value: "true"
+            - name: HGSDLC_WORKER_MODEL_CATALOG_ENABLED
+              value: "true"
+            - name: HGSDLC_WORKER_WORKSPACE_VOLUME_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: hgsdlc-worker-volume
+                  key: workspace-volume-id
+            - name: HGSDLC_WORKER_PREVIOUS_WRITER_PROOF_DIRECTORY
+              value: /run/hgsdlc-writer-evidence
+            - name: HGSDLC_WORKER_STARTUP_BINDING_REQUIRED
+              valueFrom:
+                configMapKeyRef:
+                  name: hgsdlc-worker-volume
+                  key: startup-binding-required
+                  optional: true
+            - name: HGSDLC_WORKER_STARTUP_BINDING_POD_UID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.uid
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: hgsdlc-postgres
+                  key: username
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: hgsdlc-postgres
+                  key: password
+            - name: HGSDLC_SECRET_STORE_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: hgsdlc-runtime
+                  key: encryption-key
+          volumeMounts:
+            - name: writer-evidence
+              mountPath: /run/hgsdlc-writer-evidence
+              readOnly: true
+      volumes:
+        - name: workspace
+          persistentVolumeClaim:
+            claimName: workspace
+        - name: qwen-settings
+          secret:
+            secretName: hgsdlc-qwen
+            defaultMode: 0440
+        - name: writer-evidence
+          persistentVolumeClaim:
+            claimName: hgsdlc-worker-evidence
+            readOnly: true

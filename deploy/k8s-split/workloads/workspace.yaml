@@ -1,0 +1,10 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: split-workspace
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: hgsdlc-local-retain
+  resources:
+    requests:
+      storage: 16Gi
