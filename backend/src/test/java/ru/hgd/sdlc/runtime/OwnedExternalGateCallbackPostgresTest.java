@@ -3,6 +3,8 @@ package ru.hgd.sdlc.runtime;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -10,6 +12,7 @@ import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.ApplicationContext;
+import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -30,6 +33,12 @@ import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
+import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
+import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ExternalGateHttpRequest;
+import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ExternalGateHttpResponse;
+import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
+import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort.ExternalGateTransportException;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateTxService;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateCallbackResolver;
 import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
@@ -40,6 +49,7 @@ import ru.hgd.sdlc.application.externalgate.service.ExternalGateResolutionServic
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -47,7 +57,9 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -93,6 +105,8 @@ class OwnedExternalGateCallbackPostgresTest {
     @SpyBean RunWakeUseCase wake;
     @SpyBean ExecutionRunRepository runs;
     @MockBean SecretStorePort secrets;
+    @MockBean ExternalHttpTransportPort transport;
+    @SpyBean RevisitWorkspaceService workspace;
 
     private final UUID runId = UUID.randomUUID();
     private final UUID attemptId = UUID.randomUUID();
@@ -335,6 +349,144 @@ class OwnedExternalGateCallbackPostgresTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM external_gate_callback WHERE execution_id=?", Integer.class, gateId))
                 .isEqualTo(1);
         verify(wake).wakeAfterCommit(runId);
+    }
+
+    @Test
+    void acceptedFailureWithNoActiveReworkTargetRecordsACrashAndKeepsTheReceipt() throws Exception {
+        prepareReworkCallback();
+        var owner = new Identity(workerId, workerIncarnation);
+        var work = queue.findDispatchable(owner, runId).orElseThrow().fence();
+        var resolver = newOwnerResolver();
+        resolver.apply(work);
+        resolver.apply(work);
+
+        assertThat(jdbc.queryForObject("SELECT status FROM runs WHERE id=?", String.class, runId)).isEqualTo("CRASHED");
+        assertThat(jdbc.queryForObject("SELECT error_code FROM runs WHERE id=?", String.class, runId))
+                .isEqualTo("EXTERNAL_GATE_TRANSITION_INTERRUPTED");
+        assertThat(jdbc.queryForObject("SELECT error_message FROM runs WHERE id=?", String.class, runId))
+                .contains("No active successful revisit target: implement");
+        assertThat(jdbc.queryForObject("SELECT status FROM node_executions WHERE id=?", String.class, attemptId))
+                .isEqualTo("CRASHED");
+        assertThat(jdbc.queryForObject("SELECT status FROM external_gate_execution WHERE id=?", String.class, gateId))
+                .isEqualTo("FAILED");
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM external_gate_execution g JOIN external_gate_exchange e ON e.id=g.terminal_exchange_id
+                WHERE g.id=? AND g.callback_result_json IS NOT NULL AND e.dedupe_key='provider-failure'
+                """, Integer.class, gateId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_events WHERE run_id=? AND event_type='run_crashed'",
+                Integer.class, runId)).isEqualTo(1);
+        assertThat(queue.findDispatchable(owner, runId)).isEmpty();
+    }
+
+    @Test
+    void providerReceiptDeduplicatesAConflictingGenericTerminalDelivery() throws Exception {
+        mvc.perform(post("/api/external-gates/callback/{providerType}", "jenkins")
+                .header("Authorization", callbackToken).header("X-HGSDLC-Event-Id", "same-event")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"gate_id\":\"" + gateId + "\",\"building\":true}"))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.result").value("non_terminal"));
+        assertThat(deliverGenericReceipt("same-event", "success")).isEqualTo("duplicate");
+        assertThat(jdbc.queryForObject("""
+                SELECT callback_result_json IS NULL AND terminal_exchange_id IS NULL
+                FROM external_gate_execution WHERE id=?
+                """, Boolean.class, gateId)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT duplicate_count FROM external_gate_exchange WHERE execution_id=?",
+                Integer.class, gateId)).isEqualTo(1);
+    }
+
+    @Test
+    void malformedJenkinsEvidenceClosesTheClaimWithoutRepeatedOutboundExchanges() throws Exception {
+        prepareReworkCallback(42);
+        when(transport.execute(any(), any())).thenAnswer(call -> {
+            var request = call.getArgument(0, ExternalGateHttpRequest.class);
+            return request.url().contains("/testReport/")
+                    ? new ExternalGateHttpResponse(200, Map.of(), "<html>not a Jenkins report</html>")
+                    : new ExternalGateHttpResponse(404, Map.of(), "");
+        });
+        var owner = new Identity(workerId, workerIncarnation);
+        var work = queue.findDispatchable(owner, runId).orElseThrow().fence();
+        var resolver = newOwnerResolver();
+        resolver.apply(work);
+        resolver.apply(work);
+
+        assertThat(jdbc.queryForObject("SELECT status FROM runs WHERE id=?", String.class, runId)).isEqualTo("CRASHED");
+        assertThat(jdbc.queryForObject("SELECT error_message FROM runs WHERE id=?", String.class, runId))
+                .contains("INVALID_RESPONSE", "Malformed JSON from Jenkins");
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM external_gate_exchange WHERE execution_id=? AND direction='OUTBOUND'
+                """, Integer.class, gateId)).isEqualTo(3);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void workerFaultAfterClaimLeavesCallbackAvailableWhenRunOrIncarnationChanges(boolean stop) throws Exception {
+        prepareReworkCallback();
+        var owner = new Identity(workerId, workerIncarnation);
+        var work = queue.findDispatchable(owner, runId).orElseThrow().fence();
+        doAnswer(call -> {
+            if (stop) {
+                jdbc.update("UPDATE runs SET status='STOPPING' WHERE id=?", runId);
+            } else {
+                jdbc.update("UPDATE run_workers SET incarnation_id=? WHERE worker_id=?", UUID.randomUUID(), workerId);
+            }
+            throw new ConflictException("Revisit preparation failed");
+        }).when(workspace).freezeRevisit(any(), eq("implement"), eq(true));
+        newOwnerResolver().apply(work);
+
+        assertThat(jdbc.queryForObject("SELECT status FROM runs WHERE id=?", String.class, runId))
+                .isEqualTo(stop ? "STOPPING" : "WAITING_EXTERNAL_GATE");
+        assertThat(jdbc.queryForObject("SELECT status FROM external_gate_execution WHERE id=?", String.class, gateId))
+                .isEqualTo("RESOLVING");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void secretLookupDistinguishesUnavailableStoredSecretFromTransientDatabaseFailure(boolean transientFailure)
+            throws Exception {
+        prepareReworkCallback();
+        var fault = transientFailure ? new TransientDataAccessResourceException("database temporarily unavailable")
+                : new IllegalStateException("Secret not found");
+        doThrow(fault).when(secrets).resolve("unused");
+        var owner = new Identity(workerId, workerIncarnation);
+        newOwnerResolver().apply(queue.findDispatchable(owner, runId).orElseThrow().fence());
+
+        assertThat(jdbc.queryForObject("SELECT status FROM runs WHERE id=?", String.class, runId))
+                .isEqualTo(transientFailure ? "WAITING_EXTERNAL_GATE" : "CRASHED");
+        assertThat(jdbc.queryForObject("SELECT status FROM external_gate_execution WHERE id=?", String.class, gateId))
+                .isEqualTo(transientFailure ? "RESOLVING" : "FAILED");
+    }
+
+    @Test
+    void transientEvidenceTransportFailureLeavesTheSavedCallbackRunnable() throws Exception {
+        prepareReworkCallback(42);
+        when(transport.execute(any(), any())).thenThrow(new ExternalGateTransportException("connection timeout", false, null));
+        var owner = new Identity(workerId, workerIncarnation);
+        newOwnerResolver().apply(queue.findDispatchable(owner, runId).orElseThrow().fence());
+
+        assertThat(jdbc.queryForObject("SELECT status FROM runs WHERE id=?", String.class, runId))
+                .isEqualTo("WAITING_EXTERNAL_GATE");
+        assertThat(queue.findDispatchable(owner, runId)).isPresent();
+    }
+
+    private void prepareReworkCallback() throws Exception {
+        prepareReworkCallback(null);
+    }
+
+    private void prepareReworkCallback(Integer buildNumber) throws Exception {
+        jdbc.update("UPDATE runs SET flow_snapshot_json=?,checkpoint_mode='PER_ATTEMPT' WHERE id=?", """
+                {"failure_node_id":"failed","nodes":[
+                    {"id":"implement","node_kind":"command"},
+                    {"id":"gate","node_kind":"external_gate","on_rework":{
+                        "transition":"implement","keep_changes":true,"session_policy":"new_session"}},
+                    {"id":"failed","node_kind":"terminal"}
+                ]}
+                """, runId);
+        mvc.perform(post("/api/external-gates/callback/{providerType}", "jenkins")
+                .header("Authorization", callbackToken).header("X-HGSDLC-Event-Id", "provider-failure")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"gate_id\":\"" + gateId + "\",\"result\":\"FAILURE\",\"build_number\":" + buildNumber + "}"))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.result").value("accepted"));
+        jdbc.update("UPDATE run_workers SET state='READY' WHERE worker_id=?", workerId);
     }
 
     private String deliverGenericReceipt(String event, String outcome) {

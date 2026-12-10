@@ -151,7 +151,8 @@ public class ExternalGateCallbackService {
         String dedupeKey = dedupeKeyOf(eventId, body);
 
         String route = "/api/external-gates/callback/" + providerType;
-        if (ownedCallbacks != null && acceptedExchange(gateId, dedupeKey)) {
+        if (ownedCallbacks != null && (acceptedExchange(gateId, dedupeKey)
+                || callbackRepository.findByExecutionIdAndDedupeKey(gateId, dedupeKey).isPresent())) {
             var receipt = recordDelivery(authorizationHeader, null, null, duplicateRequest(gateId, dedupeKey, route));
             return new Accepted(AcceptResult.DUPLICATE, gateId, receipt.execution().getRoute());
         }
@@ -252,7 +253,8 @@ public class ExternalGateCallbackService {
             throw new CallbackRejectedException(404, "gate does not belong to run");
         }
         requireAvailableCallbackPath();
-        boolean knownDuplicate = callbackRepository.findByExecutionIdAndDedupeKey(gateId, dedupeKey).isPresent();
+        boolean knownDuplicate = (ownedCallbacks != null && acceptedExchange(gateId, dedupeKey))
+                || callbackRepository.findByExecutionIdAndDedupeKey(gateId, dedupeKey).isPresent();
         if (ownedCallbacks == null ? checkTerminalOrDeadline(execution, dedupeKey, route, knownDuplicate) : knownDuplicate) {
             recordDelivery(authorizationHeader, "duplicate", null, duplicateRequest(gateId, dedupeKey, route));
             return new Accepted(AcceptResult.DUPLICATE, gateId, execution.getRoute());
@@ -375,12 +377,11 @@ public class ExternalGateCallbackService {
                     .filter(gate -> run.getId().equals(gate.getRunId()))
                     .orElseThrow(() -> new CallbackRejectedException(404, "unknown gate"));
             admission(authorizationHeader, execution, run);
-            boolean duplicate = genericStatus != null
-                    ? callbackRepository.findByExecutionIdAndDedupeKey(execution.getId(), request.dedupeKey()).isPresent()
-                    : acceptedExchange(execution.getId(), request.dedupeKey());
+            boolean journalDuplicate = acceptedExchange(execution.getId(), request.dedupeKey());
+            boolean duplicate = journalDuplicate
+                    || callbackRepository.findByExecutionIdAndDedupeKey(execution.getId(), request.dedupeKey()).isPresent();
             if (duplicate) {
-                var exchange = acceptedExchange(execution.getId(), request.dedupeKey())
-                        ? txService.appendExchange(request) : null;
+                var exchange = journalDuplicate ? txService.appendExchange(request) : null;
                 return new Receipt(execution, exchange, true, null);
             }
             if (!isCurrentAttempt(run, execution) || isTerminal(execution.getStatus())) {

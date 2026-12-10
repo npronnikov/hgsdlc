@@ -5,8 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
@@ -21,6 +23,8 @@ import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.PreparedRevisit;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.RevisitProgress;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.GateOutcome;
+import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ProtocolException;
+import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort.ExternalGateTransportException;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.OwnedExternalGateCallbackRepository;
@@ -37,8 +41,12 @@ import ru.hgd.sdlc.domain.externalgate.ExternalGateExchangeDirection;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
+import java.io.IOException;
+import java.sql.SQLException;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -93,10 +101,36 @@ public class OwnedExternalGateCallbackResolver {
             var completion = prepare(work, claim);
             transactions.executeWithoutResult(transaction -> complete(work, claim, completion));
         } catch (RuntimeException failure) {
-            // The owned dispatcher can retry the same saved result. No replacement callback or deadline can win it.
-            log.warn("External Gate callback application deferred for Run {} ({})", work.runId(),
-                    failure.getClass().getSimpleName());
+            if (isPermanent(failure)) {
+                try {
+                    transactions.executeWithoutResult(transaction -> crash(work, claim, failure));
+                    return;
+                } catch (RuntimeException persistenceFailure) {
+                    logDeferred(work, persistenceFailure);
+                    return;
+                }
+            }
+            logDeferred(work, failure);
         }
+    }
+
+    private static boolean isPermanent(RuntimeException failure) {
+        if (failure instanceof ProtocolException protocol) return !protocol.isRetryable();
+        if (failure instanceof ExternalGateResolutionService.SecretUnavailableException) {
+            for (Throwable cause = failure.getCause(); cause != null; cause = cause.getCause()) {
+                if (cause instanceof DataAccessException || cause instanceof TransactionException
+                        || cause instanceof SQLException || cause instanceof IOException
+                        || cause instanceof ExternalGateTransportException) return false;
+            }
+            return true;
+        }
+        return failure instanceof ConflictException || failure instanceof ValidationException
+                || failure instanceof NotFoundException || failure instanceof IllegalArgumentException;
+    }
+
+    private static void logDeferred(RunWork work, RuntimeException failure) {
+        log.warn("External Gate callback application deferred for Run {} ({})", work.runId(),
+                failure.getClass().getSimpleName());
     }
 
     private Claim claimForTerminal(RunWork work) {
@@ -158,7 +192,7 @@ public class OwnedExternalGateCallbackResolver {
         }
         var node = flow.getNodes().stream().filter(candidate -> work.nodeId().equals(candidate.getId()))
                 .findFirst().orElseThrow(() -> new ConflictException("External Gate is absent from the Flow snapshot"));
-        var decision = resolution.prepareTerminalDecision(claim.gate(), claim.result().terminal());
+        var decision = resolution.prepareOwnedTerminalDecision(claim.gate(), claim.result().terminal());
         var route = decision.outcome() == GateOutcome.SUCCESS ? TransitionName.ON_SUCCESS : TransitionName.ON_REWORK;
         var handler = node.getHandler(route);
         var target = handler == null ? null : TextUtil.trimToNull(handler.getTransition());
@@ -188,12 +222,34 @@ public class OwnedExternalGateCallbackResolver {
                 .filter(run -> run.status() == RunStatus.WAITING_EXTERNAL_GATE && run.fence().equals(work)).isPresent();
     }
 
-    private void complete(RunWork work, Claim expected, Completion result) {
+    private Claim lockCurrentClaim(RunWork work, Claim expected) {
         var current = lockClaim(work);
         if (current == null || current.gate().getStatus() != ExternalGateExecutionStatus.RESOLVING
                 || !current.gate().getId().equals(expected.gate().getId())
                 || !current.gate().getTerminalExchangeId().equals(expected.gate().getTerminalExchangeId())
-                || !current.result().equals(expected.result())) return;
+                || !current.result().equals(expected.result())) return null;
+        return current;
+    }
+
+    private void crash(RunWork work, Claim expected, RuntimeException failure) {
+        var current = lockCurrentClaim(work, expected);
+        if (current == null) return;
+        String reason;
+        if (failure instanceof ExternalGateResolutionService.SecretUnavailableException) {
+            reason = "SECRET_UNAVAILABLE: the adapter secret cannot be resolved";
+        } else if (failure instanceof ProtocolException protocol) {
+            reason = protocol.code() + ": " + protocol.getMessage();
+        } else {
+            reason = Objects.requireNonNullElse(failure.getMessage(), failure.getClass().getSimpleName());
+        }
+        reason = ExternalGateRedactor.cap(ExternalGateRedactor.redactBody(reason), 4096);
+        var crashed = runState.markExternalGateTransitionCrashed(current.run(), work.attemptId(), reason);
+        gateTransactions.completeOwnedCallback(current.gate(), null, null, crashed.getErrorCode());
+    }
+
+    private void complete(RunWork work, Claim expected, Completion result) {
+        var current = lockCurrentClaim(work, expected);
+        if (current == null) return;
         if (!runState.completeOwnedExternalGate(current.run(), work, result.route(), result.target(), result.summary(),
                 result.errorCode(), result.errorMessage(), result.revisit(), result.prepared())) return;
         gateTransactions.completeOwnedCallback(current.gate(), result.route(), result.summary(), result.errorCode());

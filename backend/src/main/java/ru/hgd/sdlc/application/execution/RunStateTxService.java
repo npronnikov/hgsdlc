@@ -1949,11 +1949,18 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markExternalGateTransitionCrashed(UUID runId, UUID nodeExecutionId, String reason) {
-        RunEntity run = RunStatusChangeLock.lock(runRepository, runScheduleRepository, runId);
+        return markExternalGateTransitionCrashed(
+                RunStatusChangeLock.lock(runRepository, runScheduleRepository, runId), nodeExecutionId, reason);
+    }
+
+    /** Joins the already locked owner callback transition transaction. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public RunEntity markExternalGateTransitionCrashed(RunEntity run, UUID nodeExecutionId, String reason) {
         if (run.getStatus() != RunStatus.WAITING_EXTERNAL_GATE) {
             return run;
         }
         run.setStatus(RunStatus.CRASHED);
+        UUID runId = run.getId();
         run.setErrorCode("EXTERNAL_GATE_TRANSITION_INTERRUPTED");
         run.setErrorMessage(reason);
         run.setFinishedAt(clockPort.now());

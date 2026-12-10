@@ -36,6 +36,7 @@ import ru.hgd.sdlc.domain.execution.RevisitDecision;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalAdapterConfigEntity;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateExecutionEntity;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -152,7 +153,7 @@ public class ExternalGateResolutionService {
             FlowModel flowModel = parseFlowSnapshot(run);
             NodeModel node = requireNode(flowModel, execution.getNodeId());
 
-            var decision = prepareTerminalDecision(execution, terminal);
+            var decision = prepareTerminalDecision(execution, terminal, false);
 
             String handlerName = decision.outcome() == ExternalGateProviderPort.GateOutcome.SUCCESS
                     ? TransitionName.ON_SUCCESS : TransitionName.ON_REWORK;
@@ -483,11 +484,17 @@ public class ExternalGateResolutionService {
         }
     }
 
-    ExternalGateProviderPort.GateDecision prepareTerminalDecision(ExternalGateExecutionEntity execution,
+    ExternalGateProviderPort.GateDecision prepareOwnedTerminalDecision(ExternalGateExecutionEntity execution,
             ExternalGateProviderPort.TerminalResult terminal) {
+        return prepareTerminalDecision(execution, terminal, true);
+    }
+
+    private ExternalGateProviderPort.GateDecision prepareTerminalDecision(ExternalGateExecutionEntity execution,
+            ExternalGateProviderPort.TerminalResult terminal, boolean retryEvidenceFailures) {
         var provider = providerRegistry.require(execution.getProviderType());
         var config = provider.parseAndValidate(bindingConfigYaml(execution));
-        var evidence = collectEvidence(provider, config, resolveSecret(execution), execution, terminal);
+        var evidence = collectEvidence(provider, config, resolveSecret(execution), execution, terminal,
+                retryEvidenceFailures);
         return provider.buildDecision(config, terminal, evidence);
     }
 
@@ -496,7 +503,8 @@ public class ExternalGateResolutionService {
             ExternalGateProviderPort.ProviderConfig config,
             String secret,
             ExternalGateExecutionEntity execution,
-            ExternalGateProviderPort.TerminalResult terminal
+            ExternalGateProviderPort.TerminalResult terminal,
+            boolean retryEvidenceFailures
     ) {
         Map<String, ExternalGateProviderPort.ExternalGateHttpResponse> evidence = new LinkedHashMap<>();
         try {
@@ -505,6 +513,10 @@ public class ExternalGateResolutionService {
                 try {
                     ExternalGateProviderPort.ExternalGateHttpResponse response =
                             transport.execute(request, properties.getEvidenceTimeout());
+                    if (retryEvidenceFailures && (response.statusCode() == 429 || response.statusCode() >= 500)) {
+                        throw new ExternalGateProviderPort.ProtocolException("PROVIDER_UNAVAILABLE",
+                                "Evidence endpoint returned HTTP " + response.statusCode(), true);
+                    }
                     evidence.put(request.url(), response);
                     txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
                             execution.getId(),
@@ -522,6 +534,7 @@ public class ExternalGateResolutionService {
                             null,
                             null));
                 } catch (RuntimeException ex) {
+                    if (retryEvidenceFailures) throw ex;
                     log.warn("external_gate_evidence_failed executionId={} url={}",
                             execution.getId(), request.url(), ex);
                 }
@@ -533,6 +546,10 @@ public class ExternalGateResolutionService {
                 try {
                     ExternalGateProviderPort.ExternalGateHttpResponse response =
                             transport.execute(request, properties.getEvidenceTimeout());
+                    if (retryEvidenceFailures && (response.statusCode() == 429 || response.statusCode() >= 500)) {
+                        throw new ExternalGateProviderPort.ProtocolException("PROVIDER_UNAVAILABLE",
+                                "Evidence endpoint returned HTTP " + response.statusCode(), true);
+                    }
                     evidence.put(request.url(), response);
                     txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
                             execution.getId(),
@@ -550,11 +567,13 @@ public class ExternalGateResolutionService {
                             null,
                             null));
                 } catch (RuntimeException ex) {
+                    if (retryEvidenceFailures) throw ex;
                     log.warn("external_gate_evidence_follow_up_failed executionId={} url={}",
                             execution.getId(), request.url(), ex);
                 }
             }
         } catch (RuntimeException ex) {
+            if (retryEvidenceFailures) throw ex;
             log.warn("external_gate_evidence_setup_failed executionId={}", execution.getId(), ex);
         }
         return evidence;
@@ -684,12 +703,17 @@ public class ExternalGateResolutionService {
     /** Секрет — всегда актуальный из adapter-строки: замена токена действует сразу. */
     private String resolveSecret(ExternalGateExecutionEntity execution) {
         ExternalAdapterConfigEntity adapter = adapterConfigRepository.findById(execution.getAdapterId())
-                .orElseThrow(() -> new IllegalStateException(
-                        "Adapter config not found: " + execution.getAdapterId()));
+                .orElseThrow(() -> new NotFoundException("External Gate adapter configuration is missing"));
         try {
             return new String(secretStore.resolve(adapter.getSecretRef()), StandardCharsets.UTF_8);
         } catch (RuntimeException ex) {
-            throw new IllegalStateException("SECRET_UNAVAILABLE: " + ex.getMessage(), ex);
+            throw new SecretUnavailableException(ex);
         }
     }
+    static final class SecretUnavailableException extends IllegalStateException {
+        SecretUnavailableException(RuntimeException cause) {
+            super("SECRET_UNAVAILABLE: " + cause.getMessage(), cause);
+        }
+    }
+
 }
