@@ -6,12 +6,17 @@ import ru.hgd.sdlc.adapters.externalgate.JdkExternalHttpTransport;
 import ru.hgd.sdlc.adapters.externalgate.jenkins.JenkinsExternalGateProvider;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
+import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort.ExternalGateTransportException;
 
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -73,6 +78,51 @@ class ExternalGateTriggerTransportTest {
                     outcome.errorCode(), outcome.errorMessage(), response.headers()).isTrue();
             assertThat(outcome.queueUrl()).contains("/queue/item/1/");
         } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void interruptAfterServerReceivesTriggerRemainsPossiblySent() throws Exception {
+        var received = new CompletableFuture<String>();
+        var releaseResponse = new CountDownLatch(1);
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/trigger", exchange -> {
+            try (exchange) {
+                String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                received.complete(exchange.getRequestMethod() + " " + body);
+                try {
+                    releaseResponse.await();
+                } catch (InterruptedException stopped) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        });
+        record Outcome(ExternalGateTransportException failure, boolean interrupted) {}
+        var transport = new JdkExternalHttpTransport(new ExternalGateProperties());
+        var request = new ExternalGateProviderPort.ExternalGateHttpRequest("POST",
+                "http://127.0.0.1:" + server.getAddress().getPort() + "/trigger", Map.of(), "trigger-body");
+        var outcome = new FutureTask<Outcome>(() -> {
+            try {
+                transport.execute(request, Duration.ofSeconds(30));
+                throw new AssertionError("Expected the interrupted send to fail");
+            } catch (ExternalGateTransportException failure) {
+                return new Outcome(failure, Thread.currentThread().isInterrupted());
+            }
+        });
+        var sender = Thread.ofVirtual().unstarted(outcome);
+        server.start();
+        try {
+            sender.start();
+            assertThat(received.get(5, TimeUnit.SECONDS)).isEqualTo("POST trigger-body");
+            sender.interrupt();
+            var result = outcome.get(5, TimeUnit.SECONDS);
+            assertThat(result.interrupted()).isTrue();
+            assertThat(result.failure().isRequestPossiblySent()).isTrue();
+        } finally {
+            releaseResponse.countDown();
+            sender.interrupt();
+            sender.join(Duration.ofSeconds(5));
             server.stop(0);
         }
     }

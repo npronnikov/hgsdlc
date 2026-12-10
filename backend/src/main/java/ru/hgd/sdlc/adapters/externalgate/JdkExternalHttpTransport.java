@@ -111,7 +111,8 @@ public class JdkExternalHttpTransport implements ExternalHttpTransportPort {
             throw new ExternalGateTransportException("transport failure: " + ExternalGateRedactor.safeUrl(request.url()), true, null);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            throw new ExternalGateTransportException("interrupted: " + ExternalGateRedactor.safeUrl(request.url()), false, null);
+            // The provider may have accepted the request before the response wait was interrupted.
+            throw new ExternalGateTransportException("interrupted: " + ExternalGateRedactor.safeUrl(request.url()), true, null);
         } catch (IllegalArgumentException ex) {
             throw new ExternalGateTransportException("invalid url: " + ExternalGateRedactor.safeUrl(request.url()), false, null);
         }
