@@ -10,6 +10,7 @@ import org.springframework.context.ApplicationContext;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -49,6 +50,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Testcontainers(disabledWithoutDocker = true)
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
+@DirtiesContext
 @SpringBootTest(classes = HgdSdlcApplication.class, properties = {
         "hgsdlc.application.role=api", "hgsdlc.worker.enabled=true", "hgsdlc.worker.schema-v2.enabled=true",
         "hgsdlc.worker.execution-profile-key=calendar-test"
@@ -94,7 +96,7 @@ class RunScheduleLeadershipPostgresTest extends RuntimeIntegrationTestBase {
         var successor = new WorkerScheduleLeadership(secondWorker, registry, settings, transactions);
         assertThat(first.elect()).isTrue();
         assertThat(successor.elect()).isFalse();
-        String token = loginAsAdmin();
+        String token = loginFresh("admin", "admin");
         UUID scheduleId = createSchedule(token, project.getId(), flow.getCanonicalName());
 
         var committed = new JdbcTemplate(new DriverManagerDataSource(

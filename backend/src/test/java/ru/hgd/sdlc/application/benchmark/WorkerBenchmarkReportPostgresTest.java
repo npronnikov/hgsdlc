@@ -260,7 +260,9 @@ class WorkerBenchmarkReportPostgresTest {
                 "/unmounted/benchmark-workspace", "local", registry, () -> 4, () -> true, () -> true);
         session.registerStarting();
         assertThat(session.acknowledgeSettings(1, 4)).isTrue();
-        assertThat(session.publishReady(1, ignored -> true)).isTrue();
+        // This fixture constructs the registry directly, so it supplies the transaction for the READY owner claim.
+        boolean ready = Boolean.TRUE.equals(transaction.execute(ignored -> session.publishReady(1, identity -> true)));
+        assertThat(ready).isTrue();
         var settings = mock(SystemSettingStore.class);
         when(settings.findSetting("runtime.worker.heartbeat-stale-after"))
                 .thenReturn(Optional.of(SystemSetting.builder().settingValue(staleAfter).build()));
