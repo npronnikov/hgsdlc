@@ -3,11 +3,17 @@ package ru.hgd.sdlc.application.benchmark;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
@@ -50,6 +56,19 @@ public class BenchmarkBasketService {
     private final RunRepositoryRepository runRepositories;
     private final RunWorkspacePaths paths;
     private final ObjectMapper json;
+
+    private BenchmarkCaseOwnership ownership;
+    private TransactionTemplate caseWrites;
+
+    @Autowired
+    void configureCaseWrites(PlatformTransactionManager transactions) {
+        caseWrites = new TransactionTemplate(transactions);
+    }
+
+    @Autowired(required = false)
+    void setCaseOwnership(BenchmarkCaseOwnership ownership) {
+        this.ownership = ownership;
+    }
 
     public record SourceOption(UUID runId, String featureRequest, Instant finishedAt, String flow,
                                List<String> aliases, boolean protectedRun) {}
@@ -99,18 +118,44 @@ public class BenchmarkBasketService {
         return new Basket(basket.id(), basket.projectId(), basket.referenceFlow(), basket.aliases(), basket.resourceVersion(), cases);
     }
 
-    @Transactional
+    private record PreparedSource(long basketVersion, long runVersion, Identity owner, Health health) {}
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public Basket addCase(UUID basketId, UUID sourceRunId) {
+        PreparedSource prepared = null;
+        if (ownership != null) {
+            var owner = ownership.sourceOwner(sourceRunId);
+            var basket = get(basketId);
+            requireUnassigned(basketId);
+            var run = runs.findById(sourceRunId)
+                    .orElseThrow(() -> new NotFoundException("Source Run not found: " + sourceRunId));
+            requireEligible(run, basket);
+            var health = requireHealthy(inspect(run, basket.aliases()));
+            prepared = new PreparedSource(basket.resourceVersion(), run.getResourceVersion(), owner, health);
+        }
+        var checked = prepared;
+        return caseWrites.execute(status -> addCaseLocked(basketId, sourceRunId, checked));
+    }
+
+    private Basket addCaseLocked(UUID basketId, UUID sourceRunId, PreparedSource prepared) {
+        if (prepared != null) {
+            ownership.lockOwner(prepared.owner());
+        }
         lockBasket(basketId);
         requireUnassigned(basketId);
         Basket basket = get(basketId);
         RunEntity run = runs.findByIdForUpdate(sourceRunId)
                 .orElseThrow(() -> new NotFoundException("Source Run not found: " + sourceRunId));
-        if (!isEligible(run, basket.projectId(), basket.referenceFlow(), basket.aliases())) {
-            throw new ValidationException("Source Run is outside basket scope or is not a completed production Run");
+        requireEligible(run, basket);
+        Health health;
+        if (prepared == null) {
+            health = requireHealthy(inspect(run, basket.aliases()));
+        } else {
+            if (prepared.basketVersion() != basket.resourceVersion() || prepared.runVersion() != run.getResourceVersion()) {
+                throw new ConflictException("Benchmark basket or source changed before adding the case");
+            }
+            health = prepared.health();
         }
-        Health health = inspect(run, basket.aliases());
-        if (!"HEALTHY".equals(health.status())) throw new ValidationException(health.reason());
         String manifest = encode(health.manifest());
         Instant now = Instant.now();
         jdbc.update("INSERT INTO benchmark_basket_cases(id, basket_id, source_run_id, source_run_uuid, source_snapshot_hash, source_manifest_json, feature_request, checked_at, health_status, created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
@@ -123,6 +168,19 @@ public class BenchmarkBasketService {
         }
         jdbc.update("UPDATE benchmark_baskets SET updated_at=?, resource_version=resource_version+1 WHERE id=?", Timestamp.from(now), basketId);
         return get(basketId);
+    }
+
+    private void requireEligible(RunEntity run, Basket basket) {
+        if (!isEligible(run, basket.projectId(), basket.referenceFlow(), basket.aliases())) {
+            throw new ValidationException("Source Run is outside basket scope or is not a completed production Run");
+        }
+    }
+
+    private Health requireHealthy(Health health) {
+        if (!"HEALTHY".equals(health.status())) {
+            throw new ValidationException(health.reason());
+        }
+        return health;
     }
 
     @Transactional
@@ -212,7 +270,7 @@ public class BenchmarkBasketService {
             if (run.getStatus() != RunStatus.COMPLETED || run.getClearedAt() != null) {
                 throw new ConflictException("Source Run is not complete or workspace was cleaned");
             }
-            Path root = paths.resolveRunWorkspaceRoot(run);
+            Path root = ownership == null ? paths.resolveRunWorkspaceRoot(run) : ownership.workspace(run);
             Path runtime = root.resolve(".hgsdlc");
             if (!Files.isDirectory(runtime, LinkOption.NOFOLLOW_LINKS)) {
                 throw new ConflictException("Source Run .hgsdlc directory is missing");
@@ -226,7 +284,14 @@ public class BenchmarkBasketService {
                 String alias = repository.getAlias();
                 Path repo = root.resolve(alias).normalize();
                 Path git = repo.resolve(".git");
-                if (!repo.startsWith(root) || !Files.isDirectory(git, LinkOption.NOFOLLOW_LINKS)
+                if (!repo.startsWith(root)) {
+                    throw new ConflictException("Repository path is outside the source Run: " + alias);
+                }
+                if (ownership != null) {
+                    ownership.requireCanonicalDirectory(repo);
+                    ownership.requireCanonicalDirectory(git);
+                }
+                if (!Files.isDirectory(git, LinkOption.NOFOLLOW_LINKS)
                         || Files.exists(git.resolve("objects/info/alternates"))) {
                     throw new ConflictException("Missing or non-self-contained local Git checkout: " + alias);
                 }
@@ -234,11 +299,11 @@ public class BenchmarkBasketService {
                 if (base == null || !base.matches("[0-9a-fA-F]{40,64}")) {
                     throw new ConflictException("Missing B[" + alias + "] base SHA");
                 }
-                git(repo, "cat-file", "-e", base + "^{commit}");
-                String head = git(repo, "rev-parse", "HEAD");
-                git(repo, "cat-file", "-e", head + "^{commit}");
-                git(repo, "fsck", "--full", "--no-reflogs", "--no-dangling");
-                if (!"false".equals(git(repo, "rev-parse", "--is-shallow-repository"))) {
+                git(run.getId(), repo, "cat-file", "-e", base + "^{commit}");
+                String head = git(run.getId(), repo, "rev-parse", "HEAD");
+                git(run.getId(), repo, "cat-file", "-e", head + "^{commit}");
+                git(run.getId(), repo, "fsck", "--full", "--no-reflogs", "--no-dangling");
+                if (!"false".equals(git(run.getId(), repo, "rev-parse", "--is-shallow-repository"))) {
                     throw new ConflictException("Shallow Git checkout is unsupported: " + alias);
                 }
                 repositoryManifest.put(alias, Map.of("base_sha", base, "head_sha", head,
@@ -251,6 +316,8 @@ public class BenchmarkBasketService {
             manifest.put("repositories", repositoryManifest);
             manifest.put("runtime_artifacts_sha256", checksumTree(runtime));
             return new Health(checkedAt, "HEALTHY", null, manifest);
+        } catch (RunWorkerUnavailableException unavailable) {
+            throw unavailable;
         } catch (IOException | RuntimeException ex) {
             return new Health(checkedAt, "UNAVAILABLE", ex.getMessage(), Map.of());
         }
@@ -292,7 +359,10 @@ public class BenchmarkBasketService {
         return hex(tree.digest());
     }
 
-    private static String git(Path repo, String... arguments) throws IOException {
+    private String git(UUID sourceRunId, Path repo, String... arguments) throws IOException {
+        if (ownership != null) {
+            return ownership.git(sourceRunId, repo, arguments);
+        }
         List<String> command = new ArrayList<>();
         command.add("git");
         command.add("-C");

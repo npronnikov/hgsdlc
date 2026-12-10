@@ -3,9 +3,13 @@ package ru.hgd.sdlc.application.benchmark;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -25,6 +29,13 @@ public class BenchmarkDefinitionService {
     private final ObjectMapper json;
     private final BenchmarkBasketService baskets;
     private final BenchmarkRunService runs;
+
+    private TransactionTemplate launches;
+
+    @Autowired
+    void configureLaunchTransaction(PlatformTransactionManager transactions) {
+        launches = new TransactionTemplate(transactions);
+    }
 
     public record View(UUID id, UUID projectId, BenchmarkBasketService.Basket basket,
                        BenchmarkRunService.DraftRequest config, long resourceVersion,
@@ -74,9 +85,26 @@ public class BenchmarkDefinitionService {
         return get(id);
     }
 
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public BenchmarkRunService.RunView launch(UUID id, long expectedVersion,
                                                long expectedBasketVersion, String actor) {
+        BenchmarkRunService.PreparedCases prepared = null;
+        if (runs.usesOwnedCases()) {
+            Row snapshot = row(id, false);
+            if (snapshot.resourceVersion() != expectedVersion) {
+                throw new ConflictException("Benchmark configuration changed before launch");
+            }
+            prepared = runs.prepareOwnedCases(snapshot.basketId(), expectedBasketVersion, decode(snapshot.configJson()));
+        }
+        var checked = prepared;
+        return launches.execute(status -> launchLocked(id, expectedVersion, expectedBasketVersion, actor, checked));
+    }
+
+    private BenchmarkRunService.RunView launchLocked(UUID id, long expectedVersion, long expectedBasketVersion,
+            String actor, BenchmarkRunService.PreparedCases prepared) {
+        if (prepared != null) {
+            runs.lockPreparedOwner(prepared);
+        }
         Row current = row(id, true);
         if (current.resourceVersion() != expectedVersion) {
             throw new ConflictException("Benchmark configuration changed before launch");
@@ -86,7 +114,9 @@ public class BenchmarkDefinitionService {
         if (basket.resourceVersion() != expectedBasketVersion) {
             throw new ConflictException("Benchmark basket changed before launch");
         }
-        return runs.launch(id, current.resourceVersion(), decode(current.configJson()), actor);
+        var draft = decode(current.configJson());
+        return prepared == null ? runs.launch(id, current.resourceVersion(), draft, actor)
+                : runs.launch(id, current.resourceVersion(), draft, actor, prepared);
     }
 
     public View get(UUID id) {

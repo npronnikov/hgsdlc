@@ -3,6 +3,7 @@ package ru.hgd.sdlc.application.benchmark;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -12,9 +13,12 @@ import ru.hgd.sdlc.application.execution.support.MultirepoFlowPathService;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
 import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
+import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -70,6 +74,13 @@ public class BenchmarkRunService {
     private final AiInstructionEnvVarScanner envVarScanner;
     private final ExternalGateBindingService externalGateBindingService;
 
+    private BenchmarkCaseOwnership ownership;
+
+    @Autowired(required = false)
+    void setCaseOwnership(BenchmarkCaseOwnership ownership) {
+        this.ownership = ownership;
+    }
+
     public record DraftRequest(UUID basketId, String challengerFlow, String gateMode,
                                String judgeName, String judgeModel, String language, String additionalInstruction,
                                List<String> skills, List<String> subagents, String additionalSchemaJson,
@@ -114,13 +125,54 @@ public class BenchmarkRunService {
         judgeDefaults.schema(request.additionalSchemaJson());
     }
 
-    @Transactional
-    public RunView launch(UUID benchmarkId, long benchmarkVersion, DraftRequest request, String actor) {
-        UUID id = createDraft(benchmarkId, benchmarkVersion, request, actor);
-        return start(id, 0);
+    record PreparedCases(UUID basketId, long basketVersion, Identity owner, Map<UUID, PreparedCase> cases) {}
+
+    private record PreparedCase(UUID sourceId, long sourceVersion, String manifest, Instant checkedAt) {}
+
+    boolean usesOwnedCases() {
+        return ownership != null;
     }
 
-    private UUID createDraft(UUID benchmarkId, long benchmarkVersion, DraftRequest request, String actor) {
+    PreparedCases prepareOwnedCases(UUID basketId, long expectedBasketVersion, DraftRequest request) {
+        Identity owner = ownership.requireLocalWorker();
+        var basket = baskets.get(basketId);
+        if (basket.resourceVersion() != expectedBasketVersion || basket.cases().isEmpty()) {
+            throw new ConflictException("Benchmark basket changed or is empty");
+        }
+        Map<UUID, PreparedCase> prepared = new LinkedHashMap<>();
+        for (var item : basket.cases()) {
+            if (!owner.equals(ownership.sourceOwner(item.sourceRunId()))) {
+                throw new RunWorkerUnavailableException("Benchmark source worker changed during verification");
+            }
+            var run = sourceRuns.findById(item.sourceRunId())
+                    .orElseThrow(() -> new ConflictException("Source Run was explicitly purged: " + item.sourceRunId()));
+            String manifest = sourceManifest(item.id());
+            var health = verifiedHealth(item, basket.aliases(), manifest);
+            prepared.put(item.id(), new PreparedCase(run.getId(), run.getResourceVersion(), manifest, health.checkedAt()));
+        }
+        validateDraft(request);
+        return new PreparedCases(basket.id(), basket.resourceVersion(), owner, Map.copyOf(prepared));
+    }
+
+    void lockPreparedOwner(PreparedCases prepared) {
+        ownership.lockOwner(prepared.owner());
+    }
+
+    @Transactional
+    public RunView launch(UUID benchmarkId, long benchmarkVersion, DraftRequest request, String actor) {
+        return launch(benchmarkId, benchmarkVersion, request, actor, null);
+    }
+
+    RunView launch(UUID benchmarkId, long benchmarkVersion, DraftRequest request, String actor, PreparedCases prepared) {
+        if (ownership != null && prepared == null) {
+            throw new RunWorkerUnavailableException("Benchmark launch requires source workspace verification");
+        }
+        UUID id = createDraft(benchmarkId, benchmarkVersion, request, actor, prepared != null);
+        return start(id, 0, prepared);
+    }
+
+    private UUID createDraft(UUID benchmarkId, long benchmarkVersion, DraftRequest request, String actor,
+            boolean catalogChecked) {
         if (request == null || request.basketId() == null) throw new ValidationException("basket_id is required");
         var basket = baskets.get(request.basketId());
         if (basket.cases().isEmpty()) throw new ValidationException("Basket needs at least one source Run");
@@ -135,8 +187,10 @@ public class BenchmarkRunService {
         if (request.judgeModel() == null || request.judgeModel().isBlank()) {
             throw new ValidationException("Final Judge model is required");
         }
-        requireJudgeCatalog(challenger, request);
-        validatedRunModel(challenger, request.runModel());
+        if (!catalogChecked) {
+            requireJudgeCatalog(challenger, request);
+            validatedRunModel(challenger, request.runModel());
+        }
         Map<String, String> env = validatedEnv(challenger, request.env());
         Map<String, String> externalGateBindings = validatedGateBindings(basket.projectId(), challenger,
                 request.externalGateBindings());
@@ -158,14 +212,16 @@ public class BenchmarkRunService {
         return id;
     }
 
-    private RunView start(UUID id, long expectedVersion) {
+    private RunView start(UUID id, long expectedVersion, PreparedCases prepared) {
         RunView run = get(id);
         if (!"DRAFT".equals(run.status()) || run.resourceVersion() != expectedVersion) {
             throw new ConflictException("Benchmark draft changed before start");
         }
         FlowVersion challenger = requireFlow(run.challengerFlow());
         validatedEnv(challenger, run.env());
-        validatedRunModel(challenger, run.runModel());
+        if (prepared == null) {
+            validatedRunModel(challenger, run.runModel());
+        }
         validatedGateBindings(run.projectId(), challenger, run.externalGateBindings());
         if (run.basketId() == null) throw new ConflictException("Benchmark basket is unavailable");
         baskets.lockBasket(run.basketId());
@@ -173,26 +229,37 @@ public class BenchmarkRunService {
         if (!basket.projectId().equals(run.projectId()) || basket.cases().isEmpty()) {
             throw new ConflictException("Benchmark basket changed or is empty");
         }
+        if (prepared != null && (!prepared.basketId().equals(basket.id())
+                || prepared.basketVersion() != basket.resourceVersion()
+                || prepared.cases().size() != basket.cases().size())) {
+            throw new ConflictException("Benchmark basket changed before launch");
+        }
+        if (prepared != null) {
+            lockPreparedSources(basket, prepared);
+        }
         List<Map<String, Object>> frozen = new ArrayList<>();
         int ordinal = 0;
         for (var basketCase : basket.cases()) {
-            sourceRuns.findByIdForUpdate(basketCase.sourceRunId())
-                    .orElseThrow(() -> new ConflictException("Source Run was explicitly purged: " + basketCase.sourceRunId()));
-            String original = jdbc.queryForObject("SELECT source_manifest_json FROM benchmark_basket_cases WHERE id=?",
-                    String.class, basketCase.id());
-            var health = baskets.health(basketCase.sourceRunId(), basket.aliases());
-            String changeReason = baskets.manifestChangeReason(original, health);
-            if (changeReason != null) {
-                throw new ConflictException("Source Run health changed: " + basketCase.sourceRunId() + ": " + changeReason);
+            if (prepared == null) {
+                lockSourceRun(basketCase.sourceRunId());
+            }
+            String manifest = sourceManifest(basketCase.id());
+            Instant checkedAt;
+            if (prepared == null) {
+                checkedAt = verifiedHealth(basketCase, basket.aliases(), manifest).checkedAt();
+            } else {
+                var checked = prepared.cases().get(basketCase.id());
+                if (!checked.manifest().equals(manifest)) {
+                    throw new ConflictException("Benchmark source manifest changed before launch");
+                }
+                checkedAt = checked.checkedAt();
             }
             ordinal++;
-            UUID caseId = UUID.randomUUID();
-            jdbc.update("INSERT INTO benchmark_run_cases(id, benchmark_run_id, ordinal, source_run_id, source_run_uuid, source_manifest_json, feature_request, status, availability_status, health_checked_at, resource_version) VALUES(?,?,?,?,?,?,?,?,?,?,0)",
-                    caseId, id, ordinal, basketCase.sourceRunId(), basketCase.sourceRunId(), original,
-                    basketCase.featureRequest(), "PENDING", "HEALTHY", Timestamp.from(health.checkedAt()));
+            insertCase(run, ordinal, basketCase, manifest, checkedAt,
+                    prepared == null ? null : prepared.owner().workerId());
             Map<String, Object> caseFingerprint = new LinkedHashMap<>();
             caseFingerprint.put("source_run_uuid", basketCase.sourceRunId());
-            caseFingerprint.put("manifest_sha256", hash(original));
+            caseFingerprint.put("manifest_sha256", hash(manifest));
             frozen.add(caseFingerprint);
         }
         Map<String, Object> judge = jdbc.queryForMap("""
@@ -218,6 +285,67 @@ public class BenchmarkRunService {
                 configHash, Timestamp.from(Instant.now()), id, expectedVersion);
         if (updated != 1) throw new ConflictException("Benchmark draft changed before start");
         return get(id);
+    }
+
+    private void lockPreparedSources(BenchmarkBasketService.Basket basket, PreparedCases prepared) {
+        var ordered = basket.cases().stream()
+                .sorted(java.util.Comparator.comparing(BenchmarkBasketService.BasketCase::sourceRunId)).toList();
+        for (var item : ordered) {
+            var checked = prepared.cases().get(item.id());
+            if (checked == null || !checked.sourceId().equals(item.sourceRunId())
+                    || lockSourceRun(item.sourceRunId()).getResourceVersion() != checked.sourceVersion()) {
+                throw new ConflictException("Benchmark source changed before launch: " + item.sourceRunId());
+            }
+        }
+    }
+
+    private RunEntity lockSourceRun(UUID sourceId) {
+        return sourceRuns.findByIdForUpdate(sourceId)
+                .orElseThrow(() -> new ConflictException("Source Run was explicitly purged: " + sourceId));
+    }
+
+    private String sourceManifest(UUID basketCaseId) {
+        return jdbc.queryForObject("SELECT source_manifest_json FROM benchmark_basket_cases WHERE id=?",
+                String.class, basketCaseId);
+    }
+
+    private BenchmarkBasketService.Health verifiedHealth(BenchmarkBasketService.BasketCase item,
+            List<String> aliases, String original) {
+        var health = baskets.health(item.sourceRunId(), aliases);
+        String changeReason = baskets.manifestChangeReason(original, health);
+        if (changeReason != null) {
+            throw new ConflictException("Source Run health changed: " + item.sourceRunId() + ": " + changeReason);
+        }
+        return health;
+    }
+
+    private void insertCase(RunView benchmark, int ordinal, BenchmarkBasketService.BasketCase basketCase,
+            String manifest, Instant checkedAt, String workerId) {
+        UUID id = UUID.randomUUID();
+        if (workerId == null) {
+            jdbc.update("""
+                    INSERT INTO benchmark_run_cases(id, benchmark_run_id, ordinal, source_run_id, source_run_uuid,
+                        source_manifest_json, feature_request, status, availability_status, health_checked_at,
+                        resource_version)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING', 'HEALTHY', ?, 0)
+                    """, id, benchmark.id(), ordinal, basketCase.sourceRunId(), basketCase.sourceRunId(),
+                    manifest, basketCase.featureRequest(), Timestamp.from(checkedAt));
+            return;
+        }
+
+        int inserted = jdbc.update("""
+                INSERT INTO benchmark_run_cases(id, benchmark_run_id, ordinal, source_run_id, source_run_uuid,
+                    source_manifest_json, feature_request, status, availability_status, health_checked_at,
+                    resource_version, worker_id)
+                SELECT ?, ?, ?, r.id, r.id, ?, ?, 'PENDING', 'HEALTHY', ?, 0, r.worker_id
+                FROM runs r
+                WHERE r.id=? AND r.worker_id=? AND r.project_id=? AND r.flow_canonical_name=?
+                    AND r.status='COMPLETED' AND r.cleared_at IS NULL
+                """, id, benchmark.id(), ordinal, manifest, basketCase.featureRequest(), Timestamp.from(checkedAt),
+                basketCase.sourceRunId(), workerId, benchmark.projectId(), benchmark.referenceFlow());
+        if (inserted != 1) {
+            throw new RunWorkerUnavailableException("Benchmark source ownership changed before case creation");
+        }
     }
 
     public RunView get(UUID id) {

@@ -6,6 +6,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -55,9 +56,15 @@ public class BenchmarkJudgeService {
                            String model, String instruction, String skillsJson, String subagentsJson,
                            String schema, String schemaHash) {}
 
+    @Value("${hgsdlc.worker.schema-v2.enabled:false}")
+    private boolean ownerSchemaEnabled;
+
     @Scheduled(fixedDelayString = "${benchmark.judge-interval-ms:10000}",
             initialDelayString = "${benchmark.judge-initial-delay-ms:22000}")
     public void judgePending() {
+        if (ownerSchemaEnabled) {
+            return;
+        }
         for (UUID stale : jdbc.query("SELECT id FROM benchmark_run_cases WHERE status='JUDGING' AND judge_status='RUNNING' AND dispatch_lease_until < ?",
                 (rs, row) -> rs.getObject(1, UUID.class), Timestamp.from(Instant.now()))) {
             new TransactionTemplate(transactionManager).executeWithoutResult(ignored -> {

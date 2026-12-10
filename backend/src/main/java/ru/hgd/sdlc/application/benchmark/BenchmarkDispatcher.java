@@ -5,9 +5,14 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
@@ -64,9 +69,23 @@ public class BenchmarkDispatcher {
                               String manifestJson, String featureRequest, String challengerFlow,
                               String gateMode, UUID projectId, String aliasesJson) {}
 
+    private TransactionTemplate ownedCancellationTransaction;
+
+    @Autowired
+    void configureCancellationTransaction(PlatformTransactionManager transactionManager) {
+        ownedCancellationTransaction = new TransactionTemplate(transactionManager);
+        ownedCancellationTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+    }
+
+    @Value("${hgsdlc.worker.schema-v2.enabled:false}")
+    private boolean ownerSchemaEnabled;
+
     @Scheduled(fixedDelayString = "${benchmark.dispatch-interval-ms:5000}",
             initialDelayString = "${benchmark.dispatch-initial-delay-ms:15000}")
     public void tick() {
+        if (ownerSchemaEnabled) {
+            return;
+        }
         if (startupAdmission != null && !startupAdmission.isReady()) return;
         for (QueuedCase candidate : pending()) {
             try { prepareAndLaunch(candidate); }
@@ -82,6 +101,10 @@ public class BenchmarkDispatcher {
     }
 
     public void cancelCase(UUID caseId, User actor) {
+        if (ownerSchemaEnabled) {
+            ownedCancellationTransaction.executeWithoutResult(ignored -> cancelOwnedPendingCase(caseId));
+            return;
+        }
         List<QueuedCase> rows = jdbc.query("""
                 SELECT c.id, c.benchmark_run_id, c.source_run_id, c.candidate_run_id,
                        c.source_manifest_json, c.feature_request, b.challenger_flow, b.gate_mode,
@@ -103,6 +126,40 @@ public class BenchmarkDispatcher {
             throw new ConflictException("Benchmark case cannot be cancelled in its current state");
         }
         cancellation.cancelRun(item.candidateRunId(), actor);
+    }
+
+    private void cancelOwnedPendingCase(UUID caseId) {
+        record Parent(UUID id, String status) {}
+        // Serialize sibling cancellations before either transaction changes its case.
+        var parents = jdbc.query("""
+                SELECT id, status FROM benchmark_runs
+                WHERE id = (SELECT benchmark_run_id FROM benchmark_run_cases WHERE id=?)
+                FOR UPDATE
+                """, (row, index) -> new Parent(row.getObject("id", UUID.class), row.getString("status")), caseId);
+        if (parents.isEmpty()) {
+            throw new NotFoundException("Benchmark case not found: " + caseId);
+        }
+        var parent = parents.getFirst();
+        if (!"RUNNING".equals(parent.status())) {
+            throw new ConflictException("Benchmark case cannot be cancelled in its current state");
+        }
+        var now = Timestamp.from(Instant.now());
+        int cancelled = jdbc.update("""
+                UPDATE benchmark_run_cases
+                SET status='CANCELLED', finished_at=?, dispatch_lease_until=NULL, resource_version=resource_version+1
+                WHERE id=? AND benchmark_run_id=? AND status='PENDING'
+                    AND candidate_run_id IS NULL AND candidate_run_uuid IS NULL
+                """, now, caseId, parent.id());
+        if (cancelled != 1) {
+            throw new ConflictException("Benchmark case cannot be cancelled in its current state");
+        }
+        jdbc.update("""
+                UPDATE benchmark_runs
+                SET status='CANCELLED', finished_at=?, resource_version=resource_version+1
+                WHERE id=? AND NOT EXISTS (
+                    SELECT 1 FROM benchmark_run_cases c
+                    WHERE c.benchmark_run_id=benchmark_runs.id AND c.status<>'CANCELLED')
+                """, now, parent.id());
     }
 
     private List<QueuedCase> pending() {

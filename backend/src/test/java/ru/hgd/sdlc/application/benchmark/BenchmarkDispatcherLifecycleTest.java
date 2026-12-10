@@ -10,13 +10,20 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.util.TestPropertyValues;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.support.JdbcTransactionManager;
+import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
@@ -26,8 +33,10 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.domain.execution.*;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -155,6 +164,67 @@ class BenchmarkDispatcherLifecycleTest {
         dispatcher.tick();
         assertEquals("CANCELLED", status());
         verifyNoInteractions(execution);
+    }
+
+    @Test
+    void ownedPendingSiblingCancellationsFinishTheirParentOnce() throws Exception {
+        UUID siblingCase = UUID.randomUUID();
+        jdbc.update("INSERT INTO benchmark_run_cases(id,benchmark_run_id,ordinal,status) VALUES(?,?,2,'PENDING')",
+                siblingCase, benchmarkId);
+        try (var context = ownedCancellationContext(); var executor = Executors.newFixedThreadPool(2)) {
+            var ownedDispatcher = context.getBean(BenchmarkDispatcher.class);
+            var ready = new CountDownLatch(2);
+            var start = new CountDownLatch(1);
+            var first = executor.submit(() -> {
+                ready.countDown();
+                assertTrue(start.await(5, TimeUnit.SECONDS));
+                ownedDispatcher.cancelCase(caseId, null);
+                return null;
+            });
+            var second = executor.submit(() -> {
+                ready.countDown();
+                assertTrue(start.await(5, TimeUnit.SECONDS));
+                ownedDispatcher.cancelCase(siblingCase, null);
+                return null;
+            });
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            first.get(10, TimeUnit.SECONDS);
+            second.get(10, TimeUnit.SECONDS);
+        }
+
+        assertEquals(List.of("CANCELLED", "CANCELLED"), jdbc.queryForList(
+                "SELECT status FROM benchmark_run_cases WHERE benchmark_run_id=? ORDER BY ordinal",
+                String.class, benchmarkId));
+        assertEquals("CANCELLED", jdbc.queryForObject("SELECT status FROM benchmark_runs WHERE id=?",
+                String.class, benchmarkId));
+        assertEquals(1L, jdbc.queryForObject("SELECT resource_version FROM benchmark_runs WHERE id=?",
+                Long.class, benchmarkId));
+        verifyNoInteractions(execution, cancellation);
+    }
+
+    @Test
+    void ownedPendingCancellationRejectsACaseWithCandidateHistory() {
+        jdbc.update("UPDATE benchmark_run_cases SET candidate_run_uuid=? WHERE id=?", candidateId, caseId);
+        try (var context = ownedCancellationContext()) {
+            var ownedDispatcher = context.getBean(BenchmarkDispatcher.class);
+            assertThrows(ConflictException.class, () -> ownedDispatcher.cancelCase(caseId, null));
+        }
+
+        assertEquals("PENDING", status());
+        assertEquals("RUNNING", jdbc.queryForObject("SELECT status FROM benchmark_runs WHERE id=?",
+                String.class, benchmarkId));
+        verifyNoInteractions(execution, cancellation);
+    }
+
+    private AnnotationConfigApplicationContext ownedCancellationContext() {
+        var context = new AnnotationConfigApplicationContext();
+        TestPropertyValues.of("hgsdlc.worker.schema-v2.enabled=true").applyTo(context);
+        context.registerBean(RuntimeStartupAdmission.class);
+        context.registerBean(PlatformTransactionManager.class, () -> new JdbcTransactionManager(jdbc.getDataSource()));
+        context.registerBean(BenchmarkDispatcher.class, () -> dispatcher);
+        context.refresh();
+        return context;
     }
 
     @ParameterizedTest

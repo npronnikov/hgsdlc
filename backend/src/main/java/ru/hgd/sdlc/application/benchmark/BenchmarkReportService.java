@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -141,9 +142,15 @@ public class BenchmarkReportService {
         return ids.getFirst();
     }
 
+    @Value("${hgsdlc.worker.schema-v2.enabled:false}")
+    private boolean ownerSchemaEnabled;
+
     @Scheduled(fixedDelayString = "${benchmark.comparison-interval-ms:10000}",
             initialDelayString = "${benchmark.comparison-initial-delay-ms:25000}")
     public void compareCompleted() {
+        if (ownerSchemaEnabled) {
+            return;
+        }
         List<UUID> completed = jdbc.query("SELECT id FROM benchmark_runs WHERE status='COMPLETED'",
                 (rs, row) -> rs.getObject(1, UUID.class));
         for (UUID id : completed) {

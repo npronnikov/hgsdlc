@@ -36,6 +36,7 @@ class BenchmarkDefinitionServiceTest {
         when(baskets.get(basketId)).thenReturn(basket);
         when(runs.listForBenchmark(org.mockito.ArgumentMatchers.any())).thenReturn(List.of());
         BenchmarkDefinitionService service = new BenchmarkDefinitionService(jdbc, new ObjectMapper(), baskets, runs);
+        service.configureLaunchTransaction(new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource()));
         var config = new BenchmarkRunService.DraftRequest(basketId, "challenger@1", "AUTOMATIC",
                 "Judge", "model", "ru", "", List.of(), List.of(), null,
                 Map.of("TOKEN", "secret"), Map.of(), "candidate-a");

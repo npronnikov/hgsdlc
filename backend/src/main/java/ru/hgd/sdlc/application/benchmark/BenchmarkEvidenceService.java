@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -53,9 +54,15 @@ public class BenchmarkEvidenceService {
 
     private record SavedEvidence(String root, String manifestHash) {}
 
+    @Value("${hgsdlc.worker.schema-v2.enabled:false}")
+    private boolean ownerSchemaEnabled;
+
     @Scheduled(fixedDelayString = "${benchmark.evidence-interval-ms:10000}",
             initialDelayString = "${benchmark.evidence-initial-delay-ms:18000}")
     public void collectPending() {
+        if (ownerSchemaEnabled) {
+            return;
+        }
         List<Case> pending = jdbc.query("""
                 SELECT c.id, c.benchmark_run_id, c.ordinal, c.source_run_id, c.candidate_run_id,
                        c.source_manifest_json, r.config_json AS repository_aliases_json
