@@ -1,0 +1,185 @@
+package ru.hgd.sdlc.application.execution.service;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.application.execution.port.out.OwnedWorkspaceRetentionArea;
+import ru.hgd.sdlc.application.execution.port.out.OwnedWorkspaceRetentionStore;
+import ru.hgd.sdlc.application.execution.port.out.OwnedWorkspaceRetentionStore.Candidate;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.result.CleanupWorkspaceResult;
+import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
+import ru.hgd.sdlc.domain.execution.RunWorkspaceCleanupLogEntity;
+import ru.hgd.sdlc.domain.execution.WorkspaceCleanupReason;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+
+public class OwnedRunWorkspaceRetention {
+    private static final Logger log = LoggerFactory.getLogger(OwnedRunWorkspaceRetention.class);
+    private static final long BYTES_PER_GB = 1024L * 1024L * 1024L;
+
+    private final WorkerRegistrationSession session;
+    private final WorkerRegistryRepository registry;
+    private final RunActivityRegistry activities;
+    private final OwnedWorkspaceRetentionStore store;
+    private final OwnedWorkspaceRetentionArea area;
+    private final SystemSettingStore settings;
+    private final DiskSpacePort disks;
+    private final ClockPort clock;
+    private final RunWorkspaceCleanupLogRepository logs;
+    private final TransactionTemplate claimTransaction;
+
+    public OwnedRunWorkspaceRetention(WorkerRegistrationSession session, WorkerRegistryRepository registry,
+            RunActivityRegistry activities, OwnedWorkspaceRetentionStore store, OwnedWorkspaceRetentionArea area,
+            SystemSettingStore settings, DiskSpacePort disks, ClockPort clock,
+            RunWorkspaceCleanupLogRepository logs, PlatformTransactionManager transactions) {
+        this.session = session;
+        this.registry = registry;
+        this.activities = activities;
+        this.store = store;
+        this.area = area;
+        this.settings = settings;
+        this.disks = disks;
+        this.clock = clock;
+        this.logs = logs;
+        this.claimTransaction = new TransactionTemplate(transactions);
+        claimTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        claimTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public CleanupWorkspaceResult cleanup(String actor, boolean onlyWhenLowDisk) {
+        if (!canUseWorkspace()) {
+            return skipped();
+        }
+        long minimumFree = settings.getDiskMinFreeGb() * BYTES_PER_GB;
+        if (onlyWhenLowDisk && (minimumFree <= 0 || !belowLimit(minimumFree))) {
+            return skipped();
+        }
+
+        Instant now = clock.now();
+        var retention = new Retention(now.minus(settings.getWorkspaceRetentionDaysTerminal(), ChronoUnit.DAYS),
+                now.minus(settings.getWorkspaceRetentionDaysActive(), ChronoUnit.DAYS));
+        var candidates = store.findCandidates(session.identity().workerId());
+        int cleaned = 0;
+        long bytes = 0;
+        for (Candidate candidate : candidates) {
+            if (retention.expired(candidate)) {
+                var removed = clean(candidate, actor, WorkspaceCleanupReason.AGE, now, retention);
+                if (removed.isPresent()) {
+                    cleaned++;
+                    bytes += removed.orElseThrow();
+                }
+            }
+        }
+        if (minimumFree > 0) {
+            for (Candidate candidate : candidates.stream().filter(row -> row.status().isTerminal())
+                    .sorted(Comparator.comparing(Candidate::lastActivity)).toList()) {
+                if (!belowLimit(minimumFree)) {
+                    break;
+                }
+                var removed = clean(candidate, actor, WorkspaceCleanupReason.LOW_SPACE, now, retention);
+                if (removed.isPresent()) {
+                    cleaned++;
+                    bytes += removed.orElseThrow();
+                }
+            }
+        }
+        if (canUseWorkspace()) {
+            logs.deleteByCleanedAtBefore(now.minus(90, ChronoUnit.DAYS));
+        }
+        return new CleanupWorkspaceResult(cleaned, bytes);
+    }
+
+    private boolean belowLimit(long minimumFree) {
+        return canUseWorkspace() && disks.of(area.root()).usableBytes() < minimumFree;
+    }
+
+    private Optional<Long> clean(Candidate candidate, String actor, WorkspaceCleanupReason reason,
+            Instant now, Retention retention) {
+        Path expected = area.root().resolve(candidate.runId().toString());
+        if (!expected.toString().equals(candidate.workspacePath())) {
+            return Optional.empty();
+        }
+        try (var permit = activities.tryBeginCleanup(candidate.runId())) {
+            if (permit == null || !canUseWorkspace()) {
+                return Optional.empty();
+            }
+            var directory = area.openRun(candidate.runId());
+            if (directory.isEmpty()) {
+                return Optional.empty();
+            }
+            try (var contents = directory.orElseThrow()) {
+                if (!contents.hasContentsToDelete()) {
+                    return Optional.empty();
+                }
+                var claimed = Objects.requireNonNull(claimTransaction.execute(status ->
+                        claim(candidate, reason, now, retention)));
+                if (claimed.isEmpty() || !canUseWorkspace()) {
+                    return Optional.empty();
+                }
+                long bytes = contents.deleteContents(this::canUseWorkspace);
+                logs.saveAll(List.of(RunWorkspaceCleanupLogEntity.builder().id(UUID.randomUUID())
+                        .cleanedAt(clock.now()).runId(candidate.runId()).runStatus(claimed.orElseThrow().status())
+                        .sizeBytes(bytes).reason(reason).triggeredBy(actor).build()));
+                return Optional.of(bytes);
+            }
+        } catch (IOException | UncheckedIOException ex) {
+            log.warn("owned_workspace_retention_failed run_id={} worker_id={}", candidate.runId(),
+                    session.identity().workerId(), ex);
+            return Optional.empty();
+        }
+    }
+
+    private Optional<Candidate> claim(Candidate selected, WorkspaceCleanupReason reason, Instant now,
+            Retention retention) {
+        // Registry row precedes the Run row in the owned transition lock order.
+        if (!registry.lockCurrentIncarnation(session.identity()) || !currentRegistration()) {
+            return Optional.empty();
+        }
+        return store.lockCandidate(session.identity().workerId(), selected.runId(), selected.workspacePath())
+                .filter(row -> reason == WorkspaceCleanupReason.AGE ? retention.expired(row) : row.status().isTerminal())
+                .filter(row -> row.clearedAt() != null || store.markCleared(row.runId(), now));
+    }
+
+    private boolean canUseWorkspace() {
+        return !Thread.currentThread().isInterrupted() && session.canAccessOwnedWorkspace() && area.mounted()
+                && currentRegistration();
+    }
+
+    private boolean currentRegistration() {
+        return registry.findByWorkerId(session.identity().workerId())
+                .filter(row -> row.registration().identity().equals(session.identity())
+                        && row.registration().workspaceRoot().equals(area.root().toString())
+                        && (row.state() == State.READY || row.state() == State.DRAINING))
+                .isPresent();
+    }
+
+    private static CleanupWorkspaceResult skipped() {
+        return new CleanupWorkspaceResult(0, 0, true);
+    }
+
+    private record Retention(Instant terminalCutoff, Instant inactiveCutoff) {
+        boolean expired(Candidate candidate) {
+            return candidate.clearedAt() != null
+                    || candidate.lastActivity().isBefore(candidate.status().isTerminal() ? terminalCutoff : inactiveCutoff);
+        }
+    }
+}

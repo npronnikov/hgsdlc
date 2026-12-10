@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.TaskScheduler;
@@ -58,6 +59,13 @@ public class RunWorkspaceCleanupJob {
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onRuntimeSettingsUpdated(RuntimeSettingsUpdatedEvent event) {
         reschedule();
+    }
+
+    @PreDestroy
+    synchronized void stop() {
+        if (scheduled != null) {
+            scheduled.cancel(false);
+        }
     }
 
     void cleanupWorkspaces() {

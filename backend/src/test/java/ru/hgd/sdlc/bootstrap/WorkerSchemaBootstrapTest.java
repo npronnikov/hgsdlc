@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupService;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricSampleEntity;
 
@@ -97,6 +98,9 @@ class WorkerSchemaBootstrapTest {
                     .run("--server.port=0", "--hgsdlc.application.role=api", "--hgsdlc.worker.enabled=true",
                             "--hgsdlc.worker.schema-v2.enabled=true", "--hgsdlc.worker.execution-profile-key=local",
                             "--spring.datasource.url=" + url)) {
+                var retention = context.getBean(RunWorkspaceCleanupService.class);
+                assertThat(retention.cleanupWorkspaces(null).skipped()).isTrue();
+                assertThat(retention.cleanupWorkspacesIfLowDisk("test").skipped()).isTrue();
                 var metrics = context.getBean(ServerMetricSampleRepository.class);
                 var history = metrics.findHistory("worker-1",
                         captured.toInstant().minusSeconds(1), captured.toInstant().plusSeconds(1), 10);

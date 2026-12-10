@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
@@ -17,6 +18,7 @@ import ru.hgd.sdlc.domain.execution.RunStatus;
 import java.util.Optional;
 
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class OwnedRunWorkspacePreparation {
     private final RunWorkerQueueRepository queue;
@@ -26,12 +28,14 @@ public class OwnedRunWorkspacePreparation {
     private final RunWorkspacePaths paths;
     private final RunWorkspaceBootstrap bootstrap;
     private final RunStateTxService state;
+    private final RunWorkspaceCleanupService cleanup;
 
     /** Executed with the dispatcher's writer registration and outside any mutation transaction. */
     public boolean prepare(RunWork work) {
         if (owned(work).filter(row -> row.status() == RunStatus.CREATED && row.fence().equals(work)).isEmpty()) {
             return false;
         }
+        reclaimLowDiskSpace();
         var run = runs.findById(work.runId()).orElseThrow();
         var preparedFiles = files.prepareRunInputs(inputs.findLaunchInputs(work.runId()));
         var plan = bootstrap.prepareCheckoutPlan(work, run);
@@ -67,6 +71,14 @@ public class OwnedRunWorkspacePreparation {
         var run = runs.findById(work.runId()).orElseThrow();
         if (run.getStartedAt() == null && work.attemptId() == null) {
             bootstrap.requireOwnedWorkspaceReady(work, run);
+        }
+    }
+
+    private void reclaimLowDiskSpace() {
+        try {
+            cleanup.cleanupWorkspacesIfLowDisk("prelaunch");
+        } catch (RuntimeException failure) {
+            log.warn("owned_prelaunch_workspace_retention_failed", failure);
         }
     }
 

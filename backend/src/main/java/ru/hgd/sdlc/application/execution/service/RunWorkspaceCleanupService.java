@@ -2,6 +2,9 @@ package ru.hgd.sdlc.application.execution.service;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.command.CleanupWorkspacesCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
@@ -67,6 +70,15 @@ public class RunWorkspaceCleanupService {
     private final JsonPayloads json;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private DebugContinuationTxService continuationTx;
+    private boolean ownerScoped;
+    private OwnedRunWorkspaceRetention ownedRetention;
+
+    @Autowired
+    void configureOwnedRetention(@Value("${hgsdlc.worker.schema-v2.enabled:false}") boolean ownerScoped,
+            ObjectProvider<OwnedRunWorkspaceRetention> retention) {
+        this.ownerScoped = ownerScoped;
+        this.ownedRetention = retention.getIfAvailable();
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     void setDebugContinuationGuard(DebugContinuationTxService continuationTx) {
@@ -106,13 +118,14 @@ public class RunWorkspaceCleanupService {
     }
 
     public CleanupWorkspaceResult cleanupWorkspaces(CleanupWorkspacesCommand command) {
+        if (ownerScoped) {
+            return cleanupOwned(triggeredBy(command), false);
+        }
         if (!running.compareAndSet(false, true)) {
             return new CleanupWorkspaceResult(0, 0, true);
         }
         try {
-            String triggeredBy = command == null || command.triggeredBy() == null || command.triggeredBy().isBlank()
-                    ? "system"
-                    : command.triggeredBy();
+            String triggeredBy = triggeredBy(command);
             Instant now = clockPort.now();
             List<RunCleanupCandidate> runs = runRepository.findAllCleanupCandidates();
             Map<UUID, Instant> lastActivityByRunId = resolveLastActivityByRunId(runs);
@@ -142,8 +155,27 @@ public class RunWorkspaceCleanupService {
         }
     }
 
+    private static String triggeredBy(CleanupWorkspacesCommand command) {
+        return command == null || command.triggeredBy() == null || command.triggeredBy().isBlank()
+                ? "system" : command.triggeredBy();
+    }
+
+    private CleanupWorkspaceResult cleanupOwned(String actor, boolean onlyWhenLowDisk) {
+        if (ownedRetention == null || !running.compareAndSet(false, true)) {
+            return new CleanupWorkspaceResult(0, 0, true);
+        }
+        try {
+            return ownedRetention.cleanup(actor, onlyWhenLowDisk);
+        } finally {
+            running.set(false);
+        }
+    }
+
     // дешёвая предпроверка: полный проход cleanupWorkspaces только при нехватке места
     public CleanupWorkspaceResult cleanupWorkspacesIfLowDisk(String triggeredBy) {
+        if (ownerScoped) {
+            return cleanupOwned(triggeredBy(new CleanupWorkspacesCommand(triggeredBy)), true);
+        }
         long minFreeBytes = settingStore.getDiskMinFreeGb() * BYTES_PER_GB;
         if (minFreeBytes <= 0) {
             return new CleanupWorkspaceResult(0, 0, true);
