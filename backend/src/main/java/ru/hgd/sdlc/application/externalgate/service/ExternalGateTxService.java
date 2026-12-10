@@ -7,8 +7,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ProviderConfig;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository;
@@ -49,6 +53,14 @@ public class ExternalGateTxService {
     private final ObjectMapper objectMapper;
     private final ExternalGateProperties properties;
     private OwnedExternalGateCallbackRepository ownedCallbacks;
+    private RunWorkerQueueRepository workerQueue;
+    private ExecutionRunScheduleRepository schedules;
+
+    @Autowired
+    void configureOwnerQueue(RunWorkerQueueRepository workerQueue, ExecutionRunScheduleRepository schedules) {
+        this.workerQueue = workerQueue;
+        this.schedules = schedules;
+    }
 
     @Autowired(required = false)
     void configureOwnedCallbacks(OwnedExternalGateCallbackRepository ownedCallbacks) {
@@ -85,7 +97,30 @@ public class ExternalGateTxService {
             RunExternalGateBindingEntity binding,
             ExternalAdapterConfigEntity adapter
     ) {
-        Instant now = Instant.now();
+        return openGate(run, nodeExecution, binding, adapter, Instant.now(), false);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean openOwnedExternalGate(RunWork work, ExternalGateRunPreparation.PreparedGate prepared) {
+        if (work.attemptId() == null || !workerQueue.lockForTransition(work, RunStatus.RUNNING)) return false;
+        var run = runRepository.findById(work.runId()).orElseThrow();
+        var attempt = nodeExecutionRepository.findByIdAndRunId(work.attemptId(), work.runId()).orElseThrow();
+        var binding = prepared.binding();
+        if (!work.runId().equals(binding.getRunId()) || !work.nodeId().equals(binding.getNodeId())
+                || !binding.getAdapterId().equals(prepared.adapter().getId())
+                || !run.getProjectId().equals(prepared.adapter().getProjectId())
+                || attempt.getStatus() != NodeExecutionStatus.RUNNING || !NodeKind.EXTERNAL_GATE.equals(attempt.getNodeKind())
+                || (run.usesPerAttemptCheckpoints() && !Boolean.TRUE.equals(attempt.getCurrentLine()))) return false;
+        var now = ownedCallbacks == null ? Instant.now() : ownedCallbacks.databaseNow();
+        openGate(run, attempt, binding, prepared.adapter(), now, true);
+        if (run.getScheduleId() != null) {
+            schedules.updateLastRunStatusIfLastRunMatches(run.getScheduleId(), run.getId(), "waiting_external_gate", now);
+        }
+        return true;
+    }
+
+    private GateOpened openGate(RunEntity run, NodeExecutionEntity nodeExecution, RunExternalGateBindingEntity binding,
+            ExternalAdapterConfigEntity adapter, Instant now, boolean owned) {
         var settings = ExternalGateSettingsSnapshot.from(binding, adapter);
         java.time.Duration timeout = java.time.Duration.ofSeconds(settings.timeoutSeconds());
         UUID executionId = UUID.randomUUID();
@@ -118,14 +153,19 @@ public class ExternalGateTxService {
         run.setStatus(RunStatus.WAITING_EXTERNAL_GATE);
         runRepository.save(run);
 
-        auditTxService.appendAudit(run.getId(), nodeExecution.getId(), null,
-                "external_gate_opened", ActorType.SYSTEM, "runtime",
-                Map.of(
+        var event = Map.of(
                         "external_gate_id", execution.getId().toString(),
                         "adapter_id", binding.getAdapterId(),
                         "provider_type", execution.getProviderType(),
                         "completion_mode", settings.mode().name(),
-                        "deadline_at", execution.getDeadlineAt().toString()));
+                        "deadline_at", execution.getDeadlineAt().toString());
+        if (owned) {
+            auditTxService.appendAuditInCurrentTransaction(run.getId(), nodeExecution.getId(), null,
+                    "external_gate_opened", ActorType.SYSTEM, "runtime", event);
+        } else {
+            auditTxService.appendAudit(run.getId(), nodeExecution.getId(), null,
+                    "external_gate_opened", ActorType.SYSTEM, "runtime", event);
+        }
         hookDispatcher.dispatch(run.getId(),
                 ru.hgd.sdlc.domain.webhook.WebhookEvent.EXTERNAL_GATE_WAITING);
         return new GateOpened(execution);

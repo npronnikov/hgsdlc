@@ -271,6 +271,72 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void normalOwnedRunPushesItsBranchAndOpensItsExternalGateOnce() throws Exception {
+        var adapterId = "jenkins@" + UUID.randomUUID();
+        var adapterYaml = "connection:\n  baseUrl: https://jenkins.example.test\n  username: test\njob:\n  path: test\n";
+        jdbcTemplate.update("""
+                INSERT INTO external_adapter_config(id,project_id,provider_type,display_name,status,completion_mode,
+                    completion_timeout_seconds,poll_interval_seconds,config_yaml,config_sha256,secret_ref,created_at,updated_at)
+                VALUES (?,?,'jenkins','Test Jenkins','ACTIVE','POLLING',120,5,?,'x','unused',now(),now())
+                """, adapterId, projectId, adapterYaml);
+        flow = createPublishedFlow("owned-external-gate", """
+                id: owned-external-gate
+                version: "1.0"
+                canonical_name: owned-external-gate@1.0
+                title: Owned external gate
+                start_node_id: prepare
+                failure_node_id: done
+                nodes:
+                  - id: prepare
+                    title: Prepare input
+                    type: command
+                    execution_context: []
+                    instruction: printf ready
+                    on_success:
+                      transition: verify-ci
+                  - id: verify-ci
+                    title: Run external CI
+                    type: external_gate
+                    execution_context: []
+                    adapter:
+                      type: jenkins
+                    on_success:
+                      transition: done
+                    on_rework:
+                      transition: prepare
+                      max_loop_count: 2
+                      keep_changes: true
+                      session_policy: new_session
+                    on_timeout:
+                      transition: done
+                  - id: done
+                    title: Done
+                    type: terminal
+                    execution_context: []
+                """, "prepare").getCanonicalName();
+        var owner = registerWorker("worker-1", "compatible", 17);
+        var neighbor = registerWorker("worker-2", "different-profile", 17);
+        UUID runId = UUID.fromString(createdData(submit(Map.of("external_gate_bindings", Map.of("verify-ci", adapterId))))
+                .path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(owner, runId).orElseThrow().fence()));
+        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(owner, runId).orElseThrow().fence(), null, null));
+        var gateStep = queue.findOwnedRun(owner, runId).orElseThrow().fence();
+        assertEquals("verify-ci", gateStep.nodeId());
+        assertFalse(steps.processOwnedExecutionStep(new RunWork(runId, neighbor.workerId(), neighbor.incarnationId(),
+                gateStep.resourceVersion(), gateStep.nodeId(), gateStep.attemptId()), null, null));
+
+        assertTrue(steps.processOwnedExecutionStep(gateStep, null, null));
+        assertFalse(steps.processOwnedExecutionStep(gateStep, null, null));
+        var parked = runRepository.findById(runId).orElseThrow();
+        assertEquals(RunStatus.WAITING_EXTERNAL_GATE, parked.getStatus());
+        assertEquals("DISPATCH_PENDING", jdbcTemplate.queryForObject("""
+                SELECT g.status FROM external_gate_execution g JOIN node_executions n ON n.id=g.node_execution_id
+                WHERE g.run_id=? AND n.status='WAITING_EXTERNAL_GATE' AND n.node_id='verify-ci'
+                """, String.class, runId));
+        verify(branchSync).pushWorkBranch(argThat(run -> runId.equals(run.getId())), any(), eq("origin"), eq(true));
+    }
+
+    @Test
     void savedFlowChecksumMismatchLeavesNoOwnedRunOrReceipt() throws Exception {
         registerWorker("worker-1", "compatible", 17);
         var saved = flowVersionRepository.findFirstByCanonicalName(flow).orElseThrow();

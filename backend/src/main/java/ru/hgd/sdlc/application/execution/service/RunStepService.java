@@ -29,6 +29,8 @@ import ru.hgd.sdlc.application.execution.support.CheckpointService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.RevisitCheckpoint;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateRunPreparation;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateTxService;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
@@ -93,6 +95,14 @@ public class RunStepService {
     private OwnedRunWorkspacePreparation ownedWorkspace;
     private OwnedGateInputApplier ownedGateInputs;
     private OwnedGateApprovalApplier ownedGateApprovals;
+    private ExternalGateRunPreparation externalGatePreparation;
+    private ExternalGateTxService externalGateTransactions;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void configureExternalGate(ExternalGateRunPreparation preparation, ExternalGateTxService transactions) {
+        this.externalGatePreparation = preparation;
+        this.externalGateTransactions = transactions;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired
     void setOwnedGateApprovals(OwnedGateApprovalApplier ownedGateApprovals) {
@@ -348,7 +358,7 @@ public class RunStepService {
         String kind = normalizeNodeKind(node);
         if (!NodeKind.AI.equals(kind) && !NodeKind.COMMAND.equals(kind)
                 && !NodeKind.HUMAN_INPUT.equals(kind) && !NodeKind.HUMAN_APPROVAL.equals(kind)
-                && !NodeKind.TERMINAL.equals(kind)) {
+                && !NodeKind.TERMINAL.equals(kind) && !NodeKind.EXTERNAL_GATE.equals(kind)) {
             return false;
         }
         try {
@@ -369,6 +379,7 @@ public class RunStepService {
                 case NodeKind.HUMAN_INPUT -> processOwnedHumanGate(work, run, node, attempt, GateKind.HUMAN_INPUT);
                 case NodeKind.HUMAN_APPROVAL -> processOwnedHumanGate(work, run, node, attempt, GateKind.HUMAN_APPROVAL);
                 case NodeKind.TERMINAL -> processOwnedTerminal(work, attempt);
+                case NodeKind.EXTERNAL_GATE -> processOwnedExternalGate(work, node, attempt);
                 default -> aiNodeExecutionService.executeOwned(this, starter, work, run, node, attempt);
             };
         } catch (AcpProcessLimitReachedException | CapacityUnavailableException capacity) {
@@ -386,6 +397,25 @@ public class RunStepService {
         acpProcessLifecyclePort.stop(work.runId(), "leave AI section at terminal node");
         var plan = new AttemptPlan(attempt.getId(), attempt.getNodeKind(), attempt.getAttemptNo(), null);
         return runGateOrchestrationService.completeOwnedTerminalNode(work, plan);
+    }
+
+    private boolean processOwnedExternalGate(RunWork work, NodeModel node, NodeExecutionEntity attempt) {
+        ownedWorkspace.requireInitialReady(work);
+        var plan = new AttemptPlan(attempt.getId(), attempt.getNodeKind(), attempt.getAttemptNo(), null);
+        var started = commitOwnedAttempt(nodeExecutionTxService, work, plan, null);
+        if (started.isEmpty()) return false;
+        var active = started.get();
+        try {
+            acpProcessLifecyclePort.stop(work.runId(), "leave AI section at external gate");
+            return externalGatePreparation.prepare(getRunEntity(work.runId()), node,
+                            () -> !isOwnedAdmissionClosed() && isCurrentOwnedRun(active))
+                    .filter(prepared -> externalGateTransactions.openOwnedExternalGate(active, prepared)).isPresent();
+        } catch (NodeFailureException failure) {
+            return finishOwnedFailure(active, failure);
+        } catch (AcpRuntimeException failure) {
+            return finishOwnedFailure(active, new NodeFailureException("ACP_COMPLETION_STOP_UNCONFIRMED",
+                    failure.getMessage(), false, failure.getDetails()));
+        }
     }
 
     private boolean processOwnedHumanGate(RunWork work, RunEntity run, NodeModel node, NodeExecutionEntity attempt,
