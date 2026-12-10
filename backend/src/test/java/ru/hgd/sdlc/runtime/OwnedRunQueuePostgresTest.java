@@ -73,7 +73,7 @@ class OwnedRunQueuePostgresTest {
         jdbc = new JdbcTemplate(source);
         var named = new NamedParameterJdbcTemplate(source);
         registry = new WorkerRegistryRepositoryImpl(named);
-        queue = new RunWorkerQueueRepositoryImpl(named, registry);
+        queue = new RunWorkerQueueRepositoryImpl(named, registry, true);
         placement = new WorkerPlacementService(registry, queue);
         transaction = new TransactionTemplate(new DataSourceTransactionManager(source));
         try (var connection = source.getConnection(); var resources = new ClassLoaderResourceAccessor()) {
@@ -149,6 +149,34 @@ class OwnedRunQueuePostgresTest {
         assertThat(queue.findOwner(UUID.randomUUID())).isEmpty();
         assertThat(queue.countReadyByWorker(List.of("worker-a", "worker-b"))).isEqualTo(Map.of("worker-a", 4L));
         assertThat(queue.countReadyByWorker(List.of())).isEmpty();
+    }
+
+    @Test
+    void benchmarkCandidateEntersOnlyItsOwnersQueueAfterPreparation() {
+        var owner = ready("worker-a", 3);
+        var neighbor = ready("worker-b", 3);
+        var candidate = insertRun(owner.workerId(), "CREATED", "PENDING", "BENCHMARK", CREATED, false);
+        var normal = insertRun(owner.workerId(), "CREATED", "PENDING", "RUN_CONSOLE", CREATED, false);
+        var foreign = insertRun(neighbor.workerId(), "CREATED", "PENDING", "BENCHMARK", CREATED, false);
+        var workers = List.of(owner.workerId(), neighbor.workerId());
+
+        assertThat(queue.findOwnedRun(owner, candidate)).isPresent();
+        assertThat(queue.findDispatchable(owner, candidate)).isEmpty();
+        assertThat(queue.findDispatchable(owner, normal)).isPresent();
+        assertThat(queue.findDueOwned(owner.workerId(), null, 10))
+                .extracting(RunWorkerQueueRepository.DueRun::runId).containsExactly(normal);
+        assertThat(queue.findDueOwned(neighbor.workerId(), null, 10)).isEmpty();
+        assertThat(queue.countReadyByWorker(workers)).isEqualTo(Map.of(owner.workerId(), 1L));
+
+        jdbc.update("UPDATE runs SET status = 'QUEUED' WHERE id = ?", candidate);
+
+        assertThat(queue.findDispatchable(owner, candidate).orElseThrow().stage())
+                .isEqualTo(RunWorkerQueueRepository.DispatchableRun.Stage.QUEUED);
+        assertThat(queue.findDispatchable(neighbor, candidate)).isEmpty();
+        assertThat(queue.findDispatchable(neighbor, foreign)).isEmpty();
+        assertThat(queue.findDueOwned(owner.workerId(), null, 10))
+                .extracting(RunWorkerQueueRepository.DueRun::runId).containsExactly(normal, candidate);
+        assertThat(queue.countReadyByWorker(workers)).isEqualTo(Map.of(owner.workerId(), 2L));
     }
 
     @Test
