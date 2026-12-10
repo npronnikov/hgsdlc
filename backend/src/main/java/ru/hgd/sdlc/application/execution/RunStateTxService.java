@@ -198,6 +198,15 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean publishWorkspaceReady(RunWork work, RunWorkspaceManifest manifest) {
+        return publishWorkspaceReadyInTransaction(work, manifest);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean publishBenchmarkWorkspaceReady(RunWork work, RunWorkspaceManifest manifest) {
+        return publishWorkspaceReadyInTransaction(work, manifest);
+    }
+
+    private boolean publishWorkspaceReadyInTransaction(RunWork work, RunWorkspaceManifest manifest) {
         var checkout = manifest.checkout();
         if (manifest.schemaVersion() != 1 || checkout.schemaVersion() != 1
                 || !work.runId().equals(checkout.runId()) || !work.workerId().equals(checkout.workerId())) {

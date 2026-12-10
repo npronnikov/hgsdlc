@@ -31,6 +31,7 @@ import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshotService;
 import ru.hgd.sdlc.application.execution.model.RunModelResolution;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.CatalogModels;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
@@ -142,6 +143,15 @@ public class RunLifecycleService {
     /** Prepares files and snapshots without holding the finalization transaction. */
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public PreparedRunCreation prepareRun(CreateRunCommand command, User user) {
+        return prepareRun(command, user, null);
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public PreparedRunCreation prepareBenchmarkRun(CreateRunCommand command, Identity owner) {
+        return prepareRun(command, null, java.util.Objects.requireNonNull(owner));
+    }
+
+    private PreparedRunCreation prepareRun(CreateRunCommand command, User user, Identity benchmarkOwner) {
         if (startupAdmission != null) startupAdmission.requireReady();
         createRunValidator.validateCreateRunCommand(command);
         RunLaunchSource launchSource = createRunValidator.resolveLaunchSource(command.launchSource());
@@ -161,6 +171,10 @@ public class RunLifecycleService {
             throw new ValidationException("Project is archived and cannot be launched: " + command.projectId());
         }
         var admission = ownedAdmission == null ? null : ownedAdmission.getIfAvailable();
+        if (benchmarkOwner != null && (admission == null || launchSource != RunLaunchSource.BENCHMARK
+                || !command.userFiles().isEmpty())) {
+            throw new ValidationException("An owned benchmark candidate requires benchmark launch without user files");
+        }
         var preflight = admission == null ? null : admission.preflight();
         FlowVersion flowVersion = flowVersionRepository.findFirstByCanonicalName(command.flowCanonicalName())
                 .orElseThrow(() -> new NotFoundException("Flow not found: " + command.flowCanonicalName()));
@@ -330,9 +344,13 @@ public class RunLifecycleService {
         var runWorkspaceRoot = admission == null
                 ? runWorkspacePaths.resolveRunWorkspaceRoot(settingsService.getWorkspaceRoot(), runId)
                 : null;
-        var lockWorkerCandidates = admission == null ? null : withCatalogConfirmation(
-                admission.prepareInsert(preflight, runUserFileService.prepareUserFiles(command.userFiles())),
-                confirmedCatalog);
+        Supplier<Consumer<RunEntity>> lockWorkerCandidates = null;
+        if (admission != null) {
+            var insert = benchmarkOwner == null
+                    ? admission.prepareInsert(preflight, runUserFileService.prepareUserFiles(command.userFiles()))
+                    : admission.prepareBenchmarkInsert(preflight, benchmarkOwner);
+            lockWorkerCandidates = withCatalogConfirmation(insert, confirmedCatalog);
+        }
         List<RunUserFileService.StoredUserFile> storedUserFiles = List.of();
         McpRunSnapshot mcpSnapshot;
         Instant createdAt;

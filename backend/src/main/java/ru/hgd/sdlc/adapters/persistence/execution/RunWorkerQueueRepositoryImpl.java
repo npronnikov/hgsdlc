@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.adapters.persistence.execution;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -24,7 +26,9 @@ import java.util.stream.Collectors;
 public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
     private static final String READY = """
             cleared_at IS NULL
-            AND (status IN ('CREATED', 'QUEUED')
+            AND ((status = 'CREATED' AND
+                    (NOT :benchmarkOwnerPreparation OR launch_source IS DISTINCT FROM 'BENCHMARK'))
+                OR status = 'QUEUED'
                 OR (status = 'WAITING_PUBLISH' AND publish_status = 'PENDING'))
             """;
 
@@ -37,10 +41,18 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
 
     private final NamedParameterJdbcTemplate jdbc;
     private final WorkerRegistryRepository registry;
+    private final boolean benchmarkOwnerPreparation;
 
     public RunWorkerQueueRepositoryImpl(NamedParameterJdbcTemplate jdbc, WorkerRegistryRepository registry) {
+        this(jdbc, registry, false);
+    }
+
+    @Autowired
+    public RunWorkerQueueRepositoryImpl(NamedParameterJdbcTemplate jdbc, WorkerRegistryRepository registry,
+            @Value("${hgsdlc.worker.schema-v2.enabled:false}") boolean benchmarkOwnerPreparation) {
         this.jdbc = jdbc;
         this.registry = registry;
+        this.benchmarkOwnerPreparation = benchmarkOwnerPreparation;
     }
 
     @Override
@@ -70,7 +82,7 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
                     AND (NOT :dispatchOnly OR r.status = 'STOPPING' OR (%s))
                 """.formatted(CURRENT_ATTEMPT, READY),
                 Map.of("runId", runId, "workerId", owner.workerId(), "incarnationId", owner.incarnationId(),
-                        "dispatchOnly", dispatchOnly),
+                        "dispatchOnly", dispatchOnly, "benchmarkOwnerPreparation", benchmarkOwnerPreparation),
                 (row, index) -> new OwnedRun(
                         new RunWork(runId, owner.workerId(), owner.incarnationId(), row.getLong("resource_version"),
                                 row.getString("current_node_id"), row.getObject("attempt_id", UUID.class)),
@@ -186,7 +198,8 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
         if (limit < 1) {
             throw new IllegalArgumentException("Run queue page size must be positive");
         }
-        var parameters = new MapSqlParameterSource("workerId", workerId).addValue("limit", limit);
+        var parameters = new MapSqlParameterSource("workerId", workerId).addValue("limit", limit)
+                .addValue("benchmarkOwnerPreparation", benchmarkOwnerPreparation);
         String cursorFilter = "";
         if (after != null) {
             cursorFilter = "WHERE (priority, created_at, id) > (:afterPriority, :afterCreatedAt, :afterId)";
@@ -223,7 +236,7 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
                 FROM runs
                 WHERE worker_id IN (:workerIds) AND %s
                 GROUP BY worker_id
-                """.formatted(READY), Map.of("workerIds", workerIds),
+                """.formatted(READY), Map.of("workerIds", workerIds, "benchmarkOwnerPreparation", benchmarkOwnerPreparation),
                 (row, index) -> Map.entry(row.getString("worker_id"), row.getLong("ready_count")))
                 .stream().collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
     }

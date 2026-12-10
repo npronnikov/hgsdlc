@@ -183,7 +183,7 @@ class WorkerRuntimeCompositionTest {
     @Test
     void apiPlacementRequiresTheCurrentRevisionAndHonorsWorkerFreshnessSetting() {
         var settings = mock(SystemSettingStore.class);
-        var requirements = new OwnedRunApiConfiguration().ownedPlacementRequirements(PROFILE, settings);
+        var requirements = new OwnedRunAdmissionConfiguration().ownedPlacementRequirements(PROFILE, settings);
         assertThatThrownBy(requirements::current).isInstanceOf(RunWorkerUnavailableException.class);
         when(settings.findSetting(REVISION_SETTING)).thenReturn(setting("17")).thenReturn(setting("18"));
         when(settings.findSetting("runtime.worker.heartbeat-stale-after")).thenReturn(setting("37s"));

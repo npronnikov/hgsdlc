@@ -102,7 +102,10 @@ public class BenchmarkDispatcher {
 
     public void cancelCase(UUID caseId, User actor) {
         if (ownerSchemaEnabled) {
-            ownedCancellationTransaction.executeWithoutResult(ignored -> cancelOwnedPendingCase(caseId));
+            UUID candidate = ownedCancellationTransaction.execute(ignored -> cancelOwnedCase(caseId));
+            if (candidate != null) {
+                cancellation.cancelRun(candidate, actor);
+            }
             return;
         }
         List<QueuedCase> rows = jdbc.query("""
@@ -128,7 +131,7 @@ public class BenchmarkDispatcher {
         cancellation.cancelRun(item.candidateRunId(), actor);
     }
 
-    private void cancelOwnedPendingCase(UUID caseId) {
+    private UUID cancelOwnedCase(UUID caseId) {
         record Parent(UUID id, String status) {}
         // Serialize sibling cancellations before either transaction changes its case.
         var parents = jdbc.query("""
@@ -142,6 +145,14 @@ public class BenchmarkDispatcher {
         var parent = parents.getFirst();
         if (!"RUNNING".equals(parent.status())) {
             throw new ConflictException("Benchmark case cannot be cancelled in its current state");
+        }
+        var linked = jdbc.queryForList("""
+                SELECT candidate_run_id FROM benchmark_run_cases
+                WHERE id=? AND benchmark_run_id=? AND candidate_run_id IS NOT NULL
+                    AND status IN ('PREPARING','RUNNING','ASSISTANCE_REQUIRED')
+                """, UUID.class, caseId, parent.id());
+        if (!linked.isEmpty()) {
+            return linked.getFirst();
         }
         var now = Timestamp.from(Instant.now());
         int cancelled = jdbc.update("""
@@ -160,6 +171,7 @@ public class BenchmarkDispatcher {
                     SELECT 1 FROM benchmark_run_cases c
                     WHERE c.benchmark_run_id=benchmark_runs.id AND c.status<>'CANCELLED')
                 """, now, parent.id());
+        return null;
     }
 
     private List<QueuedCase> pending() {
@@ -238,7 +250,7 @@ public class BenchmarkDispatcher {
                         item.challengerFlow(), item.featureRequest(), RunLaunchSource.BENCHMARK.apiValue(),
                         "isolated_attempt_sessions", "local", "require_all_gates", branch(item.id()),
                         env, List.of(), false, null, null, aliases, Map.of(),
-                        flowRepositoryAlias(source, aliases), branches, config.path("run_model").asText(null),
+                        flowRepositoryAlias(json, source, aliases), branches, config.path("run_model").asText(null),
                         false, List.of(), List.of(), externalGateBindings);
                 candidateId = execution.createRun(command, null).getId();
             }
@@ -367,7 +379,7 @@ public class BenchmarkDispatcher {
 
     private static String branch(UUID caseId) { return "benchmark/" + caseId; }
 
-    private String flowRepositoryAlias(RunEntity source, List<String> aliases) throws IOException {
+    static String flowRepositoryAlias(ObjectMapper json, RunEntity source, List<String> aliases) throws IOException {
         String saved = null;
         if (source.getLaunchParamsJson() != null && !source.getLaunchParamsJson().isBlank()) {
             JsonNode launch = json.readTree(source.getLaunchParamsJson());

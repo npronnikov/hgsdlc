@@ -21,6 +21,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
@@ -138,6 +139,30 @@ public class RunWorkspaceBootstrap {
             workBranchService.requireLaunchPin(run, repository, plan.baseShas().get(repository.alias()));
         }
         return plan;
+    }
+
+    public RunWorkspaceManifest completeBenchmarkWorkspace(RunWork work, RunEntity run, Map<String, String> baseShas) {
+        Path planPath = checkoutPlanPath(work, run);
+        if (Files.isSymbolicLink(planPath.getParent())) {
+            throw new NodeFailureException("CHECKOUT_FAILED", "Benchmark runtime directory is redirected");
+        }
+        workspaceFs.createDirectories(planPath.getParent());
+        var repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
+        if (!baseShas.keySet().equals(repositories.stream().map(RunRepositoryWorkspace::alias).collect(Collectors.toSet()))) {
+            throw new NodeFailureException("CHECKOUT_FAILED", "Benchmark checkout does not cover the Run repositories");
+        }
+        for (var repository : repositories) {
+            String pinned = baseShas.get(repository.alias());
+            workBranchService.requireLaunchPin(run, repository, pinned);
+            workBranchService.requireLaunchHead(run, repository, pinned);
+        }
+        var plan = new RunCheckoutPlan(1, run.getId(), work.workerId(), baseShas);
+        try {
+            workspacePort.writeAtomically(planPath, objectMapper.writeValueAsBytes(plan));
+        } catch (IOException ex) {
+            throw new NodeFailureException("CHECKOUT_FAILED", "Cannot persist the benchmark checkout plan");
+        }
+        return completeOwnedWorkspace(work, run, plan, List.of());
     }
 
     public RunWorkspaceManifest completeOwnedWorkspace(RunWork work, RunEntity run, RunCheckoutPlan plan,

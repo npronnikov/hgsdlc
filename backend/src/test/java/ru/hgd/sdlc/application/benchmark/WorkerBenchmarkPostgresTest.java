@@ -21,17 +21,23 @@ import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
+import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
+import ru.hgd.sdlc.application.execution.service.PreparedRunCreation;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
 import ru.hgd.sdlc.application.execution.support.MultirepoFlowPathService;
+import ru.hgd.sdlc.application.execution.support.RunCheckoutPlan;
+import ru.hgd.sdlc.application.execution.support.RunWorkspaceManifest;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionResult;
@@ -40,6 +46,8 @@ import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectStatus;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -288,6 +296,122 @@ class WorkerBenchmarkPostgresTest {
 
         assertThatThrownBy(() -> commitLaunch(service, prepared)).isInstanceOf(RunWorkerUnavailableException.class);
         assertNoLaunch();
+    }
+
+    @Test
+    void replacementClaimReusesCandidateAndRejectsLateTokenAndIncarnation() {
+        var benchmarkRun = launch(service());
+        var state = mock(RunStateTxService.class);
+        var dispatch = candidateDispatch(state);
+        var originalOwner = new Identity(workerId, incarnation);
+        var item = dispatch.pending(workerId).getFirst();
+        assertThat(dispatch.pending("another-worker")).isEmpty();
+
+        var candidate = UUID.randomUUID();
+        var creation = candidateCreation(candidate);
+        var first = transaction.execute(status -> dispatch.claim(item, originalOwner, creation)).orElseThrow();
+        assertThat(first.candidateRunId()).isEqualTo(candidate);
+        assertThat(jdbc.queryForMap("""
+                SELECT candidate_run_id,candidate_run_uuid,worker_id,status FROM benchmark_run_cases WHERE id=?
+                """, first.caseId())).containsEntry("candidate_run_id", candidate)
+                .containsEntry("candidate_run_uuid", candidate).containsEntry("worker_id", workerId)
+                .containsEntry("status", "PREPARING");
+
+        var manifest = new RunWorkspaceManifest(1, new RunCheckoutPlan(1, candidate, workerId,
+                Map.of("api", "a".repeat(40))), List.of(), Map.of());
+        var beforeRestart = new RunWork(candidate, workerId, incarnation, 0, "done", null);
+        assertThat(dispatch.isCurrent(first, beforeRestart)).isTrue();
+        expire(first);
+        var second = transaction.execute(status -> dispatch.claim(item, originalOwner, null)).orElseThrow();
+        assertThat(second.candidateRunId()).isEqualTo(candidate);
+        assertThat(second.token()).isNotEqualTo(first.token());
+        assertThat(transaction.execute(status -> dispatch.ready(first, beforeRestart, manifest)).booleanValue()).isFalse();
+        assertThat(dispatch.isCurrent(first, beforeRestart)).isFalse();
+
+        var replacement = new Identity(workerId, UUID.randomUUID());
+        jdbc.update("UPDATE run_workers SET incarnation_id=? WHERE worker_id=?", replacement.incarnationId(), workerId);
+        assertThat(transaction.execute(status -> dispatch.ready(second, beforeRestart, manifest)).booleanValue()).isFalse();
+        verifyNoInteractions(state);
+        expire(second);
+        var third = transaction.execute(status -> dispatch.claim(item, replacement, null)).orElseThrow();
+        assertThat(third.candidateRunId()).isEqualTo(candidate);
+        var work = new RunWork(candidate, workerId, replacement.incarnationId(), 0, "done", null);
+
+        when(state.publishBenchmarkWorkspaceReady(work, manifest)).thenAnswer(call -> {
+            jdbc.update("UPDATE runs SET status='QUEUED' WHERE id=?", candidate);
+            expire(third);
+            return true;
+        }).thenAnswer(call -> {
+            jdbc.update("UPDATE runs SET status='QUEUED' WHERE id=?", candidate);
+            return true;
+        });
+        assertThatThrownBy(() -> transaction.execute(status -> dispatch.ready(third, work, manifest)))
+                .isInstanceOf(RunWorkerUnavailableException.class);
+        assertThat(jdbc.queryForObject("SELECT status FROM runs WHERE id=?", String.class, candidate))
+                .isEqualTo("CREATED");
+
+        assertThat(transaction.execute(status -> dispatch.ready(third, work, manifest)).booleanValue()).isTrue();
+        assertThat(jdbc.queryForList("""
+                SELECT run.id FROM runs run JOIN benchmark_run_cases c ON c.candidate_run_id=run.id
+                WHERE c.benchmark_run_id=? AND c.status='RUNNING' AND run.status='QUEUED'
+                """, UUID.class, benchmarkRun.id())).containsExactly(candidate);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM runs WHERE project_id=? AND launch_source='BENCHMARK'",
+                Integer.class, project)).isEqualTo(1);
+    }
+
+    @Test
+    void removedRunsCloseTheirCasesAndParent() {
+        var missingSource = launch(service());
+        var missingCandidate = launch(service());
+        var owner = new Identity(workerId, incarnation);
+        var dispatch = candidateDispatch(mock(RunStateTxService.class));
+        var pending = dispatch.pending(workerId);
+        var atPreparation = pending.stream().filter(item -> item.benchmarkRunId().equals(missingCandidate.id()))
+                .findFirst().orElseThrow();
+        var candidate = UUID.randomUUID();
+        transaction.execute(status -> dispatch.claim(atPreparation, owner, candidateCreation(candidate))).orElseThrow();
+
+        jdbc.update("DELETE FROM runs WHERE id IN (?,?)", source, candidate);
+        var unlinked = dispatch.pending(workerId).stream()
+                .filter(item -> item.benchmarkRunId().equals(missingSource.id())).findFirst().orElseThrow();
+        transaction.executeWithoutResult(status -> dispatch.failMissingSource(unlinked, owner));
+        var linked = dispatch.active(workerId).getFirst();
+        transaction.executeWithoutResult(status -> dispatch.syncCandidate(linked, owner));
+
+        assertThat(jdbc.queryForObject("SELECT status FROM benchmark_runs WHERE id=?", String.class, missingSource.id()))
+                .isEqualTo("COMPLETED");
+        assertThat(jdbc.queryForObject("SELECT status FROM benchmark_runs WHERE id=?", String.class, missingCandidate.id()))
+                .isEqualTo("COMPLETED");
+        assertThat(jdbc.queryForMap("SELECT status,error_code FROM benchmark_run_cases WHERE benchmark_run_id=?",
+                missingSource.id())).containsEntry("status", "FAILED").containsEntry("error_code", "SOURCE_PURGED");
+        assertThat(jdbc.queryForMap("""
+                SELECT status,error_code,candidate_run_uuid FROM benchmark_run_cases WHERE benchmark_run_id=?
+                """, missingCandidate.id())).containsEntry("status", "FAILED")
+                .containsEntry("error_code", "CANDIDATE_PURGED").containsEntry("candidate_run_uuid", candidate);
+    }
+
+    private OwnedBenchmarkDispatchRepository candidateDispatch(RunStateTxService state) {
+        var projects = mock(ProjectRepository.class);
+        when(projects.lockById(project)).thenReturn(Optional.of(Project.builder().id(project)
+                .status(ProjectStatus.ACTIVE).build()));
+        return new OwnedBenchmarkDispatchRepository(jdbc, projects,
+                new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)), state);
+    }
+
+    private PreparedRunCreation candidateCreation(UUID candidate) {
+        return new PreparedRunCreation(candidate, ignored -> {
+            jdbc.update("""
+                    INSERT INTO runs(id,project_id,target_branch,flow_canonical_name,flow_snapshot_json,status,
+                        current_node_id,feature_request,created_by,created_at,work_branch,gate_mode,launch_source,worker_id)
+                    VALUES (?,?,'main','reference@1','{}','CREATED','done','test','actor',now(),?,
+                        'REQUIRE_ALL_GATES','BENCHMARK',?)
+                    """, candidate, project, "bench-" + candidate, workerId);
+            return RunEntity.builder().id(candidate).build();
+        }, () -> {}, () -> null);
+    }
+
+    private void expire(OwnedBenchmarkDispatchRepository.Claim claim) {
+        jdbc.update("UPDATE benchmark_run_cases SET dispatch_lease_until=clock_timestamp() WHERE id=?", claim.caseId());
     }
 
     private void mockHealthySource(UUID runId, Identity identity) {
