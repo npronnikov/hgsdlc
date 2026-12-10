@@ -35,6 +35,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -179,27 +180,33 @@ class WorkerOwnerRouteRecoveryHttpTest {
         }
     }
 
-    @Test
-    void currentRoutePreservesWorkerNotFoundForWorkspaceAndGate() throws Exception {
+    @ParameterizedTest
+    @CsvSource({"READY, READY", "READY, DRAINING", "DRAINING, READY"})
+    void reachableRoutePreservesWorkerNotFoundForWorkspaceAndGate(State cachedState, State publishedState) throws Exception {
         try (var first = new Worker("worker-0"); var second = new Worker("worker-1")) {
             var registry = new Registry(first, second);
+            registry.registered.set(List.of(first.route(cachedState), second.route(cachedState)));
             var apiA = registry.replica();
             var apiB = registry.replica();
             assertRead(apiA, first);
             assertRead(apiB, second);
             first.ownerFailure = new HttpFailure(404, OWNER_NOT_FOUND);
             second.ownerFailure = new HttpFailure(404, OWNER_NOT_FOUND);
+            registry.registered.set(List.of(first.route(publishedState), second.route(publishedState)));
 
-            assertThatThrownBy(() -> apiA.workspace.readFile(first.runId, "absent.txt", AUTH))
-                    .isInstanceOf(NotFoundException.class).hasMessage("Missing from the owned Run");
             var events = new ArrayList<GateAskStreamEvent>();
-            assertThatThrownBy(() -> apiB.gate.streamAsk(second.runId, second.gateId, ASK, AUTH, events::add))
-                    .isInstanceOfSatisfying(GateWorkerCallException.class, failure -> {
-                        assertThat(failure.status()).isEqualTo(404);
-                        assertThat(failure.code()).isEqualTo("not_found");
-                        assertThat(failure).hasMessage("Missing from the owned Run");
-                    });
+            assertAll(
+                    () -> assertThatThrownBy(() -> apiA.workspace.readFile(first.runId, "absent.txt", AUTH))
+                            .isInstanceOf(NotFoundException.class).hasMessage("Missing from the owned Run"),
+                    () -> assertThatThrownBy(() -> apiB.gate.streamAsk(second.runId, second.gateId, ASK, AUTH, events::add))
+                            .isInstanceOfSatisfying(GateWorkerCallException.class, failure -> {
+                                assertThat(failure.status()).isEqualTo(404);
+                                assertThat(failure.code()).isEqualTo("not_found");
+                                assertThat(failure).hasMessage("Missing from the owned Run");
+                            }));
             assertThat(events).isEmpty();
+            assertThat(first.failedOwnerRequests).containsExactly("file");
+            assertThat(second.failedOwnerRequests).containsExactly("ask/stream");
             assertThat(first.effects).isEmpty();
             assertThat(second.effects).isEmpty();
             verify(registry.store, times(4)).findRoutes();
@@ -250,6 +257,7 @@ class WorkerOwnerRouteRecoveryHttpTest {
         private final AtomicReference<Identity> identity;
         private final ConcurrentLinkedQueue<String> effects = new ConcurrentLinkedQueue<>();
         private final ConcurrentLinkedQueue<String> rejected = new ConcurrentLinkedQueue<>();
+        private final ConcurrentLinkedQueue<String> failedOwnerRequests = new ConcurrentLinkedQueue<>();
         private volatile boolean truncate;
         private volatile HttpFailure wrongListenerFailure;
         private volatile HttpFailure ownerFailure;
@@ -272,7 +280,11 @@ class WorkerOwnerRouteRecoveryHttpTest {
         }
 
         Route route() {
-            return new Route(identity.get(), URI.create("http://127.0.0.1:" + server.getAddress().getPort()), State.READY);
+            return route(State.READY);
+        }
+
+        Route route(State state) {
+            return new Route(identity.get(), URI.create("http://127.0.0.1:" + server.getAddress().getPort()), state);
         }
 
         private HttpServer start() throws IOException {
@@ -308,6 +320,7 @@ class WorkerOwnerRouteRecoveryHttpTest {
                     return;
                 }
                 if (ownerFailure != null) {
+                    failedOwnerRequests.add(operation);
                     ownerFailure.send(exchange);
                     return;
                 }

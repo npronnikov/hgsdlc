@@ -6,11 +6,13 @@ import org.springframework.dao.DataAccessException;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
@@ -62,18 +64,29 @@ public class WorkerRouteDirectory {
         }
     }
 
-    /** Refreshes a failed HTTP route for subsequent operations and reports whether it changed. */
+    /** Refreshes for subsequent HTTP requests and reports a change of destination or reachability. */
     public boolean refreshAfterFailure(Route failed) {
         String workerId = failed.identity().workerId();
         Snapshot observed = current;
-        if (failed.equals(observed.routes().get(workerId))) {
+        if (sameHttpDestination(failed, observed.routes().get(workerId))) {
             try {
                 refresh(observed);
             } catch (DataAccessException failure) {
                 log.debug("Worker route refresh deferred for {} ({})", workerId, failure.getClass().getSimpleName());
             }
         }
-        return !failed.equals(current.routes().get(workerId));
+        return !sameHttpDestination(failed, current.routes().get(workerId));
+    }
+
+    private static boolean sameHttpDestination(Route attempted, Route registered) {
+        return registered != null && attempted.identity().equals(registered.identity())
+                && Objects.equals(attempted.endpoint(), registered.endpoint())
+                && (attempted.state() == registered.state()
+                        || (servesOwnedRequests(attempted.state()) && servesOwnedRequests(registered.state())));
+    }
+
+    private static boolean servesOwnedRequests(State state) {
+        return state == State.READY || state == State.DRAINING;
     }
 
     private synchronized Snapshot refresh(Snapshot observed) {

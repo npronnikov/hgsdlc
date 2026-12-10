@@ -64,6 +64,24 @@ class WorkerRouteDirectoryTest {
     }
 
     @Test
+    void failureStillRefreshesIfOnlyDrainWasCachedAndTheIncarnationHasSinceChanged() {
+        var registry = mock(WorkerRegistryRepository.class);
+        var original = route("http://worker-0.svc:8080");
+        var draining = new Route(original.identity(), original.endpoint(), State.DRAINING);
+        var replacement = route(original.endpoint().toString());
+        when(registry.findRoutes()).thenReturn(List.of(original), List.of(draining), List.of(replacement));
+        var directory = new WorkerRouteDirectory(registry);
+        assertEquals(original, directory.lookup("worker-0").orElseThrow());
+
+        directory.refresh();
+        assertEquals(draining, directory.lookup("worker-0").orElseThrow());
+        assertTrue(directory.refreshAfterFailure(original));
+
+        assertEquals(replacement, directory.lookup("worker-0").orElseThrow());
+        verify(registry, times(3)).findRoutes();
+    }
+
+    @Test
     void concurrentMissesShareOneSnapshotReadEvenIfTheWorkerIsStillUnknown() throws Exception {
         var registry = mock(WorkerRegistryRepository.class);
         var directory = new WorkerRouteDirectory(registry);
