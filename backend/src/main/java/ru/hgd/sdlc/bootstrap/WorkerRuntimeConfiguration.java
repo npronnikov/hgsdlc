@@ -5,6 +5,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.convert.DurationStyle;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Condition;
@@ -43,6 +44,8 @@ import ru.hgd.sdlc.bootstrap.WorkerProcessConfiguration.WorkerProcessResources;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
 import java.net.URI;
+import java.time.Duration;
+import java.time.temporal.ChronoUnit;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -56,6 +59,12 @@ import java.util.concurrent.TimeUnit;
 @Conditional(WorkerRuntimeConfiguration.RuntimeRole.class)
 @Import(OwnedRunStopService.class)
 class WorkerRuntimeConfiguration {
+    @Value("${runtime.external-gate.dispatch-interval-ms:5000}")
+    private String externalGateDispatchInterval = "5000";
+
+    @Value("${runtime.external-gate.poll-interval-ms:5000}")
+    private String externalGatePollInterval = "5000";
+
     @Bean
     WorkerRegistrationSession workerRegistrationSession(WorkerProcessResources resources,
             @Value("${hgsdlc.worker.endpoint}") URI endpoint,
@@ -136,6 +145,10 @@ class WorkerRuntimeConfiguration {
         var tasks = new OwnedWorkerTimers();
         var schedule = new WorkerRuntimeSchedule(settings, registry, routes);
         schedule.registerWorkerTasks(tasks, session, dispatcher);
+        Duration dispatchDelay = DurationStyle.detectAndParse(externalGateDispatchInterval, ChronoUnit.MILLIS);
+        Duration pollDelay = DurationStyle.detectAndParse(externalGatePollInterval, ChronoUnit.MILLIS);
+        schedule.registerExternalGateTasks(tasks, dispatcher, dispatchDelay.compareTo(pollDelay) <= 0
+                ? dispatchDelay : pollDelay);
         schedule.registerFailureSnapshotRecovery(tasks, snapshots::recover);
         schedule.registerRouteRefresh(tasks);
         return tasks;

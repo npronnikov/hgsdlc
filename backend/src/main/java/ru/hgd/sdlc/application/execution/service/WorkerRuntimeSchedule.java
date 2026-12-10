@@ -49,6 +49,10 @@ public class WorkerRuntimeSchedule {
         tasks.addTriggerTask(this::sweepStaleHeartbeats, delayAfterCompletion(Interval.HEARTBEAT));
     }
 
+    public void registerExternalGateTasks(ScheduledTaskRegistrar tasks, OwnedRunDispatcher dispatcher, Duration delay) {
+        tasks.addFixedDelayTask(() -> dispatcher.pollExternalGates(PAGE_SIZE), delay);
+    }
+
     public void registerFailureSnapshotRecovery(ScheduledTaskRegistrar tasks, Runnable recover) {
         tasks.addTriggerTask(recover, delayAfterCompletion(Interval.QUEUE_POLL));
     }

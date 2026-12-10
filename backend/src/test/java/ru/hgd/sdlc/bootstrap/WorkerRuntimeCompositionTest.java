@@ -23,6 +23,10 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Entry
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.service.FailureSnapshotOwnerRecovery;
+import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpAttemptStart;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
@@ -152,6 +156,23 @@ class WorkerRuntimeCompositionTest {
             verify(registry).beginDrain(identity);
             assertThat(session.acceptsWork()).isFalse();
             assertThat(session.canAccessOwnedWorkspace()).isTrue();
+        }
+    }
+
+    @Test
+    void managedWorkerRegistersTheExternalGateCadenceSeparatelyFromTheRunQueue() {
+        var dispatcher = mock(OwnedRunDispatcher.class);
+        var timers = new WorkerRuntimeConfiguration().ownedWorkerTimers(mock(SystemSettingStore.class),
+                mock(WorkerRegistryRepository.class), mock(WorkerRegistrationSession.class), dispatcher,
+                mock(WorkerRouteDirectory.class), mock(FailureSnapshotOwnerRecovery.class));
+        try {
+            assertThat(timers.getFixedDelayTaskList()).hasSize(1);
+            var timer = timers.getFixedDelayTaskList().getFirst();
+            assertThat(timer.getIntervalDuration()).isEqualTo(Duration.ofSeconds(5));
+            timer.getRunnable().run();
+            verify(dispatcher).pollExternalGates(100);
+        } finally {
+            timers.destroy();
         }
     }
 

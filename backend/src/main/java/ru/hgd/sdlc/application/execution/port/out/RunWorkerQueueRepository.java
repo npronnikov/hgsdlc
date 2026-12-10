@@ -42,5 +42,7 @@ public interface RunWorkerQueueRepository {
 
     List<DueRun> findDueOwned(String workerId, DueRun after, int limit);
 
+    List<DueRun> findDueOwnedExternalGates(String workerId, DueRun after, int limit);
+
     Map<String, Long> countReadyByWorker(Collection<String> workerIds);
 }
