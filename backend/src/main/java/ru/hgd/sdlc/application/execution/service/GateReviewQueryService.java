@@ -3,7 +3,9 @@ package ru.hgd.sdlc.application.execution.service;
 import java.util.List;
 import java.util.UUID;
 import java.util.function.Supplier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.command.*;
@@ -31,6 +33,8 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
     private final GateReviewService reviews;
     private final GateReviewCommentService commentService;
     private RunOwnerGateContext ownerGateContext;
+    @Value("${hgsdlc.application.role:standalone}")
+    private String applicationRole = "standalone";
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setOwnerGateContext(RunOwnerGateContext ownerGateContext) {
@@ -159,6 +163,10 @@ public class GateReviewQueryService implements ExecutionGateReviewUseCase {
     }
 
     @Override public String confirmCommentContext(UUID gateId, CreateGateReviewCommentCommand selection, User actor) {
+        if ("api".equalsIgnoreCase(applicationRole.trim())) {
+            commentService.requireContextRun(gateId, actor);
+            throw new RunWorkerUnavailableException("Worker workspace is unavailable");
+        }
         return commentService.confirmContext(gateId, selection, actor);
     }
 

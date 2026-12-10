@@ -9,6 +9,8 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
+import org.springframework.boot.test.util.TestPropertyValues;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -25,6 +27,8 @@ import ru.hgd.sdlc.adapters.rest.runtime.GateReviewController;
 import ru.hgd.sdlc.adapters.rest.runtime.GateReviewRestMapper;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.result.TakeoverResult;
 import ru.hgd.sdlc.application.execution.service.GateDecisionService;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
@@ -78,6 +82,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -106,6 +111,51 @@ class WorkerOwnerReadRoutingTest {
     @AfterEach
     void clearAuthentication() {
         SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void apiWithNoRemoteWorkspaceReaderReturnsUnavailableWithoutReadingLocalFiles() throws Exception {
+        var runId = UUID.randomUUID();
+        var actor = mock(User.class);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(actor, null, List.of()));
+        lenient().when(localFiles.listTree(runId, "main")).thenReturn(new RunCodeTreeResult(true, "main", List.of()));
+        var mapper = new ObjectMapper();
+
+        try (var context = new AnnotationConfigApplicationContext()) {
+            TestPropertyValues.of("hgsdlc.application.role=api").applyTo(context);
+            context.refresh();
+            context.getAutowireCapableBeanFactory().autowireBean(queries);
+            var controller = new RuntimeController(commands, queries, new RuntimeRestMapper(mapper), authorization,
+                    mapper, null, null, null, null, null);
+            var mvc = MockMvcBuilders.standaloneSetup(controller)
+                    .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
+                    .setControllerAdvice(new ApiResponseBodyAdvice(), new GlobalExceptionHandler()).build();
+
+            mvc.perform(get("/api/runs/{runId}/tree", runId).param("path", "main"))
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.error.code").value("run_worker_unavailable"));
+            verify(authorization).requireRunView(runId, actor);
+            verifyNoInteractions(localFiles);
+        }
+    }
+
+    @Test
+    void apiWithNoRemoteGateContextReturnsUnavailableWithoutReadingLocalDiff() {
+        var gateId = UUID.randomUUID();
+        var actor = mock(User.class);
+        var selection = mock(CreateGateReviewCommentCommand.class);
+        when(gateComments.requireContextRun(gateId, actor)).thenReturn(UUID.randomUUID());
+
+        try (var context = new AnnotationConfigApplicationContext()) {
+            TestPropertyValues.of("hgsdlc.application.role=api").applyTo(context);
+            context.refresh();
+            context.getAutowireCapableBeanFactory().autowireBean(reviews);
+
+            assertThrows(RunWorkerUnavailableException.class,
+                    () -> reviews.confirmCommentContext(gateId, selection, actor, "Bearer client-test-token"));
+            verify(gateComments).requireContextRun(gateId, actor);
+            verify(gateComments, never()).confirmContext(gateId, selection, actor);
+        }
     }
 
     @Test
