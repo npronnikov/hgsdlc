@@ -241,7 +241,7 @@ class OwnedBenchmarkDispatchRepository {
         }
     }
 
-    private void finishParentIfTerminal(UUID benchmarkRunId) {
+    void finishParentIfTerminal(UUID benchmarkRunId) {
         jdbc.update("""
                 UPDATE benchmark_runs b
                 SET status=CASE WHEN EXISTS (SELECT 1 FROM benchmark_run_cases c
