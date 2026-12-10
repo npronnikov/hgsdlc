@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import select
 import stat
 import subprocess
 import sys
@@ -183,33 +184,20 @@ def bind(node, intent, bindings, now_ns=time.time_ns):
 def publish_admission(node, incarnation, bindings, admissions):
     require(canonical_uuid(incarnation), "invalid incarnation ID")
     with trusted_directory(bindings) as (source, source_path), trusted_directory(admissions) as (target, target_path):
-        require(source_path != target_path and not source_path.is_relative_to(target_path)
-                and not target_path.is_relative_to(source_path), "binding and admission directories must be separate")
+        require(separate_directories(source_path, target_path), "binding and admission directories must be separate")
         filename = incarnation + ".json"
         binding = read_record(source, filename)
         intent = check_saved_binding(binding, incarnation)
         require(node.identity() == binding["nodeId"], "the trusted node instance changed")
-        status, _ = check_running(node, intent)
-        require(all(status[key] == binding[key] for key in ("createdAt", "startedAt", "imageRef")),
-                "live container does not match the saved binding")
-        receipt = {
-            "version": 1,
-            "workerId": intent["workerId"],
-            "incarnationId": incarnation,
-            "volumeId": intent["volumeId"],
-            "kind": "LIVE_CONTAINER_BOUND",
-            "podUid": intent["podUid"],
-            "containerId": intent["containerId"],
-        }
-        publish_once(target, filename, receipt, 0o444)
+        live_binding_pid(node, intent, binding)
+        publish_once(target, filename, admission_receipt(intent), 0o444)
         return target_path / filename
 
 
 def publish(node, incarnation, bindings, proofs):
     require(canonical_uuid(incarnation), "invalid incarnation ID")
     with trusted_directory(bindings) as (source, source_path), trusted_directory(proofs) as (target, target_path):
-        require(source_path != target_path and not source_path.is_relative_to(target_path)
-                and not target_path.is_relative_to(source_path), "binding and proof directories must be separate")
+        require(separate_directories(source_path, target_path), "binding and proof directories must be separate")
         filename = incarnation + ".json"
         binding = read_record(source, filename)
         intent = check_saved_binding(binding, incarnation)
@@ -221,15 +209,76 @@ def publish(node, incarnation, bindings, proofs):
         require(all(status[key] == binding[key] for key in ("createdAt", "startedAt", "imageRef"))
                 and instant_ns(status.get("finishedAt")) > binding["boundAtNs"]
                 and node.identity() == binding["nodeId"], "termination does not match the saved live binding")
-        proof = {
-            "version": 1,
-            "workerId": intent["workerId"],
-            "incarnationId": incarnation,
-            "volumeId": intent["volumeId"],
-            "kind": "CONTAINER_TERMINATED",
-        }
-        publish_once(target, filename, proof, 0o444)
+        publish_once(target, filename, termination_proof(intent), 0o444)
         return target_path / filename
+
+
+def live_binding_pid(node, intent, binding):
+    status, pid = check_running(node, intent)
+    require(all(status[key] == binding[key] for key in ("createdAt", "startedAt", "imageRef")),
+            "live container does not match the saved binding")
+    return pid
+
+
+def admission_receipt(intent):
+    return {
+        "version": 1,
+        "workerId": intent["workerId"],
+        "incarnationId": intent["incarnationId"],
+        "volumeId": intent["volumeId"],
+        "kind": "LIVE_CONTAINER_BOUND",
+        "podUid": intent["podUid"],
+        "containerId": intent["containerId"],
+    }
+
+
+def termination_proof(intent):
+    return {
+        "version": 1,
+        "workerId": intent["workerId"],
+        "incarnationId": intent["incarnationId"],
+        "volumeId": intent["volumeId"],
+        "kind": "CONTAINER_TERMINATED",
+    }
+
+
+def separate_directories(first, second):
+    return not first.is_relative_to(second) and not second.is_relative_to(first)
+
+
+def observe_node_exit(node, intent, bindings, admissions, proofs, observer_image, on_armed):
+    """Issue a fresh admission with a live kernel witness and await exact node loss."""
+    intent = authority_intent(intent)
+    incarnation = intent["incarnationId"]
+    filename = incarnation + ".json"
+    with trusted_directory(bindings) as (source, source_path), \
+            trusted_directory(admissions) as (admission, admission_path), \
+            trusted_directory(proofs) as (target, target_path):
+        require(separate_directories(source_path, target_path)
+                and separate_directories(source_path, admission_path)
+                and target_path != admission_path, "binding, admission and proof directories must be separate")
+        require(read_record(admission, filename, missing_ok=True) is None,
+                "cannot arm a witness for an already admitted incarnation")
+        require(read_record(target, filename, missing_ok=True) is None,
+                "cannot arm a witness for an incarnation with an existing proof")
+
+        epoch = node.epoch()
+        binding = bind(node, intent, source_path)
+        require(binding["nodeId"] == epoch[0], "the trusted node instance changed")
+        pid = live_binding_pid(node, intent, binding)
+        with node.exit_observer(observer_image, epoch[1], pid, binding["pidNamespace"]) as observer:
+            require(live_binding_pid(node, intent, binding) == pid and node.epoch() == epoch,
+                    "Docker or CRI generation changed while arming the node exit observer")
+            require(read_record(source, filename) == binding, "the saved live binding changed")
+            require(read_record(admission, filename, missing_ok=True) is None,
+                    "cannot arm a witness for an already admitted incarnation")
+            observer.confirm()
+            publish_once(admission, filename, admission_receipt(intent), 0o444)
+            on_armed(incarnation, admission_path / filename)
+            observer.wait_for_exit()
+            require(read_record(source, filename) == binding, "the saved live binding changed")
+            publish_once(target, filename, termination_proof(intent), 0o444)
+            return target_path / filename
 
 
 @contextmanager
@@ -323,6 +372,42 @@ class DockerDesktopNode:
         require(string_matches(ID, value), "could not establish the Docker Desktop node identity")
         return value
 
+    def epoch(self):
+        template = ('{"id":{{json .Id}},"pid":{{json .State.Pid}},'
+                    '"startedAt":{{json .State.StartedAt}},"running":{{json .State.Running}}}')
+        state = decode_record(self.call("inspect", "--type", "container", "--format", template, self.name))
+        node_id, pid, started = state.get("id"), state.get("pid"), state.get("startedAt")
+        require(string_matches(ID, node_id) and type(pid) is int and pid > 1
+                and state.get("running") is True and instant_ns(started) > 0,
+                "could not establish a live Docker Desktop node epoch")
+        return node_id, pid, started
+
+    @contextmanager
+    def exit_observer(self, image, node_pid, worker_pid, worker_namespace):
+        require(image and not image.startswith("-"), "a local trusted observer image is required")
+        process = subprocess.Popen(
+            ["docker", "--context", "desktop-linux", "run", "--rm", "--interactive", "--pull=never",
+             "--pid=host", "--cap-drop=ALL", "--cap-add=SYS_PTRACE", "--security-opt=no-new-privileges",
+             "--network=none", "--read-only", "--user", "0:0", "--entrypoint", "/node-exit-observer",
+             image, str(node_pid), str(worker_pid), worker_namespace],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        )
+        with process:
+            try:
+                observer = NodeExitObserver(process)
+                observer.expect(b"READY", timeout=20)
+                yield observer
+            finally:
+                process.stdin.close()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+
     def inspect(self, container):
         return decode_record(self.call("exec", self.name, "crictl", "inspect", "-o", "json", container))
 
@@ -339,6 +424,39 @@ class DockerDesktopNode:
         return namespace
 
 
+class NodeExitObserver:
+    def __init__(self, process):
+        self.process = process
+        self.pending = b""
+
+    def expect(self, message, timeout=None):
+        deadline = None if timeout is None else time.monotonic() + timeout
+        descriptor = self.process.stdout.fileno()
+        while b"\n" not in self.pending:
+            remaining = None if deadline is None else max(0, deadline - time.monotonic())
+            ready, _, _ = select.select([descriptor], [], [], remaining)
+            require(ready, "node exit observer stopped responding")
+            chunk = os.read(descriptor, 64)
+            require(chunk, "node exit observer was lost")
+            self.pending += chunk
+            require(len(self.pending) <= 64, "invalid response from the node exit observer")
+        line, self.pending = self.pending.split(b"\n", 1)
+        require(line == message, "unexpected response from the node exit observer")
+
+    def confirm(self):
+        self.process.stdin.write(b"CONFIRM\n")
+        self.process.stdin.flush()
+        self.expect(b"ARMED", timeout=10)
+        require(self.process.poll() is None, "node exit observer stopped before admission")
+
+    def wait_for_exit(self):
+        self.expect(b"EXITED")
+        try:
+            require(self.process.wait(timeout=5) == 0, "node exit observer failed")
+        except subprocess.TimeoutExpired:
+            raise RecoveryError("node exit observer failed to close after exit") from None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--node", required=True, help="local Docker Desktop node container name")
@@ -349,21 +467,35 @@ def main():
     authenticate.add_argument("--admissions", type=Path, help="export a receipt after the exact live binding is durable")
     authenticate.add_argument("--admission-held", required=True, action="store_true",
                               help="attest that a trusted authority still prevents this incarnation's writers")
+    observer = commands.add_parser("observe-node-exit", help="admit a fresh binding and watch its exact node exit")
+    observer.add_argument("--intent", required=True, type=Path)
+    observer.add_argument("--admission-held", required=True, action="store_true",
+                          help="attest that a trusted authority still prevents this incarnation's writers")
+    observer.add_argument("--admissions", required=True, type=Path)
+    observer.add_argument("--proofs", required=True, type=Path)
+    observer.add_argument("--observer-image", required=True, help="trusted, locally built node observer image")
     evidence = commands.add_parser("publish", help="publish exit evidence for an existing exact binding")
     evidence.add_argument("--incarnation", required=True)
     evidence.add_argument("--proofs", required=True, type=Path)
     args = parser.parse_args()
     try:
         node = DockerDesktopNode(args.node)
+        if args.action == "publish":
+            print(publish(node, args.incarnation, args.bindings, args.proofs))
+            return 0
+        with trusted_directory(args.intent.parent) as (directory, _):
+            intent = read_record(directory, args.intent.name)
         if args.action == "bind":
-            with trusted_directory(args.intent.parent) as (directory, _):
-                intent = read_record(directory, args.intent.name)
             binding = bind(node, intent, args.bindings)
             print(f"Bound {binding['intent']['incarnationId']} to {binding['intent']['containerId']}")
             if args.admissions is not None:
                 print(publish_admission(node, binding["intent"]["incarnationId"], args.bindings, args.admissions))
         else:
-            print(publish(node, args.incarnation, args.bindings, args.proofs))
+            path = observe_node_exit(
+                node, intent, args.bindings, args.admissions, args.proofs, args.observer_image,
+                lambda incarnation, receipt: print(f"Armed {incarnation} {receipt}", flush=True),
+            )
+            print(path)
         return 0
     except (RecoveryError, OSError, UnicodeError) as error:
         print(f"Worker recovery refused: {error}", file=sys.stderr)

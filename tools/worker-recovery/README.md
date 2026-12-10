@@ -10,7 +10,7 @@ Before running `bind`, the authority must independently hold writer admission an
 
 For Docker Desktop with the local-path provisioner, derive `volumeSource` from the exact PV host path after checking the PVC UID against the PV's claim reference. The tool checks the corresponding private, writable mount in CRI. It also checks the configured private PID namespace and observes the running Tini process as PID 1 in that namespace. The exact live container, Docker node identity, image, timestamps and PID namespace are saved before the authority releases admission. The kernel stops the remaining processes when the init of a private PID namespace exits. [Linux PID namespaces](https://man7.org/linux/man-pages/man7/pid_namespaces.7.html)
 
-The external publisher needs the exact container record to remain available in CRI. It requires `CONTAINER_EXITED`, a zero live PID, the same container, Pod UID, volume and node identities, and a finish timestamp later than the durable binding. Missing CRI history, a mismatched binding, a live container, or an unverified namespace leaves recovery blocked. This tool relies on the Docker Desktop kind node layout and the verified containerd CRI v1 status format. [CRI v1](https://github.com/kubernetes/cri-api/blob/master/pkg/apis/runtime/v1/api.proto)
+The CRI publisher needs the exact container record to remain available in CRI. It requires `CONTAINER_EXITED`, a zero live PID, the same container, Pod UID, volume and node identities, and a finish timestamp later than the durable binding. A mismatched binding, a live container, or an unverified namespace leaves recovery blocked. When the CRI record is lost, the one-shot observer below can publish evidence if it witnessed the node exit for that admission. This tool relies on the Docker Desktop kind node layout and the verified containerd CRI v1 status format. [CRI v1](https://github.com/kubernetes/cri-api/blob/master/pkg/apis/runtime/v1/api.proto)
 
 ## Commands
 
@@ -42,6 +42,26 @@ Binding and output records are fsynced and published atomically under the incarn
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools/worker-recovery -v
 ```
 
+## Observe abrupt node loss
+
+Use this route for a fresh incarnation when abrupt loss of the Docker Desktop kind node may also erase the CRI history. Build the observer from the trusted checkout. It runs in its own container in the Docker Desktop Linux VM with host PID visibility and `SYS_PTRACE` for inspecting namespace identities in procfs. The helper has a read-only filesystem, no network, and no host mounts. It sends its observations to the operator process over the container's standard streams. The operator owns the admission and proof files.
+
+```sh
+docker --context desktop-linux build \
+  -f tools/worker-recovery/node-exit-observer.Dockerfile \
+  -t hgsdlc-worker-node-exit:local tools/worker-recovery
+
+python3 tools/worker-recovery/worker_recovery.py \
+  --node desktop-control-plane --bindings /trusted/bindings \
+  observe-node-exit --intent /trusted/requests/intent.json --admission-held \
+  --admissions /trusted/proofs/admissions --proofs /trusted/proofs \
+  --observer-image hgsdlc-worker-node-exit:local
+```
+
+Run the command before issuing any receipt for this incarnation. Wait for `Armed <incarnation> <receipt path>` before allowing the node-loss test to proceed. Keep the command running under the trusted operator. It returns after publishing the proof and prints the path. Pass the same proof directory through the worker's existing read-only mount.
+
+Before publishing the admission receipt, the tool checks the live Docker container ID, process ID and start timestamp around the CRI observation. It pins the node and worker namespace init processes with Linux process handles and confirms the Tini namespace is a direct child of the node namespace through `NS_GET_PARENT`. Only kernel exit notifications for both pinned processes authorize the proof. If the observer is lost before publication, its observation cannot be reconstructed from Docker events or a missing CRI record. The CRI command remains available when the exact terminal record survives. [Linux namespace ioctls](https://man7.org/linux/man-pages/man2/NS_GET_PARENT.2const.html) · [Linux process handles](https://man7.org/linux/man-pages/man2/pidfd_open.2.html)
+
 ## Acceptance boundary
 
-The node-side proof was tested with a separate non-root Pod and a disposable PVC. The publisher refused proof while its container was running and issued it after the container exited with code 137. On the split lab, the app worker also restarted automatically with code 70 after losing its native supervisor during an ACP model probe. The new JVM stayed at HTTP 503 after receiving its own receipt. It returned to HTTP 200 after publication of the exact old container's exit proof. The previous probe's writer stopped modifying the workspace. The lab uses an operator-run publisher. A service to operate this authority continuously and target-cluster acceptance remain open.
+The node-side proof was tested with a separate non-root Pod and a disposable PVC. The publisher refused proof while its container was running and issued it after the container exited with code 137. On the split lab, the app worker also restarted automatically with code 70 after losing its native supervisor during an ACP model probe. The new JVM stayed at HTTP 503 after receiving its own receipt. It returned to HTTP 200 after publication of the exact old container's exit proof. The previous probe's writer stopped modifying the workspace. On single-node Docker Desktop, an operator armed the kernel observer before admitting a second probe worker. After forcibly stopping the Docker node, the exact old CRI record was gone. Before delivery of the observer's proof, the replacement stayed at HTTP 503 with the Run in `STOPPING`. The same replacement became ready and recorded one cancellation after proof delivery, with the old writer's counter unchanged. The observer must remain available outside the node's PID namespace. A loss of the Docker Desktop VM also loses this witness.
