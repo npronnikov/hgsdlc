@@ -1,7 +1,10 @@
 package ru.hgd.sdlc.application.externalgate.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -47,6 +50,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -67,6 +71,7 @@ public class OwnedExternalGateCallbackResolver {
     private final RunStateTxService runState;
     private final RevisitWorkspaceService workspace;
     private final ObjectMapper objectMapper;
+    private final ObjectReader storedResultReader;
     private final JsonPayloads json;
     private final AuditTxService audit;
     private final TransactionTemplate transactions;
@@ -88,6 +93,8 @@ public class OwnedExternalGateCallbackResolver {
         this.runState = runState;
         this.workspace = workspace;
         this.objectMapper = objectMapper;
+        this.storedResultReader = objectMapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
+                DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
         this.json = json;
         this.audit = audit;
         this.transactions = new TransactionTemplate(transactionManager);
@@ -155,16 +162,18 @@ public class OwnedExternalGateCallbackResolver {
         var gate = gates.findByNodeExecutionId(work.attemptId())
                 .flatMap(value -> gates.findByIdForUpdate(value.getId())).orElse(null);
         if (gate == null) return null;
-        var result = callbacks.findResult(gate.getId()).map(this::decode).orElse(null);
-        return result == null || !matches(work, run, gate, result.source()) ? null : new Claim(run, gate, result);
+        var source = gate.getCompletionMode() == ExternalGateCompletionMode.POLLING
+                ? ExternalGateCallbackResult.Source.POLL : ExternalGateCallbackResult.Source.CALLBACK;
+        if (!matches(work, run, gate, source)) return null;
+        var result = callbacks.findResult(gate.getId())
+                .map(encoded -> decode(work, gate, source, encoded)).orElse(null);
+        return result == null ? null : new Claim(run, gate, result);
     }
 
     private boolean matches(RunWork work, RunEntity run, ExternalGateExecutionEntity gate,
             ExternalGateCallbackResult.Source source) {
         if (!work.runId().equals(gate.getRunId()) || !work.attemptId().equals(gate.getNodeExecutionId())
                 || !Objects.equals(work.nodeId(), gate.getNodeId()) || gate.getDebugContinuationEpoch() != run.getDebugContinuationEpoch()
-                || gate.getCompletionMode() != (source == ExternalGateCallbackResult.Source.POLL
-                        ? ExternalGateCompletionMode.POLLING : ExternalGateCompletionMode.CALLBACK)
                 || gate.getTerminalExchangeId() == null) {
             return false;
         }
@@ -184,13 +193,39 @@ public class OwnedExternalGateCallbackResolver {
         };
     }
 
-    private ExternalGateCallbackResult decode(String encoded) {
+    private ExternalGateCallbackResult decode(RunWork work, ExternalGateExecutionEntity gate,
+            ExternalGateCallbackResult.Source expectedSource, String encoded) {
+        JsonNode version = null;
         try {
-            var result = objectMapper.readValue(encoded, ExternalGateCallbackResult.class);
-            return result != null && result.supported() ? result : null;
-        } catch (JsonProcessingException failure) {
-            return null;
+            var payload = storedResultReader.readTree(encoded);
+            var candidate = payload.path("schema_version");
+            if (candidate.isIntegralNumber()) {
+                version = candidate;
+                if (!version.canConvertToInt() || version.intValue() != ExternalGateCallbackResult.SCHEMA_VERSION) {
+                    reportBlockedResult(work, gate, "UNSUPPORTED_SCHEMA_VERSION", version);
+                    return null;
+                }
+                var result = objectMapper.treeToValue(payload, ExternalGateCallbackResult.class);
+                if (result.supported() && result.source() == expectedSource) return result;
+            }
+        } catch (JsonProcessingException malformedResult) {
+            // Save a diagnostic without including the stored payload in it.
         }
+        reportBlockedResult(work, gate, "INVALID_EXTERNAL_GATE_RESULT", version);
+        return null;
+    }
+
+    private void reportBlockedResult(RunWork work, ExternalGateExecutionEntity gate, String code, JsonNode version) {
+        if (code.equals(gate.getErrorCode())) return;
+        gate.setErrorCode(code);
+        gates.save(gate);
+        audit.appendAuditInCurrentTransaction(work.runId(), work.attemptId(), null, "external_gate_result_blocked",
+                ActorType.SYSTEM, "runtime", json.mapOf(
+                        "external_gate_id", gate.getId().toString(),
+                        "terminal_exchange_id", gate.getTerminalExchangeId().toString(),
+                        "diagnostic_code", code,
+                        "schema_version", version,
+                        "supported_schema_versions", List.of(ExternalGateCallbackResult.SCHEMA_VERSION)));
     }
 
     private Completion prepare(RunWork work, Claim claim) {

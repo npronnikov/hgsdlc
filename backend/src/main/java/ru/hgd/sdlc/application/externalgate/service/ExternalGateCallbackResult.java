@@ -7,6 +7,8 @@ import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.Termin
 record ExternalGateCallbackResult(@JsonProperty("schema_version") int schemaVersion, TerminalResult terminal,
         @JsonProperty("error_code") String errorCode, @JsonProperty("error_message") String errorMessage,
         Source source) {
+    static final int SCHEMA_VERSION = 1;
+
     enum Source { CALLBACK, POLL }
 
     ExternalGateCallbackResult {
@@ -15,20 +17,20 @@ record ExternalGateCallbackResult(@JsonProperty("schema_version") int schemaVers
     }
 
     static ExternalGateCallbackResult terminal(TerminalResult terminal) {
-        return new ExternalGateCallbackResult(1, terminal, null, null, Source.CALLBACK);
+        return new ExternalGateCallbackResult(SCHEMA_VERSION, terminal, null, null, Source.CALLBACK);
     }
 
     static ExternalGateCallbackResult polled(TerminalResult terminal) {
-        return new ExternalGateCallbackResult(1, terminal, null, null, Source.POLL);
+        return new ExternalGateCallbackResult(SCHEMA_VERSION, terminal, null, null, Source.POLL);
     }
 
     static ExternalGateCallbackResult technicalError(String code, String message) {
-        return new ExternalGateCallbackResult(1, null, code,
+        return new ExternalGateCallbackResult(SCHEMA_VERSION, null, code,
                 ExternalGateRedactor.cap(ExternalGateRedactor.redactBody(message), 4096), Source.CALLBACK);
     }
 
     boolean supported() {
-        return schemaVersion == 1 && (terminal == null ? errorCode != null && !errorCode.isBlank()
+        return schemaVersion == SCHEMA_VERSION && (terminal == null ? errorCode != null && !errorCode.isBlank()
                 : terminal.outcome() != null && errorCode == null);
     }
 }

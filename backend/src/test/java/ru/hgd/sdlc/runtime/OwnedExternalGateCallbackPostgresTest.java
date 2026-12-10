@@ -290,6 +290,62 @@ class OwnedExternalGateCallbackPostgresTest {
                 """, Integer.class, runId)).isEqualTo(1);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void unreadableResultIsDiagnosedOnceAndKeepsItsAcceptedReceipt(boolean futureVersion) {
+        assertThat(deliverGenericReceipt("blocked-result", "success")).isEqualTo("accepted");
+        var savedResult = jdbc.queryForObject("""
+                SELECT callback_result_json FROM external_gate_execution WHERE id=?
+                """, String.class, gateId);
+        var receiptId = jdbc.queryForObject("""
+                SELECT terminal_exchange_id FROM external_gate_execution WHERE id=?
+                """, UUID.class, gateId);
+        String unreadable = futureVersion ? "{\"schema_version\":2,\"source\":\"FUTURE\"}" : "{broken-json";
+        String code = futureVersion ? "UNSUPPORTED_SCHEMA_VERSION" : "INVALID_EXTERNAL_GATE_RESULT";
+        jdbc.update("""
+                UPDATE external_gate_execution SET callback_result_json=?, deadline_at=now()-interval '1 second'
+                WHERE id=?
+                """, unreadable, gateId);
+        jdbc.update("UPDATE run_workers SET state='READY' WHERE worker_id=?", workerId);
+
+        try (var worker = workerContext()) {
+            var dispatcher = gateDispatcher(new Identity(workerId, workerIncarnation), worker.getBean(OwnedExternalGateWorker.class));
+            dispatcher.pollExternalGates(10);
+            dispatcher.pollExternalGates(10);
+
+            assertThat(jdbc.queryForObject("SELECT error_code FROM external_gate_execution WHERE id=?", String.class, gateId))
+                    .isEqualTo(code);
+            assertThat(jdbc.queryForObject("""
+                    SELECT count(*) FROM external_gate_execution
+                    WHERE id=? AND callback_result_json=? AND terminal_exchange_id=? AND status='WAITING'
+                    """, Integer.class, gateId, unreadable, receiptId)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT status FROM runs WHERE id=?", String.class, runId))
+                    .isEqualTo("WAITING_EXTERNAL_GATE");
+            assertThat(jdbc.queryForList("""
+                    SELECT cast(payload_json AS jsonb)->>'diagnostic_code'
+                    FROM audit_events WHERE run_id=? AND event_type='external_gate_result_blocked'
+                        AND cast(payload_json AS jsonb)->>'terminal_exchange_id'=?
+                    """, String.class, runId, receiptId.toString())).containsExactly(code);
+            assertThat(deliverGenericReceipt("blocked-result", "success")).isEqualTo("duplicate");
+            verify(transport, never()).execute(any(), any());
+
+            // Restore the supported fixture to verify processing can resume for the same receipt.
+            jdbc.update("UPDATE external_gate_execution SET callback_result_json=? WHERE id=?", savedResult, gateId);
+            dispatcher.pollExternalGates(10);
+            dispatcher.pollExternalGates(10);
+        }
+
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM external_gate_execution
+                WHERE id=? AND terminal_exchange_id=? AND status='RESOLVED' AND error_code IS NULL
+                """, Integer.class, gateId, receiptId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT current_node_id FROM runs WHERE id=?", String.class, runId))
+                .isEqualTo("done");
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE run_id=? AND event_type='external_gate_resolved'
+                """, Integer.class, runId)).isEqualTo(1);
+    }
+
     @Test
     void firstProtocolErrorRemainsTheAcceptedResultDuringStop() throws Exception {
         jdbc.update("UPDATE runs SET status='STOPPING' WHERE id=?", runId);
