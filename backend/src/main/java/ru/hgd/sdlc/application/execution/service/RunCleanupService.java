@@ -31,8 +31,8 @@ import java.util.UUID;
 /**
  * Orchestrator for run purging — deliberately NOT transactional (transaction audit, defect
  * H3): the only DB writes happen inside {@link RunCleanupTxService#purgeRunData} (one short
- * commit), and the recursive workspace FS deletion runs only AFTER that commit, best-effort
- * per directory. Deleting minutes-long git clones inside the transaction used to hold a pool
+ * commit). DB2 sends physical cleanup to the workspace owner. Legacy recursive deletion runs
+ * after that commit, best-effort per directory. Deleting minutes-long git clones inside the transaction used to hold a pool
  * connection, and an IOException rolled the rows back over directories already gone —
  * leaving DB rows pointing at vanished workspaces without the cleared_at marker.
  */
@@ -58,6 +58,7 @@ public class RunCleanupService {
                 .stream()
                 .filter(this::isPurgeable)
                 .toList();
+        purgeableRuns = runCleanupTxService.excludePinnedRuns(purgeableRuns);
         int protectedCount = (int) purgeableRuns.stream().filter(RunEntity::isBenchmarkProtected).count();
         List<RunEntity> candidateRuns = purgeableRuns.stream()
                 .filter(run -> command.includeBenchmarkRuns() || !run.isBenchmarkProtected())
@@ -66,10 +67,13 @@ public class RunCleanupService {
             return new PurgeRunsBeforeResult(0, 0, protectedCount);
         }
         List<UUID> runIds = candidateRuns.stream().map(RunEntity::getId).toList();
-        List<UUID> gateIds = gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(runIds).stream()
-                .map(GateInstanceEntity::getId)
-                .toList();
-        List<Path> workspaceDirectories = resolveWorkspaceDirectories(candidateRuns);
+        boolean ownedCleanup = runCleanupTxService.usesOwnedCleanupQueue();
+        List<UUID> gateIds = ownedCleanup ? List.of()
+                : gateInstanceRepository.findByRunIdInOrderByOpenedAtDesc(runIds).stream()
+                        .map(GateInstanceEntity::getId).toList();
+        List<Path> workspaceDirectories = ownedCleanup
+                ? candidateRuns.stream().map(RunCleanupTxService::storedWorkspacePath).distinct().toList()
+                : resolveWorkspaceDirectories(candidateRuns);
 
         PurgeRunsBeforeResult result = new PurgeRunsBeforeResult(
                 candidateRuns.size(),
@@ -81,7 +85,9 @@ public class RunCleanupService {
         }
 
         runCleanupTxService.purgeRunData(runIds, gateIds, clockPort.now(), command.includeBenchmarkRuns(), command.requestedBy());
-        deleteDirectoriesBestEffort(workspaceDirectories);
+        if (!ownedCleanup) {
+            deleteDirectoriesBestEffort(workspaceDirectories);
+        }
         return result;
     }
 
