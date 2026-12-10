@@ -164,13 +164,7 @@ public class BenchmarkDispatcher {
         if (cancelled != 1) {
             throw new ConflictException("Benchmark case cannot be cancelled in its current state");
         }
-        jdbc.update("""
-                UPDATE benchmark_runs
-                SET status='CANCELLED', finished_at=?, resource_version=resource_version+1
-                WHERE id=? AND NOT EXISTS (
-                    SELECT 1 FROM benchmark_run_cases c
-                    WHERE c.benchmark_run_id=benchmark_runs.id AND c.status<>'CANCELLED')
-                """, now, parent.id());
+        OwnedBenchmarkDispatchRepository.finishParentIfTerminal(jdbc, parent.id());
         return null;
     }
 

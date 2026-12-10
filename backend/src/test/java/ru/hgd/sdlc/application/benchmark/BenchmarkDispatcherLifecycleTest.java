@@ -71,6 +71,7 @@ class BenchmarkDispatcherLifecycleTest {
         String base = git(repo, "rev-parse", "HEAD");
         jdbc = new JdbcTemplate(new DriverManagerDataSource(
                 "jdbc:h2:mem:benchmark-dispatch-model-" + UUID.randomUUID() + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1", "sa", ""));
+        jdbc.execute("CREATE ALIAS clock_timestamp FOR 'java.time.OffsetDateTime.now()'");
         jdbc.execute("""
                 CREATE TABLE benchmark_runs(id UUID PRIMARY KEY, project_id UUID, challenger_flow VARCHAR,
                     gate_mode VARCHAR, config_json CLOB, status VARCHAR, started_at TIMESTAMP WITH TIME ZONE,
@@ -201,6 +202,21 @@ class BenchmarkDispatcherLifecycleTest {
         assertEquals(1L, jdbc.queryForObject("SELECT resource_version FROM benchmark_runs WHERE id=?",
                 Long.class, benchmarkId));
         verifyNoInteractions(execution, cancellation);
+    }
+
+    @Test
+    void cancellingLastPendingCaseFinishesParentWithMixedOutcomes() {
+        jdbc.update("INSERT INTO benchmark_run_cases(id,benchmark_run_id,ordinal,status) VALUES(?,?,2,'JUDGED')",
+                UUID.randomUUID(), benchmarkId);
+        jdbc.update("INSERT INTO benchmark_run_cases(id,benchmark_run_id,ordinal,status) VALUES(?,?,3,'FAILED')",
+                UUID.randomUUID(), benchmarkId);
+        try (var context = ownedCancellationContext()) {
+            context.getBean(BenchmarkDispatcher.class).cancelCase(caseId, null);
+        }
+
+        assertEquals("CANCELLED", status());
+        assertEquals("COMPLETED", jdbc.queryForObject("SELECT status FROM benchmark_runs WHERE id=?",
+                String.class, benchmarkId));
     }
 
     @Test

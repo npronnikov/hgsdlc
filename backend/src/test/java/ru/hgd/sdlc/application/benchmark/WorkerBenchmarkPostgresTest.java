@@ -6,6 +6,9 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -31,6 +34,8 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.service.AiInstructionEnvVarScanner;
 import ru.hgd.sdlc.application.execution.service.PreparedRunCreation;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.support.MultirepoFlowPathService;
 import ru.hgd.sdlc.application.execution.support.RunCheckoutPlan;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceManifest;
@@ -38,6 +43,7 @@ import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionResult;
@@ -357,6 +363,61 @@ class WorkerBenchmarkPostgresTest {
                 """, UUID.class, benchmarkRun.id())).containsExactly(candidate);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM runs WHERE project_id=? AND launch_source='BENCHMARK'",
                 Integer.class, project)).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void candidateCheckoutFailureRequiresTheCurrentClaim(boolean expireLease) throws IOException {
+        var benchmarkRun = launch(service());
+        var state = mock(RunStateTxService.class);
+        var dispatch = candidateDispatch(state);
+        var owner = new Identity(workerId, incarnation);
+        var item = dispatch.pending(workerId).getFirst();
+        var candidate = UUID.randomUUID();
+        var claim = transaction.execute(status -> dispatch.claim(item, owner, candidateCreation(candidate))).orElseThrow();
+        expire(claim);
+        when(runs.findById(candidate)).thenReturn(Optional.of(RunEntity.builder().id(candidate)
+                .currentNodeId("done").status(RunStatus.CREATED).build()));
+        var checkout = mock(OwnedBenchmarkCheckout.class);
+        when(checkout.prepare(eq(owner), any(), any(), any(), any(), any())).thenAnswer(call -> {
+            if (expireLease) {
+                expire(claim);
+            }
+            throw new IOException("Source Run workspace changed: frozen base differs");
+        });
+        var settings = mock(SettingsService.class);
+        when(settings.getBenchmarkMaxSessions()).thenReturn(1);
+        var beans = new DefaultListableBeanFactory();
+        beans.registerSingleton("worker", worker);
+        beans.registerSingleton("activities", new RunActivityRegistry());
+        var dispatcher = new OwnedBenchmarkDispatcher(beans.getBeanProvider(WorkerRegistrationSession.class),
+                beans.getBeanProvider(OwnedRunDispatcher.class), beans.getBeanProvider(RunActivityRegistry.class),
+                dispatch, new BenchmarkWorkDispatcher(Runnable::run, settings), runs, null, null, checkout, null,
+                new ObjectMapper());
+        var work = new RunWork(candidate, workerId, incarnation, 0, "done", null);
+        when(state.failOwnedWorkspacePreparation(eq(work), eq("BENCHMARK_PREPARATION_FAILED"), any())).thenAnswer(call ->
+                jdbc.update("UPDATE runs SET status='FAILED' WHERE id=? AND status='CREATED'", candidate) == 1);
+
+        transaction.executeWithoutResult(ignored -> dispatcher.tick());
+
+        verify(checkout).prepare(eq(owner), any(), any(), any(), any(), any());
+        var stored = jdbc.queryForMap("""
+                SELECT status,candidate_status,error_code,dispatch_token,dispatch_lease_until,finished_at
+                FROM benchmark_run_cases WHERE id=?
+                """, item.id());
+        if (expireLease) {
+            assertThat(stored).containsEntry("status", "PREPARING").containsEntry("error_code", null);
+            verifyNoInteractions(state);
+        } else {
+            assertThat(stored).containsEntry("status", "FAILED").containsEntry("candidate_status", "FAILED")
+                    .containsEntry("error_code", "PREPARATION_FAILED").containsEntry("dispatch_token", null)
+                    .containsEntry("dispatch_lease_until", null);
+            assertThat(stored.get("finished_at")).isNotNull();
+        }
+        assertThat(jdbc.queryForObject("SELECT status FROM runs WHERE id=?", String.class, candidate))
+                .isEqualTo(expireLease ? "CREATED" : "FAILED");
+        assertThat(jdbc.queryForObject("SELECT status FROM benchmark_runs WHERE id=?", String.class, benchmarkRun.id()))
+                .isEqualTo(expireLease ? "RUNNING" : "COMPLETED");
     }
 
     @Test

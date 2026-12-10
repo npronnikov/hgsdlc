@@ -21,11 +21,14 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.support.NodeFailureException;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
+import ru.hgd.sdlc.application.execution.support.RunWorkspaceManifest;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.io.IOException;
 import java.util.List;
@@ -106,7 +109,7 @@ public class OwnedBenchmarkDispatcher {
     }
 
     private void prepareClaim(WorkerRegistrationSession local, Claim claim, RunEntity source,
-            String manifestJson, List<String> aliases) throws IOException {
+            String manifestJson, List<String> aliases) {
         var candidate = runs.findById(claim.candidateRunId()).orElse(null);
         if (candidate == null || candidate.getStatus() != RunStatus.CREATED) {
             return;
@@ -123,9 +126,16 @@ public class OwnedBenchmarkDispatcher {
         boolean ready;
         try (var writer = activities.getObject().enterWriter(candidate.getId())) {
             requireClaim.run();
-            var baseShas = checkout.prepare(owner, source, candidate, manifestJson, aliases, requireClaim);
-            requireClaim.run();
-            var manifest = workspace.completeBenchmarkWorkspace(work, candidate, baseShas);
+            RunWorkspaceManifest manifest;
+            try {
+                var baseShas = checkout.prepare(owner, source, candidate, manifestJson, aliases, requireClaim);
+                requireClaim.run();
+                manifest = workspace.completeBenchmarkWorkspace(work, candidate, baseShas);
+            } catch (IOException | NodeFailureException | ValidationException failure) {
+                dispatch.failPreparation(claim, work,
+                        failure.getMessage() == null ? "Candidate preparation failed" : failure.getMessage());
+                return;
+            }
             requireClaim.run();
             ready = dispatch.ready(claim, work, manifest);
         }

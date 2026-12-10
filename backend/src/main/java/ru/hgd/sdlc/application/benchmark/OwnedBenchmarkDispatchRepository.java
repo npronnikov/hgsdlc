@@ -148,18 +148,7 @@ class OwnedBenchmarkDispatchRepository {
 
     @Transactional
     public boolean ready(Claim claim, RunWork work, RunWorkspaceManifest manifest) {
-        if (!matchesWork(claim, work) || !registry.lockReadyIncarnations(Set.of(claim.owner()))
-                || !lockParent(claim.benchmarkRunId(), null)) {
-            return false;
-        }
-        var current = jdbc.queryForList("""
-                SELECT id FROM benchmark_run_cases
-                WHERE id=? AND benchmark_run_id=? AND worker_id=? AND candidate_run_id=? AND candidate_run_uuid=?
-                    AND status='PREPARING' AND dispatch_token=? AND dispatch_lease_until > clock_timestamp()
-                FOR UPDATE
-                """, UUID.class, claim.caseId(), claim.benchmarkRunId(), claim.owner().workerId(),
-                claim.candidateRunId(), claim.candidateRunId(), claim.token());
-        if (current.isEmpty() || !runState.publishBenchmarkWorkspaceReady(work, manifest)) {
+        if (!lockClaim(claim, work) || !runState.publishBenchmarkWorkspaceReady(work, manifest)) {
             return false;
         }
         if (jdbc.update("""
@@ -171,6 +160,39 @@ class OwnedBenchmarkDispatchRepository {
             throw new RunWorkerUnavailableException("The benchmark preparation lease expired");
         }
         return true;
+    }
+
+    @Transactional
+    public void failPreparation(Claim claim, RunWork work, String message) {
+        if (!lockClaim(claim, work)
+                || !runState.failOwnedWorkspacePreparation(work, "BENCHMARK_PREPARATION_FAILED", message)) {
+            return;
+        }
+        if (jdbc.update("""
+                UPDATE benchmark_run_cases
+                SET status='FAILED', candidate_status='FAILED', error_code='PREPARATION_FAILED', error_message=?,
+                    dispatch_token=NULL, dispatch_lease_until=NULL, finished_at=clock_timestamp(),
+                    resource_version=resource_version+1
+                WHERE id=? AND dispatch_lease_until > clock_timestamp()
+                """, message, claim.caseId()) != 1) {
+            throw new RunWorkerUnavailableException("The benchmark preparation lease expired");
+        }
+        finishParentIfTerminal(claim.benchmarkRunId());
+    }
+
+    private boolean lockClaim(Claim claim, RunWork work) {
+        if (!matchesWork(claim, work) || !registry.lockReadyIncarnations(Set.of(claim.owner()))
+                || !lockParent(claim.benchmarkRunId(), null)) {
+            return false;
+        }
+        var current = jdbc.queryForList("""
+                SELECT id FROM benchmark_run_cases
+                WHERE id=? AND benchmark_run_id=? AND worker_id=? AND candidate_run_id=? AND candidate_run_uuid=?
+                    AND status='PREPARING' AND dispatch_token=? AND dispatch_lease_until > clock_timestamp()
+                FOR UPDATE
+                """, UUID.class, claim.caseId(), claim.benchmarkRunId(), claim.owner().workerId(),
+                claim.candidateRunId(), claim.candidateRunId(), claim.token());
+        return !current.isEmpty();
     }
 
     @Transactional
@@ -247,6 +269,10 @@ class OwnedBenchmarkDispatchRepository {
     }
 
     void finishParentIfTerminal(UUID benchmarkRunId) {
+        finishParentIfTerminal(jdbc, benchmarkRunId);
+    }
+
+    static void finishParentIfTerminal(JdbcTemplate jdbc, UUID benchmarkRunId) {
         jdbc.update("""
                 UPDATE benchmark_runs b
                 SET status=CASE WHEN EXISTS (SELECT 1 FROM benchmark_run_cases c
