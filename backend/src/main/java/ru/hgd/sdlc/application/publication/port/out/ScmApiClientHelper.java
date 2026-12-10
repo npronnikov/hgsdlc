@@ -135,6 +135,17 @@ public final class ScmApiClientHelper {
         return false;
     }
 
+    public static String nestedStringValue(Map<?, ?> fields, String... path) {
+        Object value = fields;
+        for (String key : path) {
+            if (!(value instanceof Map<?, ?> map)) {
+                return null;
+            }
+            value = map.get(key);
+        }
+        return value instanceof String text && !text.isBlank() ? text : null;
+    }
+
     public static String stringValue(Object value) {
         return value == null ? "" : String.valueOf(value);
     }

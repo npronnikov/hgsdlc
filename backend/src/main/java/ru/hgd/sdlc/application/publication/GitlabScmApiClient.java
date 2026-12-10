@@ -22,6 +22,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.JSON;
+import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.nestedStringValue;
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.stringValue;
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.urlEncode;
 
@@ -175,7 +176,7 @@ public class GitlabScmApiClient implements ScmApiClient {
                 GitlabHttpClient.Response mergeBase = http.get(projectUrl + "/repository/merge_base?" + query);
                 if (mergeBase.statusCode() == 200
                         && candidate.equals(stringValue(JSON.readValue(mergeBase.body(), Map.class).get("id")))) {
-                    return new PrState(true, true, candidate);
+                    return new PrState(true, true, candidate, state.sourceBranch(), state.targetBranch());
                 }
             }
         }
@@ -194,7 +195,8 @@ public class GitlabScmApiClient implements ScmApiClient {
         if (merged && sha.isBlank()) {
             sha = stringValue(parsed.get("squash_commit_sha"));
         }
-        return new PrState(merged, closed, sha.isBlank() ? null : sha);
+        return new PrState(merged, closed, sha.isBlank() ? null : sha,
+                nestedStringValue(parsed, "source_branch"), nestedStringValue(parsed, "target_branch"));
     }
 
     private Optional<PrResult> findExistingMergeRequest(

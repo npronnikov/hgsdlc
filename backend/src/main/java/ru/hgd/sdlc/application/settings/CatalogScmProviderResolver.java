@@ -27,6 +27,10 @@ public class CatalogScmProviderResolver {
         if (providerId == null) {
             throw new ValidationException("catalog_scm_provider_id is required for catalog publication");
         }
+        return resolveRequired(providerId);
+    }
+
+    public ScmProviderConfig resolveRequired(UUID providerId) {
         return scmProviderConfigService.getRequired(providerId);
     }
 }

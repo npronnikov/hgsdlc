@@ -33,6 +33,7 @@ import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -131,6 +132,18 @@ public class PublicationTxService {
                         }
                         workflowRepository.save(flow);
                     });
+        }
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordPrPollError(PublicationRequest snapshot, String error) {
+        if (Objects.equals(snapshot.getLastError(), error)) {
+            return;
+        }
+        PublicationRequest request = transitionMergedRequest(snapshot, PublicationStatus.PUBLISHING);
+        if (request != null) {
+            request.setLastError(error);
+            publicationRepository.saveRequest(request);
         }
     }
 

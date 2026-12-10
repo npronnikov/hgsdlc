@@ -21,7 +21,11 @@ import ru.hgd.sdlc.domain.publication.PublicationRequest;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -31,6 +35,7 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class PublicationPrPollService {
     private static final Logger log = LoggerFactory.getLogger(PublicationPrPollService.class);
+    private static final String UNVERIFIED_DESTINATION = "The saved publication pull request destination could not be verified";
 
     private final PublicationRepository publicationRepository;
     private final CatalogScmProviderResolver catalogScmProviderResolver;
@@ -66,48 +71,124 @@ public class PublicationPrPollService {
             return;
         }
 
-        ScmProviderConfig providerConfig = catalogScmProviderResolver.resolveRequired();
-        String provider = scmProviderRegistry.normalizeScmProvider(providerConfig.getScmProvider());
-        String apiBaseUrl = scmProviderRegistry.normalizeScmApiBaseUrl(
-                provider,
-                providerConfig.getApiBaseUrl()
-        );
-        String token = providerConfig.getApiToken() == null ? "" : providerConfig.getApiToken();
         String defaultBranch = valueOrDefault(SettingsService.CATALOG_DEFAULT_BRANCH_KEY, "");
-        String gitUsername = providerConfig.getUsername();
         String repoUrl = valueOrDefault(SettingsService.CATALOG_REPO_URL_KEY, "");
-        boolean anyMerged = false;
+        boolean syncCurrentMirror = false;
         for (PublicationRequest request : publishing) {
             var job = latestPrJob(request.getId()).orElse(null);
-            if (job == null || mirrorAccess.managedCleanup() && !PublicationPipeline.matchesDestination(job.getLogExcerpt(),
-                    repoUrl, defaultBranch, provider, providerConfig.getApiBaseUrl().trim())) {
-                // A request from a previous destination stays pending until independently confirmed.
-                continue;
-            }
-            PrCoordinates pr = scmPrService.parsePrUrl(job.getPrUrl());
-            if (pr == null) {
+            if (job == null) {
                 continue;
             }
             try {
-                PrState state = scmPrService.fetchPrState(pr, token, provider, apiBaseUrl, gitUsername);
-                if (state == null) {
-                    continue;
-                }
-                if (state.merged()) {
-                    publicationTxService.completePrMerge(request, defaultBranch, state.mergeCommitSha());
-                    anyMerged = true;
-                } else if (state.closed()) {
-                    publicationTxService.failPrMerge(request, "PR closed without merge");
-                }
+                syncCurrentMirror |= pollSavedPr(request, job, repoUrl, defaultBranch);
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+                return;
             } catch (Exception ex) {
                 log.error("pr_poll_failed request_id={}", request.getId(), ex);
             }
         }
-        // Git-sync is minutes-long (fetch/pull with 5-min timeouts): it used to run inside
-        // the per-request loop, delaying every later iteration. One sync after the loop is
-        // enough — it only updates the local clone, not the state above.
-        if (anyMerged) {
-            syncLocalCatalogRepo(defaultBranch, workspaceRoot);
+        // A single sync keeps Git I/O out of the per-request loop.
+        if (syncCurrentMirror) {
+            syncLocalCatalogRepo(defaultBranch, repoUrl, workspaceRoot);
+        }
+    }
+
+    private boolean pollSavedPr(PublicationRequest request, PublicationJob job, String repoUrl, String defaultBranch)
+            throws IOException, InterruptedException {
+        CatalogPrTarget saved;
+        ScmProviderConfig config;
+        try {
+            saved = CatalogPrTarget.read(job.getLogExcerpt()).orElse(null);
+            config = saved == null ? catalogScmProviderResolver.resolveRequired()
+                    : catalogScmProviderResolver.resolveRequired(saved.providerId());
+        } catch (NotFoundException | ValidationException invalid) {
+            publicationTxService.recordPrPollError(request, UNVERIFIED_DESTINATION);
+            return false;
+        }
+        String provider = scmProviderRegistry.normalizeScmProvider(config.getScmProvider());
+        String rawApiBase = config.getApiBaseUrl().trim();
+        String apiBase = scmProviderRegistry.normalizeScmApiBaseUrl(provider, rawApiBase);
+        boolean matchesCurrentCatalog = PublicationPipeline.matchesDestination(job.getLogExcerpt(),
+                repoUrl, defaultBranch, provider, rawApiBase);
+        PrCoordinates pr = scmPrService.parsePrUrl(job.getPrUrl());
+        boolean legacy = saved == null && !matchesCurrentCatalog;
+        if (pr == null || pr.number() <= 0 || job.getPrNumber() != null && job.getPrNumber() != pr.number()
+                || saved != null && !saved.matchesEndpoint(provider, rawApiBase)
+                || legacy && (job.getBranchName() == null || !matchesLegacyOrigin(job.getPrUrl(), apiBase, provider))) {
+            publicationTxService.recordPrPollError(request, UNVERIFIED_DESTINATION);
+            return false;
+        }
+
+        PrState state = scmPrService.fetchPrState(pr, config.getApiToken(), provider, apiBase, config.getUsername());
+        if (state == null) {
+            publicationTxService.recordPrPollError(request, "SCM did not return the saved publication pull request");
+            return false;
+        }
+        String targetBranch = saved == null ? defaultBranch : saved.branch();
+        if (legacy) {
+            // The persisted PR URL, configured SCM origin and remote source branch bind a legacy receipt.
+            targetBranch = state.targetBranch();
+            if (!job.getBranchName().equals(state.sourceBranch()) || targetBranch == null || targetBranch.isBlank()) {
+                publicationTxService.recordPrPollError(request, UNVERIFIED_DESTINATION);
+                return false;
+            }
+        } else if (state.targetBranch() != null && !targetBranch.equals(state.targetBranch())) {
+            publicationTxService.recordPrPollError(request, UNVERIFIED_DESTINATION);
+            return false;
+        }
+        if (state.merged()) {
+            publicationTxService.completePrMerge(request, targetBranch, state.mergeCommitSha());
+            return matchesCurrentCatalog || legacy && targetBranch.equals(defaultBranch)
+                    && matchesLegacyRepository(job.getPrUrl(), repoUrl, pr);
+        }
+        if (state.closed()) {
+            publicationTxService.failPrMerge(request, "PR closed without merge");
+        } else {
+            publicationTxService.recordPrPollError(request, null);
+        }
+        return false;
+    }
+
+    private boolean matchesLegacyOrigin(String prUrl, String apiBase, String provider) {
+        try {
+            URI pr = URI.create(prUrl);
+            URI api = URI.create(apiBase);
+            if (pr.getHost() == null || api.getHost() == null || !api.getScheme().equalsIgnoreCase(pr.getScheme())
+                    || port(pr) != port(api)) {
+                return false;
+            }
+            if (pr.getHost().equalsIgnoreCase(api.getHost())) {
+                return true;
+            }
+            if (port(api) != 443 || !"https".equalsIgnoreCase(api.getScheme())) {
+                return false;
+            }
+            String hostedUi = switch (provider) {
+                case "github" -> "github.com";
+                case "gitverse" -> "gitverse.ru";
+                case "bitbucket-cloud" -> "bitbucket.org";
+                default -> "";
+            };
+            return hostedUi.equalsIgnoreCase(pr.getHost()) && ("api." + hostedUi).equalsIgnoreCase(api.getHost());
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
+    }
+
+    private int port(URI uri) {
+        return uri.getPort() >= 0 ? uri.getPort() : "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
+    }
+
+    private boolean matchesLegacyRepository(String prUrl, String repoUrl, PrCoordinates pr) {
+        try {
+            URI repo = URI.create(repoUrl);
+            URI receipt = URI.create(prUrl);
+            return repo.getHost() != null && repo.getHost().equalsIgnoreCase(receipt.getHost())
+                    && port(repo) == port(receipt)
+                    && ("/" + pr.owner() + "/" + pr.repo()).equals(repo.getPath().replaceFirst("\\.git$", ""));
+        } catch (IllegalArgumentException invalid) {
+            return false;
         }
     }
 
@@ -137,12 +218,11 @@ public class PublicationPrPollService {
      * the next merged request or a manual catalog repair; finalized requests are never
      * re-polled, so nothing retries the sync automatically.
      */
-    private void syncLocalCatalogRepo(String defaultBranch, String workspaceRoot) {
+    private void syncLocalCatalogRepo(String defaultBranch, String repoUrl, String workspaceRoot) {
         try {
             if (defaultBranch == null || defaultBranch.isBlank()) {
                 return;
             }
-            String repoUrl = valueOrDefault(SettingsService.CATALOG_REPO_URL_KEY, "");
             if (repoUrl.isBlank()) {
                 return;
             }

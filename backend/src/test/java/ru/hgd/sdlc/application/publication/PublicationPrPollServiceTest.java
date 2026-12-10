@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.publication;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
@@ -7,11 +8,13 @@ import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
 import ru.hgd.sdlc.application.publication.port.out.PrState;
+import ru.hgd.sdlc.application.publication.port.out.PrResult;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
 import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
 import ru.hgd.sdlc.application.settings.CatalogOwnerUnavailableException;
+import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
@@ -23,6 +26,7 @@ import ru.hgd.sdlc.domain.publication.PublicationJob;
 import ru.hgd.sdlc.domain.publication.PublicationRequest;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
+import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.testsupport.ScmProviderTestProperties;
 
 import java.util.List;
@@ -30,6 +34,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.Mockito.*;
 
 class PublicationPrPollServiceTest {
@@ -42,6 +47,63 @@ class PublicationPrPollServiceTest {
         new PublicationPrPollService(publications, null, null, null, null, null, null, mirror).pollPrMergeStatus();
 
         verifyNoInteractions(publications);
+    }
+
+    @Test
+    void savedPrUsesItsOriginalProviderAndTargetAfterCatalogSettingsChange() throws Exception {
+        var publications = mock(PublicationRepository.class);
+        var settings = mock(SettingsRepository.class);
+        var serviceSettings = mock(SettingsService.class);
+        var runtime = mock(SettingsService.RuntimeSettings.class);
+        var resolver = mock(CatalogScmProviderResolver.class);
+        var scm = mock(ScmPrService.class);
+        var git = mock(CatalogGitClient.class);
+        var tx = mock(PublicationTxService.class);
+        var mirror = mock(CatalogMirrorAccess.class);
+        var lease = mock(CatalogMirrorAccess.Lease.class);
+        when(lease.workspaceRoot()).thenReturn("/tmp/workspace");
+        when(mirror.tryAcquire(null)).thenReturn(Optional.of(lease));
+        when(mirror.managedCleanup()).thenReturn(true);
+        var registry = new ScmApiClientRouter(List.of(new GitlabScmApiClient(ScmProviderTestProperties.create())));
+        var original = ScmProviderConfig.builder().id(UUID.randomUUID()).scmProvider("gitlab")
+                .apiBaseUrl("https://old-scm.example").apiToken("original-secret").username("original-bot").build();
+        var replacement = ScmProviderConfig.builder().id(UUID.randomUUID()).scmProvider("gitlab")
+                .apiBaseUrl("https://new-scm.example").apiToken("new-secret").username("new-bot").build();
+        when(serviceSettings.getRuntimeSettings()).thenReturn(runtime);
+        when(runtime.catalogRepoUrl()).thenReturn("https://old-scm.example/team/catalog.git");
+        when(runtime.catalogDefaultBranch()).thenReturn("release");
+        when(resolver.resolveRequired()).thenReturn(original, replacement);
+        when(resolver.resolveRequired(original.getId())).thenReturn(original);
+        String prUrl = "https://old-scm.example/team/catalog/-/merge_requests/42";
+        when(scm.createOrFindPullRequest(anyString(), eq("release"), eq("gitlab"), eq(original.getApiBaseUrl()),
+                eq(original.getApiToken()), eq(original.getUsername()), anyString(), anyString(), anyString()))
+                .thenReturn(new PrResult(prUrl, 42));
+        when(git.runGitWithOutput(anyList())).thenReturn("saved-sha");
+        var flow = new FlowVersion();
+        flow.setFlowId("catalog-item");
+        flow.setVersion("1.0");
+        var request = PublicationRequest.builder().id(UUID.randomUUID()).status(PublicationStatus.PUBLISHING).build();
+        var job = PublicationJob.builder().requestId(request.getId()).build();
+        new PublicationPipeline(publications, mock(CatalogYamlWriter.class), git, scm, serviceSettings, resolver, mirror)
+                .publishFlow(flow, job);
+        assertFalse(job.getLogExcerpt().contains(original.getApiToken()));
+        assertEquals(prUrl, job.getPrUrl());
+
+        when(settings.findById(SettingsService.CATALOG_REPO_URL_KEY))
+                .thenReturn(Optional.of(SystemSetting.builder().settingValue("https://new-scm.example/team/catalog.git").build()));
+        when(settings.findById(SettingsService.CATALOG_DEFAULT_BRANCH_KEY))
+                .thenReturn(Optional.of(SystemSetting.builder().settingValue("main").build()));
+        when(publications.findRequestsByStatusOrderByCreatedAtDesc(PublicationStatus.PUBLISHING)).thenReturn(List.of(request));
+        when(publications.findJobsByRequestIdOrderByCreatedAtDesc(request.getId())).thenReturn(List.of(job));
+        var pr = new PrCoordinates("team", "catalog", 42);
+        when(scm.parsePrUrl(prUrl)).thenReturn(pr);
+        when(scm.fetchPrState(pr, original.getApiToken(), "gitlab", original.getApiBaseUrl(), original.getUsername()))
+                .thenReturn(new PrState(true, true, "merged-sha"));
+
+        new PublicationPrPollService(publications, resolver, settings, git, registry, scm, tx, mirror).pollPrMergeStatus();
+
+        verify(tx).completePrMerge(request, "release", "merged-sha");
+        verify(scm, never()).fetchPrState(any(), eq(replacement.getApiToken()), anyString(), anyString(), anyString());
     }
 
     @ParameterizedTest
@@ -71,14 +133,15 @@ class PublicationPrPollServiceTest {
         PrCoordinates coordinates = new PrCoordinates("group", "catalog", 42);
         when(scm.parsePrUrl(prUrl)).thenReturn(coordinates);
         when(scm.fetchPrState(coordinates, "secret", "gitlab", apiBase, "bot"))
-                .thenReturn(new PrState(true, true, mergedSha));
+                .thenReturn(new PrState(true, true, mergedSha, "fixture/catalog", "release"));
         List<PublicationRequest> requests = List.of(PublicationEntityType.SKILL, PublicationEntityType.SUBAGENT, PublicationEntityType.FLOW)
                 .stream().map(type -> PublicationRequest.builder().id(UUID.randomUUID()).entityType(type)
                         .entityId("catalog-item").version("1.0").status(PublicationStatus.PUBLISHING).build()).toList();
         when(publications.findRequestsByStatusOrderByCreatedAtDesc(PublicationStatus.PUBLISHING)).thenReturn(requests);
         for (PublicationRequest request : requests) {
             when(publications.findJobsByRequestIdOrderByCreatedAtDesc(request.getId()))
-                    .thenReturn(List.of(PublicationJob.builder().prUrl(prUrl).build()));
+                    .thenReturn(List.of(PublicationJob.builder().prUrl(prUrl).prNumber(42)
+                            .branchName("fixture/catalog").build()));
         }
         SkillVersion skill = new SkillVersion();
         skill.setPublishedCommitSha("original-sha");
@@ -102,6 +165,7 @@ class PublicationPrPollServiceTest {
 
         var mirror = mock(CatalogMirrorAccess.class);
         when(mirror.tryAcquire(null)).thenReturn(Optional.of(mock(CatalogMirrorAccess.Lease.class)));
+        when(mirror.managedCleanup()).thenReturn(true);
         new PublicationPrPollService(publications, resolver, settings,
                 mock(CatalogGitClient.class), registry, scm,
                 new PublicationTxService(publications, skills, subagents, workflows), mirror).pollPrMergeStatus();
@@ -109,10 +173,51 @@ class PublicationPrPollServiceTest {
         assertEquals(expectedSha, skill.getPublishedCommitSha());
         assertEquals(expectedSha, subagent.getPublishedCommitSha());
         assertEquals(expectedSha, flow.getPublishedCommitSha());
+        assertEquals("release", flow.getSourceRef());
         // The CAS UPDATE persists the request status/updatedAt/lastError itself; the in-memory
         // snapshot is deliberately NOT mutated anymore, so we pin the DB-bound transition instead.
         verify(publications, times(requests.size()))
                 .transitionIfCurrent(any(), any(), any(), eq(PublicationStatus.PUBLISHED));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"https://other.example, fixture/catalog", "https://gitlab.example, unrelated"})
+    void unverifiableLegacyPrRecordsAnErrorAndKeepsItsReceipt(String receiptOrigin, String remoteBranch) throws Exception {
+        var publications = mock(PublicationRepository.class);
+        var resolver = mock(CatalogScmProviderResolver.class);
+        var scm = mock(ScmPrService.class);
+        var mirror = mock(CatalogMirrorAccess.class);
+        when(mirror.tryAcquire(null)).thenReturn(Optional.of(mock(CatalogMirrorAccess.Lease.class)));
+        var registry = new ScmApiClientRouter(List.of(new GitlabScmApiClient(ScmProviderTestProperties.create())));
+        when(resolver.resolveRequired()).thenReturn(ScmProviderConfig.builder().scmProvider("gitlab")
+                .apiBaseUrl("https://gitlab.example").apiToken("secret").username("bot").build());
+        var request = PublicationRequest.builder().id(UUID.randomUUID()).entityType(PublicationEntityType.FLOW)
+                .entityId("catalog-item").version("1.0").status(PublicationStatus.PUBLISHING).build();
+        var job = PublicationJob.builder().requestId(request.getId()).prNumber(42).branchName("fixture/catalog")
+                .prUrl(receiptOrigin + "/team/catalog/-/merge_requests/42").build();
+        when(publications.findRequestsByStatusOrderByCreatedAtDesc(PublicationStatus.PUBLISHING)).thenReturn(List.of(request));
+        when(publications.findJobsByRequestIdOrderByCreatedAtDesc(request.getId())).thenReturn(List.of(job));
+        when(publications.findRequestByEntityTypeAndEntityIdAndVersion(PublicationEntityType.FLOW, "catalog-item", "1.0"))
+                .thenReturn(Optional.of(request));
+        when(publications.transitionIfCurrent(eq(request.getId()), any(), any(), eq(PublicationStatus.PUBLISHING))).thenReturn(1);
+        var pr = new PrCoordinates("team", "catalog", 42);
+        when(scm.parsePrUrl(job.getPrUrl())).thenReturn(pr);
+        when(scm.fetchPrState(pr, "secret", "gitlab", "https://gitlab.example", "bot"))
+                .thenReturn(new PrState(true, true, "unverified-sha", remoteBranch, "release"));
+
+        var tx = new PublicationTxService(publications, mock(SkillRepository.class), mock(SubagentRepository.class),
+                mock(WorkflowRepository.class));
+        new PublicationPrPollService(publications, resolver, mock(SettingsRepository.class), mock(CatalogGitClient.class),
+                registry, scm, tx, mirror).pollPrMergeStatus();
+
+        assertEquals(PublicationStatus.PUBLISHING, request.getStatus());
+        assertEquals("The saved publication pull request destination could not be verified", request.getLastError());
+        verify(publications).saveRequest(request);
+        verify(publications, never()).saveJob(any());
+        verify(publications, never()).transitionIfCurrent(any(), any(), any(), eq(PublicationStatus.PUBLISHED));
+        if ("https://other.example".equals(receiptOrigin)) {
+            verify(scm, never()).fetchPrState(any(), anyString(), anyString(), anyString(), anyString());
+        }
     }
 
     /**

@@ -25,6 +25,7 @@ import java.util.regex.Pattern;
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.samePullRequestRepository;
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.JSON;
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.parseRepoCoordinates;
+import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.nestedStringValue;
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.stringValue;
 
 @Component
@@ -278,7 +279,8 @@ public class BitbucketCloudScmApiClient implements ScmApiClient {
                 mergeCommitSha = stringValue(mergeCommitRaw);
             }
         }
-        return new PrState(merged, closed, mergeCommitSha);
+        return new PrState(merged, closed, mergeCommitSha,
+                nestedStringValue(parsed, "source", "branch", "name"), nestedStringValue(parsed, "destination", "branch", "name"));
     }
 
     private Object extractBitbucketPrUrl(Map<?, ?> parsed) {

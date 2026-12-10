@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 @Component
 public class PublicationPipeline {
@@ -138,7 +139,8 @@ public class PublicationPipeline {
         job.setStep("git_prepare");
         job.setBranchName(branchName);
         job.setLogExcerpt(settings.destinationFingerprint() + "\n"
-                + CatalogMirrorAccess.publicationMirrorBinding(CatalogMirrorAccess.repoKey(settings.repoUrl())));
+                + CatalogMirrorAccess.publicationMirrorBinding(CatalogMirrorAccess.repoKey(settings.repoUrl())) + "\n"
+                + CatalogPrTarget.record(settings.providerId(), settings.scmProvider(), settings.scmApiBaseUrl(), settings.defaultBranch()));
         publicationRepository.saveJob(job);
 
         catalogGitClient.runGitWithOutput(
@@ -275,6 +277,7 @@ public class PublicationPipeline {
                 branch,
                 gitUsername,
                 normalizedProvider,
+                provider.getId(),
                 scmApiBaseUrl,
                 scmApiToken,
                 workspaceRoot
@@ -302,6 +305,7 @@ public class PublicationPipeline {
             String defaultBranch,
             String gitUsername,
             String scmProvider,
+            UUID providerId,
             String scmApiBaseUrl,
             String scmApiToken,
             String workspaceRoot

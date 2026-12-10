@@ -230,7 +230,8 @@ public class BitbucketScmApiClient implements ScmApiClient {
         if (properties instanceof Map<?, ?> propertyMap) {
             mergeCommitSha = stringValue(propertyMap.get("mergeCommit"));
         }
-        return new PrState(merged, closed, mergeCommitSha);
+        return new PrState(merged, closed, mergeCommitSha,
+                nestedStringValue(parsed, "fromRef", "displayId"), nestedStringValue(parsed, "toRef", "displayId"));
     }
 
     private PrResult parsePrResult(String body) throws IOException {

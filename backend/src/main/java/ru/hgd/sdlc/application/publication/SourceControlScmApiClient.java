@@ -15,6 +15,7 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.JSON;
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.parseRepoCoordinates;
+import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.nestedStringValue;
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.stringValue;
 
 import java.io.IOException;
@@ -181,7 +182,8 @@ public class SourceControlScmApiClient implements ScmApiClient {
         boolean merged = "merged".equalsIgnoreCase(state);
         boolean closed = merged || "closed".equalsIgnoreCase(state);
         String mergeCommitSha = stringValue(parsed.get("merge_commit_sha"));
-        return new PrState(merged, closed, mergeCommitSha.isBlank() ? null : mergeCommitSha);
+        return new PrState(merged, closed, mergeCommitSha.isBlank() ? null : mergeCommitSha,
+                nestedStringValue(parsed, "head", "ref"), nestedStringValue(parsed, "base", "ref"));
     }
 
     private PrResult parsePrResult(String body, String location, String apiBaseUrl) throws IOException {

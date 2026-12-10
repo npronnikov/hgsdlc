@@ -188,7 +188,8 @@ public class GitVerseScmApiClient implements ScmApiClient {
                 || "closed".equalsIgnoreCase(state)
                 || "declined".equalsIgnoreCase(state);
         String mergeCommitSha = stringValue(parsed.get("merge_commit_sha"));
-        return new PrState(merged, closed, mergeCommitSha.isBlank() ? null : mergeCommitSha);
+        return new PrState(merged, closed, mergeCommitSha.isBlank() ? null : mergeCommitSha,
+                nestedStringValue(parsed, "head", "ref"), nestedStringValue(parsed, "base", "ref"));
     }
 
     /**
