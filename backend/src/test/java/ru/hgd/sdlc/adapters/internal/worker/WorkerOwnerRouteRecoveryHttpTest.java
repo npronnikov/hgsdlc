@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import ru.hgd.sdlc.application.execution.command.GateAskCommand;
 import ru.hgd.sdlc.application.execution.exception.GateWorkerCallException;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
@@ -26,13 +27,19 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -80,6 +87,91 @@ class WorkerOwnerRouteRecoveryHttpTest {
             assertThat(first.rejected).isEmpty();
             assertThat(second.rejected).isEmpty();
             verify(registry.store, times(4)).findRoutes();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void silentListenerTimesOutBeforeHeadersAndRefreshesWithoutReplayingGateAsk(boolean stream) throws Exception {
+        var received = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var receivedRequests = new AtomicInteger();
+        var silent = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        silent.createContext("/internal/worker/runs/", exchange -> {
+            try (exchange) {
+                exchange.getRequestBody().readAllBytes();
+                receivedRequests.incrementAndGet();
+                received.countDown();
+                release.await(10, SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        silent.start();
+        try (var first = new Worker("worker-0"); var second = new Worker("worker-1");
+                var calls = Executors.newVirtualThreadPerTaskExecutor()) {
+            var registry = new Registry(first, second);
+            var silentEndpoint = URI.create("http://127.0.0.1:" + silent.getAddress().getPort());
+            registry.registered.set(List.of(new Route(first.identity.get(), silentEndpoint, State.READY), second.route()));
+            var api = registry.replica(Duration.ofSeconds(1));
+            assertRead(api, second);
+            var events = new ArrayList<GateAskStreamEvent>();
+
+            var request = calls.submit(() -> assertThatThrownBy(() -> {
+                if (stream) {
+                    api.gate.streamAsk(first.runId, first.gateId, ASK, AUTH, events::add);
+                } else {
+                    api.gate.ask(first.runId, first.gateId, ASK, AUTH);
+                }
+            }).isInstanceOf(RunWorkerUnavailableException.class));
+            try {
+                assertThat(received.await(3, SECONDS)).isTrue();
+                registry.publish(first, second);
+                request.get(5, SECONDS);
+                assertThat(events).isEmpty();
+                assertThat(receivedRequests.get()).isEqualTo(1);
+                assertThat(first.effects).isEmpty();
+                verify(registry.store, times(2)).findRoutes();
+            } finally {
+                release.countDown();
+            }
+
+            assertThat(api.gate.ask(first.runId, first.gateId, ASK, AUTH).answer())
+                    .isEqualTo(first.identity.get().incarnationId().toString());
+            assertThat(first.effects).containsExactly("ask");
+            assertThat(second.effects).isEmpty();
+        } finally {
+            silent.stop(0);
+        }
+    }
+
+    @Test
+    void gateAskKeepsStreamingAfterTheResponseHeaderDeadline() throws Exception {
+        var receivedFirstEvent = new CountDownLatch(1);
+        var finishStream = new CountDownLatch(1);
+        var events = new ConcurrentLinkedQueue<GateAskStreamEvent>();
+        try (var first = new Worker("worker-0"); var second = new Worker("worker-1");
+                var calls = Executors.newVirtualThreadPerTaskExecutor()) {
+            first.finishStream = finishStream;
+            var registry = new Registry(first, second);
+            var api = registry.replica(Duration.ofSeconds(1));
+            assertRead(api, first);
+            var request = calls.submit(() -> api.gate.streamAsk(first.runId, first.gateId, ASK, AUTH, event -> {
+                events.add(event);
+                receivedFirstEvent.countDown();
+            }));
+            try {
+                assertThat(receivedFirstEvent.await(3, SECONDS)).isTrue();
+                assertThat(events).containsExactly(new GateAskStreamEvent("message", "first chunk"));
+                assertThatThrownBy(() -> request.get(2, SECONDS)).isInstanceOf(TimeoutException.class);
+            } finally {
+                finishStream.countDown();
+            }
+            request.get(3, SECONDS);
+            assertThat(events).containsExactly(new GateAskStreamEvent("message", "first chunk"),
+                    new GateAskStreamEvent("message", "second chunk"));
+            assertThat(first.effects).containsExactly("ask/stream");
+            verify(registry.store).findRoutes();
         }
     }
 
@@ -245,9 +337,13 @@ class WorkerOwnerRouteRecoveryHttpTest {
         }
 
         ApiReplica replica() {
+            return replica(Duration.ofSeconds(10));
+        }
+
+        ApiReplica replica(Duration responseHeaderTimeout) {
             var routes = new WorkerRouteDirectory(store);
             return new ApiReplica(new WorkerRunWorkspaceClient(queue, routes, JSON),
-                    new WorkerGateConversationClient(queue, routes, JSON));
+                    new WorkerGateConversationClient(queue, routes, JSON, sessionId -> responseHeaderTimeout));
         }
     }
 
@@ -259,6 +355,7 @@ class WorkerOwnerRouteRecoveryHttpTest {
         private final ConcurrentLinkedQueue<String> rejected = new ConcurrentLinkedQueue<>();
         private final ConcurrentLinkedQueue<String> failedOwnerRequests = new ConcurrentLinkedQueue<>();
         private volatile boolean truncate;
+        private volatile CountDownLatch finishStream;
         private volatile HttpFailure wrongListenerFailure;
         private volatile HttpFailure ownerFailure;
         private HttpServer server;
@@ -336,10 +433,17 @@ class WorkerOwnerRouteRecoveryHttpTest {
                 if (mutation) {
                     effects.add(operation);
                 }
-                exchange.sendResponseHeaders(200, response.length + (mutation && truncate ? 10 : 0));
+                var stream = finishStream;
+                boolean chunked = stream != null && "ask/stream".equals(operation);
+                exchange.sendResponseHeaders(200, chunked ? 0 : response.length + (mutation && truncate ? 10 : 0));
                 var output = exchange.getResponseBody();
                 output.write(response);
                 output.flush();
+                if (chunked && stream.await(10, SECONDS)) {
+                    output.write("{\"type\":\"message\",\"data\":\"second chunk\"}\n".getBytes(StandardCharsets.UTF_8));
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
             }
         }
 

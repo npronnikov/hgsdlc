@@ -2,6 +2,8 @@ package ru.hgd.sdlc.adapters.internal.worker;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -19,6 +21,8 @@ import ru.hgd.sdlc.application.execution.result.GateAskResult;
 import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
 import ru.hgd.sdlc.application.execution.result.GateChatModelStateResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -40,21 +44,46 @@ import static ru.hgd.sdlc.adapters.internal.worker.WorkerGateConversationRequest
 @Component
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "api")
 public class WorkerGateConversationClient implements RunOwnerGateConversation {
+    private static final Duration ACP_INITIALIZE_ALLOWANCE = Duration.ofMinutes(4);
+    private static final Duration ASSISTANT_MODEL_ALLOWANCE = Duration.ofMinutes(1);
+    private static final Duration RESPONSE_MARGIN = Duration.ofSeconds(30);
+
     private final RunWorkerQueueRepository queue;
     private final WorkerRouteDirectory routes;
     private final ObjectMapper mapper;
+    private final Function<String, Duration> responseHeaderTimeout;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
             .followRedirects(HttpClient.Redirect.NEVER).build();
 
-    public WorkerGateConversationClient(RunWorkerQueueRepository queue, WorkerRouteDirectory routes, ObjectMapper mapper) {
+    @Autowired
+    public WorkerGateConversationClient(RunWorkerQueueRepository queue, WorkerRouteDirectory routes, ObjectMapper mapper,
+            SettingsService settings, @Value("${hgsdlc.worker.schema-v2.enabled:false}") boolean ownedGateBinding) {
+        this(queue, routes, mapper, sessionId -> responseHeaderTimeout(settings, ownedGateBinding, sessionId));
+    }
+
+    WorkerGateConversationClient(RunWorkerQueueRepository queue, WorkerRouteDirectory routes, ObjectMapper mapper,
+            Function<String, Duration> responseHeaderTimeout) {
         this.queue = queue;
         this.routes = routes;
         this.mapper = mapper;
+        this.responseHeaderTimeout = responseHeaderTimeout;
+    }
+
+    private static Duration responseHeaderTimeout(SettingsService settings, boolean ownedGateBinding, String sessionId) {
+        if (ownedGateBinding && TextUtil.trimToNull(sessionId) == null) {
+            var turnTimeout = Duration.ofSeconds(settings.getAssistantTurnTimeoutSeconds());
+            // A cold dedicated session can initialize and open a session before selecting a model and prompting.
+            var handshake = Duration.ofSeconds(Math.min(turnTimeout.toSeconds(), ACP_INITIALIZE_ALLOWANCE.toSeconds()));
+            return turnTimeout.plus(handshake.multipliedBy(2)).plus(ASSISTANT_MODEL_ALLOWANCE).plus(RESPONSE_MARGIN);
+        }
+        // An attached session can initialize, load the session, select a model, and prompt.
+        var aiTimeout = Duration.ofSeconds(settings.getAiTimeoutSeconds());
+        return aiTimeout.multipliedBy(3).plus(ACP_INITIALIZE_ALLOWANCE).plus(RESPONSE_MARGIN);
     }
 
     @Override
     public GateAskResult ask(UUID runId, UUID gateId, GateAskCommand command, String authorization) {
-        return exchange(runId, gateId, "ask", authorization, MediaType.APPLICATION_JSON_VALUE,
+        return exchange(runId, gateId, "ask", command.sessionId(), authorization, MediaType.APPLICATION_JSON_VALUE,
                 identity -> new WorkerGateConversationRequest.Ask(identity, command),
                 body -> mapper.readValue(body, GateAskResult.class));
     }
@@ -62,7 +91,8 @@ public class WorkerGateConversationClient implements RunOwnerGateConversation {
     @Override
     public void streamAsk(UUID runId, UUID gateId, GateAskCommand command, String authorization,
             Consumer<GateAskStreamEvent> events) {
-        exchange(runId, gateId, "ask/stream", authorization, NDJSON + ", " + MediaType.APPLICATION_JSON_VALUE,
+        exchange(runId, gateId, "ask/stream", command.sessionId(), authorization,
+                NDJSON + ", " + MediaType.APPLICATION_JSON_VALUE,
                 identity -> new WorkerGateConversationRequest.Ask(identity, command), body -> {
                     // Read a line only after its predecessor has been written and flushed by the caller.
                     var lines = new BufferedReader(new InputStreamReader(body, StandardCharsets.UTF_8));
@@ -76,13 +106,13 @@ public class WorkerGateConversationClient implements RunOwnerGateConversation {
 
     @Override
     public GateChatModelStateResult models(UUID runId, UUID gateId, String sessionId, String authorization) {
-        return exchange(runId, gateId, "models", authorization, MediaType.APPLICATION_JSON_VALUE,
+        return exchange(runId, gateId, "models", sessionId, authorization, MediaType.APPLICATION_JSON_VALUE,
                 identity -> new WorkerGateConversationRequest.Models(identity, sessionId),
                 body -> mapper.readValue(body, GateChatModelStateResult.class));
     }
 
-    private <T> T exchange(UUID runId, UUID gateId, String operation, String authorization, String accept,
-            Function<Identity, ?> payload, BodyReader<T> read) {
+    private <T> T exchange(UUID runId, UUID gateId, String operation, String sessionId, String authorization,
+            String accept, Function<Identity, ?> payload, BodyReader<T> read) {
         if (authorization == null || authorization.isBlank()) {
             throw new AuthException("A user credential is required for worker I/O");
         }
@@ -98,8 +128,9 @@ public class WorkerGateConversationClient implements RunOwnerGateConversation {
         String path = PATH.replace("{runId}", runId.toString()).replace("{gateId}", gateId.toString()) + operation;
         boolean receivedNotFound = false;
         try {
-            // Gate turns can run for the configured AI turn budget. The worker applies that limit.
+            // With an InputStream body handler this bounds the wait for headers. The worker owns the turn.
             var request = HttpRequest.newBuilder(endpoint.resolve(path))
+                    .timeout(responseHeaderTimeout.apply(sessionId))
                     .header(HttpHeaders.AUTHORIZATION, authorization)
                     .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
                     .header(HttpHeaders.ACCEPT, accept)
