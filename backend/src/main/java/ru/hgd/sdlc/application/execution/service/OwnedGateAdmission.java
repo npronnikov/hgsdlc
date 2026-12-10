@@ -28,6 +28,7 @@ import ru.hgd.sdlc.application.execution.result.AcceptedGateReply;
 import ru.hgd.sdlc.application.execution.result.GateReviewVoteReceipt;
 import ru.hgd.sdlc.application.execution.support.GateCommitIdentityResolver;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
+import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateReviewOutcomeTxService;
 import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
@@ -46,7 +47,6 @@ import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateReviewVerdict;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
-import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -63,13 +63,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
 
 /** Accepts decisions against the stored Gate snapshot without contacting the owner or its workspace. */
 @RequiredArgsConstructor
 public class OwnedGateAdmission {
+    static final String REWORK_ACCEPTED = "gate_rework_accepted";
+
     private final OperationGateway gateway;
     private final RunWakeUseCase wakeup;
     private final GateReviewOutcomeTxService reviewOutcomes;
@@ -97,7 +98,7 @@ public class OwnedGateAdmission {
         gatePolicy.validateSubmitInputCommand(command);
         String scope = "human_input:" + gateId + ":" + user.getId();
         var request = gateRequest(requestKey(key), scope, gateId, "submission", command, AcceptedGateReply.class);
-        return gateway.acceptPreparedAndWake(request, () -> authorization.requireGateRespond(gateId, user),
+        return gateway.acceptPreparedAndWake(request, () -> requireCurrentInputAccess(gateId, user),
                 () -> command.artifacts().stream().map(this::decodeArtifact).toList(),
                 () -> lockGate(gateId), (locked, artifacts) -> acceptLocked(locked, command, artifacts, user));
     }
@@ -126,13 +127,15 @@ public class OwnedGateAdmission {
         });
     }
 
-    public OperationGateway.Response<AcceptedGateReply> acceptRework(UUID gateId, ReworkGateCommand command,
+    public OperationGateway.Response<AcceptedGateReply> acceptRework(UUID gateId, GateKind kind, ReworkGateCommand command,
             String key, User user) {
         gatePolicy.validateReworkCommand(command);
         String scope = "gate_rework:" + gateId + ":" + user.getId();
         var request = gateRequest(requestKey(key), scope, gateId, "rework", command, AcceptedGateReply.class);
-        return gateway.acceptAndWake(request, () -> requireCurrentAssignee(gateId, user),
-                () -> lockGate(gateId), locked -> acceptReworkLocked(locked, command, user));
+        return gateway.acceptAndWake(request, () -> {
+            if (kind == GateKind.HUMAN_INPUT) requireCurrentInputAccess(gateId, user);
+            else requireCurrentAssignee(gateId, user);
+        }, () -> lockGate(gateId), locked -> acceptReworkLocked(locked, command, user));
     }
 
     <T> T acceptDiscussionMessage(UUID gateId, String operation, UUID requestId, User user, Object command,
@@ -161,7 +164,7 @@ public class OwnedGateAdmission {
         var outcome = reviewOutcomes.prepareInTransaction(locked.gate().getId(), cycleId);
         if (outcome.verdict() == GateReviewVerdict.APPROVE) {
             var command = jsonPayloads.parse(outcome.initialDecisionPayloadJson(), ApproveGateCommand.class);
-            return queueApproval(locked, command, voter, ActorType.HUMAN, lockApprovalAttempt(locked), outcome)
+            return queueApproval(locked, command, voter, ActorType.HUMAN, lockGateAttempt(locked), outcome)
                     .response().body();
         }
         var initial = jsonPayloads.parse(outcome.initialDecisionPayloadJson(), JsonNode.class);
@@ -171,19 +174,24 @@ public class OwnedGateAdmission {
         var discussion = jsonPayloads.parse(jsonPayloads.toJson(payload.remove(GateReworkInstructionService.FROZEN_DISCUSSION_FIELD)),
                 GateReworkInstructionService.FrozenDiscussion.class);
         var command = jsonPayloads.parse(jsonPayloads.toJson(payload), ReworkGateCommand.class);
-        return queueRework(locked, command, voter, lockApprovalAttempt(locked), discussion, outcome).response().body();
+        return queueRework(locked, command, voter, lockGateAttempt(locked), discussion, outcome).response().body();
     }
 
     private OperationGateway.Acceptance<AcceptedGateReply> acceptReworkLocked(LockedGate locked,
             ReworkGateCommand request, User user) {
         var run = locked.run();
         var gate = locked.gate();
-        reviewPolicy.requireAssigneeAction(gate, run, user);
+        boolean input = gate.getGateKind() == GateKind.HUMAN_INPUT;
+        if (input) requireInputAction(locked, user);
+        else reviewPolicy.requireAssigneeAction(gate, run, user);
         gatePolicy.validateReworkGateState(gate, request.expectedGateVersion());
-        var attempt = lockApprovalAttempt(locked);
+        var attempt = lockGateAttempt(locked);
         var comments = reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gate.getId());
-        var discussion = reworkInstructions.freezeSelected(gate, request, comments);
         gatePolicy.requireKeepChangesForFileComments(request, comments);
+        var discussion = input
+                ? new GateReworkInstructionService.FrozenDiscussion(reworkInstructions.build(gate, request,
+                        GateDecisionExecution.human(user.getUsername()), comments), comments, List.of())
+                : reworkInstructions.freezeSelected(gate, request, comments);
         return queueRework(locked, request, user, attempt, discussion, null);
     }
 
@@ -196,7 +204,9 @@ public class OwnedGateAdmission {
         var node = gatePolicy.requireNode(flow, gate.getNodeId());
         String target = node.getHandlerTransition(TransitionName.ON_REWORK);
         transitions.validateTransition(run, target, TransitionName.ON_REWORK);
-        var plan = gatePolicy.resolveReworkPlan(run, flow, target, request);
+        var plannedRequest = review == null ? request : gatePolicy.keepChangesForFileComments(request,
+                reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gate.getId()));
+        var plan = gatePolicy.resolveReworkPlan(run, flow, target, plannedRequest);
         var checkpoint = revisitWorkspace.freezeRevisitEvidence(run, target);
         var effective = new ReworkGateCommand(request.expectedGateVersion(), request.comment(), discussion.instruction(),
                 plan.keepChanges(), plan.sessionPolicyEffective().apiValue(), request.reviewedArtifactVersionIds(), true,
@@ -219,7 +229,7 @@ public class OwnedGateAdmission {
         }
         commands.add(objectMapper.valueToTree(command));
         return queue(locked, payload, commandId, command.expectedGateVersion(), acceptedAt, user, ActorType.HUMAN,
-                review == null ? "gate_rework_accepted" : "gate_review_outcome_accepted",
+                review == null ? REWORK_ACCEPTED : "gate_review_outcome_accepted",
                 Map.of("command_id", commandId), TransitionName.ON_REWORK);
     }
 
@@ -236,7 +246,7 @@ public class OwnedGateAdmission {
         var gate = locked.gate();
         reviewPolicy.requireAssigneeAction(gate, run, user);
         gatePolicy.validateApproveGateState(gate, command.expectedGateVersion());
-        return queueApproval(locked, command, user, actorType, lockApprovalAttempt(locked), null);
+        return queueApproval(locked, command, user, actorType, lockGateAttempt(locked), null);
     }
 
     private OperationGateway.Acceptance<AcceptedGateReply> queueApproval(LockedGate locked, ApproveGateCommand command,
@@ -287,7 +297,7 @@ public class OwnedGateAdmission {
         return shas;
     }
 
-    private NodeExecutionEntity lockApprovalAttempt(LockedGate locked) {
+    private NodeExecutionEntity lockGateAttempt(LockedGate locked) {
         var run = locked.run();
         var gate = locked.gate();
         if (run.getClearedAt() != null || run.getQueuedGateId() != null
@@ -297,6 +307,9 @@ public class OwnedGateAdmission {
         var attempt = executions.findByIdAndRunId(gate.getNodeExecutionId(), run.getId())
                 .orElseThrow(() -> new ConflictException("The Gate attempt is no longer available"));
         gatePolicy.requireCurrentExecution(run, gate, attempt);
+        if (gate.getGateKind() == GateKind.HUMAN_INPUT && !NodeKind.HUMAN_INPUT.equals(attempt.getNodeKind())) {
+            throw new ConflictException("The Gate attempt is no longer waiting for input");
+        }
         return attempt;
     }
 
@@ -308,23 +321,27 @@ public class OwnedGateAdmission {
         return new LockedGate(run, gate);
     }
 
+    private void requireCurrentInputAccess(UUID gateId, User user) {
+        var gate = authorization.requireGateRespond(gateId, user);
+        if (gate.getGateKind() == GateKind.HUMAN_INPUT) {
+            var run = runs.findById(gate.getRunId()).orElseThrow(() -> new NotFoundException("Run not found"));
+            var node = gatePolicy.requireNode(gatePolicy.parseFlowSnapshot(run), gate.getNodeId());
+            gatePolicy.enforceGateRole(node, user);
+        }
+    }
+
+    private void requireInputAction(LockedGate locked, User user) {
+        var node = gatePolicy.requireNode(gatePolicy.parseFlowSnapshot(locked.run()), locked.gate().getNodeId());
+        reviewPolicy.requireInputAction(locked.gate(), locked.run(), node, user);
+    }
+
     private OperationGateway.Acceptance<AcceptedGateReply> acceptLocked(LockedGate locked,
             SubmitInputCommand command, List<SubmittedBytes> artifacts, User user) {
         var run = locked.run();
         var gate = locked.gate();
         gatePolicy.validateSubmitInputGateState(gate, command.expectedGateVersion());
-        if (run.getStatus() != RunStatus.WAITING_GATE || run.getClearedAt() != null
-                || !Objects.equals(run.getCurrentNodeId(), gate.getNodeId()) || run.getQueuedGateId() != null) {
-            throw new ConflictException("The Run is no longer waiting for this input");
-        }
-        if (!inputs.lockAttempt(run.getId(), gate.getNodeExecutionId())) {
-            throw new ConflictException("The Gate attempt no longer exists");
-        }
-        var attempt = executions.findByIdAndRunId(gate.getNodeExecutionId(), run.getId())
-                .filter(row -> NodeKind.HUMAN_INPUT.equals(row.getNodeKind())
-                        && NodeExecutionStatus.WAITING_GATE == row.getStatus()
-                        && gate.getNodeId().equals(row.getNodeId()))
-                .orElseThrow(() -> new ConflictException("The Gate attempt is no longer waiting for input"));
+        requireInputAction(locked, user);
+        var attempt = lockGateAttempt(locked);
         JsonNode snapshot = jsonPayloads.parse(gate.getPayloadJson(), JsonNode.class);
         if (!(snapshot instanceof ObjectNode payload) || !payload.path("human_input_artifacts").isArray()) {
             throw new ConflictException("The Gate has no frozen input file snapshot");

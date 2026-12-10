@@ -712,12 +712,10 @@ public class RuntimeController {
     ) {
         boolean approval = requireDecisionAccess(gateId, user);
         var command = mapper.toReworkGateCommand(request);
-        if (approval) {
-            var accepted = executionCommandUseCase.acceptOwnedRework(gateId, command, key, user);
-            if (accepted.isPresent()) {
-                var response = accepted.get();
-                return ResponseEntity.status(response.status()).body(response.body());
-            }
+        var accepted = executionCommandUseCase.acceptOwnedRework(gateId, command, key, user);
+        if (accepted.isPresent()) {
+            var response = accepted.get();
+            return ResponseEntity.status(response.status()).body(response.body());
         }
         GateActionResult result = approval
                 ? executionCommandUseCase.requestRework(gateId, command, GateReviewController.requireUuid(key), user)

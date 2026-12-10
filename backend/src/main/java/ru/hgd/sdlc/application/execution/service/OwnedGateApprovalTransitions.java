@@ -17,6 +17,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.service.OwnedGateInputTransitions.BlockedCommand;
+import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateFinalizationIntent;
@@ -109,7 +110,8 @@ public class OwnedGateApprovalTransitions {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void recordApprovalConflict(RunWork work, PendingDecision expected) {
+    public void recordApprovalConflict(RunWork work, PendingDecision expected, Map<String, String> reviewHeads,
+            Map<String, String> reviewTrees) {
         var locked = lockPending(work, expected);
         if (locked.isEmpty()) return;
         var current = locked.get();
@@ -121,6 +123,8 @@ public class OwnedGateApprovalTransitions {
         current.entry().put("status", "CONFLICT");
         current.entry().put("finished_at", Instant.now().toString());
         current.entry().put("code", "REVIEW_SNAPSHOT_CHANGED");
+        current.payload().set(GateApproveCommitService.REVIEW_HEAD_SHAS, objectMapper.valueToTree(reviewHeads));
+        current.payload().set(GateApproveCommitService.REVIEW_TREE_SHAS, objectMapper.valueToTree(reviewTrees));
         gate.setPayloadJson(json.toJson(current.payload()));
         if (gate.getStatus() == GateStatus.REVIEW_IN_PROGRESS) {
             gate.setStatus(GateStatus.AWAITING_FINAL_ASSIGNEE_DECISION);
@@ -169,16 +173,20 @@ public class OwnedGateApprovalTransitions {
 
     private PendingDecision loadPending(RunWork work, GateInstanceEntity gate) {
         var run = runs.findById(work.runId()).orElseThrow(() -> new ConflictException("The pending Run is missing"));
+        boolean input = gate.getGateKind() == GateKind.HUMAN_INPUT;
+        boolean waiting = input ? gate.getStatus() == GateStatus.AWAITING_INPUT || gate.getStatus() == GateStatus.FAILED_VALIDATION
+                : gate.getGateKind() == GateKind.HUMAN_APPROVAL
+                    && (HumanApprovalContract.isAssigneePhase(gate.getStatus()) || gate.getStatus() == GateStatus.REVIEW_IN_PROGRESS);
         if (run.getResourceVersion() != work.resourceVersion() || run.getStatus() != RunStatus.QUEUED
                 || run.getClearedAt() != null || !run.getId().equals(gate.getRunId())
                 || !work.nodeId().equals(gate.getNodeId()) || !Objects.equals(work.attemptId(), gate.getNodeExecutionId())
-                || gate.getGateKind() != GateKind.HUMAN_APPROVAL || gate.getClosedAt() != null
-                || (!HumanApprovalContract.isAssigneePhase(gate.getStatus()) && gate.getStatus() != GateStatus.REVIEW_IN_PROGRESS)) {
+                || gate.getClosedAt() != null || !waiting) {
             throw new ConflictException("The pending approval no longer matches the Run");
         }
         var attempt = attempts.findByIdAndRunId(work.attemptId(), run.getId())
                 .filter(row -> row.getStatus() == NodeExecutionStatus.WAITING_GATE
-                        && NodeKind.HUMAN_APPROVAL.equals(row.getNodeKind()) && work.nodeId().equals(row.getNodeId()))
+                        && (input ? NodeKind.HUMAN_INPUT : NodeKind.HUMAN_APPROVAL).equals(row.getNodeKind())
+                        && work.nodeId().equals(row.getNodeId()))
                 .orElseThrow(() -> new ConflictException("The pending approval attempt no longer matches the Run"));
 
         JsonNode snapshot = json.parse(gate.getPayloadJson(), JsonNode.class);
@@ -210,6 +218,9 @@ public class OwnedGateApprovalTransitions {
             case "REWORK" -> TransitionName.ON_REWORK;
             default -> throw new BlockedCommand(id, "UNSUPPORTED_COMMAND_KIND");
         };
+        if (input && !TransitionName.ON_REWORK.equals(route)) {
+            throw new BlockedCommand(id, "UNSUPPORTED_COMMAND_KIND");
+        }
         if (review) {
             validateQueuedReview(run, gate, entry, id, verdict);
         } else if (entry.hasNonNull("review_execution")) {

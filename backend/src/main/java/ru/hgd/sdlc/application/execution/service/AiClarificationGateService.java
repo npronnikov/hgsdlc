@@ -16,11 +16,13 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionClarificationUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.AiClarificationForm;
 import ru.hgd.sdlc.application.execution.support.AiClarificationPolicy;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
+import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.domain.auth.RoleAssignments;
 import ru.hgd.sdlc.domain.auth.TeamRole;
@@ -54,6 +56,7 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
     private static final List<GateStatus> AWAITING_INPUT = List.of(GateStatus.AWAITING_INPUT);
 
     private final ExecutionRunRepository runs;
+    private final ExecutionRunScheduleRepository schedules;
     private final ExecutionNodeExecutionRepository executions;
     private final ExecutionGateInstanceRepository gates;
     private final AuthorizationService authorization;
@@ -324,7 +327,7 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
     }
 
     private RunEntity lockRun(UUID runId) {
-        return runs.findByIdForUpdate(runId).orElseThrow(() -> new NotFoundException("Run not found: " + runId));
+        return RunStatusChangeLock.lock(runs, schedules, runId);
     }
 
     private GateInstanceEntity getGate(UUID gateId) {

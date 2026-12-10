@@ -166,8 +166,10 @@ public class GateDecisionService {
 
     public Optional<OperationGateway.Response<AcceptedGateReply>> acceptOwnedRework(UUID gateId,
             ReworkGateCommand command, String key, User user) {
-        return Optional.ofNullable(ownedGateAdmission)
-                .map(admission -> admission.acceptRework(gateId, command, key, user));
+        if (ownedGateAdmission == null) return Optional.empty();
+        var kind = getGateEntity(gateId).getGateKind();
+        if (kind != GateKind.HUMAN_APPROVAL && kind != GateKind.HUMAN_INPUT) return Optional.empty();
+        return Optional.of(ownedGateAdmission.acceptRework(gateId, kind, command, key, user));
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)

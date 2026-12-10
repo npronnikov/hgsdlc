@@ -24,6 +24,7 @@ import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.Revisit
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.ActorType;
+import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -38,6 +39,8 @@ public class OwnedGateApprovalApplier {
     private final OwnedGateApprovalTransitions transitions;
     private final OwnedGateInputTransitions guards;
     private final GateDecisionService decisions;
+    private final GitReviewService gitReview;
+    private final GateApproveCommitService approvalCommits;
     private final RevisitWorkspaceService revisit;
     private final ObjectMapper objectMapper;
     private final RunWorkflowLockService workflowLocks;
@@ -93,7 +96,11 @@ public class OwnedGateApprovalApplier {
                     effective, actor, command.approvalIdentity(), review);
             return transitions.finishApproval(work, approval, transition, actor);
         } catch (ChangedReviewSnapshot changed) {
-            transitions.recordApprovalConflict(work, approval);
+            if (guards.isCurrent(work, command.gateId())) {
+                var heads = gitReview.captureReviewBaseHeadShas(approval.run());
+                var trees = approvalCommits.captureReviewTreeShas(approval.run(), heads);
+                transitions.recordApprovalConflict(work, approval, heads, trees);
+            }
             return false;
         }
     }
@@ -102,8 +109,9 @@ public class OwnedGateApprovalApplier {
         var command = decode(pending, OwnedGateReworkCommand.class);
         if (command.commandId() == null || command.actorId() == null || TextUtil.trimToNull(command.actorUsername()) == null
                 || command.checkpoint() == null || command.effectiveRequest() == null || command.discussion() == null
-                || TextUtil.trimToNull(command.discussion().instruction()) == null
-                || !command.discussion().instruction().equals(command.effectiveRequest().instruction())
+                || (pending.gate().getGateKind() == GateKind.HUMAN_APPROVAL
+                    && TextUtil.trimToNull(command.discussion().instruction()) == null)
+                || !Objects.equals(command.discussion().instruction(), command.effectiveRequest().instruction())
                 || !command.targetNodeId().equals(command.checkpoint().targetNodeId())) {
             throw invalid(pending);
         }

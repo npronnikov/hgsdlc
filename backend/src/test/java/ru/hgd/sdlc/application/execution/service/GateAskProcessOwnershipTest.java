@@ -25,6 +25,7 @@ import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateChatStore;
 import ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
@@ -138,7 +139,7 @@ class GateAskProcessOwnershipTest {
             return null;
         }).when(steps).continueClarification(eq(run.getId()), eq(attempt.getId()), eq(1), anyString());
         var state = mock(RunStateTxService.class);
-        var clarifications = new AiClarificationGateService(runs, executions, gates, null, null, null,
+        var clarifications = new AiClarificationGateService(runs, mock(ExecutionRunScheduleRepository.class), executions, gates, null, null, null,
                 state, null, mapper, null);
         runtime = new RuntimeCommandService(null, steps, null, null, gateAsk, null, queuedTasks::add, null, null);
         runtime.setEpochCoordination(new DebugWorkerEpochService(runs), new RunWorkflowLockService());

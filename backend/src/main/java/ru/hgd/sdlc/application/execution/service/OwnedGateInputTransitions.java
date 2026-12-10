@@ -114,17 +114,17 @@ public class OwnedGateInputTransitions {
                         || observation.commandId().equals(entry.path("command_id").asText(null))) {
                     entry.put("status", "CANCELLED");
                     entry.put("finished_at", Instant.now().toString());
-                    if (input) {
-                        entry.set("file_outcomes", fileOutcomes(observation.files()));
-                        if (observation.issue() != null) {
-                            entry.put("file_outcomes_issue", observation.issue());
-                        }
-                    } else if (isRework(entry)) {
+                    if (isRework(entry)) {
                         var outcomes = stoppedReworkRepositories(payload, entry);
                         entry.set("repository_outcomes", outcomes);
                         auditType = "gate_rework_cancelled";
                         auditDetails = json.mapOf("command_id", entry.path("command_id").asText(null),
                                 "repository_outcomes", outcomes);
+                    } else if (input) {
+                        entry.set("file_outcomes", fileOutcomes(observation.files()));
+                        if (observation.issue() != null) {
+                            entry.put("file_outcomes_issue", observation.issue());
+                        }
                     } else {
                         entry.put("repository_outcomes_issue", "GATE_APPROVAL_OUTCOMES_UNAVAILABLE");
                     }

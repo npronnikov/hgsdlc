@@ -420,8 +420,9 @@ public class RunStepService {
 
     private boolean processOwnedHumanGate(RunWork work, RunEntity run, NodeModel node, NodeExecutionEntity attempt,
             GateKind kind) {
-        Optional<Boolean> pending = kind == GateKind.HUMAN_INPUT ? ownedGateInputs.applyIfPending(work)
-                : ownedGateApprovals.applyIfPending(work);
+        Optional<Boolean> pending = kind == GateKind.HUMAN_INPUT
+                && !OwnedGateAdmission.REWORK_ACCEPTED.equals(run.getQueuedReason())
+                ? ownedGateInputs.applyIfPending(work) : ownedGateApprovals.applyIfPending(work);
         if (pending.isPresent()) {
             return pending.get();
         }

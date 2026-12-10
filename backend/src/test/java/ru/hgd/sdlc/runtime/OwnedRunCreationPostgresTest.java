@@ -151,6 +151,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -477,14 +478,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Test
     void scheduleTriggerLocksWorkerBeforeScheduleAndWakesWithCommittedAssignment() throws Exception {
         var worker = registerWorker("worker-1", "compatible", 17);
-        byte[] body = objectMapper.writeValueAsBytes(Map.of("project_id", projectId, "target_branch", "main",
-                "flow_canonical_name", flow, "feature_request", "schedule", "ai_session_mode",
-                "isolated_attempt_sessions", "publish_mode", "local", "cron_expr", "0 */30 * * * *",
-                "timezone", "UTC", "overlap_strategy", "skip"));
-        var result = mockMvc.perform(post("/api/run-schedules").header("Authorization", "Bearer " + token)
-                        .contentType("application/json").content(body))
-                .andExpect(status().isCreated()).andReturn().getResponse();
-        UUID scheduleId = UUID.fromString(objectMapper.readTree(result.getContentAsString()).path("data").path("id").asText());
+        UUID scheduleId = createSchedule();
         var independentRead = new TransactionTemplate(transactions);
         independentRead.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         doAnswer(call -> {
@@ -519,6 +513,17 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         }
         assertEquals(scheduleId, runRepository.findById(run).orElseThrow().getScheduleId());
         verify(workerTransport).wake(run);
+    }
+
+    private UUID createSchedule() throws Exception {
+        byte[] body = objectMapper.writeValueAsBytes(Map.of("project_id", projectId, "target_branch", "main",
+                "flow_canonical_name", flow, "feature_request", "schedule", "ai_session_mode",
+                "isolated_attempt_sessions", "publish_mode", "local", "cron_expr", "0 */30 * * * *",
+                "timezone", "UTC", "overlap_strategy", "skip"));
+        var result = mockMvc.perform(post("/api/run-schedules").header("Authorization", "Bearer " + token)
+                        .contentType("application/json").content(body))
+                .andExpect(status().isCreated()).andReturn().getResponse();
+        return UUID.fromString(objectMapper.readTree(result.getContentAsString()).path("data").path("id").asText());
     }
 
     @Test
@@ -1598,8 +1603,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(objectMapper.readTree(accepted).path("data"), objectMapper.readTree(replay).path("data"));
     }
 
-    @Test
-    void workerDoesNotCommitFilesChangedAfterApproval() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void workerRequiresExplicitApprovalOfUpdatedReviewSnapshot(boolean editBeforeApproval) throws Exception {
         flow = createOwnedApprovalFlow();
         var worker = registerWorker("worker-1", "compatible", 17);
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
@@ -1613,12 +1619,19 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         UUID gateId = (UUID) gate.get("id");
         var request = objectMapper.writeValueAsString(Map.of("expected_gate_version", gate.get("resource_version"),
                 "comment", "Accept the reviewed files"));
+        Path repo = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot(), "main");
+        String head = runFixtureCommand(repo, "git", "rev-parse", "HEAD");
+        if (editBeforeApproval) {
+            String baseHash = ChecksumUtil.sha256(Files.readString(repo.resolve("review.txt")));
+            mockMvc.perform(put("/api/runs/{runId}/file", runId).queryParam("path", "main/review.txt")
+                            .header("Authorization", "Bearer " + token).contentType("application/json")
+                            .content(objectMapper.writeValueAsString(Map.of("base_hash", baseHash, "content", "different data"))))
+                    .andExpect(status().isOk());
+        }
         String key = UUID.randomUUID().toString();
         String accepted = submitApproval(gateId, key, request).andExpect(status().isAccepted())
                 .andReturn().getResponse().getContentAsString();
-        Path repo = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot(), "main");
-        String head = runFixtureCommand(repo, "git", "rev-parse", "HEAD");
-        Files.writeString(repo.resolve("review.txt"), "different data");
+        if (!editBeforeApproval) Files.writeString(repo.resolve("review.txt"), "different data");
 
         assertFalse(steps.processOwnedExecutionStep(queue.findOwnedRun(worker, runId).orElseThrow().fence(), null, null));
         assertEquals(head, runFixtureCommand(repo, "git", "rev-parse", "HEAD"));
@@ -1630,6 +1643,18 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         String replay = submitApproval(gateId, key, request).andExpect(status().isAccepted())
                 .andReturn().getResponse().getContentAsString();
         assertEquals(objectMapper.readTree(accepted).path("data"), objectMapper.readTree(replay).path("data"));
+        submitApproval(gateId, UUID.randomUUID().toString(), request).andExpect(status().isConflict());
+
+        long revisedVersion = jdbcTemplate.queryForObject("SELECT resource_version FROM gate_instances WHERE id = ?",
+                Long.class, gateId);
+        var revisedRequest = objectMapper.writeValueAsString(Map.of("expected_gate_version", revisedVersion,
+                "comment", "Accept the updated files"));
+        submitApproval(gateId, UUID.randomUUID().toString(), revisedRequest).andExpect(status().isAccepted());
+        assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(worker, runId).orElseThrow().fence(), null, null));
+        assertEquals("different data", runFixtureCommand(repo, "git", "show", "HEAD:review.txt"));
+        var commands = gatePayload(gateId).path("worker_commands");
+        assertEquals(command, commands.get(0));
+        assertEquals("APPLIED", commands.get(1).path("status").asText());
     }
 
     @Test
@@ -1862,7 +1887,15 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var cycle = objectMapper.readTree(started).path("data").path("cycle");
         UUID cycleId = UUID.fromString(cycle.path("id").asText());
         if (rework) {
-            saveApprovalComment(gateId, "remark after the review started");
+            var selection = approvalFileSelection(gateId);
+            String signature = confirmApprovalFileSelection(gateId, selection);
+            selection.put("body", "remark after the review started");
+            selection.put("context_signature", signature);
+            selection.put("client_request_id", UUID.randomUUID().toString());
+            mockMvc.perform(post("/api/runtime/gates/{gateId}/review-comments", gateId)
+                            .header("Authorization", "Bearer " + token).contentType("application/json")
+                            .content(objectMapper.writeValueAsString(selection)))
+                    .andExpect(status().isOk());
         }
         Path root = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot());
         Path unavailable = Files.move(root, root.resolveSibling("offline-" + runId));
@@ -1907,7 +1940,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             assertTrue(instruction.contains("initial confirmed context"));
             assertFalse(instruction.contains("remark after the review started"));
             assertFalse(instruction.contains("unconfirmed review preview"));
-            assertFalse(Files.exists(root.resolve("main/review.txt")));
+            assertFalse(pending.get(0).path("request").path("keepChanges").asBoolean());
+            assertTrue(pending.get(0).path("effective_request").path("keepChanges").asBoolean());
+            assertEquals("review content", Files.readString(root.resolve("main/review.txt")));
         }
         assertEquals(accepted, voteRequest.call());
         qa.setTeamId(createTeam("revoked-review-" + UUID.randomUUID()).getId());
@@ -1988,20 +2023,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             assertTrue(steps.processOwnedExecutionStep(work, null, null));
         }
         UUID gateId = jdbcTemplate.queryForObject("SELECT id FROM gate_instances WHERE run_id = ?", UUID.class, runId);
-        String diff = mockMvc.perform(get("/api/gates/{gateId}/diff", gateId).queryParam("path", "main/review.txt")
-                        .header("Authorization", "Bearer " + token))
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        var source = objectMapper.readTree(diff).path("data");
-        var selection = new LinkedHashMap<String, Object>(Map.of(
-                "repository_alias", "main", "file_path", "review.txt", "diff_side", "HEAD",
-                "base_sha", source.path("base_sha").asText(), "head_sha", source.path("head_sha").asText(),
-                "range", Map.of("start_line", 1, "start_column", 1, "end_line", 1, "end_column", 7),
-                "selected_text", "review"));
-        String confirmed = mockMvc.perform(post("/api/runtime/gates/{gateId}/review-comments/context", gateId)
-                        .header("Authorization", "Bearer " + token).contentType("application/json")
-                        .content(objectMapper.writeValueAsString(selection)))
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        String signature = objectMapper.readTree(confirmed).path("data").path("context_signature").asText();
+        var selection = approvalFileSelection(gateId);
+        String signature = confirmApprovalFileSelection(gateId, selection);
         assertTrue(signature.matches("[0-9a-f]{64}"));
 
         Path root = Path.of(runRepository.findById(runId).orElseThrow().getWorkspaceRoot());
@@ -2031,6 +2054,26 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                         .contentType("application/json").content(request))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertEquals(objectMapper.readTree(created).path("data"), objectMapper.readTree(replayed).path("data"));
+    }
+
+    private LinkedHashMap<String, Object> approvalFileSelection(UUID gateId) throws Exception {
+        String diff = mockMvc.perform(get("/api/gates/{gateId}/diff", gateId).queryParam("path", "main/review.txt")
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        var source = objectMapper.readTree(diff).path("data");
+        return new LinkedHashMap<>(Map.of(
+                "repository_alias", "main", "file_path", "review.txt", "diff_side", "HEAD",
+                "base_sha", source.path("base_sha").asText(), "head_sha", source.path("head_sha").asText(),
+                "range", Map.of("start_line", 1, "start_column", 1, "end_line", 1, "end_column", 7),
+                "selected_text", "review"));
+    }
+
+    private String confirmApprovalFileSelection(UUID gateId, Map<String, Object> selection) throws Exception {
+        String confirmed = mockMvc.perform(post("/api/runtime/gates/{gateId}/review-comments/context", gateId)
+                        .header("Authorization", "Bearer " + token).contentType("application/json")
+                        .content(objectMapper.writeValueAsString(selection)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return objectMapper.readTree(confirmed).path("data").path("context_signature").asText();
     }
 
     private String readApprovalDiscussionVersion(UUID gateId) throws Exception {
@@ -2101,7 +2144,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @EnumSource(InputGateScenario.class)
     void ownedInputGateFreezesItsWorkspacePathAndPreviousFileHash(InputGateScenario scenario) throws Exception {
         boolean skip = scenario == InputGateScenario.SKIPPED;
-        boolean projectFile = scenario == InputGateScenario.PROJECT_FILE;
+        boolean projectFile = scenario == InputGateScenario.PROJECT_FILE || scenario == InputGateScenario.REWORK;
         flow = createPublishedFlow("owned-input-snapshot", """
                 id: owned-input-snapshot
                 version: "1.0"
@@ -2124,7 +2167,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                     title: Answer
                     type: human_input
                     instruction: Fill the answer.
-                    allowed_roles: [FLOW_CONFIGURATOR]
+                    allowed_roles: [DEV]
                     execution_context:
                       - {type: artifact_ref, node_id: prepare, path: answer.txt, scope: run,
                          required: true, modifiable: true, transfer_mode: by_ref}
@@ -2202,10 +2245,55 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 .put("content_base64", Base64.getEncoder().encodeToString(answer.getBytes(StandardCharsets.UTF_8)));
         jdbcTemplate.update("UPDATE run_workers SET state = 'UNREACHABLE' WHERE worker_id = ?", worker.workerId());
         assertTrue(queue.findOwnedRun(worker, runId).isEmpty());
+        var developer = createTeamUser("input-dev-" + UUID.randomUUID(), "test", TeamRole.DEV,
+                ru.hgd.sdlc.domain.project.Project.DEFAULT_TEAM_ID);
+        String developerToken = loginFresh(developer.getUsername(), "test");
+        if (scenario == InputGateScenario.REWORK) {
+            Path root = Path.of(waiting.getWorkspaceRoot());
+            Path offline = Files.move(root, root.resolveSibling("offline-" + runId));
+            String key = UUID.randomUUID().toString();
+            var body = Map.<String, Object>of("expected_gate_version", gate.get("resource_version"),
+                    "instruction", "Revise the draft", "keep_changes", true, "session_policy", "new_session");
+            Callable<ResultActions> requestRework = () -> mockMvc.perform(post("/api/gates/{gateId}/request-rework", gateId)
+                    .header("Authorization", "Bearer " + developerToken).header("Idempotency-Key", key)
+                    .contentType("application/json").content(objectMapper.writeValueAsString(body)));
+            String response = requestRework.call().andExpect(status().isAccepted())
+                    .andExpect(jsonPath("$.data.transition").value("on_rework"))
+                    .andReturn().getResponse().getContentAsString();
+            assertFalse(Files.exists(root));
+            assertEquals(gateId, jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?",
+                    UUID.class, runId));
+            Files.move(offline, root);
+            var replacement = replaceOwnedInputWorker(worker);
+            assertTrue(steps.processOwnedExecutionStep(queue.findOwnedRun(replacement, runId).orElseThrow().fence(), null, null));
+            assertEquals("prepare", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
+            assertEquals("REWORK_REQUESTED", jdbcTemplate.queryForObject("SELECT status FROM gate_instances WHERE id = ?",
+                    String.class, gateId));
+            assertEquals("APPLIED", gatePayload(gateId).path("worker_commands").get(0).path("status").asText());
+            assertArrayEquals(frozenBytes, Files.readAllBytes(path));
+            String replay = requestRework.call().andExpect(status().isAccepted())
+                    .andReturn().getResponse().getContentAsString();
+            assertEquals(objectMapper.readTree(response).path("data"), objectMapper.readTree(replay).path("data"));
+            developer.setTeamRole(TeamRole.QA);
+            userRepository.save(developer);
+            requestRework.call().andExpect(status().isForbidden());
+            return;
+        }
+        var qa = createTeamUser("input-qa-" + UUID.randomUUID(), "test", TeamRole.QA,
+                ru.hgd.sdlc.domain.project.Project.DEFAULT_TEAM_ID);
+        mockMvc.perform(post("/api/gates/{gateId}/submit-input", gateId)
+                        .header("Authorization", "Bearer " + loginFresh(qa.getUsername(), "test"))
+                        .header("Idempotency-Key", UUID.randomUUID().toString())
+                        .contentType("application/json").content(submission.toString()))
+                .andExpect(status().isForbidden());
+        assertEquals(0, jdbcTemplate.queryForObject("SELECT count(*) FROM run_input_files WHERE gate_id = ?",
+                Integer.class, gateId));
+        assertNull(jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id = ?", UUID.class, runId));
+
         String key = UUID.randomUUID().toString();
         Callable<org.springframework.test.web.servlet.MvcResult> submitInput = () ->
                 mockMvc.perform(post("/api/gates/{gateId}/submit-input", gateId)
-                        .header("Authorization", "Bearer " + token).header("Idempotency-Key", key)
+                        .header("Authorization", "Bearer " + developerToken).header("Idempotency-Key", key)
                         .contentType("application/json").content(submission.toString())).andReturn();
         org.springframework.test.web.servlet.MvcResult first;
         org.springframework.test.web.servlet.MvcResult concurrent;
@@ -2237,6 +2325,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals(expectedSha, commands.get(0).path("files").get(0).path("expected_previous_sha").asText());
         submission.put("comment", "modified body");
         assertEquals(409, submitInput.call().getResponse().getStatus());
+        submission.remove("comment");
 
         var replacement = replaceOwnedInputWorker(worker);
         var pending = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
@@ -2253,10 +2342,17 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals("SUCCEEDED", jdbcTemplate.queryForObject("""
                 SELECT status FROM node_executions WHERE run_id = ? AND node_id = 'input'
                 """, String.class, runId));
+        var finalReplay = submitInput.call().getResponse();
+        assertEquals(202, finalReplay.getStatus());
+        assertEquals(receipt, objectMapper.readTree(finalReplay.getContentAsString()).path("data"));
+
+        developer.setTeamRole(TeamRole.QA);
+        userRepository.save(developer);
+        assertEquals(403, submitInput.call().getResponse().getStatus());
     }
 
     private enum InputGateScenario {
-        RUN_SCOPE, PROJECT_FILE, SKIPPED
+        RUN_SCOPE, PROJECT_FILE, SKIPPED, REWORK
     }
 
     @ParameterizedTest
@@ -3143,7 +3239,11 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     void ownedAiClarificationPreservesActiveTimeAndCompletesItsOriginalAttempt() throws Exception {
         flow = createOwnedAiFlow();
         var worker = registerWorker("worker-1", "compatible", 17);
-        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        var scheduleId = createSchedule();
+        var trigger = mockMvc.perform(post("/api/run-schedules/{scheduleId}/trigger", scheduleId)
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        UUID runId = UUID.fromString(objectMapper.readTree(trigger.getContentAsString()).path("data").path("last_run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
         var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
         var run = runRepository.findById(runId).orElseThrow();
@@ -3187,10 +3287,23 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 .put("expected_gate_version", ((Number) gate.get("resource_version")).longValue())
                 .put("request_id", UUID.randomUUID().toString());
         answer.putObject("answers").put("answer", "reuse the configuration");
-        mockMvc.perform(post("/api/gates/{gateId}/answer-clarification", gateId)
-                        .header("Authorization", "Bearer " + token)
-                        .contentType("application/json").content(answer.toString()))
-                .andExpect(status().isOk());
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var pending = new TransactionTemplate(transactions).execute(transaction -> {
+                jdbcTemplate.queryForObject("SELECT id FROM run_schedules WHERE id = ? FOR UPDATE", UUID.class, scheduleId);
+                var answering = pool.submit(() -> mockMvc.perform(post("/api/gates/{gateId}/answer-clarification", gateId)
+                                .header("Authorization", "Bearer " + token)
+                                .contentType("application/json").content(answer.toString()))
+                        .andExpect(status().isOk()));
+                await().atMost(Duration.ofSeconds(10)).until(() -> Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
+                        SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                            WHERE wait_event_type = 'Lock' AND query ILIKE '%run_schedules%')
+                        """, Boolean.class)));
+                assertEquals(runId, jdbcTemplate.queryForObject("SELECT id FROM runs WHERE id = ? FOR UPDATE NOWAIT",
+                        UUID.class, runId));
+                return answering;
+            });
+            pending.get(15, TimeUnit.SECONDS);
+        }
 
         var answered = queue.findOwnedRun(worker, runId).orElseThrow().fence();
         assertEquals(attempt.getId(), answered.attemptId());
