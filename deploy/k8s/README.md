@@ -31,7 +31,7 @@ kubectl --context "$ctx" -n "$ns" rollout status statefulset/postgres --timeout=
 
 Существующие `postgres-data` и `workspace` сохраняются. Worker монтирует `workspace` с прежним абсолютным путём `/tmp/workspace`. Остаточные поколения и внешние доказательства выхода хранятся на разных томах. Provisioner должен предоставить доступ на запись в workspace UID 10001. Том `hgsdlc-worker-evidence` подключается к worker только для чтения и доступен доверенному издателю подтверждений отдельно от pod приложения.
 
-Для `hgsdlc-worker-volume` используйте UUID из существующего `.hgsdlc-volume-id`. Для впервые подключаемого тома выделите UUID один раз. Несовпадение ID запрещает запуск worker.
+Для `hgsdlc-worker-volume` используйте UUID из существующего `.hgsdlc-volume-id`. Для впервые подключаемого тома выделите UUID один раз. Несовпадение ID запрещает запуск worker. Worker также сверяет независимую привязку из реестра с файлом в `.hgsdlc-workers/`. При обновлении сохраняйте этот каталог вместе с workspace. Для базы с уже применённой схемой v2 повторите команду `worker-v2-schema` перед запуском новой сборки.
 
 ```bash
 : "${WORKSPACE_VOLUME_ID:?Укажите UUID тома}"

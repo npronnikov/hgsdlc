@@ -18,7 +18,19 @@ final class WorkerSchemaMarkers {
     }
 
     static boolean schemaComplete(DataSource dataSource) {
-        return markerKeys(dataSource, true).containsAll(List.of(CUTOVER, SCHEMA));
+        if (!markerKeys(dataSource, true).containsAll(List.of(CUTOVER, SCHEMA))) {
+            return false;
+        }
+        try {
+            new JdbcTemplate(dataSource).queryForList("SELECT workspace_binding_id FROM run_workers WHERE 1=0");
+            return true;
+        } catch (BadSqlGrammarException failure) {
+            String state = failure.getSQLException().getSQLState();
+            if ("42703".equals(state) || "42S22".equals(state) || "42122".equals(state)) {
+                return false;
+            }
+            throw failure;
+        }
     }
 
     static boolean migrationStarted(DataSource dataSource) {

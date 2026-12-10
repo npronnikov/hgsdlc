@@ -72,8 +72,8 @@ class WorkerRuntimeConfiguration {
             WorkerRegistryRepository registry) {
         return new WorkerRegistrationSession(resources.processes().identity(), endpoint, resources.root().toString(),
                 executionProfile, registry, () -> 0,
-                () -> resources.lease().isHeld() && !resources.processes().isQuarantined(),
-                resources.processes()::previousWritersGone);
+                () -> resources.lease().verifyMountedVolume() && !resources.processes().isQuarantined(),
+                resources.processes()::previousWritersGone, resources.lease().workspaceBindingId());
     }
 
     @Bean

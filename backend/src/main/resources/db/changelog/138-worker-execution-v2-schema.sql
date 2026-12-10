@@ -48,6 +48,9 @@ ALTER TABLE runs ADD COLUMN pending_gate_id uuid REFERENCES gate_instances(id) O
 ALTER TABLE run_repositories ADD COLUMN push_expected_remote_sha varchar(64);
 --rollback ALTER TABLE run_repositories DROP COLUMN push_expected_remote_sha;
 
+--changeset hgd:138-bind-worker-workspace-postgresql dbms:postgresql
+ALTER TABLE run_workers ADD COLUMN workspace_binding_id uuid;
+
 --changeset hgd:138-create-run-worker-registry-h2 dbms:h2 context:@worker-v2-schema
 CREATE TABLE run_workers (
     worker_id varchar(160) PRIMARY KEY,
@@ -67,6 +70,9 @@ CREATE TABLE run_workers (
 );
 CREATE UNIQUE INDEX uq_worker_schedule_leader ON run_workers(schedule_leader_key);
 CREATE UNIQUE INDEX uq_worker_catalog_owner ON run_workers(catalog_owner_key);
+
+--changeset hgd:138-bind-worker-workspace-h2 dbms:h2 context:@worker-v2-schema
+ALTER TABLE run_workers ADD COLUMN workspace_binding_id uuid;
 
 --changeset hgd:138-add-run-worker-h2 dbms:h2 context:@worker-v2-schema
 ALTER TABLE runs ADD COLUMN worker_id varchar(160) NOT NULL REFERENCES run_workers(worker_id);

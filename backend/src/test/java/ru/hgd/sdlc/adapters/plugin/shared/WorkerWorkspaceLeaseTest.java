@@ -55,6 +55,28 @@ class WorkerWorkspaceLeaseTest {
     }
 
     @Test
+    void replacementRequiresTheOriginalVolumeAcrossLeases() throws IOException {
+        var mount = Files.createDirectory(volume.resolve("mounted"));
+        Files.writeString(mount.resolve(".hgsdlc-volume-id"), volumeId.toString());
+        UUID binding;
+        try (var first = WorkerWorkspaceLease.acquire(mount, volumeId, "worker-0")) {
+            binding = first.bindWorkspace(null, false);
+        }
+        try (var original = WorkerWorkspaceLease.acquire(mount, volumeId, "worker-0")) {
+            assertEquals(binding, original.bindWorkspace(binding, true));
+        }
+
+        Files.move(mount, volume.resolve("original"));
+        Files.createDirectory(mount);
+        // The init container can generate exactly this logical marker on a replacement volume.
+        Files.writeString(mount.resolve(".hgsdlc-volume-id"), volumeId.toString());
+        try (var replacement = WorkerWorkspaceLease.acquire(mount, volumeId, "worker-0")) {
+            assertThrows(IOException.class, () -> replacement.bindWorkspace(binding, true));
+            assertThrows(IOException.class, () -> replacement.bindWorkspace(null, true));
+        }
+    }
+
+    @Test
     void refusesAnUnmatchedMarkerOnTheSameRoot() throws IOException {
         try (var lease = WorkerWorkspaceLease.acquire(volume, volumeId, "worker-0")) {
             assertTrue(lease.verifyMountedVolume());

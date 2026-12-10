@@ -7,6 +7,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Regis
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 
 import java.net.URI;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
@@ -35,7 +36,14 @@ public class WorkerRegistrationSession {
     public WorkerRegistrationSession(Identity identity, URI endpoint, String workspaceRoot, String executionProfileKey,
             WorkerRegistryRepository registry, IntSupplier capacity, BooleanSupplier ownsWorkspace,
             BooleanSupplier previousWritersGone) {
-        this.configuration = new Registration(identity, endpoint, workspaceRoot, executionProfileKey, 0);
+        this(identity, endpoint, workspaceRoot, executionProfileKey, registry, capacity, ownsWorkspace,
+                previousWritersGone, null);
+    }
+
+    public WorkerRegistrationSession(Identity identity, URI endpoint, String workspaceRoot, String executionProfileKey,
+            WorkerRegistryRepository registry, IntSupplier capacity, BooleanSupplier ownsWorkspace,
+            BooleanSupplier previousWritersGone, UUID workspaceBindingId) {
+        this.configuration = new Registration(identity, endpoint, workspaceRoot, executionProfileKey, 0, workspaceBindingId);
         this.registry = registry;
         this.capacity = capacity;
         this.ownsWorkspace = ownsWorkspace;
@@ -59,13 +67,14 @@ public class WorkerRegistrationSession {
             throw new IllegalStateException("Registration requires exclusive ownership of the verified workspace");
         }
         var registration = new Registration(identity(), configuration.endpoint(), configuration.workspaceRoot(),
-                configuration.executionProfileKey(), capacity.getAsInt());
+                configuration.executionProfileKey(), capacity.getAsInt(), configuration.workspaceBindingId());
         if (!registry.insertStarting(registration)) {
             var current = registry.findByWorkerId(identity().workerId())
                     .orElseThrow(() -> new IllegalStateException("Worker registration disappeared"));
             var existing = current.registration();
             boolean sameStartingIncarnation = existing.identity().equals(identity()) && current.state() == State.STARTING
-                    && existing.workspaceRoot().equals(registration.workspaceRoot());
+                    && existing.workspaceRoot().equals(registration.workspaceRoot())
+                    && Objects.equals(existing.workspaceBindingId(), registration.workspaceBindingId());
             if (!sameStartingIncarnation && !registry.replaceStarting(registration, existing.identity().incarnationId())) {
                 throw new IllegalStateException("Worker registration changed or belongs to a different workspace");
             }

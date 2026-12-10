@@ -18,6 +18,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.PreviousWriterFence;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRecycle;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 
@@ -49,11 +50,14 @@ class WorkerProcessConfiguration {
             @Value("${hgsdlc.worker.previous-writer-proof-directory:}") String proofDirectory,
             @Value("${hgsdlc.worker.startup-binding-required:false}") boolean startupBindingRequired,
             @Value("${hgsdlc.worker.startup-binding-pod-uid:}") String startupBindingPodUid,
-            ObjectMapper mapper, Environment environment) throws IOException, InterruptedException {
+            ObjectMapper mapper, Environment environment, WorkerRegistryRepository registry) throws IOException, InterruptedException {
         var identity = new Identity(workerId, UUID.randomUUID());
         var root = Path.of(workspaceRoot).toRealPath();
         var lease = WorkerWorkspaceLease.acquire(root, volumeId, identity.workerId());
         try {
+            var incumbent = registry.findByWorkerId(workerId).orElse(null);
+            UUID expectedBinding = incumbent == null ? null : incumbent.registration().workspaceBindingId();
+            lease.bindWorkspace(expectedBinding, incumbent != null);
             var tickets = new LaunchTicketStore(lease.launchDirectory(), volumeId, identity.workerId(), mapper);
             var recycle = Platform.isLinux() && delegatedCgroup.isBlank() ? new WorkerRecycle() : null;
             Path proof = proofDirectory.isBlank() ? null : Path.of(proofDirectory).toAbsolutePath().normalize();

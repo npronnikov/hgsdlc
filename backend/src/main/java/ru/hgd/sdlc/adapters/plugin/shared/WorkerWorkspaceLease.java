@@ -3,12 +3,14 @@ package ru.hgd.sdlc.adapters.plugin.shared;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Objects;
@@ -29,6 +31,7 @@ public final class WorkerWorkspaceLease implements AutoCloseable {
     private final Path lockPath;
     private final FileChannel channel;
     private final FileLock lock;
+    private UUID workspaceBindingId;
 
     private WorkerWorkspaceLease(Path volume, UUID volumeId, Object volumeKey, Object lockKey, Path lockPath,
             FileChannel channel, FileLock lock) {
@@ -86,6 +89,71 @@ public final class WorkerWorkspaceLease implements AutoCloseable {
         }
     }
 
+    /** Bind this worker's physical workspace once, independently of the configured volume UUID. */
+    public UUID bindWorkspace(UUID expected, boolean registered) throws IOException {
+        if (!verifyMountedVolume()) {
+            throw new IOException("Worker workspace changed before binding");
+        }
+        Path marker = workspaceBindingPath();
+        if (expected == null) {
+            // A pre-binding registration can adopt its original volume, where the old runtime
+            // already created the launch store. Refuse an empty replacement before creating it.
+            if (registered && !Files.isDirectory(launchDirectory(), LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Registered worker workspace is missing its original launch store");
+            }
+            if (Files.notExists(marker, LinkOption.NOFOLLOW_LINKS)) {
+                publishWorkspaceBinding(marker, UUID.randomUUID());
+            }
+        }
+        UUID actual = readWorkspaceBinding(marker);
+        if (expected != null && !expected.equals(actual)) {
+            throw new IOException("Worker workspace binding differs from the registered volume");
+        }
+        // A previous attempt may have renamed the file just before losing its directory fsync.
+        if (expected == null) {
+            try (var parent = FileChannel.open(marker.getParent(), StandardOpenOption.READ)) {
+                parent.force(true);
+            }
+        }
+        workspaceBindingId = actual;
+        return actual;
+    }
+
+    public UUID workspaceBindingId() {
+        return workspaceBindingId;
+    }
+
+    private Path workspaceBindingPath() {
+        return lockPath.resolveSibling("volume-binding");
+    }
+
+    private static UUID readWorkspaceBinding(Path marker) throws IOException {
+        try (var input = Files.newInputStream(marker, LinkOption.NOFOLLOW_LINKS)) {
+            String value = new String(input.readNBytes(64), UTF_8).trim();
+            UUID identity = UUID.fromString(value);
+            if (identity.toString().equals(value)) {
+                return identity;
+            }
+        } catch (IllegalArgumentException invalid) {
+            throw new IOException("Invalid worker workspace binding", invalid);
+        }
+        throw new IOException("Invalid worker workspace binding");
+    }
+
+    private static void publishWorkspaceBinding(Path marker, UUID identity) throws IOException {
+        Path pending = Files.createTempFile(marker.getParent(), ".volume-binding-", ".tmp");
+        try {
+            var bytes = ByteBuffer.wrap(identity.toString().getBytes(UTF_8));
+            try (var file = FileChannel.open(pending, StandardOpenOption.WRITE)) {
+                while (bytes.hasRemaining()) file.write(bytes);
+                file.force(true);
+            }
+            Files.move(pending, marker, StandardCopyOption.ATOMIC_MOVE);
+        } finally {
+            Files.deleteIfExists(pending);
+        }
+    }
+
     public boolean isHeld() {
         return lock.isValid();
     }
@@ -98,7 +166,8 @@ public final class WorkerWorkspaceLease implements AutoCloseable {
                 return false;
             }
             verifyVolume(volume, volumeId);
-            return isHeld() && volumeKey.equals(identityOf(volume));
+            return isHeld() && volumeKey.equals(identityOf(volume))
+                    && (workspaceBindingId == null || workspaceBindingId.equals(readWorkspaceBinding(workspaceBindingPath())));
         } catch (IOException unavailable) {
             return false;
         }

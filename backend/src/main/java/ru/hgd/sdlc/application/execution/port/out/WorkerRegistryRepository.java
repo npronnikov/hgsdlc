@@ -24,7 +24,12 @@ public interface WorkerRegistryRepository {
     }
 
     record Registration(Identity identity, URI endpoint, String workspaceRoot, String executionProfileKey,
-                        int capacity) {
+                        int capacity, UUID workspaceBindingId) {
+        public Registration(Identity identity, URI endpoint, String workspaceRoot, String executionProfileKey,
+                int capacity) {
+            this(identity, endpoint, workspaceRoot, executionProfileKey, capacity, null);
+        }
+
         public Registration {
             Objects.requireNonNull(identity, "worker identity");
             Objects.requireNonNull(endpoint, "worker endpoint");

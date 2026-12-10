@@ -18,6 +18,10 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.persistence.externalgate.EncryptedDbSecretStore;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateSecretRepository;
+import ru.hgd.sdlc.application.execution.CatalogContentResolver;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
+import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.externalgate.ExternalGateSecretEntity;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
@@ -203,6 +207,103 @@ class WorkerExecutionV2MigrationPostgresTest {
         assertThat(setting(jdbc, CUTOVER_SETTING)).isEmpty();
         assertThat(setting(jdbc, SCHEMA_SETTING)).isEmpty();
         assertUnlocked(jdbc);
+    }
+
+    @Test
+    void schemaAndReceiptCommitTogetherWhenLiquibaseCannotRecordTheChange() throws Exception {
+        var ds = database("lost_schema_receipt");
+        migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
+        var jdbc = new JdbcTemplate(ds);
+        jdbc.execute("""
+                CREATE FUNCTION fail_schema_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF NEW.id = '138-create-workspace-cleanup-jobs' THEN
+                        RAISE EXCEPTION 'fixture refused cleanup table receipt';
+                    END IF;
+                    RETURN NEW;
+                END; $$;
+                CREATE TRIGGER reject_schema_receipt BEFORE INSERT ON databasechangelog
+                FOR EACH ROW EXECUTE FUNCTION fail_schema_receipt();
+                """);
+
+        assertThatThrownBy(() -> migrateSchemaCommand(ds)).hasStackTraceContaining("fixture refused cleanup table receipt");
+
+        assertThat(tableNames(jdbc)).doesNotContain("workspace_cleanup_jobs");
+        assertThat(setting(jdbc, SCHEMA_SETTING)).isEmpty();
+        assertUnlocked(jdbc);
+        jdbc.execute("DROP TRIGGER reject_schema_receipt ON databasechangelog");
+
+        migrateSchemaCommand(ds);
+        assertV2Schema(jdbc, "0");
+        assertUnlocked(jdbc);
+    }
+
+    @Test
+    void schemaResumesAnOldCommittedCleanupChangesetOnlyIfItMatches() throws Exception {
+        var ds = database("orphan_schema_ddl");
+        migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
+        var jdbc = new JdbcTemplate(ds);
+        migrate(ds, V2, new Contexts(SCHEMA_CONTEXT));
+        jdbc.execute("""
+                DELETE FROM databasechangelog WHERE author='hgd' AND id='138-create-workspace-cleanup-jobs';
+                DELETE FROM system_settings WHERE setting_key='_internal.worker_execution_v2_schema';
+                DELETE FROM databasechangelog WHERE author='hgd' AND id='138-mark-worker-execution-v2-schema';
+                ALTER TABLE workspace_cleanup_jobs DROP CONSTRAINT workspace_cleanup_jobs_target_key_check;
+                """);
+
+        assertThatThrownBy(() -> migrateSchemaCommand(ds)).hasStackTraceContaining("already exists");
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM databasechangelog WHERE id='138-create-workspace-cleanup-jobs'
+                """, Integer.class)).isZero();
+        assertThat(setting(jdbc, SCHEMA_SETTING)).isEmpty();
+
+        jdbc.execute("""
+                ALTER TABLE workspace_cleanup_jobs ADD CONSTRAINT workspace_cleanup_jobs_target_key_check
+                    CHECK (length(target_key) > 0)
+                """);
+        migrateSchemaCommand(ds);
+        assertV2Schema(jdbc, "0");
+        assertUnlocked(jdbc);
+    }
+
+    @Test
+    void schemaRestoresOnlyMissingChecksumsForLegacyPublishedFlows() throws Exception {
+        var ds = database("legacy_flow_checksum");
+        migrate(ds, MASTER, new Contexts());
+        var jdbc = new JdbcTemplate(ds);
+        seed(ds, jdbc);
+        String yaml = "id: legacy-fixture\ntitle: Архивный Flow ✅";
+        jdbc.update("""
+                INSERT INTO flows(id,flow_id,version,canonical_name,status,title,start_node_id,flow_yaml,
+                    saved_by,saved_at,coding_agent,publication_status,scope)
+                VALUES (?,'legacy-fixture','1.0','legacy-fixture@1.0','PUBLISHED','Legacy Flow','build',?,
+                    'migration-test',now(),'codex','PUBLISHED','team')
+                """, UUID.randomUUID(), yaml);
+
+        migrate(ds, CUTOVER, new Contexts(CUTOVER_CONTEXT));
+        migrateSchemaCommand(ds);
+
+        String checksum = jdbc.queryForObject("SELECT checksum FROM flows WHERE canonical_name='legacy-fixture@1.0'",
+                String.class);
+        assertThat(checksum).isEqualTo("sha256:" + ChecksumUtil.sha256(yaml));
+        var oldFlow = new FlowVersion();
+        oldFlow.setCanonicalName("legacy-fixture@1.0");
+        oldFlow.setStatus(FlowStatus.PUBLISHED);
+        oldFlow.setFlowYaml(yaml);
+        oldFlow.setChecksum(checksum);
+        assertThat(new CatalogContentResolver(null, null, null).resolveRuntimeFlowYaml(oldFlow)).isEqualTo(yaml);
+        assertThat(jdbc.queryForObject("SELECT checksum FROM flows WHERE canonical_name='fixture-flow@2.0'",
+                String.class)).isNull();
+        assertThatThrownBy(() -> jdbc.update("UPDATE flows SET flow_yaml='changed' WHERE canonical_name='legacy-fixture@1.0'"))
+                .hasMessageContaining("Cannot update published");
+    }
+
+    private void migrateSchemaCommand(DriverManagerDataSource ds) {
+        HgdSdlcApplication.main(new String[] {
+                "--hgsdlc.schema-migrate-only=true", "--hgsdlc.schema-target=worker-v2-schema",
+                "--spring.datasource.url=" + ds.getUrl(), "--spring.datasource.username=" + ds.getUsername(),
+                "--spring.datasource.password=" + ds.getPassword()
+        });
     }
 
     private DriverManagerDataSource database(String suffix) {
@@ -405,6 +506,7 @@ class WorkerExecutionV2MigrationPostgresTest {
                 "run_workers.workspace_root:text:NO", "run_workers.execution_profile_key:varchar:NO:255",
                 "run_workers.settings_applied_revision:int8:NO", "run_workers.schedule_leader:bool:NO",
                 "run_workers.catalog_owner:bool:NO", "run_workers.settings_apply_json:text:YES",
+                "run_workers.workspace_binding_id:uuid:YES",
                 "run_input_files.run_id:uuid:NO", "run_input_files.source_id:uuid:NO", "run_input_files.file_no:int4:NO",
                 "run_input_files.gate_id:uuid:YES", "run_input_files.file_name:varchar:NO:1024", "run_input_files.content:bytea:NO",
                 "workspace_cleanup_jobs.worker_id:varchar:NO:160", "workspace_cleanup_jobs.target_kind:varchar:NO:32",

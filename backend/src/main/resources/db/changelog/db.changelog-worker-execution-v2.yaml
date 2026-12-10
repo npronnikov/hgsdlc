@@ -9,4 +9,6 @@ databaseChangeLog:
   - include:
       file: db/changelog/db.changelog-worker-execution-v2-cutover.yaml
   - include:
+      file: db/changelog/141-worker-execution-v2-compatibility.sql
+  - include:
       file: db/changelog/138-worker-execution-v2-schema.sql

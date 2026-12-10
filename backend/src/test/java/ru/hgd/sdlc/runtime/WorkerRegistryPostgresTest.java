@@ -102,12 +102,29 @@ class WorkerRegistryPostgresTest {
                 WHERE table_schema = 'public' AND table_name = 'run_workers'
                 """, String.class)).containsExactlyInAnyOrder("worker_id", "incarnation_id", "endpoint_uri",
                 "state", "last_heartbeat_at", "capacity", "workspace_root", "execution_profile_key",
-                "settings_applied_revision", "schedule_leader", "catalog_owner", "settings_apply_json");
+                "settings_applied_revision", "schedule_leader", "catalog_owner", "settings_apply_json", "workspace_binding_id");
         assertThat(jdbc.queryForList("SELECT tablename FROM pg_tables WHERE schemaname = 'public'", String.class))
                 .containsExactlyInAnyOrder("run_workers", "idempotency_keys", "databasechangelog", "databasechangeloglock");
         assertThatThrownBy(() -> insert("wrong-state", "ONLINE", 1)).isInstanceOf(DataIntegrityViolationException.class);
         assertThatThrownBy(() -> insert("negative-capacity", "STARTING", -1))
                 .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void replacementRetainsTheOriginalWorkspaceBinding() {
+        var original = new Identity("worker-0", UUID.randomUUID());
+        var next = new Identity(original.workerId(), UUID.randomUUID());
+        var endpoint = URI.create("http://worker-0:8080");
+        var binding = UUID.randomUUID();
+        assertThat(registry.insertStarting(new Registration(original, endpoint, "/workspace", "qwen", 1, binding))).isTrue();
+        assertThat(registry.replaceStarting(new Registration(next, endpoint, "/workspace", "qwen", 1, UUID.randomUUID()),
+                original.incarnationId())).isFalse();
+        assertThat(registry.replaceStarting(new Registration(next, endpoint, "/workspace", "qwen", 1),
+                original.incarnationId())).isFalse();
+        assertThat(registry.replaceStarting(new Registration(next, endpoint, "/workspace", "qwen", 1, binding),
+                original.incarnationId())).isTrue();
+        assertThat(registry.findByWorkerId(original.workerId()).orElseThrow().registration().workspaceBindingId())
+                .isEqualTo(binding);
     }
 
     @Test

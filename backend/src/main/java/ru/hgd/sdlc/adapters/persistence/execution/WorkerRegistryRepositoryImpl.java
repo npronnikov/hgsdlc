@@ -44,9 +44,9 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     public boolean insertStarting(Registration registration) {
         return jdbc.update("""
                 INSERT INTO run_workers (worker_id, incarnation_id, endpoint_uri, state, last_heartbeat_at,
-                    capacity, workspace_root, execution_profile_key)
+                    capacity, workspace_root, execution_profile_key, workspace_binding_id)
                 VALUES (:workerId, :incarnationId, :endpoint, 'STARTING', clock_timestamp(),
-                    :capacity, :workspaceRoot, :profile)
+                    :capacity, :workspaceRoot, :profile, :workspaceBindingId)
                 ON CONFLICT (worker_id) DO NOTHING
                 """, parameters(registration)) == 1;
     }
@@ -57,9 +57,10 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                 UPDATE run_workers SET incarnation_id = :incarnationId, endpoint_uri = :endpoint,
                     state = 'STARTING', last_heartbeat_at = clock_timestamp(), capacity = :capacity,
                     execution_profile_key = :profile, settings_applied_revision = -1, settings_apply_json = NULL,
-                    schedule_leader = false
+                    schedule_leader = false, workspace_binding_id = coalesce(workspace_binding_id, :workspaceBindingId)
                 WHERE worker_id = :workerId AND incarnation_id = :expectedIncarnationId
                     AND incarnation_id <> :incarnationId AND workspace_root = :workspaceRoot
+                    AND (workspace_binding_id IS NULL OR workspace_binding_id = :workspaceBindingId)
                 """, parameters(registration).addValue("expectedIncarnationId", expectedIncarnationId)) == 1;
     }
 
@@ -306,13 +307,14 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     @Override
     public Optional<Registration> findReadyCatalogOwner(Duration timeout) {
         return jdbc.query("""
-                SELECT worker_id, incarnation_id, endpoint_uri, workspace_root, execution_profile_key, capacity
+                SELECT worker_id, incarnation_id, endpoint_uri, workspace_root, execution_profile_key, capacity, workspace_binding_id
                 FROM run_workers WHERE catalog_owner AND state = 'READY'
                     AND last_heartbeat_at > clock_timestamp() - (:timeoutMillis * interval '1 millisecond')
                 """, Map.of("timeoutMillis", timeoutMillis(timeout)), (row, index) -> new Registration(
                 new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class)),
                 URI.create(row.getString("endpoint_uri")), row.getString("workspace_root"),
-                row.getString("execution_profile_key"), row.getInt("capacity"))).stream().findFirst();
+                row.getString("execution_profile_key"), row.getInt("capacity"),
+                row.getObject("workspace_binding_id", UUID.class))).stream().findFirst();
     }
 
     @Override
@@ -320,12 +322,13 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
         return jdbc.query("""
                 SELECT worker_id, incarnation_id, endpoint_uri, workspace_root, execution_profile_key,
                     capacity, state, last_heartbeat_at, settings_applied_revision, schedule_leader,
-                    catalog_owner, settings_apply_json
+                    catalog_owner, settings_apply_json, workspace_binding_id
                 FROM run_workers WHERE worker_id = :workerId
                 """, Map.of("workerId", workerId), (row, index) -> {
             var identity = new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class));
             var registration = new Registration(identity, URI.create(row.getString("endpoint_uri")),
-                    row.getString("workspace_root"), row.getString("execution_profile_key"), row.getInt("capacity"));
+                    row.getString("workspace_root"), row.getString("execution_profile_key"), row.getInt("capacity"),
+                    row.getObject("workspace_binding_id", UUID.class));
             return new Entry(registration, State.valueOf(row.getString("state")),
                     row.getObject("last_heartbeat_at", OffsetDateTime.class).toInstant(),
                     row.getLong("settings_applied_revision"), row.getBoolean("schedule_leader"),
@@ -346,7 +349,8 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                 .addValue("endpoint", registration.endpoint().toString())
                 .addValue("workspaceRoot", registration.workspaceRoot())
                 .addValue("profile", registration.executionProfileKey())
-                .addValue("capacity", registration.capacity());
+                .addValue("capacity", registration.capacity())
+                .addValue("workspaceBindingId", registration.workspaceBindingId(), java.sql.Types.OTHER);
     }
 
     private MapSqlParameterSource parameters(Identity identity) {

@@ -1,7 +1,16 @@
 package ru.hgd.sdlc.bootstrap;
 
+import liquibase.change.Change;
+import liquibase.changelog.ChangeSet;
+import liquibase.changelog.DatabaseChangeLog;
+import liquibase.database.Database;
+import liquibase.database.core.PostgresDatabase;
+import liquibase.exception.DatabaseException;
 import liquibase.exception.LiquibaseException;
+import liquibase.database.jvm.JdbcConnection;
 import liquibase.integration.spring.SpringLiquibase;
+import liquibase.resource.ResourceAccessor;
+import liquibase.sql.visitor.SqlVisitor;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
@@ -11,6 +20,8 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 
 import javax.sql.DataSource;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.List;
 
 @ImportAutoConfiguration(DataSourceAutoConfiguration.class)
@@ -22,6 +33,101 @@ class WorkerSchemaMigration {
     static final String SCHEMA = "worker-v2-schema";
     static final String CUTOVER_CHANGELOG = "db.changelog-worker-execution-v2-cutover.yaml";
     static final String SCHEMA_CHANGELOG = "db.changelog-worker-execution-v2.yaml";
+
+    private static final class AtomicSchemaLiquibase extends SpringLiquibase {
+        @Override
+        protected Database createDatabase(Connection connection, ResourceAccessor resources) throws DatabaseException {
+            var database = super.createDatabase(connection, resources);
+            if (!(database instanceof PostgresDatabase)) {
+                return database;
+            }
+            var postgres = new AtomicSchemaDatabase();
+            postgres.setConnection(database.getConnection());
+            postgres.setDefaultSchemaName(database.getDefaultSchemaName());
+            postgres.setLiquibaseSchemaName(database.getLiquibaseSchemaName());
+            postgres.setLiquibaseTablespaceName(database.getLiquibaseTablespaceName());
+            postgres.setDatabaseChangeLogTableName(database.getDatabaseChangeLogTableName());
+            postgres.setDatabaseChangeLogLockTableName(database.getDatabaseChangeLogLockTableName());
+            return postgres;
+        }
+    }
+
+    /** Liquibase 4.27 commits a transactional changeset before recording it. Keep DB2 and its receipt together. */
+    private static final class AtomicSchemaDatabase extends PostgresDatabase {
+        private boolean awaitingReceipt;
+
+        @Override
+        public void executeStatements(Change change, DatabaseChangeLog changelog, List<SqlVisitor> visitors)
+                throws LiquibaseException {
+            var set = change.getChangeSet();
+            if (set.isRunInTransaction() && (set.getFilePath().endsWith("/138-worker-execution-v2-schema.sql")
+                    || set.getFilePath().endsWith("/141-worker-execution-v2-compatibility.sql"))) {
+                awaitingReceipt = true;
+            }
+            // A pre-fix DB2 could leave this table committed without its history row.
+            if (!"138-create-workspace-cleanup-jobs".equals(set.getId()) || !hasExactCleanupTable()) {
+                super.executeStatements(change, changelog, visitors);
+            }
+        }
+
+        private boolean hasExactCleanupTable() throws DatabaseException {
+            var connection = ((JdbcConnection) getConnection()).getUnderlyingConnection();
+            try (var statement = connection.createStatement();
+                    var result = statement.executeQuery("""
+                            SELECT c.relkind='r' AND c.relpersistence='p' AND NOT c.relrowsecurity
+                                AND (SELECT array_agg(attname || ':' || format_type(atttypid, atttypmod) || ':'
+                                        || attnotnull::text ORDER BY attnum)
+                                     FROM pg_attribute WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped
+                                         AND NOT atthasdef) = ARRAY['worker_id:character varying(160):true',
+                                        'target_kind:character varying(32):true', 'target_key:character varying(512):true',
+                                        'path:text:true', 'last_error:text:false']
+                                AND (SELECT array_agg(pg_get_constraintdef(oid, true) ORDER BY contype, conname)
+                                     FROM pg_constraint WHERE conrelid=c.oid AND convalidated) = ARRAY[
+                                        'CHECK (length(target_key::text) > 0)',
+                                        'CHECK (target_kind::text = ANY (ARRAY[''RUN''::character varying, ''BENCHMARK_EVIDENCE''::character varying, ''ASSISTANT_CONVERSATION''::character varying, ''CATALOG_MIRROR''::character varying]::text[]))',
+                                        'FOREIGN KEY (worker_id) REFERENCES run_workers(worker_id)',
+                                        'PRIMARY KEY (worker_id, target_kind, target_key)']
+                                AND (SELECT count(*) FROM pg_constraint WHERE conrelid=c.oid) = 4
+                                AND (SELECT count(*) FROM pg_attribute WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped) = 5
+                            FROM pg_class c WHERE c.oid=to_regclass('workspace_cleanup_jobs')
+                            """)) {
+                return result.next() && result.getBoolean(1);
+            } catch (SQLException failure) {
+                throw new DatabaseException("Could not verify the existing workspace cleanup table", failure);
+            }
+        }
+
+        @Override
+        public void commit() throws DatabaseException {
+            if (!awaitingReceipt) {
+                super.commit();
+            }
+        }
+
+        @Override
+        public void rollback() throws DatabaseException {
+            awaitingReceipt = false;
+            super.rollback();
+        }
+
+        @Override
+        public void markChangeSetExecStatus(ChangeSet set, ChangeSet.ExecType execType) throws DatabaseException {
+            boolean atomic = awaitingReceipt;
+            awaitingReceipt = false;
+            try {
+                super.markChangeSetExecStatus(set, execType);
+            } catch (DatabaseException failure) {
+                if (atomic) {
+                    try {
+                        rollback();
+                    } catch (DatabaseException rollbackFailure) {
+                        failure.addSuppressed(rollbackFailure);
+                    }
+                }
+                throw failure;
+            }
+        }
+    }
 
     static boolean requested(ApplicationArguments arguments) {
         var mode = arguments.getOptionValues(MODE);
@@ -50,7 +156,7 @@ class WorkerSchemaMigration {
                 throw new IllegalStateException("worker-v2-cutover must complete before worker-v2-schema");
             }
             var properties = context.getBean(LiquibaseProperties.class);
-            var liquibase = new SpringLiquibase();
+            var liquibase = SCHEMA.equals(target) ? new AtomicSchemaLiquibase() : new SpringLiquibase();
             liquibase.setResourceLoader(context);
             liquibase.setDataSource(dataSource);
             liquibase.setChangeLog("classpath:db/changelog/" + (CUTOVER.equals(target) ? CUTOVER_CHANGELOG : SCHEMA_CHANGELOG));
