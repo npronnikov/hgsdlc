@@ -54,6 +54,8 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -140,10 +142,7 @@ class WorkerBenchmarkPostgresTest {
         when(baskets.get(basketId)).thenReturn(new BenchmarkBasketService.Basket(basketId, project, "reference@1",
                 List.of("api"), 0, List.of(new BenchmarkBasketService.BasketCase(basketCase, source,
                         "test", "HEALTHY", null, Instant.now()))));
-        when(baskets.health(source, List.of("api"))).thenAnswer(call -> {
-            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
-            return new BenchmarkBasketService.Health(Instant.now(), "HEALTHY", null, Map.of());
-        });
+        mockHealthySource(source, new Identity(workerId, incarnation));
         when(runs.findByIdForUpdate(source)).thenReturn(Optional.of(sourceRun()));
         when(runs.findById(source)).thenReturn(Optional.of(sourceRun()));
         when(worker.identity()).thenReturn(new Identity(workerId, incarnation));
@@ -169,13 +168,13 @@ class WorkerBenchmarkPostgresTest {
     }
 
     @Test
-    void foreignCaseRollsBackTheEarlierLocalCaseAndTheWholeBenchmarkLaunch() {
+    void anUnavailableSecondOwnerPreventsAnyCaseAdmission() {
         var foreign = UUID.randomUUID();
         var foreignOwner = "other-" + incarnation;
         jdbc.update("""
                 INSERT INTO run_workers(worker_id,incarnation_id,endpoint_uri,state,last_heartbeat_at,capacity,
                     workspace_root,execution_profile_key,settings_applied_revision)
-                VALUES (?,?,'http://other.invalid','READY',now(),4,'/foreign/workspace','local',0)
+                VALUES (?,?,'http://other.invalid','UNREACHABLE',now(),4,'/foreign/workspace','local',0)
                 """, foreignOwner, UUID.randomUUID());
         jdbc.update("""
                 INSERT INTO runs(id,project_id,target_branch,flow_canonical_name,flow_snapshot_json,status,
@@ -193,20 +192,63 @@ class WorkerBenchmarkPostgresTest {
         assertThatThrownBy(() -> launch(service))
                 .isInstanceOf(RunWorkerUnavailableException.class);
         assertNoLaunch();
-        verify(baskets).health(source, List.of("api"));
-        verify(baskets, times(0)).health(foreign, List.of("api"));
+        verify(baskets).checkSource(any(RunEntity.class), eq(List.of("api")),
+                eq(new Identity(workerId, incarnation)), isNull());
+        verify(baskets, times(1)).checkSource(any(), any(), any(), any());
         verifyNoInteractions(processes);
     }
 
     @Test
-    void splitApiCannotProbeTheSourceOrCreateADraft() {
+    void splitLaunchKeepsEachCaseOnItsOwnWorker() {
+        var secondSource = UUID.randomUUID();
+        var secondCase = UUID.randomUUID();
+        var secondWorker = "second-" + incarnation;
+        var secondIdentity = new Identity(secondWorker, UUID.randomUUID());
+        jdbc.update("""
+                INSERT INTO run_workers(worker_id,incarnation_id,endpoint_uri,state,last_heartbeat_at,capacity,
+                    workspace_root,execution_profile_key,settings_applied_revision)
+                VALUES (?,?,'http://second.invalid','READY',now(),4,'/second/workspace','local',0)
+                """, secondWorker, secondIdentity.incarnationId());
+        jdbc.update("""
+                INSERT INTO runs(id,project_id,target_branch,flow_canonical_name,flow_snapshot_json,status,
+                    current_node_id,feature_request,created_by,created_at,work_branch,gate_mode,launch_source,worker_id)
+                VALUES (?,?,'main','reference@1','{}','COMPLETED','done','test','actor',now(),?,
+                    'REQUIRE_ALL_GATES','RUN_CONSOLE',?)
+                """, secondSource, project, "bench-" + secondSource, secondWorker);
+        jdbc.update("""
+                INSERT INTO benchmark_basket_cases(id,basket_id,source_run_id,source_run_uuid,source_snapshot_hash,
+                    source_manifest_json,feature_request,checked_at,health_status,created_at)
+                VALUES (?,?,?,?,repeat('b',64),'{}','second',now(),'HEALTHY',now())
+                """, secondCase, basketId, secondSource, secondSource);
+        var original = baskets.get(basketId);
+        when(baskets.get(basketId)).thenReturn(new BenchmarkBasketService.Basket(basketId, project, "reference@1",
+                List.of("api"), 0, List.of(original.cases().getFirst(),
+                        new BenchmarkBasketService.BasketCase(secondCase, secondSource,
+                                "second", "HEALTHY", null, Instant.now()))));
+        var second = RunEntity.builder().id(secondSource).status(RunStatus.COMPLETED).flowSnapshotJson("{}").build();
+        when(runs.findById(secondSource)).thenReturn(Optional.of(second));
+        when(runs.findByIdForUpdate(secondSource)).thenReturn(Optional.of(second));
+        mockHealthySource(secondSource, secondIdentity);
         var service = service();
         service.setCaseOwnership(ownership(false));
 
-        assertThatThrownBy(() -> launch(service))
+        var created = launch(service);
+
+        assertThat(jdbc.queryForList("""
+                SELECT worker_id FROM benchmark_run_cases WHERE benchmark_run_id=? ORDER BY ordinal
+                """, String.class, created.id())).containsExactly(workerId, secondWorker);
+        verifyNoInteractions(processes);
+    }
+
+    @Test
+    void apiWithoutAnOwnerTransportCannotProbeTheLocalWorkspace() {
+        var service = new BenchmarkBasketService(jdbc, runs, mock(RunRepositoryRepository.class), paths(),
+                new ObjectMapper());
+        service.setCaseOwnership(ownership(false));
+
+        assertThatThrownBy(() -> service.health(source, List.of("api")))
                 .isInstanceOf(RunWorkerUnavailableException.class);
-        assertNoLaunch();
-        verifyNoInteractions(baskets, processes);
+        verifyNoInteractions(processes);
     }
 
     @Test
@@ -241,21 +283,30 @@ class WorkerBenchmarkPostgresTest {
     @Test
     void restartBetweenInspectionAndAdmissionDoesNotCreateACase() {
         var service = service();
-        var prepared = service.prepareOwnedCases(basketId, 0, config());
+        var prepared = service.prepareOwnedCases(basketId, 0, config(), null);
         jdbc.update("UPDATE run_workers SET incarnation_id=? WHERE worker_id=?", UUID.randomUUID(), workerId);
 
         assertThatThrownBy(() -> commitLaunch(service, prepared)).isInstanceOf(RunWorkerUnavailableException.class);
         assertNoLaunch();
     }
 
+    private void mockHealthySource(UUID runId, Identity identity) {
+        when(baskets.checkSource(any(RunEntity.class), eq(List.of("api")), eq(identity), isNull()))
+                .thenAnswer(call -> {
+                    assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+                    assertThat(call.<RunEntity>getArgument(0).getId()).isEqualTo(runId);
+                    return new BenchmarkBasketService.Health(Instant.now(), "HEALTHY", null, Map.of());
+                });
+    }
+
     private BenchmarkRunService.RunView launch(BenchmarkRunService service) {
-        return commitLaunch(service, service.prepareOwnedCases(basketId, 0, config()));
+        return commitLaunch(service, service.prepareOwnedCases(basketId, 0, config(), null));
     }
 
     private BenchmarkRunService.RunView commitLaunch(BenchmarkRunService service,
             BenchmarkRunService.PreparedCases prepared) {
         return transaction.execute(status -> {
-            service.lockPreparedOwner(prepared);
+            service.lockPreparedOwners(prepared);
             return service.launch(benchmark, 0, config(), "actor", prepared);
         });
     }

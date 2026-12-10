@@ -14,6 +14,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Repository
@@ -165,6 +166,25 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                     AND settings_apply_json IS DISTINCT FROM :quarantineMarker
                 FOR SHARE
                 """, parameters(identity), String.class).isEmpty();
+    }
+
+    @Override
+    public boolean lockReadyIncarnations(Set<Identity> identities) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Incarnation check requires a transaction");
+        }
+        if (identities.isEmpty()) {
+            return true;
+        }
+        var workers = identities.stream().map(Identity::workerId).distinct().toList();
+        var locked = jdbc.query("""
+                SELECT worker_id, incarnation_id FROM run_workers
+                WHERE worker_id IN (:workers) AND state = 'READY'
+                    AND settings_apply_json IS DISTINCT FROM :quarantineMarker
+                ORDER BY worker_id FOR SHARE
+                """, Map.of("workers", workers, "quarantineMarker", QUARANTINE_MARKER),
+                (row, index) -> new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class)));
+        return Set.copyOf(locked).equals(identities);
     }
 
     @Override

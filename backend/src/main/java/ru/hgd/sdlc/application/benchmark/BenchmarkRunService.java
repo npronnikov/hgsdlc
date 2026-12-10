@@ -29,6 +29,7 @@ import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.LinkedHashMap;
@@ -36,6 +37,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -125,37 +127,38 @@ public class BenchmarkRunService {
         judgeDefaults.schema(request.additionalSchemaJson());
     }
 
-    record PreparedCases(UUID basketId, long basketVersion, Identity owner, Map<UUID, PreparedCase> cases) {}
+    record PreparedCases(UUID basketId, long basketVersion, Map<UUID, PreparedCase> cases) {}
 
-    private record PreparedCase(UUID sourceId, long sourceVersion, String manifest, Instant checkedAt) {}
+    private record PreparedCase(UUID sourceId, long sourceVersion, Identity owner, String manifest, Instant checkedAt) {}
 
     boolean usesOwnedCases() {
         return ownership != null;
     }
 
-    PreparedCases prepareOwnedCases(UUID basketId, long expectedBasketVersion, DraftRequest request) {
-        Identity owner = ownership.requireLocalWorker();
+    PreparedCases prepareOwnedCases(UUID basketId, long expectedBasketVersion, DraftRequest request,
+            String callerCredential) {
         var basket = baskets.get(basketId);
         if (basket.resourceVersion() != expectedBasketVersion || basket.cases().isEmpty()) {
             throw new ConflictException("Benchmark basket changed or is empty");
         }
         Map<UUID, PreparedCase> prepared = new LinkedHashMap<>();
         for (var item : basket.cases()) {
-            if (!owner.equals(ownership.sourceOwner(item.sourceRunId()))) {
-                throw new RunWorkerUnavailableException("Benchmark source worker changed during verification");
-            }
+            Identity owner = ownership.sourceOwner(item.sourceRunId());
             var run = sourceRuns.findById(item.sourceRunId())
                     .orElseThrow(() -> new ConflictException("Source Run was explicitly purged: " + item.sourceRunId()));
             String manifest = sourceManifest(item.id());
-            var health = verifiedHealth(item, basket.aliases(), manifest);
-            prepared.put(item.id(), new PreparedCase(run.getId(), run.getResourceVersion(), manifest, health.checkedAt()));
+            var health = baskets.checkSource(run, basket.aliases(), owner, callerCredential);
+            requireUnchangedManifest(item, manifest, health);
+            prepared.put(item.id(), new PreparedCase(run.getId(), run.getResourceVersion(), owner, manifest,
+                    health.checkedAt()));
         }
         validateDraft(request);
-        return new PreparedCases(basket.id(), basket.resourceVersion(), owner, Map.copyOf(prepared));
+        return new PreparedCases(basket.id(), basket.resourceVersion(), Map.copyOf(prepared));
     }
 
-    void lockPreparedOwner(PreparedCases prepared) {
-        ownership.lockOwner(prepared.owner());
+    void lockPreparedOwners(PreparedCases prepared) {
+        ownership.lockOwners(prepared.cases().values().stream().map(PreparedCase::owner)
+                .collect(Collectors.toSet()));
     }
 
     @Transactional
@@ -245,18 +248,21 @@ public class BenchmarkRunService {
             }
             String manifest = sourceManifest(basketCase.id());
             Instant checkedAt;
+            String workerId = null;
             if (prepared == null) {
-                checkedAt = verifiedHealth(basketCase, basket.aliases(), manifest).checkedAt();
+                var health = baskets.health(basketCase.sourceRunId(), basket.aliases());
+                requireUnchangedManifest(basketCase, manifest, health);
+                checkedAt = health.checkedAt();
             } else {
                 var checked = prepared.cases().get(basketCase.id());
                 if (!checked.manifest().equals(manifest)) {
                     throw new ConflictException("Benchmark source manifest changed before launch");
                 }
                 checkedAt = checked.checkedAt();
+                workerId = checked.owner().workerId();
             }
             ordinal++;
-            insertCase(run, ordinal, basketCase, manifest, checkedAt,
-                    prepared == null ? null : prepared.owner().workerId());
+            insertCase(run, ordinal, basketCase, manifest, checkedAt, workerId);
             Map<String, Object> caseFingerprint = new LinkedHashMap<>();
             caseFingerprint.put("source_run_uuid", basketCase.sourceRunId());
             caseFingerprint.put("manifest_sha256", hash(manifest));
@@ -289,7 +295,7 @@ public class BenchmarkRunService {
 
     private void lockPreparedSources(BenchmarkBasketService.Basket basket, PreparedCases prepared) {
         var ordered = basket.cases().stream()
-                .sorted(java.util.Comparator.comparing(BenchmarkBasketService.BasketCase::sourceRunId)).toList();
+                .sorted(Comparator.comparing(BenchmarkBasketService.BasketCase::sourceRunId)).toList();
         for (var item : ordered) {
             var checked = prepared.cases().get(item.id());
             if (checked == null || !checked.sourceId().equals(item.sourceRunId())
@@ -309,14 +315,12 @@ public class BenchmarkRunService {
                 String.class, basketCaseId);
     }
 
-    private BenchmarkBasketService.Health verifiedHealth(BenchmarkBasketService.BasketCase item,
-            List<String> aliases, String original) {
-        var health = baskets.health(item.sourceRunId(), aliases);
+    private void requireUnchangedManifest(BenchmarkBasketService.BasketCase item, String original,
+            BenchmarkBasketService.Health health) {
         String changeReason = baskets.manifestChangeReason(original, health);
         if (changeReason != null) {
             throw new ConflictException("Source Run health changed: " + item.sourceRunId() + ": " + changeReason);
         }
-        return health;
     }
 
     private void insertCase(RunView benchmark, int ordinal, BenchmarkBasketService.BasketCase basketCase,

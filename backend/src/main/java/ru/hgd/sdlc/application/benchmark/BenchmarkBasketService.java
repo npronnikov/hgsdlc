@@ -10,16 +10,21 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.domain.auth.Role;
+import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -43,7 +48,7 @@ import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
-/** Persistent basket whose cases are complete, locally verifiable production Runs. */
+/** Persistent basket whose cases are completed production Runs verified by their owners. */
 @Service
 @RequiredArgsConstructor
 public class BenchmarkBasketService {
@@ -58,6 +63,9 @@ public class BenchmarkBasketService {
     private final ObjectMapper json;
 
     private BenchmarkCaseOwnership ownership;
+    private BenchmarkSourceReader sourceReader;
+    private AuthorizationService authorization;
+    private UserRepository users;
     private TransactionTemplate caseWrites;
 
     @Autowired
@@ -68,6 +76,17 @@ public class BenchmarkBasketService {
     @Autowired(required = false)
     void setCaseOwnership(BenchmarkCaseOwnership ownership) {
         this.ownership = ownership;
+    }
+
+    @Autowired(required = false)
+    void setSourceReader(BenchmarkSourceReader sourceReader) {
+        this.sourceReader = sourceReader;
+    }
+
+    @Autowired
+    void configureAuthorization(AuthorizationService authorization, UserRepository users) {
+        this.authorization = authorization;
+        this.users = users;
     }
 
     public record SourceOption(UUID runId, String featureRequest, Instant finishedAt, String flow,
@@ -121,25 +140,25 @@ public class BenchmarkBasketService {
     private record PreparedSource(long basketVersion, long runVersion, Identity owner, Health health) {}
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    public Basket addCase(UUID basketId, UUID sourceRunId) {
+    public Basket addCase(UUID basketId, UUID sourceRunId, User actor, String callerCredential) {
         PreparedSource prepared = null;
         if (ownership != null) {
-            var owner = ownership.sourceOwner(sourceRunId);
             var basket = get(basketId);
             requireUnassigned(basketId);
             var run = runs.findById(sourceRunId)
                     .orElseThrow(() -> new NotFoundException("Source Run not found: " + sourceRunId));
             requireEligible(run, basket);
-            var health = requireHealthy(inspect(run, basket.aliases()));
+            var owner = ownership.sourceOwner(sourceRunId);
+            var health = requireHealthy(checkSource(run, basket.aliases(), owner, callerCredential));
             prepared = new PreparedSource(basket.resourceVersion(), run.getResourceVersion(), owner, health);
         }
         var checked = prepared;
-        return caseWrites.execute(status -> addCaseLocked(basketId, sourceRunId, checked));
+        return caseWrites.execute(status -> addCaseLocked(basketId, sourceRunId, actor, checked));
     }
 
-    private Basket addCaseLocked(UUID basketId, UUID sourceRunId, PreparedSource prepared) {
+    private Basket addCaseLocked(UUID basketId, UUID sourceRunId, User actor, PreparedSource prepared) {
         if (prepared != null) {
-            ownership.lockOwner(prepared.owner());
+            ownership.lockOwners(Set.of(prepared.owner()));
         }
         lockBasket(basketId);
         requireUnassigned(basketId);
@@ -149,8 +168,10 @@ public class BenchmarkBasketService {
         requireEligible(run, basket);
         Health health;
         if (prepared == null) {
-            health = requireHealthy(inspect(run, basket.aliases()));
+            health = requireHealthy(inspect(run, basket.aliases(), null));
         } else {
+            requireCurrentProjectAccess(basket.projectId(), actor.getId());
+            ownership.requireSourceOwner(sourceRunId, prepared.owner());
             if (prepared.basketVersion() != basket.resourceVersion() || prepared.runVersion() != run.getResourceVersion()) {
                 throw new ConflictException("Benchmark basket or source changed before adding the case");
             }
@@ -194,9 +215,46 @@ public class BenchmarkBasketService {
     }
 
     public Health health(UUID sourceRunId, List<String> aliases) {
+        return health(sourceRunId, aliases, null);
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public Health health(UUID sourceRunId, List<String> aliases, String callerCredential) {
         RunEntity run = runs.findById(sourceRunId).orElse(null);
         if (run == null) return new Health(Instant.now(), "UNAVAILABLE", "Source Run was explicitly purged", Map.of());
-        return inspect(run, normalizeAliases(aliases));
+        List<String> normalized = normalizeAliases(aliases);
+        return ownership == null ? inspect(run, normalized, null)
+                : checkSource(run, normalized, ownership.sourceOwner(sourceRunId), callerCredential);
+    }
+
+    Health checkSource(RunEntity run, List<String> aliases, Identity owner, String callerCredential) {
+        return sourceReader == null ? inspect(run, aliases, owner)
+                : sourceReader.inspectSource(run.getId(), owner, run.getResourceVersion(), aliases, callerCredential);
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public Health inspectOwnedSource(UUID runId, Identity owner, long sourceVersion, List<String> aliases, User actor) {
+        if (ownership == null) {
+            throw new RunWorkerUnavailableException("Benchmark source requires its current ready worker");
+        }
+        RunEntity run = runs.findById(runId)
+                .orElseThrow(() -> new NotFoundException("Source Run not found: " + runId));
+        requireCurrentProjectAccess(run.getProjectId(), actor.getId());
+        if (run.getResourceVersion() != sourceVersion) {
+            throw new ConflictException("Benchmark source changed before verification");
+        }
+        if (run.isDebugMode() || !SOURCE_TYPES.contains(run.getLaunchSource())) {
+            throw new ValidationException("Benchmark source must be a production Run");
+        }
+        return inspect(run, normalizeAliases(aliases), owner);
+    }
+
+    void requireCurrentProjectAccess(UUID projectId, UUID actorId) {
+        var actor = users.findById(actorId)
+                .filter(User::isEnabled)
+                .filter(user -> user.hasAnyRole(Role.ADMIN, Role.FLOW_CONFIGURATOR))
+                .orElseThrow(() -> new ForbiddenException("Benchmark access is required"));
+        authorization.requireProjectView(projectId, actor);
     }
 
     public String manifestChangeReason(String savedManifestJson, Health health) {
@@ -264,13 +322,13 @@ public class BenchmarkBasketService {
         return actual.equals(aliases);
     }
 
-    private Health inspect(RunEntity run, List<String> aliases) {
+    private Health inspect(RunEntity run, List<String> aliases, Identity owner) {
         Instant checkedAt = Instant.now();
         try {
             if (run.getStatus() != RunStatus.COMPLETED || run.getClearedAt() != null) {
                 throw new ConflictException("Source Run is not complete or workspace was cleaned");
             }
-            Path root = ownership == null ? paths.resolveRunWorkspaceRoot(run) : ownership.workspace(run);
+            Path root = ownership == null ? paths.resolveRunWorkspaceRoot(run) : ownership.workspace(run, owner);
             Path runtime = root.resolve(".hgsdlc");
             if (!Files.isDirectory(runtime, LinkOption.NOFOLLOW_LINKS)) {
                 throw new ConflictException("Source Run .hgsdlc directory is missing");

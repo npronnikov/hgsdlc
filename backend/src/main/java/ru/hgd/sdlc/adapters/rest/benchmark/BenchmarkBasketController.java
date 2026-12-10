@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.rest.benchmark;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -9,6 +10,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -68,9 +70,10 @@ public class BenchmarkBasketController {
     @PostMapping("/baskets/{id}/cases")
     @ResponseStatus(HttpStatus.CREATED)
     public BenchmarkBasketService.Basket addCase(@PathVariable UUID id, @RequestBody AddCase request,
-            @AuthenticationPrincipal User user) {
+            @AuthenticationPrincipal User user,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String callerCredential) {
         var basket = get(id, user);
-        return baskets.addCase(basket.id(), request.sourceRunId());
+        return baskets.addCase(basket.id(), request.sourceRunId(), user, callerCredential);
     }
 
     @DeleteMapping("/baskets/{id}/cases/{caseId}")
@@ -82,11 +85,12 @@ public class BenchmarkBasketController {
 
     @GetMapping("/baskets/{id}/cases/{sourceRunId}/health")
     public BenchmarkBasketService.Health health(@PathVariable UUID id, @PathVariable UUID sourceRunId,
-            @AuthenticationPrincipal User user) {
+            @AuthenticationPrincipal User user,
+            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String callerCredential) {
         var basket = get(id, user);
         if (basket.cases().stream().noneMatch(item -> item.sourceRunId().equals(sourceRunId))) {
             throw new NotFoundException("Source Run is not in this basket");
         }
-        return baskets.health(sourceRunId, basket.aliases());
+        return baskets.health(sourceRunId, basket.aliases(), callerCredential);
     }
 }

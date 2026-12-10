@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 public interface WorkerRegistryRepository {
@@ -76,6 +77,9 @@ public interface WorkerRegistryRepository {
 
     /** Takes a shared lock on the current incarnation before the caller locks or changes its Run. */
     boolean lockCurrentIncarnation(Identity identity);
+
+    /** Locks the requested ready incarnations in the same order used for placement. */
+    boolean lockReadyIncarnations(Set<Identity> identities);
 
     /** Locks the registry for placement in the caller's PostgreSQL READ COMMITTED transaction. */
     List<Identity> lockAssignableWorkers(String executionProfileKey, long settingsRevision, Duration timeout);

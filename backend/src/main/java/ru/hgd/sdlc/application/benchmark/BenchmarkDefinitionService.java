@@ -10,6 +10,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -88,22 +89,35 @@ public class BenchmarkDefinitionService {
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public BenchmarkRunService.RunView launch(UUID id, long expectedVersion,
                                                long expectedBasketVersion, String actor) {
+        return launch(id, expectedVersion, expectedBasketVersion, actor, null, null);
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public BenchmarkRunService.RunView launch(UUID id, long expectedVersion, long expectedBasketVersion,
+            User actor, String callerCredential) {
+        return launch(id, expectedVersion, expectedBasketVersion, actor.getUsername(), actor.getId(), callerCredential);
+    }
+
+    private BenchmarkRunService.RunView launch(UUID id, long expectedVersion, long expectedBasketVersion,
+            String actor, UUID actorId, String callerCredential) {
         BenchmarkRunService.PreparedCases prepared = null;
         if (runs.usesOwnedCases()) {
             Row snapshot = row(id, false);
             if (snapshot.resourceVersion() != expectedVersion) {
                 throw new ConflictException("Benchmark configuration changed before launch");
             }
-            prepared = runs.prepareOwnedCases(snapshot.basketId(), expectedBasketVersion, decode(snapshot.configJson()));
+            prepared = runs.prepareOwnedCases(snapshot.basketId(), expectedBasketVersion, decode(snapshot.configJson()),
+                    callerCredential);
         }
         var checked = prepared;
-        return launches.execute(status -> launchLocked(id, expectedVersion, expectedBasketVersion, actor, checked));
+        return launches.execute(status -> launchLocked(id, expectedVersion, expectedBasketVersion, actor, actorId,
+                checked));
     }
 
     private BenchmarkRunService.RunView launchLocked(UUID id, long expectedVersion, long expectedBasketVersion,
-            String actor, BenchmarkRunService.PreparedCases prepared) {
+            String actor, UUID actorId, BenchmarkRunService.PreparedCases prepared) {
         if (prepared != null) {
-            runs.lockPreparedOwner(prepared);
+            runs.lockPreparedOwners(prepared);
         }
         Row current = row(id, true);
         if (current.resourceVersion() != expectedVersion) {
@@ -113,6 +127,9 @@ public class BenchmarkDefinitionService {
         var basket = baskets.get(current.basketId());
         if (basket.resourceVersion() != expectedBasketVersion) {
             throw new ConflictException("Benchmark basket changed before launch");
+        }
+        if (prepared != null && actorId != null) {
+            baskets.requireCurrentProjectAccess(basket.projectId(), actorId);
         }
         var draft = decode(current.configJson());
         return prepared == null ? runs.launch(id, current.resourceVersion(), draft, actor)

@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.access.AccessDeniedException;
 import ru.hgd.sdlc.application.auth.exception.AuthException;
+import ru.hgd.sdlc.application.benchmark.BenchmarkBasketService.Health;
+import ru.hgd.sdlc.application.benchmark.BenchmarkSourceReader;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
@@ -45,7 +47,7 @@ import java.util.UUID;
 import java.util.function.Function;
 
 public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwnerWorkspaceWriter, RunOwnerGateContext,
-        RunOwnerLifecycle, RunOwnerTakeover {
+        RunOwnerLifecycle, RunOwnerTakeover, BenchmarkSourceReader {
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
 
     private final RunWorkerQueueRepository queue;
@@ -162,6 +164,20 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
     public void retryPublish(UUID runId, long expectedRunVersion, String authorization) {
         exchange(runId, "retry-publish", authorization, Void.class,
                 identity -> new WorkerRunControlRequest(identity.workerId(), identity.incarnationId(), expectedRunVersion));
+    }
+
+    @Override
+    public Health inspectSource(UUID runId, Identity expectedOwner, long sourceVersion, List<String> aliases,
+            String authorization) {
+        return exchange(runId, WorkerBenchmarkSourceRequest.OPERATION_PATH, authorization, Health.class, identity -> {
+            if (!expectedOwner.equals(identity)) {
+                if (expectedOwner.workerId().equals(identity.workerId())) {
+                    routes.refreshAfterMismatch(identity);
+                }
+                throw unavailable();
+            }
+            return new WorkerBenchmarkSourceRequest(identity, sourceVersion, aliases);
+        });
     }
 
     private <T> T exchange(UUID runId, String operation, String authorization, Class<T> resultType,

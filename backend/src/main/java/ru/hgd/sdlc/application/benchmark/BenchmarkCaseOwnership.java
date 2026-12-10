@@ -23,6 +23,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /** Admits source inspection only inside the current owner's workspace on the DB2 schema. */
@@ -36,46 +37,38 @@ class BenchmarkCaseOwnership {
     private final RunWorkspacePaths paths;
     private final ProcessExecutionPort processes;
 
-    Identity requireLocalWorker() {
-        return localRegistration().registration().identity();
-    }
-
-    private Entry localRegistration() {
-        var local = localWorkers.getIfAvailable();
-        if (local == null || !local.acceptsWork()) {
-            throw unavailable();
-        }
-        return requireReadyRegistration(local.identity());
-    }
-
     Identity sourceOwner(UUID sourceRunId) {
-        return sourceRegistration(sourceRunId).registration().identity();
+        return queue.findOwner(sourceRunId).flatMap(registry::findByWorkerId)
+                .filter(row -> row.state() == State.READY)
+                .map(row -> row.registration().identity())
+                .orElseThrow(BenchmarkCaseOwnership::unavailable);
     }
 
-    void lockOwner(Identity identity) {
-        if (!registry.lockCurrentIncarnation(identity)) {
+    void requireSourceOwner(UUID sourceRunId, Identity identity) {
+        if (queue.findOwner(sourceRunId).filter(identity.workerId()::equals).isEmpty()) {
             throw unavailable();
         }
-        requireReadyRegistration(identity);
     }
 
-    Path workspace(RunEntity source) throws IOException {
-        var registered = sourceRegistration(source.getId()).registration();
+    void lockOwners(Set<Identity> identities) {
+        if (!registry.lockReadyIncarnations(identities)) {
+            throw unavailable();
+        }
+    }
+
+    Path workspace(RunEntity source, Identity identity) throws IOException {
+        var local = localWorkers.getIfAvailable();
+        if (local == null || !local.acceptsWork() || !identity.equals(local.identity())) {
+            throw unavailable();
+        }
+        requireSourceOwner(source.getId(), identity);
+        var registered = requireReadyRegistration(identity).registration();
         var expected = paths.resolveRunWorkspaceRoot(registered.workspaceRoot(), source.getId());
         if (!expected.equals(paths.resolveRunWorkspaceRoot(source))) {
             throw new IOException("Source Run workspace does not match the registered worker");
         }
         requireCanonicalDirectory(expected);
         return expected;
-    }
-
-    private Entry sourceRegistration(UUID sourceRunId) {
-        var entry = localRegistration();
-        var workerId = entry.registration().identity().workerId();
-        if (queue.findOwner(sourceRunId).filter(workerId::equals).isEmpty()) {
-            throw unavailable();
-        }
-        return entry;
     }
 
     private Entry requireReadyRegistration(Identity identity) {

@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.adapters.rest.benchmark;
 
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -35,6 +37,7 @@ public class BenchmarkDefinitionController {
     private final BenchmarkDeletionService deletion;
     private final BenchmarkBasketService baskets;
     private final AuthorizationService authorization;
+    private final HttpServletRequest servletRequest;
 
     public record UpdateRequest(long resourceVersion, BenchmarkRunService.DraftRequest config) {}
     public record LaunchRequest(long resourceVersion, long basketVersion) {}
@@ -82,8 +85,10 @@ public class BenchmarkDefinitionController {
     @Idempotent(scope = "benchmark-run-launch")
     @ResponseStatus(HttpStatus.CREATED)
     public BenchmarkRunService.RunView launch(@PathVariable UUID id, @RequestBody LaunchRequest request,
-                                               @AuthenticationPrincipal User user) {
+            @AuthenticationPrincipal User user) {
         get(id, user);
-        return definitions.launch(id, request.resourceVersion(), request.basketVersion(), user.getUsername());
+        // Keep the transport credential out of the idempotency request hash.
+        return definitions.launch(id, request.resourceVersion(), request.basketVersion(), user,
+                servletRequest.getHeader(HttpHeaders.AUTHORIZATION));
     }
 }
