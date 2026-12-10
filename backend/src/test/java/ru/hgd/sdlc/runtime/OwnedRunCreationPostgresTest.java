@@ -2752,12 +2752,26 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 """, String.class, runId));
     }
 
-    @Test
-    void manualRetryReconcilesThePinnedPushAfterRestartAndLostScmReply() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void manualRetryReconcilesThePinnedPushAfterRestartAndLostScmReply(boolean interruptedBeforeRecording) throws Exception {
+        Path remote = initGitRemoteRepo(tempDir.resolve("uncertain-push"));
+        projectId = createProject(remote.toUri().toString()).getId();
+        Path gitUpdates = remote.resolve("received-ref-updates");
+        Path hook = remote.resolve("hooks/post-receive");
+        Files.writeString(hook, """
+                #!/bin/sh
+                git_dir="$(git rev-parse --absolute-git-dir)"
+                cat >> "$git_dir/received-ref-updates"
+                """);
+        assertTrue(hook.toFile().setExecutable(true));
+
         var worker = registerWorker("worker-1", "compatible", 17);
         UUID runId = UUID.fromString(createdData(submit(Map.of("publish_mode", "branch"))).path("run_id").asText());
         assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
-        jdbcTemplate.update("UPDATE runs SET status = 'WAITING_PUBLISH', publish_status = 'RUNNING' WHERE id = ?", runId);
+        var terminal = queue.findDispatchable(worker, runId).orElseThrow().fence();
+        assertTrue(steps.processOwnedExecutionStep(terminal, null, null));
+        assertEquals(RunStatus.WAITING_PUBLISH, publication.markPublishRunning(runId).getStatus());
         var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
         var run = runRepository.findById(runId).orElseThrow();
         var repo = publicationWorkspaces.repositoriesForRun(run).getFirst();
@@ -2767,7 +2781,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var sent = new AtomicBoolean();
         var lostObservation = new AtomicBoolean();
         doAnswer(call -> {
-            if (sent.get() && lostObservation.compareAndSet(false, true)) {
+            if (!interruptedBeforeRecording && sent.get() && lostObservation.compareAndSet(false, true)) {
                 throw new RunBranchSyncService.BranchSyncException("remote_ref", "PUBLISH_REMOTE_REF_UNAVAILABLE", "Lost SCM reply");
             }
             return call.callRealMethod();
@@ -2775,13 +2789,26 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         doAnswer(call -> {
             call.callRealMethod();
             sent.set(true);
+            if (interruptedBeforeRecording) {
+                throw new AssertionError("Previous worker exited before recording the push outcome");
+            }
             throw new RunBranchSyncService.BranchSyncException("push", "PUBLISH_PUSH_UNCONFIRMED", "Lost SCM reply");
         }).when(branchSync).pushCommitWithLease(eq(run), eq(repo), eq("origin"), eq(repo.workBranch()), eq(reservedSha),
                 isNull(), eq(false));
 
-        assertThrows(RuntimeException.class, () -> runPublication.reconcileOwnedPush(work, run, repo, reservedSha));
+        Runnable push = () -> runPublication.reconcileOwnedPush(work, run, repo, reservedSha);
+        if (interruptedBeforeRecording) {
+            assertThrows(AssertionError.class, push::run);
+        } else {
+            assertThrows(RuntimeException.class, push::run);
+        }
         assertTrue(sent.get());
-        assertEquals("UNKNOWN", jdbcTemplate.queryForObject("""
+        String ref = "refs/heads/" + repo.workBranch();
+        var firstRemoteEffect = List.of("0".repeat(40) + " " + reservedSha + " " + ref);
+        assertEquals(firstRemoteEffect, Files.readAllLines(gitUpdates));
+        assertEquals(reservedSha, runFixtureCommand(remote, "git", "rev-parse", ref));
+        String unconfirmedStatus = interruptedBeforeRecording ? "RUNNING" : "UNKNOWN";
+        assertEquals(unconfirmedStatus, jdbcTemplate.queryForObject("""
                 SELECT push_status FROM run_repositories WHERE run_id = ? AND alias = 'main'
                 """, String.class, runId));
         assertEquals(Optional.of(reservedSha), branchSync.readRemoteHead(run, repo, "origin", repo.workBranch()));
@@ -2802,9 +2829,11 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 """, runId);
         assertEquals(reservedSha, savedIntent.get("publish_commit_sha"));
         assertNull(savedIntent.get("push_expected_remote_sha"));
-        assertEquals("UNKNOWN", savedIntent.get("push_status"));
+        assertEquals(unconfirmedStatus, savedIntent.get("push_status"));
+        assertTrue(queue.findOwnedRun(worker, runId).isEmpty());
         assertTrue(registry.markReady(replacement, 17));
         assertTrue(queue.findDispatchable(replacement, runId).isEmpty());
+        assertEquals(firstRemoteEffect, Files.readAllLines(gitUpdates));
 
         var failed = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
         var admin = userRepository.findByUsername("admin").orElseThrow();
@@ -2818,6 +2847,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 SELECT push_status FROM run_repositories WHERE run_id = ? AND alias = 'main'
                 """, String.class, runId));
         assertEquals(Optional.of(reservedSha), branchSync.readRemoteHead(run, repo, "origin", repo.workBranch()));
+        assertEquals(firstRemoteEffect, Files.readAllLines(gitUpdates));
+        assertEquals(reservedSha, runFixtureCommand(remote, "git", "rev-parse", ref));
         verify(branchSync, times(1)).pushCommitWithLease(any(), eq(repo), eq("origin"), eq(repo.workBranch()), anyString(),
                 nullable(String.class), eq(false));
     }

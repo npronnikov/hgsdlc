@@ -15,6 +15,7 @@ import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.boot.web.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.scheduling.config.ScheduledTaskRegistrar;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -33,6 +34,7 @@ import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
@@ -50,6 +52,7 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -182,6 +185,110 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         }
     }
 
+    @Test
+    void apiAndWorkerReplacementPreserveCreatedRunAndOpenGate() throws Exception {
+        String name = "recovery-worker";
+        String remote = initGitRemoteRepoOnce().toUri().toString();
+        configureRuntime(tempDir.resolve("api-workspace"), remote);
+        setting("runtime.worker.queue-poll-interval", "1h");
+        setting("runtime.worker.registry-refresh-interval", "1d");
+        var team = createTeam("recovery team");
+        var waitingProject = createProject(remote, team.getId());
+        var createdProject = createProject(remote, team.getId());
+        var flow = createPublishedFlow("split-recovery", waitingInputFlow().replace("split-http", "split-recovery"), "prepare");
+        String token = loginOverHttp("admin", "admin");
+        Map<String, Object> input = Map.of("project_id", createdProject.getId(),
+                "flow_canonical_name", flow.getCanonicalName(), "feature_request", "Preserve committed creation",
+                "ai_session_mode", "isolated_attempt_sessions", "publish_mode", "local");
+        String key = UUID.randomUUID().toString();
+        JsonNode receipt;
+        UUID createdRun;
+        UUID waitingRun;
+        Map<String, Object> originalGate;
+        Path originalWorkspace;
+        Path root;
+        Identity originalWorker;
+
+        try (var first = startWorker(name, false); var originalApi = startApiReplica()) {
+            root = first.root();
+            originalWorker = first.identity();
+            first.context().getBean("ownedWorkerTimers", ScheduledTaskRegistrar.class).destroy();
+            var dispatcher = first.context().getBean(OwnedRunDispatcher.class);
+            waitingRun = launch(token, waitingProject.getId(), flow.getCanonicalName());
+            dispatcher.wake(waitingRun);
+            originalWorkspace = awaitOwnedWorkspace(first, waitingRun, "preserved on owner's volume");
+            originalGate = gateSnapshot(waitingRun);
+
+            receipt = data(request(port(originalApi), "POST", "/api/runs", token, input, key), 201);
+            createdRun = UUID.fromString(receipt.path("run_id").asText());
+            assertThat(receipt.path("status").asText()).isEqualTo("created");
+            assertThat(runRepository.findById(createdRun).orElseThrow().getStatus()).isEqualTo(RunStatus.CREATED);
+            originalApi.close();
+
+            try (var replacementApi = startApiReplica()) {
+                int api = port(replacementApi);
+                assertThat(data(request(api, "POST", "/api/runs", token, input, key), 201)).isEqualTo(receipt);
+                assertThat(publicRunStatus(api, token, createdRun)).isEqualTo("created");
+                assertThat(publicRunStatus(api, token, waitingRun)).isEqualTo("waiting_gate");
+                assertThat(file(api, token, waitingRun).path("content").asText()).isEqualTo("preserved on owner's volume");
+                assertThat(registry.findByWorkerId(name).orElseThrow().registration().identity()).isEqualTo(originalWorker);
+
+                first.close();
+                assertThat(publicRunStatus(api, token, createdRun)).isEqualTo("created");
+                assertThat(publicRunStatus(api, token, waitingRun)).isEqualTo("waiting_gate");
+                assertThat(request(api, "GET", filePath(waitingRun), token, null, null).statusCode()).isEqualTo(503);
+
+                UUID volumeId = UUID.fromString(Files.readString(root.resolve(".hgsdlc-volume-id")));
+                try (var replacement = startWorker(name, root, volumeId, true)) {
+                    assertThat(replacement.identity().workerId()).isEqualTo(originalWorker.workerId());
+                    assertThat(replacement.identity().incarnationId()).isNotEqualTo(originalWorker.incarnationId());
+                    assertThat(replacement.root()).isEqualTo(root);
+                    assertThat(wake(replacement, createdRun, originalWorker).statusCode()).isEqualTo(409);
+                    assertThat(wake(replacement, createdRun, replacement.identity()).statusCode()).isEqualTo(202);
+                    var advanced = waitForRunStatus(createdRun, Duration.ofSeconds(15), RunStatus.WAITING_GATE);
+                    assertThat(Path.of(advanced.getWorkspaceRoot()).getParent()).isEqualTo(root);
+
+                    assertThat(data(request(api, "POST", "/api/runs", token, input, key), 201)).isEqualTo(receipt);
+                    assertThat(gateSnapshot(waitingRun)).isEqualTo(originalGate);
+                    assertThat(publicRunStatus(api, token, waitingRun)).isEqualTo("waiting_gate");
+                    assertThat(request(api, "GET", filePath(waitingRun), token, null, null).statusCode()).isEqualTo(503);
+                    assertThat(file(api, token, waitingRun).path("content").asText()).isEqualTo("preserved on owner's volume");
+                    assertThat(Files.readString(originalWorkspace.resolve(OWNER_FILE))).isEqualTo("preserved on owner's volume");
+                    assertThat(jdbcTemplate.queryForList(
+                            "SELECT worker_id FROM runs WHERE id IN (?, ?)", String.class, waitingRun, createdRun))
+                            .containsExactly(name, name);
+                    assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM runs WHERE feature_request = ?",
+                            Integer.class, input.get("feature_request"))).isEqualTo(1);
+
+                    UUID gateId = (UUID) originalGate.get("id");
+                    JsonNode inputArtifact = objectMapper.readTree(originalGate.get("payload_json").toString())
+                            .path("human_input_artifacts").get(0);
+                    var answer = Map.of("artifact_key", inputArtifact.path("artifact_key").asText(),
+                            "path", inputArtifact.path("path").asText(), "scope", inputArtifact.path("scope").asText(),
+                            "content_base64", "cmVjb3ZlcmVkIGFuc3dlcg==");
+                    var submission = Map.of("expected_gate_version", originalGate.get("resource_version"), "artifacts",
+                            List.of(answer));
+                    var submitted = request(api, "POST", "/api/gates/" + gateId + "/submit-input", token,
+                            submission, UUID.randomUUID().toString());
+                    data(submitted, 202);
+                    assertThat(wake(replacement, waitingRun, replacement.identity()).statusCode()).isEqualTo(202);
+                    waitForRunStatus(waitingRun, Duration.ofSeconds(15), RunStatus.COMPLETED);
+                }
+            }
+        }
+    }
+
+    private Map<String, Object> gateSnapshot(UUID runId) {
+        return jdbcTemplate.queryForMap("""
+                SELECT id, status, node_execution_id, resource_version, payload_json
+                FROM gate_instances WHERE run_id = ?
+                """, runId);
+    }
+
+    private String publicRunStatus(int api, String token, UUID id) throws Exception {
+        return data(request(api, "GET", "/api/runs/" + id, token, null, null), 200).path("status").asText();
+    }
+
     private ConfigurableApplicationContext startApiReplica() {
         return new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
                 .run("--server.address=127.0.0.1", "--server.port=0",
@@ -246,6 +353,10 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         Path root = Files.createDirectory(tempDir.resolve(name)).toRealPath();
         UUID volumeId = UUID.randomUUID();
         Files.writeString(root.resolve(".hgsdlc-volume-id"), volumeId.toString());
+        return startWorker(name, root, volumeId, localWake);
+    }
+
+    private WorkerNode startWorker(String name, Path root, UUID volumeId, boolean localWake) throws Exception {
         var identity = new Identity(name, UUID.randomUUID());
         var lease = WorkerWorkspaceLease.acquire(root, volumeId, name);
         ConfigurableApplicationContext context = null;
