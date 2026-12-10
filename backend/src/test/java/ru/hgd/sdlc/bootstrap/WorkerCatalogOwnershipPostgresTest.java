@@ -2,10 +2,12 @@ package ru.hgd.sdlc.bootstrap;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.support.BeanDefinitionBuilder;
 import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -29,7 +31,16 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Ident
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
+import ru.hgd.sdlc.application.publication.PublicationService;
+import ru.hgd.sdlc.application.publication.port.out.PrResult;
+import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.domain.auth.TeamRole;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentApprovalStatus;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentProvider;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentStatus;
+import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
+import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 import java.io.IOException;
@@ -42,10 +53,15 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @EnabledOnOs(OS.MAC)
 @Testcontainers(disabledWithoutDocker = true)
@@ -74,6 +90,16 @@ class WorkerCatalogOwnershipPostgresTest extends RuntimeIntegrationTestBase {
     int apiPort;
     @Autowired
     WorkerRegistryRepository registry;
+
+    @Autowired
+    SubagentRepository subagents;
+    @Autowired
+    PublicationService publications;
+
+    @AfterEach
+    void clearWorkerRegistrations() {
+        jdbcTemplate.update("DELETE FROM run_workers");
+    }
 
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -128,6 +154,84 @@ class WorkerCatalogOwnershipPostgresTest extends RuntimeIntegrationTestBase {
         }
     }
 
+    @Test
+    void organizationPublicationMutatesOnlyAtTheAddressedCatalogOwner() throws Exception {
+        Path remote = initGitRemoteRepo();
+        Path apiWorkspace = tempDir.resolve("api-publication");
+        configureRuntime(apiWorkspace, remote.toUri().toString());
+        String admin = loginOverHttp("admin", "admin");
+        var team = createTeam("catalog publication reader team");
+        var reader = createTeamUser("publication-reader", "catalog-test-password", TeamRole.DEV, team.getId());
+        String readerToken = loginOverHttp(reader.getUsername(), "catalog-test-password");
+        var subagent = pendingSubagent("publication-owner-test", "organization");
+        var teamSubagent = pendingSubagent("publication-team-test", "team");
+        String path = publicationPath(subagent, "approve");
+
+        assertThat(request(apiPort, "POST", path, admin, null).statusCode()).isEqualTo(503);
+        assertThat(storedStatus(subagent)).isEqualTo(PublicationStatus.PENDING_APPROVAL);
+        assertThat(data(request(apiPort, "POST", publicationPath(teamSubagent, "approve"), admin, null), 200)
+                .path("publication_status").asText()).isEqualTo("published");
+
+        var ownerScm = fakeScm();
+        var otherScm = fakeScm();
+        try (var owner = startWorker("catalog-0", ownerScm); var other = startWorker("catalog-1", otherScm);
+             var replica = startApiReplica()) {
+            assertThat(request(port(replica), "POST", path, readerToken, null).statusCode()).isEqualTo(403);
+            assertThat(ownerPublication(owner, null, owner.identity(), subagent).statusCode()).isEqualTo(401);
+            assertThat(ownerPublication(owner, readerToken, owner.identity(), subagent).statusCode()).isEqualTo(403);
+            assertThat(ownerPublication(owner, admin, new Identity("catalog-0", UUID.randomUUID()), subagent)
+                    .statusCode()).isEqualTo(503);
+            assertThat(ownerPublication(other, admin, other.identity(), subagent).statusCode()).isEqualTo(503);
+            assertThat(ownerPublication(owner, admin, owner.identity(), teamSubagent).statusCode()).isEqualTo(400);
+            verifyNoInteractions(ownerScm, otherScm);
+
+            var response = data(request(port(replica), "POST", path, admin, null), 200);
+            assertThat(response.path("publication_status").asText()).isEqualTo("publishing");
+            assertThat(response.path("approved_by").asText()).isEqualTo("admin");
+            assertThat(response.path("published_pr_url").asText()).endsWith("/pull/42");
+            assertThat(storedStatus(subagent)).isEqualTo(PublicationStatus.PUBLISHING);
+            assertThat(runFixtureCommand(remote, "git", "for-each-ref", "--format=%(refname)",
+                    "refs/heads/publish/subagent/publication-owner-test")).isNotBlank();
+            assertThat(owner.root().resolve(".catalog-repo")).isDirectory();
+            assertThat(apiWorkspace.resolve(".catalog-repo")).doesNotExist();
+            assertThat(other.root().resolve(".catalog-repo")).doesNotExist();
+            verifyNoInteractions(otherScm);
+        }
+    }
+
+    private ScmPrService fakeScm() {
+        var scm = mock(ScmPrService.class);
+        when(scm.createOrFindPullRequest(anyString(), anyString(), anyString(), anyString(), anyString(), anyString(),
+                anyString(), anyString(), anyString())).thenReturn(new PrResult("https://example.test/catalog/repo/pull/42", 42));
+        return scm;
+    }
+
+    private SubagentVersion pendingSubagent(String id, String scope) {
+        var subagent = subagents.save(SubagentVersion.builder().id(UUID.randomUUID()).subagentId(id).version("1.0")
+                .canonicalName(id + "@1.0").name(id).description("Publication fixture").codingAgent(SubagentProvider.CLAUDE)
+                .definitionContent("Review the example.\n").scope(scope).status(SubagentStatus.DRAFT)
+                .approvalStatus(SubagentApprovalStatus.PENDING_APPROVAL).publicationStatus(PublicationStatus.PENDING_APPROVAL)
+                .savedBy("catalog-author").savedAt(Instant.now()).build());
+        publications.upsertSubagentRequest(subagent, "catalog-author");
+        return subagent;
+    }
+
+    private PublicationStatus storedStatus(SubagentVersion subagent) {
+        return subagents.findById(subagent.getId()).orElseThrow().getPublicationStatus();
+    }
+
+    private String publicationPath(SubagentVersion subagent, String action) {
+        return "/api/publications/subagents/" + subagent.getSubagentId() + "/versions/" + subagent.getVersion() + "/" + action;
+    }
+
+    private HttpResponse<String> ownerPublication(WorkerNode worker, String token, Identity addressed,
+            SubagentVersion subagent) throws Exception {
+        return request(port(worker.context()), "POST", "/internal/worker/catalog/publications", token,
+                Map.of("worker_id", addressed.workerId(), "incarnation_id", addressed.incarnationId(), "action", "APPROVE",
+                        "entity_type", "SUBAGENT", "entity_id", subagent.getSubagentId(),
+                        "version", subagent.getVersion(), "version_id", subagent.getId()));
+    }
+
     private HttpResponse<String> repair(int port, String token) throws Exception {
         return request(port, "PUT", REPAIR, token, Map.of("mode", "pull_remote"));
     }
@@ -158,6 +262,10 @@ class WorkerCatalogOwnershipPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     private WorkerNode startWorker(String name) throws Exception {
+        return startWorker(name, null);
+    }
+
+    private WorkerNode startWorker(String name, ScmPrService testScm) throws Exception {
         Path root = Files.createDirectories(tempDir.resolve(name)).toRealPath();
         Path marker = root.resolve(".hgsdlc-volume-id");
         if (!Files.exists(marker)) {
@@ -180,6 +288,12 @@ class WorkerCatalogOwnershipPostgresTest extends RuntimeIntegrationTestBase {
                     .initializers(application -> application.addBeanFactoryPostProcessor(beans -> {
                         ((BeanDefinitionRegistry) beans).removeBeanDefinition("workerProcessResources");
                         beans.registerSingleton("workerProcessResources", resources);
+                        if (testScm != null) {
+                            var definition = BeanDefinitionBuilder.genericBeanDefinition(ScmPrService.class, () -> testScm)
+                                    .getBeanDefinition();
+                            definition.setPrimary(true);
+                            ((BeanDefinitionRegistry) beans).registerBeanDefinition("catalogTestScm", definition);
+                        }
                     }))
                     .run("--server.address=127.0.0.1", "--server.port=" + port,
                             "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
@@ -188,6 +302,7 @@ class WorkerCatalogOwnershipPostgresTest extends RuntimeIntegrationTestBase {
                             "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
                             "--hgsdlc.application.role=worker", "--hgsdlc.worker.enabled=true",
                             "--server.forward-headers-strategy=none",
+                            "--publication.pr-poll-initial-delay-ms=3600000",
                             "--hgsdlc.worker.execution-profile-key=catalog-owner",
                             "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port);
             var registration = context.getBean(WorkerRegistrationSession.class);

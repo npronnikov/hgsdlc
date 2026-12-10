@@ -84,7 +84,8 @@ class PublicationServiceTest {
                 flowYamlParser,
                 mcpFlowReferenceValidator,
                 publicationPipeline,
-                publicationTxService
+                publicationTxService,
+                Optional.empty()
         );
     }
 
@@ -175,7 +176,7 @@ class PublicationServiceTest {
         FlowVersion flow = teamScopeFlow("direct-flow", "1.0");
         var pipeline = Mockito.mock(PublicationPipeline.class);
         var directService = new PublicationService(publicationRepository, skillRepository, subagentRepository,
-                workflowRepository, flowYamlParser, mcpFlowReferenceValidator, pipeline, publicationTxService);
+                workflowRepository, flowYamlParser, mcpFlowReferenceValidator, pipeline, publicationTxService, Optional.empty());
         Mockito.when(flowYamlParser.parse(flow.getFlowYaml()))
                 .thenReturn(FlowModel.builder().id("direct-flow").nodes(List.of()).build());
         Mockito.when(mcpFlowReferenceValidator.validate(Mockito.any())).thenReturn(List.of());

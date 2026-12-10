@@ -7,6 +7,10 @@ import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.application.catalog.workflow.McpFlowReferenceValidator;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.publication.command.CatalogPublicationCommand;
+import ru.hgd.sdlc.application.publication.command.CatalogPublicationCommand.Action;
+import ru.hgd.sdlc.application.publication.port.out.CatalogPublicationOwner;
 import ru.hgd.sdlc.application.publication.port.in.PublicationCommandUseCase;
 import ru.hgd.sdlc.application.publication.port.in.PublicationQueryUseCase;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
@@ -36,7 +40,10 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 @Service
 public class PublicationService implements PublicationCommandUseCase, PublicationQueryUseCase {
@@ -49,6 +56,7 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
     private final McpFlowReferenceValidator mcpFlowReferenceValidator;
     private final PublicationPipeline publicationPipeline;
     private final PublicationTxService publicationTxService;
+    private final Optional<CatalogPublicationOwner> publicationOwner;
 
     public PublicationService(
             PublicationRepository publicationRepository,
@@ -58,7 +66,8 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
             FlowYamlParser flowYamlParser,
             McpFlowReferenceValidator mcpFlowReferenceValidator,
             PublicationPipeline publicationPipeline,
-            PublicationTxService publicationTxService
+            PublicationTxService publicationTxService,
+            Optional<CatalogPublicationOwner> publicationOwner
     ) {
         this.publicationRepository = publicationRepository;
         this.skillRepository = skillRepository;
@@ -68,6 +77,7 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         this.mcpFlowReferenceValidator = mcpFlowReferenceValidator;
         this.publicationPipeline = publicationPipeline;
         this.publicationTxService = publicationTxService;
+        this.publicationOwner = publicationOwner;
     }
 
     // ── Direct publish (team scope, privileged user) ──────────────────────────
@@ -220,45 +230,17 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
 
     @Override
     public SkillVersion approveSkillPublication(String skillId, String version, User approver) {
-        PublicationRequest request = publicationRepository
-                .findRequestByEntityTypeAndEntityIdAndVersion(PublicationEntityType.SKILL, skillId, version)
-                .orElseThrow(() -> new NotFoundException("Publication request not found for skill: " + skillId + "@" + version));
-        SkillVersion skill = skillRepository
-                .findFirstBySkillIdAndVersionOrderBySavedAtDesc(skillId, version)
-                .orElseThrow(() -> new NotFoundException("Skill version not found: " + skillId + "@" + version));
-        try (var mirror = publicationPipeline.reserveMirror(skill.getScope())) {
-            String approverId = publicationTxService.approveRequest(request, approver);
-            return runPublishJob(skill, request, approverId);
-        }
+        return publishSkill(skillId, version, approver, Action.APPROVE, null);
     }
 
     @Override
     public SubagentVersion approveSubagentPublication(String subagentId, String version, User approver) {
-        PublicationRequest request = publicationRepository
-                .findRequestByEntityTypeAndEntityIdAndVersion(PublicationEntityType.SUBAGENT, subagentId, version)
-                .orElseThrow(() -> new NotFoundException("Publication request not found for subagent: " + subagentId + "@" + version));
-        SubagentVersion subagent = subagentRepository
-                .findFirstBySubagentIdAndVersionOrderBySavedAtDesc(subagentId, version)
-                .orElseThrow(() -> new NotFoundException("Subagent version not found: " + subagentId + "@" + version));
-        try (var mirror = publicationPipeline.reserveMirror(subagent.getScope())) {
-            String approverId = publicationTxService.approveRequest(request, approver);
-            return runPublishJob(subagent, request, approverId);
-        }
+        return publishSubagent(subagentId, version, approver, Action.APPROVE, null);
     }
 
     @Override
     public FlowVersion approveFlowPublication(String flowId, String version, User approver) {
-        PublicationRequest request = publicationRepository
-                .findRequestByEntityTypeAndEntityIdAndVersion(PublicationEntityType.FLOW, flowId, version)
-                .orElseThrow(() -> new NotFoundException("Publication request not found for flow: " + flowId + "@" + version));
-        FlowVersion flow = workflowRepository
-                .findFirstByFlowIdAndVersionOrderBySavedAtDesc(flowId, version)
-                .orElseThrow(() -> new NotFoundException("Flow version not found: " + flowId + "@" + version));
-        validateFlowMcpReferences(flow);
-        try (var mirror = publicationPipeline.reserveMirror(flow.getScope())) {
-            String approverId = publicationTxService.approveRequest(request, approver);
-            return runPublishJob(flow, request, approverId);
-        }
+        return publishFlow(flowId, version, approver, Action.APPROVE, null);
     }
 
     // ── Reject ───────────────────────────────────────────────────────────────
@@ -377,48 +359,89 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
 
     @Override
     public SkillVersion retrySkillPublication(String skillId, String version, User user) {
-        requireApprover(user);
-        PublicationRequest request = publicationRepository
-                .findRequestByEntityTypeAndEntityIdAndVersion(PublicationEntityType.SKILL, skillId, version)
-                .orElseThrow(() -> new NotFoundException("Publication request not found for skill: " + skillId + "@" + version));
-        SkillVersion skill = skillRepository
-                .findFirstBySkillIdAndVersionOrderBySavedAtDesc(skillId, version)
-                .orElseThrow(() -> new NotFoundException("Skill version not found: " + skillId + "@" + version));
-        try (var mirror = publicationPipeline.reserveMirror(skill.getScope())) {
-            publicationTxService.retryRequest(request);
-            return runPublishJob(skill, request, user.getUsername());
-        }
+        return publishSkill(skillId, version, user, Action.RETRY, null);
     }
 
     @Override
     public SubagentVersion retrySubagentPublication(String subagentId, String version, User user) {
-        requireApprover(user);
-        PublicationRequest request = publicationRepository
-                .findRequestByEntityTypeAndEntityIdAndVersion(PublicationEntityType.SUBAGENT, subagentId, version)
-                .orElseThrow(() -> new NotFoundException("Publication request not found for subagent: " + subagentId + "@" + version));
-        SubagentVersion subagent = subagentRepository
-                .findFirstBySubagentIdAndVersionOrderBySavedAtDesc(subagentId, version)
-                .orElseThrow(() -> new NotFoundException("Subagent version not found: " + subagentId + "@" + version));
-        try (var mirror = publicationPipeline.reserveMirror(subagent.getScope())) {
-            publicationTxService.retryRequest(request);
-            return runPublishJob(subagent, request, user.getUsername());
-        }
+        return publishSubagent(subagentId, version, user, Action.RETRY, null);
     }
 
     @Override
     public FlowVersion retryFlowPublication(String flowId, String version, User user) {
-        requireApprover(user);
-        PublicationRequest request = publicationRepository
-                .findRequestByEntityTypeAndEntityIdAndVersion(PublicationEntityType.FLOW, flowId, version)
-                .orElseThrow(() -> new NotFoundException("Publication request not found for flow: " + flowId + "@" + version));
-        FlowVersion flow = workflowRepository
-                .findFirstByFlowIdAndVersionOrderBySavedAtDesc(flowId, version)
-                .orElseThrow(() -> new NotFoundException("Flow version not found: " + flowId + "@" + version));
-        validateFlowMcpReferences(flow);
-        try (var mirror = publicationPipeline.reserveMirror(flow.getScope())) {
-            publicationTxService.retryRequest(request);
-            return runPublishJob(flow, request, user.getUsername());
+        return publishFlow(flowId, version, user, Action.RETRY, null);
+    }
+
+    public Object executeOnOwner(CatalogPublicationCommand command, Identity addressed, User actor) {
+        requireApprover(actor);
+        Objects.requireNonNull(addressed);
+        Objects.requireNonNull(command.versionId());
+        try (var mirror = publicationPipeline.requireMirror(addressed)) {
+            return switch (command.entityType()) {
+                case SKILL -> publishSkill(command.entityId(), command.version(), actor, command.action(), command.versionId());
+                case SUBAGENT -> publishSubagent(command.entityId(), command.version(), actor, command.action(), command.versionId());
+                case FLOW -> publishFlow(command.entityId(), command.version(), actor, command.action(), command.versionId());
+            };
         }
+    }
+
+    private SkillVersion publishSkill(String id, String version, User actor, Action action, UUID addressedVersion) {
+        requireApprover(actor);
+        PublicationRequest request = findRequest(PublicationEntityType.SKILL, id, version);
+        SkillVersion skill = skillRepository.findFirstBySkillIdAndVersionOrderBySavedAtDesc(id, version)
+                .orElseThrow(() -> new NotFoundException("Skill version not found: " + id + "@" + version));
+        var command = new CatalogPublicationCommand(action, PublicationEntityType.SKILL, id, version, skill.getId());
+        return executeRequested(command, addressedVersion, skill.getScope(), SkillVersion.class,
+                () -> runPublishJob(skill, request, acceptRequest(action, request, actor)));
+    }
+
+    private SubagentVersion publishSubagent(String id, String version, User actor, Action action, UUID addressedVersion) {
+        requireApprover(actor);
+        PublicationRequest request = findRequest(PublicationEntityType.SUBAGENT, id, version);
+        SubagentVersion subagent = subagentRepository.findFirstBySubagentIdAndVersionOrderBySavedAtDesc(id, version)
+                .orElseThrow(() -> new NotFoundException("Subagent version not found: " + id + "@" + version));
+        var command = new CatalogPublicationCommand(action, PublicationEntityType.SUBAGENT, id, version, subagent.getId());
+        return executeRequested(command, addressedVersion, subagent.getScope(), SubagentVersion.class,
+                () -> runPublishJob(subagent, request, acceptRequest(action, request, actor)));
+    }
+
+    private FlowVersion publishFlow(String id, String version, User actor, Action action, UUID addressedVersion) {
+        requireApprover(actor);
+        PublicationRequest request = findRequest(PublicationEntityType.FLOW, id, version);
+        FlowVersion flow = workflowRepository.findFirstByFlowIdAndVersionOrderBySavedAtDesc(id, version)
+                .orElseThrow(() -> new NotFoundException("Flow version not found: " + id + "@" + version));
+        validateFlowMcpReferences(flow);
+        var command = new CatalogPublicationCommand(action, PublicationEntityType.FLOW, id, version, flow.getId());
+        return executeRequested(command, addressedVersion, flow.getScope(), FlowVersion.class,
+                () -> runPublishJob(flow, request, acceptRequest(action, request, actor)));
+    }
+
+    private PublicationRequest findRequest(PublicationEntityType type, String id, String version) {
+        return publicationRepository.findRequestByEntityTypeAndEntityIdAndVersion(type, id, version)
+                .orElseThrow(() -> new NotFoundException("Publication request not found for "
+                        + type.name().toLowerCase(Locale.ROOT) + ": " + id + "@" + version));
+    }
+
+    private <T> T executeRequested(CatalogPublicationCommand command, UUID addressedVersion, String scope,
+                                   Class<T> resultType, Supplier<T> executeLocal) {
+        boolean teamScope = publicationPipeline.isTeamScope(scope);
+        if (addressedVersion != null && (!addressedVersion.equals(command.versionId()) || teamScope)) {
+            throw new ValidationException("The addressed organization publication version has changed");
+        }
+        if (addressedVersion == null && !teamScope && publicationOwner.isPresent()) {
+            return publicationOwner.get().execute(command, resultType);
+        }
+        try (var mirror = publicationPipeline.reserveMirror(scope)) {
+            return executeLocal.get();
+        }
+    }
+
+    private String acceptRequest(Action action, PublicationRequest request, User actor) {
+        if (action == Action.APPROVE) {
+            return publicationTxService.approveRequest(request, actor);
+        }
+        publicationTxService.retryRequest(request);
+        return actor.getUsername();
     }
 
     // ── Queries ──────────────────────────────────────────────────────────────

@@ -66,7 +66,8 @@ class PublicationServiceTest {
                 Mockito.mock(FlowYamlParser.class),
                 Mockito.mock(McpFlowReferenceValidator.class),
                 mockPipeline,
-                Mockito.mock(PublicationTxService.class)
+                Mockito.mock(PublicationTxService.class),
+                Optional.empty()
         );
     }
 

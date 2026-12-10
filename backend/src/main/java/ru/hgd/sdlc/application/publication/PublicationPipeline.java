@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.publication;
 
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.publication.port.out.PrResult;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
@@ -57,8 +58,12 @@ public class PublicationPipeline {
         return isTeamScope(scope) ? null : requireMirror();
     }
 
+    CatalogMirrorAccess.Lease requireMirror(Identity addressed) {
+        return mirrorAccess.tryAcquire(addressed).orElseThrow(CatalogOwnerUnavailableException::new);
+    }
+
     private CatalogMirrorAccess.Lease requireMirror() {
-        return mirrorAccess.tryAcquire(null).orElseThrow(CatalogOwnerUnavailableException::new);
+        return requireMirror(null);
     }
 
     public PublishResult publishSkill(SkillVersion skill, PublicationJob job) throws IOException, InterruptedException {
@@ -195,7 +200,7 @@ public class PublicationPipeline {
         );
     }
 
-    private boolean isTeamScope(String scope) {
+    boolean isTeamScope(String scope) {
         if (scope == null || scope.isBlank()) {
             return false;
         }
