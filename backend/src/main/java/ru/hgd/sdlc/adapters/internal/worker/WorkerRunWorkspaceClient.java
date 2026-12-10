@@ -251,8 +251,7 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
             if (response.statusCode() == 200) {
                 return mapper.readValue(response.body(), resultType);
             }
-            if (response.headers().firstValue(WorkerRunWorkspaceRequest.ROUTE_STATUS).filter(WorkerRunWorkspaceRequest.STALE::equals).isPresent()) {
-                routes.refreshAfterFailure(destination);
+            if (WorkerHttpRouteStatus.refreshIfRejected(response, destination, routes)) {
                 throw unavailable();
             }
             throw workerError(response);

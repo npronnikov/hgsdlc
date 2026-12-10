@@ -96,6 +96,7 @@ public class WorkerGateConversationClient implements RunOwnerGateConversation {
         }
         var identity = destination.identity();
         String path = PATH.replace("{runId}", runId.toString()).replace("{gateId}", gateId.toString()) + operation;
+        boolean receivedNotFound = false;
         try {
             // Gate turns can run for the configured AI turn budget. The worker applies that limit.
             var request = HttpRequest.newBuilder(endpoint.resolve(path))
@@ -105,14 +106,13 @@ public class WorkerGateConversationClient implements RunOwnerGateConversation {
                     .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(payload.apply(identity))))
                     .build();
             var response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            receivedNotFound = response.statusCode() == 404;
             // A downstream write failure exits the reader and immediately closes the worker stream.
             try (var body = response.body()) {
                 if (response.statusCode() == 200) {
                     return read.read(body);
                 }
-                if (response.headers().firstValue(WorkerRunWorkspaceRequest.ROUTE_STATUS)
-                        .filter(WorkerRunWorkspaceRequest.STALE::equals).isPresent()) {
-                    routes.refreshAfterFailure(destination);
+                if (WorkerHttpRouteStatus.refreshIfRejected(response, destination, routes)) {
                     throw unavailable();
                 }
                 throw workerError(response, body);
@@ -123,7 +123,9 @@ public class WorkerGateConversationClient implements RunOwnerGateConversation {
         } catch (JsonProcessingException invalid) {
             throw unavailable();
         } catch (IOException failure) {
-            routes.refreshAfterFailure(destination);
+            if (!receivedNotFound) {
+                routes.refreshAfterFailure(destination);
+            }
             throw unavailable();
         }
     }

@@ -5,7 +5,10 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import ru.hgd.sdlc.application.execution.command.GateAskCommand;
+import ru.hgd.sdlc.application.execution.exception.GateWorkerCallException;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
@@ -17,6 +20,7 @@ import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
 import ru.hgd.sdlc.application.execution.result.RunFileContentResult;
 import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+import ru.hgd.sdlc.domain.shared.NotFoundException;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -40,6 +44,9 @@ import static org.mockito.Mockito.when;
 class WorkerOwnerRouteRecoveryHttpTest {
     private static final String AUTH = "Bearer worker-owner-fixture";
     private static final GateAskCommand ASK = new GateAskCommand("Explain", null, null, null);
+    private static final String OWNER_NOT_FOUND = """
+            {"status":"error","error":{"code":"not_found","message":"Missing from the owned Run"}}
+            """;
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Test
@@ -136,12 +143,83 @@ class WorkerOwnerRouteRecoveryHttpTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource({"502, false", "504, false", "404, false", "404, true"})
+    void gatewayAndWrongListenerResponsesRefreshBothReplicasWithoutReplay(int status, boolean workerError)
+            throws Exception {
+        try (var first = new Worker("worker-0"); var second = new Worker("worker-1")) {
+            var registry = new Registry(first, second);
+            var firstAtSecond = new Route(first.identity.get(), second.route().endpoint(), State.READY);
+            registry.registered.set(List.of(firstAtSecond, second.route()));
+            var apiA = registry.replica();
+            var apiB = registry.replica();
+            assertRead(apiA, second);
+            assertRead(apiB, second);
+            second.wrongListenerFailure = new HttpFailure(status, workerError ? OWNER_NOT_FOUND : "<html>gateway</html>");
+            registry.publish(first, second);
+
+            var events = new ArrayList<GateAskStreamEvent>();
+            assertThatThrownBy(() -> apiA.workspace.saveFile(first.runId, "file.txt", "a", "base", AUTH))
+                    .isInstanceOf(RunWorkerUnavailableException.class);
+            assertThatThrownBy(() -> apiB.gate.streamAsk(first.runId, first.gateId, ASK, AUTH, events::add))
+                    .isInstanceOf(RunWorkerUnavailableException.class);
+            assertThat(second.rejected).containsExactly("save-file", "ask/stream");
+            assertThat(first.effects).isEmpty();
+            assertThat(second.effects).isEmpty();
+            assertThat(events).isEmpty();
+            verify(registry.store, times(4)).findRoutes();
+
+            apiA.workspace.saveFile(first.runId, "file.txt", "a", "base", AUTH);
+            apiB.gate.streamAsk(first.runId, first.gateId, ASK, AUTH, events::add);
+            assertThat(first.effects).containsExactly("save-file", "ask/stream");
+            assertThat(events).containsExactly(new GateAskStreamEvent("message", "first chunk"));
+            assertRead(apiA, second);
+            assertRead(apiB, second);
+            verify(registry.store, times(4)).findRoutes();
+        }
+    }
+
+    @Test
+    void currentRoutePreservesWorkerNotFoundForWorkspaceAndGate() throws Exception {
+        try (var first = new Worker("worker-0"); var second = new Worker("worker-1")) {
+            var registry = new Registry(first, second);
+            var apiA = registry.replica();
+            var apiB = registry.replica();
+            assertRead(apiA, first);
+            assertRead(apiB, second);
+            first.ownerFailure = new HttpFailure(404, OWNER_NOT_FOUND);
+            second.ownerFailure = new HttpFailure(404, OWNER_NOT_FOUND);
+
+            assertThatThrownBy(() -> apiA.workspace.readFile(first.runId, "absent.txt", AUTH))
+                    .isInstanceOf(NotFoundException.class).hasMessage("Missing from the owned Run");
+            var events = new ArrayList<GateAskStreamEvent>();
+            assertThatThrownBy(() -> apiB.gate.streamAsk(second.runId, second.gateId, ASK, AUTH, events::add))
+                    .isInstanceOfSatisfying(GateWorkerCallException.class, failure -> {
+                        assertThat(failure.status()).isEqualTo(404);
+                        assertThat(failure.code()).isEqualTo("not_found");
+                        assertThat(failure).hasMessage("Missing from the owned Run");
+                    });
+            assertThat(events).isEmpty();
+            assertThat(first.effects).isEmpty();
+            assertThat(second.effects).isEmpty();
+            verify(registry.store, times(4)).findRoutes();
+        }
+    }
+
     private static void assertRead(ApiReplica api, Worker worker) {
         var file = api.workspace.readFile(worker.runId, "file.txt", AUTH);
         assertThat(file.content()).isEqualTo(worker.identity.get().incarnationId().toString());
     }
 
     private record ApiReplica(WorkerRunWorkspaceClient workspace, WorkerGateConversationClient gate) {}
+
+    private record HttpFailure(int status, String body) {
+        void send(HttpExchange exchange) throws IOException {
+            byte[] response = body.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(status, response.length);
+            exchange.getResponseBody().write(response);
+        }
+    }
 
     private static final class Registry {
         private final WorkerRegistryRepository store = mock(WorkerRegistryRepository.class);
@@ -173,6 +251,8 @@ class WorkerOwnerRouteRecoveryHttpTest {
         private final ConcurrentLinkedQueue<String> effects = new ConcurrentLinkedQueue<>();
         private final ConcurrentLinkedQueue<String> rejected = new ConcurrentLinkedQueue<>();
         private volatile boolean truncate;
+        private volatile HttpFailure wrongListenerFailure;
+        private volatile HttpFailure ownerFailure;
         private HttpServer server;
 
         Worker(String workerId) throws IOException {
@@ -219,8 +299,16 @@ class WorkerOwnerRouteRecoveryHttpTest {
                         || !current.workerId().equals(body.path("worker_id").asText())
                         || !incarnation.equals(body.path("incarnation_id").asText())) {
                     rejected.add(operation);
+                    if (wrongListenerFailure != null) {
+                        wrongListenerFailure.send(exchange);
+                        return;
+                    }
                     exchange.getResponseHeaders().set(WorkerRunWorkspaceRequest.ROUTE_STATUS, WorkerRunWorkspaceRequest.STALE);
                     exchange.sendResponseHeaders(503, -1);
+                    return;
+                }
+                if (ownerFailure != null) {
+                    ownerFailure.send(exchange);
                     return;
                 }
                 byte[] response = switch (operation) {

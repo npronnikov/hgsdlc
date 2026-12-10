@@ -62,17 +62,18 @@ public class WorkerRouteDirectory {
         }
     }
 
-    /** Refreshes the failed HTTP route for subsequent operations if it is still current in the cache. */
-    public void refreshAfterFailure(Route failed) {
+    /** Refreshes a failed HTTP route for subsequent operations and reports whether it changed. */
+    public boolean refreshAfterFailure(Route failed) {
+        String workerId = failed.identity().workerId();
         Snapshot observed = current;
-        if (failed.equals(observed.routes().get(failed.identity().workerId()))) {
+        if (failed.equals(observed.routes().get(workerId))) {
             try {
                 refresh(observed);
             } catch (DataAccessException failure) {
-                log.debug("Worker route refresh deferred for {} ({})", failed.identity().workerId(),
-                        failure.getClass().getSimpleName());
+                log.debug("Worker route refresh deferred for {} ({})", workerId, failure.getClass().getSimpleName());
             }
         }
+        return !failed.equals(current.routes().get(workerId));
     }
 
     private synchronized Snapshot refresh(Snapshot observed) {

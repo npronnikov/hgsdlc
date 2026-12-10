@@ -359,6 +359,7 @@ class WorkerOwnerReadRoutingTest {
             mvc.perform(get("/api/runs/{runId}/file/raw", runId).param("path", "main/icon.png")
                             .header("Authorization", "Bearer client-test-token"))
                     .andExpect(status().isOk()).andExpect(content().contentType("image/png")).andExpect(content().bytes(image));
+            verify(registry, times(2)).findRoutes();
             mvc.perform(get("/api/runs/{runId}/file/raw", runId).param("path", "main/missing.png")
                             .header("Authorization", "Bearer client-test-token"))
                     .andExpect(status().isNotFound()).andExpect(jsonPath("$.error.code").value("not_found"));
@@ -392,7 +393,7 @@ class WorkerOwnerReadRoutingTest {
             assertEquals(10, calls.get());
             verify(authorization, times(6)).requireRunView(runId, actor);
             verify(authorization, times(2)).requireRunOperate(runId, actor);
-            verify(registry, times(2)).findRoutes();
+            verify(registry, times(3)).findRoutes();
             verify(gateComments, never()).confirmContext(eq(gateId), any(), eq(actor));
             verifyNoInteractions(localFiles, localEdits);
         } finally {
