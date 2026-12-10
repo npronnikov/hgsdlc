@@ -225,17 +225,22 @@ class OwnedBenchmarkDispatchRepository {
         String next = switch (candidate.status()) {
             case "COMPLETED" -> "EVIDENCE_PENDING";
             case "FAILED", "CANCELLED", "CRASHED" -> candidate.status();
-            default -> candidate.caseStatus();
+            case "WAITING_GATE" -> candidate.caseStatus();
+            default -> "ASSISTANCE_REQUIRED".equals(candidate.caseStatus()) ? "RUNNING" : candidate.caseStatus();
         };
         jdbc.update("""
                 UPDATE benchmark_run_cases SET status=?, candidate_status=?,
                     dispatch_token=CASE WHEN status<>? THEN NULL ELSE dispatch_token END,
                     dispatch_lease_until=CASE WHEN status<>? THEN NULL ELSE dispatch_lease_until END,
-                    finished_at=CASE WHEN status<>? THEN clock_timestamp() ELSE finished_at END,
+                    finished_at=CASE WHEN status<>? AND ? IN ('EVIDENCE_PENDING','FAILED','CANCELLED','CRASHED')
+                        THEN clock_timestamp() ELSE finished_at END,
+                    assistance_gate_id=CASE WHEN ?='ASSISTANCE_REQUIRED' THEN assistance_gate_id ELSE NULL END,
+                    health_reason=CASE WHEN status='ASSISTANCE_REQUIRED' AND ?<>'ASSISTANCE_REQUIRED'
+                        THEN NULL ELSE health_reason END,
                     error_code=?, error_message=?, resource_version=resource_version+1
                 WHERE id=?
-                """, next, candidate.status(), next, next, next, candidate.errorCode(), candidate.errorMessage(),
-                item.id());
+                """, next, candidate.status(), next, next, next, next, next, next,
+                candidate.errorCode(), candidate.errorMessage(), item.id());
         if (!candidate.caseStatus().equals(next)) {
             finishParentIfTerminal(item.benchmarkRunId());
         }

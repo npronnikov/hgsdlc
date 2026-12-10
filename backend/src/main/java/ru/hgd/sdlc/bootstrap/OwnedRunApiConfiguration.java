@@ -10,14 +10,13 @@ import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.type.AnnotatedTypeMetadata;
-import ru.hgd.sdlc.application.execution.service.OwnedGateAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "hgsdlc.worker.enabled", havingValue = "true")
 @Conditional(OwnedRunApiConfiguration.ApiRole.class)
-@Import({OwnedGateAdmission.class, OwnedRunStopService.class})
+@Import(OwnedRunStopService.class)
 class OwnedRunApiConfiguration {
     @Bean
     @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "api")

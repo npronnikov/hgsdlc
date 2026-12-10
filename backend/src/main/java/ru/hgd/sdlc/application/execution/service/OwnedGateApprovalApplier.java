@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
 import ru.hgd.sdlc.application.execution.command.OwnedGateApprovalCommand;
@@ -129,7 +130,8 @@ public class OwnedGateApprovalApplier {
     }
 
     private GateDecisionExecution actor(UUID actorId, String username) {
-        return new GateDecisionExecution(ActorType.HUMAN, username, null, null, actorId, username);
+        var type = BenchGatePolicyService.isSystemIdentity(actorId, username) ? ActorType.SYSTEM : ActorType.HUMAN;
+        return new GateDecisionExecution(type, username, null, null, actorId, username);
     }
 
     private <T> T decode(PendingDecision pending, Class<T> commandType) {

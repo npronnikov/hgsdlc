@@ -73,6 +73,8 @@ import ru.hgd.sdlc.application.execution.service.OwnedAcpClarification;
 import ru.hgd.sdlc.application.execution.service.AiClarificationGateService;
 import ru.hgd.sdlc.application.execution.service.AiNodeExecutionService;
 import ru.hgd.sdlc.application.execution.service.CommandNodeExecutionService;
+import ru.hgd.sdlc.application.benchmark.BenchmarkGateOwnership.GateTarget;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.service.OwnedGateAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
@@ -106,6 +108,7 @@ import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.execution.DebugContinuationStatus;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
+import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.project.Project;
@@ -179,6 +182,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired WorkerRegistryRepository registry;
     @Autowired RunWorkerQueueRepository queue;
     @SpyBean RunWorkspaceBootstrap bootstrap;
+    @Autowired OwnedGateAdmission gateAdmission;
     @SpyBean WorkspacePort workspace;
     @SpyBean OwnedGateInputRepository gateInputFiles;
     @SpyBean RunStateTxService state;
@@ -1336,6 +1340,72 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         submitApproval(gateId, firstKey, request.replace("Accepted approval", "Changed response"))
                 .andExpect(status().isConflict());
         submitApproval(gateId, UUID.randomUUID().toString(), request).andExpect(status().isConflict());
+    }
+
+    @Test
+    void automaticBenchmarkApprovalUsesOneOwnedCommandAndKeepsSystemAttribution() throws Exception {
+        flow = createOwnedApprovalFlow();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        for (String phase : List.of("prepare", "review")) {
+            var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+            assertEquals(phase, work.nodeId());
+            assertTrue(steps.processOwnedExecutionStep(work, null, null));
+        }
+        var gate = jdbcTemplate.queryForMap("SELECT id, resource_version FROM gate_instances WHERE run_id=?", runId);
+        var run = runRepository.findById(runId).orElseThrow();
+        var benchmark = UUID.randomUUID();
+        var definition = UUID.randomUUID();
+        var basket = UUID.randomUUID();
+        var caseId = UUID.randomUUID();
+        // This C5 fixture predates the final DB2 wrapper. The owned case column is also tested on DB2.
+        jdbcTemplate.execute("""
+                ALTER TABLE benchmark_run_cases
+                ADD COLUMN IF NOT EXISTS worker_id VARCHAR(160) REFERENCES run_workers(worker_id)
+                """);
+        jdbcTemplate.update("UPDATE runs SET launch_source='BENCHMARK', benchmark_protected=true WHERE id=?", runId);
+        jdbcTemplate.update("""
+                INSERT INTO benchmark_baskets(id, project_id, reference_flow, repository_aliases_json,
+                    created_by, created_at, updated_at)
+                VALUES (?,?,?,'["main"]','test',now(),now())
+                """, basket, run.getProjectId(), flow);
+        jdbcTemplate.update("""
+                INSERT INTO benchmarks(id, project_id, basket_id, config_json, created_by, created_at, updated_at)
+                VALUES (?,?,?,'{}','test',now(),now())
+                """, definition, run.getProjectId(), basket);
+        jdbcTemplate.update("""
+                INSERT INTO benchmark_runs(id, benchmark_id, basket_id, project_id, reference_flow, challenger_flow,
+                    comparison_mode, gate_mode, status, config_json, created_by, created_at, started_at)
+                VALUES (?,?,?,?,?,?,'SELF_FLOW','AUTOMATIC','RUNNING','{}','test',now(),now())
+                """, benchmark, definition, basket, run.getProjectId(), flow, flow);
+        jdbcTemplate.update("""
+                INSERT INTO benchmark_run_cases(id, benchmark_run_id, ordinal, source_run_uuid, candidate_run_id,
+                    candidate_run_uuid, source_manifest_json, feature_request, status, availability_status, worker_id)
+                VALUES (?,?,1,?,?,?,'{}','review','RUNNING','HEALTHY',?)
+                """, caseId, benchmark, UUID.randomUUID(), runId, runId, worker.workerId());
+        var gateId = (UUID) gate.get("id");
+        var target = new GateTarget(caseId, benchmark, runId, gateId,
+                ((Number) gate.get("resource_version")).longValue(), GateKind.HUMAN_APPROVAL);
+
+        assertThrows(RunWorkerUnavailableException.class, () -> gateAdmission.acceptBenchmarkApproval(target,
+                new Identity(worker.workerId(), UUID.randomUUID())));
+        jdbcTemplate.update("UPDATE benchmark_runs SET gate_mode='MANUAL' WHERE id=?", benchmark);
+        assertThrows(ru.hgd.sdlc.domain.shared.ConflictException.class,
+                () -> gateAdmission.acceptBenchmarkApproval(target, worker));
+        jdbcTemplate.update("UPDATE benchmark_runs SET gate_mode='AUTOMATIC' WHERE id=?", benchmark);
+
+        var accepted = gateAdmission.acceptBenchmarkApproval(target, worker);
+        assertEquals(202, accepted.status());
+        assertEquals(accepted, gateAdmission.acceptBenchmarkApproval(target, worker));
+        assertEquals(gateId, jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id=?", UUID.class, runId));
+        assertEquals(1, gatePayload(gateId).path("worker_commands").size());
+        var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        assertTrue(steps.processOwnedExecutionStep(queued, null, null));
+        var payload = gatePayload(gateId);
+        assertEquals("APPLIED", payload.path("worker_commands").get(0).path("status").asText());
+        assertEquals("SYSTEM", payload.path("decision_actor_type").asText());
+        assertEquals("complete", runRepository.findById(runId).orElseThrow().getCurrentNodeId());
     }
 
     @Test

@@ -390,6 +390,75 @@ class WorkerBenchmarkPostgresTest {
                 .containsEntry("error_code", "CANDIDATE_PURGED").containsEntry("candidate_run_uuid", candidate);
     }
 
+    @Test
+    void resolvedAssistanceClearsItsGateWithoutFinishingTheCase() {
+        var benchmarkRun = launch(service());
+        var owner = new Identity(workerId, incarnation);
+        var dispatch = candidateDispatch(mock(RunStateTxService.class));
+        var candidate = UUID.randomUUID();
+        var pending = dispatch.pending(workerId).getFirst();
+        var claim = transaction.execute(status -> dispatch.claim(pending, owner, candidateCreation(candidate)))
+                .orElseThrow();
+        jdbc.update("""
+                UPDATE benchmark_run_cases
+                SET status='ASSISTANCE_REQUIRED', candidate_status='WAITING_GATE', assistance_gate_id=?,
+                    health_reason='Required input', finished_at=NULL
+                WHERE id=?
+                """, UUID.randomUUID(), claim.caseId());
+        jdbc.update("UPDATE runs SET status='QUEUED' WHERE id=?", candidate);
+        var active = dispatch.active(workerId).getFirst();
+
+        transaction.executeWithoutResult(status -> dispatch.syncCandidate(active, owner));
+
+        assertThat(jdbc.queryForMap("""
+                SELECT status,assistance_gate_id,health_reason,finished_at FROM benchmark_run_cases WHERE benchmark_run_id=?
+                """, benchmarkRun.id())).containsEntry("status", "RUNNING").containsEntry("assistance_gate_id", null)
+                .containsEntry("health_reason", null).containsEntry("finished_at", null);
+    }
+
+    @Test
+    void onlyCurrentCaseOwnerOffersAssistanceForTheCurrentAutomaticGate() {
+        var benchmarkRun = launch(service());
+        var owner = new Identity(workerId, incarnation);
+        var dispatch = candidateDispatch(mock(RunStateTxService.class));
+        var candidate = UUID.randomUUID();
+        var pending = dispatch.pending(workerId).getFirst();
+        var claim = transaction.execute(status -> dispatch.claim(pending, owner, candidateCreation(candidate)))
+                .orElseThrow();
+        jdbc.update("UPDATE benchmark_run_cases SET status='RUNNING' WHERE id=?", claim.caseId());
+        jdbc.update("UPDATE runs SET status='WAITING_GATE' WHERE id=?", candidate);
+        UUID attempt = UUID.randomUUID();
+        UUID gate = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO node_executions(id,run_id,node_id,node_kind,attempt_no,status,started_at)
+                VALUES (?,?,'done','ai',1,'WAITING_GATE',now())
+                """, attempt, candidate);
+        jdbc.update("""
+                INSERT INTO gate_instances(id,run_id,node_execution_id,node_id,gate_kind,status,opened_at)
+                VALUES (?,?,?,'done','AI_CLARIFICATION','AWAITING_INPUT',now())
+                """, gate, candidate, attempt);
+        var gates = new BenchmarkGateOwnership(jdbc, new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)));
+        assertThat(gates.pending("other")).isEmpty();
+        var target = gates.pending(workerId).getFirst();
+        assertThat(target.gateId()).isEqualTo(gate);
+        assertThatThrownBy(() -> transaction.executeWithoutResult(ignored ->
+                gates.requestAssistance(target, new Identity(workerId, UUID.randomUUID()))))
+                .isInstanceOf(RunWorkerUnavailableException.class);
+        jdbc.update("UPDATE benchmark_runs SET gate_mode='MANUAL' WHERE id=?", benchmarkRun.id());
+        assertThat(gates.pending(workerId)).isEmpty();
+        jdbc.update("UPDATE benchmark_runs SET gate_mode='AUTOMATIC' WHERE id=?", benchmarkRun.id());
+        jdbc.update("UPDATE gate_instances SET resource_version=1 WHERE id=?", gate);
+        transaction.executeWithoutResult(ignored -> gates.requestAssistance(target, owner));
+        assertThat(jdbc.queryForObject("SELECT status FROM benchmark_run_cases WHERE id=?", String.class, claim.caseId()))
+                .isEqualTo("RUNNING");
+
+        transaction.executeWithoutResult(ignored -> gates.requestAssistance(gates.pending(workerId).getFirst(), owner));
+
+        assertThat(jdbc.queryForMap("SELECT status,assistance_gate_id FROM benchmark_run_cases WHERE id=?", claim.caseId()))
+                .containsEntry("status", "ASSISTANCE_REQUIRED").containsEntry("assistance_gate_id", gate);
+        assertThat(gates.pending(workerId)).isEmpty();
+    }
+
     private OwnedBenchmarkDispatchRepository candidateDispatch(RunStateTxService state) {
         var projects = mock(ProjectRepository.class);
         when(projects.lockById(project)).thenReturn(Optional.of(Project.builder().id(project)

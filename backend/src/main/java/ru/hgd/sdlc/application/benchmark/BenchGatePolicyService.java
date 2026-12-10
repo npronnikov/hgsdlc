@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.benchmark;
 
 import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.domain.auth.GlobalRole;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -36,6 +37,7 @@ public class BenchGatePolicyService {
                 .id(SYSTEM_USER_ID)
                 .username(SYSTEM_USERNAME)
                 .displayName("Benchmark System")
+                .globalRole(GlobalRole.ADMIN)
                 .role(Role.ADMIN)
                 .roles(Set.of(Role.ADMIN))
                 .passwordHash("")
@@ -46,8 +48,11 @@ public class BenchGatePolicyService {
 
     public boolean isSystemDecision(RunEntity run, User actor) {
         return run != null && run.getLaunchSource() == RunLaunchSource.BENCHMARK
-                && actor != null && actor.isEnabled() && SYSTEM_USER_ID.equals(actor.getId())
-                && SYSTEM_USERNAME.equals(actor.getUsername());
+                && actor != null && actor.isEnabled() && isSystemIdentity(actor.getId(), actor.getUsername());
+    }
+
+    public static boolean isSystemIdentity(UUID id, String username) {
+        return SYSTEM_USER_ID.equals(id) && SYSTEM_USERNAME.equals(username);
     }
 
     public boolean isManualAllowed(UUID runId) {

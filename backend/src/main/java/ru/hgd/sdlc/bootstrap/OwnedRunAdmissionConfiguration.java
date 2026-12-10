@@ -10,6 +10,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.type.AnnotatedTypeMetadata;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.application.execution.service.OwnedGateAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.execution.service.WorkerRuntimeSchedule;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
@@ -17,7 +18,7 @@ import ru.hgd.sdlc.application.settings.SystemSettingStore;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "hgsdlc.worker.enabled", havingValue = "true")
 @Conditional(OwnedRunAdmissionConfiguration.AdmissionRole.class)
-@Import(OwnedRunAdmission.class)
+@Import({OwnedRunAdmission.class, OwnedGateAdmission.class})
 class OwnedRunAdmissionConfiguration {
     @Bean
     OwnedRunAdmission.PlacementRequirements ownedPlacementRequirements(

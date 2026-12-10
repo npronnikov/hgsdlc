@@ -6,6 +6,9 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
+import ru.hgd.sdlc.application.benchmark.BenchmarkGateOwnership;
+import ru.hgd.sdlc.application.benchmark.BenchmarkGateOwnership.GateTarget;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
 import ru.hgd.sdlc.application.execution.command.OwnedGateApprovalCommand;
@@ -24,6 +27,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCommentRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository.AcceptedFile;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.AcceptedGateReply;
 import ru.hgd.sdlc.application.execution.result.GateReviewVoteReceipt;
 import ru.hgd.sdlc.application.execution.support.GateCommitIdentityResolver;
@@ -55,6 +59,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -91,6 +96,7 @@ public class OwnedGateAdmission {
     private final RunStateTxService runState;
     private final JsonPayloads jsonPayloads;
     private final ObjectMapper objectMapper;
+    private final BenchmarkGateOwnership benchmarkCases;
 
     public OperationGateway.Response<AcceptedGateReply> acceptInput(UUID gateId, SubmitInputCommand command, String key,
             User user) {
@@ -111,6 +117,28 @@ public class OwnedGateAdmission {
         var request = new OperationGateway.Request<>(requestKey(key), scope, hash, AcceptedGateReply.class);
         return gateway.acceptAndWake(request, () -> requireCurrentAssignee(gateId, user),
                 () -> lockGate(gateId), locked -> acceptApprovalLocked(locked, command, user));
+    }
+
+    public OperationGateway.Response<AcceptedGateReply> acceptBenchmarkApproval(GateTarget target, Identity owner) {
+        if (target.kind() != GateKind.HUMAN_APPROVAL) {
+            throw new ConflictException("The automatic benchmark Gate does not accept approval");
+        }
+        var user = BenchGatePolicyService.benchmarkSystemUser();
+        var command = new ApproveGateCommand(target.gateVersion(), "Benchmark automatic approval", List.of());
+        UUID gateId = target.gateId();
+        String scope = "benchmark_gate_approve:" + target.caseId() + ":" + gateId;
+        String key = UUID.nameUUIDFromBytes(scope.getBytes(StandardCharsets.UTF_8)).toString();
+        String hash = idempotency.hashPayload(Map.of("gate_id", gateId, "candidate_id", target.candidateId()));
+        var request = new OperationGateway.Request<>(key, scope, hash, AcceptedGateReply.class);
+        return gateway.acceptAndWake(request, () -> benchmarkCases.requireAssigned(target, owner), () -> {
+            benchmarkCases.lockAutomaticCase(target, owner);
+            return lockGate(gateId);
+        }, locked -> {
+            if (!target.candidateId().equals(locked.run().getId()) || locked.gate().getClosedAt() != null) {
+                throw new ConflictException("The automatic benchmark Gate changed its candidate");
+            }
+            return acceptApprovalLocked(locked, command, user);
+        });
     }
 
     public OperationGateway.Response<AcceptedGateReply> acceptRework(UUID gateId, ReworkGateCommand command,
@@ -343,7 +371,9 @@ public class OwnedGateAdmission {
         run.setStatus(RunStatus.QUEUED);
         run.setQueuedAt(acceptedAt);
         run.setQueuedReason(event);
-        runState.saveGateRunState(run, gate, event, ActorType.HUMAN, user.getId().toString(), details);
+        boolean system = BenchGatePolicyService.isSystemIdentity(user.getId(), user.getUsername());
+        runState.saveGateRunState(run, gate, event, system ? ActorType.SYSTEM : ActorType.HUMAN,
+                system ? user.getUsername() : user.getId().toString(), details);
         var reply = new AcceptedGateReply(gate.getId(), run.getId(), commandId,
                 gate.getStatus().name().toLowerCase(Locale.ROOT), gateVersion + 1, "queued", transition);
         return new OperationGateway.Acceptance<>(run.getId(), new OperationGateway.Response<>(202, reply));
