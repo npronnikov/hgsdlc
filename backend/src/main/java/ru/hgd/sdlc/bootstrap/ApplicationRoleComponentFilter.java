@@ -65,16 +65,21 @@ final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAwa
 
     private ApplicationRole role;
     private boolean ownedRuntime;
+    private boolean workerSchema;
 
     @Override
     public void setEnvironment(Environment environment) {
         role = ApplicationRole.read(environment);
         ownedRuntime = environment.getProperty("hgsdlc.worker.enabled", Boolean.class, false);
+        workerSchema = environment.getProperty(WorkerSchemaRuntimeConfiguration.SCHEMA_ENABLED, Boolean.class, false);
     }
 
     @Override
     public boolean match(MetadataReader reader, MetadataReaderFactory factory) {
         String name = reader.getClassMetadata().getClassName();
+        if (workerSchema && name.equals(RunScheduleDispatchJob.class.getName())) {
+            return role == ApplicationRole.API;
+        }
         if (role == ApplicationRole.STANDALONE) {
             return ownedRuntime && (GLOBAL_RUN_JOBS.contains(name) || name.equals(RuntimeRecoveryInitializer.class.getName()));
         }

@@ -90,6 +90,9 @@ public interface WorkerRegistryRepository {
     /** Locks the role and the current leader row before the caller locks the protected records. */
     boolean lockScheduleLeader(Identity identity, Duration timeout);
 
+    /** Serializes election and calendar acceptance before taking any registry row locks. */
+    void lockScheduleLeadership();
+
     /** Rechecks readiness and freshness using the database clock with those locks already held. */
     boolean isCurrentScheduleLeader(Identity identity, Duration timeout);
 

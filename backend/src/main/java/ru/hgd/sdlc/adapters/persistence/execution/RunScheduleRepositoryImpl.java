@@ -28,6 +28,11 @@ public class RunScheduleRepositoryImpl implements ExecutionRunScheduleRepository
     }
 
     @Override
+    public RunScheduleEntity saveAndFlush(RunScheduleEntity schedule) {
+        return repository.saveAndFlush(schedule);
+    }
+
+    @Override
     public List<RunScheduleEntity> saveAll(List<RunScheduleEntity> schedules) {
         return repository.saveAll(schedules);
     }

@@ -171,6 +171,43 @@ it('shows the launch failure reason instead of a successful trigger notification
   }
 });
 
+it('reuses the manual trigger key after a lost response and renews it after success', async () => {
+  const request = vi.mocked(apiRequest);
+  request.mockClear();
+  request.mockRejectedValueOnce(new TypeError('Connection closed')).mockResolvedValue({});
+  const showError = vi.spyOn(message, 'errorFrom').mockImplementation(() => undefined as never);
+  const showSuccess = vi.spyOn(message, 'success').mockImplementation(() => undefined as never);
+  let current!: ReturnType<typeof useScheduleList>;
+  function Consumer() {
+    const [form] = Form.useForm();
+    current = useScheduleList({ formReady: true, form, flowById: new Map(), flowIdByCanonicalName: new Map(), projectById: new Map(),
+      selectedProjectId: null, editingSchedule: null, selectedFlowId: null, flowDetails: null,
+      repositoryAliasMapping: {}, selectedFlowIsMultirepository: false,
+      closeDialog: () => {}, openEditDialog: () => {}, applyInitialProjectFields: () => {} });
+    return <Form form={form} />;
+  }
+  try {
+    render(<PermissionVisibilityContext.Provider value><PermissionModalProvider><Consumer />
+      </PermissionModalProvider></PermissionVisibilityContext.Provider>);
+    const schedule = { id: 'retry-schedule' } as ScheduleRecord;
+    await act(async () => {
+      await Promise.all([current.runAction('trigger', schedule), current.runAction('trigger', schedule)]);
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+    await act(async () => { await current.runAction('trigger', schedule); });
+    await act(async () => { await current.runAction('trigger', schedule); });
+
+    const headers = request.mock.calls.map(([, options]) => new Headers(options?.headers).get('Idempotency-Key'));
+    expect(headers).toHaveLength(3);
+    expect(headers[0]).toBeTruthy();
+    expect(headers[1]).toBe(headers[0]);
+    expect(headers[2]).not.toBe(headers[0]);
+  } finally {
+    showError.mockRestore();
+    showSuccess.mockRestore();
+  }
+});
+
 it('hides an opened schedule deletion confirmation on denial and prevents its delayed delete', async () => {
   let current!: ReturnType<typeof useScheduleList>;
   function Consumer() {

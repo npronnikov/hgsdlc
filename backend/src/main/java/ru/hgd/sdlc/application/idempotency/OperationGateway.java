@@ -47,7 +47,15 @@ public class OperationGateway {
     @Transactional(propagation = Propagation.NEVER)
     public <C, T> Response<T> command(Request<T> request, Runnable requireAccess, Supplier<C> lockResource,
             Function<C, Response<T>> apply) {
-        return execute(request, requireAccess, () -> null, lockResource, (resource, ignored) -> apply.apply(resource));
+        return commandPrepared(request, requireAccess, () -> null, ignored -> lockResource.get(),
+                (resource, ignored) -> apply.apply(resource));
+    }
+
+    /** Resolve replays before preparing or changing a business resource. */
+    @Transactional(propagation = Propagation.NEVER)
+    public <P, C, T> Response<T> commandPrepared(Request<T> request, Runnable requireAccess, Supplier<P> prepare,
+            Function<P, C> lockResource, BiFunction<C, P, Response<T>> apply) {
+        return execute(request, requireAccess, prepare, lockResource, apply);
     }
 
     @Transactional(propagation = Propagation.NEVER)
@@ -61,7 +69,7 @@ public class OperationGateway {
     @Transactional(propagation = Propagation.NEVER)
     public <P, C, T> Response<T> acceptPreparedAndWake(Request<T> request, Runnable requireAccess,
             Supplier<P> prepare, Supplier<C> lockResource, BiFunction<C, P, Acceptance<T>> accept) {
-        return execute(request, requireAccess, prepare, lockResource, (resource, prepared) -> {
+        return execute(request, requireAccess, prepare, ignored -> lockResource.get(), (resource, prepared) -> {
             Acceptance<T> accepted = accept.apply(resource, prepared);
             wakeup.wakeAfterCommit(accepted.runId());
             return accepted.response();
@@ -76,7 +84,7 @@ public class OperationGateway {
     }
 
     private <P, C, T> Response<T> execute(Request<T> request, Runnable requireAccess, Supplier<P> prepare,
-            Supplier<C> lockResource, BiFunction<C, P, Response<T>> apply) {
+            Function<P, C> lockResource, BiFunction<C, P, Response<T>> apply) {
         requireAccess.run();
         var existing = findResponse(request);
         if (existing.isPresent()) {
@@ -89,32 +97,37 @@ public class OperationGateway {
             requireAccess.run();
             return findResponse(request).orElseThrow(() -> failure);
         }
-        return transaction.execute(status -> {
-            // Business rows precede the scoped key. The lock callback only loads the current resource;
-            // status/version checks for a new command belong in apply, after the replay check.
-            C resource = lockResource.get();
+        try {
+            return transaction.execute(status -> {
+                // Business rows precede the scoped key. The lock callback only loads the current resource;
+                // status/version checks for a new command belong in apply, after the replay check.
+                C resource = lockResource.apply(prepared);
+                requireAccess.run();
+                Instant now = Instant.now();
+                var reservation = IdempotencyRecord.builder()
+                        .id(UUID.randomUUID())
+                        .idempotencyKey(request.key())
+                        .scope(request.scope())
+                        .requestHash(request.hash())
+                        .createdAt(now)
+                        .build();
+                if (!receipts.reserveInCurrentTransaction(reservation)) {
+                    return findResponse(request).orElseThrow(() -> new ConflictException("Operation receipt disappeared"));
+                }
+                Response<T> response = apply.apply(resource, prepared);
+                try {
+                    reservation.setResponseJson(mapper.writeValueAsString(response.body()));
+                } catch (JsonProcessingException e) {
+                    throw new ValidationException("Failed to serialize operation response");
+                }
+                reservation.setCompletedAt(Instant.now());
+                receipts.completeOperation(reservation, response.status());
+                return response;
+            });
+        } catch (RuntimeException failure) {
             requireAccess.run();
-            Instant now = Instant.now();
-            var reservation = IdempotencyRecord.builder()
-                    .id(UUID.randomUUID())
-                    .idempotencyKey(request.key())
-                    .scope(request.scope())
-                    .requestHash(request.hash())
-                    .createdAt(now)
-                    .build();
-            if (!receipts.reserveInCurrentTransaction(reservation)) {
-                return findResponse(request).orElseThrow(() -> new ConflictException("Operation receipt disappeared"));
-            }
-            Response<T> response = apply.apply(resource, prepared);
-            try {
-                reservation.setResponseJson(mapper.writeValueAsString(response.body()));
-            } catch (JsonProcessingException e) {
-                throw new ValidationException("Failed to serialize operation response");
-            }
-            reservation.setCompletedAt(Instant.now());
-            receipts.completeOperation(reservation, response.status());
-            return response;
-        });
+            return findResponse(request).orElseThrow(() -> failure);
+        }
     }
 
     private <T> Optional<Response<T>> findResponse(Request<T> request) {

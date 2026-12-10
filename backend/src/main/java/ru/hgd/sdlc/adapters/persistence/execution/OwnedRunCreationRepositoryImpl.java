@@ -10,6 +10,8 @@ import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
 import java.sql.Timestamp;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -65,7 +67,8 @@ public class OwnedRunCreationRepositoryImpl implements OwnedRunCreationRepositor
                 .addValue("contextManifest", run.getContextFileManifestJson())
                 .addValue("workspaceRoot", run.getWorkspaceRoot())
                 .addValue("scheduleId", run.getScheduleId())
-                .addValue("scheduledFor", run.getScheduledFor() == null ? null : Timestamp.from(run.getScheduledFor()))
+                .addValue("scheduledFor", run.getScheduledFor() == null ? null
+                        : LocalDateTime.ofInstant(run.getScheduledFor(), ZoneOffset.UTC))
                 .addValue("createdBy", run.getCreatedBy())
                 .addValue("createdAt", Timestamp.from(run.getCreatedAt()))
                 .addValue("gateMode", run.getGateMode().name())

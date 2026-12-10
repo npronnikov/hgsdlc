@@ -74,9 +74,11 @@ public class RunScheduleController {
     }
 
     @PostMapping("/run-schedules/{scheduleId}/trigger")
-    public RunScheduleResponse triggerNow(@PathVariable UUID scheduleId, @AuthenticationPrincipal User user) {
+    public RunScheduleResponse triggerNow(@PathVariable UUID scheduleId,
+            @RequestHeader(name = "Idempotency-Key", required = false) String clientKey,
+            @AuthenticationPrincipal User user) {
         authorizationService.requireScheduleOperate(scheduleId, user);
-        return mapper.toResponse(runScheduleService.triggerNow(scheduleId));
+        return mapper.toResponse(runScheduleService.triggerNow(scheduleId, clientKey, user));
     }
 
     @DeleteMapping("/run-schedules/{scheduleId}")

@@ -13,6 +13,8 @@ import java.util.UUID;
 public interface ExecutionRunScheduleRepository {
     RunScheduleEntity save(RunScheduleEntity schedule);
 
+    RunScheduleEntity saveAndFlush(RunScheduleEntity schedule);
+
     List<RunScheduleEntity> saveAll(List<RunScheduleEntity> schedules);
 
     Optional<RunScheduleEntity> findById(UUID id);

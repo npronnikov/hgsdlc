@@ -259,7 +259,8 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                 """, parameters(identity).addValue("timeoutMillis", timeoutMillis(timeout)), Boolean.class));
     }
 
-    private void lockScheduleLeadership() {
+    @Override
+    public void lockScheduleLeadership() {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Schedule leadership requires a transaction");
         }

@@ -4,19 +4,29 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
 import org.springframework.scheduling.support.CronExpression;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.command.CreateRunScheduleCommand;
 import ru.hgd.sdlc.application.execution.command.RunOutboundHookEntry;
+import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionStartUseCase;
 import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunScheduleState;
 import ru.hgd.sdlc.application.execution.support.CreateRunValidator;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.idempotency.IdempotencyService;
+import ru.hgd.sdlc.application.idempotency.OperationGateway;
+import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmProviderUsageService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateScheduleBindingService;
@@ -32,7 +42,9 @@ import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.execution.RunScheduleOverlapStrategy;
 import ru.hgd.sdlc.domain.execution.RunScheduleStatus;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.idempotency.IdempotencyRecord;
 import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -40,10 +52,13 @@ import ru.hgd.sdlc.domain.shared.util.TextUtil;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 @Service
@@ -71,8 +86,18 @@ public class RunScheduleService {
     private final ScmProviderUsageService scmProviderUsageService;
     private final ExternalGateScheduleBindingService externalGateBindings;
     private final org.springframework.transaction.support.TransactionTemplate finalization;
-    @org.springframework.beans.factory.annotation.Autowired
-    private ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission startupAdmission;
+    @Autowired
+    private RuntimeStartupAdmission startupAdmission;
+    @Autowired(required = false)
+    private OwnedRunScheduleState ownedCalendar;
+    @Autowired
+    private OperationGateway operations;
+    @Autowired
+    private IdempotencyService idempotency;
+    @Autowired
+    private IdempotencyRepository receipts;
+    @Autowired
+    private AuthorizationService authorization;
 
     public RunScheduleService(
             ExecutionRunScheduleRepository scheduleRepository,
@@ -110,7 +135,7 @@ public class RunScheduleService {
         String cronExpr = normalizeCron(command.cronExpr());
         ZoneId zoneId = parseZone(command.timezone());
         CronExpression cron = parseCron(cronExpr);
-        Instant now = clockPort.now();
+        Instant now = scheduleClock();
         Instant nextFireAt = requireNextFire(cron, zoneId, now);
         String targetBranch = createRunValidator.normalizeBranch(command.targetBranch());
         String workBranch = normalizeWorkBranch(command.workBranch(), targetBranch);
@@ -174,7 +199,7 @@ public class RunScheduleService {
         ZoneId zoneId = parseZone(command.timezone());
         RunPublishMode publishMode = createRunValidator.resolvePublishMode(command.publishMode());
         RunGateMode gateMode = createRunValidator.resolveGateMode(command.gateMode());
-        Instant now = clockPort.now();
+        Instant now = scheduleClock();
         Instant nextFireAt = requireNextFire(parseCron(cronExpr), zoneId, now);
         scmProviderUsageService.validateProjectPublishMode(resolveProject(command.projectId()), publishMode);
         schedule = scheduleRepository.findByIdForUpdate(scheduleId)
@@ -209,6 +234,9 @@ public class RunScheduleService {
         schedule.setLastLaunchErrorCode(null);
         schedule.setLastLaunchErrorMessage(null);
         schedule.setQueueOnePending(false);
+        if (ownedCalendar != null) {
+            ownedCalendar.setPendingFire(scheduleId, null);
+        }
         schedule.setNextFireAt(nextFireAt);
         schedule.setUpdatedAt(now);
         return scheduleRepository.save(schedule);
@@ -221,14 +249,14 @@ public class RunScheduleService {
             return schedule;
         }
         schedule.setStatus(RunScheduleStatus.PAUSED);
-        schedule.setUpdatedAt(clockPort.now());
+        schedule.setUpdatedAt(scheduleClock());
         return scheduleRepository.save(schedule);
     }
 
     @Transactional
     public RunScheduleEntity resume(UUID scheduleId) {
         RunScheduleEntity schedule = getSchedule(scheduleId);
-        Instant now = clockPort.now();
+        Instant now = scheduleClock();
         createRunValidator.validateCreateRunCommand(toCreateRunCommand(schedule, now));
         validateFieldLengths(schedule.getCronExpr(), schedule.getTimezone(), schedule.getFlowCanonicalName(),
                 schedule.getTargetBranch(), schedule.getWorkBranch(), schedule.getFlowRepositoryAlias());
@@ -260,6 +288,202 @@ public class RunScheduleService {
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public RunScheduleEntity dispatchDueSchedule(UUID scheduleId, Instant now) {
         return dispatchPrepared(scheduleId, now, false);
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public RunScheduleEntity triggerNow(UUID scheduleId, String clientKey, User actor) {
+        if (ownedCalendar == null) {
+            return triggerNow(scheduleId);
+        }
+        String key = clientKey == null ? UUID.randomUUID().toString() : clientKey;
+        validateLength("Idempotency-Key", key, 128);
+        var request = new OperationGateway.Request<>(key, "run_schedule_trigger:" + actor.getId() + ":" + scheduleId,
+                idempotency.hashPayload(Map.of("scheduleId", scheduleId)), RunScheduleEntity.class);
+
+        var prepared = new AtomicReference<ScheduleLaunch>();
+        try {
+            return operations.commandPrepared(request, () -> authorization.requireScheduleOperate(scheduleId, actor), () -> {
+                if (startupAdmission != null) startupAdmission.requireReady();
+                RunScheduleEntity snapshot = getSchedule(scheduleId);
+                ScheduleLaunch launch = prepareLaunch(snapshot, ownedCalendar.now(),
+                        snapshot.getStatus() != RunScheduleStatus.ACTIVE);
+                prepared.set(launch);
+                return launch;
+            }, launch -> {
+                lockProject(launch.snapshot());
+                var persistRun = launch.lockWorkerCandidates();
+                var current = scheduleRepository.findByIdForUpdate(scheduleId)
+                        .orElseThrow(() -> new NotFoundException("Run schedule not found: " + scheduleId));
+                return new LockedSchedule(current, persistRun);
+            }, (locked, launch) -> {
+                RunScheduleEntity schedule = locked.schedule();
+                if (schedule.getStatus() != RunScheduleStatus.ACTIVE) {
+                    throw new ValidationException("Schedule is paused");
+                }
+                if (!sameVersion(launch.snapshot(), schedule)) {
+                    throw new ConflictException("Schedule changed during launch preparation");
+                }
+                if (isRetryableLaunchFailure(launch.failure())) {
+                    throw launch.failure();
+                }
+                launchAndMark(schedule, locked.persistRun(), launch.failure(), true);
+                schedule.setUpdatedAt(ownedCalendar.now());
+                return new OperationGateway.Response<>(200, scheduleRepository.saveAndFlush(schedule));
+            }).body();
+        } finally {
+            if (prepared.get() != null) prepared.get().close();
+        }
+    }
+
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public void dispatchOwnedDueSchedule(UUID scheduleId, WorkerScheduleLeadership leadership) {
+        if (startupAdmission != null) startupAdmission.requireReady();
+        RunScheduleEntity snapshot = scheduleRepository.findById(scheduleId).orElse(null);
+        if (snapshot == null || snapshot.getStatus() != RunScheduleStatus.ACTIVE) {
+            return;
+        }
+        Instant pending = ownedCalendar.pendingFire(scheduleId);
+        Instant fireAt = firstFire(pending, dueWindow(snapshot, ownedCalendar.now()));
+        if (fireAt == null) {
+            return;
+        }
+        try (ScheduleLaunch launch = prepareLaunch(snapshot, fireAt, overlapBlocks(snapshot))) {
+            finalization.executeWithoutResult(status -> finalizeOwnedSchedule(launch, leadership, pending, fireAt));
+        }
+    }
+
+    private void finalizeOwnedSchedule(ScheduleLaunch launch, WorkerScheduleLeadership leadership, Instant pending,
+            Instant fireAt) {
+        RunScheduleEntity snapshot = launch.snapshot();
+        if (projectRepository.lockById(snapshot.getProjectId()).isEmpty()) {
+            return;
+        }
+        leadership.lockElection();
+        var persistRun = launch.lockWorkerCandidates();
+        if (!leadership.lockCurrentLeader()) {
+            return;
+        }
+        UUID scheduleId = snapshot.getId();
+        RunScheduleEntity schedule = scheduleRepository.findByIdForUpdate(scheduleId).orElse(null);
+        if (schedule == null || schedule.getStatus() != RunScheduleStatus.ACTIVE || !sameVersion(snapshot, schedule)
+                || !leadership.isCurrentLeader() || !Objects.equals(pending, ownedCalendar.pendingFire(scheduleId))) {
+            return;
+        }
+        Instant now = ownedCalendar.now();
+        Instant window = dueWindow(schedule, now);
+        if (!fireAt.equals(firstFire(pending, window))) {
+            return;
+        }
+
+        String key = fireAt.truncatedTo(ChronoUnit.MICROS).toString();
+        String scope = "run_schedule_cron:" + scheduleId;
+        boolean replay = receipts.findByIdempotencyKeyAndScope(key, scope).isPresent();
+        LaunchResult result = LaunchResult.CREATED;
+        if (!replay) {
+            if (launch.waitForOverlap() || overlapBlocks(schedule)) {
+                result = LaunchResult.BLOCKED;
+            } else {
+                if (isRetryableLaunchFailure(launch.failure())) {
+                    return;
+                }
+                result = launchAndMark(schedule, persistRun, launch.failure(),
+                        schedule.getOverlapStrategy() == RunScheduleOverlapStrategy.START_ANYWAY);
+                if (result == LaunchResult.CREATED) {
+                    recordCalendarLaunch(schedule, scope, key, now);
+                }
+            }
+        }
+        Instant nextPending = schedule.getOverlapStrategy() == RunScheduleOverlapStrategy.QUEUE_ONE
+                && result == LaunchResult.BLOCKED ? fireAt : null;
+        if (!Objects.equals(nextPending, pending)) {
+            ownedCalendar.setPendingFire(scheduleId, nextPending);
+        }
+        schedule.setQueueOnePending(nextPending != null);
+        if (window != null) {
+            consumeWindow(schedule, window, now);
+        }
+        if (window != null || !Objects.equals(nextPending, pending) || result != LaunchResult.BLOCKED) {
+            schedule.setUpdatedAt(now);
+            scheduleRepository.save(schedule);
+        }
+    }
+
+    private void recordCalendarLaunch(RunScheduleEntity schedule, String scope, String key, Instant now) {
+        var receipt = IdempotencyRecord.builder()
+                .id(UUID.randomUUID())
+                .idempotencyKey(key)
+                .scope(scope)
+                .requestHash(idempotency.hashPayload(Map.of("scheduleId", schedule.getId(), "scheduledFor", key)))
+                .createdAt(now)
+                .build();
+        if (!receipts.reserveInCurrentTransaction(receipt)) {
+            throw new ConflictException("Calendar occurrence already accepted");
+        }
+        receipt.setResponseJson(jsonPayloads.toJson(Map.of("run_id", schedule.getLastRunId())));
+        receipt.setCompletedAt(now);
+        receipts.completeOperation(receipt, 200);
+    }
+
+    private ScheduleLaunch prepareLaunch(RunScheduleEntity snapshot, Instant fireAt, boolean waitForOverlap) {
+        if (waitForOverlap) {
+            return new ScheduleLaunch(snapshot, null, null, true);
+        }
+        try {
+            externalGateBindings.validateStored(snapshot.getProjectId(), snapshot.getFlowCanonicalName(),
+                    parseStringMapJson(snapshot.getExternalGateBindingsJson()));
+            var creation = executionStartUseCase.prepareRun(toCreateRunCommand(snapshot, fireAt), null);
+            return new ScheduleLaunch(snapshot, creation, null, false);
+        } catch (RuntimeException failure) {
+            return new ScheduleLaunch(snapshot, null, failure, false);
+        }
+    }
+
+    private boolean overlapBlocks(RunScheduleEntity schedule) {
+        return schedule.getOverlapStrategy() != RunScheduleOverlapStrategy.START_ANYWAY && hasActiveRun(schedule.getId());
+    }
+
+    private static boolean sameVersion(RunScheduleEntity snapshot, RunScheduleEntity current) {
+        return current.getResourceVersion() == snapshot.getResourceVersion()
+                && current.getProjectId().equals(snapshot.getProjectId());
+    }
+
+    private void lockProject(RunScheduleEntity snapshot) {
+        if (projectRepository.lockById(snapshot.getProjectId()).isEmpty()) {
+            throw new NotFoundException("Project not found: " + snapshot.getProjectId());
+        }
+    }
+
+    private static Instant dueWindow(RunScheduleEntity schedule, Instant now) {
+        Instant next = schedule.getNextFireAt();
+        return next != null && !next.isAfter(now) ? next : null;
+    }
+
+    private static Instant firstFire(Instant pending, Instant window) {
+        return pending == null || (window != null && window.isBefore(pending)) ? window : pending;
+    }
+
+    private Instant scheduleClock() {
+        return ownedCalendar == null ? clockPort.now() : ownedCalendar.now();
+    }
+
+    private static boolean isRetryableLaunchFailure(RuntimeException failure) {
+        return failure instanceof RunWorkerUnavailableException || failure instanceof DataAccessException
+                || failure instanceof RunModelException model
+                && "CODING_AGENT_MODEL_CATALOG_UNAVAILABLE".equals(model.getErrorCode());
+    }
+
+    private record LockedSchedule(RunScheduleEntity schedule, Supplier<RunEntity> persistRun) {}
+
+    private record ScheduleLaunch(RunScheduleEntity snapshot, PreparedRunCreation creation, RuntimeException failure,
+                                  boolean waitForOverlap) implements AutoCloseable {
+        Supplier<RunEntity> lockWorkerCandidates() {
+            return creation == null ? null : creation.persistenceWithLockedWorkers();
+        }
+
+        @Override
+        public void close() {
+            if (creation != null) creation.close();
+        }
     }
 
     private RunScheduleEntity dispatchPrepared(UUID scheduleId, Instant now, boolean trigger) {

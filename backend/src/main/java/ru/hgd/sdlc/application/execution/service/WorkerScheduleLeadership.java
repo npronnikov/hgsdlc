@@ -39,6 +39,10 @@ public final class WorkerScheduleLeadership {
         return registry.lockScheduleLeader(identity(), WorkerRuntimeSchedule.heartbeatStaleAfter(settings));
     }
 
+    public void lockElection() {
+        registry.lockScheduleLeadership();
+    }
+
     public boolean isCurrentLeader() {
         return registry.isCurrentScheduleLeader(identity(), WorkerRuntimeSchedule.heartbeatStaleAfter(settings));
     }

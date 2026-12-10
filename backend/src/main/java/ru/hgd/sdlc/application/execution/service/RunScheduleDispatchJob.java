@@ -2,16 +2,21 @@ package ru.hgd.sdlc.application.execution.service;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunScheduleState;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 
 @Service
 public class RunScheduleDispatchJob {
@@ -20,9 +25,13 @@ public class RunScheduleDispatchJob {
     private final ExecutionRunScheduleRepository scheduleRepository;
     private final RunScheduleService runScheduleService;
     private final ClockPort clockPort;
-    private java.util.UUID cursor;
-    @org.springframework.beans.factory.annotation.Autowired
-    private ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission startupAdmission;
+    private UUID cursor;
+    @Autowired
+    private RuntimeStartupAdmission startupAdmission;
+    @Autowired(required = false)
+    private OwnedRunScheduleState ownedCalendar;
+    @Autowired(required = false)
+    private WorkerScheduleLeadership leadership;
     private static final int PAGE_SIZE = 50;
     private static final int MAX_PER_TICK = 200;
 
@@ -36,19 +45,32 @@ public class RunScheduleDispatchJob {
         this.clockPort = clockPort;
     }
 
+    @EventListener(ApplicationReadyEvent.class)
+    public void electAfterStartup() {
+        if (leadership != null) {
+            try {
+                leadership.elect();
+            } catch (RuntimeException ex) {
+                log.warn("schedule_initial_election_failed", ex);
+            }
+        }
+    }
+
     @Scheduled(
             fixedDelayString = "${runtime.scheduler.run-schedules.dispatch-interval-ms:${runtime.schedule.dispatch-interval-ms:15000}}",
             initialDelayString = "${runtime.scheduler.run-schedules.dispatch-initial-delay-ms:${runtime.schedule.dispatch-initial-delay-ms:10000}}"
     )
     public synchronized void dispatchDueSchedules() {
         if (startupAdmission != null && !startupAdmission.isReady()) return;
-        Instant now = clockPort.now();
+        if (ownedCalendar != null && (leadership == null || !leadership.elect())) {
+            return;
+        }
+        Instant now = ownedCalendar == null ? clockPort.now() : ownedCalendar.now();
         for (int processed = 0; processed < MAX_PER_TICK; processed += PAGE_SIZE) {
-            List<RunScheduleEntity> candidates = scheduleRepository.findDispatchCandidates(
-                    now, cursor, PageRequest.of(0, PAGE_SIZE));
-            for (RunScheduleEntity schedule : candidates) {
-                dispatchSingleScheduleSafely(schedule, now);
-                cursor = schedule.getId();
+            List<UUID> candidates = candidateIds(now);
+            for (UUID scheduleId : candidates) {
+                dispatchSingleScheduleSafely(scheduleId, now);
+                cursor = scheduleId;
             }
             if (candidates.size() < PAGE_SIZE) {
                 cursor = null;
@@ -57,13 +79,25 @@ public class RunScheduleDispatchJob {
         }
     }
 
-    private void dispatchSingleScheduleSafely(RunScheduleEntity schedule, Instant now) {
+    private List<UUID> candidateIds(Instant now) {
+        if (ownedCalendar != null) {
+            return ownedCalendar.dueIds(now, cursor, PAGE_SIZE);
+        }
+        return scheduleRepository.findDispatchCandidates(now, cursor, PageRequest.of(0, PAGE_SIZE))
+                .stream().map(RunScheduleEntity::getId).toList();
+    }
+
+    private void dispatchSingleScheduleSafely(UUID scheduleId, Instant now) {
         try {
-            runScheduleService.dispatchDueSchedule(schedule.getId(), now);
+            if (ownedCalendar == null) {
+                runScheduleService.dispatchDueSchedule(scheduleId, now);
+            } else {
+                runScheduleService.dispatchOwnedDueSchedule(scheduleId, leadership);
+            }
         } catch (OptimisticLockingFailureException ex) {
-            log.warn("schedule_lock_conflict schedule_id={}", schedule.getId());
+            log.warn("schedule_lock_conflict schedule_id={}", scheduleId);
         } catch (RuntimeException ex) {
-            log.error("schedule_dispatch_failed schedule_id={}", schedule.getId(), ex);
+            log.error("schedule_dispatch_failed schedule_id={}", scheduleId, ex);
         }
     }
 }
