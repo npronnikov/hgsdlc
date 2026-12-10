@@ -40,6 +40,30 @@ class WorkerWorkspaceLeaseTest {
     }
 
     @Test
+    void refusesAReplacedRootEvenWhenTheCopiedVolumeMarkerAndOriginalLeaseStillExist() throws IOException {
+        Path mount = Files.createDirectory(volume.resolve("mounted"));
+        Files.writeString(mount.resolve(".hgsdlc-volume-id"), volumeId.toString());
+        try (var lease = WorkerWorkspaceLease.acquire(mount, volumeId, "worker-0")) {
+            assertTrue(lease.verifyMountedVolume());
+            var oldMount = volume.resolve("original");
+            Files.move(mount, oldMount);
+            Files.createDirectory(mount);
+            Files.writeString(mount.resolve(".hgsdlc-volume-id"), volumeId.toString());
+            assertTrue(lease.isHeld());
+            assertFalse(lease.verifyMountedVolume());
+        }
+    }
+
+    @Test
+    void refusesAnUnmatchedMarkerOnTheSameRoot() throws IOException {
+        try (var lease = WorkerWorkspaceLease.acquire(volume, volumeId, "worker-0")) {
+            assertTrue(lease.verifyMountedVolume());
+            Files.writeString(volume.resolve(".hgsdlc-volume-id"), UUID.randomUUID().toString());
+            assertFalse(lease.verifyMountedVolume());
+        }
+    }
+
+    @Test
     void holdsTheNameAcrossJvmProcessesAndRecoversAfterForcedExit() throws Exception {
         Path ready = volume.resolve("child-ready");
         String classpath = classLocation(Probe.class) + File.pathSeparator + classLocation(WorkerWorkspaceLease.class);

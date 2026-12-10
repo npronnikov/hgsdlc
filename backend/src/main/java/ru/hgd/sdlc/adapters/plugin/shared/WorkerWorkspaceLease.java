@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -21,11 +22,20 @@ public final class WorkerWorkspaceLease implements AutoCloseable {
     private static final String VOLUME_ID_FILE = ".hgsdlc-volume-id";
     private static final Set<Path> LOCALLY_HELD = ConcurrentHashMap.newKeySet();
 
+    private final Path volume;
+    private final UUID volumeId;
+    private final Object volumeKey;
+    private final Object lockKey;
     private final Path lockPath;
     private final FileChannel channel;
     private final FileLock lock;
 
-    private WorkerWorkspaceLease(Path lockPath, FileChannel channel, FileLock lock) {
+    private WorkerWorkspaceLease(Path volume, UUID volumeId, Object volumeKey, Object lockKey, Path lockPath,
+            FileChannel channel, FileLock lock) {
+        this.volume = volume;
+        this.volumeId = volumeId;
+        this.volumeKey = volumeKey;
+        this.lockKey = lockKey;
         this.lockPath = lockPath;
         this.channel = channel;
         this.lock = lock;
@@ -40,6 +50,7 @@ public final class WorkerWorkspaceLease implements AutoCloseable {
 
         Path volume = mount.toRealPath();
         verifyVolume(volume, expectedVolumeId);
+        Object volumeKey = identityOf(volume);
         Path metadata = directory(volume.resolve(".hgsdlc-workers"));
         Path worker = directory(metadata.resolve(ChecksumUtil.sha256(workerId)));
         Path lockPath = worker.resolve("runtime.lock");
@@ -57,7 +68,11 @@ public final class WorkerWorkspaceLease implements AutoCloseable {
                 throw new IOException("Worker workspace is leased by another JVM");
             }
             verifyVolume(volume, expectedVolumeId);
-            return new WorkerWorkspaceLease(lockPath, channel, lock);
+            if (!Objects.equals(volumeKey, identityOf(volume))) {
+                throw new IOException("Worker workspace mount changed while acquiring the lease");
+            }
+            return new WorkerWorkspaceLease(volume, expectedVolumeId, volumeKey, identityOf(lockPath),
+                    lockPath, channel, lock);
         } catch (IOException | RuntimeException | Error failure) {
             if (channel != null) {
                 try {
@@ -73,6 +88,28 @@ public final class WorkerWorkspaceLease implements AutoCloseable {
 
     public boolean isHeld() {
         return lock.isValid();
+    }
+
+    /** Recheck a mounted volume before writing. A valid lock descriptor can outlive a removed mount. */
+    public boolean verifyMountedVolume() {
+        try {
+            if (!isHeld() || volumeKey == null || lockKey == null || !volume.toRealPath().equals(volume)
+                    || !volumeKey.equals(identityOf(volume)) || !lockKey.equals(identityOf(lockPath))) {
+                return false;
+            }
+            verifyVolume(volume, volumeId);
+            return isHeld() && volumeKey.equals(identityOf(volume));
+        } catch (IOException unavailable) {
+            return false;
+        }
+    }
+
+    boolean matchesMountedDirectory(BasicFileAttributes opened) {
+        return opened.isDirectory() && volumeKey != null && volumeKey.equals(opened.fileKey());
+    }
+
+    private static Object identityOf(Path path) throws IOException {
+        return Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).fileKey();
     }
 
     public Path launchDirectory() {
