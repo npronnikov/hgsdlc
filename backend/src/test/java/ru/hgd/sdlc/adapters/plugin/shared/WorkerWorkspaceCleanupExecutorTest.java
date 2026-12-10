@@ -254,7 +254,7 @@ class WorkerWorkspaceCleanupExecutorTest {
         when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq(run))).thenReturn(true);
 
         executor.poll();
-        verify(queue).recordError(eq(foreign), contains("another worker"));
+        verify(queue, never()).recordError(eq(foreign), anyString());
         verify(queue).recordError(eq(wrongPath), contains("canonical target"));
         verify(queue).recordError(eq(liveSource), contains("still active"));
         verify(queue, never()).complete(any());

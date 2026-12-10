@@ -72,6 +72,9 @@ public final class WorkerWorkspaceCleanupExecutor {
     }
 
     private void consume(Job job) {
+        if (!session.identity().workerId().equals(job.workerId())) {
+            return;
+        }
         try {
             Target target = target(job);
             if (job.kind() == Kind.CATALOG_MIRROR) {
@@ -175,9 +178,6 @@ public final class WorkerWorkspaceCleanupExecutor {
     }
 
     private Target target(Job job) throws RejectedCleanup {
-        if (!session.identity().workerId().equals(job.workerId())) {
-            throw new RejectedCleanup("Cleanup job belongs to another worker");
-        }
         Target target;
         String key = job.targetKey();
         try {
