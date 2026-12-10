@@ -137,6 +137,42 @@ class WorkerCleanupPostgresTest {
         assertThat(pendingFor(secondOwner)).containsExactly(second);
     }
 
+    @Test
+    void conversationCleanupRollsBackWithSoftDeleteAndKeepsRunWithSameKey() {
+        String ownerRoot = "/disposable/conversation-owner";
+        String owner = insertWorker(ownerRoot, "DRAINING");
+        UUID conversationId = UUID.randomUUID();
+        UUID userId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO users(id,username,display_name,created_at) VALUES (?,?,?,now())
+                """, userId, "cleanup-" + userId, "Cleanup user");
+        jdbc.update("""
+                INSERT INTO assistant_conversations(id,owner_user_id,worker_id,created_at,updated_at)
+                VALUES (?,?,?,now(),now())
+                """, conversationId, userId, owner);
+        String key = conversationId.toString();
+        String conversationPath = ownerRoot + "/conversation/" + key;
+        var pendingRun = new CleanupJob(owner, "RUN", key, ownerRoot + "/" + key);
+        var pendingConversation = new CleanupJob(owner, "ASSISTANT_CONVERSATION", key, conversationPath);
+        enqueue(pendingRun);
+
+        transaction.executeWithoutResult(status -> {
+            softDeleteAndEnqueueConversation(conversationId, conversationPath);
+            assertThat(conversationDeleted(conversationId)).isTrue();
+            assertThat(pendingFor(owner)).containsExactlyInAnyOrder(pendingRun, pendingConversation);
+            status.setRollbackOnly();
+        });
+
+        assertThat(conversationDeleted(conversationId)).isFalse();
+        assertThat(pendingFor(owner)).containsExactly(pendingRun);
+
+        transaction.executeWithoutResult(status -> softDeleteAndEnqueueConversation(conversationId, conversationPath));
+
+        assertThat(conversationDeleted(conversationId)).isTrue();
+        retryWithDifferentPath(pendingConversation);
+        assertThat(pendingFor(owner)).containsExactlyInAnyOrder(pendingRun, pendingConversation);
+    }
+
     // Test fixtures exercise the DB2 queue with the metadata mutations in the same PostgreSQL transaction.
     private void enqueueAndDeleteRun(UUID runId) {
         CleanupJob job = jdbc.queryForObject("""
@@ -157,6 +193,20 @@ class WorkerCleanupPostgresTest {
                 row.getString(4)), runId);
         jobs.forEach(this::enqueue);
         jdbc.update("DELETE FROM benchmark_runs WHERE id=?", runId);
+    }
+
+    private void softDeleteAndEnqueueConversation(UUID conversationId, String path) {
+        String owner = jdbc.queryForObject("""
+                UPDATE assistant_conversations SET deleted_at=now() WHERE id=? AND deleted_at IS NULL
+                RETURNING worker_id
+                """, String.class, conversationId);
+        enqueue(new CleanupJob(owner, "ASSISTANT_CONVERSATION", conversationId.toString(), path));
+    }
+
+    private boolean conversationDeleted(UUID conversationId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT deleted_at IS NOT NULL FROM assistant_conversations WHERE id=?
+                """, Boolean.class, conversationId));
     }
 
     private void enqueue(CleanupJob job) {
