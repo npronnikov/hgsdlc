@@ -225,6 +225,7 @@ export function AssistantWindow({ onClose }: { onClose: () => void }): JSX.Eleme
               onModelChange={chat.setModel}
               session={chat.session}
               sessionOptions={chat.sessionOptions}
+              dedicatedSession={chat.dedicatedSession}
               onSessionChange={chat.setSession}
               selectorsReady={chat.selectorsReady}
               contextHint={chat.contextHint}

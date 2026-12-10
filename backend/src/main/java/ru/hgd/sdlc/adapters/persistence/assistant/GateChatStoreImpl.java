@@ -118,6 +118,16 @@ public class GateChatStoreImpl implements GateChatStore {
         return conversationId;
     }
 
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<UUID> findBoundConversationId(UUID gateId, UUID runId, String workerId) {
+        return jdbc.queryForList("""
+                SELECT c.id FROM assistant_conversations c JOIN gate_conversation_link l ON l.conversation_id=c.id
+                WHERE l.gate_id=? AND c.bound_run_id=? AND c.worker_id=?
+                    AND c.conversation_kind='GATE' AND c.deleted_at IS NULL
+                """, UUID.class, gateId, runId, workerId).stream().findFirst();
+    }
+
     private String resolveChatTitle(String flowSnapshotJson, String nodeId) {
         try {
             if (flowSnapshotJson != null && !flowSnapshotJson.isBlank()) {

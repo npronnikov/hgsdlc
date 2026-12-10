@@ -43,6 +43,7 @@ export interface UseGateChat {
   session: string;
   modelOptions: ChatModelOption[];
   sessionOptions: ChatSessionOption[];
+  dedicatedSession: boolean;
   setModel: (value: string) => void;
   setSession: (value: string) => void;
   selectorsReady: boolean;
@@ -68,6 +69,7 @@ export function useGateChat({
   const { t } = useTranslation();
   const [model, setModel] = useState('');
   const [session, setSession] = useState('');
+  const [dedicatedSession, setDedicatedSession] = useState(false);
   const [modelOptions, setModelOptions] = useState<ChatModelOption[]>([]);
   const [sessionOptions, setSessionOptions] = useState<ChatSessionOption[]>([]);
   const [selectorsReady, setSelectorsReady] = useState(false);
@@ -116,6 +118,7 @@ export function useGateChat({
   useEffect(() => {
     setModel('');
     setSession('');
+    setDedicatedSession(false);
   }, [gateId]);
 
   // Load selectors when entering gate mode.
@@ -123,6 +126,7 @@ export function useGateChat({
     if (mode !== 'gate' || !gateId) {
       setModelOptions([]);
       setSessionOptions([]);
+      setDedicatedSession(false);
       setModel('');
       setSession('');
       setSelectorsReady(false);
@@ -136,6 +140,7 @@ export function useGateChat({
         if (!active) return;
         setModelOptions(data.available_models ?? []);
         setSessionOptions(data.available_sessions ?? []);
+        setDedicatedSession(data.dedicated_session === true);
         setModel((prev) => prev || data.current_model_id || '');
         setSession((prev) => prev || data.current_session_id || '');
         setSelectorsReady(true);
@@ -214,7 +219,7 @@ export function useGateChat({
   const contextHint = (() => {
     if (mode !== 'gate') return '';
     const runPart = runId ? t('assistant.gateContextRunPrefix', { runId }) : '';
-    if (!session) return `${runPart}${t('assistant.gateContextNoSession')}`;
+    if (!session) return `${runPart}${t(dedicatedSession ? 'assistant.gateDedicatedSession' : 'assistant.gateContextNoSession')}`;
     const so = sessionOptions.find(
       (o) => (o.session_id || o.sessionId || o.value) === session,
     );
@@ -230,6 +235,7 @@ export function useGateChat({
     session,
     modelOptions,
     sessionOptions,
+    dedicatedSession,
     setModel,
     setSession,
     selectorsReady,

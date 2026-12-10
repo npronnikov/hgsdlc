@@ -82,6 +82,7 @@ export interface ChatModelsResponse {
   available_sessions?: ChatSessionOption[];
   current_model_id?: string;
   current_session_id?: string;
+  dedicated_session?: boolean;
   [k: string]: unknown;
 }
 

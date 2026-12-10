@@ -36,6 +36,7 @@ export interface UseAssistantChat {
   session: string;
   modelOptions: ChatModelOption[];
   sessionOptions: ChatSessionOption[];
+  dedicatedSession: boolean;
   setModel: (value: string) => void;
   setSession: (value: string) => void;
   selectorsReady: boolean;
@@ -205,6 +206,7 @@ export function useAssistantChat({
     session: gate.session,
     modelOptions: mode === 'gate' ? gate.modelOptions : threads.modelOptions,
     sessionOptions: gate.sessionOptions,
+    dedicatedSession: gate.dedicatedSession,
     setModel: mode === 'gate' ? gate.setModel : threads.setModel,
     setSession: gate.setSession,
     selectorsReady: mode === 'gate' ? gate.selectorsReady : threads.modelsReady,

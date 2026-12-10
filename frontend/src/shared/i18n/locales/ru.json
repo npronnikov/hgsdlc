@@ -156,6 +156,7 @@
     "failedToLoadMoreMessages": "Не удалось загрузить ещё сообщения",
     "failedToLoadModelsSessions": "Не удалось загрузить модели/сессии",
     "gateContextRunPrefix": "Запуск {{runId}} · ",
+    "gateDedicatedSession": "Диалог по согласованию",
     "gateContextNoSession": "нет сессии",
     "gateContextNodeAttempt": "{{node}} · попытка {{attempt}}",
     "proposalBadge": "Предложение ассистента",

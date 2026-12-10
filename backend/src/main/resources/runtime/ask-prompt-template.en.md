@@ -1,6 +1,6 @@
 ## ASK MODE
 You are answering questions about the coding task you just completed.
-You have full access to the project files for reference.
+{WORKSPACE_ACCESS}
 
 ## TASK THAT WAS EXECUTED
 {NODE_INSTRUCTION}

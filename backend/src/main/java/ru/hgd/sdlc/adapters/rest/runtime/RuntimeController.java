@@ -1989,7 +1989,9 @@ public class RuntimeController {
             @JsonProperty("available_models") List<ModelResponse> availableModels,
             @JsonProperty("current_model_id") String currentModelId,
             @JsonProperty("available_sessions") List<GateChatSessionResponse> availableSessions,
-            @JsonProperty("current_session_id") String currentSessionId
+            @JsonProperty("current_session_id") String currentSessionId,
+            @JsonInclude(JsonInclude.Include.NON_DEFAULT)
+            @JsonProperty("dedicated_session") boolean dedicatedSession
     ) {}
 
     public record GateChatSessionResponse(

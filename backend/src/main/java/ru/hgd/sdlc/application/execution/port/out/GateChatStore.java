@@ -9,6 +9,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 // Execution-owned port; implemented by the assistant persistence adapter (inverts execution -> assistant coupling).
@@ -21,6 +22,8 @@ public interface GateChatStore {
     /** Bind under the current worker, Run and Gate locks after rechecking the caller's access. */
     UUID resolveOwnedConversation(Identity owner, RunEntity run, GateInstanceEntity gate, UUID ownerUserId,
             Runnable requireAccess);
+
+    Optional<UUID> findBoundConversationId(UUID gateId, UUID runId, String workerId);
 
     void writeMessage(UUID conversationId, String role, String content);
 

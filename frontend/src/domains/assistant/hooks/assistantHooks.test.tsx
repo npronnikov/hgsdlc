@@ -991,6 +991,27 @@ describe('useGateChat', () => {
     expect(h.out.hook.session).toBe('s2');
   });
 
+  it('sends an attempt only when explicitly selected and clears back to the dedicated Gate conversation', async () => {
+    vi.mocked(fetchGateChatModels).mockResolvedValueOnce(models({
+      dedicated_session: true,
+      available_sessions: [{ session_id: 'attempt-1' }],
+    }));
+    vi.mocked(askGate).mockResolvedValue('answer');
+    const h = renderGateChat({ mode: 'gate', gateId: 'g-1' });
+    await act(async () => {});
+    expect(h.out.hook.dedicatedSession).toBe(true);
+    expect(h.out.hook.session).toBe('');
+
+    await act(async () => { await h.out.hook.send('default'); });
+    act(() => h.out.hook.setSession('attempt-1'));
+    await act(async () => { await h.out.hook.send('explicit'); });
+    act(() => h.out.hook.setSession(''));
+    await act(async () => { await h.out.hook.send('dedicated again'); });
+
+    expect(vi.mocked(askGate).mock.calls.map(([, request]) => request.sessionId))
+      .toEqual([undefined, 'attempt-1', undefined]);
+  });
+
   it('notifies subscribers when a gate ask settles (success or failure)', async () => {
     vi.mocked(askGate)
       .mockResolvedValueOnce('answer')

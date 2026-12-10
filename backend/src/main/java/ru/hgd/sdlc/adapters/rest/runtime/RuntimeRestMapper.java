@@ -426,7 +426,8 @@ public class RuntimeRestMapper {
                 result.availableSessions().stream()
                         .map(this::toGateChatSessionResponse)
                         .toList(),
-                result.currentSessionId()
+                result.currentSessionId(),
+                result.dedicatedSession()
         );
     }
 

@@ -153,6 +153,7 @@
     "failedToLoadMoreMessages": "Failed to load more messages",
     "failedToLoadModelsSessions": "Failed to load models/sessions",
     "gateContextRunPrefix": "Run {{runId}} · ",
+    "gateDedicatedSession": "Gate conversation",
     "gateContextNoSession": "no session",
     "gateContextNodeAttempt": "{{node}} · attempt {{attempt}}",
     "new_messages_one": "↓ {{count}} new",
