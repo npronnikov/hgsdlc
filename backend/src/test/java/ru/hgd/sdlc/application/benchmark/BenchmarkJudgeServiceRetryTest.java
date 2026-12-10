@@ -102,6 +102,18 @@ class BenchmarkJudgeServiceRetryTest {
     }
 
     @Test
+    void locksParentBeforeChangingTheCaseToSerializeWithReportPublication() {
+        jdbc.update("INSERT INTO benchmark_case_evidence VALUES(?)", caseId);
+        clearInvocations(jdbc);
+
+        retry();
+
+        var order = inOrder(jdbc);
+        order.verify(jdbc).queryForList(contains("FOR UPDATE"), eq(UUID.class), eq(runId));
+        order.verify(jdbc).update(startsWith("UPDATE benchmark_run_cases"), eq(caseId));
+    }
+
+    @Test
     void failureReopeningParentRollsBackTheCaseRetry() {
         jdbc.update("UPDATE benchmark_run_cases SET status='EVIDENCE_FAILED'");
         doThrow(new IllegalStateException("parent update failed")).when(jdbc)

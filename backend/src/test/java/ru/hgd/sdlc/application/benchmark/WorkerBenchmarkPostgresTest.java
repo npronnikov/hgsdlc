@@ -483,6 +483,60 @@ class WorkerBenchmarkPostgresTest {
         jdbc.update("UPDATE benchmark_run_cases SET dispatch_lease_until=clock_timestamp() WHERE id=?", claim.caseId());
     }
 
+    @Test
+    void judgeRejectsStaleLeaseAndIncarnationAndCompletesOnlyAfterBothCasesFinish() {
+        var created = launch(service());
+        UUID caseId = created.cases().getFirst().id();
+        var owner = new Identity(workerId, incarnation);
+        var other = new Identity("judge-sibling-" + incarnation, UUID.randomUUID());
+        jdbc.update("""
+                INSERT INTO run_workers(worker_id,incarnation_id,endpoint_uri,state,last_heartbeat_at,capacity,
+                    workspace_root,execution_profile_key) VALUES (?,?,'http://other.invalid','READY',now(),4,
+                    '/another/workspace','local')
+                """, other.workerId(), other.incarnationId());
+        UUID secondCase = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO benchmark_run_cases(id,benchmark_run_id,ordinal,source_run_uuid,source_manifest_json,
+                    feature_request,status,judge_status,availability_status,worker_id)
+                VALUES (?,?,2,?,'{}','sibling','JUDGING','PENDING','HEALTHY',?)
+                """, secondCase, created.id(), UUID.randomUUID(), other.workerId());
+        jdbc.update("UPDATE benchmark_run_cases SET status='JUDGING',judge_status='PENDING' WHERE id=?", caseId);
+        var judge = new OwnedBenchmarkJudgeRepository(jdbc,
+                new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)),
+                candidateDispatch(mock(RunStateTxService.class)));
+        var pending = new OwnedBenchmarkJudgeRepository.Pending(caseId, created.id());
+        assertThat(judge.pending(owner.workerId())).containsExactly(pending);
+        assertThat(transaction.execute(ignored -> judge.claim(pending, other)).isEmpty()).isTrue();
+
+        var initial = transaction.execute(ignored -> judge.claim(pending, owner)).orElseThrow();
+        var firstAttempt = transaction.execute(ignored -> judge.startAttempt(initial));
+        assertThat(transaction.execute(ignored -> judge.claim(pending, owner)).isEmpty()).isTrue();
+        jdbc.update("UPDATE benchmark_run_cases SET dispatch_lease_until=clock_timestamp() WHERE id=?", caseId);
+        assertThatThrownBy(() -> transaction.executeWithoutResult(ignored -> judge.finish(initial, firstAttempt,
+                new BenchmarkJudgeService.Result("{}", null, "{}", null))))
+                .isInstanceOf(RunWorkerUnavailableException.class);
+
+        var replacement = new Identity(workerId, UUID.randomUUID());
+        jdbc.update("UPDATE run_workers SET incarnation_id=? WHERE worker_id=?", replacement.incarnationId(), workerId);
+        assertThat(transaction.execute(ignored -> judge.claim(pending, owner)).isEmpty()).isTrue();
+        var resumed = transaction.execute(ignored -> judge.claim(pending, replacement)).orElseThrow();
+        var next = transaction.execute(ignored -> judge.startAttempt(resumed));
+        assertThat(next.number()).isEqualTo(2);
+        transaction.executeWithoutResult(ignored -> judge.finish(resumed, next,
+                new BenchmarkJudgeService.Result("{}", null, "{}", null)));
+        assertThat(jdbc.queryForList("""
+                SELECT status FROM benchmark_evaluations WHERE run_case_id=? ORDER BY attempt_no
+                """, String.class, caseId)).containsExactly("INTERRUPTED", "VALID");
+        assertThat(jdbc.queryForObject("SELECT status FROM benchmark_runs WHERE id=?", String.class, created.id()))
+                .isEqualTo("RUNNING");
+
+        var sibling = judge.pending(other.workerId()).getFirst();
+        var claim = transaction.execute(ignored -> judge.claim(sibling, other)).orElseThrow();
+        transaction.executeWithoutResult(ignored -> judge.evidenceFailed(claim, "Unavailable"));
+        assertThat(jdbc.queryForObject("SELECT status FROM benchmark_runs WHERE id=?", String.class, created.id()))
+                .isEqualTo("COMPLETED");
+    }
+
     private void mockHealthySource(UUID runId, Identity identity) {
         when(baskets.checkSource(any(RunEntity.class), eq(List.of("api")), eq(identity), isNull()))
                 .thenAnswer(call -> {

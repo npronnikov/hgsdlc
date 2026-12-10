@@ -3,9 +3,14 @@ package ru.hgd.sdlc.adapters.internal.worker;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import ru.hgd.sdlc.application.auth.exception.AuthException;
 import ru.hgd.sdlc.application.benchmark.BenchmarkBasketService.Health;
 import ru.hgd.sdlc.application.benchmark.BenchmarkSourceReader;
+import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogReader;
+import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeLogService.LogChunk;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.CreateGateReviewCommentCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
@@ -17,6 +22,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunOwnerGateContext;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerLifecycle;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerTakeover;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.result.ArtifactContentResult;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
@@ -43,11 +49,12 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
 
 public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwnerWorkspaceWriter, RunOwnerGateContext,
-        RunOwnerLifecycle, RunOwnerTakeover, BenchmarkSourceReader {
+        RunOwnerLifecycle, RunOwnerTakeover, BenchmarkSourceReader, BenchmarkJudgeLogReader {
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
 
     private final RunWorkerQueueRepository queue;
@@ -180,6 +187,26 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
         });
     }
 
+    @Override
+    public LogChunk readLog(String workerId, UUID benchmarkId, UUID caseId, UUID evaluationId,
+                            String source, long offset, String authorization) {
+        String path = WorkerBenchmarkJudgeLogController.PATH.replace("{runId}", benchmarkId.toString())
+                .replace("{caseId}", caseId.toString()).replace("{evaluationId}", evaluationId.toString());
+        String credential = authorization == null ? requestAuthorization() : authorization;
+        return exchangeOnRoute(routes.lookup(workerId), path, credential, null, LogChunk.class,
+                identity -> new WorkerBenchmarkJudgeLogController.Request(
+                        identity.workerId(), identity.incarnationId(), source, offset));
+    }
+
+    private static String requestAuthorization() {
+        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
+            return attributes.getRequest().getHeader(HttpHeaders.AUTHORIZATION);
+        }
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        return authentication != null && authentication.isAuthenticated() && authentication.getCredentials() instanceof String token
+                ? "Bearer " + token : null;
+    }
+
     private <T> T exchange(UUID runId, String operation, String authorization, Class<T> resultType,
             Function<Identity, ?> payloadFactory) {
         return exchange(runId, operation, authorization, null, resultType, payloadFactory);
@@ -187,10 +214,17 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
 
     <T> T exchange(UUID runId, String operation, String authorization, String idempotencyKey, Class<T> resultType,
             Function<Identity, ?> payloadFactory) {
+        String path = WorkerRunWorkspaceRequest.PATH.replace("{runId}", runId.toString()) + operation;
+        return exchangeOnRoute(queue.findOwner(runId).flatMap(routes::lookup), path, authorization, idempotencyKey,
+                resultType, payloadFactory);
+    }
+
+    private <T> T exchangeOnRoute(Optional<Route> availableRoute,
+            String path, String authorization, String idempotencyKey, Class<T> resultType, Function<Identity, ?> payloadFactory) {
         if (authorization == null || authorization.isBlank()) {
             throw new AuthException("A user credential is required for worker I/O");
         }
-        var destination = queue.findOwner(runId).flatMap(routes::lookup)
+        var destination = availableRoute
                 .filter(route -> route.state() == State.READY || route.state() == State.DRAINING)
                 .orElseThrow(this::unavailable);
         URI endpoint = destination.endpoint();
@@ -201,7 +235,7 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
         var identity = destination.identity();
         try {
             var payload = payloadFactory.apply(identity);
-            var builder = HttpRequest.newBuilder(endpoint.resolve(WorkerRunWorkspaceRequest.PATH.replace("{runId}", runId.toString()) + operation))
+            var builder = HttpRequest.newBuilder(endpoint.resolve(path))
                     .timeout(REQUEST_TIMEOUT)
                     .header(HttpHeaders.AUTHORIZATION, authorization)
                     .header(HttpHeaders.CONTENT_TYPE, "application/json")

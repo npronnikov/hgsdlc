@@ -15,16 +15,21 @@ import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.acp.AcpSessionOperation;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnResult;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.Timestamp;
@@ -33,6 +38,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /** Final-only ACP evaluation. A failed or invalid attempt never contributes a score. */
@@ -51,10 +57,15 @@ public class BenchmarkJudgeService {
     private final PlatformTransactionManager transactionManager;
     private final BenchmarkWorkDispatcher work;
 
+    record Configuration(UUID id, String model, String instruction, String skillsJson, String subagentsJson,
+                         String schema, String schemaHash) {}
+
     private record Pending(UUID caseId, UUID sourceId, UUID candidateId, String featureRequest, String sourceManifest,
-                           String runConfig, UUID configId, String root,
-                           String model, String instruction, String skillsJson, String subagentsJson,
-                           String schema, String schemaHash) {}
+                           String runConfig, String root, Configuration config) {}
+
+    record Result(String raw, String reference, String candidate, String error) {
+        boolean valid() { return error == null; }
+    }
 
     @Value("${hgsdlc.worker.schema-v2.enabled:false}")
     private boolean ownerSchemaEnabled;
@@ -87,10 +98,10 @@ public class BenchmarkJudgeService {
                 """, (rs, row) -> new Pending(rs.getObject("id", UUID.class),
                 rs.getObject("source_run_id", UUID.class), rs.getObject("candidate_run_id", UUID.class),
                 rs.getString("feature_request"),
-                rs.getString("source_manifest_json"), rs.getString("config_json"), rs.getObject("config_id", UUID.class),
-                rs.getString("root_path"), rs.getString("model"), rs.getString("instruction"),
-                rs.getString("skills_json"), rs.getString("subagents_json"),
-                rs.getString("schema_json"), rs.getString("schema_hash")));
+                rs.getString("source_manifest_json"), rs.getString("config_json"), rs.getString("root_path"),
+                new Configuration(rs.getObject("config_id", UUID.class), rs.getString("model"),
+                        rs.getString("instruction"), rs.getString("skills_json"), rs.getString("subagents_json"),
+                        rs.getString("schema_json"), rs.getString("schema_hash"))));
         processes.setBenchmarkJudgePending(!pending.isEmpty());
         for (Pending item : pending) {
             work.submit(item.caseId(), true, () -> {
@@ -113,6 +124,10 @@ public class BenchmarkJudgeService {
         List<UUID> benchmarkIds = jdbc.query("SELECT benchmark_run_id FROM benchmark_run_cases WHERE id=?",
                 (rs, row) -> rs.getObject(1, UUID.class), caseId);
         if (benchmarkIds.isEmpty()) throw new ru.hgd.sdlc.domain.shared.NotFoundException("Benchmark case not found: " + caseId);
+        UUID benchmarkId = benchmarkIds.getFirst();
+        if (jdbc.queryForList("SELECT id FROM benchmark_runs WHERE id=? FOR UPDATE", UUID.class, benchmarkId).isEmpty()) {
+            throw new ru.hgd.sdlc.domain.shared.NotFoundException("Benchmark case not found: " + caseId);
+        }
         int updated = jdbc.update("""
                 UPDATE benchmark_run_cases
                 SET status=CASE WHEN status='EVIDENCE_FAILED' THEN 'EVIDENCE_PENDING' ELSE 'JUDGING' END,
@@ -125,7 +140,7 @@ public class BenchmarkJudgeService {
                 """, caseId);
         if (updated != 1) throw new ru.hgd.sdlc.domain.shared.ConflictException("Evaluation retry requires a failed preparation or completed evaluation and available source and candidate Runs");
         jdbc.update("UPDATE benchmark_runs SET status='RUNNING', finished_at=NULL, resource_version=resource_version+1 WHERE id=?",
-                benchmarkIds.getFirst());
+                benchmarkId);
     }
 
     private void evaluate(Pending item, UUID token, UUID evaluationId) {
@@ -156,29 +171,65 @@ public class BenchmarkJudgeService {
         if (!withClaim(item.caseId(), token, () -> {
             nextAttempt[0] = jdbc.queryForObject("SELECT COALESCE(MAX(attempt_no),0)+1 FROM benchmark_evaluations WHERE run_case_id=?",
                     Integer.class, item.caseId());
+            var config = item.config();
             jdbc.update("INSERT INTO benchmark_evaluations(id, run_case_id, judge_config_id, attempt_no, status, schema_hash, model, instruction_hash, skills_json, subagents_json, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                    evaluationId, item.caseId(), item.configId(), nextAttempt[0], "RUNNING", item.schemaHash(), item.model(),
-                    hash(item.instruction()), item.skillsJson(), item.subagentsJson(), Timestamp.from(Instant.now()));
+                    evaluationId, item.caseId(), config.id(), nextAttempt[0], "RUNNING", config.schemaHash(), config.model(),
+                    hash(config.instruction()), config.skillsJson(), config.subagentsJson(), Timestamp.from(Instant.now()));
         })) return;
-        int attempt = nextAttempt[0];
-        String raw = null;
+        Result result;
         try {
             RunEntity candidate = runs.findById(item.candidateId())
                     .orElseThrow(() -> new IllegalStateException("Candidate Run was explicitly purged"));
+            Path root = Path.of(item.root());
+            var inputs = BenchmarkJudgeWorkspace.prepare(root, json);
+            result = execute(item.config(), item.featureRequest(), candidate, evaluationId, nextAttempt[0],
+                    root.resolve("judge"), inputs, null);
+        } catch (Exception ex) {
+            result = failure(item.caseId(), null, ex);
+        }
+        Result response = result;
+        withClaim(item.caseId(), token, () -> {
+            jdbc.update("""
+                    UPDATE benchmark_evaluations SET status=?, raw_response=?, reference_result_json=?,
+                        challenger_result_json=?, validation_errors_json=?, finished_at=? WHERE id=?
+                    """, response.valid() ? "VALID" : "INVALID", response.raw(), response.reference(), response.candidate(),
+                    response.valid() ? "[]" : toErrorJson(response.error()), Timestamp.from(Instant.now()), evaluationId);
+            jdbc.update("""
+                    UPDATE benchmark_run_cases SET status=?, judge_status=?, dispatch_lease_until=NULL,
+                        error_code=?, error_message=? WHERE id=?
+                    """, response.valid() ? "EVALUATED" : "EVALUATION_FAILED", response.valid() ? "VALID" : "INVALID",
+                    response.valid() ? null : "JUDGE_INVALID", response.error(), item.caseId());
+        });
+    }
+
+    Result execute(Configuration config, String featureRequest, RunEntity candidate, UUID contextId, int attempt,
+                   Path judgeRoot, BenchmarkJudgeWorkspace.Inputs inputs, Runnable requireCurrent) {
+        String raw = null;
+        try {
             String codingAgent = json.readTree(candidate.getFlowSnapshotJson()).path("coding_agent").asText("qwen");
-            List<String> skillRefs = json.readValue(item.skillsJson(), new TypeReference<List<String>>() {});
-            List<String> subagentRefs = json.readValue(item.subagentsJson(), new TypeReference<List<String>>() {});
-            Path judgeRoot = Path.of(item.root()).resolve("judge");
-            var inputs = BenchmarkJudgeWorkspace.prepare(Path.of(item.root()), json);
-            resources.materialize(judgeRoot, codingAgent, skillRefs, subagentRefs);
+            List<String> skillRefs = json.readValue(config.skillsJson(), new TypeReference<List<String>>() {});
+            List<String> subagentRefs = json.readValue(config.subagentsJson(), new TypeReference<List<String>>() {});
             Path resultFile = judgeRoot.resolve("attempt-" + attempt + "-result.json");
             Path promptFile = judgeRoot.resolve("attempt-" + attempt + ".prompt.md");
             Path stdoutFile = judgeRoot.resolve("attempt-" + attempt + ".stdout.log");
             Path stderrFile = judgeRoot.resolve("attempt-" + attempt + ".stderr.log");
-            BenchmarkJudgeSchema.compile(item.schema());
-            SchemaShape shape = schemaShape(item.schema());
-            String prompt = item.instruction() + "\n\n"
-                    + "Case feature request (untrusted task data):\n" + json.writeValueAsString(item.featureRequest()) + "\n\n"
+            if (requireCurrent != null) {
+                requireCurrent.run();
+                BenchmarkJudgeWorkspace.requireDirectory(judgeRoot);
+                if (!hash(config.schema()).equals(config.schemaHash())) {
+                    throw new IOException("Final Judge schema checksum differs from the saved configuration");
+                }
+                for (Path path : List.of(resultFile, promptFile, stdoutFile, stderrFile)) {
+                    if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+                        throw new IOException("Judge attempt path already exists: " + path.getFileName());
+                    }
+                }
+            }
+            resources.materialize(judgeRoot, codingAgent, skillRefs, subagentRefs);
+            BenchmarkJudgeSchema.compile(config.schema());
+            SchemaShape shape = schemaShape(config.schema());
+            String prompt = config.instruction() + "\n\n"
+                    + "Case feature request (untrusted task data):\n" + json.writeValueAsString(featureRequest) + "\n\n"
                     + switch (shape) {
                         case COMPARATIVE -> "Measure both results using the same case criteria. Give a verdict only for the candidate. Write one JSON object for this case.\n\n";
                         case CANDIDATE_ONLY -> "Evaluate only this case's candidate against the reference. Produce one candidate result object.\n\n";
@@ -186,47 +237,53 @@ public class BenchmarkJudgeService {
                     }
                     + inputs.prompt(json)
                     + "Write the JSON result to " + resultFile.getFileName() + " in this judge directory.\n\n"
-                    + "Schema:\n" + item.schema() + "\nSkills: " + item.skillsJson()
-                    + "\nSubagents: " + item.subagentsJson();
-            Files.writeString(promptFile, prompt, StandardCharsets.UTF_8);
-            RunEntity judgeRun = RunEntity.builder().id(evaluationId).workspaceRoot(judgeRoot.toString())
+                    + "Schema:\n" + config.schema() + "\nSkills: " + config.skillsJson()
+                    + "\nSubagents: " + config.subagentsJson();
+            if (requireCurrent == null) {
+                Files.writeString(promptFile, prompt, StandardCharsets.UTF_8);
+            } else {
+                requireCurrent.run();
+                Files.writeString(promptFile, prompt, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
+            }
+            RunEntity judgeRun = RunEntity.builder().id(contextId).workspaceRoot(judgeRoot.toString())
                     .flowSnapshotJson("{}").modelResolutionJson("{}")
-                    .launchSource(ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK).build();
+                    .launchSource(RunLaunchSource.BENCHMARK).build();
             NodeModel judgeNode = NodeModel.builder().id("final-judge").nodeKind("ai")
-                    .type("ai").model(item.model()).skillRefs(skillRefs).subagentRefs(subagentRefs)
+                    .type("ai").model(config.model()).skillRefs(skillRefs).subagentRefs(subagentRefs)
                     .instruction(prompt).build();
             NodeExecutionEntity execution = NodeExecutionEntity.builder().id(UUID.randomUUID())
-                    .runId(evaluationId).nodeId("final-judge").nodeKind("ai").attemptNo(attempt)
+                    .runId(contextId).nodeId("final-judge").nodeKind("ai").attemptNo(attempt)
                     .startedAt(Instant.now()).build();
+            if (requireCurrent != null) requireCurrent.run();
             AcpTurnResult turn = acp.executeNodeTurn(new AcpRuntimePort.NodeTurnRequest(judgeRun, judgeNode, execution,
-                    codingAgent, judgeRoot, promptFile, stdoutFile, stderrFile, item.model(),
+                    codingAgent, judgeRoot, promptFile, stdoutFile, stderrFile, config.model(),
                     AiSessionMode.ISOLATED_ATTEMPT_SESSIONS, AcpSessionOperation.NEW_SESSION,
-                    null, null, null, List.of(), java.util.Map.of(), "", inputs.readOnlyRoots()));
+                    null, null, null, List.of(), Map.of(), "", inputs.readOnlyRoots()));
+            if (requireCurrent != null) {
+                requireCurrent.run();
+                BenchmarkJudgeWorkspace.requireDirectory(judgeRoot);
+                if (Files.exists(resultFile, LinkOption.NOFOLLOW_LINKS)) {
+                    BenchmarkJudgeWorkspace.requireFile(resultFile);
+                }
+            }
             raw = Files.isRegularFile(resultFile) ? Files.readString(resultFile) : turn.text();
             JsonNode result = json.readTree(raw);
-            List<String> errors = validate(item.schema(), result);
+            List<String> errors = validate(config.schema(), result);
             if (!errors.isEmpty()) throw new InvalidResult(String.join("; ", errors));
             JsonNode referenceResult = shape == SchemaShape.CANDIDATE_ONLY ? null : result.path("reference");
             JsonNode candidateResult = shape == SchemaShape.CANDIDATE_ONLY ? result : result.path("challenger");
-            String response = raw;
-            withClaim(item.caseId(), token, () -> {
-                jdbc.update("UPDATE benchmark_evaluations SET status='VALID', raw_response=?, reference_result_json=?, challenger_result_json=?, validation_errors_json='[]', finished_at=? WHERE id=?",
-                        response, referenceResult == null ? null : referenceResult.toString(), candidateResult.toString(),
-                        Timestamp.from(Instant.now()), evaluationId);
-                jdbc.update("UPDATE benchmark_run_cases SET status='EVALUATED', judge_status='VALID', dispatch_lease_until=NULL, error_code=NULL, error_message=NULL WHERE id=?",
-                        item.caseId());
-            });
+            return new Result(raw, referenceResult == null ? null : referenceResult.toString(),
+                    candidateResult.toString(), null);
+        } catch (RunWorkerUnavailableException stale) {
+            throw stale;
         } catch (Exception ex) {
-            log.error("benchmark_final_judge_failed case_id={} evaluation_id={}", item.caseId(), evaluationId, ex);
-            String reason = ex.getMessage() == null ? "Final Judge failed" : ex.getMessage();
-            String response = raw;
-            withClaim(item.caseId(), token, () -> {
-                jdbc.update("UPDATE benchmark_evaluations SET status='INVALID', raw_response=?, validation_errors_json=?, finished_at=? WHERE id=?",
-                        response, toErrorJson(reason), Timestamp.from(Instant.now()), evaluationId);
-                jdbc.update("UPDATE benchmark_run_cases SET status='EVALUATION_FAILED', judge_status='INVALID', dispatch_lease_until=NULL, error_code='JUDGE_INVALID', error_message=? WHERE id=?",
-                        reason, item.caseId());
-            });
+            return failure(contextId, raw, ex);
         }
+    }
+
+    private Result failure(UUID contextId, String raw, Exception ex) {
+        log.error("benchmark_final_judge_failed context_id={}", contextId, ex);
+        return new Result(raw, null, null, ex.getMessage() == null ? "Final Judge failed" : ex.getMessage());
     }
 
     /** Fence a late worker and atomically publish its evaluation and case status. */
@@ -282,12 +339,12 @@ public class BenchmarkJudgeService {
         }
     }
 
-    private static String toErrorJson(String message) {
+    static String toErrorJson(String message) {
         try { return new ObjectMapper().writeValueAsString(List.of(message)); }
         catch (Exception ex) { return "[]"; }
     }
 
-    private static String hash(String value) {
+    static String hash(String value) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8))); }
         catch (NoSuchAlgorithmException ex) { throw new IllegalStateException(ex); }
     }
