@@ -1885,6 +1885,15 @@ public class RunStateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean reconcileInterruptedOwnedExecution(RunWork work, RunStatus interruptedStatus) {
+        return reconcileInterruptedOwnedExecution(work, interruptedStatus, "worker_restart_reconciliation");
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public boolean reconcileShutdownOwnedExecution(RunWork work) {
+        return reconcileInterruptedOwnedExecution(work, RunStatus.RUNNING, "worker_shutdown");
+    }
+
+    private boolean reconcileInterruptedOwnedExecution(RunWork work, RunStatus interruptedStatus, String reason) {
         if (interruptedStatus != RunStatus.RUNNING && interruptedStatus != RunStatus.STOPPING) {
             throw new IllegalArgumentException("Expected a running or stopping Run");
         }
@@ -1908,7 +1917,7 @@ public class RunStateTxService {
             run.setAcpProcessStatus(AcpProcessStatus.SUSPENDED);
             run.setAcpProcessLastSeenAt(clockPort.now());
         }
-        recordInterruptedExecution(run, attempt, "worker_restart_reconciliation");
+        recordInterruptedExecution(run, attempt, reason);
         return true;
     }
 
@@ -1917,7 +1926,10 @@ public class RunStateTxService {
         Instant now = clockPort.now();
         run.setStatus(RunStatus.CRASHED);
         run.setErrorCode("RUNTIME_CRASHED");
-        run.setErrorMessage("Run crashed after backend restart reconciliation; manual recovery is required");
+        boolean workerShutdown = "worker_shutdown".equals(reason);
+        run.setErrorMessage(workerShutdown
+                ? "Run was interrupted by worker shutdown and requires manual recovery"
+                : "Run crashed after backend restart reconciliation; manual recovery is required");
         run.setFinishedAt(now);
         runRepository.save(run);
         syncScheduleLastRunStatus(run);
@@ -1925,7 +1937,8 @@ public class RunStateTxService {
         NodeExecutionEntity crashedExecution = attempt.map(execution -> {
             execution.setStatus(NodeExecutionStatus.CRASHED);
             execution.setErrorCode("RUNTIME_CRASHED");
-            execution.setErrorMessage("Execution crashed after backend restart reconciliation");
+            execution.setErrorMessage(workerShutdown ? "Execution was interrupted by worker shutdown"
+                    : "Execution crashed after backend restart reconciliation");
             execution.setFinishedAt(now);
             return nodeExecutionRepository.save(execution);
         }).orElse(null);

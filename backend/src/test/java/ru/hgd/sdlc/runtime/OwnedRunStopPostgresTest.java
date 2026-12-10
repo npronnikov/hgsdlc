@@ -362,6 +362,43 @@ class OwnedRunStopPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void confirmedShutdownRecordsOnlyItsRemainingRunningAttempts() {
+        var owner = registerWorker();
+        var neighbor = registerWorker();
+        UUID running = UUID.randomUUID();
+        UUID attempt = UUID.randomUUID();
+        UUID stopping = UUID.randomUUID();
+        UUID queued = UUID.randomUUID();
+        UUID waiting = UUID.randomUUID();
+        UUID unrelated = UUID.randomUUID();
+        insertRun(owner, running, attempt, RunStatus.RUNNING, "RUNNING");
+        insertRun(owner, stopping, UUID.randomUUID(), RunStatus.STOPPING, "RUNNING");
+        insertRun(owner, queued, UUID.randomUUID(), RunStatus.QUEUED, "SUCCEEDED");
+        insertRun(owner, waiting, UUID.randomUUID(), RunStatus.WAITING_GATE, "WAITING_GATE");
+        insertRun(neighbor, unrelated, UUID.randomUUID(), RunStatus.RUNNING, "RUNNING");
+
+        startupRecovery.reconcileAfterShutdown(owner);
+        assertEquals(RunStatus.RUNNING, runRepository.findStatusById(running).orElseThrow());
+        assertTrue(registry.beginDrain(owner));
+        startupRecovery.reconcileAfterShutdown(new Identity(owner.workerId(), UUID.randomUUID()));
+        assertEquals(RunStatus.RUNNING, runRepository.findStatusById(running).orElseThrow());
+        startupRecovery.reconcileAfterShutdown(owner);
+        startupRecovery.reconcileAfterShutdown(owner);
+
+        assertEquals(RunStatus.CRASHED, runRepository.findStatusById(running).orElseThrow());
+        assertEquals("CRASHED", jdbcTemplate.queryForObject(
+                "SELECT status FROM node_executions WHERE id = ?", String.class, attempt));
+        assertEquals("worker_shutdown", jdbcTemplate.queryForObject("""
+                SELECT CAST(payload_json AS jsonb) ->> 'reason' FROM audit_events
+                WHERE run_id = ? AND event_type = 'run_crashed'
+                """, String.class, running));
+        assertEquals(RunStatus.STOPPING, runRepository.findStatusById(stopping).orElseThrow());
+        assertEquals(RunStatus.QUEUED, runRepository.findStatusById(queued).orElseThrow());
+        assertEquals(RunStatus.WAITING_GATE, runRepository.findStatusById(waiting).orElseThrow());
+        assertEquals(RunStatus.RUNNING, runRepository.findStatusById(unrelated).orElseThrow());
+    }
+
+    @Test
     void replacementReconcilesOnlyItsInterruptedRunsBeforePublishingReadiness() {
         var old = registerWorker();
         var other = registerWorker();

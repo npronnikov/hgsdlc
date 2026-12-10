@@ -14,6 +14,7 @@ import java.util.function.BooleanSupplier;
 public final class RunActivityRegistry {
     private final Map<UUID, Entry> runs = new HashMap<>();
     private final BooleanSupplier workerAdmission;
+    private boolean draining;
     private boolean closed;
 
     public RunActivityRegistry() {
@@ -30,7 +31,7 @@ public final class RunActivityRegistry {
     }
 
     public synchronized Permit enterWhenIdle(UUID runId) {
-        requireOpen();
+        requireOpen(runId);
         Entry entry = runs.get(runId);
         if (entry != null && !entry.active.isEmpty()) {
             throw new RunStoppingException();
@@ -42,7 +43,7 @@ public final class RunActivityRegistry {
     public Permit enterAfterCancellation(UUID runId, BooleanSupplier stillCancelled) {
         Entry observed;
         synchronized (this) {
-            requireOpen();
+            requireOpen(runId);
             observed = runs.get(runId);
             if (observed != null && hasPending(observed, false)) {
                 throw new RunStoppingException();
@@ -52,7 +53,7 @@ public final class RunActivityRegistry {
             throw new RunStoppingException();
         }
         synchronized (this) {
-            requireOpen();
+            requireOpen(runId);
             Entry current = runs.get(runId);
             if (current != observed || (current != null && hasPending(current, false))) {
                 throw new RunStoppingException();
@@ -79,7 +80,7 @@ public final class RunActivityRegistry {
     }
 
     private synchronized Permit tryBeginCleanup(UUID runId, boolean recoverProcesses) {
-        if (!isOpen()) {
+        if (!isOpen() || draining) {
             return null;
         }
         Entry entry = runs.computeIfAbsent(runId, ignored -> new Entry());
@@ -93,7 +94,7 @@ public final class RunActivityRegistry {
     }
 
     private synchronized Permit enter(UUID runId, boolean launch) {
-        requireOpen();
+        requireOpen(runId);
         Entry entry = runs.computeIfAbsent(runId, ignored -> new Entry());
         if (entry.stopping || entry.cleanup) {
             throw new RunStoppingException();
@@ -143,6 +144,19 @@ public final class RunActivityRegistry {
         return new Stop(entry);
     }
 
+    /** Stops new work while keeping permits and nested operations of already admitted writers valid. */
+    public synchronized void beginDrain() {
+        draining = true;
+    }
+
+    public synchronized boolean admitsNewWork() {
+        return !draining && isOpen();
+    }
+
+    public synchronized boolean isAdmissionClosed() {
+        return !isOpen();
+    }
+
     public void closeAdmission() {
         List<Permit> interrupted;
         synchronized (this) {
@@ -167,10 +181,16 @@ public final class RunActivityRegistry {
         return !closed && workerAdmission.getAsBoolean();
     }
 
-    private void requireOpen() {
-        if (!isOpen()) {
+    private void requireOpen(UUID runId) {
+        if (!isOpen() || draining && !hasAdmittedWriter(runId)) {
             throw new RunStoppingException("Worker admission is closed");
         }
+    }
+
+    private boolean hasAdmittedWriter(UUID runId) {
+        Entry entry = runs.get(runId);
+        Thread caller = Thread.currentThread();
+        return entry != null && entry.active.stream().anyMatch(permit -> !permit.launch && permit.thread == caller);
     }
 
     private static List<Permit> activeWriters(Entry entry) {

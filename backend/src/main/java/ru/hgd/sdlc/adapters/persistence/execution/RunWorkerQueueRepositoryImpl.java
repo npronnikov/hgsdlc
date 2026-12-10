@@ -149,7 +149,7 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
 
     @Override
     public List<OwnedRun> findInterruptedRuns(Identity owner, UUID afterRunId, int limit) {
-        return findStartingWorkerRuns(owner, afterRunId, limit, """
+        return findWorkerRuns(owner, State.STARTING, afterRunId, limit, """
                 (r.status IN ('RUNNING', 'STOPPING', 'WAITING_PUBLISH')
                     OR (r.status = 'FAILED' AND r.external_gate_retry_reserved_at IS NOT NULL))
                 """);
@@ -157,23 +157,30 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
 
     @Override
     public List<OwnedRun> findInterruptedDebugRestores(Identity owner, UUID afterRunId, int limit) {
-        return findStartingWorkerRuns(owner, afterRunId, limit, """
+        return findWorkerRuns(owner, State.STARTING, afterRunId, limit, """
                 r.status IN ('FAILED', 'CRASHED', 'CANCELLED') AND EXISTS (
                     SELECT 1 FROM debug_continuations d WHERE d.run_id = r.id AND d.status = 'RESTORING'
                 )
                 """);
     }
 
-    private List<OwnedRun> findStartingWorkerRuns(Identity owner, UUID afterRunId, int limit, String candidates) {
+    @Override
+    public List<OwnedRun> findShutdownRuns(Identity owner, UUID afterRunId, int limit) {
+        return findWorkerRuns(owner, State.DRAINING, afterRunId, limit, "r.status = 'RUNNING'");
+    }
+
+    private List<OwnedRun> findWorkerRuns(Identity owner, State state, UUID afterRunId, int limit,
+            String candidates) {
         var parameters = new MapSqlParameterSource("workerId", owner.workerId())
                 .addValue("incarnationId", owner.incarnationId())
                 .addValue("afterRunId", afterRunId, java.sql.Types.OTHER)
+                .addValue("state", state.name())
                 .addValue("limit", limit);
         return jdbc.query("""
                 SELECT r.id, r.resource_version, r.current_node_id, r.status, %s AS attempt_id
                 FROM runs r
                 JOIN run_workers w ON w.worker_id = r.worker_id
-                WHERE r.worker_id = :workerId AND w.incarnation_id = :incarnationId AND w.state = 'STARTING'
+                WHERE r.worker_id = :workerId AND w.incarnation_id = :incarnationId AND w.state = :state
                   AND %s
                   AND (CAST(:afterRunId AS uuid) IS NULL OR r.id > :afterRunId)
                 ORDER BY r.id

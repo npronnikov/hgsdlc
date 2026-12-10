@@ -29,6 +29,7 @@ final class WorkerRuntimeLifecycle implements ApplicationRunner {
     private volatile boolean registered;
     private volatile boolean ready;
     private volatile boolean draining;
+    private boolean shutdownComplete;
 
     WorkerRuntimeLifecycle(WorkerRegistrationSession registration, WorkerRunProcesses processes,
             OwnedRunStartupRecovery recovery, WorkerRegistryRepository registry, WorkerExecutionSettings settings,
@@ -114,26 +115,49 @@ final class WorkerRuntimeLifecycle implements ApplicationRunner {
         beginDrain(PROCESS_STOP_TIMEOUT);
     }
 
-    synchronized void beginDrain(Duration timeout) {
+    synchronized boolean beginDrain(Duration timeout) {
         if (draining) {
-            return;
+            return shutdownComplete;
         }
+        long deadline = System.nanoTime() + timeout.toNanos();
+        Duration halfBudget = timeout.dividedBy(2);
+        Duration stopBudget = halfBudget.compareTo(PROCESS_STOP_TIMEOUT) < 0 ? halfBudget : PROCESS_STOP_TIMEOUT;
         draining = true;
         starting = false;
         registered = false;
         ready = false;
-        processes.closeWorkerAdmission();
+        var activities = processes.activities();
+        activities.beginDrain();
+        boolean registrationStopped = false;
         try {
             registration.beginShutdown();
+            registrationStopped = true;
+            if (processes.previousWritersGone()) {
+                activities.awaitWorkerWriters(remaining(deadline - stopBudget.toNanos()));
+            }
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+        } catch (RuntimeException failure) {
+            log.warn("Worker {} could not publish shutdown ({})", registration.identity().workerId(),
+                    failure.getClass().getSimpleName());
         } finally {
+            processes.closeWorkerAdmission();
             try {
-                processes.finishWorkerShutdown(timeout);
-            } catch (IOException failure) {
-                log.warn("Worker {} shut down without a clean writer marker ({})", registration.identity().workerId(),
+                if (processes.finishWorkerShutdown(remaining(deadline)) && registrationStopped) {
+                    recovery.reconcileAfterShutdown(registration.identity());
+                    shutdownComplete = true;
+                }
+            } catch (IOException | RuntimeException failure) {
+                log.warn("Worker {} could not confirm clean shutdown ({})", registration.identity().workerId(),
                         failure.getClass().getSimpleName());
             } catch (InterruptedException stopped) {
                 Thread.currentThread().interrupt();
             }
         }
+        return shutdownComplete;
+    }
+
+    private static Duration remaining(long deadline) {
+        return Duration.ofNanos(Math.max(0L, deadline - System.nanoTime()));
     }
 }

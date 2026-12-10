@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -124,6 +125,32 @@ class OwnedRunDispatcherTest {
         assertEquals(1, pool.size());
         pool.removeFirst().run();
         assertEquals(List.of(firstAi, secondAi, shell), advances);
+        assertTrue(pool.isEmpty());
+    }
+
+    @Test
+    void drainDuringTheRecheckOfAnAiContinuationPreventsItsTick() {
+        var firstAi = work(runId, 10, Stage.QUEUED);
+        var secondAi = work(runId, 12, Stage.QUEUED);
+        var current = new AtomicReference<>(firstAi);
+        var reads = new AtomicInteger();
+        var activities = new RunActivityRegistry();
+        when(queue.findDispatchable(worker, runId)).thenAnswer(ignored -> {
+            if (reads.incrementAndGet() == 4) {
+                activities.beginDrain();
+                accepting = false;
+            }
+            return Optional.of(current.get());
+        });
+        dispatcher = new OwnedRunDispatcher(worker, queue, () -> accepting, pool::add, run -> {
+            advances.add(run);
+            current.set(secondAi);
+        }, stops::add, activities, (previous, next) -> next.equals(secondAi.fence()));
+
+        dispatcher.wake(runId);
+        pool.removeFirst().run();
+
+        assertEquals(List.of(firstAi), advances);
         assertTrue(pool.isEmpty());
     }
 

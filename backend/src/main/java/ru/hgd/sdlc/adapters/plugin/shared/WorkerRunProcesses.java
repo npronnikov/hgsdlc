@@ -148,15 +148,15 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
         }
     }
 
-    public void finishWorkerShutdown(Duration timeout) throws IOException, InterruptedException {
+    public boolean finishWorkerShutdown(Duration timeout) throws IOException, InterruptedException {
         if (writerFence == null || !recovered || isQuarantined()) {
-            return;
+            return false;
         }
         requireWorkspace();
         long deadline = deadline(timeout);
         controller.readLaunches().forEach(controller::requestStop);
         if (!activities.awaitWorkerLaunches(remaining(deadline))) {
-            return;
+            return false;
         }
         var launches = controller.readLaunches();
         launches.forEach(controller::requestStop);
@@ -164,10 +164,12 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
         for (var ticket : launches) {
             confirmed &= stopLaunch(ticket, deadline);
         }
-        if (confirmed && activities.awaitWorkerWriters(remaining(deadline)) && !isQuarantined()) {
-            requireWorkspace();
-            writerFence.recordClean(worker.incarnationId());
+        if (!confirmed || !activities.awaitWorkerWriters(remaining(deadline)) || isQuarantined()) {
+            return false;
         }
+        requireWorkspace();
+        writerFence.recordClean(worker.incarnationId());
+        return true;
     }
 
     public synchronized void recoverPreviousLaunches(Duration timeout) throws IOException, InterruptedException {

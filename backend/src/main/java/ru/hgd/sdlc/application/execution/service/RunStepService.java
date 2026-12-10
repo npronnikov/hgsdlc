@@ -84,6 +84,12 @@ public class RunStepService {
     }
 
     private RunWorkerQueueRepository workerQueue;
+    private RunActivityRegistry ownedActivities;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setOwnedActivities(RunActivityRegistry ownedActivities) {
+        this.ownedActivities = ownedActivities;
+    }
     private OwnedRunWorkspacePreparation ownedWorkspace;
     private OwnedGateInputApplier ownedGateInputs;
     private OwnedGateApprovalApplier ownedGateApprovals;
@@ -454,7 +460,7 @@ public class RunStepService {
     /** Resolves retry on the owner while its per-Run writer registration is held. */
     @Transactional(propagation = Propagation.NEVER)
     public boolean finishOwnedFailure(RunWork work, NodeFailureException failure) {
-        if (work.attemptId() == null || !isCurrentOwnedRun(work)) {
+        if (work.attemptId() == null || isOwnedAdmissionClosed() || !isCurrentOwnedRun(work)) {
             return false;
         }
         var run = getRunEntity(work.runId());
@@ -479,6 +485,9 @@ public class RunStepService {
             }
             checkpoint = revisitOrchestrationService.restoreOwnedRetry(run, work.attemptId());
         } catch (RuntimeException restoreFailure) {
+            if (isOwnedAdmissionClosed()) {
+                return false;
+            }
             String errorCode = restoreFailure instanceof AcpRuntimeException acpFailure
                     && "ACP_COMPLETION_STOP_UNCONFIRMED".equals(acpFailure.getErrorCode())
                     ? acpFailure.getErrorCode() : "RETRY_PATH_FAILED";
@@ -487,8 +496,14 @@ public class RunStepService {
             return runStateTxService.recordOwnedNodeFailure(work, errorCode, message,
                     failure.getAuditEventType(), failure.getDetails());
         }
-        return runStateTxService.queueOwnedRetry(work, checkpoint, failure.getErrorCode(), failure.getMessage(),
-                failure.getAuditEventType(), failure.getDetails(), new RunStateTxService.RetryLimit(retry.attempts(), usedRetries));
+        return !isOwnedAdmissionClosed()
+                && runStateTxService.queueOwnedRetry(work, checkpoint, failure.getErrorCode(), failure.getMessage(),
+                        failure.getAuditEventType(), failure.getDetails(),
+                        new RunStateTxService.RetryLimit(retry.attempts(), usedRetries));
+    }
+
+    private boolean isOwnedAdmissionClosed() {
+        return ownedActivities != null && ownedActivities.isAdmissionClosed();
     }
 
     /** The dispatcher retains its executor thread only after an ordinary transition between AI nodes. */

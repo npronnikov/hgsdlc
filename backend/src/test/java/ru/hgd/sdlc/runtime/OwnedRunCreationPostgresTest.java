@@ -1054,6 +1054,37 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     }
 
     @Test
+    void forceShutdownDuringRetryRestoreLeavesTheAttemptForShutdownReconciliation() throws Exception {
+        flow = createOwnedAiFlow();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        assertTrue(preparation.prepare(queue.findOwnedRun(worker, runId).orElseThrow().fence()));
+        var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        var run = runRepository.findById(runId).orElseThrow();
+        var attempt = NodeExecutionEntity.builder().id(UUID.randomUUID()).runId(runId)
+                .nodeId(queued.nodeId()).nodeKind("ai").attemptNo(1).build();
+        var checkpoint = checkpoints.preparePreAttemptCheckpoint(run, attempt);
+        var plan = new NodeExecutionTxService.AttemptPlan(attempt.getId(), "ai", 1, checkpoint);
+        var session = new NodeExecutionTxService.SessionRef("shutdown-retry", null, null, null);
+        assertTrue(nodeTransactions.recordStart(queued, plan, session));
+        var running = nodeTransactions.findCommittedStart(queued, plan, session).orElseThrow();
+        var activities = new RunActivityRegistry();
+        doAnswer(call -> {
+            activities.closeAdmission();
+            throw new IllegalStateException("Checkpoint restore interrupted during shutdown");
+        }).when(revisitWorkspace).restoreCheckpoint(any(), any());
+        var previous = ReflectionTestUtils.getField(steps, "ownedActivities");
+        ReflectionTestUtils.setField(steps, "ownedActivities", activities);
+        try {
+            var failure = new RunStepService.NodeFailureException("TRANSIENT_AGENT_ERROR", "Transient agent error", false);
+            assertFalse(steps.finishOwnedFailure(running, failure));
+            assertEquals(RunStatus.RUNNING, runRepository.findStatusById(runId).orElseThrow());
+        } finally {
+            ReflectionTestUtils.setField(steps, "ownedActivities", previous);
+        }
+    }
+
+    @Test
     void ownedAiRetryRestoresItsCheckpointAndUsesTheConfiguredRetryLimit() throws Exception {
         flow = createOwnedAiFlow();
         var worker = registerWorker("worker-1", "compatible", 17);

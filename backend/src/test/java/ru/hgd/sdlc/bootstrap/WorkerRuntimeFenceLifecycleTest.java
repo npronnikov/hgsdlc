@@ -5,6 +5,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 
 import java.time.Duration;
@@ -16,6 +17,7 @@ import java.util.function.Predicate;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -26,24 +28,49 @@ import static org.mockito.Mockito.when;
 
 class WorkerRuntimeFenceLifecycleTest {
     @Test
-    void localDrainClosesAdmissionOnceBeforeSpringShutdown() throws Exception {
+    void localDrainAllowsAdmittedWritersToFinishBeforeTheForcedStop() throws Exception {
         var registration = mock(WorkerRegistrationSession.class);
         var processes = mock(WorkerRunProcesses.class);
-        var lifecycle = new WorkerRuntimeLifecycle(registration, processes, mock(OwnedRunStartupRecovery.class),
+        var activities = mock(RunActivityRegistry.class);
+        when(processes.activities()).thenReturn(activities);
+        when(processes.previousWritersGone()).thenReturn(true);
+        when(processes.finishWorkerShutdown(any())).thenReturn(true);
+        var recovery = mock(OwnedRunStartupRecovery.class);
+        var lifecycle = new WorkerRuntimeLifecycle(registration, processes, recovery,
                 mock(WorkerRegistryRepository.class), mock(WorkerExecutionSettings.class), mock(WorkerSettingsApplier.class));
 
         assertTrue(lifecycle.isReadyForTraffic());
-        lifecycle.beginDrain(Duration.ofSeconds(120));
+        assertTrue(lifecycle.beginDrain(Duration.ofSeconds(120)));
         assertFalse(lifecycle.isReadyForTraffic());
         lifecycle.beginDrain();
         lifecycle.run(null);
 
-        var stop = inOrder(processes, registration);
-        stop.verify(processes).closeWorkerAdmission();
+        var stop = inOrder(processes, registration, activities, recovery);
+        stop.verify(activities).beginDrain();
         stop.verify(registration).beginShutdown();
-        stop.verify(processes).finishWorkerShutdown(Duration.ofSeconds(120));
+        stop.verify(activities).awaitWorkerWriters(argThat(
+                budget -> budget.compareTo(Duration.ofSeconds(100)) >= 0
+                        && budget.compareTo(Duration.ofSeconds(105)) <= 0));
+        stop.verify(processes).closeWorkerAdmission();
+        stop.verify(processes).finishWorkerShutdown(argThat(
+                budget -> !budget.isNegative() && budget.compareTo(Duration.ofSeconds(120)) <= 0));
+        stop.verify(recovery).reconcileAfterShutdown(any());
         verify(processes).finishWorkerShutdown(any());
         verify(registration, never()).registerStarting();
+    }
+
+    @Test
+    void preservesRunsWhenNativeWriterExitCannotBeConfirmed() throws Exception {
+        var registration = mock(WorkerRegistrationSession.class);
+        var processes = mock(WorkerRunProcesses.class);
+        var recovery = mock(OwnedRunStartupRecovery.class);
+        when(processes.activities()).thenReturn(new RunActivityRegistry());
+        var lifecycle = new WorkerRuntimeLifecycle(registration, processes, recovery,
+                mock(WorkerRegistryRepository.class), mock(WorkerExecutionSettings.class), mock(WorkerSettingsApplier.class));
+
+        assertFalse(lifecycle.beginDrain(Duration.ofSeconds(1)));
+        assertFalse(lifecycle.isReadyForTraffic());
+        verifyNoInteractions(recovery);
     }
 
     @Test

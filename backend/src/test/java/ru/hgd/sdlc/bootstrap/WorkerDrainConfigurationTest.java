@@ -15,6 +15,7 @@ import java.time.Duration;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -32,6 +33,7 @@ class WorkerDrainConfigurationTest {
 
     @Test
     void acceptsLoopbackControlWithoutABearerAndUsesConfiguredBudget() throws Exception {
+        when(lifecycle.beginDrain(Duration.ofSeconds(8))).thenReturn(true);
         mvc.perform(post(PATH).with(request -> {
             request.setRemoteAddr("127.0.0.1");
             request.setLocalAddr("127.0.0.1");
@@ -39,6 +41,15 @@ class WorkerDrainConfigurationTest {
         })).andExpect(status().isNoContent());
 
         verify(lifecycle).beginDrain(Duration.ofSeconds(8));
+    }
+
+    @Test
+    void returnsUnavailableWhenShutdownCouldNotConfirmWriterExit() throws Exception {
+        mvc.perform(post(PATH).with(request -> {
+            request.setRemoteAddr("127.0.0.1");
+            request.setLocalAddr("127.0.0.1");
+            return request;
+        })).andExpect(status().isServiceUnavailable());
     }
 
     @Test

@@ -92,7 +92,7 @@ public class OwnedRunDispatcher implements RunWorkerAdapter {
             signalStop.accept(fence);
             return;
         }
-        if (!admittingWork.getAsBoolean()) {
+        if (!admittingWork.getAsBoolean() || !activities.admitsNewWork()) {
             return;
         }
 
@@ -115,7 +115,8 @@ public class OwnedRunDispatcher implements RunWorkerAdapter {
         try (var writer = activities.enterWriter(runId)) {
             DispatchableRun current = scheduled;
             while (admittingWork.getAsBoolean()
-                    && queue.findDispatchable(worker, runId).filter(current::equals).isPresent()) {
+                    && queue.findDispatchable(worker, runId).filter(current::equals).isPresent()
+                    && activities.admitsNewWork()) {
                 last = current;
                 advance.accept(current);
                 if (continueSection == null || current.stage() != Stage.QUEUED) {

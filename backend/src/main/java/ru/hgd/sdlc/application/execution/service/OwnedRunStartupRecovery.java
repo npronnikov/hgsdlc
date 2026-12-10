@@ -46,6 +46,21 @@ public class OwnedRunStartupRecovery {
         }
     }
 
+    /** Records failures for remaining active Runs after this worker has stopped all its writers. */
+    public void reconcileAfterShutdown(Identity worker) {
+        UUID afterRunId = null;
+        while (true) {
+            var runs = queue.findShutdownRuns(worker, afterRunId, PAGE_SIZE);
+            for (var run : runs) {
+                state.reconcileShutdownOwnedExecution(run.fence());
+            }
+            if (runs.size() < PAGE_SIZE) {
+                return;
+            }
+            afterRunId = runs.getLast().fence().runId();
+        }
+    }
+
     private boolean reconcileInterruptedDebugRestores(Identity worker) {
         UUID afterRunId = null;
         while (true) {

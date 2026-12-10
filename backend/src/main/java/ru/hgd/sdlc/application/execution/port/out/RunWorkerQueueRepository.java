@@ -34,6 +34,8 @@ public interface RunWorkerQueueRepository {
 
     List<OwnedRun> findInterruptedRuns(Identity owner, UUID afterRunId, int limit);
 
+    List<OwnedRun> findShutdownRuns(Identity owner, UUID afterRunId, int limit);
+
     List<OwnedRun> findInterruptedDebugRestores(Identity owner, UUID afterRunId, int limit);
 
     List<RunWork> findOwnedAwaitingMerge(Identity owner, UUID afterRunId, int limit);

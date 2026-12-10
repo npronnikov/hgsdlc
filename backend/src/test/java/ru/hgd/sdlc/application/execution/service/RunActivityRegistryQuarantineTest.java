@@ -32,6 +32,28 @@ class RunActivityRegistryQuarantineTest {
     }
 
     @Test
+    void gracefulDrainAdmitsOnlyNestedOperationsOfExistingWriters() throws Exception {
+        var registry = new RunActivityRegistry();
+        UUID run = UUID.randomUUID();
+        UUID another = UUID.randomUUID();
+        try (var writer = registry.enterWriter(run); var launch = registry.enterLaunch(run);
+                var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            registry.beginDrain();
+            assertFalse(registry.isAdmissionClosed());
+            assertTrue(launch.authorizeStart());
+            try (var nested = registry.enterLaunch(run)) {
+                assertTrue(nested.authorizeStart());
+            }
+            assertThrows(RunActivityRegistry.RunStoppingException.class, () -> registry.enterWriter(another));
+            executor.submit(() -> assertThrows(RunActivityRegistry.RunStoppingException.class,
+                    () -> registry.enterWriter(run))).get(2, TimeUnit.SECONDS);
+            assertFalse(registry.awaitWorkerWriters(Duration.ZERO));
+        }
+        assertTrue(registry.awaitWorkerWriters(Duration.ZERO));
+        assertThrows(RunActivityRegistry.RunStoppingException.class, () -> registry.enterWriter(run));
+    }
+
+    @Test
     void workerDrainInterruptsWritersAndSeparatelyWaitsForLaunchesAndAllWriters() throws Exception {
         var registry = new RunActivityRegistry();
         UUID first = UUID.randomUUID();
