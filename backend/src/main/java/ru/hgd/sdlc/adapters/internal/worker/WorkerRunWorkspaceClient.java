@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.internal.worker;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.access.AccessDeniedException;
@@ -251,14 +252,17 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
                 return mapper.readValue(response.body(), resultType);
             }
             if (response.headers().firstValue(WorkerRunWorkspaceRequest.ROUTE_STATUS).filter(WorkerRunWorkspaceRequest.STALE::equals).isPresent()) {
-                routes.refreshAfterMismatch(identity);
+                routes.refreshAfterFailure(destination);
                 throw unavailable();
             }
             throw workerError(response);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw unavailable();
+        } catch (JsonProcessingException invalid) {
+            throw unavailable();
         } catch (IOException failure) {
+            routes.refreshAfterFailure(destination);
             throw unavailable();
         }
     }

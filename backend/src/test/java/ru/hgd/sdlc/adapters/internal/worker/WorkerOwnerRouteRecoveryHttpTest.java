@@ -1,0 +1,250 @@
+package ru.hgd.sdlc.adapters.internal.worker;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import ru.hgd.sdlc.application.execution.command.GateAskCommand;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
+import ru.hgd.sdlc.application.execution.result.GateAskResult;
+import ru.hgd.sdlc.application.execution.result.GateAskStreamEvent;
+import ru.hgd.sdlc.application.execution.result.RunFileContentResult;
+import ru.hgd.sdlc.application.execution.result.SaveRunFileResult;
+import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@Timeout(15)
+class WorkerOwnerRouteRecoveryHttpTest {
+    private static final String AUTH = "Bearer worker-owner-fixture";
+    private static final GateAskCommand ASK = new GateAskCommand("Explain", null, null, null);
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    @Test
+    void retiredAddressRefreshesEachReplicaAndDoesNotReplayItsPost() throws Exception {
+        try (var first = new Worker("worker-0"); var second = new Worker("worker-1")) {
+            var registry = new Registry(first, second);
+            var apiA = registry.replica();
+            var apiB = registry.replica();
+            assertRead(apiA, first);
+            assertRead(apiB, first);
+
+            first.replaceAtNewAddress();
+            registry.publish(first, second);
+            assertThatThrownBy(() -> apiA.workspace.saveFile(first.runId, "file.txt", "a", "base", AUTH))
+                    .isInstanceOf(RunWorkerUnavailableException.class);
+            assertThatThrownBy(() -> apiB.gate.ask(first.runId, first.gateId, ASK, AUTH))
+                    .isInstanceOf(RunWorkerUnavailableException.class);
+            assertThat(first.effects).isEmpty();
+            verify(registry.store, times(4)).findRoutes();
+
+            assertThat(apiA.workspace.saveFile(first.runId, "file.txt", "a", "base", AUTH).contentHash())
+                    .isEqualTo(first.identity.get().incarnationId().toString());
+            assertThat(apiB.gate.ask(first.runId, first.gateId, ASK, AUTH).answer())
+                    .isEqualTo(first.identity.get().incarnationId().toString());
+            assertThat(first.effects).containsExactly("save-file", "ask");
+
+            assertRead(apiA, second);
+            assertRead(apiB, second);
+            assertThat(second.effects).isEmpty();
+            assertThat(first.rejected).isEmpty();
+            assertThat(second.rejected).isEmpty();
+            verify(registry.store, times(4)).findRoutes();
+        }
+    }
+
+    @Test
+    void staleIdentityAndTruncatedResponsesNeverDuplicateWritesOrGateEvents() throws Exception {
+        try (var first = new Worker("worker-0"); var second = new Worker("worker-1")) {
+            var registry = new Registry(first, second);
+            var apiA = registry.replica();
+            var apiB = registry.replica();
+            assertRead(apiA, first);
+            assertRead(apiB, first);
+
+            first.replaceIncarnation();
+            registry.publish(first, second);
+            var events = new ArrayList<GateAskStreamEvent>();
+            assertThatThrownBy(() -> apiA.workspace.saveFile(first.runId, "file.txt", "a", "base", AUTH))
+                    .isInstanceOf(RunWorkerUnavailableException.class);
+            assertThatThrownBy(() -> apiB.gate.streamAsk(first.runId, first.gateId, ASK, AUTH, events::add))
+                    .isInstanceOf(RunWorkerUnavailableException.class);
+            assertThat(first.effects).isEmpty();
+            assertThat(first.rejected).containsExactly("save-file", "ask/stream");
+            assertThat(events).isEmpty();
+            verify(registry.store, times(4)).findRoutes();
+
+            first.truncate = true;
+            assertThatThrownBy(() -> apiA.workspace.saveFile(first.runId, "file.txt", "a", "base", AUTH))
+                    .isInstanceOf(RunWorkerUnavailableException.class);
+            assertThatThrownBy(() -> apiB.gate.streamAsk(first.runId, first.gateId, ASK, AUTH, events::add))
+                    .isInstanceOf(RunWorkerUnavailableException.class);
+            assertThat(first.effects).containsExactly("save-file", "ask/stream");
+            assertThat(events).containsExactly(new GateAskStreamEvent("message", "first chunk"));
+            assertRead(apiB, second);
+            assertThat(second.effects).isEmpty();
+            verify(registry.store, times(6)).findRoutes();
+        }
+    }
+
+    @Test
+    void staleAddressAtAnotherWorkerCannotApplyEitherOwnersWrites() throws Exception {
+        try (var first = new Worker("worker-0"); var second = new Worker("worker-1")) {
+            var registry = new Registry(first, second);
+            var firstAtSecond = new Route(first.identity.get(), second.route().endpoint(), State.READY);
+            registry.registered.set(List.of(firstAtSecond, second.route()));
+            var apiA = registry.replica();
+            var apiB = registry.replica();
+            assertRead(apiA, second);
+            assertRead(apiB, second);
+            registry.publish(first, second);
+
+            assertThatThrownBy(() -> apiA.workspace.saveFile(first.runId, "file.txt", "a", "base", AUTH))
+                    .isInstanceOf(RunWorkerUnavailableException.class);
+            assertThatThrownBy(() -> apiB.gate.ask(first.runId, first.gateId, ASK, AUTH))
+                    .isInstanceOf(RunWorkerUnavailableException.class);
+            assertThat(second.rejected).containsExactly("save-file", "ask");
+            assertThat(first.effects).isEmpty();
+            assertThat(second.effects).isEmpty();
+            assertRead(apiA, first);
+            assertRead(apiB, first);
+            assertRead(apiA, second);
+            assertRead(apiB, second);
+            verify(registry.store, times(4)).findRoutes();
+        }
+    }
+
+    private static void assertRead(ApiReplica api, Worker worker) {
+        var file = api.workspace.readFile(worker.runId, "file.txt", AUTH);
+        assertThat(file.content()).isEqualTo(worker.identity.get().incarnationId().toString());
+    }
+
+    private record ApiReplica(WorkerRunWorkspaceClient workspace, WorkerGateConversationClient gate) {}
+
+    private static final class Registry {
+        private final WorkerRegistryRepository store = mock(WorkerRegistryRepository.class);
+        private final RunWorkerQueueRepository queue = mock(RunWorkerQueueRepository.class);
+        private final AtomicReference<List<Route>> registered = new AtomicReference<>();
+
+        Registry(Worker first, Worker second) {
+            when(queue.findOwner(first.runId)).thenReturn(Optional.of(first.identity.get().workerId()));
+            when(queue.findOwner(second.runId)).thenReturn(Optional.of(second.identity.get().workerId()));
+            when(store.findRoutes()).thenAnswer(call -> registered.get());
+            publish(first, second);
+        }
+
+        void publish(Worker first, Worker second) {
+            registered.set(List.of(first.route(), second.route()));
+        }
+
+        ApiReplica replica() {
+            var routes = new WorkerRouteDirectory(store);
+            return new ApiReplica(new WorkerRunWorkspaceClient(queue, routes, JSON),
+                    new WorkerGateConversationClient(queue, routes, JSON));
+        }
+    }
+
+    private static final class Worker implements AutoCloseable {
+        private final UUID runId = UUID.randomUUID();
+        private final UUID gateId = UUID.randomUUID();
+        private final AtomicReference<Identity> identity;
+        private final ConcurrentLinkedQueue<String> effects = new ConcurrentLinkedQueue<>();
+        private final ConcurrentLinkedQueue<String> rejected = new ConcurrentLinkedQueue<>();
+        private volatile boolean truncate;
+        private HttpServer server;
+
+        Worker(String workerId) throws IOException {
+            identity = new AtomicReference<>(new Identity(workerId, UUID.randomUUID()));
+            server = start();
+        }
+
+        void replaceAtNewAddress() throws IOException {
+            var previous = server;
+            replaceIncarnation();
+            server = start();
+            previous.stop(0);
+        }
+
+        void replaceIncarnation() {
+            identity.updateAndGet(old -> new Identity(old.workerId(), UUID.randomUUID()));
+        }
+
+        Route route() {
+            return new Route(identity.get(), URI.create("http://127.0.0.1:" + server.getAddress().getPort()), State.READY);
+        }
+
+        private HttpServer start() throws IOException {
+            var listener = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            listener.createContext("/internal/worker/runs/", this::respond);
+            listener.start();
+            return listener;
+        }
+
+        private void respond(HttpExchange exchange) throws IOException {
+            try (exchange) {
+                var body = JSON.readTree(exchange.getRequestBody());
+                var path = exchange.getRequestURI().getPath().split("/", 8);
+                var operation = path[path.length - 1];
+                var current = identity.get();
+                String incarnation = current.incarnationId().toString();
+                boolean gateOperation = path.length == 8;
+                if (!"POST".equals(exchange.getRequestMethod())
+                        || !AUTH.equals(exchange.getRequestHeaders().getFirst("Authorization"))) {
+                    exchange.sendResponseHeaders(401, -1);
+                    return;
+                }
+                if (!runId.toString().equals(path[4]) || (gateOperation && !gateId.toString().equals(path[6]))
+                        || !current.workerId().equals(body.path("worker_id").asText())
+                        || !incarnation.equals(body.path("incarnation_id").asText())) {
+                    rejected.add(operation);
+                    exchange.getResponseHeaders().set(WorkerRunWorkspaceRequest.ROUTE_STATUS, WorkerRunWorkspaceRequest.STALE);
+                    exchange.sendResponseHeaders(503, -1);
+                    return;
+                }
+                byte[] response = switch (operation) {
+                    case "file" -> JSON.writeValueAsBytes(new RunFileContentResult(
+                            runId, "file.txt", incarnation, 36, false, false, "text", "base"));
+                    case "save-file" -> JSON.writeValueAsBytes(new SaveRunFileResult(incarnation));
+                    case "ask" -> JSON.writeValueAsBytes(new GateAskResult(incarnation));
+                    case "ask/stream" -> "{\"type\":\"message\",\"data\":\"first chunk\"}\n".getBytes(StandardCharsets.UTF_8);
+                    default -> throw new IllegalStateException("Unexpected operation: " + operation);
+                };
+                boolean mutation = !"file".equals(operation);
+                if (mutation) {
+                    effects.add(operation);
+                }
+                exchange.sendResponseHeaders(200, response.length + (mutation && truncate ? 10 : 0));
+                var output = exchange.getResponseBody();
+                output.write(response);
+                output.flush();
+            }
+        }
+
+        @Override
+        public void close() {
+            server.stop(0);
+        }
+    }
+}

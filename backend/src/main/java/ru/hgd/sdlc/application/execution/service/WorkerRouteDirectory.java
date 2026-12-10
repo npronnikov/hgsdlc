@@ -1,5 +1,8 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
@@ -12,6 +15,8 @@ import java.util.Optional;
 import java.util.stream.Collectors;
 
 public class WorkerRouteDirectory {
+    private static final Logger log = LoggerFactory.getLogger(WorkerRouteDirectory.class);
+
     private final WorkerRegistryRepository registry;
     private final Clock clock;
     private volatile Snapshot current = new Snapshot(Map.of(), null);
@@ -54,6 +59,19 @@ public class WorkerRouteDirectory {
         Route route = observed.routes().get(rejected.workerId());
         if (route == null || rejected.equals(route.identity())) {
             refresh(observed);
+        }
+    }
+
+    /** Refreshes the failed HTTP route for subsequent operations if it is still current in the cache. */
+    public void refreshAfterFailure(Route failed) {
+        Snapshot observed = current;
+        if (failed.equals(observed.routes().get(failed.identity().workerId()))) {
+            try {
+                refresh(observed);
+            } catch (DataAccessException failure) {
+                log.debug("Worker route refresh deferred for {} ({})", failed.identity().workerId(),
+                        failure.getClass().getSimpleName());
+            }
         }
     }
 

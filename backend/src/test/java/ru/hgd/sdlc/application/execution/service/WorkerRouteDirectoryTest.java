@@ -48,6 +48,22 @@ class WorkerRouteDirectoryTest {
     }
 
     @Test
+    void lateHttpFailureDoesNotRefreshAReplacementAddressForTheSameIncarnation() {
+        var registry = mock(WorkerRegistryRepository.class);
+        var original = route("http://worker-0.old.svc:8080");
+        var replacement = new Route(original.identity(), URI.create("http://worker-0.new.svc:8080"), State.READY);
+        when(registry.findRoutes()).thenReturn(List.of(original), List.of(replacement));
+        var directory = new WorkerRouteDirectory(registry);
+        assertEquals(original, directory.lookup("worker-0").orElseThrow());
+
+        directory.refreshAfterFailure(original);
+        directory.refreshAfterFailure(original);
+
+        assertEquals(replacement, directory.lookup("worker-0").orElseThrow());
+        verify(registry, times(2)).findRoutes();
+    }
+
+    @Test
     void concurrentMissesShareOneSnapshotReadEvenIfTheWorkerIsStillUnknown() throws Exception {
         var registry = mock(WorkerRegistryRepository.class);
         var directory = new WorkerRouteDirectory(registry);

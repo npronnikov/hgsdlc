@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.internal.worker;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
@@ -111,7 +112,7 @@ public class WorkerGateConversationClient implements RunOwnerGateConversation {
                 }
                 if (response.headers().firstValue(WorkerRunWorkspaceRequest.ROUTE_STATUS)
                         .filter(WorkerRunWorkspaceRequest.STALE::equals).isPresent()) {
-                    routes.refreshAfterMismatch(identity);
+                    routes.refreshAfterFailure(destination);
                     throw unavailable();
                 }
                 throw workerError(response, body);
@@ -119,7 +120,10 @@ public class WorkerGateConversationClient implements RunOwnerGateConversation {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw unavailable();
+        } catch (JsonProcessingException invalid) {
+            throw unavailable();
         } catch (IOException failure) {
+            routes.refreshAfterFailure(destination);
             throw unavailable();
         }
     }
