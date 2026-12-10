@@ -236,7 +236,7 @@ public class WorkerRunWorkspaceClient implements RunOwnerWorkspaceReader, RunOwn
         var identity = destination.identity();
         try {
             var payload = payloadFactory.apply(identity);
-            var builder = HttpRequest.newBuilder(endpoint.resolve(path))
+            var builder = WorkerHttpProtocol.request(endpoint.resolve(path))
                     .timeout(REQUEST_TIMEOUT)
                     .header(HttpHeaders.AUTHORIZATION, authorization)
                     .header(HttpHeaders.CONTENT_TYPE, "application/json")

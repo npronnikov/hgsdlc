@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.bootstrap;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -25,9 +27,11 @@ import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ForbiddenException;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -37,6 +41,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -49,6 +55,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 class WorkerGateConversationHttpTest {
+    private static final String VERSION_HEADER = "X-HGSDLC-Worker-Protocol-Version";
+
     @Autowired MockMvc mvc;
     @MockBean AuthService sessions;
     @MockBean AuthorizationService authorization;
@@ -74,10 +82,10 @@ class WorkerGateConversationHttpTest {
                 {"worker_id":"worker-0","incarnation_id":"%s","question":"why","session_id":"active"}
                 """;
         mvc.perform(post(base + "/ask").contentType(MediaType.APPLICATION_JSON)
-                        .content(body.formatted(identity.incarnationId())))
+                        .header(VERSION_HEADER, "2").content(body.formatted(identity.incarnationId())))
                 .andExpect(status().isUnauthorized());
         mvc.perform(post(base + "/ask").contentType(MediaType.APPLICATION_JSON).content(body.formatted(UUID.randomUUID()))
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                        .header(VERSION_HEADER, "1").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isServiceUnavailable()).andExpect(header().string("X-HGSDLC-Worker-Route", "stale"));
         mvc.perform(post(base + "/models").contentType(MediaType.APPLICATION_JSON).content(body.formatted(identity.incarnationId()))
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
@@ -94,7 +102,7 @@ class WorkerGateConversationHttpTest {
                 .when(reviews).requireAssistantMutationAccess(gateId, actor);
         mvc.perform(post(base + "/ask/stream").contentType(MediaType.APPLICATION_JSON)
                         .accept(MediaType.APPLICATION_JSON, MediaType.APPLICATION_NDJSON).content(body.formatted(identity.incarnationId()))
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                        .header(VERSION_HEADER, "1").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.error.message").value("Ask permission revoked"));
         when(authorization.requireGateRespond(gateId, actor)).thenThrow(new ForbiddenException("Gate access revoked"))
                 .thenReturn(null);
@@ -106,6 +114,10 @@ class WorkerGateConversationHttpTest {
         mvc.perform(post(base + "/ask").contentType(MediaType.APPLICATION_JSON).content(body.formatted(identity.incarnationId()))
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.answer").value("worker answer"));
+        mvc.perform(post(base + "/ask").contentType(MediaType.APPLICATION_JSON).content(body.formatted(identity.incarnationId()))
+                        .header(VERSION_HEADER, "1").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.answer").value("worker answer"))
+                .andExpect(header().string(VERSION_HEADER, "1"));
         doAnswer(call -> {
             Consumer<GateAskStreamEvent> events = call.getArgument(5);
             events.accept(new GateAskStreamEvent("message", "worker chunk"));
@@ -118,5 +130,45 @@ class WorkerGateConversationHttpTest {
         mvc.perform(asyncDispatch(streaming)).andExpect(status().isOk())
                 .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_NDJSON))
                 .andExpect(content().string("{\"type\":\"message\",\"data\":\"worker chunk\"}\n"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("unsupportedProtocolHeaders")
+    void rejectsUnsupportedProtocolBeforeDecodingTheWorkspaceRequest(List<String> versions) throws Exception {
+        var token = UUID.randomUUID().toString();
+        var actor = mock(User.class);
+        when(actor.isEnabled()).thenReturn(true);
+        when(sessions.authenticate(token)).thenReturn(actor);
+
+        mvc.perform(post("/internal/worker/runs/" + UUID.randomUUID() + "/tree")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token).header(VERSION_HEADER, versions.toArray())
+                        .contentType(MediaType.APPLICATION_JSON).content("{"))
+                .andExpect(status().isBadRequest()).andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.error.code").value("UNSUPPORTED_WORKER_PROTOCOL_VERSION"))
+                .andExpect(header().string(VERSION_HEADER, "1"));
+
+        verifyNoInteractions(registration, queue, reviews, commands);
+    }
+
+    private static Stream<List<String>> unsupportedProtocolHeaders() {
+        return Stream.of(List.of("2"), List.of(""), List.of("v1"), List.of("1, 1"), List.of("1", "1"));
+    }
+
+    @Test
+    void leavesPublicAndUnmappedRoutesOutsideTheWorkerProtocol() throws Exception {
+        var token = UUID.randomUUID().toString();
+        var actor = mock(User.class);
+        when(actor.isEnabled()).thenReturn(true);
+        when(sessions.authenticate(token)).thenReturn(actor);
+
+        mvc.perform(get("/").header(VERSION_HEADER, "2"))
+                .andExpect(status().isOk()).andExpect(header().doesNotExist(VERSION_HEADER));
+        mvc.perform(post("/internal/worker/unmapped").header(VERSION_HEADER, "2")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isNotFound()).andExpect(header().doesNotExist(VERSION_HEADER));
+        mvc.perform(options("/internal/worker/runs/" + UUID.randomUUID() + "/tree").header(VERSION_HEADER, "2")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(header().string(HttpHeaders.ALLOW, "POST,OPTIONS"))
+                .andExpect(header().doesNotExist(VERSION_HEADER));
     }
 }

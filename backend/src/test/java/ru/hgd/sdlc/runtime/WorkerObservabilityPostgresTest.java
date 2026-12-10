@@ -269,6 +269,27 @@ class WorkerObservabilityPostgresTest {
     }
 
     @Test
+    @Timeout(75)
+    void apiObservabilityRouteChecksWireVersionBeforeReadingTheBody() throws Exception {
+        try (var api = startApi(); var client = HttpClient.newHttpClient()) {
+            var mapper = api.getBean(ObjectMapper.class);
+            String bearer = login(client, api, mapper, "admin", "admin");
+            var request = HttpRequest.newBuilder(apiUri(api, "/internal/worker/observability/disk"))
+                    .timeout(TIMEOUT).header("Authorization", "Bearer " + bearer)
+                    .header("X-HGSDLC-Worker-Protocol-Version", "2")
+                    .header("Content-Type", "multipart/form-data")
+                    .method("GET", HttpRequest.BodyPublishers.ofString("missing multipart boundary"))
+                    .build();
+
+            var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+
+            assertThat(response.statusCode()).isEqualTo(400);
+            assertThat(mapper.readTree(response.body()).path("error").path("code").asText())
+                    .isEqualTo("UNSUPPORTED_WORKER_PROTOCOL_VERSION");
+        }
+    }
+
+    @Test
     @EnabledOnOs(OS.MAC)
     @Timeout(75)
     void routesDistinctLiveProbesAndLogFilesAcrossTwoWorkers(@TempDir Path temp) throws Exception {

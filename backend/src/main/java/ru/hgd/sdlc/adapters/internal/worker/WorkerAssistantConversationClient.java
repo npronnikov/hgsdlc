@@ -115,7 +115,7 @@ public class WorkerAssistantConversationClient {
         var payload = new WorkerAssistantConversationRequest(owner.identity().workerId(),
                 owner.identity().incarnationId(), context, key);
         try {
-            var request = HttpRequest.newBuilder(endpoint.resolve(path))
+            var request = WorkerHttpProtocol.request(endpoint.resolve(path))
                     .timeout(Duration.ofMinutes(15))
                     .header(HttpHeaders.AUTHORIZATION, credential)
                     .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)

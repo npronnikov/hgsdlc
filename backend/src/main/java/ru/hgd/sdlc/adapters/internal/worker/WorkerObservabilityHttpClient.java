@@ -21,7 +21,6 @@ import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -80,7 +79,7 @@ public class WorkerObservabilityHttpClient implements WorkerObservabilityTranspo
         }
         var identity = route.identity();
         try {
-            var request = HttpRequest.newBuilder(endpoint.resolve(PATH + operation))
+            var request = WorkerHttpProtocol.request(endpoint.resolve(PATH + operation))
                     .timeout(Duration.ofSeconds(5))
                     .header(HttpHeaders.AUTHORIZATION, authorization)
                     .header(HttpHeaders.ACCEPT, accept)

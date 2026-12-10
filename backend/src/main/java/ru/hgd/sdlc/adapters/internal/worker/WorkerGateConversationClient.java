@@ -129,7 +129,7 @@ public class WorkerGateConversationClient implements RunOwnerGateConversation {
         boolean receivedNotFound = false;
         try {
             // With an InputStream body handler this bounds the wait for headers. The worker owns the turn.
-            var request = HttpRequest.newBuilder(endpoint.resolve(path))
+            var request = WorkerHttpProtocol.request(endpoint.resolve(path))
                     .timeout(responseHeaderTimeout.apply(sessionId))
                     .header(HttpHeaders.AUTHORIZATION, authorization)
                     .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)

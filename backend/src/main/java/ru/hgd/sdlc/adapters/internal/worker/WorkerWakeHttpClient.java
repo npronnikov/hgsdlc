@@ -34,7 +34,7 @@ public class WorkerWakeHttpClient implements WorkerWakeSender {
         try {
             var identity = destination.identity();
             var payload = new WorkerWakeRequest(identity.workerId(), identity.incarnationId());
-            var request = HttpRequest.newBuilder(endpoint.resolve(WorkerWakeRequest.PATH.replace("{runId}", runId.toString())))
+            var request = WorkerHttpProtocol.request(endpoint.resolve(WorkerWakeRequest.PATH.replace("{runId}", runId.toString())))
                     .timeout(REQUEST_TIMEOUT)
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(payload)))

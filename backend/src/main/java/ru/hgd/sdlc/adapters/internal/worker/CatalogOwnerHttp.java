@@ -50,7 +50,7 @@ class CatalogOwnerHttp {
                     || !("http".equals(endpoint.getScheme()) || "https".equals(endpoint.getScheme()))) {
                 throw new CatalogOwnerUnavailableException();
             }
-            var request = HttpRequest.newBuilder(endpoint.resolve(path))
+            var request = WorkerHttpProtocol.request(endpoint.resolve(path))
                     .timeout(Duration.ofMinutes(15))
                     .header(HttpHeaders.AUTHORIZATION, credential)
                     .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)

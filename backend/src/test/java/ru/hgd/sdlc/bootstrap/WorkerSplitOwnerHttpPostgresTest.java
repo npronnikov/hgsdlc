@@ -124,6 +124,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
             assertThat(file(adminToken, runA).path("content").asText()).isEqualTo("first worker only");
             assertThat(registry.beginDrain(first.identity())).isTrue();
             routes.refresh();
+            assertUnsupportedProtocolOnDrainingWorker(first, runA, adminToken);
             clearInvocations(registry);
 
             setting("runtime.worker.queue-poll-interval", "100ms");
@@ -334,6 +335,22 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                     return request;
                 }).header("X-Forwarded-For", "127.0.0.1").contentType("application/json")
                 .content(objectMapper.writeValueAsString(identity))).andExpect(status().isUnauthorized());
+    }
+
+    private void assertUnsupportedProtocolOnDrainingWorker(WorkerNode worker, UUID runId, String token) throws Exception {
+        var address = URI.create("http://127.0.0.1:" + port(worker.context()) + "/internal/worker/runs/" + runId + "/tree");
+        var request = HttpRequest.newBuilder(address).timeout(Duration.ofSeconds(5))
+                .header("Authorization", "Bearer " + token)
+                .header("X-HGSDLC-Worker-Protocol-Version", "2")
+                .header("Content-Type", "multipart/form-data")
+                .POST(HttpRequest.BodyPublishers.ofString("missing multipart boundary"))
+                .build();
+        var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+
+        assertThat(response.statusCode()).isEqualTo(400);
+        assertThat(objectMapper.readTree(response.body()).path("error").path("code").asText())
+                .isEqualTo("UNSUPPORTED_WORKER_PROTOCOL_VERSION");
+        assertThat(response.headers().firstValue("X-HGSDLC-Worker-Protocol-Version")).contains("1");
     }
 
     private HttpResponse<String> wake(WorkerNode worker, UUID runId, Identity identity) throws Exception {

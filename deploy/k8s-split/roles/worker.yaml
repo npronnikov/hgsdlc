@@ -181,6 +181,8 @@ spec:
                   - "125"
                   - --request
                   - POST
+                  - --header
+                  - "X-HGSDLC-Worker-Protocol-Version: 1"
                   - http://127.0.0.1:8080/internal/worker/control/drain
           startupProbe:
             httpGet:
