@@ -24,6 +24,7 @@ import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.application.execution.exception.GateWorkerCallException;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
+import ru.hgd.sdlc.application.settings.CatalogOwnerUnavailableException;
 import ru.hgd.sdlc.domain.shared.*;
 
 import java.util.HashMap;
@@ -47,6 +48,11 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ApiError> handleRunWorkerUnavailable(RunWorkerUnavailableException ex) {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).contentType(MediaType.APPLICATION_JSON)
                 .body(ApiError.of("run_worker_unavailable", ex.getMessage()));
+    }
+
+    @ExceptionHandler(CatalogOwnerUnavailableException.class)
+    public ResponseEntity<ApiError> handleCatalogOwnerUnavailable(CatalogOwnerUnavailableException ex) {
+        return error(HttpStatus.SERVICE_UNAVAILABLE, "catalog_owner_unavailable", ex.getMessage());
     }
 
     @ExceptionHandler(GateWorkerCallException.class)

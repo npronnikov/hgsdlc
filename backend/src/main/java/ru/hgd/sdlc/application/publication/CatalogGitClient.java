@@ -1,9 +1,9 @@
 package ru.hgd.sdlc.application.publication;
 
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.application.settings.CatalogGitCommands;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.shared.ValidationException;
-import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.net.URI;
@@ -13,8 +13,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
-import java.util.Locale;
-import java.util.concurrent.TimeUnit;
+import java.time.Duration;
 
 @Component
 public class CatalogGitClient {
@@ -23,8 +22,11 @@ public class CatalogGitClient {
 
     private final SettingsService settingsService;
 
-    public CatalogGitClient(SettingsService settingsService) {
+    private final CatalogGitCommands commands;
+
+    public CatalogGitClient(SettingsService settingsService, CatalogGitCommands commands) {
         this.settingsService = settingsService;
+        this.commands = commands;
     }
 
     public void syncMirror(String repoUrl, String branch, Path mirrorPath) throws IOException, InterruptedException {
@@ -72,25 +74,11 @@ public class CatalogGitClient {
     }
 
     public String runGitWithOutput(List<String> command) throws IOException, InterruptedException {
-        ProcessBuilder builder = new ProcessBuilder(command);
-        builder.redirectErrorStream(true);
-        Process process = builder.start();
-        byte[] outputBytes = process.getInputStream().readAllBytes();
-        boolean finished = process.waitFor(5, TimeUnit.MINUTES);
-        String output = new String(outputBytes, StandardCharsets.UTF_8);
-        if (!finished) {
-            process.destroyForcibly();
-            throw new ValidationException("Git command timed out");
+        var result = commands.run(command, null, Duration.ofMinutes(5));
+        if (result.exitCode() != 0) {
+            throw new ValidationException("Catalog Git command failed (" + result.exitCode() + ")");
         }
-        if (process.exitValue() != 0) {
-            throw new ValidationException("Git command failed: " + TextUtil.truncate(output, 2000));
-        }
-        return output;
-    }
-
-    public static Path resolveCatalogRepoPath(String workspaceRoot, String repoUrl) {
-        String suffix = Integer.toHexString(repoUrl.toLowerCase(Locale.ROOT).hashCode());
-        return Path.of(workspaceRoot).toAbsolutePath().normalize().resolve(".catalog-repo").resolve(suffix);
+        return result.stdout();
     }
 
     private void runGit(List<String> command) throws IOException, InterruptedException {

@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -20,6 +21,8 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.interceptor.TransactionInterceptor;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -73,7 +76,12 @@ class WorkerRegistryPostgresTest {
     static void migrateRegistry() throws Exception {
         dataSource = new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
         jdbc = new JdbcTemplate(dataSource);
-        registry = new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(dataSource));
+        var proxy = new ProxyFactory(new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(dataSource)));
+        var transactions = new TransactionInterceptor();
+        transactions.setTransactionManager(new DataSourceTransactionManager(dataSource));
+        transactions.setTransactionAttributeSource(new AnnotationTransactionAttributeSource());
+        proxy.addAdvice(transactions);
+        registry = (WorkerRegistryRepository) proxy.getProxy();
         try (var connection = dataSource.getConnection(); var resources = new ClassLoaderResourceAccessor()) {
             var database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(new JdbcConnection(connection));
             new Liquibase("db/changelog/009-idempotency.sql", resources, database).update(new Contexts());
@@ -147,6 +155,45 @@ class WorkerRegistryPostgresTest {
         var added = readyWorker("worker-1", 1, "qwen", 7);
         assertThat(directory.lookup(added.workerId()).orElseThrow().identity()).isEqualTo(added);
         assertThat(directory.lookup(original.workerId()).orElseThrow().state()).isEqualTo(State.DRAINING);
+    }
+
+    @Test
+    void concurrentReadyTransitionsClaimOnePermanentCatalogOwner() throws Exception {
+        var first = registration("catalog-first", 1);
+        var second = registration("catalog-second", 1);
+        for (var candidate : List.of(first, second)) {
+            assertThat(registry.insertStarting(candidate)).isTrue();
+            applySettings(candidate.identity(), 7);
+        }
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var start = new CountDownLatch(1);
+            var results = List.of(first, second).stream().map(candidate -> executor.submit(() -> {
+                start.await();
+                boolean ready = registry.markReady(candidate.identity(), 7);
+                registry.claimCatalogOwner(candidate.identity());
+                return ready;
+            })).toList();
+            start.countDown();
+            for (var result : results) {
+                assertThat(result.get(5, TimeUnit.SECONDS)).isTrue();
+            }
+        }
+
+        var owners = List.of(entry(first.identity()), entry(second.identity())).stream().filter(Entry::catalogOwner).toList();
+        assertThat(owners).hasSize(1);
+        var owner = owners.getFirst().registration().identity();
+        var heartbeat = entry(owner).lastHeartbeatAt();
+        jdbc.update("UPDATE run_workers SET last_heartbeat_at = ? WHERE worker_id = ?",
+                OffsetDateTime.now().minusMinutes(2), owner.workerId());
+        var stale = entry(owner).lastHeartbeatAt();
+        assertThat(stale).isBefore(heartbeat);
+        assertThat(registry.markStale(owner, stale, Duration.ofMinutes(1))).isTrue();
+        assertThat(entry(owner).catalogOwner()).isTrue();
+        var third = readyWorker("catalog-third", 1, "qwen", 7);
+        registry.claimCatalogOwner(third);
+        assertThat(entry(third).catalogOwner()).isFalse();
+        assertThat(registry.findReadyCatalogOwner(Duration.ofMinutes(1))).isEmpty();
     }
 
     @Test

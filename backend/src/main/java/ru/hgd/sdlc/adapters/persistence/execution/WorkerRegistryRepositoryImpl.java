@@ -3,6 +3,9 @@ package ru.hgd.sdlc.adapters.persistence.execution;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 
@@ -22,6 +25,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     // A fatal UNREACHABLE differs from a missed heartbeat. Replacement clears incarnation diagnostics.
     private static final String QUARANTINE_MARKER = "{\"schema_version\":1,\"worker_quarantined\":true}";
     private static final long SCHEDULE_LEADER_LOCK = 0x484753444C43534CL;
+    private static final long CATALOG_OWNER_LOCK = 0x484753444C434154L;
     private final NamedParameterJdbcTemplate jdbc;
 
     public WorkerRegistryRepositoryImpl(NamedParameterJdbcTemplate jdbc) {
@@ -274,6 +278,33 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     }
 
     private record ScheduleCandidate(Identity identity, boolean incumbent) {}
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
+    public void claimCatalogOwner(Identity identity) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Catalog ownership requires a transaction");
+        }
+        // A separate statement observes the preceding claimant's commit after taking this lock.
+        jdbc.query("SELECT pg_advisory_xact_lock(:lockId)", Map.of("lockId", CATALOG_OWNER_LOCK), row -> {});
+        jdbc.update("""
+                UPDATE run_workers SET catalog_owner = true
+                WHERE worker_id = :workerId AND incarnation_id = :incarnationId AND state = 'READY'
+                    AND NOT EXISTS (SELECT 1 FROM run_workers WHERE catalog_owner)
+                """, parameters(identity));
+    }
+
+    @Override
+    public Optional<Registration> findReadyCatalogOwner(Duration timeout) {
+        return jdbc.query("""
+                SELECT worker_id, incarnation_id, endpoint_uri, workspace_root, execution_profile_key, capacity
+                FROM run_workers WHERE catalog_owner AND state = 'READY'
+                    AND last_heartbeat_at > clock_timestamp() - (:timeoutMillis * interval '1 millisecond')
+                """, Map.of("timeoutMillis", timeoutMillis(timeout)), (row, index) -> new Registration(
+                new Identity(row.getString("worker_id"), row.getObject("incarnation_id", UUID.class)),
+                URI.create(row.getString("endpoint_uri")), row.getString("workspace_root"),
+                row.getString("execution_profile_key"), row.getInt("capacity"))).stream().findFirst();
+    }
 
     @Override
     public Optional<Entry> findByWorkerId(String workerId) {

@@ -96,5 +96,11 @@ public interface WorkerRegistryRepository {
     /** Rechecks readiness and freshness using the database clock with those locks already held. */
     boolean isCurrentScheduleLeader(Identity identity, Duration timeout);
 
+    /** Initial claim only. The owner flag survives restarts, draining and missed heartbeats. */
+    void claimCatalogOwner(Identity identity);
+
+    /** Resolves the exact current incarnation only while the permanent owner can receive work. */
+    Optional<Registration> findReadyCatalogOwner(Duration timeout);
+
     Optional<Entry> findByWorkerId(String workerId);
 }

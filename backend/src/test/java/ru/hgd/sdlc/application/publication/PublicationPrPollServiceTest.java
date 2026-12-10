@@ -10,6 +10,8 @@ import ru.hgd.sdlc.application.publication.port.out.PrState;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
+import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
+import ru.hgd.sdlc.application.settings.CatalogOwnerUnavailableException;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
@@ -31,6 +33,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.*;
 
 class PublicationPrPollServiceTest {
+    @org.junit.jupiter.api.Test
+    void nonOwnerDoesNotInspectPublicationRequests() {
+        var publications = mock(PublicationRepository.class);
+        var mirror = mock(CatalogMirrorAccess.class);
+        when(mirror.tryAcquire(null)).thenThrow(new CatalogOwnerUnavailableException());
+
+        new PublicationPrPollService(publications, null, null, null, null, null, null, mirror).pollPrMergeStatus();
+
+        verifyNoInteractions(publications);
+    }
+
     @ParameterizedTest
     @CsvSource({
             ", original-sha",
@@ -87,9 +100,11 @@ class PublicationPrPollServiceTest {
         }
         when(publications.transitionIfCurrent(any(), any(), any(), any())).thenReturn(1);
 
+        var mirror = mock(CatalogMirrorAccess.class);
+        when(mirror.tryAcquire(null)).thenReturn(Optional.of(mock(CatalogMirrorAccess.Lease.class)));
         new PublicationPrPollService(publications, resolver, settings,
                 mock(CatalogGitClient.class), registry, scm,
-                new PublicationTxService(publications, skills, subagents, workflows)).pollPrMergeStatus();
+                new PublicationTxService(publications, skills, subagents, workflows), mirror).pollPrMergeStatus();
 
         assertEquals(expectedSha, skill.getPublishedCommitSha());
         assertEquals(expectedSha, subagent.getPublishedCommitSha());

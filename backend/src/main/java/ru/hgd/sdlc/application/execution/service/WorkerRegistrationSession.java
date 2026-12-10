@@ -86,6 +86,7 @@ public class WorkerRegistrationSession {
                 return false;
             }
         }
+        registry.claimCatalogOwner(identity());
         phase = Phase.ACTIVE;
         return true;
     }

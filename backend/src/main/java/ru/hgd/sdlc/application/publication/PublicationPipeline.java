@@ -4,6 +4,8 @@ import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.publication.port.out.PrResult;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
+import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
+import ru.hgd.sdlc.application.settings.CatalogOwnerUnavailableException;
 import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
@@ -31,6 +33,7 @@ public class PublicationPipeline {
     private final ScmPrService scmPrService;
     private final SettingsService settingsService;
     private final CatalogScmProviderResolver catalogScmProviderResolver;
+    private final CatalogMirrorAccess mirrorAccess;
 
     public PublicationPipeline(
             PublicationRepository publicationRepository,
@@ -38,7 +41,8 @@ public class PublicationPipeline {
             CatalogGitClient catalogGitClient,
             ScmPrService scmPrService,
             SettingsService settingsService,
-            CatalogScmProviderResolver catalogScmProviderResolver
+            CatalogScmProviderResolver catalogScmProviderResolver,
+            CatalogMirrorAccess mirrorAccess
     ) {
         this.publicationRepository = publicationRepository;
         this.catalogYamlWriter = catalogYamlWriter;
@@ -46,6 +50,15 @@ public class PublicationPipeline {
         this.scmPrService = scmPrService;
         this.settingsService = settingsService;
         this.catalogScmProviderResolver = catalogScmProviderResolver;
+        this.mirrorAccess = mirrorAccess;
+    }
+
+    CatalogMirrorAccess.Lease reserveMirror(String scope) {
+        return isTeamScope(scope) ? null : requireMirror();
+    }
+
+    private CatalogMirrorAccess.Lease requireMirror() {
+        return mirrorAccess.tryAcquire(null).orElseThrow(CatalogOwnerUnavailableException::new);
     }
 
     public PublishResult publishSkill(SkillVersion skill, PublicationJob job) throws IOException, InterruptedException {
@@ -55,12 +68,14 @@ public class PublicationPipeline {
             publicationRepository.saveJob(job);
             return new PublishResult(null, null, null, DB_SOURCE_REF, false);
         }
-        CatalogGitSettings settings = loadCatalogGitSettings();
-        String sourceDir = "skills/" + skill.getSkillId() + "/" + skill.getVersion();
-        String branchPrefix = "publish/skill/" + skill.getSkillId() + "/" + skill.getVersion().replace('.', '-');
-        String commitMessage = "publish(skill): " + skill.getCanonicalName();
-        return publishWithGitPipeline(job, settings, sourceDir, branchPrefix, commitMessage, skill.getCanonicalName(),
-                (repoPath) -> catalogYamlWriter.writeSkillFiles(repoPath, sourceDir, skill, settings.defaultBranch()));
+        try (var mirror = requireMirror()) {
+            CatalogGitSettings settings = loadCatalogGitSettings(mirror.workspaceRoot());
+            String sourceDir = "skills/" + skill.getSkillId() + "/" + skill.getVersion();
+            String branchPrefix = "publish/skill/" + skill.getSkillId() + "/" + skill.getVersion().replace('.', '-');
+            String commitMessage = "publish(skill): " + skill.getCanonicalName();
+            return publishWithGitPipeline(job, settings, sourceDir, branchPrefix, commitMessage, skill.getCanonicalName(),
+                    (repoPath) -> catalogYamlWriter.writeSkillFiles(repoPath, sourceDir, skill, settings.defaultBranch()));
+        }
     }
 
     public PublishResult publishSubagent(SubagentVersion subagent, PublicationJob job) throws IOException, InterruptedException {
@@ -70,12 +85,14 @@ public class PublicationPipeline {
             publicationRepository.saveJob(job);
             return new PublishResult(null, null, null, DB_SOURCE_REF, false);
         }
-        CatalogGitSettings settings = loadCatalogGitSettings();
-        String sourceDir = "subagents/" + subagent.getSubagentId() + "/" + subagent.getVersion();
-        String branchPrefix = "publish/subagent/" + subagent.getSubagentId() + "/" + subagent.getVersion().replace('.', '-');
-        String commitMessage = "publish(subagent): " + subagent.getCanonicalName();
-        return publishWithGitPipeline(job, settings, sourceDir, branchPrefix, commitMessage, subagent.getCanonicalName(),
-                (repoPath) -> catalogYamlWriter.writeSubagentFiles(repoPath, sourceDir, subagent, settings.defaultBranch()));
+        try (var mirror = requireMirror()) {
+            CatalogGitSettings settings = loadCatalogGitSettings(mirror.workspaceRoot());
+            String sourceDir = "subagents/" + subagent.getSubagentId() + "/" + subagent.getVersion();
+            String branchPrefix = "publish/subagent/" + subagent.getSubagentId() + "/" + subagent.getVersion().replace('.', '-');
+            String commitMessage = "publish(subagent): " + subagent.getCanonicalName();
+            return publishWithGitPipeline(job, settings, sourceDir, branchPrefix, commitMessage, subagent.getCanonicalName(),
+                    (repoPath) -> catalogYamlWriter.writeSubagentFiles(repoPath, sourceDir, subagent, settings.defaultBranch()));
+        }
     }
     public PublishResult publishFlow(FlowVersion flow, PublicationJob job) throws IOException, InterruptedException {
         if (isTeamScope(flow.getScope())) {
@@ -84,12 +101,14 @@ public class PublicationPipeline {
             publicationRepository.saveJob(job);
             return new PublishResult(null, null, null, DB_SOURCE_REF, false);
         }
-        CatalogGitSettings settings = loadCatalogGitSettings();
-        String sourceDir = "flows/" + flow.getFlowId() + "/" + flow.getVersion();
-        String branchPrefix = "publish/flow/" + flow.getFlowId() + "/" + flow.getVersion().replace('.', '-');
-        String commitMessage = "publish(flow): " + flow.getCanonicalName();
-        return publishWithGitPipeline(job, settings, sourceDir, branchPrefix, commitMessage, flow.getCanonicalName(),
-                (repoPath) -> catalogYamlWriter.writeFlowFiles(repoPath, sourceDir, flow, settings.defaultBranch()));
+        try (var mirror = requireMirror()) {
+            CatalogGitSettings settings = loadCatalogGitSettings(mirror.workspaceRoot());
+            String sourceDir = "flows/" + flow.getFlowId() + "/" + flow.getVersion();
+            String branchPrefix = "publish/flow/" + flow.getFlowId() + "/" + flow.getVersion().replace('.', '-');
+            String commitMessage = "publish(flow): " + flow.getCanonicalName();
+            return publishWithGitPipeline(job, settings, sourceDir, branchPrefix, commitMessage, flow.getCanonicalName(),
+                    (repoPath) -> catalogYamlWriter.writeFlowFiles(repoPath, sourceDir, flow, settings.defaultBranch()));
+        }
     }
 
     private PublishResult publishWithGitPipeline(
@@ -101,7 +120,7 @@ public class PublicationPipeline {
             String prTitleCanonicalName,
             CatalogWriteAction writeAction
     ) throws IOException, InterruptedException {
-        Path repoPath = CatalogGitClient.resolveCatalogRepoPath(settings.workspaceRoot(), settings.repoUrl());
+        Path repoPath = CatalogMirrorAccess.resolvePath(settings.workspaceRoot(), settings.repoUrl());
         catalogGitClient.syncMirror(settings.repoUrl(), settings.defaultBranch(), repoPath);
 
         String branchName = branchPrefix + "/" + Instant.now().toEpochMilli();
@@ -139,7 +158,7 @@ public class PublicationPipeline {
         return new PublishResult(commitSha, prResult.url(), prResult.number(), branchName, true);
     }
 
-    private CatalogGitSettings loadCatalogGitSettings() {
+    private CatalogGitSettings loadCatalogGitSettings(String workspaceRoot) {
         SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
         String repoUrl = trimToEmpty(settings.catalogRepoUrl());
         String branch = trimToEmpty(settings.catalogDefaultBranch());
@@ -148,7 +167,6 @@ public class PublicationPipeline {
         String scmProvider = trimToEmpty(provider.getScmProvider());
         String scmApiBaseUrl = trimToEmpty(provider.getApiBaseUrl());
         String scmApiToken = trimToEmpty(provider.getApiToken());
-        String workspaceRoot = trimToEmpty(settings.workspaceRoot());
 
         if (repoUrl.isBlank()) {
             throw new ValidationException("catalog_repo_url is required");

@@ -6,6 +6,7 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.settings.command.RepairCatalogCommand;
 import ru.hgd.sdlc.application.settings.port.in.CatalogRepairUseCase;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -17,7 +18,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.*;
-import java.util.concurrent.locks.ReentrantLock;
 
 @Service
 public class CatalogService implements CatalogRepairUseCase {
@@ -30,20 +30,22 @@ public class CatalogService implements CatalogRepairUseCase {
     private final CatalogUpsertService catalogUpsertService;
     private final SkillPackageService skillPackageService;
     private final JdbcTemplate jdbcTemplate;
-    private final ReentrantLock repairLock = new ReentrantLock();
+    private final CatalogMirrorAccess mirrorAccess;
 
     public CatalogService(
             SettingsService settingsService,
             CatalogGitService catalogGitService,
             CatalogUpsertService catalogUpsertService,
             SkillPackageService skillPackageService,
-            JdbcTemplate jdbcTemplate
+            JdbcTemplate jdbcTemplate,
+            CatalogMirrorAccess mirrorAccess
     ) {
         this.settingsService = settingsService;
         this.catalogGitService = catalogGitService;
         this.catalogUpsertService = catalogUpsertService;
         this.skillPackageService = skillPackageService;
         this.jdbcTemplate = jdbcTemplate;
+        this.mirrorAccess = mirrorAccess;
     }
 
     @Override
@@ -51,24 +53,23 @@ public class CatalogService implements CatalogRepairUseCase {
         if (command == null) {
             throw new ValidationException("Request body is required");
         }
-        return repairCatalog(command.actorId(), command.mode());
+        return repairCatalogOnOwner(command.actorId(), command.mode(), null);
     }
 
-    public RepairResult repairCatalog(String actorId, String modeRaw) {
+    public RepairResult repairCatalogOnOwner(String actorId, String modeRaw, Identity addressed) {
         Instant startedAt = Instant.now();
         String requestedBy = actorId == null || actorId.isBlank() ? "system" : actorId;
         RepairMode mode = RepairMode.from(modeRaw);
-        if (!repairLock.tryLock()) {
-            return RepairResult.running("Repair is already running", startedAt, requestedBy, mode);
+        var lease = mirrorAccess.tryAcquire(addressed);
+        if (lease.isEmpty()) {
+            return RepairResult.running("The catalog mirror is already in use", startedAt, requestedBy, mode);
         }
-        try {
-            return doRepair(startedAt, requestedBy, mode);
-        } finally {
-            repairLock.unlock();
+        try (var mirror = lease.get()) {
+            return doRepair(startedAt, requestedBy, mode, mirror.workspaceRoot());
         }
     }
 
-    private RepairResult doRepair(Instant startedAt, String requestedBy, RepairMode mode) {
+    private RepairResult doRepair(Instant startedAt, String requestedBy, RepairMode mode, String workspaceRoot) {
         List<RepairError> errors = new ArrayList<>();
 
         String repoUrl = settingsService.getCatalogRepoUrl().trim();
@@ -83,7 +84,7 @@ public class CatalogService implements CatalogRepairUseCase {
             mirrorRoot = catalogGitService.syncAndGetMirrorPath(
                     repoUrl,
                     branch,
-                    settingsService.getWorkspaceRoot(),
+                    workspaceRoot,
                     forceReclone
             );
         } catch (Exception ex) {

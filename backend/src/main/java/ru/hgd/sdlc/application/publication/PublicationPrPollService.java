@@ -11,6 +11,8 @@ import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
 import ru.hgd.sdlc.application.publication.port.out.PrState;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
+import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
+import ru.hgd.sdlc.application.settings.CatalogOwnerUnavailableException;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
@@ -36,12 +38,28 @@ public class PublicationPrPollService {
     private final ScmProviderRegistry scmProviderRegistry;
     private final ScmPrService scmPrService;
     private final PublicationTxService publicationTxService;
+    private final CatalogMirrorAccess mirrorAccess;
 
     @Scheduled(
             fixedDelayString = "${publication.pr-poll-interval-ms:60000}",
             initialDelayString = "${publication.pr-poll-initial-delay-ms:15000}"
     )
     public void pollPrMergeStatus() {
+        Optional<CatalogMirrorAccess.Lease> lease;
+        try {
+            lease = mirrorAccess.tryAcquire(null);
+        } catch (CatalogOwnerUnavailableException unavailable) {
+            return;
+        }
+        if (lease.isEmpty()) {
+            return;
+        }
+        try (var mirror = lease.get()) {
+            pollPrMergeStatusOnOwner(mirror.workspaceRoot());
+        }
+    }
+
+    private void pollPrMergeStatusOnOwner(String workspaceRoot) {
         List<PublicationRequest> publishing = publicationRepository.findRequestsByStatusOrderByCreatedAtDesc(PublicationStatus.PUBLISHING);
         if (publishing.isEmpty()) {
             return;
@@ -85,7 +103,7 @@ public class PublicationPrPollService {
         // the per-request loop, delaying every later iteration. One sync after the loop is
         // enough — it only updates the local clone, not the state above.
         if (anyMerged) {
-            syncLocalCatalogRepo(defaultBranch);
+            syncLocalCatalogRepo(defaultBranch, workspaceRoot);
         }
     }
 
@@ -107,7 +125,7 @@ public class PublicationPrPollService {
 
     /**
      * Best-effort, never-throws sync of the local catalog clone (review fix #5): the settings
-     * reads and {@link CatalogGitClient#resolveCatalogRepoPath} can throw unchecked exceptions
+     * reads and {@link CatalogMirrorAccess#resolvePath} can throw unchecked exceptions
      * (InvalidPathException, DataAccessException) that used to escape the whole
      * {@code @Scheduled} method once the call moved out of the per-request catch.
      *
@@ -116,7 +134,7 @@ public class PublicationPrPollService {
      * the next merged request or a manual catalog repair; finalized requests are never
      * re-polled, so nothing retries the sync automatically.
      */
-    private void syncLocalCatalogRepo(String defaultBranch) {
+    private void syncLocalCatalogRepo(String defaultBranch, String workspaceRoot) {
         try {
             if (defaultBranch == null || defaultBranch.isBlank()) {
                 return;
@@ -125,8 +143,7 @@ public class PublicationPrPollService {
             if (repoUrl.isBlank()) {
                 return;
             }
-            String workspaceRoot = valueOrDefault(SettingsService.WORKSPACE_ROOT_KEY, "/tmp/workspace");
-            Path repoPath = CatalogGitClient.resolveCatalogRepoPath(workspaceRoot, repoUrl);
+            Path repoPath = CatalogMirrorAccess.resolvePath(workspaceRoot, repoUrl);
             if (!Files.isDirectory(repoPath.resolve(".git"))) {
                 return;
             }

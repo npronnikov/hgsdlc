@@ -226,8 +226,10 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         SkillVersion skill = skillRepository
                 .findFirstBySkillIdAndVersionOrderBySavedAtDesc(skillId, version)
                 .orElseThrow(() -> new NotFoundException("Skill version not found: " + skillId + "@" + version));
-        String approverId = publicationTxService.approveRequest(request, approver);
-        return runPublishJob(skill, request, approverId);
+        try (var mirror = publicationPipeline.reserveMirror(skill.getScope())) {
+            String approverId = publicationTxService.approveRequest(request, approver);
+            return runPublishJob(skill, request, approverId);
+        }
     }
 
     @Override
@@ -238,8 +240,10 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         SubagentVersion subagent = subagentRepository
                 .findFirstBySubagentIdAndVersionOrderBySavedAtDesc(subagentId, version)
                 .orElseThrow(() -> new NotFoundException("Subagent version not found: " + subagentId + "@" + version));
-        String approverId = publicationTxService.approveRequest(request, approver);
-        return runPublishJob(subagent, request, approverId);
+        try (var mirror = publicationPipeline.reserveMirror(subagent.getScope())) {
+            String approverId = publicationTxService.approveRequest(request, approver);
+            return runPublishJob(subagent, request, approverId);
+        }
     }
 
     @Override
@@ -251,8 +255,10 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
                 .findFirstByFlowIdAndVersionOrderBySavedAtDesc(flowId, version)
                 .orElseThrow(() -> new NotFoundException("Flow version not found: " + flowId + "@" + version));
         validateFlowMcpReferences(flow);
-        String approverId = publicationTxService.approveRequest(request, approver);
-        return runPublishJob(flow, request, approverId);
+        try (var mirror = publicationPipeline.reserveMirror(flow.getScope())) {
+            String approverId = publicationTxService.approveRequest(request, approver);
+            return runPublishJob(flow, request, approverId);
+        }
     }
 
     // ── Reject ───────────────────────────────────────────────────────────────
@@ -378,8 +384,10 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         SkillVersion skill = skillRepository
                 .findFirstBySkillIdAndVersionOrderBySavedAtDesc(skillId, version)
                 .orElseThrow(() -> new NotFoundException("Skill version not found: " + skillId + "@" + version));
-        publicationTxService.retryRequest(request);
-        return runPublishJob(skill, request, user.getUsername());
+        try (var mirror = publicationPipeline.reserveMirror(skill.getScope())) {
+            publicationTxService.retryRequest(request);
+            return runPublishJob(skill, request, user.getUsername());
+        }
     }
 
     @Override
@@ -391,8 +399,10 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         SubagentVersion subagent = subagentRepository
                 .findFirstBySubagentIdAndVersionOrderBySavedAtDesc(subagentId, version)
                 .orElseThrow(() -> new NotFoundException("Subagent version not found: " + subagentId + "@" + version));
-        publicationTxService.retryRequest(request);
-        return runPublishJob(subagent, request, user.getUsername());
+        try (var mirror = publicationPipeline.reserveMirror(subagent.getScope())) {
+            publicationTxService.retryRequest(request);
+            return runPublishJob(subagent, request, user.getUsername());
+        }
     }
 
     @Override
@@ -405,8 +415,10 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
                 .findFirstByFlowIdAndVersionOrderBySavedAtDesc(flowId, version)
                 .orElseThrow(() -> new NotFoundException("Flow version not found: " + flowId + "@" + version));
         validateFlowMcpReferences(flow);
-        publicationTxService.retryRequest(request);
-        return runPublishJob(flow, request, user.getUsername());
+        try (var mirror = publicationPipeline.reserveMirror(flow.getScope())) {
+            publicationTxService.retryRequest(request);
+            return runPublishJob(flow, request, user.getUsername());
+        }
     }
 
     // ── Queries ──────────────────────────────────────────────────────────────

@@ -13,6 +13,8 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
+import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
+import ru.hgd.sdlc.application.settings.CatalogOwnerUnavailableException;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
 import ru.hgd.sdlc.domain.auth.Role;
@@ -49,6 +51,7 @@ class PublicationServiceTest {
     private FlowYamlParser flowYamlParser;
     private McpFlowReferenceValidator mcpFlowReferenceValidator;
     private PublicationService service;
+    private CatalogMirrorAccess mirrorAccess;
 
     @BeforeEach
     void setUp() {
@@ -61,13 +64,17 @@ class PublicationServiceTest {
         publicationTxService = Mockito.mock(PublicationTxService.class);
         flowYamlParser = Mockito.mock(FlowYamlParser.class);
         mcpFlowReferenceValidator = Mockito.mock(McpFlowReferenceValidator.class);
+        mirrorAccess = Mockito.mock(CatalogMirrorAccess.class);
+        var mirror = Mockito.mock(CatalogMirrorAccess.Lease.class);
+        Mockito.when(mirror.workspaceRoot()).thenReturn("/tmp/workspace");
+        Mockito.when(mirrorAccess.tryAcquire(null)).thenReturn(Optional.of(mirror));
         PublicationPipeline publicationPipeline = new PublicationPipeline(
                 publicationRepository,
                 Mockito.mock(CatalogYamlWriter.class),
                 Mockito.mock(CatalogGitClient.class),
                 Mockito.mock(ScmPrService.class),
                 settingsService,
-                catalogScmProviderResolver
+                catalogScmProviderResolver, mirrorAccess
         );
         service = new PublicationService(
                 publicationRepository,
@@ -79,6 +86,24 @@ class PublicationServiceTest {
                 publicationPipeline,
                 publicationTxService
         );
+    }
+
+    @Test
+    void organizationApprovalWithoutOwnerDoesNotChangeTheRequest() {
+        User approver = userWithRole("bob", Role.FLOW_CONFIGURATOR);
+        PublicationRequest request = pendingRequest("skill-a", "1.0", PublicationEntityType.SKILL, "alice");
+        SkillVersion skill = publishedSkill("skill-a", "1.0");
+        skill.setScope("organization");
+        Mockito.when(publicationRepository.findRequestByEntityTypeAndEntityIdAndVersion(
+                PublicationEntityType.SKILL, "skill-a", "1.0")).thenReturn(Optional.of(request));
+        Mockito.when(skillRepository.findFirstBySkillIdAndVersionOrderBySavedAtDesc("skill-a", "1.0"))
+                .thenReturn(Optional.of(skill));
+        Mockito.when(mirrorAccess.tryAcquire(null)).thenThrow(new CatalogOwnerUnavailableException());
+
+        Assertions.assertThrows(CatalogOwnerUnavailableException.class,
+                () -> service.approveSkillPublication("skill-a", "1.0", approver));
+        Assertions.assertEquals(PublicationStatus.PENDING_APPROVAL, request.getStatus());
+        Mockito.verifyNoInteractions(publicationTxService);
     }
 
     @Test

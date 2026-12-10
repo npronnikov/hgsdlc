@@ -2,15 +2,12 @@ package ru.hgd.sdlc.application.settings;
 
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.domain.shared.ValidationException;
-import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.time.Duration;
 import java.util.Comparator;
 import java.util.List;
@@ -18,6 +15,11 @@ import java.util.Locale;
 
 @Service
 public class CatalogGitService {
+    private final CatalogGitCommands commands;
+
+    public CatalogGitService(CatalogGitCommands commands) {
+        this.commands = commands;
+    }
 
     /**
      * Resolves the local mirror path and syncs it with the remote repository.
@@ -28,25 +30,19 @@ public class CatalogGitService {
      * @return local mirror path, ready for scanning
      */
     public Path syncAndGetMirrorPath(String repoUrl, String branch, String workspaceRoot)
-            throws IOException, InterruptedException {
+            throws IOException {
         return syncAndGetMirrorPath(repoUrl, branch, workspaceRoot, false);
     }
 
     public Path syncAndGetMirrorPath(String repoUrl, String branch, String workspaceRoot, boolean forceReclone)
-            throws IOException, InterruptedException {
-        Path mirrorPath = resolveCatalogMirrorPath(workspaceRoot, repoUrl);
+            throws IOException {
+        Path mirrorPath = CatalogMirrorAccess.resolvePath(workspaceRoot, repoUrl);
         syncMirror(repoUrl, branch, mirrorPath, forceReclone);
         return mirrorPath;
     }
 
-    Path resolveCatalogMirrorPath(String workspaceRoot, String repoUrl) {
-        Path root = Paths.get(workspaceRoot).toAbsolutePath().normalize();
-        String suffix = Integer.toHexString(repoUrl.toLowerCase(Locale.ROOT).hashCode());
-        return root.resolve(".catalog-repo").resolve(suffix);
-    }
-
     private void syncMirror(String repoUrl, String branch, Path mirrorPath, boolean forceReclone)
-            throws IOException, InterruptedException {
+            throws IOException {
         try {
             syncMirrorInternal(repoUrl, branch, mirrorPath, forceReclone);
             return;
@@ -57,13 +53,13 @@ public class CatalogGitService {
         }
         String anonymousRepoUrl = toAnonymousRepoUrl(repoUrl);
         if (anonymousRepoUrl.equals(repoUrl)) {
-            throw new ValidationException("Git authorization failed for repository: " + repoUrl);
+            throw new ValidationException("Git authorization failed for the catalog repository");
         }
         syncMirrorInternal(anonymousRepoUrl, branch, mirrorPath, forceReclone);
     }
 
     private void syncMirrorInternal(String repoUrl, String branch, Path mirrorPath, boolean forceReclone)
-            throws IOException, InterruptedException {
+            throws IOException {
         Files.createDirectories(mirrorPath.getParent());
         if (forceReclone && Files.exists(mirrorPath)) {
             deleteDirectory(mirrorPath);
@@ -71,26 +67,26 @@ public class CatalogGitService {
         if (!Files.isDirectory(mirrorPath.resolve(".git"))) {
             cloneMirror(repoUrl, branch, mirrorPath);
         } else {
-            runCommand(List.of("git", "-C", mirrorPath.toString(), "remote", "set-url", "origin", repoUrl), null, Duration.ofMinutes(1));
+            runCommand(List.of("git", "-C", mirrorPath.toString(), "remote", "set-url", "origin", repoUrl), mirrorPath.getParent(), Duration.ofMinutes(1));
             try {
-                runCommand(List.of("git", "-C", mirrorPath.toString(), "fetch", "--prune", "--tags", "origin"), null, Duration.ofMinutes(5));
+                runCommand(List.of("git", "-C", mirrorPath.toString(), "fetch", "--prune", "--tags", "origin"), mirrorPath.getParent(), Duration.ofMinutes(5));
             } catch (ValidationException ex) {
                 // Corrupt local mirror — delete and re-clone from scratch
                 deleteDirectory(mirrorPath);
                 cloneMirror(repoUrl, branch, mirrorPath);
             }
         }
-        runCommand(List.of("git", "-C", mirrorPath.toString(), "reset", "--hard"), null, Duration.ofMinutes(1));
-        runCommand(List.of("git", "-C", mirrorPath.toString(), "clean", "-fd"), null, Duration.ofMinutes(1));
-        runCommand(List.of("git", "-C", mirrorPath.toString(), "checkout", "-B", branch, "origin/" + branch), null, Duration.ofMinutes(1));
-        runCommand(List.of("git", "-C", mirrorPath.toString(), "reset", "--hard", "origin/" + branch), null, Duration.ofMinutes(1));
-        runCommand(List.of("git", "-C", mirrorPath.toString(), "clean", "-fd"), null, Duration.ofMinutes(1));
+        runCommand(List.of("git", "-C", mirrorPath.toString(), "reset", "--hard"), mirrorPath.getParent(), Duration.ofMinutes(1));
+        runCommand(List.of("git", "-C", mirrorPath.toString(), "clean", "-fd"), mirrorPath.getParent(), Duration.ofMinutes(1));
+        runCommand(List.of("git", "-C", mirrorPath.toString(), "checkout", "-B", branch, "origin/" + branch), mirrorPath.getParent(), Duration.ofMinutes(1));
+        runCommand(List.of("git", "-C", mirrorPath.toString(), "reset", "--hard", "origin/" + branch), mirrorPath.getParent(), Duration.ofMinutes(1));
+        runCommand(List.of("git", "-C", mirrorPath.toString(), "clean", "-fd"), mirrorPath.getParent(), Duration.ofMinutes(1));
     }
 
-    private void cloneMirror(String repoUrl, String branch, Path mirrorPath) throws IOException, InterruptedException {
+    private void cloneMirror(String repoUrl, String branch, Path mirrorPath) throws IOException {
         runCommand(
                 List.of("git", "clone", "--branch", branch, "--single-branch", repoUrl, mirrorPath.toString()),
-                null,
+                mirrorPath.getParent(),
                 Duration.ofMinutes(5)
         );
     }
@@ -118,6 +114,7 @@ public class CatalogGitService {
         String normalized = message.toLowerCase(Locale.ROOT);
         return normalized.contains("401")
                 || normalized.contains("unauthorized")
+                || normalized.contains("authorization failed")
                 || normalized.contains("authentication failed")
                 || normalized.contains("access denied");
     }
@@ -148,23 +145,13 @@ public class CatalogGitService {
         }
     }
 
-    private void runCommand(List<String> command, Path workdir, Duration timeout) throws IOException, InterruptedException {
-        ProcessBuilder builder = new ProcessBuilder(command);
-        if (workdir != null) {
-            builder.directory(workdir.toFile());
-        }
-        builder.redirectErrorStream(true);
-        Process process = builder.start();
-        byte[] outputBytes = process.getInputStream().readAllBytes();
-        boolean finished = process.waitFor(timeout.toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS);
-        String output = new String(outputBytes, StandardCharsets.UTF_8);
-        if (!finished) {
-            process.destroyForcibly();
-            throw new ValidationException("Command timed out: " + String.join(" ", command));
-        }
-        if (process.exitValue() != 0) {
-            throw new ValidationException("Command failed (" + process.exitValue() + "): " + String.join(" ", command)
-                    + ". Output: " + TextUtil.truncate(output, 2000));
+    private void runCommand(List<String> command, Path workdir, Duration timeout) throws IOException {
+        var result = commands.run(command, workdir, timeout);
+        if (result.exitCode() != 0) {
+            var message = isGitAuthorizationError(result.stderr())
+                    ? "Git authorization failed for the catalog repository"
+                    : "Catalog Git command failed (" + result.exitCode() + ")";
+            throw new ValidationException(message);
         }
     }
 }
