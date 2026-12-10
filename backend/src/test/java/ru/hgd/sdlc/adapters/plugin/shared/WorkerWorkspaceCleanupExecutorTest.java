@@ -6,8 +6,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor;
+import org.springframework.scheduling.config.FixedDelayTask;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpSessionStore;
@@ -27,6 +32,7 @@ import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -88,6 +94,25 @@ class WorkerWorkspaceCleanupExecutorTest {
             lease.close();
         }
     }
+
+    @Test
+    void schedulesPollingWithTheDefaultDelayInSpring() {
+        when(session.canAccessOwnedWorkspace()).thenReturn(false);
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.register(Scheduling.class);
+            context.registerBean(WorkerWorkspaceCleanupExecutor.class, () -> executor);
+            context.refresh();
+            var scheduled = context.getBean(ScheduledAnnotationBeanPostProcessor.class).getScheduledTasks();
+            assertThat(scheduled).singleElement().satisfies(task -> {
+                assertThat(task.getTask()).isInstanceOfSatisfying(FixedDelayTask.class,
+                        delay -> assertThat(delay.getIntervalDuration()).isEqualTo(Duration.ofSeconds(30)));
+            });
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableScheduling
+    static class Scheduling {}
 
     @Test
     @EnabledOnOs(OS.LINUX)

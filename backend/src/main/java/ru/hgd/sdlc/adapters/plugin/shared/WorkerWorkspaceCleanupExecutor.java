@@ -53,7 +53,7 @@ public final class WorkerWorkspaceCleanupExecutor {
         this.transaction = new TransactionTemplate(transactions);
     }
 
-    @Scheduled(fixedDelayString = "${hgsdlc.worker.cleanup-poll-interval:30s}")
+    @Scheduled(fixedDelayString = "${hgsdlc.worker.cleanup-poll-interval:PT30S}")
     public synchronized void poll() {
         if (!session.canAccessOwnedWorkspace() || !processes.previousWritersGone()) {
             return;
