@@ -78,6 +78,11 @@ public class CatalogService implements CatalogRepairUseCase {
             throw new ValidationException("catalog_repo_url is required before repair");
         }
 
+        if (mode == RepairMode.FULL_REPAIR) {
+            mirrorAccess.requireFullRepairAllowed();
+        }
+
+        mirrorAccess.requireWritable(workspaceRoot, repoUrl);
         Path mirrorRoot;
         try {
             boolean forceReclone = mode == RepairMode.FULL_REPAIR;
@@ -94,9 +99,12 @@ public class CatalogService implements CatalogRepairUseCase {
             );
         }
 
+        mirrorAccess.requireWritable(workspaceRoot, repoUrl);
         if (mode == RepairMode.FULL_REPAIR) {
             try {
-                purgePublicationPipelineIndex();
+                if (!mirrorAccess.managedCleanup()) {
+                    purgePublicationPipelineIndex();
+                }
                 purgeCatalogIndex();
             } catch (Exception ex) {
                 return RepairResult.failed(

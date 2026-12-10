@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.settings;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Component;
@@ -24,6 +25,8 @@ public class RuntimeSettingsAssembler {
     private final ApplicationEventPublisher eventPublisher;
     @Value("${hgsdlc.worker.enabled:false}")
     private boolean ownedWorkerEnabled;
+    @Autowired(required = false)
+    private CatalogMirrorCleanup catalogCleanup;
 
     @Value("${hgsdlc.application.role:standalone}")
     private String applicationRole;
@@ -408,9 +411,11 @@ public class RuntimeSettingsAssembler {
             String actorId
     ) {
         SystemSetting revision = systemSettingStore.lockExecutionRevision();
-        String resolvedCatalogRepoUrl = catalogRepoUrl == null
-                ? currentSettingValue(SettingsService.CATALOG_REPO_URL_KEY)
-                : catalogRepoUrl.trim();
+        String previousCatalogRepoUrl = currentSettingValue(SettingsService.CATALOG_REPO_URL_KEY);
+        String resolvedCatalogRepoUrl = catalogRepoUrl == null ? previousCatalogRepoUrl : catalogRepoUrl.trim();
+        if (catalogCleanup != null) {
+            catalogCleanup.prepareSettingsChange(previousCatalogRepoUrl, resolvedCatalogRepoUrl);
+        }
         String resolvedCatalogDefaultBranch = catalogDefaultBranch == null
                 ? currentSettingValue(SettingsService.CATALOG_DEFAULT_BRANCH_KEY)
                 : normalizer.normalizeBranch(catalogDefaultBranch);

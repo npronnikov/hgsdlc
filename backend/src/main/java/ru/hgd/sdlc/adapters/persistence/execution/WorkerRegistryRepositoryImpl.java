@@ -25,7 +25,7 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     // A fatal UNREACHABLE differs from a missed heartbeat. Replacement clears incarnation diagnostics.
     private static final String QUARANTINE_MARKER = "{\"schema_version\":1,\"worker_quarantined\":true}";
     private static final long SCHEDULE_LEADER_LOCK = 0x484753444C43534CL;
-    private static final long CATALOG_OWNER_LOCK = 0x484753444C434154L;
+    static final long CATALOG_OWNER_LOCK = 0x484753444C434154L;
     private final NamedParameterJdbcTemplate jdbc;
 
     public WorkerRegistryRepositoryImpl(NamedParameterJdbcTemplate jdbc) {

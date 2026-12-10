@@ -130,13 +130,15 @@ public class PublicationPipeline {
             String prTitleCanonicalName,
             CatalogWriteAction writeAction
     ) throws IOException, InterruptedException {
+        mirrorAccess.requireWritable(settings.workspaceRoot(), settings.repoUrl());
         Path repoPath = CatalogMirrorAccess.resolvePath(settings.workspaceRoot(), settings.repoUrl());
         catalogGitClient.syncMirror(settings.repoUrl(), settings.defaultBranch(), repoPath);
 
         String branchName = branchPrefix + "/" + Instant.now().toEpochMilli();
         job.setStep("git_prepare");
         job.setBranchName(branchName);
-        job.setLogExcerpt(settings.destinationFingerprint());
+        job.setLogExcerpt(settings.destinationFingerprint() + "\n"
+                + CatalogMirrorAccess.publicationMirrorBinding(CatalogMirrorAccess.repoKey(settings.repoUrl())));
         publicationRepository.saveJob(job);
 
         catalogGitClient.runGitWithOutput(
@@ -160,6 +162,15 @@ public class PublicationPipeline {
         return result;
     }
 
+    static boolean matchesDestination(String recorded, String repoUrl, String branch, String provider, String apiBase) {
+        return recorded != null && recorded.lines().findFirst()
+                .filter(destinationFingerprint(repoUrl, branch, provider, apiBase)::equals).isPresent();
+    }
+
+    private static String destinationFingerprint(String repoUrl, String branch, String provider, String apiBase) {
+        return DESTINATION_PREFIX + ChecksumUtil.sha256(String.join("\n", repoUrl, branch, provider, apiBase));
+    }
+
     static boolean hasDestinationBinding(PublicationJob job) {
         return job.getLogExcerpt() != null && job.getLogExcerpt().startsWith(DESTINATION_PREFIX);
     }
@@ -171,7 +182,7 @@ public class PublicationPipeline {
     PublishResult reconcile(PublicationJob job, String canonicalName) {
         try (var mirror = requireMirror()) {
             var settings = loadCatalogGitSettings(mirror.workspaceRoot());
-            if (!settings.destinationFingerprint().equals(job.getLogExcerpt())
+            if (!settings.matchesDestination(job.getLogExcerpt())
                     || job.getBranchName() == null || job.getCommitSha() == null) {
                 throw new ConflictException("The saved publication destination or commit could not be verified");
             }
@@ -297,9 +308,12 @@ public class PublicationPipeline {
     ) {
         // Persists a destination binding in the existing job log metadata. Provider
         // access credentials can rotate without changing the saved operation.
+        boolean matchesDestination(String recorded) {
+            return PublicationPipeline.matchesDestination(recorded, repoUrl, defaultBranch, scmProvider, scmApiBaseUrl);
+        }
+
         String destinationFingerprint() {
-            return DESTINATION_PREFIX + ChecksumUtil.sha256(String.join("\n",
-                    repoUrl, defaultBranch, scmProvider, scmApiBaseUrl));
+            return PublicationPipeline.destinationFingerprint(repoUrl, defaultBranch, scmProvider, scmApiBaseUrl);
         }
     }
 

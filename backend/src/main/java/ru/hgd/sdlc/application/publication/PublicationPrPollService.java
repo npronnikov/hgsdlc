@@ -16,6 +16,7 @@ import ru.hgd.sdlc.application.settings.CatalogOwnerUnavailableException;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.domain.publication.PublicationJob;
 import ru.hgd.sdlc.domain.publication.PublicationRequest;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
@@ -74,13 +75,16 @@ public class PublicationPrPollService {
         String token = providerConfig.getApiToken() == null ? "" : providerConfig.getApiToken();
         String defaultBranch = valueOrDefault(SettingsService.CATALOG_DEFAULT_BRANCH_KEY, "");
         String gitUsername = providerConfig.getUsername();
+        String repoUrl = valueOrDefault(SettingsService.CATALOG_REPO_URL_KEY, "");
         boolean anyMerged = false;
         for (PublicationRequest request : publishing) {
-            Optional<String> prUrlOpt = latestPrUrl(request.getId());
-            if (prUrlOpt.isEmpty()) {
+            var job = latestPrJob(request.getId()).orElse(null);
+            if (job == null || mirrorAccess.managedCleanup() && !PublicationPipeline.matchesDestination(job.getLogExcerpt(),
+                    repoUrl, defaultBranch, provider, providerConfig.getApiBaseUrl().trim())) {
+                // A request from a previous destination stays pending until independently confirmed.
                 continue;
             }
-            PrCoordinates pr = scmPrService.parsePrUrl(prUrlOpt.get());
+            PrCoordinates pr = scmPrService.parsePrUrl(job.getPrUrl());
             if (pr == null) {
                 continue;
             }
@@ -107,10 +111,9 @@ public class PublicationPrPollService {
         }
     }
 
-    private Optional<String> latestPrUrl(java.util.UUID requestId) {
+    private Optional<PublicationJob> latestPrJob(java.util.UUID requestId) {
         return publicationRepository.findJobsByRequestIdOrderByCreatedAtDesc(requestId).stream()
-                .map((job) -> job.getPrUrl())
-                .filter((url) -> url != null && !url.isBlank())
+                .filter(job -> job.getPrUrl() != null && !job.getPrUrl().isBlank())
                 .findFirst();
     }
 
@@ -143,6 +146,7 @@ public class PublicationPrPollService {
             if (repoUrl.isBlank()) {
                 return;
             }
+            mirrorAccess.requireWritable(workspaceRoot, repoUrl);
             Path repoPath = CatalogMirrorAccess.resolvePath(workspaceRoot, repoUrl);
             if (!Files.isDirectory(repoPath.resolve(".git"))) {
                 return;

@@ -6,6 +6,7 @@ import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Registration;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRuntimeSchedule;
@@ -27,22 +28,40 @@ public class CatalogMirrorAccess {
     private final ObjectProvider<WorkerRegistrationSession> registrations;
     private final ObjectProvider<RunActivityRegistry> activities;
     private final boolean unmanagedStandalone;
+    private final Optional<CatalogMirrorCleanup> cleanup;
     private final ReentrantLock mirrorLock = new ReentrantLock();
 
     public CatalogMirrorAccess(WorkerRegistryRepository registry, SystemSettingStore settings,
             ObjectProvider<WorkerRegistrationSession> registrations, ObjectProvider<RunActivityRegistry> activities,
             @Value("${hgsdlc.application.role:standalone}") String role,
-            @Value("${hgsdlc.worker.enabled:false}") boolean managed) {
+            @Value("${hgsdlc.worker.enabled:false}") boolean managed,
+            Optional<CatalogMirrorCleanup> cleanup) {
         this.registry = registry;
         this.settings = settings;
         this.registrations = registrations;
         this.activities = activities;
+        this.cleanup = cleanup;
         this.unmanagedStandalone = "standalone".equalsIgnoreCase(role.trim()) && !managed;
     }
 
+    public static UUID activityId() {
+        return ACTIVITY_ID;
+    }
+
+    public static String repoKey(String repoUrl) {
+        return Integer.toHexString(repoUrl.toLowerCase(Locale.ROOT).hashCode());
+    }
+
+    public static String publicationMirrorBinding(String repoKey) {
+        return "mirror-key:" + repoKey;
+    }
+
     public static Path resolvePath(String workspaceRoot, String repoUrl) {
-        String suffix = Integer.toHexString(repoUrl.toLowerCase(Locale.ROOT).hashCode());
-        return Path.of(workspaceRoot).toAbsolutePath().normalize().resolve(".catalog-repo").resolve(suffix);
+        return mirrorRoot(workspaceRoot).resolve(repoKey(repoUrl));
+    }
+
+    private static Path mirrorRoot(String workspaceRoot) {
+        return Path.of(workspaceRoot).toAbsolutePath().normalize().resolve(".catalog-repo");
     }
 
     public Optional<Registration> readyOwner() {
@@ -55,6 +74,8 @@ public class CatalogMirrorAccess {
             return Optional.empty();
         }
         try {
+            cleanup.ifPresent(purge -> purge.requireWritable(registrations.getObject().identity().workerId(),
+                    workspaceRoot, settings.getCatalogRepoUrl()));
             var writer = unmanagedStandalone ? null : activities.getObject().enterWriter(ACTIVITY_ID);
             return Optional.of(new Lease(workspaceRoot, writer));
         } catch (RunActivityRegistry.RunStoppingException closed) {
@@ -64,6 +85,48 @@ public class CatalogMirrorAccess {
             mirrorLock.unlock();
             throw failure;
         }
+    }
+
+    /** Shares the writer lock through filesystem deletion and queue acknowledgement. */
+    public Optional<Lease> tryAcquireCleanup(Identity addressed, Path path) {
+        if (cleanup.isEmpty() || addressed == null || path == null || path.getFileName() == null) {
+            return Optional.empty();
+        }
+        var local = registrations.getIfAvailable();
+        if (local == null || !local.identity().equals(addressed) || !local.canAccessOwnedWorkspace()
+                || !mirrorLock.tryLock()) {
+            return Optional.empty();
+        }
+        boolean retained = false;
+        try {
+            var purge = cleanup.get();
+            var owner = purge.owner().filter(entry -> entry.identity().equals(addressed)
+                    && (entry.state() == State.READY || entry.state() == State.DRAINING)).orElse(null);
+            String key = path.getFileName().toString();
+            if (owner == null || !key.matches("[0-9a-f]{1,8}")
+                    || !path.equals(mirrorRoot(owner.workspaceRoot()).resolve(key)) || !purge.canDelete(key)) {
+                return Optional.empty();
+            }
+            retained = true;
+            return Optional.of(new Lease(owner.workspaceRoot(), null));
+        } finally {
+            if (!retained) {
+                mirrorLock.unlock();
+            }
+        }
+    }
+
+    public void requireWritable(String workspaceRoot, String repoUrl) {
+        cleanup.ifPresent(purge -> purge.requireWritable(registrations.getObject().identity().workerId(),
+                workspaceRoot, repoUrl));
+    }
+
+    public boolean managedCleanup() {
+        return cleanup.isPresent();
+    }
+
+    void requireFullRepairAllowed() {
+        cleanup.ifPresent(CatalogMirrorCleanup::requireFullRepairAllowed);
     }
 
     private String workspaceRoot(Identity addressed) {
