@@ -24,6 +24,7 @@ import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
 import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
+import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort.ExternalGateTransportException;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalAdapterConfigRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
@@ -490,11 +491,11 @@ public class ExternalGateResolutionService {
     }
 
     private ExternalGateProviderPort.GateDecision prepareTerminalDecision(ExternalGateExecutionEntity execution,
-            ExternalGateProviderPort.TerminalResult terminal, boolean retryEvidenceFailures) {
+            ExternalGateProviderPort.TerminalResult terminal, boolean ownedResolution) {
         var provider = providerRegistry.require(execution.getProviderType());
         var config = provider.parseAndValidate(bindingConfigYaml(execution));
-        var evidence = collectEvidence(provider, config, resolveSecret(execution), execution, terminal,
-                retryEvidenceFailures);
+        // Provider evidence requests are best-effort. The owned path still retries a local journal failure.
+        var evidence = collectEvidence(provider, config, resolveSecret(execution), execution, terminal, ownedResolution);
         return provider.buildDecision(config, terminal, evidence);
     }
 
@@ -504,7 +505,7 @@ public class ExternalGateResolutionService {
             String secret,
             ExternalGateExecutionEntity execution,
             ExternalGateProviderPort.TerminalResult terminal,
-            boolean retryEvidenceFailures
+            boolean ownedResolution
     ) {
         Map<String, ExternalGateProviderPort.ExternalGateHttpResponse> evidence = new LinkedHashMap<>();
         try {
@@ -513,10 +514,6 @@ public class ExternalGateResolutionService {
                 try {
                     ExternalGateProviderPort.ExternalGateHttpResponse response =
                             transport.execute(request, properties.getEvidenceTimeout());
-                    if (retryEvidenceFailures && (response.statusCode() == 429 || response.statusCode() >= 500)) {
-                        throw new ExternalGateProviderPort.ProtocolException("PROVIDER_UNAVAILABLE",
-                                "Evidence endpoint returned HTTP " + response.statusCode(), true);
-                    }
                     evidence.put(request.url(), response);
                     txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
                             execution.getId(),
@@ -534,7 +531,7 @@ public class ExternalGateResolutionService {
                             null,
                             null));
                 } catch (RuntimeException ex) {
-                    if (retryEvidenceFailures) throw ex;
+                    if (ownedResolution && !(ex instanceof ExternalGateTransportException)) throw ex;
                     log.warn("external_gate_evidence_failed executionId={} url={}",
                             execution.getId(), request.url(), ex);
                 }
@@ -546,10 +543,6 @@ public class ExternalGateResolutionService {
                 try {
                     ExternalGateProviderPort.ExternalGateHttpResponse response =
                             transport.execute(request, properties.getEvidenceTimeout());
-                    if (retryEvidenceFailures && (response.statusCode() == 429 || response.statusCode() >= 500)) {
-                        throw new ExternalGateProviderPort.ProtocolException("PROVIDER_UNAVAILABLE",
-                                "Evidence endpoint returned HTTP " + response.statusCode(), true);
-                    }
                     evidence.put(request.url(), response);
                     txService.appendExchange(new ExternalGateTxService.AppendExchangeRequest(
                             execution.getId(),
@@ -567,13 +560,13 @@ public class ExternalGateResolutionService {
                             null,
                             null));
                 } catch (RuntimeException ex) {
-                    if (retryEvidenceFailures) throw ex;
+                    if (ownedResolution && !(ex instanceof ExternalGateTransportException)) throw ex;
                     log.warn("external_gate_evidence_follow_up_failed executionId={} url={}",
                             execution.getId(), request.url(), ex);
                 }
             }
         } catch (RuntimeException ex) {
-            if (retryEvidenceFailures) throw ex;
+            if (ownedResolution) throw ex;
             log.warn("external_gate_evidence_setup_failed executionId={}", execution.getId(), ex);
         }
         return evidence;

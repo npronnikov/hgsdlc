@@ -29,15 +29,20 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
+import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.PreparedRevisit;
+import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.RevisitCheckpoint;
+import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.RevisitSelection;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ExternalGateHttpRequest;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ExternalGateHttpResponse;
 import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort;
 import ru.hgd.sdlc.application.externalgate.port.ExternalHttpTransportPort.ExternalGateTransportException;
+import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateTxService;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateCallbackResolver;
@@ -59,6 +64,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -97,6 +103,7 @@ class OwnedExternalGateCallbackPostgresTest {
     @Autowired TestRestTemplate http;
     @Autowired ApplicationContext context;
     @Autowired JdbcTemplate jdbc;
+    @Autowired AuditTxService audit;
     @Autowired PlatformTransactionManager transactions;
     @Autowired RunWorkerQueueRepository queue;
     @Autowired ExternalGateTxService gateTransactions;
@@ -456,16 +463,52 @@ class OwnedExternalGateCallbackPostgresTest {
                 .isEqualTo(transientFailure ? "RESOLVING" : "FAILED");
     }
 
-    @Test
-    void transientEvidenceTransportFailureLeavesTheSavedCallbackRunnable() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void appliesJenkinsArtifactWhenOptionalTestReportFails(boolean transportFailure) throws Exception {
         prepareReworkCallback(42);
-        when(transport.execute(any(), any())).thenThrow(new ExternalGateTransportException("connection timeout", false, null));
+        var target = UUID.randomUUID();
+        var commit = "0123456789abcdef0123456789abcdef01234567";
+        var ref = "refs/hgsdlc/checkpoints/implement";
+        jdbc.update("""
+                INSERT INTO node_executions(id,run_id,node_id,node_kind,attempt_no,status,started_at,current_line,
+                    pre_attempt_sha,checkpoint_ref)
+                VALUES (?,?,'implement','command',1,'SUCCEEDED',now(),true,?,?)
+                """, target, runId, commit, ref);
+        audit.appendAudit(runId, attemptId, null, "node_execution_started", ActorType.SYSTEM, "runtime", Map.of());
+        // Stub Git preparation while retaining the real owner fence, checkpoint validation and final database transaction.
+        var checkpoint = new RevisitCheckpoint(target, 0, "implement", commit, ref, List.of());
+        var selection = new RevisitSelection(target, 0, List.of(target, attemptId));
+        doReturn(checkpoint).when(workspace).freezeRevisit(any(), eq("implement"), eq(true));
+        doReturn(new PreparedRevisit(commit, ref, List.of(), List.of(), selection)).when(workspace)
+                .prepareOwnedRevisit(any(), eq(attemptId), eq("implement"), eq(true), eq(checkpoint), any());
+        when(transport.execute(any(), any())).thenAnswer(call -> {
+            var request = call.getArgument(0, ExternalGateHttpRequest.class);
+            if (request.url().contains("/artifact/")) {
+                return new ExternalGateHttpResponse(200, Map.of(), "{\"code\":\"CONTRACT_FAILED\",\"message\":\"from artifact\"}");
+            }
+            if (request.url().contains("/testReport/")) {
+                if (transportFailure) throw new ExternalGateTransportException("connection timeout", false, null);
+                return new ExternalGateHttpResponse(500, Map.of(), "");
+            }
+            return new ExternalGateHttpResponse(404, Map.of(), "");
+        });
         var owner = new Identity(workerId, workerIncarnation);
-        newOwnerResolver().apply(queue.findDispatchable(owner, runId).orElseThrow().fence());
+        var work = queue.findDispatchable(owner, runId).orElseThrow().fence();
+        var resolver = newOwnerResolver();
+        resolver.apply(work);
+        resolver.apply(work);
 
-        assertThat(jdbc.queryForObject("SELECT status FROM runs WHERE id=?", String.class, runId))
-                .isEqualTo("WAITING_EXTERNAL_GATE");
-        assertThat(queue.findDispatchable(owner, runId)).isPresent();
+        assertThat(jdbc.queryForObject("SELECT current_node_id FROM runs WHERE id=?", String.class, runId))
+                .isEqualTo("implement");
+        assertThat(jdbc.queryForObject("SELECT route FROM external_gate_execution WHERE id=?", String.class, gateId))
+                .isEqualTo("on_rework");
+        assertThat(jdbc.queryForObject("""
+                SELECT cast(step_summary_json AS jsonb)->'reason'->>'code' FROM external_gate_execution WHERE id=?
+                """, String.class, gateId)).isEqualTo("CONTRACT_FAILED");
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM external_gate_exchange WHERE execution_id=? AND direction='OUTBOUND'
+                """, Integer.class, gateId)).isEqualTo(transportFailure ? 2 : 3);
     }
 
     private void prepareReworkCallback() throws Exception {
