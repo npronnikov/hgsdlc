@@ -214,6 +214,15 @@ public class RunStateTxService {
         return publishWorkspaceReadyInTransaction(work, manifest);
     }
 
+    @Transactional
+    public boolean failOwnedWorkspacePreparation(RunWork work, String errorCode, String message) {
+        if (!workerQueue.lockForTransition(work, RunStatus.CREATED)) {
+            return false;
+        }
+        recordRunFailure(getRun(work.runId()), null, null, errorCode, message, Map.of());
+        return true;
+    }
+
     private boolean publishWorkspaceReadyInTransaction(RunWork work, RunWorkspaceManifest manifest) {
         var checkout = manifest.checkout();
         if (manifest.schemaVersion() != 1 || checkout.schemaVersion() != 1

@@ -627,6 +627,36 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         assertEquals("changed", Files.readString(root.resolve(".hgsdlc/user_ctx/notes.txt")));
     }
 
+    @Test
+    void missingTargetBranchFailsTheOwnedCreatedRun() throws Exception {
+        Path remote = initGitRemoteRepo(tempDir.resolve("missing-target-branch"));
+        projectId = createProject(remote.toUri().toString()).getId();
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        runFixtureCommand(remote, "git", "update-ref", "-d", "refs/heads/main");
+
+        assertFalse(preparation.prepare(work));
+
+        var failed = runRepository.findById(runId).orElseThrow();
+        assertEquals("FAILED", failed.getStatus().name());
+        assertEquals("CHECKOUT_FAILED", failed.getErrorCode());
+        assertNotNull(failed.getFinishedAt());
+        assertTrue(queue.findDispatchable(worker, runId).isEmpty());
+    }
+
+    @Test
+    void transientCheckoutFailureCanRecoverBeforeTheRunFails() throws Exception {
+        var worker = registerWorker("worker-1", "compatible", 17);
+        UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
+        var work = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        doThrow(new NodeFailureException("CHECKOUT_FAILED", "Temporary Git failure"))
+                .doCallRealMethod().when(bootstrap).checkoutFromPlan(eq(work), any(), any());
+
+        assertTrue(preparation.prepare(work));
+        assertEquals("QUEUED", runRepository.findById(runId).orElseThrow().getStatus().name());
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void workerResolvesLostReadinessResponseAgainstPrimary(boolean committed) throws Exception {
@@ -675,8 +705,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 Integer.class, runId));
     }
 
-    @Test
-    void stopDuringCheckoutPreventsReadyPublication() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void stopDuringCheckoutPreventsPreparationOutcome(boolean checkoutFails) throws Exception {
         var worker = registerWorker("worker-1", "compatible", 17);
         var accepted = createdData(submit());
         UUID runId = UUID.fromString(accepted.path("run_id").asText());
@@ -686,6 +717,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         doAnswer(call -> {
             checkout.countDown();
             assertTrue(continueCheckout.await(10, TimeUnit.SECONDS));
+            if (checkoutFails) {
+                throw new NodeFailureException("CHECKOUT_FAILED", "Checkout interrupted by Stop");
+            }
             return call.callRealMethod();
         }).when(bootstrap).checkoutFromPlan(eq(work), any(), any());
 
