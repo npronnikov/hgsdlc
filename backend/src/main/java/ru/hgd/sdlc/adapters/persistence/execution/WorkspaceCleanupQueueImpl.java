@@ -1,0 +1,107 @@
+package ru.hgd.sdlc.adapters.persistence.execution;
+
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
+
+import java.nio.file.Path;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+@Repository
+@ConditionalOnProperty(name = "hgsdlc.worker.schema-v2.enabled", havingValue = "true")
+class WorkspaceCleanupQueueImpl implements WorkspaceCleanupQueue {
+    private final NamedParameterJdbcTemplate jdbc;
+
+    WorkspaceCleanupQueueImpl(NamedParameterJdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean lockOwners(Collection<String> workerIds) {
+        if (workerIds.isEmpty()) {
+            return true;
+        }
+        var expected = Set.copyOf(workerIds);
+        var actual = jdbc.queryForList("""
+                SELECT worker_id FROM run_workers
+                WHERE worker_id IN (:workers)
+                ORDER BY worker_id FOR SHARE
+                """, Map.of("workers", expected), String.class);
+        return expected.equals(Set.copyOf(actual));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void enqueue(String workerId, Kind kind, String targetKey, Path path) {
+        if (!path.isAbsolute() || !path.equals(path.normalize())) {
+            throw new IllegalArgumentException("Cleanup requires an absolute normalized path");
+        }
+        jdbc.update("""
+                INSERT INTO workspace_cleanup_jobs (worker_id, target_kind, target_key, path)
+                VALUES (:worker, :kind, :key, :path)
+                ON CONFLICT (worker_id, target_kind, target_key) DO NOTHING
+                """, parameters(new Job(workerId, kind, targetKey, path)));
+    }
+
+    @Override
+    public List<Job> pending(String workerId, Job after, int limit) {
+        var parameters = new MapSqlParameterSource("worker", workerId).addValue("limit", limit);
+        var filter = "";
+        if (after != null) {
+            filter = "AND (target_kind, target_key) > (:kind, :key)";
+            parameters.addValue("kind", after.kind().name()).addValue("key", after.targetKey());
+        }
+        return jdbc.query("""
+                SELECT worker_id, target_kind, target_key, path FROM workspace_cleanup_jobs
+                WHERE worker_id = :worker %s
+                ORDER BY target_kind, target_key LIMIT :limit
+                """.formatted(filter), parameters, WorkspaceCleanupQueueImpl::row);
+    }
+
+    @Override
+    public Optional<Job> find(Job key) {
+        return jdbc.query("""
+                SELECT worker_id, target_kind, target_key, path FROM workspace_cleanup_jobs
+                WHERE worker_id = :worker AND target_kind = :kind AND target_key = :key
+                """, parameters(key), WorkspaceCleanupQueueImpl::row).stream().findFirst();
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void complete(Job job) {
+        jdbc.update("""
+                DELETE FROM workspace_cleanup_jobs
+                WHERE worker_id = :worker AND target_kind = :kind AND target_key = :key AND path = :path
+                """, parameters(job));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void recordError(Job job, String reason) {
+        jdbc.update("""
+                UPDATE workspace_cleanup_jobs SET last_error = :error
+                WHERE worker_id = :worker AND target_kind = :kind AND target_key = :key AND path = :path
+                """, parameters(job).addValue("error", reason));
+    }
+
+    private static MapSqlParameterSource parameters(Job job) {
+        return new MapSqlParameterSource("worker", job.workerId()).addValue("kind", job.kind().name())
+                .addValue("key", job.targetKey()).addValue("path", job.path().toString());
+    }
+
+    private static Job row(ResultSet rs, int ignored) throws SQLException {
+        return new Job(rs.getString("worker_id"), Kind.valueOf(rs.getString("target_kind")),
+                rs.getString("target_key"), Path.of(rs.getString("path")));
+    }
+}
