@@ -12,6 +12,9 @@ import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.dao.TransientDataAccessResourceException;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -24,6 +27,7 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -33,6 +37,7 @@ import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import ru.hgd.sdlc.application.execution.service.OwnedGateInputTransitions;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.PreparedRevisit;
@@ -46,6 +51,8 @@ import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateTxService;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateCallbackResolver;
+import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWork;
+import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWorker;
 import ru.hgd.sdlc.application.externalgate.port.out.SecretStorePort;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateCallbackTokenService;
@@ -55,10 +62,12 @@ import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -108,6 +117,7 @@ class OwnedExternalGateCallbackPostgresTest {
     @Autowired RunWorkerQueueRepository queue;
     @Autowired ExternalGateTxService gateTransactions;
     @Autowired ExternalGateDispatchRecovery recovery;
+    @Autowired OwnedGateInputTransitions stopTransitions;
     @SpyBean ExternalGateResolutionService resolution;
     @SpyBean RunWakeUseCase wake;
     @SpyBean ExecutionRunRepository runs;
@@ -124,7 +134,8 @@ class OwnedExternalGateCallbackPostgresTest {
     private String callbackToken;
     private static final String FLOW = """
             {"failure_node_id":"failed","nodes":[
-                {"id":"gate","node_kind":"external_gate","on_success":{"transition":"done"}},
+                {"id":"gate","node_kind":"external_gate","on_success":{"transition":"done"},
+                    "on_timeout":{"transition":"failed"}},
                 {"id":"done","node_kind":"terminal"},
                 {"id":"failed","node_kind":"terminal"}
             ]}
@@ -220,7 +231,11 @@ class OwnedExternalGateCallbackPostgresTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"gate_id\":\"" + gateId + "\",\"result\":\"SUCCESS\"}"))
                 .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.result").value("accepted"));
-        jdbc.update("UPDATE external_gate_execution SET deadline_at=now()-interval '1 second' WHERE id=?", gateId);
+        // A v1 callback written before poll provenance was introduced carries no source field.
+        jdbc.update("""
+                UPDATE external_gate_execution SET callback_result_json=(cast(callback_result_json AS jsonb)-'source')::text,
+                    deadline_at=now()-interval '1 second' WHERE id=?
+                """, gateId);
         mvc.perform(post("/api/external-gates/callback/{providerType}", "jenkins")
                 .header("Authorization", callbackToken).header("X-HGSDLC-Event-Id", "first")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -529,6 +544,229 @@ class OwnedExternalGateCallbackPostgresTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"gate_id\":\"" + gateId + "\",\"result\":\"FAILURE\",\"build_number\":" + buildNumber + "}"))
                 .andExpect(status().isAccepted()).andExpect(jsonPath("$.data.result").value("accepted"));
+        jdbc.update("UPDATE run_workers SET state='READY' WHERE worker_id=?", workerId);
+    }
+
+    @Test
+    void onlyTheCurrentOwnerCanSeeADueExternalGateWithoutACallback() {
+        preparePollingGate();
+        var owner = new Identity(workerId, workerIncarnation);
+        assertThat(queue.findDispatchable(owner, runId)).isPresent();
+        assertThat(queue.findDispatchable(new Identity(workerId, UUID.randomUUID()), runId)).isEmpty();
+        assertThat(queue.findDispatchable(new Identity("other-owner", UUID.randomUUID()), runId)).isEmpty();
+        assertThat(queue.findDueOwned(workerId, null, 10)).extracting(RunWorkerQueueRepository.DueRun::runId)
+                .containsExactly(runId);
+        jdbc.update("UPDATE external_gate_execution SET status='DELIVERY_UNKNOWN' WHERE id=?", gateId);
+        assertThat(queue.findDispatchable(owner, runId)).isEmpty();
+        jdbc.update("UPDATE external_gate_execution SET deadline_at=clock_timestamp()-interval '1 second' WHERE id=?",
+                gateId);
+        assertThat(queue.findDispatchable(owner, runId)).isPresent();
+    }
+
+    @Test
+    void currentOwnerPersistsTriggerBeforeOnePostAndAppliesItsPollOnce() {
+        preparePollingGate();
+        var posts = new AtomicInteger();
+        var polls = new AtomicInteger();
+        when(transport.execute(any(), any())).thenAnswer(call -> {
+            var request = call.getArgument(0, ExternalGateHttpRequest.class);
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            if (request.url().contains("/crumbIssuer/")) return new ExternalGateHttpResponse(404, Map.of(), "");
+            if (request.method().equals("POST")) {
+                posts.incrementAndGet();
+                assertThat(gateStatus()).isEqualTo("DISPATCHING");
+                assertThat(jdbc.queryForObject("""
+                        SELECT count(*) FROM external_gate_exchange WHERE execution_id=? AND exchange_type='TRIGGER'
+                          AND observation='PENDING' AND request_headers_json LIKE '%<redacted>%'
+                        """, Integer.class, gateId)).isEqualTo(1);
+                return new ExternalGateHttpResponse(201, Map.of("Location", "https://jenkins.example.test/queue/item/42"), "");
+            }
+            int step = polls.incrementAndGet();
+            return new ExternalGateHttpResponse(200, Map.of(), step == 1
+                    ? "{\"executable\":{\"number\":42,\"url\":\"https://jenkins.example.test/job/test/42\"}}"
+                    : "{\"number\":42,\"building\":false,\"result\":\"SUCCESS\"}");
+        });
+        var owner = new Identity(workerId, workerIncarnation);
+        var work = queue.findDispatchable(owner, runId).orElseThrow().fence();
+        try (var worker = workerContext()) {
+            var runtime = worker.getBean(OwnedExternalGateWorker.class);
+            runtime.process(new ru.hgd.sdlc.application.execution.RunWork(runId, "other-worker", UUID.randomUUID(),
+                    work.resourceVersion(), work.nodeId(), work.attemptId()));
+            assertThat(posts.get()).isZero();
+            runtime.process(work);
+            runtime.process(work);
+            assertThat(gateStatus()).isEqualTo("WAITING");
+            assertThat(posts.get()).isEqualTo(1);
+            assertThat(polls.get()).isZero();
+            makePollDue();
+            runtime.process(work);
+            assertThat(gateStatus()).isEqualTo("WAITING");
+            makePollDue();
+            runtime.process(work);
+            runtime.process(work);
+        }
+        assertThat(polls.get()).isEqualTo(2);
+        assertThat(gateStatus()).isEqualTo("RESOLVED");
+        assertThat(jdbc.queryForObject("SELECT current_node_id FROM runs WHERE id=?", String.class, runId)).isEqualTo("done");
+        assertThat(jdbc.queryForObject("""
+                SELECT cast(g.callback_result_json AS jsonb)->>'source'
+                FROM external_gate_execution g JOIN external_gate_exchange e ON e.id=g.terminal_exchange_id
+                WHERE g.id=? AND e.direction='OUTBOUND' AND e.exchange_type='BUILD_POLL'
+                """, String.class, gateId)).isEqualTo("POLL");
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM external_gate_exchange WHERE execution_id=? AND exchange_type='TRIGGER'
+                    AND observation='ACCEPTED' AND response_code=201
+                """, Integer.class, gateId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE run_id=? AND event_type='external_gate_resolved'
+                    AND cast(payload_json AS jsonb)->>'resolution_source'='POLL'
+                """, Integer.class, runId)).isEqualTo(1);
+    }
+
+    @Test
+    void ambiguousPostIsNeverResentAndEventuallyTimesOutOnItsOwner() {
+        preparePollingGate();
+        var posts = new AtomicInteger();
+        when(transport.execute(any(), any())).thenAnswer(call -> {
+            var request = call.getArgument(0, ExternalGateHttpRequest.class);
+            if (request.method().equals("GET")) return new ExternalGateHttpResponse(404, Map.of(), "");
+            posts.incrementAndGet();
+            throw new ExternalGateTransportException("response timeout", true, null);
+        });
+        var owner = new Identity(workerId, workerIncarnation);
+        var work = queue.findDispatchable(owner, runId).orElseThrow().fence();
+        try (var worker = workerContext()) {
+            var runtime = worker.getBean(OwnedExternalGateWorker.class);
+            runtime.process(work);
+            assertThat(gateStatus()).isEqualTo("DELIVERY_UNKNOWN");
+            runtime.process(work);
+            assertThat(queue.findDispatchable(owner, runId)).isEmpty();
+            jdbc.update("UPDATE external_gate_execution SET deadline_at=clock_timestamp()-interval '1 second' WHERE id=?",
+                    gateId);
+            runtime.process(work);
+            runtime.process(work);
+        }
+        assertThat(posts.get()).isEqualTo(1);
+        assertThat(gateStatus()).isEqualTo("TIMED_OUT");
+        assertThat(jdbc.queryForObject("SELECT current_node_id FROM runs WHERE id=?", String.class, runId)).isEqualTo("failed");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_events WHERE run_id=? AND event_type='external_gate_timed_out'",
+                Integer.class, runId)).isEqualTo(1);
+    }
+
+    @Test
+    void savedPollResultSurvivesItsDeadlineAndTheOldIncarnation() {
+        preparePollingGate();
+        jdbc.update("""
+                UPDATE external_gate_execution SET status='WAITING',external_phase='BUILD',
+                    external_locator='https://jenkins.example.test/job/test/42' WHERE id=?
+                """, gateId);
+        makePollDue();
+        when(transport.execute(any(), any())).thenReturn(new ExternalGateHttpResponse(200, Map.of(),
+                "{\"number\":42,\"building\":false,\"result\":\"SUCCESS\"}"));
+        when(secrets.resolve("unused")).thenReturn("stub".getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                .thenThrow(new TransientDataAccessResourceException("after saving the terminal poll"))
+                .thenReturn("stub".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var owner = new Identity(workerId, workerIncarnation);
+        var first = queue.findDispatchable(owner, runId).orElseThrow().fence();
+        try (var worker = workerContext()) {
+            var runtime = worker.getBean(OwnedExternalGateWorker.class);
+            runtime.process(first);
+            assertThat(gateStatus()).isEqualTo("RESOLVING");
+            var replacement = new Identity(workerId, UUID.randomUUID());
+            jdbc.update("UPDATE run_workers SET incarnation_id=? WHERE worker_id=?", replacement.incarnationId(), workerId);
+            jdbc.update("UPDATE external_gate_execution SET deadline_at=clock_timestamp()-interval '1 second' WHERE id=?",
+                    gateId);
+            runtime.process(first);
+            assertThat(gateStatus()).isEqualTo("RESOLVING");
+            runtime.process(queue.findDispatchable(replacement, runId).orElseThrow().fence());
+        }
+        assertThat(gateStatus()).isEqualTo("RESOLVED");
+        verify(transport).execute(any(), any());
+    }
+
+    @Test
+    void callbackAcceptedDuringAnUncertainPostWinsAtTheCurrentOwner() {
+        jdbc.update("UPDATE external_gate_execution SET status='DISPATCH_PENDING',callback_url=? WHERE id=?",
+                "https://api.example.test/callback", gateId);
+        jdbc.update("UPDATE run_external_gate_binding SET config_yaml=config_yaml || ? WHERE run_id=?", """
+                request:
+                  parameters:
+                    - name: RETURN_URL
+                      value: '${gate.callback_url}'
+                      in: body
+                """, runId);
+        jdbc.update("UPDATE run_workers SET state='READY' WHERE worker_id=?", workerId);
+        var posts = new AtomicInteger();
+        when(transport.execute(any(), any())).thenAnswer(call -> {
+            var request = call.getArgument(0, ExternalGateHttpRequest.class);
+            if (request.method().equals("GET")) return new ExternalGateHttpResponse(404, Map.of(), "");
+            posts.incrementAndGet();
+            assertThat(deliverGenericReceipt("arrived-during-post", "success")).isEqualTo("accepted");
+            throw new ExternalGateTransportException("response timeout", true, null);
+        });
+        var owner = new Identity(workerId, workerIncarnation);
+        var work = queue.findDispatchable(owner, runId).orElseThrow().fence();
+        try (var worker = workerContext()) {
+            worker.getBean(OwnedExternalGateWorker.class).process(work);
+            worker.getBean(OwnedExternalGateWorker.class).process(work);
+        }
+        assertThat(posts.get()).isEqualTo(1);
+        assertThat(gateStatus()).isEqualTo("RESOLVED");
+        assertThat(jdbc.queryForObject("""
+                SELECT e.dedupe_key FROM external_gate_execution g JOIN external_gate_exchange e ON e.id=g.terminal_exchange_id
+                WHERE g.id=? AND e.direction='INBOUND'
+                """, String.class, gateId)).isEqualTo("arrived-during-post");
+    }
+
+    @Test
+    void ownerCompletesStopWithoutApplyingOrDiscardingTheAcceptedExternalGateResult() {
+        assertThat(deliverGenericReceipt("before-stop", "success")).isEqualTo("accepted");
+        jdbc.update("UPDATE runs SET status='STOPPING' WHERE id=?", runId);
+        jdbc.update("UPDATE run_workers SET state='READY' WHERE worker_id=?", workerId);
+        var owner = new Identity(workerId, workerIncarnation);
+        var stop = queue.findDispatchable(owner, runId).orElseThrow().fence();
+        assertThat(stopTransitions.finishStop(stop, Optional.empty())).isTrue();
+        assertThat(gateStatus()).isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("SELECT status FROM runs WHERE id=?", String.class, runId)).isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM external_gate_execution g JOIN external_gate_exchange e ON e.id=g.terminal_exchange_id
+                WHERE g.id=? AND e.dedupe_key='before-stop' AND g.callback_result_json IS NOT NULL
+                """, Integer.class, gateId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_events WHERE run_id=? AND event_type='transition_applied'",
+                Integer.class, runId)).isZero();
+    }
+
+    private AnnotationConfigApplicationContext workerContext() {
+        var worker = new AnnotationConfigApplicationContext();
+        worker.setParent(context);
+        worker.register(ExternalGateWorkerFixture.class);
+        worker.refresh();
+        return worker;
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @EnableTransactionManagement
+    @Import({OwnedExternalGateCallbackResolver.class, OwnedExternalGateWork.class, OwnedExternalGateWorker.class})
+    static class ExternalGateWorkerFixture {}
+
+    private void makePollDue() {
+        jdbc.update("UPDATE external_gate_execution SET next_poll_at=clock_timestamp()-interval '1 second' WHERE id=?",
+                gateId);
+    }
+
+    private String gateStatus() {
+        return jdbc.queryForObject("SELECT status FROM external_gate_execution WHERE id=?", String.class, gateId);
+    }
+
+    private void preparePollingGate() {
+        jdbc.update("""
+                UPDATE external_adapter_config SET completion_mode='POLLING',poll_interval_seconds=5,
+                    callback_token_hash=NULL,callback_token_issued_at=NULL WHERE id=?
+                """, adapterId);
+        jdbc.update("""
+                UPDATE external_gate_execution SET completion_mode='POLLING',status='DISPATCH_PENDING',
+                    next_dispatch_at=NULL,poll_interval_seconds=5 WHERE id=?
+                """, gateId);
         jdbc.update("UPDATE run_workers SET state='READY' WHERE worker_id=?", workerId);
     }
 

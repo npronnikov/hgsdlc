@@ -30,7 +30,7 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
-import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateCallbackResolver;
+import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWorker;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
@@ -102,10 +102,10 @@ class WorkerRuntimeCompositionTest {
             var publish = mock(RunPublishService.class);
             var acp = mock(AcpProcessLifecyclePort.class);
             var stops = mock(OwnedRunStopService.class);
-            var callbacks = mock(OwnedExternalGateCallbackResolver.class);
+            var callbacks = mock(OwnedExternalGateWorker.class);
             var runtimeBeans = new DefaultListableBeanFactory();
             runtimeBeans.registerSingleton("callbacks", callbacks);
-            var callbacksProvider = runtimeBeans.getBeanProvider(OwnedExternalGateCallbackResolver.class);
+            var callbacksProvider = runtimeBeans.getBeanProvider(OwnedExternalGateWorker.class);
             var activities = new WorkerProcessConfiguration().workerRunActivities(processes);
             assertThat(activities).isSameAs(processes.activities());
             var dispatcher = wiring.ownedRunDispatcher(session, queue, tasks::add, processes, workspace, steps,
@@ -137,7 +137,7 @@ class WorkerRuntimeCompositionTest {
             verify(workspace).prepare(created);
             verify(steps).processOwnedExecutionStep(queued, acpStart, clarification);
             verify(publish).publishOwned(publishing);
-            verify(callbacks).apply(callback);
+            verify(callbacks).process(callback);
 
             var stopping = dispatch(identity, queue, Stage.STOPPING);
             when(queue.findOwnedRun(identity, stopping.runId())).thenReturn(Optional.of(

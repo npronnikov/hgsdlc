@@ -13,7 +13,9 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
+import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
+import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ExternalGateHttpResponse;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ProviderConfig;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
@@ -242,7 +244,10 @@ public class ExternalGateTxService {
         if (!all.isEmpty()) protectedIds.add(all.getFirst().getId()); // never reuse a sequence number
         for (var exchange : all) {
             // The commit-to-claim window and evidence I/O must not invalidate a resolver's reference.
-            if (unsettled && "TERMINAL".equals(exchange.getObservation())) protectedIds.add(exchange.getId());
+            if (unsettled && ("TERMINAL".equals(exchange.getObservation())
+                    || ("TRIGGER".equals(exchange.getExchangeType()) && "PENDING".equals(exchange.getObservation())))) {
+                protectedIds.add(exchange.getId());
+            }
         }
         protectedIds.remove(null);
         int remaining = Math.max(0, Math.max(2, properties.getMaxExchanges()) - protectedIds.size());
@@ -370,7 +375,9 @@ public class ExternalGateTxService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void completeOwnedCallback(ExternalGateExecutionEntity execution, String route, String summary, String errorCode) {
-        execution.setStatus(errorCode == null ? ExternalGateExecutionStatus.RESOLVED : ExternalGateExecutionStatus.FAILED);
+        boolean timedOut = TransitionName.ON_TIMEOUT.equals(route) && errorCode == null;
+        execution.setStatus(timedOut ? ExternalGateExecutionStatus.TIMED_OUT
+                : errorCode == null ? ExternalGateExecutionStatus.RESOLVED : ExternalGateExecutionStatus.FAILED);
         execution.setRoute(errorCode == null ? route : null);
         execution.setStepSummaryJson(summary);
         execution.setErrorCode(errorCode);
@@ -379,10 +386,30 @@ public class ExternalGateTxService {
         execution.setNextDispatchAt(null);
         var saved = executionRepository.save(execution);
         pruneRetention(saved);
-        if (errorCode == null) {
+        if (errorCode == null && !timedOut) {
             hookDispatcher.dispatch(execution.getRunId(),
                     ru.hgd.sdlc.domain.webhook.WebhookEvent.EXTERNAL_GATE_RESOLVED);
         }
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    void recordOwnedTriggerResponse(UUID executionId, UUID exchangeId, ExternalGateHttpResponse response,
+            String observation, String errorCode, String message, long durationMs) {
+        var exchange = exchangeRepository.findById(exchangeId)
+                .filter(row -> executionId.equals(row.getExecutionId()) && "TRIGGER".equals(row.getExchangeType())
+                        && "PENDING".equals(row.getObservation()))
+                .orElseThrow(() -> new IllegalStateException("The fenced trigger request exchange is missing"));
+        if (response != null) {
+            exchange.setResponseCode(response.statusCode());
+            exchange.setResponseHeadersJson(ExternalGateRedactor.cap(toJson(ExternalGateRedactor.redactHeaders(
+                    response.headers())), properties.getHeadersCapBytes()));
+        }
+        exchange.setResponseBody(ExternalGateRedactor.cap(ExternalGateRedactor.redactBody(
+                response == null ? message : response.body()), properties.getBodyCapBytes()));
+        exchange.setObservation(observation);
+        exchange.setErrorCode(errorCode);
+        exchange.setDurationMs(durationMs);
+        exchangeRepository.save(exchange);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -452,6 +479,26 @@ public class ExternalGateTxService {
                 "external_gate_dispatch_retried", ActorType.HUMAN, actorId == null ? "runtime" : actorId,
                 Map.of("external_gate_id", executionId.toString()));
         return saved;
+    }
+
+    /** Joins the current owner's Stop transaction and leaves any accepted result pinned. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void cancelOwnedExternalGate(RunEntity run) {
+        if (run.getCurrentNodeId() == null) return;
+        nodeExecutionRepository.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), run.getCurrentNodeId())
+                .filter(attempt -> NodeKind.EXTERNAL_GATE.equals(attempt.getNodeKind()))
+                .flatMap(attempt -> executionRepository.findByNodeExecutionId(attempt.getId()))
+                .flatMap(gate -> executionRepository.findByIdForUpdate(gate.getId()))
+                .filter(gate -> run.getId().equals(gate.getRunId())
+                        && run.getCurrentNodeId().equals(gate.getNodeId())
+                        && run.getDebugContinuationEpoch() == gate.getDebugContinuationEpoch() && !isTerminal(gate))
+                .ifPresent(gate -> {
+                    gate.setStatus(ExternalGateExecutionStatus.CANCELLED);
+                    gate.setFinishedAt(ownedCallbacks == null ? Instant.now() : ownedCallbacks.databaseNow());
+                    gate.setNextPollAt(null);
+                    gate.setNextDispatchAt(null);
+                    executionRepository.save(gate);
+                });
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

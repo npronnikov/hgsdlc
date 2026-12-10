@@ -392,17 +392,7 @@ public class ExternalGateResolutionService {
                     "on_timeout missing on external_gate node " + node.getId());
             return;
         }
-        ObjectNode reason = objectMapper.createObjectNode();
-        reason.put("code", "EXTERNAL_GATE_DEADLINE");
-        reason.put("message", "External gate did not complete before deadline");
-        reason.put("deadline_at", execution.getDeadlineAt().toString());
-        reason.put("completion_mode", execution.getCompletionMode().name());
-        if (execution.getExternalLocator() != null) {
-            reason.put("last_locator", execution.getExternalLocator());
-        }
-        reason.put("poll_count", execution.getPollCount());
-        String summaryJson = buildSummaryJson(execution.getNodeId(), TransitionName.ON_TIMEOUT,
-                "EXTERNAL_GATE_DEADLINE", reason);
+        String summaryJson = buildTimeoutSummary(execution);
         txService.markTimedOut(executionId, summaryJson);
         nodeExecutionTxService.markNodeExecutionSucceeded(run.getId(), execution.getNodeExecutionId(),
                 node.getId(), summaryJson);
@@ -414,6 +404,19 @@ public class ExternalGateResolutionService {
                 handler.getTransition(), TransitionName.ON_TIMEOUT,
                 jsonPayloads.mapOf("external_gate_id", execution.getId().toString()));
         runtimeCommandService.dispatchProcessRunStep(run.getId());
+    }
+
+    String buildTimeoutSummary(ExternalGateExecutionEntity execution) {
+        ObjectNode reason = objectMapper.createObjectNode();
+        reason.put("code", "EXTERNAL_GATE_DEADLINE");
+        reason.put("message", "External gate did not complete before deadline");
+        reason.put("deadline_at", execution.getDeadlineAt().toString());
+        reason.put("completion_mode", execution.getCompletionMode().name());
+        if (execution.getExternalLocator() != null) {
+            reason.put("last_locator", execution.getExternalLocator());
+        }
+        reason.put("poll_count", execution.getPollCount());
+        return buildSummaryJson(execution.getNodeId(), TransitionName.ON_TIMEOUT, "EXTERNAL_GATE_DEADLINE", reason);
     }
 
     private void technicalFailureLocked(

@@ -30,7 +30,7 @@ public class ExternalAdapterRuntimeAccess {
         try {
             return new Access(adapter, new String(secrets.resolve(adapter.getSecretRef()), StandardCharsets.UTF_8));
         } catch (RuntimeException ex) {
-            throw new IllegalStateException("SECRET_UNAVAILABLE: adapter secret cannot be resolved");
+            throw new IllegalStateException("SECRET_UNAVAILABLE: adapter secret cannot be resolved", ex);
         }
     }
 

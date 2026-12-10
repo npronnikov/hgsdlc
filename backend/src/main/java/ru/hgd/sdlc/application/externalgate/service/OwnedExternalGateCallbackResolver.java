@@ -154,23 +154,32 @@ public class OwnedExternalGateCallbackResolver {
                 || (run.usesPerAttemptCheckpoints() && !Boolean.TRUE.equals(attempt.getCurrentLine()))) return null;
         var gate = gates.findByNodeExecutionId(work.attemptId())
                 .flatMap(value -> gates.findByIdForUpdate(value.getId())).orElse(null);
-        if (gate == null || !matches(work, run, gate)) return null;
+        if (gate == null) return null;
         var result = callbacks.findResult(gate.getId()).map(this::decode).orElse(null);
-        return result == null ? null : new Claim(run, gate, result);
+        return result == null || !matches(work, run, gate, result.source()) ? null : new Claim(run, gate, result);
     }
 
-    private boolean matches(RunWork work, RunEntity run, ExternalGateExecutionEntity gate) {
+    private boolean matches(RunWork work, RunEntity run, ExternalGateExecutionEntity gate,
+            ExternalGateCallbackResult.Source source) {
         if (!work.runId().equals(gate.getRunId()) || !work.attemptId().equals(gate.getNodeExecutionId())
                 || !Objects.equals(work.nodeId(), gate.getNodeId()) || gate.getDebugContinuationEpoch() != run.getDebugContinuationEpoch()
-                || gate.getCompletionMode() != ExternalGateCompletionMode.CALLBACK || gate.getTerminalExchangeId() == null) {
+                || gate.getCompletionMode() != (source == ExternalGateCallbackResult.Source.POLL
+                        ? ExternalGateCompletionMode.POLLING : ExternalGateCompletionMode.CALLBACK)
+                || gate.getTerminalExchangeId() == null) {
             return false;
         }
         return switch (gate.getStatus()) {
             case DISPATCH_PENDING, DISPATCHING, WAITING, DELIVERY_UNKNOWN, RESOLVING ->
                     exchanges.findById(gate.getTerminalExchangeId())
                             .filter(exchange -> gate.getId().equals(exchange.getExecutionId()))
-                            .filter(exchange -> exchange.getDirection() == ExternalGateExchangeDirection.INBOUND)
-                            .filter(exchange -> Integer.valueOf(202).equals(exchange.getResponseCode())).isPresent();
+                            .filter(exchange -> source == ExternalGateCallbackResult.Source.CALLBACK
+                                    ? exchange.getDirection() == ExternalGateExchangeDirection.INBOUND
+                                            && Integer.valueOf(202).equals(exchange.getResponseCode())
+                                    : exchange.getDirection() == ExternalGateExchangeDirection.OUTBOUND
+                                            && "TERMINAL".equals(exchange.getObservation())
+                                            && ("QUEUE_POLL".equals(exchange.getExchangeType())
+                                                || "BUILD_POLL".equals(exchange.getExchangeType())))
+                            .isPresent();
             default -> false;
         };
     }
@@ -199,7 +208,7 @@ public class OwnedExternalGateCallbackResolver {
         if (target == null || flow.getNodes().stream().noneMatch(candidate -> target.equals(candidate.getId()))) {
             return Completion.failure(flow, "TRANSITION_NOT_FOUND", "Missing External Gate transition " + route);
         }
-        var summary = resolution.buildStepSummary(claim.gate(), node, route, "CALLBACK", decision);
+        var summary = resolution.buildStepSummary(claim.gate(), node, route, claim.result().source().name(), decision);
         if (!TransitionName.ON_REWORK.equals(route)) {
             return new Completion(route, target, summary, decision.reasonCode(), null, null, null, null);
         }
@@ -256,7 +265,39 @@ public class OwnedExternalGateCallbackResolver {
         if (result.errorCode() == null) {
             audit.appendAuditInCurrentTransaction(work.runId(), work.attemptId(), null, "external_gate_resolved",
                     ActorType.SYSTEM, "runtime", json.mapOf("external_gate_id", current.gate().getId().toString(),
-                            "route", result.route(), "resolution_source", "CALLBACK", "reason_code", result.reasonCode()));
+                            "route", result.route(), "resolution_source", current.result().source().name(),
+                            "reason_code", result.reasonCode()));
+        }
+    }
+
+    /** Already fenced by the caller's short owner transaction. */
+    void finishFailure(RunWork work, RunEntity run, ExternalGateExecutionEntity gate, String code, String message) {
+        var flow = json.parse(run.getFlowSnapshotJson(), FlowModel.class);
+        var result = Completion.failure(flow, code, ExternalGateRedactor.cap(ExternalGateRedactor.redactBody(message), 4096));
+        if (runState.completeOwnedExternalGate(run, work, result.route(), result.target(), null,
+                result.errorCode(), result.errorMessage(), null, null)) {
+            gateTransactions.completeOwnedCallback(gate, result.route(), null, code);
+        }
+    }
+
+    /** Already fenced by the caller and checked against the database deadline with no saved result. */
+    void finishTimeout(RunWork work, RunEntity run, ExternalGateExecutionEntity gate) {
+        var flow = json.parse(run.getFlowSnapshotJson(), FlowModel.class);
+        var node = flow.getNodes().stream().filter(candidate -> work.nodeId().equals(candidate.getId()))
+                .findFirst().orElseThrow(() -> new ConflictException("External Gate is absent from the Flow snapshot"));
+        var handler = node.getHandler(TransitionName.ON_TIMEOUT);
+        var target = handler == null ? null : TextUtil.trimToNull(handler.getTransition());
+        if (target == null || flow.getNodes().stream().noneMatch(candidate -> target.equals(candidate.getId()))) {
+            finishFailure(work, run, gate, "TRANSITION_NOT_FOUND", "Missing External Gate timeout transition");
+            return;
+        }
+        var summary = resolution.buildTimeoutSummary(gate);
+        if (runState.completeOwnedExternalGate(run, work, TransitionName.ON_TIMEOUT, target, summary,
+                null, null, null, null)) {
+            gateTransactions.completeOwnedCallback(gate, TransitionName.ON_TIMEOUT, summary, null);
+            audit.appendAuditInCurrentTransaction(work.runId(), work.attemptId(), null, "external_gate_timed_out",
+                    ActorType.SYSTEM, "runtime", json.mapOf("external_gate_id", gate.getId().toString(),
+                            "deadline_at", gate.getDeadlineAt().toString()));
         }
     }
 

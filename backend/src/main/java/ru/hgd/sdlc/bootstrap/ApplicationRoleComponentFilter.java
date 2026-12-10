@@ -23,6 +23,8 @@ import ru.hgd.sdlc.application.externalgate.service.ExternalAdapterSecretCleanup
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchWorker;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGatePollingWorker;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateCallbackResolver;
+import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWork;
+import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWorker;
 import ru.hgd.sdlc.application.publication.PublicationPrPollService;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerJob;
 import ru.hgd.sdlc.application.settings.initialize.CatalogSettingsSeedInitializer;
@@ -48,6 +50,8 @@ final class ApplicationRoleComponentFilter implements TypeFilter, EnvironmentAwa
             ExternalAdapterSecretCleanupJob.class.getName(),
             ExternalGateDispatchWorker.class.getName(),
             OwnedExternalGateCallbackResolver.class.getName(),
+            OwnedExternalGateWork.class.getName(),
+            OwnedExternalGateWorker.class.getName(),
             PublicationPrPollService.class.getName(),
             RunScheduleDispatchJob.class.getName(),
             RunWorkspaceCleanupJob.class.getName(),

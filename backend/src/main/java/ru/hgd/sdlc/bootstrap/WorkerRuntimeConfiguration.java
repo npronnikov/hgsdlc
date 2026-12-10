@@ -36,7 +36,7 @@ import ru.hgd.sdlc.application.execution.service.RunStepService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.service.WorkerRuntimeSchedule;
-import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateCallbackResolver;
+import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWorker;
 import ru.hgd.sdlc.application.settings.ExecutionSettingsRevisions;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.bootstrap.WorkerProcessConfiguration.WorkerProcessResources;
@@ -93,7 +93,7 @@ class WorkerRuntimeConfiguration {
             OwnedRunWorkspacePreparation workspace, RunStepService steps, OwnedAcpAttemptStart acpStart,
             OwnedAcpClarification clarification, RunPublishService publish, AcpProcessLifecyclePort acp,
             OwnedRunStopService stops, WorkerControlExecutor controls, RunActivityRegistry activities,
-            ObjectProvider<OwnedExternalGateCallbackResolver> callbacks) {
+            ObjectProvider<OwnedExternalGateWorker> externalGates) {
         var stop = new OwnedRunStopHandler(controls.executor(), processes, acp, stops,
                 WorkerRuntimeLifecycle.PROCESS_STOP_TIMEOUT,
                 work -> queue.findOwnedRun(session.identity(), work.runId())
@@ -103,7 +103,7 @@ class WorkerRuntimeConfiguration {
                 case CREATED -> workspace.prepare(next.fence());
                 case QUEUED -> steps.processOwnedExecutionStep(next.fence(), acpStart, clarification);
                 case WAITING_PUBLISH -> publish.publishOwned(next.fence());
-                case WAITING_EXTERNAL_GATE -> callbacks.getObject().apply(next.fence());
+                case WAITING_EXTERNAL_GATE -> externalGates.getObject().process(next.fence());
                 case STOPPING -> throw new IllegalStateException("Stop must use the control executor");
             }
         }, stop, activities, steps::continuesOwnedAiSection);

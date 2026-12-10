@@ -17,6 +17,8 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import ru.hgd.sdlc.application.externalgate.service.ExternalGateTxService;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
@@ -96,6 +98,12 @@ public class RunStateTxService {
     private final ExternalGateBindingService externalGateBindingService;
     private final RunExternalGateBindingRepository externalGateBindingRepository;
     private final RunWorkerQueueRepository workerQueue;
+    private ExternalGateTxService externalGateTransactions;
+
+    @Autowired(required = false)
+    void configureExternalGateTransactions(ExternalGateTxService transactions) {
+        this.externalGateTransactions = transactions;
+    }
 
     @Transactional(propagation = Propagation.REQUIRED,
             noRollbackFor = ru.hgd.sdlc.application.execution.exception.RunParallelismConflictException.class)
@@ -348,6 +356,7 @@ public class RunStateTxService {
             run.setAcpProcessStatus(AcpProcessStatus.STOPPED);
             run.setAcpProcessLastSeenAt(clockPort.now());
         }
+        if (externalGateTransactions != null) externalGateTransactions.cancelOwnedExternalGate(run);
         completeCancellation(run, lockOpenGate(run.getId()), ActorType.SYSTEM, workerId);
     }
 

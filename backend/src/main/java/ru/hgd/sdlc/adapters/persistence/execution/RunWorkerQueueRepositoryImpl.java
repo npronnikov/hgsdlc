@@ -39,14 +39,22 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
              LIMIT 1)
             """;
 
-    private static final String CALLBACK_READY = """
+    private static final String EXTERNAL_GATE_READY = """
             r.status = 'WAITING_EXTERNAL_GATE' AND r.cleared_at IS NULL AND EXISTS (
                 SELECT 1 FROM external_gate_execution g
                 WHERE g.run_id = r.id AND g.node_id = r.current_node_id
                   AND g.debug_continuation_epoch = r.debug_continuation_epoch
                   AND g.node_execution_id = %s
-                  AND g.callback_result_json IS NOT NULL AND g.terminal_exchange_id IS NOT NULL
-                  AND g.status IN ('DISPATCH_PENDING', 'DISPATCHING', 'WAITING', 'DELIVERY_UNKNOWN', 'RESOLVING')
+                  AND ((g.callback_result_json IS NOT NULL AND g.terminal_exchange_id IS NOT NULL
+                        AND g.status IN ('DISPATCH_PENDING', 'DISPATCHING', 'WAITING', 'DELIVERY_UNKNOWN', 'RESOLVING'))
+                    OR (g.callback_result_json IS NULL AND (
+                        (g.status = 'DISPATCH_PENDING'
+                            AND (g.next_dispatch_at IS NULL OR g.next_dispatch_at <= clock_timestamp()))
+                        OR (g.status = 'WAITING' AND g.completion_mode = 'POLLING'
+                            AND g.next_poll_at <= clock_timestamp())
+                        OR (g.status IN ('DISPATCH_PENDING', 'DISPATCHING', 'WAITING', 'DELIVERY_UNKNOWN')
+                            AND g.deadline_at <= clock_timestamp())
+                    )))
             )
             """.formatted(CURRENT_ATTEMPT);
 
@@ -245,7 +253,7 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
     }
 
     private String dispatchReady() {
-        return schemaV2Enabled ? "(" + READY + ") OR (" + CALLBACK_READY + ")" : READY;
+        return schemaV2Enabled ? "(" + READY + ") OR (" + EXTERNAL_GATE_READY + ")" : READY;
     }
 
     @Override
