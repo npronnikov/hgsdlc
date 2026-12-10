@@ -50,9 +50,10 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
                     OR (g.callback_result_json IS NULL AND (
                         (g.status = 'DISPATCH_PENDING'
                             AND (g.next_dispatch_at IS NULL OR g.next_dispatch_at <= clock_timestamp()))
+                        OR g.status = 'DISPATCHING'
                         OR (g.status = 'WAITING' AND g.completion_mode = 'POLLING'
                             AND g.next_poll_at <= clock_timestamp())
-                        OR (g.status IN ('DISPATCH_PENDING', 'DISPATCHING', 'WAITING', 'DELIVERY_UNKNOWN')
+                        OR (g.status IN ('DISPATCH_PENDING', 'WAITING', 'DELIVERY_UNKNOWN')
                             AND g.deadline_at <= clock_timestamp())
                     )))
             )

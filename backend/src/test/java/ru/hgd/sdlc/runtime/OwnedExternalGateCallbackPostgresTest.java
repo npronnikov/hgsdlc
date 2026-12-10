@@ -642,6 +642,48 @@ class OwnedExternalGateCallbackPostgresTest {
     }
 
     @Test
+    void liveOwnerReconcilesUnrecordedPostAfterDatabaseRecoversWithoutResendingIt() {
+        preparePollingGate();
+        var owner = new Identity(workerId, workerIncarnation);
+        var posts = new AtomicInteger();
+        try (var worker = workerContext()) {
+            var dispatcher = gateDispatcher(owner, worker.getBean(OwnedExternalGateWorker.class));
+            when(transport.execute(any(), any())).thenAnswer(call -> {
+                var request = call.getArgument(0, ExternalGateHttpRequest.class);
+                if (request.method().equals("GET")) return new ExternalGateHttpResponse(404, Map.of(), "");
+                posts.incrementAndGet();
+                dispatcher.pollExternalGates(10);
+                assertThat(gateStatus()).isEqualTo("DISPATCHING");
+                doThrow(new TransientDataAccessResourceException("first write during DB outage"))
+                        .doThrow(new TransientDataAccessResourceException("second write during DB outage"))
+                        .doCallRealMethod().when(runs).findById(runId);
+                return new ExternalGateHttpResponse(201,
+                        Map.of("Location", "https://jenkins.example.test/queue/item/42"), "");
+            });
+
+            assertThatThrownBy(() -> dispatcher.pollExternalGates(10))
+                    .isInstanceOf(TransientDataAccessResourceException.class)
+                    .hasMessage("second write during DB outage");
+            assertThat(gateStatus()).isEqualTo("DISPATCHING");
+            assertThat(queue.findDispatchable(owner, runId)).isPresent();
+            dispatcher.pollExternalGates(10);
+            dispatcher.pollExternalGates(10);
+        }
+
+        assertThat(posts.get()).isEqualTo(1);
+        assertThat(gateStatus()).isEqualTo("DELIVERY_UNKNOWN");
+        assertThat(queue.findDispatchable(owner, runId)).isEmpty();
+        assertThat(jdbc.queryForObject("""
+                SELECT observation FROM external_gate_exchange WHERE execution_id=? AND exchange_type='TRIGGER'
+                """, String.class, gateId)).isEqualTo("DELIVERY_UNKNOWN");
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM audit_events WHERE run_id=? AND event_type='external_gate_delivery_unknown'
+                """, Integer.class, runId)).isEqualTo(1);
+        assertThat(gateTransactions.retryDispatch(gateId, "operator").getStatus().name())
+                .isEqualTo("DISPATCH_PENDING");
+    }
+
+    @Test
     void ambiguousPostIsNeverResentAndEventuallyTimesOutOnItsOwner() {
         preparePollingGate();
         var posts = new AtomicInteger();

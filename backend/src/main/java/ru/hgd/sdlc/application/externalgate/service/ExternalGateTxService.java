@@ -394,6 +394,16 @@ public class ExternalGateTxService {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
+    void recordAbandonedOwnedTrigger(UUID executionId, String reason) {
+        exchangeRepository.findByExecutionIdOrderBySequenceNoDesc(executionId).stream()
+                .filter(row -> "TRIGGER".equals(row.getExchangeType()))
+                .findFirst()
+                .filter(row -> "PENDING".equals(row.getObservation()))
+                .ifPresent(row -> recordOwnedTriggerResponse(executionId, row.getId(), null,
+                        "DELIVERY_UNKNOWN", "DELIVERY_UNKNOWN", reason, 0));
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
     void recordOwnedTriggerResponse(UUID executionId, UUID exchangeId, ExternalGateHttpResponse response,
             String observation, String errorCode, String message, long durationMs) {
         var exchange = exchangeRepository.findById(exchangeId)

@@ -47,6 +47,8 @@ public class OwnedExternalGateWorker {
             switch (candidate.action()) {
                 case APPLY_RESULT -> resolver.apply(work);
                 case TRIGGER -> trigger(work, candidate);
+                // The dispatcher reserves this Run until the triggering invocation returns.
+                case RECOVER_DISPATCH -> gates.recoverDispatch(work, candidate);
                 case POLL -> poll(work, candidate);
                 case TIMEOUT -> gates.timeout(work);
             }

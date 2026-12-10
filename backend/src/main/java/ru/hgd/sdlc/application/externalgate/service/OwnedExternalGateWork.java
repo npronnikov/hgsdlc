@@ -39,7 +39,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "hgsdlc.worker.schema-v2.enabled", havingValue = "true")
 public class OwnedExternalGateWork {
-    enum Action { APPLY_RESULT, TRIGGER, POLL, TIMEOUT }
+    enum Action { APPLY_RESULT, TRIGGER, RECOVER_DISPATCH, POLL, TIMEOUT }
     enum Delivery { ACCEPTED, DEFINITELY_UNSENT, UNKNOWN, REJECTED }
 
     record Candidate(RunEntity run, ExternalGateExecutionEntity gate, Action action) {}
@@ -84,7 +84,18 @@ public class OwnedExternalGateWork {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     boolean canDeliver(RunWork work, TriggerClaim claim) {
         var current = lockCurrent(work);
-        return sameTrigger(current, claim) && current.action() == null;
+        return sameTrigger(current, claim) && current.action() == Action.RECOVER_DISPATCH;
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    void recoverDispatch(RunWork work, Candidate expected) {
+        var current = lockCurrent(work);
+        if (!sameCandidate(current, expected) || current.action() != Action.RECOVER_DISPATCH) return;
+        String reason = "The owner did not record the trigger outcome";
+        var gate = current.gate();
+        transactions.recordAbandonedOwnedTrigger(gate.getId(), reason);
+        markDeliveryUnknown(work, gate, reason);
+        gates.save(gate);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -121,14 +132,7 @@ public class OwnedExternalGateWork {
                 gate.setStatus(ExternalGateExecutionStatus.DISPATCH_PENDING);
                 gate.setNextDispatchAt(now.plus(properties.getDispatchRetryDelay()));
             }
-            case UNKNOWN -> {
-                gate.setStatus(ExternalGateExecutionStatus.DELIVERY_UNKNOWN);
-                gate.setErrorCode("DELIVERY_UNKNOWN");
-                audit.appendAuditInCurrentTransaction(work.runId(), work.attemptId(), null,
-                        "external_gate_delivery_unknown", ActorType.SYSTEM, "runtime",
-                        json.mapOf("external_gate_id", gate.getId().toString(), "reason",
-                                ExternalGateRedactor.cap(ExternalGateRedactor.redactBody(observed.message()), 4096)));
-            }
+            case UNKNOWN -> markDeliveryUnknown(work, gate, observed.message());
             case REJECTED -> {
                 resolver.finishFailure(work, current.run(), gate, observed.code(), observed.message());
                 return;
@@ -184,6 +188,15 @@ public class OwnedExternalGateWork {
         return true;
     }
 
+    private void markDeliveryUnknown(RunWork work, ExternalGateExecutionEntity gate, String reason) {
+        gate.setStatus(ExternalGateExecutionStatus.DELIVERY_UNKNOWN);
+        gate.setErrorCode("DELIVERY_UNKNOWN");
+        audit.appendAuditInCurrentTransaction(work.runId(), work.attemptId(), null,
+                "external_gate_delivery_unknown", ActorType.SYSTEM, "runtime",
+                json.mapOf("external_gate_id", gate.getId().toString(), "reason",
+                        ExternalGateRedactor.cap(ExternalGateRedactor.redactBody(reason), 4096)));
+    }
+
     private Candidate lockCurrent(RunWork work) {
         if (work.attemptId() == null || !queue.lockForTransition(work, RunStatus.WAITING_EXTERNAL_GATE)
                 || queue.findOwnedRun(new Identity(work.workerId(), work.incarnationId()), work.runId())
@@ -207,6 +220,7 @@ public class OwnedExternalGateWork {
         if (inbox.findResult(gate.getId()).isPresent()) return Action.APPLY_RESULT;
         var now = inbox.databaseNow();
         if (!now.isBefore(gate.getDeadlineAt())) return Action.TIMEOUT;
+        if (gate.getStatus() == ExternalGateExecutionStatus.DISPATCHING) return Action.RECOVER_DISPATCH;
         if (gate.getStatus() == ExternalGateExecutionStatus.DISPATCH_PENDING && due(gate.getNextDispatchAt(), now)) {
             return Action.TRIGGER;
         }
