@@ -96,10 +96,8 @@ public final class WorkerWorkspaceLease implements AutoCloseable {
         }
         Path marker = workspaceBindingPath();
         if (expected == null) {
-            // A pre-binding registration can adopt its original volume, where the old runtime
-            // already created the launch store. Refuse an empty replacement before creating it.
-            if (registered && !Files.isDirectory(launchDirectory(), LinkOption.NOFOLLOW_LINKS)) {
-                throw new IOException("Registered worker workspace is missing its original launch store");
+            if (registered) {
+                throw new IOException("Existing worker requires a verified workspace binding");
             }
             if (Files.notExists(marker, LinkOption.NOFOLLOW_LINKS)) {
                 publishWorkspaceBinding(marker, UUID.randomUUID());

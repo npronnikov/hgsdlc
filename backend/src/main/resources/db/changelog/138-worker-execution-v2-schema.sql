@@ -125,3 +125,7 @@ CREATE INDEX idx_worker_metrics_worker_time ON worker_metric_samples(worker_id, 
 --changeset hgd:138-mark-worker-execution-v2-schema dbms:postgresql,h2 context:@worker-v2-schema
 INSERT INTO system_settings (setting_key, setting_value, updated_at, updated_by)
 VALUES ('_internal.worker_execution_v2_schema', '1', CURRENT_TIMESTAMP, 'system');
+
+--changeset hgd:138-mark-worker-execution-v2-compatibility dbms:postgresql,h2 context:@worker-v2-schema
+INSERT INTO system_settings (setting_key, setting_value, updated_at, updated_by)
+VALUES ('_internal.worker_execution_v2_compatibility', '1', CURRENT_TIMESTAMP, 'system');

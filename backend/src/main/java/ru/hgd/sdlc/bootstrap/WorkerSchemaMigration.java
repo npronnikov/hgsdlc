@@ -64,36 +64,48 @@ class WorkerSchemaMigration {
                     || set.getFilePath().endsWith("/141-worker-execution-v2-compatibility.sql"))) {
                 awaitingReceipt = true;
             }
-            // A pre-fix DB2 could leave this table committed without its history row.
-            if (!"138-create-workspace-cleanup-jobs".equals(set.getId()) || !hasExactCleanupTable()) {
+            // A pre-fix DB2 could commit its SQL and then lose the Liquibase history row.
+            boolean alreadyApplied = switch (set.getId()) {
+                case "138-create-workspace-cleanup-jobs" -> hasExactCleanupTable();
+                case "138-mark-worker-execution-v2-schema" -> schemaEffectExists("""
+                        SELECT EXISTS (SELECT 1 FROM system_settings
+                            WHERE setting_key='_internal.worker_execution_v2_schema'
+                                AND setting_value='1' AND updated_by='system')
+                        """);
+                default -> false;
+            };
+            if (!alreadyApplied) {
                 super.executeStatements(change, changelog, visitors);
             }
         }
 
         private boolean hasExactCleanupTable() throws DatabaseException {
+            return schemaEffectExists("""
+                    SELECT c.relkind='r' AND c.relpersistence='p' AND NOT c.relrowsecurity
+                        AND (SELECT array_agg(attname || ':' || format_type(atttypid, atttypmod) || ':'
+                                || attnotnull::text ORDER BY attnum)
+                             FROM pg_attribute WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped
+                                 AND NOT atthasdef) = ARRAY['worker_id:character varying(160):true',
+                                'target_kind:character varying(32):true', 'target_key:character varying(512):true',
+                                'path:text:true', 'last_error:text:false']
+                        AND (SELECT array_agg(pg_get_constraintdef(oid, true) ORDER BY contype, conname)
+                             FROM pg_constraint WHERE conrelid=c.oid AND convalidated) = ARRAY[
+                                'CHECK (length(target_key::text) > 0)',
+                                'CHECK (target_kind::text = ANY (ARRAY[''RUN''::character varying, ''BENCHMARK_EVIDENCE''::character varying, ''ASSISTANT_CONVERSATION''::character varying, ''CATALOG_MIRROR''::character varying]::text[]))',
+                                'FOREIGN KEY (worker_id) REFERENCES run_workers(worker_id)',
+                                'PRIMARY KEY (worker_id, target_kind, target_key)']
+                        AND (SELECT count(*) FROM pg_constraint WHERE conrelid=c.oid) = 4
+                        AND (SELECT count(*) FROM pg_attribute WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped) = 5
+                    FROM pg_class c WHERE c.oid=to_regclass('workspace_cleanup_jobs')
+                    """);
+        }
+
+        private boolean schemaEffectExists(String query) throws DatabaseException {
             var connection = ((JdbcConnection) getConnection()).getUnderlyingConnection();
-            try (var statement = connection.createStatement();
-                    var result = statement.executeQuery("""
-                            SELECT c.relkind='r' AND c.relpersistence='p' AND NOT c.relrowsecurity
-                                AND (SELECT array_agg(attname || ':' || format_type(atttypid, atttypmod) || ':'
-                                        || attnotnull::text ORDER BY attnum)
-                                     FROM pg_attribute WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped
-                                         AND NOT atthasdef) = ARRAY['worker_id:character varying(160):true',
-                                        'target_kind:character varying(32):true', 'target_key:character varying(512):true',
-                                        'path:text:true', 'last_error:text:false']
-                                AND (SELECT array_agg(pg_get_constraintdef(oid, true) ORDER BY contype, conname)
-                                     FROM pg_constraint WHERE conrelid=c.oid AND convalidated) = ARRAY[
-                                        'CHECK (length(target_key::text) > 0)',
-                                        'CHECK (target_kind::text = ANY (ARRAY[''RUN''::character varying, ''BENCHMARK_EVIDENCE''::character varying, ''ASSISTANT_CONVERSATION''::character varying, ''CATALOG_MIRROR''::character varying]::text[]))',
-                                        'FOREIGN KEY (worker_id) REFERENCES run_workers(worker_id)',
-                                        'PRIMARY KEY (worker_id, target_kind, target_key)']
-                                AND (SELECT count(*) FROM pg_constraint WHERE conrelid=c.oid) = 4
-                                AND (SELECT count(*) FROM pg_attribute WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped) = 5
-                            FROM pg_class c WHERE c.oid=to_regclass('workspace_cleanup_jobs')
-                            """)) {
+            try (var statement = connection.createStatement(); var result = statement.executeQuery(query)) {
                 return result.next() && result.getBoolean(1);
             } catch (SQLException failure) {
-                throw new DatabaseException("Could not verify the existing workspace cleanup table", failure);
+                throw new DatabaseException("Could not verify an existing worker schema change", failure);
             }
         }
 

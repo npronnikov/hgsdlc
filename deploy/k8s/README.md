@@ -33,6 +33,8 @@ kubectl --context "$ctx" -n "$ns" rollout status statefulset/postgres --timeout=
 
 Для `hgsdlc-worker-volume` используйте UUID из существующего `.hgsdlc-volume-id`. Для впервые подключаемого тома выделите UUID один раз. Несовпадение ID запрещает запуск worker. Worker также сверяет независимую привязку из реестра с файлом в `.hgsdlc-workers/`. При обновлении сохраняйте этот каталог вместе с workspace. Для базы с уже применённой схемой v2 повторите команду `worker-v2-schema` перед запуском новой сборки.
 
+При обновлении уже существующего worker с пустой `run_workers.workspace_binding_id` остановите worker и подтвердите исходный PVC по UID и PV. Создайте новый UUID и запишите его в `.hgsdlc-workers/<sha256-worker-id>/volume-binding` на подтверждённом томе. Убедитесь, что файл доступен UID 10001, сохраните его на диске и зафиксируйте тот же UUID в строке с точными `worker_id` и прежней `incarnation_id`, пока значение привязки пустое.
+
 ```bash
 : "${WORKSPACE_VOLUME_ID:?Укажите UUID тома}"
 kubectl --context "$ctx" -n "$ns" create configmap hgsdlc-worker-volume \
@@ -78,7 +80,7 @@ java -jar "$HGSDLC_JAR" --hgsdlc.schema-migrate-only=true --hgsdlc.schema-target
 java -jar "$HGSDLC_JAR" --hgsdlc.schema-migrate-only=true --hgsdlc.schema-target=worker-v2-schema
 ```
 
-В `system_settings` обе записи `_internal.worker_execution_v2_cutover` и `_internal.worker_execution_v2_schema` должны иметь значение `1` до допуска приложения.
+До допуска приложения в `system_settings` записи `_internal.worker_execution_v2_cutover`, `_internal.worker_execution_v2_schema` и `_internal.worker_execution_v2_compatibility` должны иметь значение `1`.
 
 ## Развернуть роли
 

@@ -49,6 +49,7 @@ class WorkerExecutionV2MigrationPostgresTest {
     private static final String SCHEMA_CONTEXT = "worker-v2-schema";
     private static final String CUTOVER_SETTING = "_internal.worker_execution_v2_cutover";
     private static final String SCHEMA_SETTING = "_internal.worker_execution_v2_schema";
+    private static final String COMPATIBILITY_SETTING = "_internal.worker_execution_v2_compatibility";
     private static final String CUTOVER_CHANGESET = "140-worker-execution-v2-cutover-postgresql";
     private static final String REVISION_SETTING = "_internal.settings_revision";
 
@@ -246,7 +247,8 @@ class WorkerExecutionV2MigrationPostgresTest {
         migrate(ds, V2, new Contexts(SCHEMA_CONTEXT));
         jdbc.execute("""
                 DELETE FROM databasechangelog WHERE author='hgd' AND id='138-create-workspace-cleanup-jobs';
-                DELETE FROM system_settings WHERE setting_key='_internal.worker_execution_v2_schema';
+                DELETE FROM system_settings WHERE setting_key='_internal.worker_execution_v2_compatibility';
+                DELETE FROM databasechangelog WHERE author='hgd' AND id='138-mark-worker-execution-v2-compatibility';
                 DELETE FROM databasechangelog WHERE author='hgd' AND id='138-mark-worker-execution-v2-schema';
                 ALTER TABLE workspace_cleanup_jobs DROP CONSTRAINT workspace_cleanup_jobs_target_key_check;
                 """);
@@ -255,7 +257,8 @@ class WorkerExecutionV2MigrationPostgresTest {
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM databasechangelog WHERE id='138-create-workspace-cleanup-jobs'
                 """, Integer.class)).isZero();
-        assertThat(setting(jdbc, SCHEMA_SETTING)).isEmpty();
+        assertThat(setting(jdbc, SCHEMA_SETTING)).containsExactly("1");
+        assertThat(setting(jdbc, COMPATIBILITY_SETTING)).isEmpty();
 
         jdbc.execute("""
                 ALTER TABLE workspace_cleanup_jobs ADD CONSTRAINT workspace_cleanup_jobs_target_key_check
@@ -416,8 +419,8 @@ class WorkerExecutionV2MigrationPostgresTest {
                 FROM run_schedules t ORDER BY 1
                 """, String.class));
         rows.put("system_settings", jdbc.queryForList("""
-                SELECT to_jsonb(t)::text FROM system_settings t WHERE setting_key NOT IN (?, ?) ORDER BY 1
-                """, String.class, CUTOVER_SETTING, SCHEMA_SETTING));
+                SELECT to_jsonb(t)::text FROM system_settings t WHERE setting_key NOT IN (?, ?, ?) ORDER BY 1
+                """, String.class, CUTOVER_SETTING, SCHEMA_SETTING, COMPATIBILITY_SETTING));
         return rows;
     }
 
@@ -473,6 +476,7 @@ class WorkerExecutionV2MigrationPostgresTest {
     }
 
     private void assertV2Schema(JdbcTemplate jdbc, String settingsRevision) {
+        assertThat(setting(jdbc, COMPATIBILITY_SETTING)).containsExactly("1");
         var expectedTables = new ArrayList<>(oldTableInventory());
         expectedTables.remove("server_metric_samples");
         expectedTables.add("worker_metric_samples");

@@ -57,10 +57,10 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
                 UPDATE run_workers SET incarnation_id = :incarnationId, endpoint_uri = :endpoint,
                     state = 'STARTING', last_heartbeat_at = clock_timestamp(), capacity = :capacity,
                     execution_profile_key = :profile, settings_applied_revision = -1, settings_apply_json = NULL,
-                    schedule_leader = false, workspace_binding_id = coalesce(workspace_binding_id, :workspaceBindingId)
+                    schedule_leader = false
                 WHERE worker_id = :workerId AND incarnation_id = :expectedIncarnationId
                     AND incarnation_id <> :incarnationId AND workspace_root = :workspaceRoot
-                    AND (workspace_binding_id IS NULL OR workspace_binding_id = :workspaceBindingId)
+                    AND workspace_binding_id IS NOT DISTINCT FROM :workspaceBindingId
                 """, parameters(registration).addValue("expectedIncarnationId", expectedIncarnationId)) == 1;
     }
 

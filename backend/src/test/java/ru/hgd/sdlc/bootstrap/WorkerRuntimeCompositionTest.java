@@ -181,6 +181,7 @@ class WorkerRuntimeCompositionTest {
         Files.writeString(volume.resolve(".hgsdlc-volume-id"), UUID.randomUUID().toString());
         new ApplicationContextRunner().withUserConfiguration(WorkerProcessConfiguration.class)
                 .withBean(ObjectMapper.class, ObjectMapper::new)
+                .withBean(WorkerRegistryRepository.class, () -> mock(WorkerRegistryRepository.class))
                 .withPropertyValues("hgsdlc.application.role=worker", "hgsdlc.worker.enabled=true",
                         "hgsdlc.worker.id=worker-0", "hgsdlc.worker.workspace-root=" + volume,
                         "hgsdlc.worker.workspace-volume-id=" + UUID.randomUUID(),
@@ -201,6 +202,7 @@ class WorkerRuntimeCompositionTest {
 
         new ApplicationContextRunner().withUserConfiguration(WorkerProcessConfiguration.class)
                 .withBean(ObjectMapper.class, ObjectMapper::new)
+                .withBean(WorkerRegistryRepository.class, () -> mock(WorkerRegistryRepository.class))
                 .withPropertyValues("hgsdlc.application.role=worker", "hgsdlc.worker.enabled=true",
                         "hgsdlc.worker.id=worker-0", "hgsdlc.worker.workspace-root=" + volume,
                         "hgsdlc.worker.workspace-volume-id=" + volumeId,

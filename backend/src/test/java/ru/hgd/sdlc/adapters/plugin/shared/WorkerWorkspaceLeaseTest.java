@@ -72,6 +72,8 @@ class WorkerWorkspaceLeaseTest {
         Files.writeString(mount.resolve(".hgsdlc-volume-id"), volumeId.toString());
         try (var replacement = WorkerWorkspaceLease.acquire(mount, volumeId, "worker-0")) {
             assertThrows(IOException.class, () -> replacement.bindWorkspace(binding, true));
+            Files.createDirectory(replacement.launchDirectory());
+            // Even the launch directory left by a failed older startup is not a trusted binding.
             assertThrows(IOException.class, () -> replacement.bindWorkspace(null, true));
         }
     }
