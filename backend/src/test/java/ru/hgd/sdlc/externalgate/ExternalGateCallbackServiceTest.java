@@ -3,6 +3,8 @@ package ru.hgd.sdlc.externalgate;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.util.TestPropertyValues;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort;
@@ -97,6 +99,23 @@ class ExternalGateCallbackServiceTest {
         var accepted = service.accept("jenkins", header(), "evt", body());
         assertThat(accepted.result()).isEqualTo(ExternalGateCallbackService.AcceptResult.ACCEPTED);
         verify(resolutions).resolveTerminal(eq(gateId), any(), eq("CALLBACK"), any());
+    }
+
+    @Test
+    void apiWithNoDurableCallbackStorageRejectsBeforeJournalingOrApplying() {
+        when(provider.parseCallback(any(), any(), any())).thenReturn(new ExternalGateProviderPort.CallbackTerminal(
+                new ExternalGateProviderPort.TerminalResult(
+                        ExternalGateProviderPort.GateOutcome.SUCCESS, "SUCCESS", 1, null)));
+        try (var context = new AnnotationConfigApplicationContext()) {
+            TestPropertyValues.of("hgsdlc.application.role=api").applyTo(context);
+            context.registerBean(ExternalGateCallbackService.class, () -> service);
+            context.refresh();
+            rejectedWith(503, () -> context.getBean(ExternalGateCallbackService.class)
+                    .accept("jenkins", header(), "provider", body()));
+            rejectedWith(503, () -> context.getBean(ExternalGateCallbackService.class)
+                    .acceptGeneric(runId, gateId, header(), "generic", "success", null, "{\"status\":\"success\"}"));
+            verify(tx, never()).appendExchange(any());
+        }
     }
 
     @Test

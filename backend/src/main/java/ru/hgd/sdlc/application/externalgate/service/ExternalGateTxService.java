@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.externalgate.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -12,6 +13,7 @@ import ru.hgd.sdlc.application.externalgate.config.ExternalGateProperties;
 import ru.hgd.sdlc.application.externalgate.port.ExternalGateProviderPort.ProviderConfig;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExchangeRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateExecutionRepository;
+import ru.hgd.sdlc.application.externalgate.port.out.OwnedExternalGateCallbackRepository;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -46,6 +48,12 @@ public class ExternalGateTxService {
     private final ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher hookDispatcher;
     private final ObjectMapper objectMapper;
     private final ExternalGateProperties properties;
+    private OwnedExternalGateCallbackRepository ownedCallbacks;
+
+    @Autowired(required = false)
+    void configureOwnedCallbacks(OwnedExternalGateCallbackRepository ownedCallbacks) {
+        this.ownedCallbacks = ownedCallbacks;
+    }
 
     public ExternalGateTxService(
             ExternalGateExecutionRepository executionRepository,
@@ -227,8 +235,9 @@ public class ExternalGateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean beginDispatch(UUID executionId) {
-        ExternalGateExecutionEntity execution = requireExecution(executionId);
-        if (execution.getStatus() != ExternalGateExecutionStatus.DISPATCH_PENDING) {
+        var execution = ownedCallbacks == null ? requireExecution(executionId) : lockCompetingResolution(executionId);
+        if (execution == null || hasAcceptedCallback(executionId)
+                || execution.getStatus() != ExternalGateExecutionStatus.DISPATCH_PENDING) {
             return false;
         }
         execution.setStatus(ExternalGateExecutionStatus.DISPATCHING);
@@ -279,8 +288,11 @@ public class ExternalGateTxService {
      * заявляется тоже — техническая ошибка может случиться ещё на триггере. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<ExternalGateExecutionEntity> claimForResolving(UUID executionId) {
-        ExternalGateExecutionEntity execution = executionRepository.findByIdForUpdate(executionId).orElse(null);
-        if (execution == null) {
+        return claimForResolving(lockCompetingResolution(executionId));
+    }
+
+    private Optional<ExternalGateExecutionEntity> claimForResolving(ExternalGateExecutionEntity execution) {
+        if (execution == null || hasAcceptedCallback(execution.getId())) {
             return Optional.empty();
         }
         if (execution.getStatus() != ExternalGateExecutionStatus.WAITING
@@ -295,12 +307,42 @@ public class ExternalGateTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public Optional<ExternalGateExecutionEntity> claimForTerminal(UUID executionId, UUID terminalExchangeId) {
-        var execution = executionRepository.findByIdForUpdate(executionId).orElse(null);
-        if (execution == null || (execution.getDeadlineAt() != null
-                && !Instant.now().isBefore(execution.getDeadlineAt()))) return Optional.empty();
-        var claimed = claimForResolving(executionId);
+        var execution = lockCompetingResolution(executionId);
+        if (execution == null) return Optional.empty();
+        var now = ownedCallbacks == null ? Instant.now() : ownedCallbacks.databaseNow();
+        if (execution.getDeadlineAt() != null && !now.isBefore(execution.getDeadlineAt())) return Optional.empty();
+        var claimed = claimForResolving(execution);
         claimed.ifPresent(value -> value.setTerminalExchangeId(terminalExchangeId));
         return claimed;
+    }
+
+    private ExternalGateExecutionEntity lockCompetingResolution(UUID executionId) {
+        if (ownedCallbacks == null) return executionRepository.findByIdForUpdate(executionId).orElse(null);
+        var runId = ownedCallbacks.findRunId(executionId).orElse(null);
+        if (runId == null || runRepository.findByIdForUpdate(runId).isEmpty()) return null;
+        return executionRepository.findByIdForUpdate(executionId)
+                .filter(execution -> runId.equals(execution.getRunId())).orElse(null);
+    }
+
+    private boolean hasAcceptedCallback(UUID executionId) {
+        return ownedCallbacks != null && ownedCallbacks.findResult(executionId).isPresent();
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void completeOwnedCallback(ExternalGateExecutionEntity execution, String route, String summary, String errorCode) {
+        execution.setStatus(errorCode == null ? ExternalGateExecutionStatus.RESOLVED : ExternalGateExecutionStatus.FAILED);
+        execution.setRoute(errorCode == null ? route : null);
+        execution.setStepSummaryJson(summary);
+        execution.setErrorCode(errorCode);
+        execution.setFinishedAt(ownedCallbacks.databaseNow());
+        execution.setNextPollAt(null);
+        execution.setNextDispatchAt(null);
+        var saved = executionRepository.save(execution);
+        pruneRetention(saved);
+        if (errorCode == null) {
+            hookDispatcher.dispatch(execution.getRunId(),
+                    ru.hgd.sdlc.domain.webhook.WebhookEvent.EXTERNAL_GATE_RESOLVED);
+        }
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -352,7 +394,10 @@ public class ExternalGateTxService {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public ExternalGateExecutionEntity retryDispatch(UUID executionId, String actorId) {
-        ExternalGateExecutionEntity execution = requireExecution(executionId);
+        var execution = ownedCallbacks == null ? requireExecution(executionId) : lockCompetingResolution(executionId);
+        if (execution == null || hasAcceptedCallback(executionId)) {
+            throw new ru.hgd.sdlc.domain.shared.ValidationException("External Gate cannot be dispatched after its callback");
+        }
         if (execution.getStatus() != ExternalGateExecutionStatus.DELIVERY_UNKNOWN
                 && execution.getStatus() != ExternalGateExecutionStatus.DISPATCH_PENDING) {
             throw new ru.hgd.sdlc.domain.shared.ValidationException(

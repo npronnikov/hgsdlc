@@ -152,15 +152,7 @@ public class ExternalGateResolutionService {
             FlowModel flowModel = parseFlowSnapshot(run);
             NodeModel node = requireNode(flowModel, execution.getNodeId());
 
-            ExternalGateProviderPort provider = providerRegistry.require(execution.getProviderType());
-            ExternalGateProviderPort.ProviderConfig config = provider.parseAndValidate(
-                    bindingConfigYaml(execution));
-            String secret = resolveSecret(execution);
-
-            Map<String, ExternalGateProviderPort.ExternalGateHttpResponse> evidence = collectEvidence(
-                    provider, config, secret, execution, terminal);
-            ExternalGateProviderPort.GateDecision decision =
-                    provider.buildDecision(config, terminal, evidence);
+            var decision = prepareTerminalDecision(execution, terminal);
 
             String handlerName = decision.outcome() == ExternalGateProviderPort.GateOutcome.SUCCESS
                     ? TransitionName.ON_SUCCESS : TransitionName.ON_REWORK;
@@ -491,6 +483,14 @@ public class ExternalGateResolutionService {
         }
     }
 
+    ExternalGateProviderPort.GateDecision prepareTerminalDecision(ExternalGateExecutionEntity execution,
+            ExternalGateProviderPort.TerminalResult terminal) {
+        var provider = providerRegistry.require(execution.getProviderType());
+        var config = provider.parseAndValidate(bindingConfigYaml(execution));
+        var evidence = collectEvidence(provider, config, resolveSecret(execution), execution, terminal);
+        return provider.buildDecision(config, terminal, evidence);
+    }
+
     private Map<String, ExternalGateProviderPort.ExternalGateHttpResponse> collectEvidence(
             ExternalGateProviderPort provider,
             ExternalGateProviderPort.ProviderConfig config,
@@ -567,7 +567,7 @@ public class ExternalGateResolutionService {
         return url.contains("testReport") ? "EVIDENCE_TEST_REPORT" : "EVIDENCE_CONSOLE";
     }
 
-    private String buildStepSummary(
+    String buildStepSummary(
             ExternalGateExecutionEntity execution,
             NodeModel node,
             String route,

@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.externalgate.service;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -8,6 +9,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateDispatchRecoveryRepository;
 import ru.hgd.sdlc.application.externalgate.port.out.ExternalGateDispatchRecoveryRepository.InterruptedDispatch;
+import ru.hgd.sdlc.application.externalgate.port.out.OwnedExternalGateCallbackRepository;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
@@ -24,6 +26,12 @@ public class ExternalGateDispatchRecovery {
     private final RunWorkerQueueRepository queue;
     private final AuditTxService audit;
     private final TransactionTemplate recoveryTransaction;
+    private OwnedExternalGateCallbackRepository callbacks;
+
+    @Autowired(required = false)
+    void configureOwnedCallbacks(OwnedExternalGateCallbackRepository callbacks) {
+        this.callbacks = callbacks;
+    }
 
     public ExternalGateDispatchRecovery(ExternalGateDispatchRecoveryRepository dispatches,
             RunWorkerQueueRepository queue, AuditTxService audit, PlatformTransactionManager transactions) {
@@ -55,6 +63,9 @@ public class ExternalGateDispatchRecovery {
         var fence = interrupted.fence();
         if (!queue.lockForStartupTransition(fence, RunStatus.WAITING_EXTERNAL_GATE)) {
             return false;
+        }
+        if (callbacks != null && callbacks.findResult(interrupted.executionId()).isPresent()) {
+            return true;
         }
         if (dispatches.markDeliveryUnknown(interrupted)) {
             audit.appendAuditInCurrentTransaction(fence.runId(), fence.attemptId(), null,

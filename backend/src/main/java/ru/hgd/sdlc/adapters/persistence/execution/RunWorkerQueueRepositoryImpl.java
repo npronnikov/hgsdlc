@@ -39,9 +39,20 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
              LIMIT 1)
             """;
 
+    private static final String CALLBACK_READY = """
+            r.status = 'WAITING_EXTERNAL_GATE' AND r.cleared_at IS NULL AND EXISTS (
+                SELECT 1 FROM external_gate_execution g
+                WHERE g.run_id = r.id AND g.node_id = r.current_node_id
+                  AND g.debug_continuation_epoch = r.debug_continuation_epoch
+                  AND g.node_execution_id = %s
+                  AND g.callback_result_json IS NOT NULL AND g.terminal_exchange_id IS NOT NULL
+                  AND g.status IN ('DISPATCH_PENDING', 'DISPATCHING', 'WAITING', 'DELIVERY_UNKNOWN', 'RESOLVING')
+            )
+            """.formatted(CURRENT_ATTEMPT);
+
     private final NamedParameterJdbcTemplate jdbc;
     private final WorkerRegistryRepository registry;
-    private final boolean benchmarkOwnerPreparation;
+    private final boolean schemaV2Enabled;
 
     public RunWorkerQueueRepositoryImpl(NamedParameterJdbcTemplate jdbc, WorkerRegistryRepository registry) {
         this(jdbc, registry, false);
@@ -49,10 +60,10 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
 
     @Autowired
     public RunWorkerQueueRepositoryImpl(NamedParameterJdbcTemplate jdbc, WorkerRegistryRepository registry,
-            @Value("${hgsdlc.worker.schema-v2.enabled:false}") boolean benchmarkOwnerPreparation) {
+            @Value("${hgsdlc.worker.schema-v2.enabled:false}") boolean schemaV2Enabled) {
         this.jdbc = jdbc;
         this.registry = registry;
-        this.benchmarkOwnerPreparation = benchmarkOwnerPreparation;
+        this.schemaV2Enabled = schemaV2Enabled;
     }
 
     @Override
@@ -80,9 +91,9 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
                 WHERE r.id = :runId AND r.worker_id = :workerId AND w.incarnation_id = :incarnationId
                     AND w.state IN ('READY', 'DRAINING')
                     AND (NOT :dispatchOnly OR r.status = 'STOPPING' OR (%s))
-                """.formatted(CURRENT_ATTEMPT, READY),
+                """.formatted(CURRENT_ATTEMPT, dispatchReady()),
                 Map.of("runId", runId, "workerId", owner.workerId(), "incarnationId", owner.incarnationId(),
-                        "dispatchOnly", dispatchOnly, "benchmarkOwnerPreparation", benchmarkOwnerPreparation),
+                        "dispatchOnly", dispatchOnly, "benchmarkOwnerPreparation", schemaV2Enabled),
                 (row, index) -> new OwnedRun(
                         new RunWork(runId, owner.workerId(), owner.incarnationId(), row.getLong("resource_version"),
                                 row.getString("current_node_id"), row.getObject("attempt_id", UUID.class)),
@@ -199,7 +210,7 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
             throw new IllegalArgumentException("Run queue page size must be positive");
         }
         var parameters = new MapSqlParameterSource("workerId", workerId).addValue("limit", limit)
-                .addValue("benchmarkOwnerPreparation", benchmarkOwnerPreparation);
+                .addValue("benchmarkOwnerPreparation", schemaV2Enabled);
         String cursorFilter = "";
         if (after != null) {
             cursorFilter = "WHERE (priority, created_at, id) > (:afterPriority, :afterCreatedAt, :afterId)";
@@ -214,16 +225,20 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
                         WHEN launch_source = 'BENCHMARK' THEN 2
                         ELSE 1
                     END AS priority
-                    FROM runs
+                    FROM runs r
                     WHERE worker_id = :workerId AND (status = 'STOPPING' OR (%s))
                 )
                 SELECT id, created_at, priority FROM due
                 %s
                 ORDER BY priority, created_at, id
                 LIMIT :limit
-                """.formatted(READY, cursorFilter), parameters, (row, index) -> new DueRun(
+                """.formatted(dispatchReady(), cursorFilter), parameters, (row, index) -> new DueRun(
                 row.getObject("id", UUID.class), row.getObject("created_at", OffsetDateTime.class).toInstant(),
                 row.getInt("priority")));
+    }
+
+    private String dispatchReady() {
+        return schemaV2Enabled ? "(" + READY + ") OR (" + CALLBACK_READY + ")" : READY;
     }
 
     @Override
@@ -236,7 +251,7 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
                 FROM runs
                 WHERE worker_id IN (:workerIds) AND %s
                 GROUP BY worker_id
-                """.formatted(READY), Map.of("workerIds", workerIds, "benchmarkOwnerPreparation", benchmarkOwnerPreparation),
+                """.formatted(READY), Map.of("workerIds", workerIds, "benchmarkOwnerPreparation", schemaV2Enabled),
                 (row, index) -> Map.entry(row.getString("worker_id"), row.getLong("ready_count")))
                 .stream().collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
     }

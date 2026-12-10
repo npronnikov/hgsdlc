@@ -17,7 +17,7 @@ public interface RunWorkerQueueRepository {
     record OwnedRun(RunWork fence, RunStatus status) {}
 
     record DispatchableRun(RunWork fence, Stage stage) {
-        public enum Stage { CREATED, QUEUED, WAITING_PUBLISH, STOPPING }
+        public enum Stage { CREATED, QUEUED, WAITING_PUBLISH, WAITING_EXTERNAL_GATE, STOPPING }
     }
 
     Optional<String> findOwner(UUID runId);

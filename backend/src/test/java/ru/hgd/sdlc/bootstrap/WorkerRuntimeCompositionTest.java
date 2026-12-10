@@ -3,6 +3,7 @@ package ru.hgd.sdlc.bootstrap;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import ru.hgd.sdlc.adapters.plugin.shared.ExitEvidence;
 import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicket;
@@ -29,6 +30,7 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateCallbackResolver;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
@@ -100,10 +102,14 @@ class WorkerRuntimeCompositionTest {
             var publish = mock(RunPublishService.class);
             var acp = mock(AcpProcessLifecyclePort.class);
             var stops = mock(OwnedRunStopService.class);
+            var callbacks = mock(OwnedExternalGateCallbackResolver.class);
+            var runtimeBeans = new DefaultListableBeanFactory();
+            runtimeBeans.registerSingleton("callbacks", callbacks);
+            var callbacksProvider = runtimeBeans.getBeanProvider(OwnedExternalGateCallbackResolver.class);
             var activities = new WorkerProcessConfiguration().workerRunActivities(processes);
             assertThat(activities).isSameAs(processes.activities());
             var dispatcher = wiring.ownedRunDispatcher(session, queue, tasks::add, processes, workspace, steps,
-                    acpStart, clarification, publish, acp, stops, controls, activities);
+                    acpStart, clarification, publish, acp, stops, controls, activities, callbacksProvider);
             var created = dispatch(identity, queue, Stage.CREATED);
 
             lifecycle.run(null);
@@ -123,13 +129,15 @@ class WorkerRuntimeCompositionTest {
 
             var queued = dispatch(identity, queue, Stage.QUEUED);
             var publishing = dispatch(identity, queue, Stage.WAITING_PUBLISH);
-            for (RunWork work : new RunWork[] {created, queued, publishing}) {
+            var callback = dispatch(identity, queue, Stage.WAITING_EXTERNAL_GATE);
+            for (RunWork work : new RunWork[] {created, queued, publishing, callback}) {
                 dispatcher.wake(work.runId());
                 tasks.remove().run();
             }
             verify(workspace).prepare(created);
             verify(steps).processOwnedExecutionStep(queued, acpStart, clarification);
             verify(publish).publishOwned(publishing);
+            verify(callbacks).apply(callback);
 
             var stopping = dispatch(identity, queue, Stage.STOPPING);
             when(queue.findOwnedRun(identity, stopping.runId())).thenReturn(Optional.of(

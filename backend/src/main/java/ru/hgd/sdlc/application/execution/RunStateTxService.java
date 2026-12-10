@@ -726,6 +726,46 @@ public class RunStateTxService {
         return true;
     }
 
+    /** Applies a claimed callback in the caller's fenced external gate transaction. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean completeOwnedExternalGate(RunEntity run, RunWork work, String route, String targetNodeId,
+            String summary, String errorCode, String errorMessage, RevisitDecision revisit,
+            RevisitWorkspaceService.PreparedRevisit prepared) {
+        var source = getNodeExecution(work.runId(), work.attemptId());
+        if (run.getStatus() != RunStatus.WAITING_EXTERNAL_GATE
+                || source.getStatus() != NodeExecutionStatus.WAITING_EXTERNAL_GATE
+                || !NodeKind.EXTERNAL_GATE.equals(source.getNodeKind())) {
+            return false;
+        }
+        if (errorCode != null) {
+            var payload = recordOwnedAttemptFailure(source, errorCode, errorMessage,
+                    "external_gate_technical_failure", Map.of());
+            if (targetNodeId == null) {
+                recordRunFailure(run, source.getId(), null, errorCode, errorMessage, Map.of());
+            } else {
+                payload.put("failed_node_id", source.getNodeId());
+                moveToNode(run, source.getId(), null, targetNodeId, TransitionName.IMPLICIT_FAILURE, payload,
+                        RunStatus.QUEUED);
+            }
+            return true;
+        }
+        if (revisit != null) {
+            validateAndExcludeReworkSelection(run.getId(), targetNodeId, source.getId(), prepared.selection(),
+                    prepared.preAttemptSha(), prepared.checkpointRef());
+        }
+        markOwnedAttemptSucceeded(source, summary);
+        if (revisit == null) {
+            moveToNode(run, source.getId(), null, targetNodeId, route, Map.of(), RunStatus.QUEUED);
+        } else {
+            applyPreparedRevisit(run, source.getId(), null, targetNodeId, route, revisit.keepChanges(),
+                    prepared.preAttemptSha(), prepared.checkpointRef(), prepared.selection(),
+                    jsonPayloads.mapOf("source_node_id", source.getNodeId(), "session_policy",
+                            revisit.sessionPolicy() == null ? null : revisit.sessionPolicy().apiValue()),
+                    RunStatus.QUEUED);
+        }
+        return true;
+    }
+
     /** Persists a final attempt failure after the caller has resolved its retry policy. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean recordOwnedNodeFailure(RunWork work, String errorCode, String message,
