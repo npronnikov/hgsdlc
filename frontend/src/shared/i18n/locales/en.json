@@ -2851,6 +2851,9 @@
       "samplingIntervalSecondsHint": "How often CPU and RAM are sampled, in seconds",
       "retentionDays": "Metrics retention",
       "retentionDaysHint": "How many days server metric samples are kept; older ones are deleted",
+      "noWorkers": "No workers registered",
+      "workersFailed": "Failed to load workers",
+      "workerOffline": "Worker offline",
       "staleData": "Data may be outdated"
     },
     "unitBytes": "B",

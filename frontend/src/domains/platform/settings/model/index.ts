@@ -30,6 +30,8 @@ export type {
   ServerStateSettings,
   ServerMetricSample,
   ServerStateMetrics,
+  ServerStateWorker,
+  ServerStateWorkers,
 } from './types';
 
 export * from './serverStateWindow';

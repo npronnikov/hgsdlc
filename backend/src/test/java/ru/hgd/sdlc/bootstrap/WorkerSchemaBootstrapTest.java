@@ -86,20 +86,23 @@ class WorkerSchemaBootstrapTest {
             seedCutover(jdbc);
             apply(dataSource, "138-worker-execution-v2-schema.sql", "worker-v2-schema");
             UUID sample = UUID.randomUUID();
-            OffsetDateTime captured = OffsetDateTime.now();
+            OffsetDateTime captured = OffsetDateTime.now().withNano(0);
+            UUID incarnation = UUID.randomUUID();
             jdbc.update("""
                     INSERT INTO worker_metric_samples(id,captured_at,mem_used_bytes,mem_total_bytes,worker_id,incarnation_id)
                     VALUES (?, ?, 13, 30, 'worker-1', ?)
-                    """, sample, captured, UUID.randomUUID());
+                    """, sample, captured, incarnation);
 
             try (var context = new SpringApplicationBuilder(HgdSdlcApplication.class).profiles("test")
                     .run("--server.port=0", "--hgsdlc.application.role=api", "--hgsdlc.worker.enabled=true",
                             "--hgsdlc.worker.schema-v2.enabled=true", "--hgsdlc.worker.execution-profile-key=local",
                             "--spring.datasource.url=" + url)) {
                 var metrics = context.getBean(ServerMetricSampleRepository.class);
-                assertThat(metrics.findByCapturedAtBetweenOrderByCapturedAtAsc(
-                        captured.toInstant().minusSeconds(1), captured.toInstant().plusSeconds(1), 10))
-                        .extracting(ServerMetricSampleEntity::getId).containsExactly(sample);
+                var history = metrics.findHistory("worker-1",
+                        captured.toInstant().minusSeconds(1), captured.toInstant().plusSeconds(1), 10);
+                assertThat(history.workerId()).isEqualTo("worker-1");
+                assertThat(history.latest().incarnationId()).isEqualTo(incarnation);
+                assertThat(history.samples()).containsExactly(history.latest());
                 metrics.save(ServerMetricSampleEntity.builder().id(UUID.randomUUID()).capturedAt(Instant.now()).build());
                 assertThat(jdbc.queryForObject("SELECT count(*) FROM worker_metric_samples", Integer.class)).isEqualTo(1);
             }

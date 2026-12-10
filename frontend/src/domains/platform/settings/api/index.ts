@@ -26,4 +26,5 @@ export {
   purgeRunsBefore,
   updateServerStateSettings,
   getServerStateMetrics,
+  getServerStateWorkers,
 } from './settingsApi';

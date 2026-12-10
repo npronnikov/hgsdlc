@@ -9,8 +9,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { message, useRunPolling } from '@shared/index';
-import { getRuntimeSettings, getServerStateMetrics } from '../api';
-import type { ServerMetricSample } from '../model';
+import { getRuntimeSettings, getServerStateMetrics, getServerStateWorkers } from '../api';
+import type { ServerMetricSample, ServerStateMetrics, ServerStateWorker, ServerStateWorkers } from '../model';
 import {
   deriveLatest,
   windowBounds,
@@ -21,8 +21,15 @@ import {
 
 const DEFAULT_INTERVAL_SECONDS = 10;
 const STALE_AFTER_INTERVALS = 2;
+const WORKER_REFRESH_MS = 15_000;
+const NO_SAMPLES: ServerMetricSample[] = [];
 
 export interface UseServerStateMetricsResult {
+  workers: ServerStateWorker[];
+  workerSelectionRequired: boolean;
+  workerDiscoveryFailed: boolean;
+  selectedWorker: ServerStateWorker | undefined;
+  selectWorker: (workerId: string) => void;
   windowMinutes: ServerStateWindowMinutes;
   setWindowMinutes: (minutes: ServerStateWindowMinutes) => void;
   stepsBack: number;
@@ -45,7 +52,15 @@ export function useServerStateMetrics(readOnly = false): UseServerStateMetricsRe
   const [windowMinutes, setWindowMinutesState] = useState<ServerStateWindowMinutes>(60);
   const [stepsBack, setStepsBack] = useState(0);
   const [bounds, setBounds] = useState<ServerStateWindowBounds>(() => windowBounds(Date.now(), 60, 0));
-  const [samples, setSamples] = useState<ServerMetricSample[]>([]);
+  const [directory, setDirectory] = useState<ServerStateWorkers>();
+  const [workerDiscoveryFailed, setWorkerDiscoveryFailed] = useState(false);
+  const [workerChoice, setWorkerChoice] = useState<string>();
+  const [snapshot, setSnapshot] = useState<{ workerId: string | undefined; data: ServerStateMetrics }>();
+  const selectedWorker = directory?.workers.find((worker) => worker.worker_id === workerChoice)
+    ?? directory?.workers[0];
+  const workerId = selectedWorker?.worker_id;
+  const workerSelectionRequired = directory?.selection_required ?? false;
+  const canLoad = !readOnly && directory != null && (!workerSelectionRequired || workerId != null);
   const [intervalSeconds, setIntervalSeconds] = useState(DEFAULT_INTERVAL_SECONDS);
   const [stale, setStale] = useState(false);
   const reqSeq = useRef(0);
@@ -76,6 +91,22 @@ export function useServerStateMetrics(readOnly = false): UseServerStateMetricsRe
     void refreshInterval();
   }, [refreshInterval]);
 
+  useRunPolling(
+    async (signal) => {
+      try {
+        const data = await getServerStateWorkers(signal);
+        if (!signal.aborted) {
+          setDirectory(data);
+          setWorkerDiscoveryFailed(false);
+        }
+      } catch {
+        if (!signal.aborted) setWorkerDiscoveryFailed(true);
+      }
+    },
+    [],
+    { enabled: !readOnly && (directory == null || workerSelectionRequired), intervalMs: WORKER_REFRESH_MS },
+  );
+
   const loadOnce = useCallback(
     async (signal?: AbortSignal, silent = false): Promise<void> => {
       const seq = ++reqSeq.current;
@@ -85,16 +116,17 @@ export function useServerStateMetrics(readOnly = false): UseServerStateMetricsRe
           new Date(nextBounds.from).toISOString(),
           new Date(nextBounds.to).toISOString(),
           signal,
+          workerId,
         );
         // поздно резолвившийся запрос не должен перезатирать более свежее окно
-        if (reqSeq.current === seq) {
-          setSamples(Array.isArray(data?.samples) ? data.samples : []);
+        if (!signal?.aborted && reqSeq.current === seq) {
+          setSnapshot({ workerId, data });
           setBounds(nextBounds);
           lastSuccessAt.current = Date.now();
           setStale(false);
         }
       } catch (err) {
-        if (reqSeq.current === seq) {
+        if (!signal?.aborted && reqSeq.current === seq) {
           // живой тик молчит (без тостов), но затянувшийся сбой помечаем устареванием
           const last = lastSuccessAt.current;
           if (last != null) {
@@ -106,21 +138,23 @@ export function useServerStateMetrics(readOnly = false): UseServerStateMetricsRe
         }
       }
     },
-    [t],
+    [t, workerId],
   );
 
   // Разовая загрузка исторического окна: poll на нём выключен
   useEffect(() => {
-    if (readOnly || stepsBack === 0) return;
-    void loadOnce(undefined, false);
-  }, [loadOnce, readOnly, stepsBack, windowMinutes]);
+    if (!canLoad || stepsBack === 0) return;
+    const controller = new AbortController();
+    void loadOnce(controller.signal, false);
+    return () => controller.abort();
+  }, [canLoad, loadOnce, stepsBack, windowMinutes]);
 
   useRunPolling(
     (signal) => loadOnce(signal, true),
-    [windowMinutes, stepsBack],
+    [windowMinutes, stepsBack, workerId],
     {
       intervalMs: intervalSeconds * 1000,
-      enabled: !readOnly && stepsBack === 0,
+      enabled: canLoad && stepsBack === 0,
       pauseWhenHidden: true,
     },
   );
@@ -139,9 +173,30 @@ export function useServerStateMetrics(readOnly = false): UseServerStateMetricsRe
     setStepsBack((prev) => Math.max(0, prev - 1));
   }, []);
 
-  const latest = useMemo(() => deriveLatest(samples), [samples]);
+  const selectWorker = useCallback((nextWorkerId: string) => {
+    if (nextWorkerId === workerId) return;
+    reqSeq.current += 1;
+    lastSuccessAt.current = null;
+    setWorkerChoice(nextWorkerId);
+    setSnapshot(undefined);
+    setStale(false);
+    setStepsBack(0);
+    setBounds(windowBounds(Date.now(), windowMinutesRef.current, 0));
+  }, [workerId]);
+
+  const data = snapshot?.workerId === workerId ? snapshot?.data : undefined;
+  const samples = data?.samples ?? NO_SAMPLES;
+  const latest = useMemo(
+    () => deriveLatest(stepsBack === 0 && data?.latest ? [data.latest] : samples),
+    [data, samples, stepsBack],
+  );
 
   return {
+    workers: directory?.workers ?? [],
+    workerSelectionRequired,
+    workerDiscoveryFailed,
+    selectedWorker,
+    selectWorker,
     windowMinutes,
     setWindowMinutes,
     stepsBack,

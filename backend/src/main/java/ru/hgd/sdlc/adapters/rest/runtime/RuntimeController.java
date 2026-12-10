@@ -35,6 +35,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
+import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Sample;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -383,23 +384,33 @@ public class RuntimeController {
         );
     }
 
+    @GetMapping("/runtime/server-state/workers")
+    public ServerStateWorkersResponse getServerStateWorkers(@AuthenticationPrincipal User user) {
+        authorizationService.requireSettingsView(user);
+        return new ServerStateWorkersResponse(serverMetricSamplerService.workerScoped(),
+                serverMetricSamplerService.findWorkers().stream()
+                        .map(worker -> new ServerStateWorkerResponse(worker.workerId(), worker.incarnationId(), worker.online()))
+                        .toList());
+    }
+
     @GetMapping("/runtime/server-state/metrics")
     public ServerStateMetricsResponse getServerStateMetrics(
             @RequestParam("from") Instant from,
             @RequestParam("to") Instant to,
+            @RequestParam(name = "worker_id", required = false) String workerId,
             @AuthenticationPrincipal User user
     ) {
         authorizationService.requireSettingsView(user);
+        var history = serverMetricSamplerService.findSamples(workerId, from, to);
         return new ServerStateMetricsResponse(
-                serverMetricSamplerService.findSamples(from, to).stream()
-                        .map(sample -> new ServerStateMetricSampleResponse(
-                                sample.getCapturedAt(),
-                                sample.getCpuPercent(),
-                                sample.getMemUsedBytes(),
-                                sample.getMemTotalBytes()
-                        ))
-                        .toList()
-        );
+                history.samples().stream().map(RuntimeController::toMetricSample).toList(),
+                history.workerId(),
+                history.latest() == null ? null : toMetricSample(history.latest()));
+    }
+
+    private static ServerStateMetricSampleResponse toMetricSample(Sample sample) {
+        return new ServerStateMetricSampleResponse(sample.capturedAt(), sample.cpuPercent(),
+                sample.memUsedBytes(), sample.memTotalBytes(), sample.incarnationId());
     }
 
     @GetMapping("/runs/debug")
@@ -1394,15 +1405,29 @@ public class RuntimeController {
             @JsonProperty("total_bytes") long totalBytes
     ) {}
 
+    public record ServerStateWorkersResponse(
+            @JsonProperty("selection_required") boolean selectionRequired,
+            @JsonProperty("workers") List<ServerStateWorkerResponse> workers
+    ) {}
+
+    public record ServerStateWorkerResponse(
+            @JsonProperty("worker_id") String workerId,
+            @JsonProperty("incarnation_id") UUID incarnationId,
+            @JsonProperty("online") boolean online
+    ) {}
+
     public record ServerStateMetricsResponse(
-            @JsonProperty("samples") List<ServerStateMetricSampleResponse> samples
+            @JsonProperty("samples") List<ServerStateMetricSampleResponse> samples,
+            @JsonProperty("worker_id") @JsonInclude(JsonInclude.Include.NON_NULL) String workerId,
+            @JsonProperty("latest") @JsonInclude(JsonInclude.Include.NON_NULL) ServerStateMetricSampleResponse latest
     ) {}
 
     public record ServerStateMetricSampleResponse(
             @JsonProperty("captured_at") Instant capturedAt,
             @JsonProperty("cpu_percent") Double cpuPercent,
             @JsonProperty("mem_used_bytes") long memUsedBytes,
-            @JsonProperty("mem_total_bytes") long memTotalBytes
+            @JsonProperty("mem_total_bytes") long memTotalBytes,
+            @JsonProperty("incarnation_id") @JsonInclude(JsonInclude.Include.NON_NULL) UUID incarnationId
     ) {}
 
     public record RunResponse(

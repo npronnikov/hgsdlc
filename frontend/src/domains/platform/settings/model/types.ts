@@ -262,14 +262,28 @@ export interface ServerStateSettings {
   server_metric_retention_days: number;
 }
 
-/** Строка таблицы server_metric_samples (GET /runtime/server-state/metrics), ASC по captured_at. */
+/** Точка истории метрик, ASC по captured_at. */
 export interface ServerMetricSample {
   captured_at: string;
   cpu_percent: number | null;
   mem_used_bytes: number;
   mem_total_bytes: number;
+  incarnation_id?: string;
 }
 
 export interface ServerStateMetrics {
   samples: ServerMetricSample[];
+  worker_id?: string;
+  latest?: ServerMetricSample;
+}
+
+export interface ServerStateWorker {
+  worker_id: string;
+  incarnation_id: string;
+  online: boolean;
+}
+
+export interface ServerStateWorkers {
+  selection_required: boolean;
+  workers: ServerStateWorker[];
 }

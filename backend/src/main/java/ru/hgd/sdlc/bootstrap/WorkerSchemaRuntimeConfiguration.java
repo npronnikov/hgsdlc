@@ -13,10 +13,12 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
-import ru.hgd.sdlc.adapters.persistence.serverstate.ServerMetricSampleJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.serverstate.WorkerMetricSampleRepositoryImpl;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.service.WorkerRuntimeSchedule;
+import ru.hgd.sdlc.application.execution.service.WorkerScheduleLeadership;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
+import ru.hgd.sdlc.application.settings.SystemSettingStore;
 
 import javax.sql.DataSource;
 import java.util.Locale;
@@ -91,11 +93,15 @@ class WorkerSchemaRuntimeConfiguration {
 
     @Bean
     @ConditionalOnProperty(name = SCHEMA_ENABLED, havingValue = "true")
-    ServerMetricSampleRepository workerMetricSampleRepository(ServerMetricSampleJpaRepository repository,
-            JdbcTemplate jdbc, ObjectProvider<WorkerRegistrationSession> workers) {
-        return new WorkerMetricSampleRepositoryImpl(repository, jdbc, () -> {
+    ServerMetricSampleRepository workerMetricSampleRepository(JdbcTemplate jdbc,
+            ObjectProvider<WorkerRegistrationSession> workers, SystemSettingStore settings,
+            ObjectProvider<WorkerScheduleLeadership> leaders) {
+        return new WorkerMetricSampleRepositoryImpl(jdbc, () -> {
             var worker = workers.getIfAvailable();
             return worker == null ? null : worker.identity();
+        }, () -> WorkerRuntimeSchedule.heartbeatStaleAfter(settings), () -> {
+            var leader = leaders.getIfAvailable();
+            return leader != null && leader.lockCurrentLeader();
         });
     }
 }

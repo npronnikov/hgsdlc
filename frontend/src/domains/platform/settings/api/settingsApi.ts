@@ -24,6 +24,7 @@ import type {
   WorkspaceCleanupStatus,
   RunPurgeResult,
   ServerStateMetrics,
+  ServerStateWorkers,
 } from '../model';
 
 /** GET /settings/runtime. Делегирует к @shared/api/lookups. */
@@ -281,8 +282,18 @@ export function updateServerStateSettings(
 
 // === Server state ===
 
-/** GET /runtime/server-state/metrics?from=&to= (ISO8601, from<to, спан ≤7 дней). */
-export function getServerStateMetrics(from: string, to: string, signal?: AbortSignal): Promise<ServerStateMetrics> {
-  const query = `from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
+export function getServerStateWorkers(signal?: AbortSignal): Promise<ServerStateWorkers> {
+  return apiRequest<ServerStateWorkers>('/runtime/server-state/workers', { signal });
+}
+
+/** GET /runtime/server-state/metrics?from=&to=&worker_id= (спан ≤7 дней). */
+export function getServerStateMetrics(
+  from: string,
+  to: string,
+  signal?: AbortSignal,
+  workerId?: string,
+): Promise<ServerStateMetrics> {
+  const query = new URLSearchParams({ from, to });
+  if (workerId != null) query.set('worker_id', workerId);
   return apiRequest<ServerStateMetrics>(`/runtime/server-state/metrics?${query}`, { signal });
 }

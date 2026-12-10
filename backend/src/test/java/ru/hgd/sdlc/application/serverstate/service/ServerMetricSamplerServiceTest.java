@@ -7,6 +7,7 @@ import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.SystemMetricsPort;
+import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricSampleEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -40,7 +41,7 @@ class ServerMetricSamplerServiceTest {
         Instant now = Instant.parse("2026-08-20T12:00:00Z");
         when(clockPort.now()).thenReturn(now);
         when(systemMetricsPort.read()).thenReturn(new SystemMetricsPort.SystemMetrics(null, 7_000L, 16_000L));
-        when(repository.deleteByCapturedAtBefore(any(), anyInt())).thenReturn(0);
+        when(repository.deleteExpired(any(), anyInt(), anyInt())).thenReturn(0);
 
         service().tick(7);
 
@@ -57,27 +58,26 @@ class ServerMetricSamplerServiceTest {
         Instant now = Instant.parse("2026-08-20T12:00:00Z");
         when(clockPort.now()).thenReturn(now);
         when(systemMetricsPort.read()).thenReturn(new SystemMetricsPort.SystemMetrics(42.5, 7_000L, 16_000L));
-        when(repository.deleteByCapturedAtBefore(any(), anyInt())).thenReturn(1);
+        when(repository.deleteExpired(any(), anyInt(), anyInt())).thenReturn(1);
 
         service().tick(7);
 
-        verify(repository).deleteByCapturedAtBefore(
-                now.minus(Duration.ofDays(7)), ServerMetricSamplerService.PRUNE_CHUNK_SIZE);
+        verify(repository).deleteExpired(
+                now, 7, ServerMetricSamplerService.PRUNE_CHUNK_SIZE);
     }
 
     @Test
     void tickPrunesInChunksUntilPartialChunk() {
         Instant now = Instant.parse("2026-08-20T12:00:00Z");
-        Instant cutoff = now.minus(Duration.ofDays(7));
         when(clockPort.now()).thenReturn(now);
         when(systemMetricsPort.read()).thenReturn(new SystemMetricsPort.SystemMetrics(42.5, 7_000L, 16_000L));
-        when(repository.deleteByCapturedAtBefore(cutoff, ServerMetricSamplerService.PRUNE_CHUNK_SIZE))
+        when(repository.deleteExpired(now, 7, ServerMetricSamplerService.PRUNE_CHUNK_SIZE))
                 .thenReturn(ServerMetricSamplerService.PRUNE_CHUNK_SIZE,
                         ServerMetricSamplerService.PRUNE_CHUNK_SIZE, 3);
 
         service().tick(7);
 
-        verify(repository, times(3)).deleteByCapturedAtBefore(cutoff, ServerMetricSamplerService.PRUNE_CHUNK_SIZE);
+        verify(repository, times(3)).deleteExpired(now, 7, ServerMetricSamplerService.PRUNE_CHUNK_SIZE);
     }
 
     @Test
@@ -86,9 +86,9 @@ class ServerMetricSamplerServiceTest {
         Instant to = from.plusSeconds(60);
         ServerMetricSamplerService service = service();
 
-        assertThrows(ValidationException.class, () -> service.findSamples(null, to));
-        assertThrows(ValidationException.class, () -> service.findSamples(from, null));
-        verify(repository, never()).findByCapturedAtBetweenOrderByCapturedAtAsc(any(), any(), anyInt());
+        assertThrows(ValidationException.class, () -> service.findSamples(null, null, to));
+        assertThrows(ValidationException.class, () -> service.findSamples(null, from, null));
+        verify(repository, never()).findHistory(any(), any(), any(), anyInt());
     }
 
     @Test
@@ -96,8 +96,8 @@ class ServerMetricSamplerServiceTest {
         ServerMetricSamplerService service = service();
         Instant from = Instant.parse("2026-08-20T12:00:00Z");
 
-        assertThrows(ValidationException.class, () -> service.findSamples(from, from));
-        assertThrows(ValidationException.class, () -> service.findSamples(from.plusSeconds(60), from));
+        assertThrows(ValidationException.class, () -> service.findSamples(null, from, from));
+        assertThrows(ValidationException.class, () -> service.findSamples(null, from.plusSeconds(60), from));
     }
 
     @Test
@@ -105,17 +105,17 @@ class ServerMetricSamplerServiceTest {
         Instant from = Instant.parse("2026-08-01T00:00:00Z");
         Instant to = from.plus(Duration.ofDays(7)).plusSeconds(1);
 
-        assertThrows(ValidationException.class, () -> service().findSamples(from, to));
+        assertThrows(ValidationException.class, () -> service().findSamples(null, from, to));
     }
 
     @Test
     void findSamplesDelegatesExactlySevenDayWindowCappedToMaxSamples() {
         Instant from = Instant.parse("2026-08-01T00:00:00Z");
         Instant to = from.plus(Duration.ofDays(7));
-        List<ServerMetricSampleEntity> expected = List.of(ServerMetricSampleEntity.builder().build());
-        when(repository.findByCapturedAtBetweenOrderByCapturedAtAsc(
-                from, to, ServerMetricSamplerService.MAX_SAMPLES)).thenReturn(expected);
+        var expected = new ServerMetricHistory(null, List.of(), null);
+        when(repository.findHistory(
+                null, from, to, ServerMetricSamplerService.MAX_SAMPLES)).thenReturn(expected);
 
-        assertSame(expected, service().findSamples(from, to));
+        assertSame(expected, service().findSamples(null, from, to));
     }
 }

@@ -13,6 +13,7 @@ import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricSampleEntity;
 
 import java.time.Duration;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -49,7 +50,7 @@ class ServerMetricSampleRepositoryImplTest {
     }
 
     @Test
-    void deleteByCapturedAtBeforeRemovesAtMostLimitRowsPerCall() {
+    void deleteExpiredRemovesAtMostLimitRowsPerCall() {
         Instant cutoff = Instant.now().minus(Duration.ofDays(8));
         for (int i = 0; i < 8; i++) {
             jpaRepository.save(sample(cutoff.minusSeconds(8 - i), (double) i));
@@ -57,10 +58,10 @@ class ServerMetricSampleRepositoryImplTest {
         ServerMetricSampleEntity kept = sample(Instant.now(), 1.0);
         jpaRepository.save(kept);
 
-        Assertions.assertEquals(3, repository.deleteByCapturedAtBefore(cutoff, 3));
-        Assertions.assertEquals(3, repository.deleteByCapturedAtBefore(cutoff, 3));
-        Assertions.assertEquals(2, repository.deleteByCapturedAtBefore(cutoff, 3));
-        Assertions.assertEquals(0, repository.deleteByCapturedAtBefore(cutoff, 3));
+        Assertions.assertEquals(3, repository.deleteExpired(cutoff.plus(Duration.ofDays(7)), 7, 3));
+        Assertions.assertEquals(3, repository.deleteExpired(cutoff.plus(Duration.ofDays(7)), 7, 3));
+        Assertions.assertEquals(2, repository.deleteExpired(cutoff.plus(Duration.ofDays(7)), 7, 3));
+        Assertions.assertEquals(0, repository.deleteExpired(cutoff.plus(Duration.ofDays(7)), 7, 3));
 
         Assertions.assertTrue(jpaRepository.existsById(kept.getId()));
     }

@@ -1,63 +1,149 @@
 package ru.hgd.sdlc.adapters.persistence.serverstate;
 
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
+import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory;
+import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Sample;
+import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Worker;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricSampleEntity;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.time.Duration;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
-public class WorkerMetricSampleRepositoryImpl extends ServerMetricSampleRepositoryImpl {
+@Transactional
+public class WorkerMetricSampleRepositoryImpl implements ServerMetricSampleRepository {
+    private static final RowMapper<Sample> SAMPLE = (row, index) -> new Sample(
+            row.getObject("captured_at", OffsetDateTime.class).toInstant(),
+            row.getObject("cpu_percent", Double.class), row.getLong("mem_used_bytes"),
+            row.getLong("mem_total_bytes"), row.getObject("incarnation_id", UUID.class));
+
     private final JdbcTemplate jdbc;
     private final Supplier<Identity> localWorker;
+    private final Supplier<Duration> heartbeatTimeout;
+    private final BooleanSupplier lockRetentionLeader;
 
-    public WorkerMetricSampleRepositoryImpl(ServerMetricSampleJpaRepository repository, JdbcTemplate jdbc,
-            Supplier<Identity> localWorker) {
-        super(repository);
+    public WorkerMetricSampleRepositoryImpl(JdbcTemplate jdbc, Supplier<Identity> localWorker,
+            Supplier<Duration> heartbeatTimeout, BooleanSupplier lockRetentionLeader) {
         this.jdbc = jdbc;
         this.localWorker = localWorker;
+        this.heartbeatTimeout = heartbeatTimeout;
+        this.lockRetentionLeader = lockRetentionLeader;
+    }
+
+    @Override
+    public boolean workerScoped() {
+        return true;
     }
 
     @Override
     public ServerMetricSampleEntity save(ServerMetricSampleEntity sample) {
-        var worker = lockCurrentWorker();
-        if (worker != null) {
-            jdbc.update("""
-                    INSERT INTO worker_metric_samples (
-                        id, captured_at, cpu_percent, mem_used_bytes, mem_total_bytes, worker_id, incarnation_id
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """, sample.getId(), sample.getCapturedAt().atOffset(ZoneOffset.UTC), sample.getCpuPercent(),
-                    sample.getMemUsedBytes(), sample.getMemTotalBytes(), worker.workerId(), worker.incarnationId());
+        var worker = localWorker.get();
+        if (worker == null) {
+            return sample;
         }
+        var timeout = heartbeatTimeout.get();
+        var heartbeat = jdbc.queryForList("""
+                SELECT last_heartbeat_at FROM run_workers
+                WHERE worker_id = ? AND incarnation_id = ? AND state IN ('READY', 'DRAINING')
+                FOR SHARE
+                """, OffsetDateTime.class, worker.workerId(), worker.incarnationId());
+        if (heartbeat.isEmpty()) {
+            return sample;
+        }
+        // Read the clock after locking the registration so a wait cannot extend its freshness.
+        var capturedAt = jdbc.queryForObject("SELECT clock_timestamp()", OffsetDateTime.class);
+        if (!heartbeat.getFirst().toInstant().isAfter(capturedAt.toInstant().minus(timeout))) {
+            return sample;
+        }
+        jdbc.update("""
+                INSERT INTO worker_metric_samples (
+                    id, captured_at, cpu_percent, mem_used_bytes, mem_total_bytes, worker_id, incarnation_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """, sample.getId(), capturedAt, sample.getCpuPercent(), sample.getMemUsedBytes(),
+                sample.getMemTotalBytes(), worker.workerId(), worker.incarnationId());
+        sample.setCapturedAt(capturedAt.toInstant());
         return sample;
     }
 
     @Override
-    public int deleteByCapturedAtBefore(Instant capturedAt, int limit) {
-        var worker = lockCurrentWorker();
-        if (worker == null) {
-            return 0;
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ServerMetricHistory findHistory(String workerId, Instant from, Instant to, int limit) {
+        if (workerId == null || workerId.isBlank() || workerId.length() > 160) {
+            throw new ValidationException("worker_id must contain between 1 and 160 characters");
         }
-        return jdbc.update("""
-                DELETE FROM worker_metric_samples WHERE id IN (
-                    SELECT id FROM worker_metric_samples
-                    WHERE worker_id = ? AND captured_at < ? ORDER BY captured_at LIMIT ?
-                )
-                """, worker.workerId(), capturedAt.atOffset(ZoneOffset.UTC), limit);
+        var now = jdbc.queryForObject("SELECT CURRENT_TIMESTAMP", OffsetDateTime.class);
+        var end = to.isAfter(now.toInstant()) ? now : to.atOffset(ZoneOffset.UTC);
+        var latest = jdbc.query("""
+                SELECT captured_at, cpu_percent, mem_used_bytes, mem_total_bytes, incarnation_id
+                FROM worker_metric_samples WHERE worker_id = ? AND captured_at <= ?
+                ORDER BY captured_at DESC, id DESC LIMIT 1
+                """, SAMPLE, workerId, now).stream().findFirst().orElse(null);
+        if (end.toInstant().isBefore(from)) {
+            return new ServerMetricHistory(workerId, List.of(), latest);
+        }
+
+        var start = from.atOffset(ZoneOffset.UTC);
+        var samples = jdbc.query("""
+                SELECT captured_at, cpu_percent, mem_used_bytes, mem_total_bytes, incarnation_id
+                FROM worker_metric_samples WHERE worker_id = ? AND captured_at BETWEEN ? AND ?
+                ORDER BY captured_at, id LIMIT ?
+                """, SAMPLE, workerId, start, end, limit + 1);
+        if (samples.size() <= limit) {
+            return new ServerMetricHistory(workerId, samples, latest);
+        }
+
+        // Spread the buckets over the entire requested window, including the boundary at 'to'.
+        var fromEpoch = from.getEpochSecond() + from.getNano() / 1_000_000_000.0;
+        var widthSeconds = Duration.between(from, to).toNanos() / 1_000_000_000.0;
+        samples = jdbc.query("""
+                SELECT max(captured_at) AS captured_at, avg(cpu_percent) AS cpu_percent,
+                    CAST(avg(mem_used_bytes) AS bigint) AS mem_used_bytes,
+                    CAST(avg(mem_total_bytes) AS bigint) AS mem_total_bytes,
+                    CASE WHEN min(CAST(incarnation_id AS varchar)) = max(CAST(incarnation_id AS varchar))
+                        THEN CAST(min(CAST(incarnation_id AS varchar)) AS uuid) END AS incarnation_id
+                FROM (
+                    SELECT captured_at, cpu_percent, mem_used_bytes, mem_total_bytes, incarnation_id,
+                        LEAST(? - 1, FLOOR((EXTRACT(EPOCH FROM captured_at) - ?) * ? / ?)) AS bucket
+                    FROM worker_metric_samples WHERE worker_id = ? AND captured_at BETWEEN ? AND ?
+                ) AS buckets GROUP BY bucket ORDER BY bucket
+                """, SAMPLE, limit, fromEpoch, limit, widthSeconds, workerId, start, end);
+        return new ServerMetricHistory(workerId, samples, latest);
     }
 
-    private Identity lockCurrentWorker() {
-        var worker = localWorker.get();
-        if (worker == null) {
-            return null;
+    @Override
+    @Transactional(readOnly = true)
+    public List<Worker> findWorkers() {
+        var now = jdbc.queryForObject("SELECT CURRENT_TIMESTAMP", OffsetDateTime.class);
+        return jdbc.query("""
+                SELECT worker_id, incarnation_id,
+                    state IN ('READY', 'DRAINING') AND last_heartbeat_at > ? AS online
+                FROM run_workers ORDER BY worker_id
+                """, (row, index) -> new Worker(row.getString("worker_id"),
+                        row.getObject("incarnation_id", UUID.class), row.getBoolean("online")),
+                now.minus(heartbeatTimeout.get()));
+    }
+
+    @Override
+    public int deleteExpired(Instant now, int retentionDays, int limit) {
+        if (!lockRetentionLeader.getAsBoolean()) {
+            return 0;
         }
-        var registration = jdbc.queryForList("""
-                SELECT incarnation_id FROM run_workers
-                WHERE worker_id = ? AND incarnation_id = ? AND state IN ('READY', 'DRAINING')
-                FOR UPDATE
-                """, UUID.class, worker.workerId(), worker.incarnationId());
-        return registration.isEmpty() ? null : worker;
+        var databaseNow = jdbc.queryForObject("SELECT clock_timestamp()", OffsetDateTime.class);
+        return jdbc.update("""
+                DELETE FROM worker_metric_samples WHERE id IN (
+                    SELECT id FROM worker_metric_samples WHERE captured_at < ? ORDER BY captured_at LIMIT ?
+                )
+                """, databaseNow.minusDays(retentionDays), limit);
     }
 }

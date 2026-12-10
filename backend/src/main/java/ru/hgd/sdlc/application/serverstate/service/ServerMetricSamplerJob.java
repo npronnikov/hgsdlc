@@ -6,6 +6,7 @@ import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -54,6 +55,15 @@ public class ServerMetricSamplerJob {
             samplerService.tick(retentionDays);
         } catch (RuntimeException ex) {
             log.warn("server_metric_sample_failed", ex);
+        }
+    }
+
+    @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
+    void pruneWorkerSamples() {
+        try {
+            samplerService.pruneWorkerSamples(retentionDays);
+        } catch (RuntimeException ex) {
+            log.warn("worker_metric_retention_failed", ex);
         }
     }
 

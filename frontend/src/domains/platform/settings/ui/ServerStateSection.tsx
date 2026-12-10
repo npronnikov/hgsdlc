@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { Button, Checkbox, DatePicker, Form, Input, InputNumber, Modal, Segmented, Table, Typography } from 'antd';
+import { Button, Checkbox, DatePicker, Form, Input, InputNumber, Modal, Segmented, Table, Tabs, Typography } from 'antd';
 import { LeftOutlined, RightOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from 'react-i18next';
@@ -47,6 +47,11 @@ export function ServerStateSection({
     triggerPurge,
   } = useWorkspaceCleanup(mode === 'memory' || (mode === 'settings' && readOnly));
   const {
+    workers,
+    workerSelectionRequired,
+    workerDiscoveryFailed,
+    selectedWorker,
+    selectWorker,
     windowMinutes,
     setWindowMinutes,
     stepsBack,
@@ -151,6 +156,18 @@ export function ServerStateSection({
         </Button>
       </HeaderActionsPortal>}
       {mode === 'memory' && <SettingSection title={t('settingsPage.serverState.chartTitle')} last>
+          {workerSelectionRequired && workers.length > 0 && (
+            <Tabs
+              size="small"
+              activeKey={selectedWorker?.worker_id}
+              onChange={selectWorker}
+              items={workers.map((worker) => ({ key: worker.worker_id, label: worker.worker_id }))}
+            />
+          )}
+          {workerDiscoveryFailed && <Text type="danger">{t('settingsPage.serverState.workersFailed')}</Text>}
+          {workerSelectionRequired && workers.length === 0 && (
+            <Text type="secondary">{t('settingsPage.serverState.noWorkers')}</Text>
+          )}
           <div
             style={{
               display: 'flex',
@@ -185,6 +202,9 @@ export function ServerStateSection({
             <span style={{ fontSize: 12, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
               {dayjs(bounds.from).format(rangeFormat)}–{dayjs(bounds.to).format(rangeFormat)}
             </span>
+            {selectedWorker && !selectedWorker.online && (
+              <Text type="warning">{t('settingsPage.serverState.workerOffline')}</Text>
+            )}
             {stale && stepsBack === 0 && (
               <span style={{ fontSize: 12, color: 'var(--warning)' }}>
                 {t('settingsPage.serverState.staleData')}
@@ -192,6 +212,7 @@ export function ServerStateSection({
             )}
           </div>
           <ServerStateChart
+            key={selectedWorker?.worker_id}
             samples={samples}
             bounds={bounds}
             latest={latest}

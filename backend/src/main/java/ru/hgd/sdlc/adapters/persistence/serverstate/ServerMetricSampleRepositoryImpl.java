@@ -8,8 +8,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
+import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory;
+import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Sample;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricSampleEntity;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -32,17 +35,18 @@ public class ServerMetricSampleRepositoryImpl implements ServerMetricSampleRepos
     }
 
     @Override
-    public List<ServerMetricSampleEntity> findByCapturedAtBetweenOrderByCapturedAtAsc(Instant from, Instant to, int limit) {
+    public ServerMetricHistory findHistory(String workerId, Instant from, Instant to, int limit) {
         // newest `limit` samples, flipped back to asc for the chart
         List<ServerMetricSampleEntity> samples = new ArrayList<>(
                 repository.findByCapturedAtBetweenOrderByCapturedAtDesc(from, to, PageRequest.of(0, limit))
         );
         Collections.reverse(samples);
-        return samples;
+        return new ServerMetricHistory(null, samples.stream().map(Sample::fromEntity).toList(), null);
     }
 
     @Override
-    public int deleteByCapturedAtBefore(Instant capturedAt, int limit) {
+    public int deleteExpired(Instant now, int retentionDays, int limit) {
+        Instant capturedAt = now.minus(Duration.ofDays(retentionDays));
         List<UUID> ids = repository.findExpiredIds(capturedAt, PageRequest.of(0, limit));
         if (ids.isEmpty()) {
             return 0;

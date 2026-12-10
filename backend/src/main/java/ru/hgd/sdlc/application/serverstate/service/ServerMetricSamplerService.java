@@ -6,6 +6,8 @@ import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.SystemMetricsPort;
+import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory;
+import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Worker;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricSampleEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -35,14 +37,25 @@ public class ServerMetricSamplerService {
                 .memUsedBytes(metrics.memUsedBytes())
                 .memTotalBytes(metrics.memTotalBytes())
                 .build());
-        Instant cutoff = now.minus(Duration.ofDays(retentionDays));
+        if (!repository.workerScoped()) {
+            prune(now, retentionDays);
+        }
+    }
+
+    public void pruneWorkerSamples(int retentionDays) {
+        if (repository.workerScoped()) {
+            prune(clockPort.now(), retentionDays);
+        }
+    }
+
+    private void prune(Instant now, int retentionDays) {
         int deleted;
         do {
-            deleted = repository.deleteByCapturedAtBefore(cutoff, PRUNE_CHUNK_SIZE);
+            deleted = repository.deleteExpired(now, retentionDays, PRUNE_CHUNK_SIZE);
         } while (deleted == PRUNE_CHUNK_SIZE);
     }
 
-    public List<ServerMetricSampleEntity> findSamples(Instant from, Instant to) {
+    public ServerMetricHistory findSamples(String workerId, Instant from, Instant to) {
         if (from == null || to == null) {
             throw new ValidationException("from and to are required");
         }
@@ -52,6 +65,14 @@ public class ServerMetricSamplerService {
         if (Duration.between(from, to).compareTo(MAX_QUERY_RANGE) > 0) {
             throw new ValidationException("time range must not exceed 7 days");
         }
-        return repository.findByCapturedAtBetweenOrderByCapturedAtAsc(from, to, MAX_SAMPLES);
+        return repository.findHistory(workerId, from, to, MAX_SAMPLES);
+    }
+
+    public boolean workerScoped() {
+        return repository.workerScoped();
+    }
+
+    public List<Worker> findWorkers() {
+        return repository.findWorkers();
     }
 }
