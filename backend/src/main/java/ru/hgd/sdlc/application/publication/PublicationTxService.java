@@ -311,7 +311,9 @@ public class PublicationTxService {
         persistedSkill.setLastPublishError(null);
         persistedSkill.setSourcePath("skills/" + skill.getSkillId() + "/" + skill.getVersion());
         persistedSkill.setSourceRef(result.sourceRef());
-        if (!result.awaitingMerge()) {
+        if (result.awaitingMerge()) {
+            persistedSkill.setPublicationStatus(PublicationStatus.PUBLISHING);
+        } else {
             persistedSkill.setPublicationStatus(PublicationStatus.PUBLISHED);
             persistedSkill.setStatus(SkillStatus.PUBLISHED);
             persistedSkill.setApprovalStatus(SkillApprovalStatus.PUBLISHED);
@@ -339,7 +341,9 @@ public class PublicationTxService {
         persistedSubagent.setLastPublishError(null);
         persistedSubagent.setSourcePath("subagents/" + subagent.getSubagentId() + "/" + subagent.getVersion());
         persistedSubagent.setSourceRef(result.sourceRef());
-        if (!result.awaitingMerge()) {
+        if (result.awaitingMerge()) {
+            persistedSubagent.setPublicationStatus(PublicationStatus.PUBLISHING);
+        } else {
             persistedSubagent.setPublicationStatus(PublicationStatus.PUBLISHED);
             persistedSubagent.setStatus(SubagentStatus.PUBLISHED);
             persistedSubagent.setApprovalStatus(SubagentApprovalStatus.PUBLISHED);
@@ -367,7 +371,9 @@ public class PublicationTxService {
         persistedFlow.setLastPublishError(null);
         persistedFlow.setSourcePath("flows/" + flow.getFlowId() + "/" + flow.getVersion());
         persistedFlow.setSourceRef(result.sourceRef());
-        if (!result.awaitingMerge()) {
+        if (result.awaitingMerge()) {
+            persistedFlow.setPublicationStatus(PublicationStatus.PUBLISHING);
+        } else {
             persistedFlow.setPublicationStatus(PublicationStatus.PUBLISHED);
             persistedFlow.setStatus(FlowStatus.PUBLISHED);
             persistedFlow.setApprovalStatus(FlowApprovalStatus.PUBLISHED);
@@ -476,6 +482,7 @@ public class PublicationTxService {
     ) {
         job.setStatus(PublicationJobStatus.COMPLETED);
         job.setStep("completed");
+        job.setError(null);
         job.setCommitSha(result.commitSha());
         job.setPrUrl(result.prUrl());
         job.setPrNumber(result.prNumber());
@@ -489,7 +496,9 @@ public class PublicationTxService {
 
     private void failJob(PublicationJob job, PublicationRequest request, String error) {
         job.setStatus(PublicationJobStatus.FAILED);
-        job.setStep("failed");
+        if (!PublicationPipeline.remoteMutationMayHaveStarted(job)) {
+            job.setStep("failed");
+        }
         job.setError(error);
         job.setFinishedAt(Instant.now());
         publicationRepository.saveJob(job);

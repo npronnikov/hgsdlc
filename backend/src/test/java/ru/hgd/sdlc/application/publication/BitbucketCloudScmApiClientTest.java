@@ -146,6 +146,32 @@ class BitbucketCloudScmApiClientTest {
     }
 
     @Test
+    void reconciliationDoesNotAdoptAForkPullRequestWithTheSameBranch() throws Exception {
+        List<RequestCapture> requests = new ArrayList<>();
+        server.createContext("/repositories/PRJ/catalog/pullrequests", exchange -> {
+            requests.add(capture(exchange));
+            respond(exchange, 200, """
+                    {"values":[
+                      {"id":99,"source":{"branch":{"name":"publish/branch"},"repository":{"uuid":"fork"}},
+                        "destination":{"branch":{"name":"main"},"repository":{"uuid":"catalog"}},
+                        "links":{"html":{"href":"https://example.test/pullrequests/99"}}},
+                      {"id":42,"source":{"branch":{"name":"publish/branch"},"repository":{"uuid":"catalog"}},
+                        "destination":{"branch":{"name":"main"},"repository":{"uuid":"catalog"}},
+                        "links":{"html":{"href":"https://example.test/pullrequests/42"}}}
+                    ]}
+                    """);
+        });
+        server.start();
+
+        var result = client.findExistingPullRequest("https://bitbucket.org/PRJ/catalog.git", "main",
+                "bitbucket-cloud", baseUrl(), "secret", "git-bot", "publish/branch");
+
+        Assertions.assertEquals(42, result.orElseThrow().number());
+        Assertions.assertEquals(1, requests.size());
+        Assertions.assertEquals("GET", requests.getFirst().method());
+    }
+
+    @Test
     void fetchPrStateParsesBitbucketCloudMergedState() throws Exception {
         server.createContext("/repositories/PRJ/catalog/pullrequests/201", exchange -> {
             Assertions.assertEquals("GET", exchange.getRequestMethod());

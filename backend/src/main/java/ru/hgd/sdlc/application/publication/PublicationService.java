@@ -43,6 +43,8 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 @Service
@@ -392,7 +394,10 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
                 .orElseThrow(() -> new NotFoundException("Skill version not found: " + id + "@" + version));
         var command = new CatalogPublicationCommand(action, PublicationEntityType.SKILL, id, version, skill.getId());
         return executeRequested(command, addressedVersion, skill.getScope(), SkillVersion.class,
-                () -> runPublishJob(skill, request, acceptRequest(action, request, actor)));
+                () -> runRequested(action, request, actor, skill.getScope(),
+                        actorId -> runPublishJob(skill, request, actorId),
+                        (job, result) -> publicationTxService.completeSkillPublish(
+                                skill, request, job, result, actor.getUsername())));
     }
 
     private SubagentVersion publishSubagent(String id, String version, User actor, Action action, UUID addressedVersion) {
@@ -402,7 +407,10 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
                 .orElseThrow(() -> new NotFoundException("Subagent version not found: " + id + "@" + version));
         var command = new CatalogPublicationCommand(action, PublicationEntityType.SUBAGENT, id, version, subagent.getId());
         return executeRequested(command, addressedVersion, subagent.getScope(), SubagentVersion.class,
-                () -> runPublishJob(subagent, request, acceptRequest(action, request, actor)));
+                () -> runRequested(action, request, actor, subagent.getScope(),
+                        actorId -> runPublishJob(subagent, request, actorId),
+                        (job, result) -> publicationTxService.completeSubagentPublish(
+                                subagent, request, job, result, actor.getUsername())));
     }
 
     private FlowVersion publishFlow(String id, String version, User actor, Action action, UUID addressedVersion) {
@@ -413,7 +421,10 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         validateFlowMcpReferences(flow);
         var command = new CatalogPublicationCommand(action, PublicationEntityType.FLOW, id, version, flow.getId());
         return executeRequested(command, addressedVersion, flow.getScope(), FlowVersion.class,
-                () -> runPublishJob(flow, request, acceptRequest(action, request, actor)));
+                () -> runRequested(action, request, actor, flow.getScope(),
+                        actorId -> runPublishJob(flow, request, actorId),
+                        (job, result) -> publicationTxService.completeFlowPublish(
+                                flow, request, job, result, actor.getUsername())));
     }
 
     private PublicationRequest findRequest(PublicationEntityType type, String id, String version) {
@@ -436,12 +447,33 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         }
     }
 
-    private String acceptRequest(Action action, PublicationRequest request, User actor) {
+    private <T> T runRequested(Action action, PublicationRequest request, User actor, String scope,
+                               Function<String, T> publish,
+                               BiFunction<PublicationJob, PublicationPipeline.PublishResult, T> complete) {
         if (action == Action.APPROVE) {
-            return publicationTxService.approveRequest(request, actor);
+            return publish.apply(publicationTxService.approveRequest(request, actor));
+        }
+        if (!publicationPipeline.isTeamScope(scope)) {
+            var jobs = publicationRepository.findJobsByRequestIdOrderByCreatedAtDesc(request.getId());
+            if (!jobs.isEmpty()) {
+                var job = jobs.getFirst();
+                if (mayReconcile(request, job)) {
+                    return complete.apply(job, publicationPipeline.reconcile(job, request.getCanonicalName()));
+                }
+                if (request.getStatus() == PublicationStatus.FAILED && job.getBranchName() != null
+                        && "failed".equals(job.getStep()) && !PublicationPipeline.hasDestinationBinding(job)) {
+                    throw new ConflictException("The existing publication has no saved remote outcome to verify");
+                }
+            }
         }
         publicationTxService.retryRequest(request);
-        return actor.getUsername();
+        return publish.apply(actor.getUsername());
+    }
+
+    private boolean mayReconcile(PublicationRequest request, PublicationJob job) {
+        return PublicationPipeline.remoteMutationMayHaveStarted(job)
+                && ((request.getStatus() == PublicationStatus.FAILED && job.getStatus() == PublicationJobStatus.FAILED)
+                || (request.getStatus() == PublicationStatus.PUBLISHING && job.getStatus() == PublicationJobStatus.RUNNING));
     }
 
     // ── Queries ──────────────────────────────────────────────────────────────

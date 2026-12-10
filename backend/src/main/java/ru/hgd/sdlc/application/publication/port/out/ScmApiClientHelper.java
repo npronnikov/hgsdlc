@@ -124,6 +124,17 @@ public final class ScmApiClientHelper {
         return java.util.Base64.getEncoder().encodeToString((username + ":" + token).getBytes(StandardCharsets.UTF_8));
     }
 
+    public static boolean samePullRequestRepository(Object sourceRef, Object targetRef,
+                                                    String repositoryField, String identityField) {
+        if (sourceRef instanceof Map<?, ?> source && targetRef instanceof Map<?, ?> target
+                && source.get(repositoryField) instanceof Map<?, ?> sourceRepo
+                && target.get(repositoryField) instanceof Map<?, ?> targetRepo) {
+            String id = stringValue(sourceRepo.get(identityField));
+            return !id.isBlank() && id.equals(stringValue(targetRepo.get(identityField)));
+        }
+        return false;
+    }
+
     public static String stringValue(Object value) {
         return value == null ? "" : String.valueOf(value);
     }

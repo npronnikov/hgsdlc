@@ -41,6 +41,7 @@ import ru.hgd.sdlc.domain.catalog.subagent.SubagentProvider;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentStatus;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
 import ru.hgd.sdlc.domain.publication.PublicationStatus;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 
 import java.io.IOException;
@@ -55,7 +56,11 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -196,6 +201,72 @@ class WorkerCatalogOwnershipPostgresTest extends RuntimeIntegrationTestBase {
             assertThat(apiWorkspace.resolve(".catalog-repo")).doesNotExist();
             assertThat(other.root().resolve(".catalog-repo")).doesNotExist();
             verifyNoInteractions(otherScm);
+        }
+    }
+
+    @Test
+    void retryAfterALostPrResponseReconcilesTheExistingBranchAndPr() throws Exception {
+        Path remote = initGitRemoteRepo();
+        Path apiWorkspace = tempDir.resolve("api-publication-reconciliation");
+        configureRuntime(apiWorkspace, remote.toUri().toString());
+        String admin = loginOverHttp("admin", "admin");
+        var subagent = pendingSubagent("publication-reconciliation-test", "organization");
+        String approve = publicationPath(subagent, "approve");
+        String retry = publicationPath(subagent, "retry");
+        var branchWithPr = new AtomicReference<String>();
+        var prCreations = new AtomicInteger();
+        var prLookups = new AtomicInteger();
+        var lookupAvailable = new AtomicBoolean();
+        var existing = new PrResult("https://example.test/catalog/repo/pull/42", 42);
+        var scm = mock(ScmPrService.class, invocation -> switch (invocation.getMethod().getName()) {
+            case "createOrFindPullRequest" -> {
+                prCreations.incrementAndGet();
+                branchWithPr.set(invocation.getArgument(6));
+                throw new ValidationException("Simulated lost SCM response");
+            }
+            case "findExistingPullRequest" -> {
+                prLookups.incrementAndGet();
+                String branch = invocation.getArgument(6);
+                yield lookupAvailable.get() && branch.equals(branchWithPr.get())
+                        ? Optional.of(existing) : Optional.empty();
+            }
+            default -> throw new AssertionError("Unexpected SCM call: " + invocation.getMethod().getName());
+        });
+
+        try (var owner = startWorker("catalog-0", scm)) {
+            assertThat(request(apiPort, "POST", approve, admin, null).statusCode()).isEqualTo(400);
+            assertThat(prCreations.get()).isEqualTo(1);
+            assertThat(storedStatus(subagent)).isEqualTo(PublicationStatus.FAILED);
+        }
+        assertThat(request(apiPort, "POST", retry, admin, null).statusCode()).isEqualTo(503);
+
+        try (var replacement = startWorker("catalog-0", scm)) {
+            String remoteRef = "refs/heads/" + branchWithPr.get();
+            String savedCommit = runFixtureCommand(remote, "git", "rev-parse", remoteRef).trim();
+            runFixtureCommand(remote, "git", "update-ref", "-d", remoteRef);
+            assertThat(request(apiPort, "POST", retry, admin, null).statusCode()).isEqualTo(409);
+            assertThat(prCreations.get()).isEqualTo(1);
+            assertThat(prLookups.get()).isZero();
+
+            runFixtureCommand(remote, "git", "update-ref", remoteRef, savedCommit);
+            assertThat(request(apiPort, "POST", retry, admin, null).statusCode()).isEqualTo(409);
+            assertThat(prCreations.get()).isEqualTo(1);
+            assertThat(prLookups.get()).isEqualTo(1);
+            assertThat(storedStatus(subagent)).isEqualTo(PublicationStatus.FAILED);
+
+            lookupAvailable.set(true);
+            var result = data(request(apiPort, "POST", retry, admin, null), 200);
+            assertThat(result.path("publication_status").asText()).isEqualTo("publishing");
+            assertThat(result.path("published_pr_url").asText()).isEqualTo(existing.url());
+            assertThat(result.path("published_commit_sha").asText()).isEqualTo(savedCommit);
+            assertThat(storedStatus(subagent)).isEqualTo(PublicationStatus.PUBLISHING);
+            assertThat(prCreations.get()).isEqualTo(1);
+            assertThat(prLookups.get()).isEqualTo(2);
+            assertThat(runFixtureCommand(remote, "git", "for-each-ref", "--format=%(refname:short)",
+                    "refs/heads/publish/subagent/publication-reconciliation-test").lines()).containsExactly(branchWithPr.get());
+            assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM publication_jobs WHERE entity_id = ?",
+                    Integer.class, subagent.getSubagentId())).isEqualTo(1);
+            assertThat(apiWorkspace.resolve(".catalog-repo")).doesNotExist();
         }
     }
 

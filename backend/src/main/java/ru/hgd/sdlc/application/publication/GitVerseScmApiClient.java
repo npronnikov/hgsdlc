@@ -134,7 +134,7 @@ public class GitVerseScmApiClient implements ScmApiClient {
                 // GitVerse (в отличие от Gitea 409/422) отвечает 400 VALIDATION_ERROR и на дубликат
                 // открытого PR — fallback ниже различает: нашёл пары веток → переиспользуем,
                 // нет → падаем с исходной ошибкой
-                Optional<PrResult> existingPr = findExistingPullRequest(repo, defaultBranch, branchName, scmApiToken, gitUsername, resolvedApiBaseUrl);
+                Optional<PrResult> existingPr = findExistingPullRequest(repo, defaultBranch, branchName, scmApiToken, gitUsername, resolvedApiBaseUrl, false);
                 if (existingPr.isPresent()) {
                     return existingPr.get();
                 }
@@ -146,6 +146,13 @@ public class GitVerseScmApiClient implements ScmApiClient {
         } catch (IOException ex) {
             throw new ValidationException("PR creation failed: " + ex.getMessage());
         }
+    }
+
+    @Override
+    public Optional<PrResult> findExistingPullRequest(String repoUrl, String targetBranch, String provider,
+                                                     String apiBaseUrl, String token, String gitUsername,
+                                                     String sourceBranch) {
+        return findExistingPullRequest(parseRepoCoordinates(repoUrl), targetBranch, sourceBranch, token, gitUsername, apiBaseUrl, true);
     }
 
     @Override
@@ -196,7 +203,8 @@ public class GitVerseScmApiClient implements ScmApiClient {
             String workBranch,
             String token,
             String gitUsername,
-            String apiBaseUrl
+            String apiBaseUrl,
+            boolean requireSameRepository
     ) {
         try {
             String resolvedApiBaseUrl = resolveApiBaseUrl(apiBaseUrl);
@@ -230,7 +238,8 @@ public class GitVerseScmApiClient implements ScmApiClient {
                     if (!(entry instanceof Map<?, ?> pull)) {
                         continue;
                     }
-                    if (targetBranch.equals(branchRef(pull, "base")) && workBranch.equals(branchRef(pull, "head"))) {
+                    if (targetBranch.equals(branchRef(pull, "base")) && workBranch.equals(branchRef(pull, "head"))
+                        && (!requireSameRepository || samePullRequestRepository(pull.get("head"), pull.get("base"), "repo", "id"))) {
                         Object number = pull.get("number");
                         return Optional.of(new PrResult(
                                 stringValue(pull.get("html_url")),

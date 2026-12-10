@@ -137,6 +137,15 @@ public class GitlabScmApiClient implements ScmApiClient {
     }
 
     @Override
+    public Optional<PrResult> findExistingPullRequest(String repoUrl, String targetBranch, String provider,
+                                                     String apiBaseUrl, String token, String gitUsername,
+                                                     String sourceBranch) throws InterruptedException {
+        String endpoint = mergeRequestsUrl(apiBaseUrl, projectPath(repoUrl, apiBaseUrl));
+        var http = new GitlabHttpClient(apiUrl(apiBaseUrl), token, requestTimeout);
+        return findExistingMergeRequest(http, endpoint, targetBranch, sourceBranch);
+    }
+
+    @Override
     public PrState fetchPrState(
             PrCoordinates pr,
             String token,

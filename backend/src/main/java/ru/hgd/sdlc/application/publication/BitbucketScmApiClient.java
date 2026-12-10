@@ -122,7 +122,7 @@ public class BitbucketScmApiClient implements ScmApiClient {
                 return parsePrResult(response.body());
             }
             if (response.statusCode() == 409) {
-                Optional<PrResult> existingPr = findExistingPullRequest(repo, defaultBranch, branchName, scmApiToken, gitUsername, scmApiBaseUrl);
+                Optional<PrResult> existingPr = findExistingPullRequest(repo, defaultBranch, branchName, scmApiToken, gitUsername, scmApiBaseUrl, false);
                 if (existingPr.isPresent()) {
                     return existingPr.get();
                 }
@@ -134,6 +134,13 @@ public class BitbucketScmApiClient implements ScmApiClient {
         } catch (IOException ex) {
             throw new ValidationException("PR creation failed: " + ex.getMessage());
         }
+    }
+
+    @Override
+    public Optional<PrResult> findExistingPullRequest(String repoUrl, String targetBranch, String provider,
+                                                     String apiBaseUrl, String token, String gitUsername,
+                                                     String sourceBranch) {
+        return findExistingPullRequest(parseRepoCoordinates(repoUrl), targetBranch, sourceBranch, token, gitUsername, apiBaseUrl, true);
     }
 
     @Override
@@ -165,7 +172,8 @@ public class BitbucketScmApiClient implements ScmApiClient {
             String workBranch,
             String token,
             String gitUsername,
-            String apiBaseUrl
+            String apiBaseUrl,
+            boolean requireSameRepository
     ) {
         try {
             int start = 0;
@@ -189,7 +197,8 @@ public class BitbucketScmApiClient implements ScmApiClient {
                         if (!(value instanceof Map<?, ?> candidate)) {
                             continue;
                         }
-                        if (matchesBitbucketPullRequest(candidate, targetBranch, workBranch)) {
+                        if (matchesBitbucketPullRequest(candidate, targetBranch, workBranch)
+                                && (!requireSameRepository || samePullRequestRepository(candidate.get("fromRef"), candidate.get("toRef"), "repository", "id"))) {
                             return Optional.of(parsePrResult(candidate));
                         }
                     }

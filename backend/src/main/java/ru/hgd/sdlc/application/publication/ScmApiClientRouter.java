@@ -5,6 +5,7 @@ import java.net.URI;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.regex.Matcher;
 
 import org.springframework.stereotype.Component;
@@ -97,6 +98,14 @@ public class ScmApiClientRouter implements ScmProviderRegistry, ScmPrService {
                 title,
                 body
         );
+    }
+
+    @Override
+    public Optional<PrResult> findExistingPullRequest(String repoUrl, String targetBranch, String provider,
+                                                     String apiBaseUrl, String token, String gitUsername,
+                                                     String sourceBranch) throws InterruptedException {
+        return clientFor(provider).findExistingPullRequest(repoUrl, targetBranch, provider, apiBaseUrl, token,
+                gitUsername, sourceBranch);
     }
 
     @Override

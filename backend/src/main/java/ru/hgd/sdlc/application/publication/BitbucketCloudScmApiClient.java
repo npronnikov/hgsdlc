@@ -22,6 +22,7 @@ import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.samePullRequestRepository;
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.JSON;
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.parseRepoCoordinates;
 import static ru.hgd.sdlc.application.publication.port.out.ScmApiClientHelper.stringValue;
@@ -120,7 +121,7 @@ public class BitbucketCloudScmApiClient implements ScmApiClient {
                 return parsePrResult(response.body());
             }
             if (response.statusCode() == 422 || response.statusCode() == 409) {
-                Optional<PrResult> existingPr = findExistingPullRequest(repo, defaultBranch, branchName, scmApiToken, scmApiBaseUrl);
+                Optional<PrResult> existingPr = findExistingPullRequest(repo, defaultBranch, branchName, scmApiToken, scmApiBaseUrl, false);
                 if (existingPr.isPresent()) {
                     return existingPr.get();
                 }
@@ -132,6 +133,13 @@ public class BitbucketCloudScmApiClient implements ScmApiClient {
         } catch (IOException ex) {
             throw new ValidationException("PR creation failed: " + ex.getMessage());
         }
+    }
+
+    @Override
+    public Optional<PrResult> findExistingPullRequest(String repoUrl, String targetBranch, String provider,
+                                                     String apiBaseUrl, String token, String gitUsername,
+                                                     String sourceBranch) {
+        return findExistingPullRequest(parseRepoCoordinates(repoUrl), targetBranch, sourceBranch, token, apiBaseUrl, true);
     }
 
     @Override
@@ -162,7 +170,8 @@ public class BitbucketCloudScmApiClient implements ScmApiClient {
             String targetBranch,
             String workBranch,
             String token,
-            String apiBaseUrl
+            String apiBaseUrl,
+            boolean requireSameRepository
     ) {
         try {
             URI next = URI.create(apiBaseUrl + "/repositories/" + repo.owner() + "/" + repo.repo() + "/pullrequests?state=OPEN&pagelen=100");
@@ -185,7 +194,8 @@ public class BitbucketCloudScmApiClient implements ScmApiClient {
                         if (!(value instanceof Map<?, ?> candidate)) {
                             continue;
                         }
-                        if (matchesBitbucketCloudPullRequest(candidate, targetBranch, workBranch)) {
+                        if (matchesBitbucketCloudPullRequest(candidate, targetBranch, workBranch)
+                                && (!requireSameRepository || samePullRequestRepository(candidate.get("source"), candidate.get("destination"), "repository", "uuid"))) {
                             return Optional.of(parsePrResult(candidate));
                         }
                     }

@@ -14,7 +14,9 @@ import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.publication.PublicationJob;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
+import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
+import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -27,6 +29,9 @@ public class PublicationPipeline {
 
     private static final String TEAM_SCOPE = "team";
     private static final String DB_SOURCE_REF = "db";
+    private static final String PUSH_BRANCH = "push_branch";
+    private static final String CREATE_PR = "create_pr";
+    private static final String DESTINATION_PREFIX = "catalog-destination-v1:";
 
     private final PublicationRepository publicationRepository;
     private final CatalogYamlWriter catalogYamlWriter;
@@ -131,6 +136,7 @@ public class PublicationPipeline {
         String branchName = branchPrefix + "/" + Instant.now().toEpochMilli();
         job.setStep("git_prepare");
         job.setBranchName(branchName);
+        job.setLogExcerpt(settings.destinationFingerprint());
         publicationRepository.saveJob(job);
 
         catalogGitClient.runGitWithOutput(
@@ -144,23 +150,87 @@ public class PublicationPipeline {
         catalogGitClient.runGitWithOutput(List.of("git", "-C", repoPath.toString(), "commit", "-m", commitMessage));
         String commitSha = catalogGitClient.runGitWithOutput(List.of("git", "-C", repoPath.toString(), "rev-parse", "HEAD")).trim();
 
+        job.setStep(PUSH_BRANCH);
+        job.setCommitSha(commitSha);
+        publicationRepository.saveJob(job);
         catalogGitClient.pushBranch(repoPath, settings.repoUrl(), settings.gitUsername(), settings.scmApiToken(), branchName);
 
-        job.setStep("create_pr");
-        publicationRepository.saveJob(job);
-        PrResult prResult = scmPrService.createOrFindPullRequest(
-                settings.repoUrl(),
-                settings.defaultBranch(),
-                settings.scmProvider(),
-                settings.scmApiBaseUrl(),
-                settings.scmApiToken(),
-                settings.gitUsername(),
-                branchName,
-                "Publish " + prTitleCanonicalName,
-                "Automated publication from SDLC"
-        );
+        PublishResult result = createPullRequest(job, settings, prTitleCanonicalName);
         catalogGitClient.checkoutOrCreateBranch(repoPath, settings.defaultBranch());
-        return new PublishResult(commitSha, prResult.url(), prResult.number(), branchName, true);
+        return result;
+    }
+
+    static boolean hasDestinationBinding(PublicationJob job) {
+        return job.getLogExcerpt() != null && job.getLogExcerpt().startsWith(DESTINATION_PREFIX);
+    }
+
+    static boolean remoteMutationMayHaveStarted(PublicationJob job) {
+        return PUSH_BRANCH.equals(job.getStep()) || CREATE_PR.equals(job.getStep());
+    }
+
+    PublishResult reconcile(PublicationJob job, String canonicalName) {
+        try (var mirror = requireMirror()) {
+            var settings = loadCatalogGitSettings(mirror.workspaceRoot());
+            if (!settings.destinationFingerprint().equals(job.getLogExcerpt())
+                    || job.getBranchName() == null || job.getCommitSha() == null) {
+                throw new ConflictException("The saved publication destination or commit could not be verified");
+            }
+            if (job.getPrUrl() != null && !job.getPrUrl().isBlank()) {
+                return prResult(job, new PrResult(job.getPrUrl(), job.getPrNumber()));
+            }
+            requireMatchingRemoteBranch(job, settings);
+            if (PUSH_BRANCH.equals(job.getStep())) {
+                // The verified branch contains this job's exact commit. The durable PR
+                // intent has not been written, so no PR request could have been sent.
+                return createPullRequest(job, settings, canonicalName);
+            }
+            PrResult pr = scmPrService.findExistingPullRequest(settings.repoUrl(), settings.defaultBranch(),
+                    settings.scmProvider(), settings.scmApiBaseUrl(), settings.scmApiToken(),
+                    settings.gitUsername(), job.getBranchName())
+                    .filter(this::hasPullRequestUrl)
+                    .orElseThrow(() -> new ConflictException("The existing publication pull request could not be confirmed"));
+            return prResult(job, pr);
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            throw new ConflictException("Catalog publication reconciliation was interrupted");
+        }
+    }
+
+    private void requireMatchingRemoteBranch(PublicationJob job, CatalogGitSettings settings)
+            throws InterruptedException {
+        boolean matches;
+        try {
+            matches = catalogGitClient.remoteBranchHasCommit(settings.repoUrl(), settings.gitUsername(),
+                    settings.scmApiToken(), job.getBranchName(), job.getCommitSha());
+        } catch (IOException | ValidationException unavailable) {
+            throw new ConflictException("The existing publication branch could not be read");
+        }
+        if (!matches) {
+            throw new ConflictException("The existing publication branch does not match the saved commit");
+        }
+    }
+
+    private PublishResult createPullRequest(PublicationJob job, CatalogGitSettings settings, String canonicalName) {
+        job.setStep(CREATE_PR);
+        publicationRepository.saveJob(job);
+        PrResult result = scmPrService.createOrFindPullRequest(settings.repoUrl(), settings.defaultBranch(),
+                settings.scmProvider(), settings.scmApiBaseUrl(), settings.scmApiToken(), settings.gitUsername(),
+                job.getBranchName(), "Publish " + canonicalName, "Automated publication from SDLC");
+        if (!hasPullRequestUrl(result)) {
+            throw new ConflictException("SCM did not confirm the publication pull request");
+        }
+        job.setPrUrl(result.url());
+        job.setPrNumber(result.number());
+        publicationRepository.saveJob(job);
+        return prResult(job, result);
+    }
+
+    private boolean hasPullRequestUrl(PrResult result) {
+        return result != null && result.url() != null && !result.url().isBlank();
+    }
+
+    private PublishResult prResult(PublicationJob job, PrResult pr) {
+        return new PublishResult(job.getCommitSha(), pr.url(), pr.number(), job.getBranchName(), true);
     }
 
     private CatalogGitSettings loadCatalogGitSettings(String workspaceRoot) {
@@ -225,6 +295,12 @@ public class PublicationPipeline {
             String scmApiToken,
             String workspaceRoot
     ) {
+        // Persists a destination binding in the existing job log metadata. Provider
+        // access credentials can rotate without changing the saved operation.
+        String destinationFingerprint() {
+            return DESTINATION_PREFIX + ChecksumUtil.sha256(String.join("\n",
+                    repoUrl, defaultBranch, scmProvider, scmApiBaseUrl));
+        }
     }
 
     public record PublishResult(

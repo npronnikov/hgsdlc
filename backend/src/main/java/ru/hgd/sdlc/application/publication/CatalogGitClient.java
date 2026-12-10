@@ -64,13 +64,26 @@ public class CatalogGitClient {
     public void pushBranch(Path repoPath, String repoUrl, String gitUsername, String scmApiToken, String branchName)
             throws IOException, InterruptedException {
         List<String> command = new ArrayList<>(List.of("git", "-C", repoPath.toString()));
-        if (isHttpRepoUrl(repoUrl) && scmApiToken != null && !scmApiToken.isBlank()) {
-            String user = (gitUsername == null || gitUsername.isBlank()) ? DEFAULT_PUSH_USER : gitUsername;
-            command.add("-c");
-            command.add("http.extraHeader=Authorization: Basic " + encodeBasicAuth(user, scmApiToken));
-        }
+        addHttpAuthentication(command, repoUrl, gitUsername, scmApiToken);
         command.addAll(List.of("push", "--set-upstream", "origin", branchName));
         runGit(command);
+    }
+
+    boolean remoteBranchHasCommit(String repoUrl, String gitUsername, String token,
+                                  String branchName, String commitSha) throws IOException, InterruptedException {
+        List<String> command = new ArrayList<>(List.of("git"));
+        addHttpAuthentication(command, repoUrl, gitUsername, token);
+        String ref = "refs/heads/" + branchName;
+        command.addAll(List.of("ls-remote", "--refs", "--", repoUrl, ref));
+        return runGitWithOutput(command).lines().anyMatch((commitSha + "\t" + ref)::equals);
+    }
+
+    private void addHttpAuthentication(List<String> command, String repoUrl, String gitUsername, String token) {
+        if (isHttpRepoUrl(repoUrl) && token != null && !token.isBlank()) {
+            String user = (gitUsername == null || gitUsername.isBlank()) ? DEFAULT_PUSH_USER : gitUsername;
+            command.add("-c");
+            command.add("http.extraHeader=Authorization: Basic " + encodeBasicAuth(user, token));
+        }
     }
 
     public String runGitWithOutput(List<String> command) throws IOException, InterruptedException {

@@ -141,6 +141,13 @@ public class GithubScmApiClient implements ScmApiClient {
     }
 
     @Override
+    public Optional<PrResult> findExistingPullRequest(String repoUrl, String targetBranch, String provider,
+                                                     String apiBaseUrl, String token, String gitUsername,
+                                                     String sourceBranch) {
+        return findExistingPullRequest(parseRepoCoordinates(repoUrl), targetBranch, sourceBranch, token, apiBaseUrl);
+    }
+
+    @Override
     public PrState fetchPrState(
             PrCoordinates pr,
             String token,

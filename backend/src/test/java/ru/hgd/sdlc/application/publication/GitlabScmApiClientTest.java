@@ -95,6 +95,24 @@ class GitlabScmApiClientTest {
     }
 
     @Test
+    void reconciliationLooksUpTheSameProjectAndBranchesWithoutPosting() throws Exception {
+        String fork = """
+                {"iid":99,"source_project_id":456,"target_project_id":123,"web_url":"https://gitlab.example.com/fork"}
+                """;
+        respondWith(200, "[" + fork + "," + MR_JSON + "]");
+        var router = new ScmApiClientRouter(List.of(client));
+
+        var result = router.findExistingPullRequest("https://gitlab.example.com/group/sub/catalog.git",
+                "release/1", "gitlab", baseUrl(), "secret", "bot", "feature/a+b");
+
+        assertEquals(42, result.orElseThrow().number());
+        assertEquals(1, requests.size());
+        assertEquals("GET", requests.getFirst().method());
+        assertEquals("state=opened&scope=all&source_branch=feature%2Fa%2Bb&target_branch=release%2F1&per_page=100",
+                requests.getFirst().uri().getRawQuery());
+    }
+
+    @Test
     void conflictFindsOpenedMergeRequestForBothBranches() {
         server.createContext("/", exchange -> {
             requests.add(capture(exchange));
