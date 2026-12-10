@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.runtime;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import liquibase.integration.spring.SpringLiquibase;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -18,7 +19,11 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.DockerClientFactory;
 import ru.hgd.sdlc.adapters.persistence.execution.OwnedWorkspaceRetentionStoreImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
+import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicket;
+import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
+import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
 import ru.hgd.sdlc.adapters.plugin.shared.OwnedRunWorkspaceRetentionArea;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.execution.port.out.OwnedWorkspaceRetentionArea;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogRepository;
@@ -34,6 +39,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -187,6 +193,9 @@ class WorkerPartialRetentionPostgresTest {
             var faulty = new OwnedWorkspaceRetentionArea() {
                 @Override public Path root() { return first.area().root(); }
                 @Override public boolean mounted() { return first.area().mounted(); }
+                @Override public boolean noNativeWriters(UUID id) throws IOException {
+                    return first.area().noNativeWriters(id);
+                }
 
                 @Override
                 public Optional<RunDirectory> openRun(UUID id) throws IOException {
@@ -241,25 +250,73 @@ class WorkerPartialRetentionPostgresTest {
         }
     }
 
+    @Test
+    void leavesFilesAndMarkerAloneWhileDurableNativeTicketsStillReferToTheRun() throws Exception {
+        try (var first = worker(volume("native-ticket"))) {
+            var terminalRun = run(first, "COMPLETED", 10);
+            var gateRun = run(first, "WAITING_GATE", 10);
+            var unrelated = run(first, "COMPLETED", 10);
+            var identity = first.session().identity();
+            first.tickets().persist(new LaunchTicket(first.volumeId(), identity.workerId(),
+                    identity.incarnationId(), terminalRun, UUID.randomUUID(), first.runPath(terminalRun), null, null));
+            first.tickets().persist(new LaunchTicket(first.volumeId(), identity.workerId(),
+                    identity.incarnationId(), UUID.randomUUID(), UUID.randomUUID(), first.runPath(gateRun), null, null));
+
+            assertThat(retention(first, first.area(), 0, path -> new DiskSpacePort.DiskSpace(0, 0))
+                    .cleanup("test", false).deletedRunCount()).isEqualTo(1);
+            assertThat(first.runPath(terminalRun).resolve("payload")).exists();
+            assertThat(first.runPath(gateRun).resolve("payload")).exists();
+            assertThat(clearedAt(terminalRun)).isNull();
+            assertThat(clearedAt(gateRun)).isNull();
+            assertThat(first.runPath(unrelated).resolve("payload")).doesNotExist();
+            assertThat(first.tickets().readAll()).hasSize(2);
+        }
+    }
+
+    @Test
+    void recordsCompletionAfterTheLastChildWasRemovedButTheAuditWriteWasLost() throws Exception {
+        try (var first = worker(volume("lost-cleanup-log"))) {
+            var run = run(first, "COMPLETED", 10);
+            jdbc.update("UPDATE runs SET cleared_at=?, resource_version=1 WHERE id=?", now.minusHours(1), run);
+            Files.delete(first.runPath(run).resolve("payload"));
+            var retention = retention(first, first.area(), 0, path -> new DiskSpacePort.DiskSpace(0, 0));
+
+            var completed = retention.cleanup("test", false);
+            assertThat(completed.deletedRunCount()).isEqualTo(1);
+            assertThat(completed.bytesFreed()).isZero();
+            assertThat(clearedAt(run)).isEqualTo(now.minusHours(1));
+            assertThat(jdbc.queryForObject("SELECT resource_version FROM runs WHERE id=?", Long.class, run)).isEqualTo(1L);
+            assertThat(first.runPath(run).resolve(".hgsdlc/checkpoint")).exists();
+            assertThat(retention.cleanup("test", false).deletedRunCount()).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM run_workspace_cleanup_log WHERE run_id=?",
+                    Integer.class, run)).isEqualTo(1);
+        }
+    }
+
     private Path volume(String name) throws IOException {
         var root = Files.createDirectory(temp.resolve(name)).toRealPath();
         Files.writeString(root.resolve(".hgsdlc-volume-id"), UUID.randomUUID().toString());
         return root;
     }
 
-    private Worker worker(Path root) throws IOException {
+    private Worker worker(Path root) throws IOException, InterruptedException {
         var id = new Identity("retention-" + UUID.randomUUID(), UUID.randomUUID());
-        var lease = WorkerWorkspaceLease.acquire(root, UUID.fromString(Files.readString(root.resolve(".hgsdlc-volume-id"))),
-                id.workerId());
-        var session = new WorkerRegistrationSession(id, URI.create("http://127.0.0.1:1"), root.toString(), "test",
-                registry, () -> 1, lease::isHeld, () -> true);
+        var volumeId = UUID.fromString(Files.readString(root.resolve(".hgsdlc-volume-id")));
+        var lease = WorkerWorkspaceLease.acquire(root, volumeId, id.workerId());
         try {
+            var tickets = new LaunchTicketStore(lease.launchDirectory(), volumeId, id.workerId(), new ObjectMapper());
+            var controller = new ManagedProcessController(tickets, mock(ManagedProcessController.PlatformProcessGroups.class));
+            var processes = new WorkerRunProcesses(lease, volumeId, id, controller);
+            processes.recoverPreviousLaunches(Duration.ofSeconds(2));
+            var session = new WorkerRegistrationSession(id, URI.create("http://127.0.0.1:1"), root.toString(), "test",
+                    registry, () -> 1, lease::isHeld, processes::previousWritersGone);
             session.registerStarting();
             assertThat(session.acknowledgeSettings(0, 1)).isTrue();
             new TransactionTemplate(transactions).executeWithoutResult(status ->
                     assertThat(session.publishReady(0, ignored -> true)).isTrue());
-            return new Worker(session, lease, new OwnedRunWorkspaceRetentionArea(root, lease), new RunActivityRegistry());
-        } catch (RuntimeException | Error failure) {
+            return new Worker(session, lease, new OwnedRunWorkspaceRetentionArea(root, lease, processes),
+                    processes.activities(), volumeId, tickets);
+        } catch (IOException | InterruptedException | RuntimeException | Error failure) {
             try {
                 lease.close();
             } catch (IOException closeFailure) {
@@ -314,7 +371,8 @@ class WorkerPartialRetentionPostgresTest {
     }
 
     private record Worker(WorkerRegistrationSession session, WorkerWorkspaceLease lease,
-                          OwnedWorkspaceRetentionArea area, RunActivityRegistry activities) implements AutoCloseable {
+                          OwnedWorkspaceRetentionArea area, RunActivityRegistry activities, UUID volumeId,
+                          LaunchTicketStore tickets) implements AutoCloseable {
         Path runPath(UUID id) {
             return area.root().resolve(id.toString());
         }

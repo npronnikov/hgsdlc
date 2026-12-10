@@ -31,7 +31,7 @@ class WorkerRetentionConfiguration {
             DiskSpacePort disks, ClockPort clock, RunWorkspaceCleanupLogRepository logs,
             PlatformTransactionManager transactions) {
         return new OwnedRunWorkspaceRetention(registration, registry, activities, new OwnedWorkspaceRetentionStoreImpl(jdbc),
-                new OwnedRunWorkspaceRetentionArea(resources.root(), resources.lease()), settings, disks, clock, logs,
+                new OwnedRunWorkspaceRetentionArea(resources.root(), resources.lease(), resources.processes()), settings, disks, clock, logs,
                 transactions);
     }
 

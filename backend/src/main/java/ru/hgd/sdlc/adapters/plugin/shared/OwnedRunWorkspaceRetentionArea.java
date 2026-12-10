@@ -24,10 +24,12 @@ import static ru.hgd.sdlc.adapters.plugin.shared.WorkspaceCleanupFilesystem.requ
 public final class OwnedRunWorkspaceRetentionArea implements OwnedWorkspaceRetentionArea {
     private final Path root;
     private final WorkerWorkspaceLease lease;
+    private final WorkerRunProcesses processes;
 
-    public OwnedRunWorkspaceRetentionArea(Path root, WorkerWorkspaceLease lease) {
+    public OwnedRunWorkspaceRetentionArea(Path root, WorkerWorkspaceLease lease, WorkerRunProcesses processes) {
         this.root = root;
         this.lease = lease;
+        this.processes = processes;
     }
 
     @Override
@@ -38,6 +40,11 @@ public final class OwnedRunWorkspaceRetentionArea implements OwnedWorkspaceReten
     @Override
     public boolean mounted() {
         return lease.verifyMountedVolume();
+    }
+
+    @Override
+    public boolean noNativeWriters(UUID runId) throws IOException {
+        return processes.noRetentionWriters(runId, root.resolve(runId.toString()));
     }
 
     @Override
@@ -108,6 +115,7 @@ public final class OwnedRunWorkspaceRetentionArea implements OwnedWorkspaceReten
 
         @Override
         public long deleteContents(BooleanSupplier permit) throws IOException {
+            checkEntry(volume, path.getFileName(), expected);
             long bytes = 0;
             for (Path name : children) {
                 if (!permit.getAsBoolean()) {

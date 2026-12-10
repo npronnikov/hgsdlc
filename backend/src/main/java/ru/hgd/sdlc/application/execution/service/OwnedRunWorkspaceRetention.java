@@ -119,7 +119,7 @@ public class OwnedRunWorkspaceRetention {
             return Optional.empty();
         }
         try (var permit = activities.tryBeginCleanup(candidate.runId())) {
-            if (permit == null || !canUseWorkspace()) {
+            if (permit == null || !canUseWorkspace() || !area.noNativeWriters(candidate.runId())) {
                 return Optional.empty();
             }
             var directory = area.openRun(candidate.runId());
@@ -127,12 +127,13 @@ public class OwnedRunWorkspaceRetention {
                 return Optional.empty();
             }
             try (var contents = directory.orElseThrow()) {
-                if (!contents.hasContentsToDelete()) {
+                boolean hasContents = contents.hasContentsToDelete();
+                if (!hasContents && candidate.clearedAt() == null) {
                     return Optional.empty();
                 }
                 var claimed = Objects.requireNonNull(claimTransaction.execute(status ->
-                        claim(candidate, reason, now, retention)));
-                if (claimed.isEmpty() || !canUseWorkspace()) {
+                        claim(candidate, reason, now, retention, hasContents)));
+                if (claimed.isEmpty() || !canUseWorkspace() || !area.noNativeWriters(candidate.runId())) {
                     return Optional.empty();
                 }
                 long bytes = contents.deleteContents(this::canUseWorkspace);
@@ -149,14 +150,14 @@ public class OwnedRunWorkspaceRetention {
     }
 
     private Optional<Candidate> claim(Candidate selected, WorkspaceCleanupReason reason, Instant now,
-            Retention retention) {
+            Retention retention, boolean hasContents) {
         // Registry row precedes the Run row in the owned transition lock order.
         if (!registry.lockCurrentIncarnation(session.identity()) || !currentRegistration()) {
             return Optional.empty();
         }
         return store.lockCandidate(session.identity().workerId(), selected.runId(), selected.workspacePath())
                 .filter(row -> reason == WorkspaceCleanupReason.AGE ? retention.expired(row) : row.status().isTerminal())
-                .filter(row -> row.clearedAt() != null || store.markCleared(row.runId(), now));
+                .filter(row -> row.clearedAt() != null || (hasContents && store.markCleared(row.runId(), now)));
     }
 
     private boolean canUseWorkspace() {

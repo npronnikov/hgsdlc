@@ -11,6 +11,9 @@ public interface OwnedWorkspaceRetentionArea {
 
     boolean mounted();
 
+    /** Checks native ownership without stopping live work; call with the Run's cleanup permit held. */
+    boolean noNativeWriters(UUID runId) throws IOException;
+
     Optional<RunDirectory> openRun(UUID runId) throws IOException;
 
     interface RunDirectory extends AutoCloseable {

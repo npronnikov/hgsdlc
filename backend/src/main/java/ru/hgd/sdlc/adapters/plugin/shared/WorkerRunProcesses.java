@@ -270,6 +270,19 @@ public final class WorkerRunProcesses implements RunStopProcessPort {
         }
     }
 
+    /** Checks durable process tickets under the caller's Run cleanup permit, without stopping any group. */
+    boolean noRetentionWriters(UUID runId, Path runRoot) throws IOException {
+        return previousWritersGone() && workspace.verifyMountedVolume()
+                && controller.readLaunches().stream().noneMatch(ticket -> ticket.runId().equals(runId)
+                        || inside(ticket.workingDirectory(), runRoot)
+                        || inside(ticket.stdoutPath(), runRoot) || inside(ticket.stderrPath(), runRoot))
+                && previousWritersGone() && workspace.verifyMountedVolume();
+    }
+
+    private static boolean inside(Path path, Path root) {
+        return path != null && path.startsWith(root);
+    }
+
     /** Stops only the native groups for a target whose cleanup permit already excludes new launches. */
     boolean stopCleanupProcesses(UUID activity, Duration timeout) throws IOException, InterruptedException {
         if (!workspace.verifyMountedVolume() || !previousWritersGone()) {
