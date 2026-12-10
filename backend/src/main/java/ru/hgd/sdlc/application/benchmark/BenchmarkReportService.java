@@ -9,8 +9,10 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -18,7 +20,6 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.sql.Timestamp;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -51,18 +52,22 @@ public class BenchmarkReportService {
                          List<Decision> decisions, List<Evaluation> evaluations, JudgeConfig judge) {}
     record RecommendationChoice(String flow, String reason) {}
     private record PreviousComparison(String evaluationIdsJson, UUID recommendationId, String recommendedFlow) {}
+    private record PublishedComparison(JsonNode summary, Recommendation recommendation) {}
 
     public Report get(UUID runId) {
         var run = runs.get(runId);
-        List<String> summary = jdbc.query("SELECT summary_json FROM benchmark_comparison_snapshots WHERE benchmark_run_id=? ORDER BY version_no DESC LIMIT 1",
-                (rs, row) -> rs.getString(1), runId);
-        Recommendation recommendation = jdbc.query("""
-                SELECT r.id, r.comparison_snapshot_id, r.recommended_flow, r.reason, r.created_at
-                FROM benchmark_recommendations r JOIN benchmark_comparison_snapshots s ON s.id=r.comparison_snapshot_id
-                WHERE s.id=(SELECT id FROM benchmark_comparison_snapshots
-                            WHERE benchmark_run_id=? ORDER BY version_no DESC LIMIT 1)
-                """, (rs, row) -> new Recommendation(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
-                rs.getString(3), rs.getString(4), rs.getTimestamp(5).toInstant()), runId).stream().findFirst().orElse(null);
+        PublishedComparison published = jdbc.query("""
+                SELECT s.summary_json, s.id, r.id, r.recommended_flow, r.reason, r.created_at
+                FROM benchmark_comparison_snapshots s
+                LEFT JOIN benchmark_recommendations r ON r.comparison_snapshot_id=s.id
+                WHERE s.benchmark_run_id=? ORDER BY s.version_no DESC LIMIT 1
+                """, (rs, row) -> {
+            UUID recommendationId = rs.getObject(3, UUID.class);
+            Recommendation recommendation = recommendationId == null ? null : new Recommendation(
+                    recommendationId, rs.getObject(2, UUID.class), rs.getString(4), rs.getString(5),
+                    rs.getTimestamp(6).toInstant());
+            return new PublishedComparison(parse(rs.getString(1)), recommendation);
+        }, runId).stream().findFirst().orElse(new PublishedComparison(null, null));
         List<Decision> decisions = decisionsForRun(runId);
         List<Evaluation> evaluations = jdbc.query("""
                 SELECT e.id, e.run_case_id, e.attempt_no, e.status, e.schema_hash,
@@ -80,7 +85,7 @@ public class BenchmarkReportService {
                 parse(rs.getString(5)), rs.getString(6),
                 judgeDefaults.additionalSchema(rs.getString(6)), rs.getString(7)), runId)
                 .stream().findFirst().orElse(null);
-        return new Report(run, summary.isEmpty() ? null : parse(summary.getFirst()), recommendation,
+        return new Report(run, published.summary(), published.recommendation(),
                 decisions, evaluations, judge);
     }
 
@@ -148,6 +153,7 @@ public class BenchmarkReportService {
     @Scheduled(fixedDelayString = "${benchmark.comparison-interval-ms:10000}",
             initialDelayString = "${benchmark.comparison-initial-delay-ms:25000}")
     public void compareCompleted() {
+        // Schema v2 publication requires the calendar leader's transaction guard.
         if (ownerSchemaEnabled) {
             return;
         }
@@ -161,8 +167,13 @@ public class BenchmarkReportService {
 
     @Transactional
     public void compareIfChanged(UUID runId) {
+        // Serialize version allocation with other publishers and benchmark run status changes.
+        List<String> statuses = jdbc.query("SELECT status FROM benchmark_runs WHERE id=? FOR UPDATE",
+                (rs, row) -> rs.getString(1), runId);
+        if (statuses.isEmpty()) throw new NotFoundException("Benchmark Run not found: " + runId);
+        if (!"COMPLETED".equals(statuses.getFirst())) return;
+
         var run = runs.get(runId);
-        if (!"COMPLETED".equals(run.status())) return;
         List<Evaluation> latest = jdbc.query("""
                 SELECT e.id, e.run_case_id, e.attempt_no, e.status, e.schema_hash,
                        e.reference_result_json, e.challenger_result_json, e.validation_errors_json, e.created_at
@@ -210,6 +221,14 @@ public class BenchmarkReportService {
             jdbc.update("INSERT INTO benchmark_recommendations(id, benchmark_run_id, comparison_snapshot_id, recommended_flow, reason, created_at) VALUES(?,?,?,?,?,?)",
                     UUID.randomUUID(), runId, snapshotId, choice.flow(), choice.reason(), Timestamp.from(Instant.now()));
         }
+        UUID benchmarkId = run.benchmarkId();
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                log.info("benchmark_comparison_published benchmark_id={} run_id={} snapshot_id={} version_no={}",
+                        benchmarkId, runId, snapshotId, version);
+            }
+        });
     }
 
     private static Map<String, Object> aggregate(List<Evaluation> values, boolean reference) {
