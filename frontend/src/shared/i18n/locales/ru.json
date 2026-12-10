@@ -1576,6 +1576,7 @@
     "reworkRequestsLabel": "Запросы на доработку",
     "instruction": "Инструкция",
     "requestReworkBtn": "Запросить доработку",
+    "retryRework": "Повторить запрос на доработку",
     "requestReworkTitle": "Запросить доработку",
     "addRequest": "Добавить запрос",
     "reworkSelection": "Доработка будет запрошена только для выделенного фрагмента кода.",

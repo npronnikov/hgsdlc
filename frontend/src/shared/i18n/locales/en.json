@@ -1571,6 +1571,7 @@
     "reworkRequestsLabel": "Rework requests",
     "instruction": "Instruction",
     "requestReworkBtn": "Request rework",
+    "retryRework": "Retry rework request",
     "requestReworkTitle": "Request Rework",
     "addRequest": "Add request",
     "reworkSelection": "Rework will be requested only for the selected code fragment.",

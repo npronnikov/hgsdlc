@@ -547,6 +547,50 @@ describe('useGate', () => {
     });
   });
 
+  it('clears the HUMAN_INPUT rework draft on conflict and sends only a new intent after refresh', async () => {
+    const inputGate = { ...APPROVAL_GATE, gate_kind: 'human_input', status: 'awaiting_input', resource_version: 3 };
+    mockApi(inputGate);
+    const request = vi.mocked(apiRequest).getMockImplementation()!;
+    const rework = vi.fn().mockImplementationOnce(() => {
+      inputGate.resource_version = 4;
+      throw Object.assign(new Error('The gate changed'), { status: 409 });
+    }).mockResolvedValueOnce(undefined);
+    vi.mocked(apiRequest).mockImplementation(async (path, options) => {
+      if (path.endsWith('/request-rework')) return rework(options);
+      if (path.endsWith('/review-comments')) return [commentFixture()];
+      return request(path, options);
+    });
+    const onResolved = vi.fn();
+    const { result } = renderHook(() => useGate({ runId: 'run-1', gateId: 'gate-1', onResolved }));
+    await waitFor(() => expect(result.current.canRework).toBe(true));
+    await waitFor(() => expect(result.current.reworkComments.selectedCount).toBe(1));
+
+    act(() => {
+      result.current.setReworkInstruction('Old instruction');
+      result.current.inputRework?.setDraft((draft) => ({ ...draft, path: 'report.md', instruction: 'Rewrite this file' }));
+    });
+    const successMessage = vi.spyOn(message, 'success').mockImplementation(() => {});
+    act(() => result.current.inputRework?.add());
+    successMessage.mockRestore();
+    expect(result.current.inputRework?.requests).toHaveLength(1);
+    await act(async () => { await result.current.requestRework(); });
+    expect(result.current.gate?.resource_version).toBe(4);
+    expect(result.current.reworkInstruction).toBe('');
+    expect(result.current.inputRework?.requests).toHaveLength(0);
+    expect(result.current.reworkComments.selectedCount).toBe(0);
+    expect(result.current.canSubmitRework).toBe(false);
+    await act(async () => { await result.current.requestRework(); });
+    expect(rework).toHaveBeenCalledTimes(1);
+
+    act(() => result.current.setReworkInstruction('New instruction'));
+    await act(async () => { await result.current.requestRework(); });
+    expect(rework).toHaveBeenCalledTimes(2);
+    const [originalRequest, newRequest] = rework.mock.calls.map(([options]) => options);
+    expect(newRequest.headers).not.toEqual(originalRequest.headers);
+    expect(JSON.parse(newRequest.body)).toMatchObject({ expected_gate_version: 4, instruction: 'New instruction' });
+    expect(onResolved).toHaveBeenCalledOnce();
+  });
+
   it('submitInput кодирует изменённый артефакт в base64', async () => {
     const inputGate = {
       ...APPROVAL_GATE, gate_kind: 'human_input', status: 'awaiting_input',
@@ -891,8 +935,9 @@ it.each(['actor change', 'A-B-A', 'unmount'])('ignores late input permissions af
 describe('useGateActions.test', () => {
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => { resolve = done; });
-  return { promise, resolve };
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
 }
 
 function args(): UseGateActionsArgs {
@@ -1100,9 +1145,133 @@ it('human_input retains its separate local file/selection instruction path', asy
   vi.mocked(reworkGate).mockResolvedValue({ status: 'rework_requested' });
   const { result } = renderHook(() => useGateActions(props));
   await act(async () => { await result.current.requestRework(); });
-  expect(reworkGate).toHaveBeenCalledWith('gate-1', expect.objectContaining({ instruction: expect.stringContaining('fix input text') }));
+  expect(reworkGate).toHaveBeenCalledWith('gate-1', expect.objectContaining({ instruction: expect.stringContaining('fix input text') }), expect.any(String));
   const body = vi.mocked(reworkGate).mock.calls.at(-1)?.[1];
   expect(body?.instruction).toContain('general input instruction'); expect(body?.instruction).toContain('old input');
+});
+
+it('sends one HUMAN_INPUT rework while the first submission is in flight', async () => {
+  const response = deferred<GateActionReceipt>();
+  vi.mocked(reworkGate).mockClear();
+  vi.mocked(reworkGate).mockReturnValue(response.promise);
+  const props = { ...inputArgs(), reworkInstruction: 'Revise the report' };
+  const { result } = renderHook(() => useGateActions(props));
+
+  await act(async () => {
+    const first = result.current.requestRework();
+    const second = result.current.requestRework();
+    response.resolve({ status: 'rework_requested' });
+    await Promise.all([first, second]);
+  });
+
+  expect(reworkGate).toHaveBeenCalledOnce();
+  expect(props.onResolved).toHaveBeenCalledOnce();
+});
+
+it('keeps a late HUMAN_INPUT rework receipt out of another actor’s form', async () => {
+  const response = deferred<GateActionReceipt>();
+  vi.mocked(reworkGate).mockReturnValueOnce(response.promise);
+  const props = { ...inputArgs(), inputDraftKey: 'run/gate-1/original-actor', reworkInstruction: 'Revise the report', onAcceptedCommand: vi.fn() };
+  const hook = renderHook((current) => useGateActions(current), { initialProps: props });
+  let pending!: Promise<boolean>;
+  act(() => { pending = hook.result.current.requestRework(); });
+  hook.rerender({ ...props, inputDraftKey: 'run/gate-1/another-actor', onAcceptedCommand: vi.fn() });
+  const receipt = { command_id: 'accepted-rework', status: 'awaiting_input', next_run_status: 'queued' };
+  await act(async () => { response.resolve(receipt); await pending; });
+
+  expect(props.onAcceptedCommand).not.toHaveBeenCalled();
+  expect(props.onResolved).not.toHaveBeenCalled();
+  expect(props.refresh).not.toHaveBeenCalled();
+});
+
+it.each(['accepted', 'conflict'])('clears a reloaded rework after a late %s response', async (outcome) => {
+  const response = deferred<GateActionReceipt>();
+  vi.mocked(reworkGate).mockReturnValueOnce(response.promise);
+  const props = { ...inputArgs(), inputDraftKey: `run/gate-1/return-${outcome}`, reworkInstruction: 'Original instruction',
+    onAcceptedCommand: vi.fn(), onInputReworkConflict: vi.fn() };
+  const hook = renderHook((current) => useGateActions(current), { initialProps: props });
+  let original!: Promise<boolean>;
+  act(() => { original = hook.result.current.requestRework(); });
+  hook.rerender({ ...props, inputDraftKey: 'run/gate-1/other-actor' });
+  hook.rerender(props);
+  expect(hook.result.current.canRetryRework).toBe(true);
+  expect(hook.result.current.submitting).toBe('rework');
+
+  const receipt = { command_id: 'accepted-rework', status: 'awaiting_input', next_run_status: 'queued' };
+  await act(async () => {
+    if (outcome === 'accepted') response.resolve(receipt);
+    else response.reject(Object.assign(new Error('Conflict'), { status: 409 }));
+    await original;
+  });
+
+  expect(hook.result.current.canRetryRework).toBe(false);
+  expect(hook.result.current.submitting).toBeNull();
+  expect(props.onAcceptedCommand).not.toHaveBeenCalled();
+  expect(props.onInputReworkConflict).not.toHaveBeenCalled();
+  expect(props.refresh).not.toHaveBeenCalled();
+});
+
+it('does not re-send a rework whose stored request was cleared by another panel', async () => {
+  const response = deferred<GateActionReceipt>();
+  vi.mocked(reworkGate).mockClear();
+  vi.mocked(reworkGate).mockReturnValueOnce(response.promise).mockResolvedValue({ status: 'rework_requested' });
+  const props = { ...inputArgs(), inputDraftKey: 'run/gate-1/overlapping-panels', reworkInstruction: 'Original instruction' };
+  const first = renderHook(() => useGateActions(props));
+  let original!: Promise<boolean>;
+  act(() => { original = first.result.current.requestRework(); });
+  const reopened = renderHook(() => useGateActions({ ...props, gateExpectedVersion: 8, reworkInstruction: 'New text' }));
+  expect(reopened.result.current.canRetryRework).toBe(true);
+
+  const receipt = { command_id: 'accepted-rework', status: 'awaiting_input' };
+  await act(async () => { response.resolve(receipt); await original; });
+  await act(async () => { await reopened.result.current.requestRework(); });
+
+  expect(reworkGate).toHaveBeenCalledOnce();
+  expect(reopened.result.current.canRetryRework).toBe(false);
+});
+
+it.each(['write', 'read and write'])('retains the in-memory rework if storage cannot %s', async (failure) => {
+  const unavailable = () => { throw new DOMException('Storage unavailable'); };
+  const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(unavailable);
+  const read = failure === 'read and write' ? vi.spyOn(Storage.prototype, 'getItem').mockImplementation(unavailable) : undefined;
+  try {
+    vi.mocked(reworkGate).mockClear();
+    vi.mocked(reworkGate).mockRejectedValueOnce(new TypeError('Connection lost')).mockResolvedValueOnce({ status: 'rework_requested' });
+    const props = { ...inputArgs(), inputDraftKey: 'run/gate-1/unavailable-storage', reworkInstruction: 'Original instruction' };
+    const hook = renderHook((current) => useGateActions(current), { initialProps: props });
+    await act(async () => { await hook.result.current.requestRework(); });
+    expect(hook.result.current.canRetryRework).toBe(true);
+    hook.rerender({ ...props, gateExpectedVersion: 8, canSubmitRework: false, reworkInstruction: '' });
+    await act(async () => { await hook.result.current.requestRework(); });
+
+    expect(reworkGate).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(reworkGate).mock.calls[1]).toEqual(vi.mocked(reworkGate).mock.calls[0]);
+    expect(hook.result.current.canRetryRework).toBe(false);
+  } finally {
+    read?.mockRestore();
+    write.mockRestore();
+  }
+});
+
+it.each(['request-rework', 'submit-input'])('blocks the competing input action while %s is in flight', async (action) => {
+  const response = deferred<GateActionReceipt>();
+  vi.mocked(apiRequest).mockReset().mockReturnValueOnce(response.promise).mockResolvedValue({});
+  const props = { ...inputArgs(), inputDraftKey: `run/gate-1/${action}`, reworkInstruction: 'Revise the report' };
+  const hook = renderHook(() => useGateActions(props));
+  const send = (target: string) => target === 'request-rework'
+    ? hook.result.current.requestRework() : hook.result.current.submitInput();
+  const competingAction = action === 'request-rework' ? 'submit-input' : 'request-rework';
+
+  await act(async () => {
+    const first = send(action);
+    const competing = send(competingAction);
+    response.resolve({ status: 'rework_requested' });
+    await Promise.all([first, competing]);
+  });
+  expect(vi.mocked(apiRequest).mock.calls.map(([path]) => path)).toEqual([`/gates/gate-1/${action}`]);
+
+  await act(async () => { await send(competingAction); });
+  expect(vi.mocked(apiRequest).mock.calls.map(([path]) => path)).toEqual([`/gates/gate-1/${action}`, `/gates/gate-1/${competingAction}`]);
 });
 });
 

@@ -128,6 +128,10 @@ export function GatePanel({
     setActiveActionPanel,
   } = g;
 
+  useEffect(() => {
+    if (g.canRetryRework && activeActionPanel === 'rework') setActiveActionPanel(null);
+  }, [g.canRetryRework, activeActionPanel, setActiveActionPanel]);
+
   const [decisionComment, setDecisionComment] = useState('');
   const [reviewerVerdict, setReviewerVerdict] = useState<ReviewVerdict | null>(null);
   const [jumpTo, setJumpTo] = useState<FileSelectionContext | null>(null);
@@ -241,6 +245,7 @@ export function GatePanel({
           onSubmitInput={submitInput}
           canSubmitInput={g.canSubmitInput}
           canRetryInput={g.canRetryInput}
+          canRetryRework={g.canRetryRework}
           onTakeoverStart={(mode) => {
             setTakeoverStartMode(mode);
             setTakeoverPanelMode('start');

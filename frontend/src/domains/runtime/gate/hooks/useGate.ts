@@ -108,7 +108,12 @@ export function useGate({ runId, gateId, active = true, onResolved, onRefreshCom
   resetRework.current = () => {
     buffer.setReworkInstruction('');
     buffer.setReworkComment('');
-    reworkComments.reset();
+    if (run.isInput) {
+      buffer.setReworkRequests([]);
+      reworkComments.toggleAll(false);
+    } else {
+      reworkComments.reset();
+    }
   };
   const reworkDiscussion = confirmedReworkSelection(comments.discussionVersion, buffer.reworkInstruction,
     reworkComments.selectedIds, reworkComments.selectedReasonIds);
@@ -146,9 +151,11 @@ export function useGate({ runId, gateId, active = true, onResolved, onRefreshCom
     refresh,
     onResolved,
     onAcceptedCommand,
+    onInputReworkConflict: () => resetRework.current(),
   });
 
   const canRetryInput = run.isInput && !!run.inputPermissions && !run.inputPermissionsError && actions.canRetryInput;
+  const canRetryRework = run.isInput && !!run.inputPermissions && !run.inputPermissionsError && actions.canRetryRework;
 
   // Data source, привязывающий общий workbench к эндпоинтам гейта. Пересобираем по gateId и
   // (для takeover-диффа) review head SHA.
@@ -193,6 +200,7 @@ export function useGate({ runId, gateId, active = true, onResolved, onRefreshCom
     isTakeoverInProgress,
     canSubmitInput: run.canSubmitInput,
     canRetryInput,
+    canRetryRework,
     canViewCode: run.canViewCode,
     inputCodeReady: run.inputCodeReady,
     inputPermissions: run.inputPermissions,
@@ -262,7 +270,8 @@ export function useGate({ runId, gateId, active = true, onResolved, onRefreshCom
     // действия
     refresh,
     approve: actions.approve,
-    requestRework: () => run.isInput && !run.canUseRework ? Promise.resolve(false) : actions.requestRework(),
+    requestRework: () => run.isApproval || (run.isInput && (run.canUseRework || canRetryRework))
+      ? actions.requestRework() : Promise.resolve(false),
     submitInput: () => run.canSubmitInput || canRetryInput ? actions.submitInput() : Promise.resolve(),
     startTakeover: (mode?: Parameters<typeof actions.startTakeover>[0]) => review.permissions?.can_takeover && review.canSend ? actions.startTakeover(mode) : Promise.resolve({ status: 'failed' as const }),
     continueTakeover: (options: Parameters<typeof actions.continueTakeover>[0]) => review.permissions?.can_takeover && review.canSend ? actions.continueTakeover(options) : Promise.resolve(false),
