@@ -117,12 +117,21 @@ public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
 
     @Override
     public boolean beginDrain(Identity identity) {
+        return drain(identity, List.of(State.READY.name(), State.UNREACHABLE.name()));
+    }
+
+    @Override
+    public boolean beginOperatorDrain(Identity identity) {
+        return drain(identity, List.of(State.READY.name(), State.DRAINING.name()));
+    }
+
+    private boolean drain(Identity identity, List<String> eligibleStates) {
         return jdbc.update("""
                 UPDATE run_workers SET state = 'DRAINING', schedule_leader = false
                 WHERE worker_id = :workerId AND incarnation_id = :incarnationId
-                    AND state IN ('READY', 'UNREACHABLE')
+                    AND state IN (:eligibleStates)
                     AND settings_apply_json IS DISTINCT FROM :quarantineMarker
-                """, parameters(identity)) == 1;
+                """, parameters(identity).addValue("eligibleStates", eligibleStates)) == 1;
     }
 
     @Override

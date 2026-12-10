@@ -71,6 +71,9 @@ public interface WorkerRegistryRepository {
 
     boolean beginDrain(Identity identity);
 
+    /** Stops placement for the addressed ready incarnation while it continues serving owned work. */
+    boolean beginOperatorDrain(Identity identity);
+
     List<Heartbeat> findStaleHeartbeats(Duration timeout, String afterWorkerId, int limit);
 
     boolean markStale(Identity identity, Instant observedHeartbeat, Duration timeout);

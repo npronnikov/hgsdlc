@@ -23,6 +23,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.serverstate.WorkerMetricSampleRepositoryImpl;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.bootstrap.WorkerObservabilityTestWorker;
 import ru.hgd.sdlc.domain.serverstate.ServerMetricHistory.Sample;
@@ -220,6 +221,54 @@ class WorkerObservabilityPostgresTest {
     }
 
     @Test
+    @Timeout(75)
+    void platformOperatorDrainsOnlyTheAddressedReadyIncarnation() throws Exception {
+        var owner = new Identity("lab/d4/worker-0", UUID.randomUUID());
+        var neighbor = new Identity("lab/d4/worker-1", UUID.randomUUID());
+        register(owner);
+        register(neighbor);
+        assertThat(registry.recordSettingsApplied(owner, 0, 1)).isTrue();
+        assertThat(registry.recordSettingsApplied(neighbor, 0, 1)).isTrue();
+        assertThat(transaction.<Boolean>execute(status -> registry.electScheduleLeader(owner, TIMEOUT))).isTrue();
+        assertThat(transaction.<List<Identity>>execute(status -> registry.lockAssignableWorkers("test", 0, TIMEOUT)))
+                .containsExactlyInAnyOrder(owner, neighbor);
+
+        try (var api = startApi(); var client = HttpClient.newHttpClient()) {
+            var mapper = api.getBean(ObjectMapper.class);
+            String admin = login(client, api, mapper, "admin", "admin");
+            String member = createMember(client, api, mapper, admin);
+            assertThat(drain(client, api, mapper, owner, null)).isEqualTo(401);
+            assertThat(drain(client, api, mapper, owner, member)).isEqualTo(403);
+            assertThat(drain(client, api, mapper, new Identity(owner.workerId(), UUID.randomUUID()), admin))
+                    .isEqualTo(409);
+            assertThat(registry.findByWorkerId(owner.workerId()).orElseThrow().state()).isEqualTo(State.READY);
+            assertThat(drain(client, api, mapper, owner, admin)).isEqualTo(204);
+            assertThat(drain(client, api, mapper, owner, admin)).isEqualTo(204);
+        }
+
+        var drained = registry.findByWorkerId(owner.workerId()).orElseThrow();
+        assertThat(drained.registration().identity()).isEqualTo(owner);
+        assertThat(drained.state()).isEqualTo(State.DRAINING);
+        assertThat(drained.scheduleLeader()).isFalse();
+        assertThat(registry.heartbeat(owner, 1)).isTrue();
+        assertThat(registry.findByWorkerId(owner.workerId()).orElseThrow().state()).isEqualTo(State.DRAINING);
+        assertThat(transaction.<List<Identity>>execute(status -> registry.lockAssignableWorkers("test", 0, TIMEOUT)))
+                .containsExactly(neighbor);
+    }
+
+    private static int drain(HttpClient client, ConfigurableApplicationContext api, ObjectMapper mapper,
+            Identity target, String token) throws Exception {
+        var request = HttpRequest.newBuilder(apiUri(api, "/api/runtime/server-state/workers/drain"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(Map.of(
+                        "worker_id", target.workerId(), "incarnation_id", target.incarnationId()))));
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        return client.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
+    }
+
+    @Test
     @EnabledOnOs(OS.MAC)
     @Timeout(75)
     void routesDistinctLiveProbesAndLogFilesAcrossTwoWorkers(@TempDir Path temp) throws Exception {
@@ -317,7 +366,7 @@ class WorkerObservabilityPostgresTest {
 
     private static String createMember(HttpClient client, ConfigurableApplicationContext context,
             ObjectMapper mapper, String admin) throws Exception {
-        String username = "monitoring_member";
+        String username = "monitoring_member_" + UUID.randomUUID().toString().substring(0, 8);
         String password = "isolated-test-password";
         String path = "/api/admin/users";
         var create = HttpRequest.newBuilder(apiUri(context, path))
