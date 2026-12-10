@@ -17,12 +17,15 @@ docker build --target kubernetes -f deploy/frontend.Dockerfile -t hgsdlc-worker-
 
 ## PostgreSQL, workspace и Secret
 
-Для свежего стенда сначала примените основание и дождитесь PostgreSQL.
+Для свежего стенда подготовьте файлы имени пользователя и пароля PostgreSQL вне репозитория, без завершающего перевода строки. Создайте Secret перед запуском PostgreSQL.
 
 ```bash
 ctx=docker-desktop
 ns=hgsdlc
-kubectl --context "$ctx" apply -f deploy/k8s/namespace.yaml -f deploy/k8s/stand-storage.yaml -f deploy/k8s/stand-postgres.yaml
+kubectl --context "$ctx" apply -f deploy/k8s/namespace.yaml
+kubectl --context "$ctx" -n "$ns" create secret generic hgsdlc-postgres \
+  --from-file=username="$DB_USERNAME_FILE" --from-file=password="$DB_PASSWORD_FILE"
+kubectl --context "$ctx" apply -f deploy/k8s/stand-storage.yaml -f deploy/k8s/stand-postgres.yaml
 kubectl --context "$ctx" -n "$ns" rollout status statefulset/postgres --timeout=180s
 ```
 
@@ -48,8 +51,6 @@ kubectl --context "$ctx" -n "$ns" create configmap hgsdlc-worker-volume \
 | `hgsdlc-initial-admin` | `username`, `password` первичного администратора |
 
 ```bash
-kubectl --context "$ctx" -n "$ns" create secret generic hgsdlc-postgres \
-  --from-file=username="$DB_USERNAME_FILE" --from-file=password="$DB_PASSWORD_FILE"
 kubectl --context "$ctx" -n "$ns" create secret generic hgsdlc-runtime \
   --from-file=encryption-key="$ENCRYPTION_KEY_FILE"
 kubectl --context "$ctx" -n "$ns" create secret generic hgsdlc-qwen \
