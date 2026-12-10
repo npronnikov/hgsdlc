@@ -1482,8 +1482,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         submitApproval(gateId, UUID.randomUUID().toString(), request).andExpect(status().isConflict());
     }
 
-    @Test
-    void automaticBenchmarkApprovalUsesOneOwnedCommandAndKeepsSystemAttribution() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void automaticBenchmarkApprovalUsesOneOwnedCommandAndKeepsSystemAttribution(boolean draining) throws Exception {
         flow = createOwnedApprovalFlow();
         var worker = registerWorker("worker-1", "compatible", 17);
         UUID runId = UUID.fromString(createdData(submit()).path("run_id").asText());
@@ -1535,6 +1536,9 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 () -> benchmarkApproval.accept(target, worker));
         jdbcTemplate.update("UPDATE benchmark_runs SET gate_mode='AUTOMATIC' WHERE id=?", benchmark);
 
+        if (draining) {
+            assertTrue(registry.beginOperatorDrain(worker));
+        }
         var accepted = benchmarkApproval.accept(target, worker);
         assertEquals(202, accepted.status());
         assertEquals(gateId, accepted.body().gateId());
@@ -1565,7 +1569,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 """, runId, gateId));
         assertEquals(gateId, jdbcTemplate.queryForObject("SELECT pending_gate_id FROM runs WHERE id=?", UUID.class, runId));
         assertEquals(1, gatePayload(gateId).path("worker_commands").size());
-        var queued = queue.findOwnedRun(worker, runId).orElseThrow().fence();
+        var queued = queue.findDispatchable(worker, runId).orElseThrow().fence();
         assertTrue(steps.processOwnedExecutionStep(queued, null, null));
         var payload = gatePayload(gateId);
         assertEquals("APPLIED", payload.path("worker_commands").get(0).path("status").asText());

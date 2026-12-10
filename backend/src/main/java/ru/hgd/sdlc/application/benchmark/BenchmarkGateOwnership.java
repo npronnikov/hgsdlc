@@ -8,11 +8,11 @@ import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 
 @Repository
@@ -57,7 +57,7 @@ public class BenchmarkGateOwnership {
         if (!Boolean.TRUE.equals(jdbc.queryForObject("""
                 SELECT EXISTS(SELECT 1 FROM benchmark_run_cases c JOIN run_workers w ON w.worker_id=c.worker_id
                     WHERE c.id=? AND c.benchmark_run_id=? AND c.candidate_run_id=? AND c.candidate_run_uuid=?
-                        AND c.worker_id=? AND w.incarnation_id=? AND w.state='READY')
+                        AND c.worker_id=? AND w.incarnation_id=? AND w.state IN ('READY','DRAINING'))
                 """, Boolean.class, target.caseId(), target.benchmarkRunId(), target.candidateId(),
                 target.candidateId(), owner.workerId(), owner.incarnationId()))) {
             throw new RunWorkerUnavailableException("The benchmark case worker is unavailable");
@@ -66,7 +66,8 @@ public class BenchmarkGateOwnership {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void lockAutomaticCase(GateTarget target, Identity owner) {
-        if (!registry.lockReadyIncarnations(Set.of(owner))) {
+        if (!registry.lockCurrentIncarnation(owner) || registry.findByWorkerId(owner.workerId())
+                .filter(row -> row.state() == State.READY || row.state() == State.DRAINING).isEmpty()) {
             throw new RunWorkerUnavailableException("The benchmark case worker is unavailable");
         }
         var parent = jdbc.queryForList("""
