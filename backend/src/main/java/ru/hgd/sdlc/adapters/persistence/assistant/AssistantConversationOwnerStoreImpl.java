@@ -38,14 +38,6 @@ class AssistantConversationOwnerStoreImpl implements AssistantConversationOwnerS
     }
 
     @Override
-    public Optional<Binding> findDeleted(UUID conversationId, UUID userId) {
-        return read("""
-                SELECT worker_id, bound_run_id FROM assistant_conversations
-                WHERE id = :id AND owner_user_id = :user AND deleted_at IS NOT NULL
-                """, conversationId, userId);
-    }
-
-    @Override
     public void bind(UUID conversationId, UUID userId, Binding owner) {
         int changed = jdbc.update("""
                 UPDATE assistant_conversations SET worker_id = :worker, bound_run_id = :run

@@ -4,6 +4,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationCleanup;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -70,6 +71,8 @@ public class AssistantChatService {
     private final AssistantProposalService assistantProposalService;
     @Autowired(required = false)
     private AssistantConversationOwnerStore conversationOwners;
+    @Autowired(required = false)
+    private AssistantConversationCleanup ownedCleanup;
 
     // Striped per-owner lock: serialize count-check-save so the cap survives same-owner TOCTOU (#11, single-instance).
     // Fixed preallocated stripe array instead of a per-key map — the old ConcurrentMap<UUID,Object> grew by one
@@ -187,8 +190,8 @@ public class AssistantChatService {
         requireOwnedConversation(conversationId, ownerUserId);
         // #6: drop the gate link too — a link to a soft-deleted conversation must not resurrect the chat;
         // the next gate-ask recreates a fresh one (resolveOrCreateConversation self-heal).
-        conversationRepository.deleteGateLinksByConversationId(conversationId);
         conversationRepository.deleteById(conversationId);
+        conversationRepository.deleteGateLinksByConversationId(conversationId);
     }
 
     // LC-2: chats die with their auth session (logout/expiry) and after the retention window (0 = forever).
@@ -196,11 +199,17 @@ public class AssistantChatService {
     @Transactional
     public void sweepExpiredConversations() {
         Instant now = Instant.now();
-        int bySession = conversationRepository.softDeleteByDeadAuthSession(now);
-        int byRetention = 0;
-        if (chatProperties.getRetentionDays() > 0) {
-            byRetention = conversationRepository.softDeleteInactiveAssistantBefore(
-                    now.minus(Duration.ofDays(chatProperties.getRetentionDays())), now);
+        Instant cutoff = chatProperties.getRetentionDays() > 0
+                ? now.minus(Duration.ofDays(chatProperties.getRetentionDays())) : null;
+        int bySession;
+        int byRetention;
+        if (ownedCleanup != null) {
+            var removed = ownedCleanup.expire(now, cutoff);
+            bySession = removed.bySession();
+            byRetention = removed.byRetention();
+        } else {
+            bySession = conversationRepository.softDeleteByDeadAuthSession(now);
+            byRetention = cutoff == null ? 0 : conversationRepository.softDeleteInactiveAssistantBefore(cutoff, now);
         }
         if (bySession > 0 || byRetention > 0) {
             log.info("assistant_chat_sweep bySession={} byRetention={}", bySession, byRetention);

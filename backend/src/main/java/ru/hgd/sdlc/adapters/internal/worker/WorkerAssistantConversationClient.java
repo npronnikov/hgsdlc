@@ -55,14 +55,6 @@ public class WorkerAssistantConversationClient {
         return read(owner, id, "models", null, null, AssistantChatModels.class);
     }
 
-    public void evict(Registration owner, UUID id) {
-        try (InputStream ignored = request(owner, id, "evict", null, null, MediaType.APPLICATION_JSON_VALUE)) {
-            // HTTP acknowledgement is enough.
-        } catch (IOException failure) {
-            throw unavailable();
-        }
-    }
-
     public StreamingResponseBody stream(Registration owner, UUID id, ChatContext context, String key) {
         InputStream upstream = request(owner, id, "stream", context, key,
                 MediaType.APPLICATION_NDJSON_VALUE + ", " + MediaType.APPLICATION_JSON_VALUE);

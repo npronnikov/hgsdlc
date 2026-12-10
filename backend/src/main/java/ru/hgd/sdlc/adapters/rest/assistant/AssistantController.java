@@ -6,7 +6,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -27,8 +26,6 @@ import ru.hgd.sdlc.application.assistant.service.AssistantConversationOwnership;
 import ru.hgd.sdlc.application.assistant.service.AssistantTurnExecution;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService.Cursor;
 import ru.hgd.sdlc.application.assistant.service.AssistantStreamHandler;
-import ru.hgd.sdlc.application.auth.exception.AuthException;
-import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -115,18 +112,6 @@ public class AssistantController {
         chatService.deleteConversation(id, user.getId());
         if (ownership == null) {
             assistantAcpPort.evict(id.toString());
-        } else {
-            ownership.ownerForEviction(id, user).ifPresent(owner -> {
-                try {
-                    if (workerClient != null) {
-                        workerClient.evict(owner, id);
-                    } else if (ownership.canEvictDeleted(id, user, owner.identity())) {
-                        assistantAcpPort.evict(id.toString());
-                    }
-                } catch (RunWorkerUnavailableException | AuthException | AccessDeniedException failure) {
-                    log.debug("Assistant session eviction deferred after deleting conversation {}", id);
-                }
-            });
         }
         return ResponseEntity.noContent().build();
     }

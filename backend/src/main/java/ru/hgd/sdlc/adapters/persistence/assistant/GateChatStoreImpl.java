@@ -201,9 +201,7 @@ public class GateChatStoreImpl implements GateChatStore {
         if (links.isEmpty()) {
             return;
         }
-        for (GateConversationLink link : links) {
-            conversationRepository.deleteById(link.getConversationId());
-        }
+        conversationRepository.deleteByIds(links.stream().map(GateConversationLink::getConversationId).toList());
         linkRepository.deleteAllInBatch(links);
     }
 

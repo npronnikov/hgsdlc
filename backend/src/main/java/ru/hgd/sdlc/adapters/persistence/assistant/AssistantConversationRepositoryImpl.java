@@ -1,13 +1,16 @@
 package ru.hgd.sdlc.adapters.persistence.assistant;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationCleanup;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
 import ru.hgd.sdlc.domain.assistant.ConversationKind;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -17,6 +20,8 @@ import java.util.UUID;
 public class AssistantConversationRepositoryImpl implements AssistantConversationRepository {
     private final AssistantConversationJpaRepository repository;
     private final GateConversationLinkJpaRepository gateConversationLinkRepository;
+    @Autowired(required = false)
+    private AssistantConversationCleanup ownedCleanup;
 
     @Override
     public AssistantConversationEntity save(AssistantConversationEntity conversation) {
@@ -36,12 +41,25 @@ public class AssistantConversationRepositoryImpl implements AssistantConversatio
     // LC-1 soft-delete: mark deleted_at; the row and its messages stay for audit.
     @Override
     public void deleteById(UUID id) {
+        if (ownedCleanup != null) {
+            ownedCleanup.delete(List.of(id), Instant.now());
+            return;
+        }
         repository.findById(id).ifPresent(conversation -> {
             if (conversation.getDeletedAt() == null) {
                 conversation.setDeletedAt(Instant.now());
                 repository.save(conversation);
             }
         });
+    }
+
+    @Override
+    public void deleteByIds(Collection<UUID> ids) {
+        if (ownedCleanup != null) {
+            ownedCleanup.delete(ids, Instant.now());
+            return;
+        }
+        AssistantConversationRepository.super.deleteByIds(ids);
     }
 
     @Override

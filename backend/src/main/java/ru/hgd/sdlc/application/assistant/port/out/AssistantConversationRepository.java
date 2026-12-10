@@ -4,6 +4,7 @@ import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
 import ru.hgd.sdlc.domain.assistant.ConversationKind;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -18,6 +19,10 @@ public interface AssistantConversationRepository {
 
     /** Soft-delete: sets deleted_at and keeps the row with its messages for audit (LC-1). No-op if already deleted. */
     void deleteById(UUID id);
+
+    default void deleteByIds(Collection<UUID> ids) {
+        ids.forEach(this::deleteById);
+    }
 
     /** First page of an owner's conversations of the given kind, newest-first (backward cursor pagination); non-null contextKey narrows to that page context. */
     List<AssistantConversationEntity> findFirstPageByOwnerUserId(UUID ownerUserId, ConversationKind kind, String contextKey, int limit);

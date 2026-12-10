@@ -16,7 +16,6 @@ import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.assistant.service.AssistantConversationOwnership;
 import ru.hgd.sdlc.application.assistant.service.AssistantTurnExecution;
-import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.domain.auth.User;
 
 import java.util.UUID;
@@ -61,17 +60,6 @@ class WorkerAssistantConversationController {
         requireActor(user);
         ownership.requireLocal(id, user, request.identity(), null);
         return acp.chatModels(id.toString());
-    }
-
-    @PostMapping(value = PATH + "evict", consumes = MediaType.APPLICATION_JSON_VALUE)
-    ResponseEntity<Void> evict(@PathVariable UUID id, @RequestBody WorkerAssistantConversationRequest request,
-            @AuthenticationPrincipal User user) {
-        requireActor(user);
-        if (!ownership.canEvictDeleted(id, user, request.identity())) {
-            throw new RunWorkerUnavailableException("The assigned assistant worker is unavailable");
-        }
-        acp.evict(id.toString());
-        return ResponseEntity.noContent().build();
     }
 
     private static void requireActor(User user) {

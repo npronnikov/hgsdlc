@@ -135,25 +135,6 @@ public class AssistantConversationOwnership {
         }
     }
 
-    /** Deletion is a DB operation even when the owner cannot evict its cached process. */
-    public Optional<Registration> ownerForEviction(UUID id, User user) {
-        return store.findDeleted(id, user.getId()).map(Binding::workerId).flatMap(worker -> {
-            try {
-                return Optional.of(ready(worker));
-            } catch (RunWorkerUnavailableException offline) {
-                return Optional.empty();
-            }
-        });
-    }
-
-    public boolean canEvictDeleted(UUID id, User user, Identity addressed) {
-        var session = local.getIfAvailable();
-        return session != null && session.identity().equals(addressed) && session.canAccessOwnedWorkspace()
-                && store.findDeleted(id, user.getId()).map(Binding::workerId)
-                        .filter(addressed.workerId()::equals).isPresent()
-                && addressed.equals(ready(addressed.workerId()).identity());
-    }
-
     private Identity lockOwner(Binding before, UUID run) {
         if (before.workerId() == null && run == null) {
             var profile = requirements.current();

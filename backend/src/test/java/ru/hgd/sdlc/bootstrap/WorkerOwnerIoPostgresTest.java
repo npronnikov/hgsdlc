@@ -198,7 +198,8 @@ class WorkerOwnerIoPostgresTest extends RuntimeIntegrationTestBase {
             verifyNoInteractions(replacementAcp);
             mockMvc.perform(delete("/api/assistant/conversations/{id}", conversation)
                             .header("Authorization", credential)).andExpect(status().isNoContent());
-            verify(replacementAcp).evict(conversation.toString());
+            mockMvc.perform(get("/api/assistant/conversations/{id}/messages", conversation)
+                            .header("Authorization", credential)).andExpect(status().isNotFound());
         }
     }
 

@@ -12,8 +12,6 @@ public interface AssistantConversationOwnerStore {
 
     Optional<Binding> lock(UUID conversationId, UUID userId);
 
-    Optional<Binding> findDeleted(UUID conversationId, UUID userId);
-
     void bind(UUID conversationId, UUID userId, Binding owner);
 
     Instant now();
