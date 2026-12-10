@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-const NONCE_ENV: &str = "HGSDLC_SUPERVISOR_NONCE";
+pub(crate) const NONCE_ENV: &str = "HGSDLC_SUPERVISOR_NONCE";
 const START_TIMEOUT: Duration = Duration::from_secs(10);
 const TERM_GRACE: Duration = Duration::from_secs(2);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);

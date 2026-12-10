@@ -22,13 +22,16 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -51,6 +54,52 @@ class LinuxSubreaperProcessLauncherTest {
             if (controlRoot != null) {
                 Files.deleteIfExists(controlRoot);
             }
+        }
+    }
+
+    @Test
+    void selfCheckUsesAndCleansItsOwnDirectoryUnderTheControlRoot() throws Exception {
+        var executable = selfCheckFixture("");
+
+        open(executable);
+
+        Path probes = Path.of(Files.readString(workspace.resolve("probe-directory")));
+        assertEquals(controlRoot, probes.getParent());
+        assertFalse(Files.exists(probes));
+    }
+
+    @Test
+    void interruptedSelfCheckCanFinishItsCleanupBeforeStartupExits() throws Exception {
+        var executable = selfCheckFixture("""
+                until test -f "${0%/*}/release"; do sleep 0.02; done
+                touch "${0%/*}/probe-finished"
+                """);
+        var result = new CompletableFuture<Throwable>();
+        Thread opening = Thread.ofVirtual().start(() -> {
+            try {
+                open(executable);
+                result.complete(null);
+            } catch (Exception failure) {
+                result.complete(failure);
+            }
+        });
+        Path directoryFile = workspace.resolve("probe-directory");
+        Path release = workspace.resolve("release");
+        try {
+            long deadline = System.nanoTime() + WAIT.toNanos();
+            while (!Files.exists(directoryFile) && !result.isDone() && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+            }
+            assertTrue(Files.exists(directoryFile), () -> String.valueOf(result.getNow(null)));
+            opening.interrupt();
+            assertThrows(TimeoutException.class, () -> result.get(100, TimeUnit.MILLISECONDS));
+            Files.createFile(release);
+            assertInstanceOf(InterruptedException.class, result.get(5, TimeUnit.SECONDS));
+            assertTrue(Files.exists(workspace.resolve("probe-finished")));
+            assertFalse(Files.exists(Path.of(Files.readString(directoryFile))));
+        } finally {
+            Files.writeString(release, "");
+            opening.join(WAIT.toMillis());
         }
     }
 
@@ -239,6 +288,19 @@ class LinuxSubreaperProcessLauncherTest {
 
     private ProcessExecutionRequest prepare(String scenario) throws Exception {
         return prepare(scenario, ignored -> {});
+    }
+
+    private Path selfCheckFixture(String tail) throws IOException {
+        var executable = workspace.resolve("self-check");
+        Files.writeString(executable, """
+                #!/bin/sh
+                set -eu
+                test "$1" = self-check
+                touch "$HGSDLC_SUPERVISOR_CHECK_DIRECTORY/a" "$HGSDLC_SUPERVISOR_CHECK_DIRECTORY/b"
+                printf '%s' "$HGSDLC_SUPERVISOR_CHECK_DIRECTORY" > "${0%/*}/probe-directory"
+                """ + tail);
+        Files.setPosixFilePermissions(executable, PosixFilePermissions.fromString("rwx------"));
+        return executable;
     }
 
     private ProcessExecutionRequest prepare(String scenario, Consumer<String> quarantine) throws Exception {

@@ -37,10 +37,7 @@ impl Signals {
         &mut child_mask,
       ))?;
       for signal in MANAGED_SIGNALS.into_iter().chain([libc::SIGPIPE]) {
-        let mut action = std::mem::zeroed::<libc::sigaction>();
-        action.sa_sigaction = libc::SIG_DFL;
-        checked(libc::sigemptyset(&mut action.sa_mask))?;
-        checked(libc::sigaction(signal, &action, ptr::null_mut()))?;
+        reset_signal(signal)?;
         checked(libc::sigdelset(&mut child_mask, signal))?;
       }
       let fd = fd::above_stdio(fd::owned(libc::signalfd(
@@ -82,6 +79,16 @@ impl Signals {
   }
 }
 
+pub fn reset_signal(signal: libc::c_int) -> io::Result<()> {
+  // SAFETY: sigaction reads an initialized action to set this process's disposition.
+  unsafe {
+    let mut action = std::mem::zeroed::<libc::sigaction>();
+    action.sa_sigaction = libc::SIG_DFL;
+    checked(libc::sigemptyset(&mut action.sa_mask))?;
+    checked(libc::sigaction(signal, &action, ptr::null_mut()))
+  }
+}
+
 pub fn poll(descriptors: &mut [libc::pollfd], deadline: Instant) -> io::Result<bool> {
   loop {
     let timeout = deadline.saturating_duration_since(Instant::now());
@@ -120,16 +127,6 @@ pub fn enable_subreaper() -> io::Result<()> {
     ));
   }
   File::open(CHILDREN).map_err(|error| io::Error::other(format!("opening {CHILDREN}: {error}")))?;
-  Ok(())
-}
-
-pub fn self_check() -> io::Result<()> {
-  fd::close_inherited()?;
-  let _signals = Signals::install()?;
-  enable_subreaper()?;
-  if reap(None)? != Reap::Empty {
-    return Err(io::Error::other("self-check expected ECHILD"));
-  }
   Ok(())
 }
 

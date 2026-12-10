@@ -14,7 +14,7 @@ target/release/hgsdlc-process-supervisor --version
 target/release/hgsdlc-process-supervisor self-check
 ```
 
-The tests use real Linux processes and require procfs. `self-check` verifies descriptor cleanup, signal setup, the subreaper setting, access to the direct-child listing, and `waitpid` returning `ECHILD`. Run the helper as a child of the worker. `run` rejects PID 1 since an init process can adopt unrelated processes. When packaging the worker image, install the release binary at `/usr/local/bin/hgsdlc-process-supervisor` and include [the upstream MIT notice](LICENSE-zeroshot).
+The tests use real Linux processes and require procfs. `self-check` starts two real supervisors through private Unix sockets. Each must fork and exec `/bin/cat`, echo bytes, and confirm complete cleanup after `STOP`. The second launch must still echo bytes after the first has exited. The worker supplies an empty directory it owns with mode `0700` under its control root via `HGSDLC_SUPERVISOR_CHECK_DIRECTORY`. The check removes its sockets from that directory. For direct CLI use it creates and removes its own directory in the temporary directory (`/tmp` by default). The check runs without extra privileges. Both `run` and `self-check` must run as child processes because an init process can adopt unrelated processes. When packaging the worker image, install the release binary at `/usr/local/bin/hgsdlc-process-supervisor` and include [the upstream MIT notice](LICENSE-zeroshot).
 
 ## Owner handshake
 

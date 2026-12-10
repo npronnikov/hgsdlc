@@ -45,7 +45,9 @@ import static ru.hgd.sdlc.adapters.plugin.shared.SupervisorControlChannel.remain
 
 public final class LinuxSubreaperProcessLauncher implements ManagedProcessController.PlatformProcessGroups {
     private static final String NONCE_ENV = "HGSDLC_SUPERVISOR_NONCE";
+    private static final String CHECK_DIRECTORY_ENV = "HGSDLC_SUPERVISOR_CHECK_DIRECTORY";
     private static final Duration CHECK_TIMEOUT = Duration.ofSeconds(4);
+    private static final Duration CHECK_FORCE_WAIT = Duration.ofMillis(200);
     private static final Duration HANDSHAKE_TIMEOUT = Duration.ofSeconds(4);
     private static final Duration PRE_START_STOP_TIMEOUT = Duration.ofSeconds(3);
     private static final Duration STOP_WRITE_TIMEOUT = Duration.ofSeconds(2);
@@ -83,8 +85,6 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
         if (!Files.isRegularFile(helper) || !Files.isExecutable(helper)) {
             throw new IOException("Native process supervisor is unavailable or not executable");
         }
-        runSelfCheck(helper);
-
         var root = controlRoot.toAbsolutePath().normalize();
         var permissions = PosixFilePermissions.fromString("rwx------");
         Files.createDirectories(root, PosixFilePermissions.asFileAttribute(permissions));
@@ -95,30 +95,51 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
         if (root.resolve("h-0123456789abcdef0123.sock").toString().getBytes(UTF_8).length > 107) {
             throw new IOException("Supervisor control root is too long for a Unix socket");
         }
+        runSelfCheck(helper, root);
         return new LinuxSubreaperProcessLauncher(helper, root, Files.getOwner(root, NOFOLLOW_LINKS), tickets, mapper,
                 quarantine);
     }
 
-    private static void runSelfCheck(Path executable) throws IOException, InterruptedException {
+    private static void runSelfCheck(Path executable, Path controlRoot) throws IOException, InterruptedException {
+        // The JVM owns this directory so it can also unlink the probe sockets after a forced exit.
+        var directory = Files.createTempDirectory(controlRoot, "s-");
+        try {
+            runSelfCheckProcess(executable, directory);
+        } finally {
+            Files.deleteIfExists(directory.resolve("a"));
+            Files.deleteIfExists(directory.resolve("b"));
+            Files.deleteIfExists(directory);
+        }
+    }
+
+    private static void runSelfCheckProcess(Path executable, Path directory) throws IOException, InterruptedException {
         var builder = new ProcessBuilder(executable.toString(), "self-check")
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .redirectError(ProcessBuilder.Redirect.DISCARD);
         validateHelperEnvironment(builder.environment());
+        builder.environment().put(CHECK_DIRECTORY_ENV, directory.toString());
         Process check;
         try {
             check = builder.start();
         } catch (IOException failure) {
             throw new IOException("Could not start the native supervisor self-check");
         }
+        long deadline = after(CHECK_TIMEOUT);
         try {
             check.getOutputStream().close();
-            if (!check.waitFor(CHECK_TIMEOUT.toNanos(), TimeUnit.NANOSECONDS) || check.exitValue() != 0) {
+            // Let the bounded check reap its probes even if the opening thread is interrupted.
+            boolean exited = awaitExit(check, deadline - CHECK_FORCE_WAIT.toNanos());
+            if (Thread.interrupted()) {
+                throw new InterruptedException("Native supervisor self-check interrupted");
+            }
+            if (!exited || check.exitValue() != 0) {
                 throw new IOException("Native supervisor self-check failed");
             }
         } finally {
             if (check.isAlive()) {
-                // A self-check has no ticket, control channel or command to launch.
+                // Terminating the owner closes its probe control sockets and input pipes.
                 check.destroyForcibly();
+                awaitExit(check, deadline);
             }
         }
     }
@@ -339,10 +360,10 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
         }
         closeControl(session.control);
         Process helper = session.helper;
-        if (helper != null && !awaitPreStartExit(helper)) {
+        if (helper != null && !awaitExit(helper, after(HELPER_EXIT_TIMEOUT))) {
             // No START could have been sent. This process cannot have a payload tree.
             helper.destroyForcibly();
-            awaitPreStartExit(helper);
+            awaitExit(helper, after(HELPER_EXIT_TIMEOUT));
         }
         if (helper != null && !helper.isAlive() || helper == null && !session.attemptedHelperLaunch) {
             session.finish(new Completion(ExitEvidence.neverStarted(), null));
@@ -352,8 +373,7 @@ public final class LinuxSubreaperProcessLauncher implements ManagedProcessContro
         session.closePayloadStreams();
     }
 
-    private static boolean awaitPreStartExit(Process helper) {
-        long deadline = after(HELPER_EXIT_TIMEOUT);
+    private static boolean awaitExit(Process helper, long deadline) {
         boolean interrupted = Thread.interrupted();
         try {
             while (remaining(deadline) > 0) {

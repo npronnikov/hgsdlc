@@ -9,8 +9,8 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-const VERSION: u8 = 1;
-const MAX_FRAME: usize = 4096;
+pub(crate) const VERSION: u8 = 1;
+pub(crate) const MAX_FRAME: usize = 4096;
 const MAX_READS: usize = 4;
 const IO_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -138,7 +138,7 @@ impl Channel {
       }
     }
 
-    let credentials: libc::ucred = socket_option(raw, libc::SO_PEERCRED)?;
+    let credentials = peer_credentials(raw)?;
     if credentials.uid != uid {
       return Err(invalid("control peer UID does not match"));
     }
@@ -268,6 +268,10 @@ impl Channel {
     }
     Ok(())
   }
+}
+
+pub(crate) fn peer_credentials(fd: RawFd) -> io::Result<libc::ucred> {
+  socket_option(fd, libc::SO_PEERCRED)
 }
 
 fn socket_option<T: Copy>(fd: RawFd, name: libc::c_int) -> io::Result<T> {

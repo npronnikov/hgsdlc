@@ -5,6 +5,8 @@ mod linux;
 #[cfg(target_os = "linux")]
 mod protocol;
 #[cfg(target_os = "linux")]
+mod self_check;
+#[cfg(target_os = "linux")]
 mod supervisor;
 
 use std::process::ExitCode;
@@ -18,7 +20,7 @@ fn main() -> ExitCode {
   #[cfg(target_os = "linux")]
   {
     if args.len() == 1 && args[0] == "self-check" {
-      return match linux::self_check() {
+      return match self_check::run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
           eprintln!("process supervisor self-check failed: {error}");
