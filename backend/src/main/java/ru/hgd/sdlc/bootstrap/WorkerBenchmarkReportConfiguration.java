@@ -3,7 +3,6 @@ package ru.hgd.sdlc.bootstrap;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.application.benchmark.BenchmarkReportService;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
@@ -24,15 +23,5 @@ class WorkerBenchmarkReportConfiguration {
     @Bean
     WorkerBenchmarkReportTimer workerBenchmarkReportTimer(BenchmarkReportService reports, WorkerScheduleLeadership leadership) {
         return new WorkerBenchmarkReportTimer(reports, leadership);
-    }
-
-    record WorkerBenchmarkReportTimer(BenchmarkReportService reports, WorkerScheduleLeadership leadership) {
-        @Scheduled(fixedDelayString = "${benchmark.comparison-interval-ms:10000}",
-                initialDelayString = "${benchmark.comparison-initial-delay-ms:25000}")
-        public void publish() {
-            if (leadership.elect()) {
-                reports.compareCompletedAsLeader(leadership);
-            }
-        }
     }
 }

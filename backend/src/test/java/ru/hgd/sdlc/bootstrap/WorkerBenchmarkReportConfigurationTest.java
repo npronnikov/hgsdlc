@@ -10,7 +10,6 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleLeadership;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
-import ru.hgd.sdlc.bootstrap.WorkerBenchmarkReportConfiguration.WorkerBenchmarkReportTimer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;

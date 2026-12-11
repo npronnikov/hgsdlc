@@ -21,6 +21,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeDefaults;
+import ru.hgd.sdlc.application.benchmark.BenchmarkReportQueries;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkDispatcher;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceService;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
@@ -204,6 +205,58 @@ class WorkerV2ModuleContextPostgresTest {
         assertThat(candidate).containsEntry("case_status", "FAILED").containsEntry("case_error", "PREPARATION_FAILED")
                 .containsEntry("run_status", "FAILED").containsEntry("launch_source", "BENCHMARK")
                 .containsEntry("worker_id", workerId);
+        verifyBenchmarkReports(context, jdbc, project, basket, definition, run, workerId);
+    }
+
+    private static void verifyBenchmarkReports(ServletWebServerApplicationContext context, JdbcTemplate jdbc,
+            UUID project, UUID basket, UUID definition, UUID unavailableRun, String workerId) {
+        UUID comparableRun = UUID.randomUUID();
+        UUID runCase = UUID.randomUUID();
+        UUID judge = UUID.randomUUID();
+        UUID evaluation = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO benchmark_runs(id, project_id, basket_id, reference_flow, challenger_flow, comparison_mode,
+                    gate_mode, status, config_json, created_by, created_at, benchmark_id)
+                VALUES (?, ?, ?, 'flow@1', 'flow@2', 'OTHER_FLOW', 'AUTOMATIC', 'COMPLETED', '{}',
+                    'test', CURRENT_TIMESTAMP, ?)
+                """, comparableRun, project, basket, definition);
+        jdbc.update("""
+                INSERT INTO benchmark_judge_configs(id, benchmark_run_id, name, model, instruction, skills_json,
+                    subagents_json, schema_json, schema_hash, created_at)
+                VALUES (?, ?, 'Judge', 'test', 'Judge the case', '[]', '[]', ?, 'comparison-schema', CURRENT_TIMESTAMP)
+                """, judge, comparableRun, BenchmarkJudgeDefaults.CORE_SCHEMA);
+        jdbc.update("UPDATE benchmark_runs SET judge_config_id=? WHERE id=?", judge, comparableRun);
+        insertUnlinkedBenchmarkCase(jdbc, comparableRun, runCase, workerId, 1, "EVALUATED", "VALID");
+        jdbc.update("""
+                INSERT INTO benchmark_evaluations(id, run_case_id, judge_config_id, attempt_no, status, schema_hash,
+                    model, instruction_hash, skills_json, subagents_json, reference_result_json,
+                    challenger_result_json, validation_errors_json, created_at)
+                VALUES (?, ?, ?, 1, 'VALID', 'comparison-schema', 'test', 'test', '[]', '[]', ?, ?, '[]',
+                    CURRENT_TIMESTAMP)
+                """, evaluation, runCase, judge, """
+                {"completeness":80,"correctness":85,"test_coverage":80,"critical_vulnerabilities":0,"critical_errors":0}
+                """, """
+                {"completeness":95,"correctness":95,"test_coverage":95,"critical_vulnerabilities":0,"critical_errors":0,
+                 "verdict":"PASS","summary":"Improved","findings":[]}
+                """);
+
+        var timer = context.getBean(WorkerBenchmarkReportTimer.class);
+        timer.publish();
+        timer.publish();
+
+        var reports = context.getBean(BenchmarkReportQueries.class);
+        var comparable = reports.get(comparableRun);
+        assertThat(comparable.summary().path("comparable_cases").asInt()).isOne();
+        assertThat(comparable.summary().path("evaluation_ids").get(0).asText()).isEqualTo(evaluation.toString());
+        assertThat(comparable.recommendation().flow()).isEqualTo("flow@2");
+        assertThat(comparable.evaluations()).extracting(BenchmarkReportQueries.Evaluation::id).containsExactly(evaluation);
+        var unavailable = reports.get(unavailableRun);
+        assertThat(unavailable.summary().path("comparable_cases").asInt()).isZero();
+        assertThat(unavailable.recommendation()).isNull();
+        assertThat(jdbc.queryForList("""
+                SELECT version_no FROM benchmark_comparison_snapshots
+                WHERE benchmark_run_id IN (?, ?) ORDER BY benchmark_run_id
+                """, Integer.class, unavailableRun, comparableRun)).containsExactly(1, 1);
     }
 
     private static UUID createBenchmarkSource(ServletWebServerApplicationContext context, WorkerRegistrationSession session,
