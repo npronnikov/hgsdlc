@@ -5,7 +5,7 @@ import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.port.out.SkillMaterializerPort;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.port.out.PromptLanguageSettings;
 import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -38,7 +38,7 @@ public class PromptAssembler {
             "Always write your answer to the user in English, regardless of the languages of the data, code, or history above.";
 
     private final SkillMaterializerPort skillMaterializer;
-    private final SettingsService settingsService;
+    private final PromptLanguageSettings settingsService;
 
     public String assemble(
             List<AssistantChatMessageEntity> history,

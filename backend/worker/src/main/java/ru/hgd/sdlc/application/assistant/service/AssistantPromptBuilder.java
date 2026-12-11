@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.assistant.model.AssistantScreen;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantPromptConstruction;
 import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -21,7 +22,7 @@ import java.util.UUID;
 @Slf4j
 @RequiredArgsConstructor
 @Service
-public class AssistantPromptBuilder {
+public class AssistantPromptBuilder implements AssistantPromptConstruction {
 
     private final RunContextFetcher runContextFetcher;
     private final PromptAssembler promptAssembler;
@@ -43,6 +44,7 @@ public class AssistantPromptBuilder {
     }
 
     // Wraps dedup in a pass-through counter; null dedup yields 0/0 (the always-emit overload is not counted).
+    @Override
     public BuildResult buildWithCounts(
             List<AssistantChatMessageEntity> history,
             ChatContext context,
@@ -58,7 +60,7 @@ public class AssistantPromptBuilder {
         );
     }
 
-    public record BuildResult(String prompt, int inlinedBlocks, int dedupedBlocks) {}
+    public record BuildResult(String prompt, int inlinedBlocks, int dedupedBlocks) implements AssistantPromptConstruction.Result {}
 
     private static final class CountingContextDedup implements ContextDedup {
         private final ContextDedup delegate;

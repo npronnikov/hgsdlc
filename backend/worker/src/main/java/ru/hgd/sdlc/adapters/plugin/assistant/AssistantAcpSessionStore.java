@@ -29,7 +29,7 @@ import ru.hgd.sdlc.application.execution.acp.AcpTurnListener;
 import ru.hgd.sdlc.application.execution.acp.AcpTurnPolicy;
 import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
 import ru.hgd.sdlc.application.execution.support.CodingAgents;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantSessionSettings;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
@@ -69,7 +69,7 @@ public class AssistantAcpSessionStore {
 
     private final AcpProcessLauncher processLauncher;
     private final SkillMaterializerPort skillMaterializer;
-    private final SettingsService settingsService;
+    private final AssistantSessionSettings settingsService;
     private final AcpProcessManager processManager;
     private final AppLogTailService appLogTailService;
 

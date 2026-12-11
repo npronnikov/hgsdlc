@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import ru.hgd.sdlc.application.execution.port.in.LocalWorkerRegistration;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Entry;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -14,7 +15,7 @@ import java.util.function.IntSupplier;
 import java.util.function.Predicate;
 
 /** One JVM generation; the workspace callbacks are supplied by process and volume recovery. */
-public class WorkerRegistrationSession {
+public class WorkerRegistrationSession implements LocalWorkerRegistration {
     private enum Phase { NEW, STARTING, ACTIVE, SHUTTING_DOWN, STOPPED, LOST }
 
     private final Registration configuration;

@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.assistant.service;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Conditional;
+import org.springframework.lang.Nullable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -9,6 +10,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import ru.hgd.sdlc.application.assistant.model.ChatContext;
 import ru.hgd.sdlc.application.assistant.port.in.AssistantConversationAccess;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore;
+import ru.hgd.sdlc.application.execution.port.in.LocalWorkerRegistration;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore.Binding;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
@@ -20,10 +22,9 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Regis
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission.PlacementRequirements;
 import ru.hgd.sdlc.application.execution.service.WorkerPlacementService;
-import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -46,14 +47,14 @@ public class AssistantConversationOwnership implements AssistantConversationAcce
     private final WorkerRegistryRepository registry;
     private final WorkerPlacementService placement;
     private final PlacementRequirements requirements;
-    private final SystemSettingStore settings;
-    private final ObjectProvider<WorkerRegistrationSession> local;
+    private final SettingsRepository settings;
+    private final ObjectProvider<? extends LocalWorkerRegistration> local;
     private final TransactionTemplate transaction;
 
     public AssistantConversationOwnership(AssistantChatService chats, AssistantConversationOwnerStore store,
             AuthorizationService authorization, ExecutionRunRepository runs, RunWorkerQueueRepository queue,
-            WorkerRegistryRepository registry, WorkerPlacementService placement, PlacementRequirements requirements,
-            SystemSettingStore settings, ObjectProvider<WorkerRegistrationSession> local,
+            WorkerRegistryRepository registry, WorkerPlacementService placement, @Nullable PlacementRequirements requirements,
+            SettingsRepository settings, ObjectProvider<? extends LocalWorkerRegistration> local,
             PlatformTransactionManager transactions) {
         this.chats = chats;
         this.store = store;
@@ -154,6 +155,9 @@ public class AssistantConversationOwnership implements AssistantConversationAcce
             return owner;
         }
         if (run == null) {
+            if (requirements == null) {
+                throw unavailable();
+            }
             var profile = requirements.current();
             return placement.select(profile.profileKey(), profile.settingsRevision(), profile.heartbeatTimeout())
                     .orElseThrow(this::unavailable);
@@ -181,7 +185,7 @@ public class AssistantConversationOwnership implements AssistantConversationAcce
     }
 
     private Registration availableOwner(String workerId, boolean allowDraining) {
-        var timeout = WorkerScheduleTimers.heartbeatStaleAfter(settings::findSetting);
+        var timeout = WorkerScheduleTimers.heartbeatStaleAfter(settings::findById);
         return registry.findByWorkerId(workerId)
                 .filter(entry -> entry.state() == State.READY || (allowDraining && entry.state() == State.DRAINING))
                 .filter(entry -> entry.lastHeartbeatAt().isAfter(store.now().minus(timeout)))

@@ -5,6 +5,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.port.in.AssistantRunWorkspaceContext;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
@@ -31,7 +32,7 @@ import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
-public class RuntimeQueryService implements ExecutionQueryUseCase, RunFailureSnapshotAvailability, LegacyRuntimeMonitoring {
+public class RuntimeQueryService implements ExecutionQueryUseCase, RunFailureSnapshotAvailability, AssistantRunWorkspaceContext, LegacyRuntimeMonitoring {
     private final ExecutionRunRepository runRepository;
     private final RunReadQueryService runReads;
     private final GateReadUseCase gateReads;

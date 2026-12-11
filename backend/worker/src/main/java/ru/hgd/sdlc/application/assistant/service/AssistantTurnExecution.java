@@ -70,7 +70,7 @@ public class AssistantTurnExecution implements AssistantTurns {
             accepted = true;
             Warmth warmth = resolveWarmth(id.toString(), user);
             refreshAdminArtifacts(user, id.toString());
-            assistantAcpPort.replaceBenchmarkArtifacts(id.toString(), benchmarkArtifacts.files(context, user));
+            assistantAcpPort.replaceBenchmarkArtifacts(id.toString(), benchmarkFiles(context, user));
             String composed = chatService.buildPromptWithHistory(id, user, context, warmth.includeHistory(), warmth.dedup());
             String reply = assistantAcpPort.ask(id.toString(), composed, context.model());
             String persisted = chatService.saveAgentReply(id, reply, idemKey);
@@ -129,7 +129,7 @@ public class AssistantTurnExecution implements AssistantTurns {
                 }
                 Warmth warmth = resolveWarmth(sessionKey, user);
                 refreshAdminArtifacts(user, sessionKey);
-                assistantAcpPort.replaceBenchmarkArtifacts(sessionKey, benchmarkArtifacts.files(context, user));
+                assistantAcpPort.replaceBenchmarkArtifacts(sessionKey, benchmarkFiles(context, user));
                 String composed = chatService.buildPromptWithHistory(id, user, context, warmth.includeHistory(), warmth.dedup());
                 // streamTurn owns its terminal line and never rethrows; only the pre-stream phases above
                 // need the catch below to preserve exactly-one-terminal over the committed 200/NDJSON.
@@ -204,6 +204,16 @@ public class AssistantTurnExecution implements AssistantTurns {
     // обновляется перед каждым user-turn, строго под гейтом canViewAppLogs — иначе
     // пользователь без operator-прав получит логи платформы через ассистента.
     // Ошибки глушатся в SessionStore.
+    private Map<String, String> benchmarkFiles(ChatContext context, User user) {
+        if (benchmarkArtifacts != null) {
+            return benchmarkArtifacts.files(context, user);
+        }
+        if (screenOf(context) == AssistantScreen.BENCHMARK) {
+            throw new ValidationException("Benchmark context is unavailable on the assigned assistant worker");
+        }
+        return Map.of();
+    }
+
     private void refreshAdminArtifacts(User user, String sessionKey) {
         if (authorizationService.canViewAppLogs(user)) {
             assistantAcpPort.refreshAdminArtifacts(sessionKey);

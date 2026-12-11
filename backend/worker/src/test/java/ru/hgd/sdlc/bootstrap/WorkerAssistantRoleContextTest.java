@@ -1,0 +1,57 @@
+package ru.hgd.sdlc.bootstrap;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.support.AbstractBeanDefinition;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationController;
+import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
+import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnHistory;
+import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
+import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+
+import java.nio.file.Path;
+import java.util.Base64;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class WorkerAssistantRoleContextTest {
+    @TempDir
+    Path workspace;
+
+    @Test
+    void startsTheWorkerCompositionWithPersistentConversationsAndTheAcpAdapter() {
+        var lease = mock(WorkerWorkspaceLease.class);
+        var processes = mock(WorkerRunProcesses.class);
+        when(lease.verifyMountedVolume()).thenReturn(true);
+        when(processes.identity()).thenReturn(new Identity("assistant-worker", UUID.randomUUID()));
+        when(processes.previousWritersGone()).thenReturn(true);
+        when(processes.activities()).thenReturn(new RunActivityRegistry());
+        var resources = new WorkerProcessConfiguration.WorkerProcessResources(workspace, lease, processes);
+
+        try (var context = new SpringApplicationBuilder(WorkerApplication.class)
+                .initializers(ctx -> ctx.addBeanFactoryPostProcessor(beans -> {
+                    var definition = (AbstractBeanDefinition) beans.getBeanDefinition("workerProcessResources");
+                    definition.setInstanceSupplier(() -> resources);
+                }))
+                .run("--server.address=127.0.0.1", "--server.port=0",
+                        "--spring.datasource.url=jdbc:h2:mem:assistant_worker;MODE=PostgreSQL",
+                        "--spring.datasource.username=sa", "--spring.jpa.hibernate.ddl-auto=validate",
+                        "--spring.config.import=classpath:scm-defaults.properties",
+                        "--hgsdlc.application.role=worker", "--hgsdlc.worker.endpoint=http://127.0.0.1:8080",
+                        "--hgsdlc.worker.execution-profile-key=assistant-test", "--app.version=99.1.0",
+                        "--runtime.external-gate.secret-store-encryption-key="
+                                + Base64.getEncoder().encodeToString(new byte[32]))) {
+            assertThat(context.getBean(AssistantTurnHistory.class)).isInstanceOf(AssistantChatService.class);
+            assertThat(context.getBean(AssistantAcpPort.class)).isInstanceOf(AssistantAcpAdapter.class);
+            assertThat(context.getBean(WorkerAssistantConversationController.class)).isNotNull();
+        }
+    }
+}

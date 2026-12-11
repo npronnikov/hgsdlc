@@ -4,13 +4,6 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.adapters.persistence.execution.*;
-import ru.hgd.sdlc.adapters.persistence.assistant.AssistantChatMessageJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.assistant.AssistantChatMessageRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.assistant.AssistantConversationJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.assistant.AssistantConversationRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.assistant.AssistantProposalJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.assistant.AssistantProposalRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.assistant.GateConversationLinkJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigJpaRepository;
@@ -20,9 +13,6 @@ import ru.hgd.sdlc.application.execution.port.out.GateReviewSlotRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCommentRepository;
 import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
-import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository;
-import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
-import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectPublicationTemplatesRepository;
 
 @Configuration
@@ -32,28 +22,6 @@ public class PersistenceAdaptersConfig {
             ProjectPublicationTemplatesJpaRepository repository
     ) {
         return new ProjectPublicationTemplatesRepositoryImpl(repository);
-    }
-
-    @Bean
-    public AssistantConversationRepository assistantConversationRepository(
-            AssistantConversationJpaRepository assistantConversationRepository,
-            GateConversationLinkJpaRepository gateConversationLinkRepository
-    ) {
-        return new AssistantConversationRepositoryImpl(assistantConversationRepository, gateConversationLinkRepository);
-    }
-
-    @Bean
-    public AssistantChatMessageRepository assistantChatMessageRepository(
-            AssistantChatMessageJpaRepository assistantChatMessageRepository
-    ) {
-        return new AssistantChatMessageRepositoryImpl(assistantChatMessageRepository);
-    }
-
-    @Bean
-    public AssistantProposalRepository assistantProposalRepository(
-            AssistantProposalJpaRepository assistantProposalJpaRepository
-    ) {
-        return new AssistantProposalRepositoryImpl(assistantProposalJpaRepository);
     }
 
     @Bean

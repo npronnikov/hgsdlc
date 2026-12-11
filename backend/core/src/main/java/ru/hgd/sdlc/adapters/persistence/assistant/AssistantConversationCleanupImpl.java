@@ -20,7 +20,7 @@ import java.util.UUID;
 
 @Repository
 @Conditional(WorkerExecutionMode.V2Schema.class)
-class AssistantConversationCleanupImpl implements AssistantConversationCleanup {
+public class AssistantConversationCleanupImpl implements AssistantConversationCleanup {
     private static final String DEAD_SESSION = """
             (c.auth_session_id IS NOT NULL AND NOT EXISTS (
                 SELECT 1 FROM sessions s WHERE s.id = c.auth_session_id AND s.expires_at > :now))

@@ -1,6 +1,6 @@
 package ru.hgd.sdlc.application.assistant.service;
 
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -19,7 +19,9 @@ import ru.hgd.sdlc.application.execution.result.GateChangesResult;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
 import ru.hgd.sdlc.application.execution.result.NodeLogResult;
 import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
-import ru.hgd.sdlc.application.execution.service.RuntimeQueryService;
+import ru.hgd.sdlc.application.execution.port.in.AssistantRunWorkspaceContext;
+import ru.hgd.sdlc.application.execution.port.in.ExecutionRunReadUseCase;
+import ru.hgd.sdlc.application.execution.port.in.RunContextReadUseCase;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.AuditEventEntity;
@@ -42,7 +44,6 @@ import java.util.UUID;
 // Run-centric context fetch + JSON-body production; authorize-before-fetch is the IDOR gate.
 @Slf4j
 @Component
-@RequiredArgsConstructor
 public class RunContextFetcher {
 
     private static final int NODE_LOG_MAX_LINES = 200;
@@ -63,9 +64,33 @@ public class RunContextFetcher {
     private static final int FLOW_TITLE_MAX_CHARS = 80;
 
     private final AuthorizeUseCase authorizationService;
-    private final RuntimeQueryService runtimeQueryService;
+    private final RunContextReadUseCase runReads;
+    private final AssistantRunWorkspaceContext workspace;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+
+    @Autowired
+    public RunContextFetcher(AuthorizeUseCase authorizationService, ExecutionRunReadUseCase runReads,
+            AssistantRunWorkspaceContext workspace, ExecutionNodeExecutionRepository nodeExecutionRepository,
+            com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
+        this(authorizationService, (RunContextReadUseCase) runReads, workspace, nodeExecutionRepository, objectMapper);
+    }
+
+    private RunContextFetcher(AuthorizeUseCase authorizationService, RunContextReadUseCase runReads,
+            AssistantRunWorkspaceContext workspace, ExecutionNodeExecutionRepository nodeExecutionRepository,
+            com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
+        this.authorizationService = authorizationService;
+        this.runReads = runReads;
+        this.workspace = workspace;
+        this.nodeExecutionRepository = nodeExecutionRepository;
+        this.objectMapper = objectMapper;
+    }
+
+    public <T extends RunContextReadUseCase & AssistantRunWorkspaceContext> RunContextFetcher(
+            AuthorizeUseCase authorizationService, T runtime, ExecutionNodeExecutionRepository nodeExecutionRepository,
+            com.fasterxml.jackson.databind.ObjectMapper objectMapper) {
+        this(authorizationService, runtime, runtime, nodeExecutionRepository, objectMapper);
+    }
 
     private String toJson(Map<String, Object> m) {
         return AssistantContextRender.json(objectMapper, m);
@@ -170,7 +195,7 @@ public class RunContextFetcher {
         // The gate lookup stays outside the skip: it is one cheap indexed query and the prompt's
         // working-context line must not degrade to gate=none for a paused run.
         try {
-            runtimeQueryService.findCurrentGate(runId).ifPresent(gate -> {
+            runReads.findCurrentGate(runId).ifPresent(gate -> {
                 gateByRun.put(runId, gate);
                 PageDataFence.appendBlock(blocks, "GATE", String.valueOf(gate.getId()), gateJson(gate), budget, dedup);
             });
@@ -212,13 +237,13 @@ public class RunContextFetcher {
             AuditQueryResult audit;
             String auditSelection = null;
             if (screen == AssistantScreen.AUDIT_RUNTIME) {
-                audit = runtimeQueryService.findAuditEvents(runId, null, null, null, null, AUDIT_RUNTIME_LIMIT);
+                audit = runReads.findAuditEvents(runId, null, null, null, null, AUDIT_RUNTIME_LIMIT);
             } else if (screen == AssistantScreen.AUDIT_AGENT) {
-                audit = runtimeQueryService.findAuditEvents(runId, null, null, "AGENT", null, AUDIT_LIMIT);
+                audit = runReads.findAuditEvents(runId, null, null, "AGENT", null, AUDIT_LIMIT);
             } else {
                 // Run screens: scan a wide window and keep failure events first, so the
                 // triage signal is not pushed out by later transition/checkpoint noise.
-                audit = runtimeQueryService.findAuditEvents(runId, null, null, null, null, AUDIT_SCAN_LIMIT);
+                audit = runReads.findAuditEvents(runId, null, null, null, null, AUDIT_SCAN_LIMIT);
                 auditSelection = "failure-first";
             }
             PageDataFence.appendBlock(blocks, "AUDIT", String.valueOf(runId),
@@ -264,7 +289,7 @@ public class RunContextFetcher {
         }
 
         try {
-            List<ArtifactVersionEntity> artifacts = runtimeQueryService.findArtifacts(runId);
+            List<ArtifactVersionEntity> artifacts = runReads.findArtifacts(runId);
             if (artifacts != null && !artifacts.isEmpty()) {
                 PageDataFence.appendBlock(blocks, "ARTIFACTS_LIST", String.valueOf(runId),
                         artifactsJson(artifacts), budget, dedup);
@@ -277,7 +302,7 @@ public class RunContextFetcher {
         }
 
         try {
-            List<RunRepositoryEntity> repos = runtimeQueryService.findRunRepositories(runId);
+            List<RunRepositoryEntity> repos = runReads.findRunRepositories(runId);
             if (repos != null && !repos.isEmpty()) {
                 PageDataFence.appendBlock(blocks, "RUN_REPOSITORIES", String.valueOf(runId),
                         runRepositoriesJson(repos), budget, dedup);
@@ -303,7 +328,7 @@ public class RunContextFetcher {
             if (!budget.exhausted() && screen == AssistantScreen.HUMAN_GATE) {
                 try {
                     PageDataFence.appendBlock(blocks, "GATE_CHANGES", String.valueOf(gate.getId()),
-                            gateChangesJson(runtimeQueryService.findGateChanges(gate.getId(), user)), budget, dedup);
+                            gateChangesJson(workspace.findGateChanges(gate.getId(), user)), budget, dedup);
                 } catch (RuntimeException ex) {
                     log.debug("assistant context: gate changes failed for run {}: {}", runId, ex.toString());
                 }
@@ -400,7 +425,7 @@ public class RunContextFetcher {
 
     private String readNodeLogContent(UUID runId, NodeExecutionEntity nodeExec) {
         try {
-            NodeLogResult result = runtimeQueryService.findNodeLog(runId, nodeExec.getId(), 0L);
+            NodeLogResult result = workspace.findNodeLog(runId, nodeExec.getId(), 0L);
             return result.content();
         } catch (RuntimeException ex) {
             log.debug("assistant context: readNodeLog failed for run {} node {}: {}",
@@ -532,7 +557,7 @@ public class RunContextFetcher {
 
     private long countAuditSafe(UUID runId) {
         try {
-            return runtimeQueryService.countAuditEvents(runId);
+            return runReads.countAuditEvents(runId);
         } catch (RuntimeException ex) {
             return -1L;
         }

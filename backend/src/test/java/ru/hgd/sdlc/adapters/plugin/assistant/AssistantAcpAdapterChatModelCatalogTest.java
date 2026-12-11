@@ -6,10 +6,15 @@ import ru.hgd.sdlc.application.execution.acp.AcpModelInfo;
 import ru.hgd.sdlc.application.execution.exception.AcpProcessLimitReachedException;
 import ru.hgd.sdlc.application.execution.exception.RunModelException;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.assistant.service.AssistantModelCatalog;
+import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
+import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.domain.settings.SystemSetting;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -28,15 +33,16 @@ class AssistantAcpAdapterChatModelCatalogTest {
 
     private final AssistantAcpSessionStore sessionStore = mock(AssistantAcpSessionStore.class);
     private final RunModelResolutionService runModelResolutionService = mock(RunModelResolutionService.class);
-    private final SettingsService settingsService = mock(SettingsService.class);
+    private final AgentWorkspaceSettings agents = mock(AgentWorkspaceSettings.class);
+    private final SettingsRepository settings = mock(SettingsRepository.class);
     private final AssistantAcpAdapter adapter =
-            new AssistantAcpAdapter(sessionStore, runModelResolutionService, settingsService);
+            new AssistantAcpAdapter(sessionStore, new AssistantModelCatalog(agents, settings, runModelResolutionService));
 
     private void stubSettings(String codingAgent, String defaultCodingModel) {
-        SettingsService.RuntimeSettings settings = mock(SettingsService.RuntimeSettings.class);
-        when(settings.defaultCodingModel()).thenReturn(defaultCodingModel);
-        when(settingsService.getRuntimeSettings()).thenReturn(settings);
-        when(settingsService.getRuntimeCodingAgent()).thenReturn(codingAgent);
+        var defaultSetting = Optional.ofNullable(defaultCodingModel)
+                .map(model -> SystemSetting.builder().settingValue(model).build());
+        when(settings.findById(WorkerExecutionSettings.DEFAULT_CODING_MODEL_KEY)).thenReturn(defaultSetting);
+        when(agents.getRuntimeCodingAgent()).thenReturn(codingAgent);
     }
 
     private void stubCatalog(String agent, AcpModelInfo... models) {

@@ -16,7 +16,7 @@ import java.util.UUID;
 
 @Repository
 @Conditional(WorkerExecutionMode.V2Schema.class)
-class AssistantConversationOwnerStoreImpl implements AssistantConversationOwnerStore {
+public class AssistantConversationOwnerStoreImpl implements AssistantConversationOwnerStore {
     private static final String FIND = """
             SELECT worker_id, bound_run_id FROM assistant_conversations
             WHERE id = :id AND owner_user_id = :user AND deleted_at IS NULL

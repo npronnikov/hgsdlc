@@ -1,8 +1,8 @@
 package ru.hgd.sdlc.application.assistant.service;
 
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.lang.Nullable;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -11,8 +11,10 @@ import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationCleanup;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationOwnerStore;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantPromptConstruction;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnHistory;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
+import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.domain.assistant.AssistantChatMessageEntity;
 import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
 import ru.hgd.sdlc.domain.assistant.ConversationKind;
@@ -34,7 +36,6 @@ import java.util.UUID;
 /** DB-only assistant use-case: persistence, owner checks, idempotency, auto-title. Does NOT touch the ACP plugin — controller orchestrates the turn. */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class AssistantChatService implements AssistantTurnHistory {
 
     /** Max prior messages re-fed to the agent as context on each new turn. */
@@ -61,7 +62,7 @@ public class AssistantChatService implements AssistantTurnHistory {
 
     private final AssistantConversationRepository conversationRepository;
     private final AssistantChatMessageRepository chatMessageRepository;
-    private final AssistantPromptBuilder assistantPromptBuilder;
+    private final AssistantPromptConstruction assistantPromptBuilder;
     private final AuthSessionRepository authSessionRepository;
     private final AssistantChatProperties chatProperties;
     private final AssistantProposalService assistantProposalService;
@@ -77,6 +78,18 @@ public class AssistantChatService implements AssistantTurnHistory {
     // share a stripe, which only over-serializes and costs no memory.
     static final int LOCK_STRIPE_COUNT = 64;
     private final Object[] createConversationLockStripes = preallocateLockStripes();
+
+    public AssistantChatService(AssistantConversationRepository conversationRepository,
+            AssistantChatMessageRepository chatMessageRepository, @Nullable AssistantPromptConstruction assistantPromptBuilder,
+            AuthSessionRepository authSessionRepository, AssistantChatProperties chatProperties,
+            AssistantProposalService assistantProposalService) {
+        this.conversationRepository = conversationRepository;
+        this.chatMessageRepository = chatMessageRepository;
+        this.assistantPromptBuilder = assistantPromptBuilder;
+        this.authSessionRepository = authSessionRepository;
+        this.chatProperties = chatProperties;
+        this.assistantProposalService = assistantProposalService;
+    }
 
     private static Object[] preallocateLockStripes() {
         Object[] stripes = new Object[LOCK_STRIPE_COUNT];
@@ -370,7 +383,10 @@ public class AssistantChatService implements AssistantTurnHistory {
         maybeSetTitleFromFirstMessage(conversation, chronological, context.message());
 
         List<AssistantChatMessageEntity> historyForPrompt = includeHistory ? chronological : Collections.emptyList();
-        AssistantPromptBuilder.BuildResult built = assistantPromptBuilder
+        if (assistantPromptBuilder == null) {
+            throw new RunWorkerUnavailableException("The assigned assistant worker is unavailable");
+        }
+        var built = assistantPromptBuilder
                 .buildWithCounts(historyForPrompt, context, user, dedup);
         log.debug("assistant_prompt_build conv={} inlined={} deduped={}",
                 conversationId, built.inlinedBlocks(), built.dedupedBlocks());

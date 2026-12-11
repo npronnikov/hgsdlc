@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.application.execution.port.in;
 
-import ru.hgd.sdlc.application.execution.port.in.ExecutionAuditUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionFindUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionListUseCase;
 import ru.hgd.sdlc.application.execution.result.AcpRuntimeStatusSnapshot;
@@ -18,7 +17,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-public interface ExecutionQueryUseCase extends ExecutionFindUseCase, ExecutionListUseCase, ExecutionAuditUseCase {
+public interface ExecutionQueryUseCase extends ExecutionFindUseCase, ExecutionListUseCase, RunContextReadUseCase {
     ru.hgd.sdlc.application.execution.result.InputGatePermissionsResult findInputGatePermissions(
             UUID gateId, ru.hgd.sdlc.domain.auth.User user);
 

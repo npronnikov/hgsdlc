@@ -18,14 +18,16 @@ import ru.hgd.sdlc.application.assistant.service.AssistantTurnExecution;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
+import java.util.Optional;
+
 @Configuration(proxyBeanMethods = false)
 @Import(WorkerAssistantConversationController.class)
 @Conditional(WorkerAssistantExecutionConfiguration.LocalExecution.class)
 public class WorkerAssistantExecutionConfiguration {
     @Bean
     AssistantTurnExecution assistantTurnExecution(AssistantAcpPort acp, AssistantTurnHistory history,
-            AssistantStreamHandler stream, AuthorizationService authorization, AssistantTurnArtifacts artifacts) {
-        return new AssistantTurnExecution(acp, history, stream, authorization, artifacts);
+            AssistantStreamHandler stream, AuthorizationService authorization, Optional<AssistantTurnArtifacts> artifacts) {
+        return new AssistantTurnExecution(acp, history, stream, authorization, artifacts.orElse(null));
     }
 
     @Bean

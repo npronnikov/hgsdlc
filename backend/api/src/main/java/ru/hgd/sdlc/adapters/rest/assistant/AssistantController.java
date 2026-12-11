@@ -1,9 +1,9 @@
 package ru.hgd.sdlc.adapters.rest.assistant;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.lang.Nullable;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -22,6 +22,7 @@ import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService.Cursor;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
 import ru.hgd.sdlc.application.assistant.service.AssistantConversationOwnership;
+import ru.hgd.sdlc.application.assistant.service.AssistantModelCatalog;
 import ru.hgd.sdlc.application.assistant.service.AssistantTurnInput;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.domain.auth.User;
@@ -33,7 +34,6 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/assistant")
-@RequiredArgsConstructor
 public class AssistantController {
     private final AssistantAcpPort assistantAcpPort;
     private final AssistantChatService chatService;
@@ -42,6 +42,16 @@ public class AssistantController {
     private AssistantConversationOwnership ownership;
     @Autowired(required = false)
     private WorkerAssistantConversationClient workerClient;
+
+    @Autowired(required = false)
+    private AssistantModelCatalog workerCatalog;
+
+    public AssistantController(@Nullable AssistantAcpPort assistantAcpPort, AssistantChatService chatService,
+            Optional<AssistantTurns> localTurns) {
+        this.assistantAcpPort = assistantAcpPort;
+        this.chatService = chatService;
+        this.localTurns = localTurns;
+    }
 
     // -------------------- conversation CRUD --------------------
 
@@ -106,7 +116,7 @@ public class AssistantController {
     public ResponseEntity<Void> deleteConversation(@PathVariable UUID id, Authentication authentication) {
         User user = (User) authentication.getPrincipal();
         chatService.deleteConversation(id, user.getId());
-        if (ownership == null) {
+        if (ownership == null && assistantAcpPort != null) {
             assistantAcpPort.evict(id.toString());
         }
         return ResponseEntity.noContent().build();
@@ -182,7 +192,7 @@ public class AssistantController {
     // chat open — before a conversation is selected or its agent session has spawned.
     @GetMapping("/chat/models")
     public ChatModelsResponse chatModelCatalog() {
-        return toChatModelsResponse(assistantAcpPort.chatModelCatalog());
+        return toChatModelsResponse(assistantAcpPort != null ? assistantAcpPort.chatModelCatalog() : workerCatalog.models());
     }
 
     // -------------------- helpers --------------------

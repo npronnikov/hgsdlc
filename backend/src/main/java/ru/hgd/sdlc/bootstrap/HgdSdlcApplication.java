@@ -29,6 +29,8 @@ import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateExchangeReposit
 import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateExecutionRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.externalgate.OwnedExternalGateCallbackRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.externalgate.RunExternalGateBindingRepositoryImpl;
+import ru.hgd.sdlc.adapters.rest.assistant.AssistantController;
+import ru.hgd.sdlc.adapters.rest.assistant.AssistantProposalController;
 import ru.hgd.sdlc.adapters.rest.assistant.AssistantStreamController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthConfigController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthController;
@@ -136,8 +138,9 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerGateContextController;
                         RunPrStateService.class, WorkerGateReviewConfiguration.class, GitReviewService.class,
                         ActiveArtifactVersionResolver.class, GateDecisionPolicyService.class, RunScopeSnapshotService.class,
                         RunGitCommandRunner.class, ScmGitAuthService.class, ArtifactPathResolver.class, CurrentRunLineService.class,
-                        ApiAssistantConfiguration.class, AssistantStreamController.class,
+                        ApiAssistantConfiguration.class, AssistantController.class, AssistantProposalController.class, AssistantStreamController.class,
                         WorkerAssistantConversationClient.class, WorkerAssistantExecutionConfiguration.class,
+                        WorkerAssistantRuntimeConfiguration.class,
                         WorkerAssistantConversationController.class,
                         ApiGateConversationConfiguration.class, WorkerGateConversationConfiguration.class,
                         WorkerGateConversationClient.class, WorkerGateConversationController.class,

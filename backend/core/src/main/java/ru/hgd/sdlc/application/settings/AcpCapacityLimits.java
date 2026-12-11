@@ -10,7 +10,7 @@ import java.util.stream.Collectors;
 /** One database snapshot for all process admission limits. */
 public record AcpCapacityLimits(int total, int assistant, int benchmark) {
     static final String ACP_MAX_LIVE_PROCESSES_KEY = "runtime.acp_max_live_processes";
-    static final String ASSISTANT_MAX_SESSIONS_KEY = "runtime.assistant_max_sessions";
+    public static final String ASSISTANT_MAX_SESSIONS_KEY = "runtime.assistant_max_sessions";
     static final String BENCHMARK_MAX_SESSIONS_KEY = "runtime.benchmark_max_sessions";
 
     public static AcpCapacityLimits fromSettings(List<SystemSetting> settings) {

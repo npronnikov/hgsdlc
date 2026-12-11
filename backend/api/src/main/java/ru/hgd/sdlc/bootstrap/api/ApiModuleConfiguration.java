@@ -27,6 +27,7 @@ import ru.hgd.sdlc.adapters.rest.settings.ScmProviderSettingsController;
 import ru.hgd.sdlc.adapters.rest.system.AppVersionController;
 import ru.hgd.sdlc.adapters.rest.team.AdminTeamController;
 import ru.hgd.sdlc.adapters.rest.team.TeamController;
+import ru.hgd.sdlc.application.assistant.service.AssistantModelCatalog;
 import ru.hgd.sdlc.application.auth.UserAccountPolicy;
 import ru.hgd.sdlc.application.auth.UserManagementService;
 import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrap;
@@ -62,6 +63,7 @@ import ru.hgd.sdlc.application.settings.mcp.McpSettingsService;
 import ru.hgd.sdlc.application.settings.mcp.McpSettingsValidator;
 import ru.hgd.sdlc.application.system.AppVersionService;
 import ru.hgd.sdlc.application.team.TeamService;
+import ru.hgd.sdlc.bootstrap.ApiAssistantConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiAuthConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiBenchmarkReadConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiExternalGateCallbackConfiguration;
@@ -83,7 +85,7 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
 @EnableScheduling
 @Import({
         CoreRuntimeSupportConfiguration.class,
-        ApiAuthConfiguration.class,
+        ApiAuthConfiguration.class, ApiAssistantConfiguration.class, AssistantModelCatalog.class,
         UserAccountPolicy.class, InitialAdminBootstrap.class, InitialAdminBootstrapService.class,
         PasswordSecretReader.class, SeedUserInitializer.class,
         UserManagementController.class, UserManagementRestMapper.class, UserManagementService.class,

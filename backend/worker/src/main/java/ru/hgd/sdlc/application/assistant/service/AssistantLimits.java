@@ -1,6 +1,6 @@
 package ru.hgd.sdlc.application.assistant.service;
 
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.assistant.port.out.AssistantSessionSettings;
 
 import java.time.Duration;
 
@@ -17,7 +17,7 @@ public record AssistantLimits(
 
     public static final int MAX_CONCURRENT_TURNS_PER_USER = 1;
 
-    public static AssistantLimits from(SettingsService settings) {
+    public static AssistantLimits from(AssistantSessionSettings settings) {
         long marginChars = Math.round(
                 (double) settings.getAssistantStalenessMarginTokens()
                         * settings.getAssistantCharsPerToken());

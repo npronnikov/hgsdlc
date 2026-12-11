@@ -4,8 +4,8 @@ import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -32,11 +32,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
-@Slf4j
 @RestController
 @RequestMapping("/api/assistant")
-@RequiredArgsConstructor
 public class AssistantProposalController {
+    private static final Logger log = LoggerFactory.getLogger(AssistantProposalController.class);
 
     // SSE-механика (writer, heartbeat, stall-watchdog, идемпотентный close) — в хабе;
     // writer-потоки названы "assistant-sse-*" и не смешиваются с чужими стримами.
@@ -48,6 +47,13 @@ public class AssistantProposalController {
 
     @Value(WorkerExecutionMode.V2_EXPRESSION)
     private boolean chatOnly;
+
+    public AssistantProposalController(AssistantProposalService proposalService, AssistantEventBus eventBus,
+            ObjectMapper objectMapper) {
+        this.proposalService = proposalService;
+        this.eventBus = eventBus;
+        this.objectMapper = objectMapper;
+    }
 
     @GetMapping("/capabilities")
     public Capabilities capabilities() {

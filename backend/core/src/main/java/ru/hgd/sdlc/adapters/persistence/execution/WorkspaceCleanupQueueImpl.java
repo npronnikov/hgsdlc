@@ -20,7 +20,7 @@ import java.util.Set;
 
 @Repository
 @Conditional(WorkerExecutionMode.V2Schema.class)
-class WorkspaceCleanupQueueImpl implements WorkspaceCleanupQueue {
+public class WorkspaceCleanupQueueImpl implements WorkspaceCleanupQueue {
     private final NamedParameterJdbcTemplate jdbc;
 
     WorkspaceCleanupQueueImpl(NamedParameterJdbcTemplate jdbc) {

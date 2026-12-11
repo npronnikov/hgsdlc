@@ -99,6 +99,7 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.application.webhook.service.HookManagementService;
+import ru.hgd.sdlc.bootstrap.WorkerAssistantRuntimeConfiguration;
 import ru.hgd.sdlc.bootstrap.CoreRuntimeSupportConfiguration;
 import ru.hgd.sdlc.bootstrap.ExternalGateCallbackConfiguration;
 import ru.hgd.sdlc.bootstrap.OwnedRunRecoveryConfiguration;
@@ -129,6 +130,7 @@ import java.util.stream.Collectors;
 @EnableScheduling
 @Import({
         CoreRuntimeSupportConfiguration.class,
+        WorkerAssistantRuntimeConfiguration.class,
         WorkerProcessConfiguration.class,
         WorkerSettingsConfiguration.class,
         WorkerScheduleDispatchConfiguration.class,
