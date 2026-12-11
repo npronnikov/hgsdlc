@@ -10,6 +10,7 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerFailureSnapshotClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpProtocolConfiguration;
 import ru.hgd.sdlc.adapters.persistence.execution.FailureSnapshotRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSecretRepositoryImpl;
 import ru.hgd.sdlc.adapters.rest.auth.UserManagementController;
 import ru.hgd.sdlc.adapters.rest.auth.UserManagementRestMapper;
 import ru.hgd.sdlc.adapters.rest.catalog.workflow.FlowReadController;
@@ -18,6 +19,8 @@ import ru.hgd.sdlc.adapters.rest.project.ProjectController;
 import ru.hgd.sdlc.adapters.rest.project.ProjectRestMapper;
 import ru.hgd.sdlc.adapters.rest.settings.ApiKeySettingsController;
 import ru.hgd.sdlc.adapters.rest.settings.CodingAgentModelsController;
+import ru.hgd.sdlc.adapters.rest.settings.McpSettingsController;
+import ru.hgd.sdlc.adapters.rest.settings.ProjectMcpSettingsController;
 import ru.hgd.sdlc.adapters.rest.system.AppVersionController;
 import ru.hgd.sdlc.adapters.rest.team.AdminTeamController;
 import ru.hgd.sdlc.adapters.rest.team.TeamController;
@@ -46,6 +49,11 @@ import ru.hgd.sdlc.application.project.ProjectService;
 import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
 import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
 import ru.hgd.sdlc.application.settings.SettingsNormalizer;
+import ru.hgd.sdlc.application.settings.mcp.McpSecretNameExtractor;
+import ru.hgd.sdlc.application.settings.mcp.McpServerPreviewService;
+import ru.hgd.sdlc.application.settings.mcp.McpSettingsNormalizer;
+import ru.hgd.sdlc.application.settings.mcp.McpSettingsService;
+import ru.hgd.sdlc.application.settings.mcp.McpSettingsValidator;
 import ru.hgd.sdlc.application.system.AppVersionService;
 import ru.hgd.sdlc.application.team.TeamService;
 import ru.hgd.sdlc.bootstrap.ApiAuthConfiguration;
@@ -59,6 +67,7 @@ import ru.hgd.sdlc.bootstrap.ApiServerStateConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiWorkerDrainConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiWorkerModelCatalogConfiguration;
 import ru.hgd.sdlc.bootstrap.CoreRuntimeSupportConfiguration;
+import ru.hgd.sdlc.bootstrap.McpRendererConfiguration;
 import ru.hgd.sdlc.bootstrap.OwnedRunAdmissionConfiguration;
 import ru.hgd.sdlc.bootstrap.RunCreationConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
@@ -86,7 +95,10 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
         ProjectCommitSettingsService.class, ProjectRulesTemplateService.class, ProjectPublicationTemplateService.class,
         ProjectPublicationTemplatesRepositoryImpl.class, InstructionTemplateRenderer.class, RepositoryRulesBootstrapSection.class,
         CodingAgentModelsController.class, AgentWorkspaceSettings.class, AgentTemplateLoader.class, SettingsNormalizer.class,
-        ApiKeySettingsController.class,
+        ApiKeySettingsController.class, McpSettingsController.class, ProjectMcpSettingsController.class,
+        McpRendererConfiguration.class, McpSettingsService.class, McpSettingsNormalizer.class,
+        McpSettingsValidator.class, McpSecretNameExtractor.class, McpServerPreviewService.class,
+        McpServerSecretRepositoryImpl.class,
         AppVersionController.class, AppVersionService.class
 })
 public class ApiModuleConfiguration {

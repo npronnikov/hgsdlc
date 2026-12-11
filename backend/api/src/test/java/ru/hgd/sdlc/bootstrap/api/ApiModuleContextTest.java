@@ -135,6 +135,7 @@ class ApiModuleContextTest {
 
             UUID projectId = createLaunchInputs(context);
             assertSettingsCatalogAndApiKeys(http, mapper, base, headers, projectId);
+            assertMcpSettings(http, mapper, base, headers, projectId);
             var projects = http.exchange(base + "/api/projects", HttpMethod.GET, new HttpEntity<>(headers), String.class);
             assertThat(projects.getStatusCode()).isEqualTo(HttpStatus.OK);
             var project = mapper.readTree(projects.getBody()).at("/data/0");
@@ -494,6 +495,30 @@ class ApiModuleContextTest {
                 new HttpEntity<>(admin), String.class);
         assertThat(revoked.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(mapper.readTree(revoked.getBody()).at("/data/revoked_at").isTextual()).isTrue();
+    }
+
+    private static void assertMcpSettings(TestRestTemplate http, ObjectMapper mapper, String base,
+            HttpHeaders admin, UUID projectId) throws Exception {
+        String config = """
+                {"canonical_name":"role-fixture-mcp",
+                 "config":{"connection":{"type":"LOCAL_COMMAND","command":"echo"}}}
+                """;
+        var global = http.postForEntity(base + "/api/settings/mcp-servers", new HttpEntity<>(config, admin),
+                String.class);
+        assertThat(global.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(mapper.readTree(global.getBody()).at("/data/scope").asText()).isEqualTo("GLOBAL");
+
+        String projectPath = base + "/api/projects/" + projectId + "/mcp-servers";
+        var local = http.postForEntity(projectPath, new HttpEntity<>(config, admin), String.class);
+        assertThat(local.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(mapper.readTree(local.getBody()).at("/data/scope").asText()).isEqualTo("PROJECT");
+
+        var preview = http.postForEntity(projectPath + "/render-preview", new HttpEntity<>("""
+                {"coding_agent":"qwen","canonical_name":"role-fixture-mcp",
+                 "config":{"connection":{"type":"LOCAL_COMMAND","command":"echo"}}}
+                """, admin), String.class);
+        assertThat(preview.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(preview.getBody()).contains("role-fixture-mcp").contains("echo");
     }
 
     private static UUID createLaunchInputs(ApplicationContext context) {
