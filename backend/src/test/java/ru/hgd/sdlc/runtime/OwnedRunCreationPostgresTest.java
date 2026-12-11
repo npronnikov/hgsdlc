@@ -47,6 +47,7 @@ import ru.hgd.sdlc.application.execution.OwnedRunWorkspaceTxService;
 import ru.hgd.sdlc.application.execution.RunNodeTransitionTxService;
 import ru.hgd.sdlc.application.execution.GateDecisionTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
@@ -70,6 +71,7 @@ import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
+import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerDebugContinuation;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
@@ -98,9 +100,11 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunStopFinalizer;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopHandler;
 import ru.hgd.sdlc.application.execution.service.OwnedRunWorkspacePreparation;
 import ru.hgd.sdlc.application.execution.service.RuntimeCommandService;
+import ru.hgd.sdlc.application.execution.service.DebugContinuationReceipts;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationService;
+import ru.hgd.sdlc.application.execution.service.RoutedDebugContinuation;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationTxService;
-import ru.hgd.sdlc.application.execution.result.DebugContinuationOperation;
+import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
@@ -2933,14 +2937,10 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
             continuation.retryOwned(current.fence(), current.status(), interrupted.getId(), actor);
             throw new RunWorkerUnavailableException("Worker reply was lost");
         });
-        Object continuationTarget = AopTestUtils.getUltimateTargetObject(continuation);
-        DebugContinuationOperation recovered;
-        ReflectionTestUtils.setField(continuationTarget, "owner", ownerTransport);
-        try {
-            recovered = continuation.retryRestore(runId, interrupted.getId(), actor, authorization);
-        } finally {
-            ReflectionTestUtils.setField(continuationTarget, "owner", null);
-        }
+        var routed = new RoutedDebugContinuation(beans.getBean(AuthorizationService.class),
+                beans.getBean(DebugContinuationRepository.class), beans.getBean(JsonPayloads.class),
+                ownerTransport, beans.getBean(DebugContinuationReceipts.class));
+        var recovered = routed.retryRestore(runId, interrupted.getId(), actor, authorization);
         verify(ownerTransport).retryRestore(runId, interrupted.getId(), authorization);
         assertEquals(interrupted.getId(), recovered.operationId());
         assertEquals(DebugContinuationStatus.NEEDS_DISPATCH, recovered.status());

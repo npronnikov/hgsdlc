@@ -17,6 +17,7 @@ import ru.hgd.sdlc.application.execution.port.in.RunFileEditUseCase;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.execution.support.*;
 import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository;
+import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -73,14 +74,14 @@ class QueuedRunDispatchTest {
     @Test
     void benchmarkAdmissionRejectionKeepsQueuedRunRetryableAndDoesNotOccupyAWorker() {
         run.setLaunchSource(ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK);
-        var settings = mock(ru.hgd.sdlc.application.settings.SettingsService.class);
-        when(settings.getBenchmarkMaxSessions()).thenReturn(0);
+        var settings = mock(AcpProcessSettings.class);
+        when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 0));
         runtime.setBenchmarkWork(new ru.hgd.sdlc.application.benchmark.BenchmarkWorkDispatcher(tasks::add, settings));
         assertFalse(runtime.tryDispatchQueuedRunStep(run.getId()));
         assertEquals(RunStatus.QUEUED, run.getStatus());
         assertTrue(workers.isQuiescent(run.getId()));
         assertTrue(tasks.isEmpty());
-        when(settings.getBenchmarkMaxSessions()).thenReturn(1);
+        when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 1));
         assertTrue(runtime.tryDispatchQueuedRunStep(run.getId()));
         tasks.removeFirst().run();
         verify(steps).processRunStep(run.getId());
@@ -90,12 +91,13 @@ class QueuedRunDispatchTest {
     void rejectedBenchmarkStartRemainsCreatedAndDuplicateSubmissionsAreSuppressed() {
         run.setLaunchSource(ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK);
         run.setStatus(RunStatus.CREATED);
-        var settings = mock(ru.hgd.sdlc.application.settings.SettingsService.class);
+        var settings = mock(AcpProcessSettings.class);
+        when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 0));
         runtime.setBenchmarkWork(new ru.hgd.sdlc.application.benchmark.BenchmarkWorkDispatcher(tasks::add, settings));
         assertThrows(RejectedExecutionException.class, () -> runtime.dispatchStartRun(run.getId()));
         assertEquals(RunStatus.CREATED, run.getStatus());
         assertTrue(workers.isQuiescent(run.getId()));
-        when(settings.getBenchmarkMaxSessions()).thenReturn(1);
+        when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 1));
         runtime.dispatchStartRun(run.getId());
         runtime.dispatchStartRun(run.getId());
         assertEquals(1, tasks.size());
@@ -105,7 +107,8 @@ class QueuedRunDispatchTest {
     void rejectedRunningBenchmarkContinuationReturnsToDurableQueue() {
         run.setLaunchSource(ru.hgd.sdlc.domain.execution.RunLaunchSource.BENCHMARK);
         run.setStatus(RunStatus.RUNNING);
-        var settings = mock(ru.hgd.sdlc.application.settings.SettingsService.class);
+        var settings = mock(AcpProcessSettings.class);
+        when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 0));
         runtime.setBenchmarkWork(new ru.hgd.sdlc.application.benchmark.BenchmarkWorkDispatcher(tasks::add, settings));
         runtime.dispatchProcessRunStep(run.getId());
         assertEquals(RunStatus.QUEUED, run.getStatus());
