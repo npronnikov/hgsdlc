@@ -265,7 +265,7 @@ class WorkerSettingsPostgresTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"runtime.acp_max_live_processes", "runtime.ai_timeout_seconds"})
+    @ValueSource(strings = {"runtime.acp_max_live_processes", "runtime.prompt_language"})
     void snapshotReadFailureRecordsTheDesiredRevision(String key) throws Exception {
         var session = registerWorker("bad-values", "/bad-values");
         long desired = revision();
