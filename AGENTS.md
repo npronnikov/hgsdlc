@@ -3,7 +3,8 @@
 ## Project Structure & Module Organization
 
 - `backend/`: Spring Boot (Java 21) API, domain/application/runtime layers, Liquibase, and persistence adapters.
-- `backend/src/main/resources/`: app config, DB changelogs, JSON schemas, runtime assets, templates.
+- `backend/core/`: shared domain model and production Liquibase changelogs.
+- `backend/src/main/resources/`: app config, JSON schemas, runtime assets, templates.
 - `backend/src/test/java/`: JUnit 5 tests (unit, integration, architecture).
 - `frontend/`: React + TypeScript + Vite app (`src/domains/<name>/<feature>/{api,model,ui,hooks}`, `src/shared`, `src/app`).
 - `e2e/`: Playwright tests, API fixtures, page objects, and isolated local test-stand scripts.

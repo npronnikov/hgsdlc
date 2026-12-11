@@ -134,7 +134,7 @@ ru.hgd.sdlc.
 ## Liquibase — важное правило
 
 **Каждый новый SQL-файл миграции надо регистрировать в:**
-`backend/src/main/resources/db/changelog/db.changelog-master.yaml`
+`backend/core/src/main/resources/db/changelog/db.changelog-master.yaml`
 
 Файлы нумеруются по порядку: `NNN-description.sql`. Перед созданием миграции определите следующий свободный номер по текущим файлам и master changelog.
 Формат файла:

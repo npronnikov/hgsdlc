@@ -261,7 +261,7 @@ npx playwright install --with-deps chromium
 Если меняется схема базы данных:
 
 - добавьте новую миграцию Liquibase в
-  `backend/src/main/resources/db/changelog/`;
+  `backend/core/src/main/resources/db/changelog/`;
 - выберите номер файла, который свободен в целевой ветке;
 - зарегистрируйте миграцию в `db.changelog-master.yaml`;
 - не переписывайте миграцию, которая уже могла быть применена;
