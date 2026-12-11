@@ -110,6 +110,10 @@ export function EventDrawer({ event, onClose }: EventDrawerProps): JSX.Element {
     if (event.source_node) {
       items.push({ key: 'sourceNode', label: t('activity.dSourceNode'), children: <span className="mono">{event.source_node}</span> });
     }
+    // по идентификатору запроса события одного обращения к платформе собираются вместе
+    if (event.request_id) {
+      items.push({ key: 'requestId', label: t('activity.dRequestId'), children: <span className="mono">{event.request_id}</span> });
+    }
   }
 
   return (

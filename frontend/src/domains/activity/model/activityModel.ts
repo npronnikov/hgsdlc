@@ -231,6 +231,7 @@ const SYSTEM_ACTION_KEYS: Readonly<Record<string, string>> = {
   'audit.delivery_lost': 'activity.action.deliveryLost',
   'audit.delivery_recovered': 'activity.action.deliveryRecovered',
   'user_activity.list': 'activity.action.journalAccessed',
+  'user_activity.summary': 'activity.action.journalSummaryAccessed',
 };
 
 function systemPhrase(action: string, t: ActivityLabel): string {
@@ -325,6 +326,7 @@ export function describeActivityEvent(event: UserActivityEvent, t: ActivityLabel
       return t('activity.action.scheduledLaunch', { flow: detailText(details, 'flow') || title });
     case 'SECRET_VIEW':
       if (action === 'api_key.created') return t('activity.action.apiKeyCreated', { name: title });
+      if (action === 'api_key.create_failed') return t('activity.action.apiKeyCreateFailed', { name: title });
       if (action.endsWith('.rotated')) return t('activity.action.callbackTokenRotated', { name: title });
       if (action.endsWith('.reissued')) return t('activity.action.callbackTokenReissued', { name: title });
       return t('activity.action.callbackTokenCreated', { name: title });

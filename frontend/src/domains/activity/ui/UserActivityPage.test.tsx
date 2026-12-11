@@ -106,6 +106,16 @@ describe('UserActivityPage', () => {
     expect(screen.getByText('Retried').closest('.requests-summary-card')).toHaveTextContent('12');
   });
 
+  it('shows lost events apart from the ones written later by a retry', async () => {
+    summaryData = { ...summary, failed_writes: 12, lost_writes: 5 };
+    renderPage();
+
+    const lost = await screen.findByText('Lost');
+    expect(lost.closest('.requests-summary-card')).toHaveTextContent('5');
+    // карточка «Дозаписано» не смешивает с потерями
+    expect(screen.getByText('Retried').closest('.requests-summary-card')).toHaveTextContent('7');
+  });
+
   it('agrees the waiting count with its number and explains the retried card on hover', async () => {
     summaryData = { ...summary, failed_writes: 0, pending_writes: 1 };
     renderPage();
@@ -115,7 +125,7 @@ describe('UserActivityPage', () => {
     expect(retried).toHaveTextContent('0');
     // «Дозаписано» коротко: что посчитано — в подсказке у названия
     expect(retried).not.toHaveTextContent('24 h');
-    expect(within(retried).getByText('Retried')).toHaveAttribute('title', 'Events the store did not accept on the first attempt and that were written later by a retry');
+    expect(within(retried).getByText('Retried')).toHaveAttribute('title', 'Events the store did not accept on the first attempt, without the lost ones: they are written later by a retry');
   });
 
   it('does not pretend to know the retried count before the summary arrives', async () => {

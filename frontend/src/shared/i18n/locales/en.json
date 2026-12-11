@@ -3567,7 +3567,9 @@
     "statFailedLogins": "Failed logins · 24 h",
     "statScheduled": "By schedule · 24 h",
     "statRetried": "Retried",
-    "statRetriedHint": "Events the store did not accept on the first attempt and that were written later by a retry",
+    "statRetriedHint": "Events the store did not accept on the first attempt, without the lost ones: they are written later by a retry",
+    "statLost": "Lost",
+    "statLostHint": "Events lost since the start of this node: the store did not accept them and there was nowhere to retry them from",
     "statDisabled": "Disabled types",
     "secretOffTitle": "Secret views are not being journaled",
     "secretOffHint": "While the type is disabled, token reveals are not written to the journal.",
@@ -3689,6 +3691,7 @@
       "scheduledLaunch": "Scheduled launch: flow «{{flow}}»",
       "scheduleTriggered": "Manual launch from a schedule: flow «{{flow}}»",
       "apiKeyCreated": "API key «{{name}}» created",
+      "apiKeyCreateFailed": "API key «{{name}}» not created: the request was rejected",
       "callbackTokenCreated": "Callback token issued for adapter «{{name}}»",
       "callbackTokenRotated": "Callback token rotated for adapter «{{name}}»",
       "callbackTokenReissued": "Callback token reissued for adapter «{{name}}»",
@@ -3745,6 +3748,7 @@
       "publicationFailed": "Publication failed",
       "integrationCall": "Integration call",
       "journalAccessed": "Activity journal opened",
+      "journalSummaryAccessed": "Activity journal summary opened",
       "journalPurged": "Activity journal purged",
       "journalPurgedReason": "Activity journal purged: {{reason}}",
       "journalArchived": "Activity journal archived",
@@ -3788,6 +3792,7 @@
     "dAuthMethod": "Sign-in method",
     "dSession": "Session",
     "dSourceNode": "Source node",
+    "dRequestId": "Request ID",
     "dChanges": "What changed",
     "dChangedConcealed": "changed (value hidden)",
     "dContext": "Context",
@@ -3795,7 +3800,7 @@
     "disabledBanner_other": "Disabled types: {{count}} — {{types}}",
     "pendingBanner_one": "{{count}} event is waiting for the store",
     "pendingBanner_other": "{{count}} events are waiting for the store",
-    "pendingBannerHint": "Writing to the journal is lagging: the events are queued and are being retried. Lost events appear in the journal as a separate event."
+    "pendingBannerHint": "Writing to the journal is lagging: the events are queued and are being retried. Lost events are counted in the «Lost» card."
   },
   "auth": {
     "roleCatalogInvalid": "The server returned invalid role metadata.",

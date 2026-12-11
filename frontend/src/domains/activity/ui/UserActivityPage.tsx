@@ -79,7 +79,9 @@ export function UserActivityPage(): JSX.Element {
   const disabled = summary?.disabled_categories ?? [];
   const categories = summary?.categories;
   // не принятые с первого раза события дописываются повтором — это не потеря; ждут хранилища сейчас — отдельно
-  const retried = summary?.failed_writes ?? 0;
+  // потерянные в этом числе не «дозаписаны»: у них своя карточка
+  const lost = summary?.lost_writes ?? 0;
+  const retried = Math.max(0, (summary?.failed_writes ?? 0) - lost);
   const pending = summary?.pending_writes ?? 0;
   const filtersActive = hasActiveFilters(filters);
   const selectedTypes = filters.types ?? [];
@@ -240,9 +242,15 @@ export function UserActivityPage(): JSX.Element {
         <SummaryCard label={t('activity.statScheduled')} value={summary?.scheduled_24h ?? '—'} tone="progress" />
         <SummaryCard
           label={t('activity.statRetried')}
-          value={summary?.failed_writes ?? '—'}
+          value={summary ? retried : '—'}
           tone={retried > 0 ? 'pending' : undefined}
           hint={t('activity.statRetriedHint')}
+        />
+        <SummaryCard
+          label={t('activity.statLost')}
+          value={summary?.lost_writes ?? '—'}
+          tone={lost > 0 ? 'failed' : undefined}
+          hint={t('activity.statLostHint')}
         />
         <SummaryCard label={t('activity.statDisabled')} value={disabled.length} tone={disabled.length > 0 ? 'pending' : undefined} />
       </div>

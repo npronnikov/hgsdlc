@@ -78,6 +78,8 @@ export interface UserActivityEvent {
   auth_method?: ActivityAuthMethod;
   /** хост или под инстанса, который записал событие */
   source_node?: string;
+  /** идентификатор запроса — тот же, что в заголовке X-Request-Id ответа */
+  request_id?: string;
   /** полный текст ошибки после маскировки — только у неуспешного события */
   error_message?: string;
   [key: string]: unknown;
@@ -115,6 +117,8 @@ export interface UserActivitySummary {
   disabled_categories?: ActivityCategoryKey[];
   /** события, которые хранилище не приняло с первого раза; почти все дописываются повтором */
   failed_writes?: number;
+  /** события, потерянные с момента запуска узла: повторить их некуда */
+  lost_writes?: number;
   /** события, которые ждут хранилища прямо сейчас: доставка отстаёт или не идёт */
   pending_writes?: number;
   categories?: ActivityCategorySettings[];
