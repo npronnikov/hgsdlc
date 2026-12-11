@@ -18,7 +18,7 @@ import java.util.UUID;
 @Repository
 @RequiredArgsConstructor
 @Conditional(WorkerExecutionMode.V2Schema.class)
-class OwnedBenchmarkJudgeRepository {
+public class OwnedBenchmarkJudgeRepository {
     private static final String READY = """
             c.status='JUDGING' AND (c.judge_status='PENDING'
                 OR (c.judge_status='RUNNING' AND c.dispatch_lease_until <= clock_timestamp()))
@@ -30,7 +30,6 @@ class OwnedBenchmarkJudgeRepository {
 
     private final JdbcTemplate jdbc;
     private final WorkerRegistryRepository registry;
-    private final OwnedBenchmarkDispatchRepository dispatch;
 
     record Pending(UUID caseId, UUID benchmarkId) {}
 
@@ -38,7 +37,7 @@ class OwnedBenchmarkJudgeRepository {
 
     record Claim(Pending pending, Identity owner, UUID token, int ordinal, UUID sourceId, UUID candidateId,
                  UUID projectId, String featureRequest, String sourceManifest, String runConfig,
-                 Evidence evidence, BenchmarkJudgeService.Configuration config) {
+                 Evidence evidence, BenchmarkJudgeExecution.Configuration config) {
         UUID caseId() { return pending.caseId(); }
         UUID benchmarkId() { return pending.benchmarkId(); }
     }
@@ -74,7 +73,7 @@ class OwnedBenchmarkJudgeRepository {
                 rs.getObject("project_id", UUID.class), rs.getString("feature_request"), rs.getString("source_manifest_json"),
                 rs.getString("config_json"),
                 new Evidence(rs.getString("root_path"), rs.getString("manifest_json"), rs.getString("manifest_sha256")),
-                new BenchmarkJudgeService.Configuration(rs.getObject("config_id", UUID.class), rs.getString("model"),
+                new BenchmarkJudgeExecution.Configuration(rs.getObject("config_id", UUID.class), rs.getString("model"),
                         rs.getString("instruction"), rs.getString("skills_json"), rs.getString("subagents_json"),
                         rs.getString("schema_json"), rs.getString("schema_hash"))),
                 requested.caseId(), requested.benchmarkId(), owner.workerId());
@@ -117,7 +116,7 @@ class OwnedBenchmarkJudgeRepository {
                     model, instruction_hash, skills_json, subagents_json, created_at)
                 VALUES(?,?,?,?,'RUNNING',?,?,?,?,?,clock_timestamp())
                 """, attempt.id(), claim.caseId(), config.id(), attempt.number(), config.schemaHash(), config.model(),
-                BenchmarkJudgeService.hash(config.instruction()), config.skillsJson(), config.subagentsJson());
+                BenchmarkJudgeExecution.hash(config.instruction()), config.skillsJson(), config.subagentsJson());
         return attempt;
     }
 
@@ -153,7 +152,7 @@ class OwnedBenchmarkJudgeRepository {
     }
 
     @Transactional
-    public void finish(Claim claim, Attempt attempt, BenchmarkJudgeService.Result result) {
+    public void finish(Claim claim, Attempt attempt, BenchmarkJudgeExecution.Result result) {
         if (!lockClaim(claim)) {
             discardAttempt(claim, attempt, "Source or candidate Run explicitly purged");
             return;
@@ -182,7 +181,7 @@ class OwnedBenchmarkJudgeRepository {
         if (updated != 1) {
             throw stale();
         }
-        dispatch.finishParentIfTerminal(claim.benchmarkId());
+        BenchmarkRunCompletion.finishParentIfTerminal(jdbc, claim.benchmarkId());
     }
 
     private boolean lockClaim(Claim claim) {

@@ -9,6 +9,7 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.io.IOException;
 import java.net.URI;
+import java.util.List;
 import java.util.Set;
 
 /** Judge schemas are documents, never instructions to fetch network or filesystem resources. */
@@ -40,6 +41,14 @@ final class BenchmarkJudgeSchema {
         } catch (IOException | RuntimeException ex) {
             throw new ValidationException("Invalid Final Judge schema: " + ex.getMessage());
         }
+    }
+
+    static void requireValidSchema(String schema) {
+        compile(schema);
+    }
+
+    static List<String> validateResult(String schema, JsonNode result) {
+        return compile(schema).validate(result).stream().map(error -> error.getMessage()).toList();
     }
 
     private static JsonSchemaFactory factory(boolean meta) {

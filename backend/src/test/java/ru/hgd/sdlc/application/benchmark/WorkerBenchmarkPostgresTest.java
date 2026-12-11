@@ -54,6 +54,7 @@ import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateBindingService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessExecutionRequest;
@@ -350,7 +351,7 @@ class WorkerBenchmarkPostgresTest {
         assertThat(jdbc.queryForObject("SELECT status FROM benchmark_runs WHERE id=?", String.class, created.id()))
                 .isEqualTo("RUNNING");
         var judge = new OwnedBenchmarkJudgeRepository(jdbc,
-                new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)), dispatch);
+                new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)));
         var pending = judge.pending(workerId).getFirst();
         var claim = transaction.execute(ignored -> judge.claim(pending, owner)).orElseThrow();
         var attempt = transaction.execute(ignored -> judge.startAttempt(claim));
@@ -654,7 +655,7 @@ class WorkerBenchmarkPostgresTest {
             throw new IOException("Source Run workspace changed: frozen base differs");
         });
         var settings = mock(SettingsService.class);
-        when(settings.getBenchmarkMaxSessions()).thenReturn(1);
+        when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 1));
         var beans = new DefaultListableBeanFactory();
         beans.registerSingleton("worker", worker);
         beans.registerSingleton("activities", new RunActivityRegistry());
@@ -891,7 +892,7 @@ class WorkerBenchmarkPostgresTest {
         beans.registerSingleton("worker", worker);
         beans.registerSingleton("activities", new RunActivityRegistry());
         var settings = mock(SettingsService.class);
-        when(settings.getBenchmarkMaxSessions()).thenReturn(1);
+        when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 1));
         var transactions = new TransactionInterceptor();
         transactions.setTransactionManager(transaction.getTransactionManager());
         transactions.setTransactionAttributeSource(new AnnotationTransactionAttributeSource());
@@ -941,8 +942,7 @@ class WorkerBenchmarkPostgresTest {
                     candidate_run_id=source_run_id,candidate_run_uuid=source_run_uuid WHERE id=?
                 """, caseId);
         var judge = new OwnedBenchmarkJudgeRepository(jdbc,
-                new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)),
-                candidateDispatch(mock(OwnedRunWorkspaceTxService.class)));
+                new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)));
         var pending = new OwnedBenchmarkJudgeRepository.Pending(caseId, created.id());
         assertThat(judge.pending(owner.workerId())).containsExactly(pending);
         assertThat(transaction.execute(ignored -> judge.claim(pending, other)).isEmpty()).isTrue();
@@ -986,8 +986,7 @@ class WorkerBenchmarkPostgresTest {
                     candidate_run_id=source_run_id,candidate_run_uuid=source_run_uuid WHERE id=?
                 """, caseId);
         var judge = new OwnedBenchmarkJudgeRepository(jdbc,
-                new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)),
-                candidateDispatch(mock(OwnedRunWorkspaceTxService.class)));
+                new WorkerRegistryRepositoryImpl(new NamedParameterJdbcTemplate(jdbc)));
         var pending = new OwnedBenchmarkJudgeRepository.Pending(caseId, created.id());
         var claim = transaction.execute(ignored -> judge.claim(pending, owner)).orElseThrow();
         var attempt = transaction.execute(ignored -> judge.startAttempt(claim));

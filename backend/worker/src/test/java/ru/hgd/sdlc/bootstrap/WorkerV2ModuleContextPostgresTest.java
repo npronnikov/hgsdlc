@@ -10,6 +10,7 @@ import org.springframework.boot.web.servlet.context.ServletWebServerApplicationC
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -17,12 +18,17 @@ import ru.hgd.sdlc.adapters.plugin.shared.LaunchTicketStore;
 import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
+import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeDefaults;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.RunScheduleDispatchJob;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleLeadership;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.domain.project.Project;
+import ru.hgd.sdlc.domain.project.ProjectStatus;
 
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -33,6 +39,7 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Base64;
 import java.util.UUID;
 
@@ -92,7 +99,64 @@ class WorkerV2ModuleContextPostgresTest {
                 assertThat(context.getBean(ObjectMapper.class).readTree(response.body()).path("status").asText())
                         .isEqualTo("UP");
             }
+            verifyJudgeRecordsUnavailableInputs(context, session.identity().workerId());
         }
+    }
+
+    private static void verifyJudgeRecordsUnavailableInputs(ServletWebServerApplicationContext context,
+            String workerId) throws Exception {
+        var jdbc = context.getBean(JdbcTemplate.class);
+        UUID project = UUID.randomUUID();
+        UUID basket = UUID.randomUUID();
+        UUID definition = UUID.randomUUID();
+        UUID run = UUID.randomUUID();
+        UUID runCase = UUID.randomUUID();
+        UUID judge = UUID.randomUUID();
+        Instant now = Instant.now();
+        context.getBean(ProjectRepository.class).save(Project.builder().id(project).name("Worker Judge test")
+                .teamId(Project.DEFAULT_TEAM_ID).status(ProjectStatus.ACTIVE).createdAt(now).updatedAt(now).build());
+        jdbc.update("""
+                INSERT INTO benchmark_baskets(id, project_id, reference_flow, repository_aliases_json,
+                    created_by, created_at, updated_at)
+                VALUES (?, ?, 'flow@1', '[]', 'test', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """, basket, project);
+        jdbc.update("""
+                INSERT INTO benchmarks(id, project_id, basket_id, config_json, created_by, created_at, updated_at)
+                VALUES (?, ?, ?, '{}', 'test', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                """, definition, project, basket);
+        jdbc.update("""
+                INSERT INTO benchmark_runs(id, project_id, basket_id, reference_flow, challenger_flow, comparison_mode,
+                    gate_mode, status, config_json, created_by, created_at, benchmark_id)
+                VALUES (?, ?, ?, 'flow@1', 'flow@1', 'SELF_FLOW', 'AUTOMATIC', 'RUNNING', '{}',
+                    'test', CURRENT_TIMESTAMP, ?)
+                """, run, project, basket, definition);
+        jdbc.update("""
+                INSERT INTO benchmark_judge_configs(id, benchmark_run_id, name, model, instruction, skills_json,
+                    subagents_json, schema_json, schema_hash, created_at)
+                VALUES (?, ?, 'Judge', 'test', 'Judge the case', '[]', '[]', ?, 'test', CURRENT_TIMESTAMP)
+                """, judge, run, BenchmarkJudgeDefaults.CORE_SCHEMA);
+        jdbc.update("UPDATE benchmark_runs SET judge_config_id=? WHERE id=?", judge, run);
+        jdbc.update("""
+                INSERT INTO benchmark_run_cases(id, benchmark_run_id, ordinal, source_run_uuid, candidate_run_uuid,
+                    source_manifest_json, feature_request, status, judge_status, availability_status, worker_id)
+                VALUES (?, ?, 1, ?, ?, '{}', 'Compare outputs', 'JUDGING', 'PENDING', 'HEALTHY', ?)
+                """, runCase, run, UUID.randomUUID(), UUID.randomUUID(), workerId);
+
+        context.getBean(OwnedBenchmarkJudge.class).tick();
+        String runStatus = "SELECT status FROM benchmark_runs WHERE id=?";
+        for (int attempt = 0; attempt < 200; attempt++) {
+            if ("COMPLETED".equals(jdbc.queryForObject(runStatus, String.class, run))) {
+                break;
+            }
+            Thread.sleep(50);
+        }
+        assertThat(jdbc.queryForObject(runStatus, String.class, run)).isEqualTo("COMPLETED");
+        assertThat(jdbc.queryForObject("SELECT status FROM benchmark_run_cases WHERE id=?", String.class, runCase))
+                .isEqualTo("EVIDENCE_FAILED");
+        assertThat(jdbc.queryForObject("SELECT error_message FROM benchmark_run_cases WHERE id=?", String.class, runCase))
+                .isEqualTo("Source or candidate Run explicitly purged");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM benchmark_evaluations WHERE run_case_id=?", Integer.class, runCase))
+                .isZero();
     }
 
     @Configuration(proxyBeanMethods = false)

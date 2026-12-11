@@ -43,12 +43,12 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
-import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceService.collectRepository;
-import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceService.hash;
-import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceService.hashTree;
-import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceService.requireChecksum;
-import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceService.requireLocalRepository;
-import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceService.requireRealDirectory;
+import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceFiles.collectRepository;
+import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceFiles.hash;
+import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceFiles.hashTree;
+import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceFiles.requireChecksum;
+import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceFiles.requireLocalRepository;
+import static ru.hgd.sdlc.application.benchmark.BenchmarkEvidenceFiles.requireRealDirectory;
 
 /** Collects and publishes evidence within the case's registered workspace. */
 @Service
@@ -374,7 +374,7 @@ public class OwnedBenchmarkEvidenceService {
             requireFrozenChecksum(patches.resolve(alias + "-base.patch"), repo.path("base_patch_sha256").asText());
             requireFrozenChecksum(patches.resolve(alias + "-challenger.patch"), repo.path("challenger_patch_sha256").asText());
         }
-        BenchmarkEvidenceService.verifyLiveRepositories(processes, item.id(), scratch, sourceRoot, candidateRoot,
+        BenchmarkEvidenceFiles.verifyLiveRepositories(processes, item.id(), scratch, sourceRoot, candidateRoot,
                 aliasesManifest, requireCurrent);
         return frozen;
     }

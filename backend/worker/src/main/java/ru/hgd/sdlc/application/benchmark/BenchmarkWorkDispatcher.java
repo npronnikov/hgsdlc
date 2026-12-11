@@ -3,7 +3,7 @@ package ru.hgd.sdlc.application.benchmark;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -15,12 +15,12 @@ import java.util.concurrent.RejectedExecutionException;
 @RequiredArgsConstructor
 public class BenchmarkWorkDispatcher {
     private final TaskExecutor taskExecutor;
-    private final SettingsService settings;
+    private final AcpProcessSettings settings;
     private final Map<UUID, Boolean> submitted = new HashMap<>();
 
     public boolean submit(UUID key, boolean judge, Runnable task) {
         synchronized (submitted) {
-            int limit = settings.getBenchmarkMaxSessions();
+            int limit = settings.getAcpCapacityLimits().benchmark();
             if (limit == 0 || submitted.containsKey(key)) return false;
             long candidates = submitted.values().stream().filter(value -> !value).count();
             // Keep one admission place for a ready judge even while candidate work is busy.

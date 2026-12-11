@@ -19,6 +19,7 @@ import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -181,7 +182,7 @@ public class OwnedBenchmarkEvidenceServiceTest {
             return result;
         };
         var settings = mock(SettingsService.class);
-        when(settings.getBenchmarkMaxSessions()).thenReturn(2);
+        when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 2));
         var paths = new RunWorkspacePaths(settings, null);
         var workspaceAccess = new BenchmarkSourceWorkspace(new BenchmarkCaseOwnership(registry, queue), local, paths, processes);
         var tx = new DataSourceTransactionManager(jdbc.getDataSource());

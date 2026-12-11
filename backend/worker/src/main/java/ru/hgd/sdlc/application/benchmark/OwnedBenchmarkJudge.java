@@ -45,7 +45,7 @@ public class OwnedBenchmarkJudge {
     private final WorkerRegistryRepository registry;
     private final OwnedBenchmarkJudgeRepository claims;
     private final BenchmarkWorkDispatcher work;
-    private final BenchmarkJudgeService judge;
+    private final BenchmarkJudgeExecution judge;
     private final AcpProcessLifecyclePort acp;
     private final ProcessExecutionPort processes;
     private final ExecutionRunRepository runs;
@@ -148,7 +148,7 @@ public class OwnedBenchmarkJudge {
         BenchmarkJudgeWorkspace.requireFile(manifestFile);
         var savedManifest = Files.readString(manifestFile);
         if (!Objects.equals(claim.evidence().manifest(), savedManifest)
-                || !Objects.equals(claim.evidence().hash(), BenchmarkJudgeService.hash(savedManifest))) {
+                || !Objects.equals(claim.evidence().hash(), BenchmarkJudgeExecution.hash(savedManifest))) {
             throw new IOException("Frozen evidence manifest differs from the saved evidence");
         }
         JsonNode manifest = json.readTree(savedManifest);
@@ -166,7 +166,7 @@ public class OwnedBenchmarkJudge {
 
     private void verifyFiles(Claim claim, Path judgeRoot, Path sourceRoot, Path candidateRoot,
                              JsonNode manifest, Runnable requireCurrent) throws IOException {
-        var aliases = BenchmarkBasketService.normalizeAliases(json.convertValue(json.readTree(claim.runConfig())
+        var aliases = BenchmarkSourceAccess.normalizeAliases(json.convertValue(json.readTree(claim.runConfig())
                 .path("repository_aliases"), json.getTypeFactory().constructCollectionType(List.class, String.class)));
         var aliasesManifest = manifest.path("aliases");
         var actualAliases = new HashSet<String>();
@@ -192,13 +192,13 @@ public class OwnedBenchmarkJudge {
             requireCurrent.run();
             Path runtime = (role.equals("source") ? sourceRoot : candidateRoot).resolve(".hgsdlc");
             BenchmarkJudgeWorkspace.requireDirectory(runtime);
-            if (!BenchmarkEvidenceService.hashTree(runtime, true).equals(manifest.path(role + "_runtime_sha256").asText())) {
+            if (!BenchmarkEvidenceFiles.hashTree(runtime, true).equals(manifest.path(role + "_runtime_sha256").asText())) {
                 throw new IOException("Frozen Judge evidence runtime differs for " + role);
             }
         }
         Path scratch = Files.createTempDirectory(judgeRoot, ".verify-");
         try {
-            BenchmarkEvidenceService.verifyLiveRepositories(processes, claim.caseId(), scratch, sourceRoot,
+            BenchmarkEvidenceFiles.verifyLiveRepositories(processes, claim.caseId(), scratch, sourceRoot,
                     candidateRoot, aliasesManifest, requireCurrent);
         } finally {
             Files.deleteIfExists(scratch);
@@ -207,7 +207,7 @@ public class OwnedBenchmarkJudge {
 
     private static void requireHash(Path file, String hash) throws IOException {
         BenchmarkJudgeWorkspace.requireFile(file);
-        BenchmarkEvidenceService.requireChecksum(file, hash);
+        BenchmarkEvidenceFiles.requireChecksum(file, hash);
     }
 
     private RunEntity requireRun(UUID id, Claim claim) throws IOException {

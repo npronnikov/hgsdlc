@@ -2,6 +2,7 @@ package ru.hgd.sdlc.application.benchmark;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.core.task.TaskExecutor;
+import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import java.util.*;
 import java.util.concurrent.RejectedExecutionException;
@@ -13,7 +14,7 @@ class BenchmarkWorkDispatcherTest {
     @Test
     void boundsQueuedCandidateWorkAndKeepsRoomForAJudgeWithoutDuplicateSubmission() {
         SettingsService settings = mock(SettingsService.class);
-        when(settings.getBenchmarkMaxSessions()).thenReturn(1);
+        when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 1));
         List<Runnable> queue = new ArrayList<>();
         BenchmarkWorkDispatcher work = new BenchmarkWorkDispatcher(queue::add, settings);
         UUID candidate = UUID.randomUUID();
@@ -30,7 +31,7 @@ class BenchmarkWorkDispatcherTest {
     @Test
     void rejectionAndWorkerFailureReleaseAdmissionAndAllowRetry() {
         SettingsService settings = mock(SettingsService.class);
-        when(settings.getBenchmarkMaxSessions()).thenReturn(1);
+        when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 1));
         AtomicBoolean reject = new AtomicBoolean(true);
         List<Runnable> queue = new ArrayList<>();
         TaskExecutor executor = task -> { if (reject.get()) throw new RejectedExecutionException(); queue.add(task); };
@@ -41,7 +42,7 @@ class BenchmarkWorkDispatcherTest {
         assertTrue(work.submit(key, true, () -> { throw new IllegalStateException(); }));
         assertThrows(IllegalStateException.class, () -> queue.removeFirst().run());
         assertTrue(work.submit(key, true, () -> {}));
-        when(settings.getBenchmarkMaxSessions()).thenReturn(0);
+        when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 0));
         assertFalse(work.submit(UUID.randomUUID(), true, () -> {}));
     }
 }

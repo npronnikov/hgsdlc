@@ -23,6 +23,7 @@ import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
@@ -235,7 +236,7 @@ class BenchmarkEvidenceRecoveryTest {
 
     static BenchmarkWorkDispatcher inlineWork() {
         SettingsService limits = mock(SettingsService.class);
-        when(limits.getBenchmarkMaxSessions()).thenReturn(1);
+        when(limits.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 1));
         return new BenchmarkWorkDispatcher(Runnable::run, limits);
     }
 
@@ -353,7 +354,7 @@ class BenchmarkEvidenceRecoveryTest {
 
     private BenchmarkJudgeService judgeService(org.springframework.core.task.TaskExecutor executor) {
         SettingsService limits = mock(SettingsService.class);
-        when(limits.getBenchmarkMaxSessions()).thenReturn(1);
+        when(limits.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(4, 2, 1));
         return new BenchmarkJudgeService(jdbc, json, acp, processes, runs, baskets,
                 mock(BenchmarkJudgeResources.class),
                 new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource()),
