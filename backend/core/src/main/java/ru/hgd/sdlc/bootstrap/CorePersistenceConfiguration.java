@@ -6,6 +6,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+import org.springframework.jdbc.core.JdbcTemplate;
 import ru.hgd.sdlc.adapters.persistence.auth.ApiKeyJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.auth.ApiKeyRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.auth.AuthBootstrapStateJpaRepository;
@@ -35,6 +36,8 @@ import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkerQueueRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigJpaRepository;
@@ -56,6 +59,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepositor
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
@@ -67,6 +71,11 @@ import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 @Import({WorkerSchemaRuntimeConfiguration.class, WorkerRegistryRepositoryImpl.class,
         RunWorkerQueueRepositoryImpl.class, OwnedRunCreationRepositoryImpl.class})
 public class CorePersistenceConfiguration {
+    @Bean
+    public IdempotencyRepository idempotencyRepository(IdempotencyJpaRepository idempotencyRepository, JdbcTemplate jdbc) {
+        return new IdempotencyRepositoryImpl(idempotencyRepository, jdbc);
+    }
+
     @Bean
     public AuthSessionRepository authSessionRepository(AuthSessionJpaRepository authSessionRepository) {
         return new AuthSessionRepositoryImpl(authSessionRepository);

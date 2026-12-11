@@ -67,7 +67,8 @@ import ru.hgd.sdlc.application.settings.ScmGitAuthService;
         @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE,
                 classes = {
                         CoreModuleConfiguration.class, ScmReadConfiguration.class,
-                        OwnedRunAdmissionConfiguration.class, WorkerPlacementService.class,
+                        OwnedRunAdmissionConfiguration.class, CoreIdempotencyConfiguration.class,
+                        RunCreationConfiguration.class, WorkerPlacementService.class,
                         BitbucketCloudScmApiClient.class, BitbucketScmApiClient.class, GitVerseScmApiClient.class,
                         GithubScmApiClient.class, GitlabScmApiClient.class, ScmApiClientRouter.class,
                         ScmProviderProperties.class, SourceControlScmApiClient.class,
@@ -100,7 +101,8 @@ import ru.hgd.sdlc.application.settings.ScmGitAuthService;
                         WorkerBenchmarkJudgeLogController.class, WorkerBenchmarkSourceController.class
                 })
 })
-@Import({CoreModuleConfiguration.class, OwnedRunAdmissionConfiguration.class, ApiAuthConfiguration.class,
+@Import({CoreModuleConfiguration.class, OwnedRunAdmissionConfiguration.class, RunCreationConfiguration.class,
+        ApiAuthConfiguration.class,
         ApiRunWorkspaceConfiguration.class, WorkerRunWorkspaceConfiguration.class, WorkerGateReviewConfiguration.class,
         WorkerWakeConfiguration.class, ApiWorkerDrainConfiguration.class,
         ApiAssistantConfiguration.class, WorkerAssistantExecutionConfiguration.class,

@@ -53,11 +53,14 @@ import ru.hgd.sdlc.adapters.persistence.execution.RunWorkspaceCleanupLogJpaRepos
 import ru.hgd.sdlc.adapters.persistence.serverstate.ServerMetricSampleJpaRepository;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricSamplerService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
+import ru.hgd.sdlc.application.execution.port.in.RunCreationUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
+import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -101,6 +104,9 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
     @SpyBean
     private ExecutionCommandUseCase executionCommandUseCase;
+
+    @Autowired
+    private RunCreationUseCase runCreation;
 
     @SpyBean
     private RunStateTxService runStateTxService;
@@ -1119,6 +1125,28 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.error.message").value("invalid user file name: ../evil.md"));
 
         Assertions.assertEquals(directoriesBefore, countChildDirectories(workspaceRoot));
+    }
+
+    @Test
+    void createRunWithRolledBackReceiptRemovesUncommittedWorkspace() throws Exception {
+        var flow = createPublishedFlow("ctrl-create-rollback-flow",
+                terminalOnlyFlowYaml("ctrl-create-rollback-flow"), "complete");
+        var actor = userRepository.findByUsername("test").orElseThrow();
+        Path workspaceRoot = tempDir.resolve("workspace");
+        long directoriesBefore = countChildDirectories(workspaceRoot);
+        var receipt = new OperationGateway.Request<>(UUID.randomUUID().toString(), "runs.create", "test-hash",
+                UUID.class);
+        var command = new CreateRunCommand(project.getId(), "main", flow.getCanonicalName(),
+                "Retry after creation rollback", "run_console", "isolated_attempt_sessions", "local", null, null,
+                false);
+
+        Assertions.assertThrows(IllegalStateException.class, () -> runCreation.createWithReceipt(
+                receipt, project.getId(), actor, () -> {}, () -> command,
+                run -> { throw new IllegalStateException("simulated failure mapping the response"); }));
+
+        assertEquals(directoriesBefore, countChildDirectories(workspaceRoot));
+        assertEquals(0L, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM idempotency_keys WHERE idempotency_key = ?", Long.class, receipt.key()));
     }
 
     private long countChildDirectories(Path root) throws Exception {

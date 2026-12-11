@@ -3,7 +3,6 @@ package ru.hgd.sdlc.application.idempotency;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.domain.idempotency.IdempotencyRecord;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -15,7 +14,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 
-@Service
 public class IdempotencyService {
     private final IdempotencyRepository repository;
     private final ObjectMapper objectMapper;

@@ -5,7 +5,6 @@ import org.springframework.boot.jdbc.DatabaseDriver;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillFileJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillJpaRepository;
@@ -21,8 +20,6 @@ import ru.hgd.sdlc.adapters.persistence.assistant.AssistantConversationRepositor
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantProposalJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantProposalRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.assistant.GateConversationLinkJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectRepositoryRefJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectRepositoryRefRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesJpaRepository;
@@ -52,7 +49,6 @@ import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
-import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectPublicationTemplatesRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
@@ -104,11 +100,6 @@ public class PersistenceAdaptersConfig {
             TagJpaRepository tagRepository
     ) {
         return new SubagentRepositoryImpl(subagentRepository, tagRepository);
-    }
-
-    @Bean
-    public IdempotencyRepository idempotencyRepository(IdempotencyJpaRepository idempotencyRepository, JdbcTemplate jdbc) {
-        return new IdempotencyRepositoryImpl(idempotencyRepository, jdbc);
     }
 
     @Bean

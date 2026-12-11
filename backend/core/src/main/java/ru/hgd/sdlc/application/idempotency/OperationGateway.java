@@ -2,7 +2,6 @@ package ru.hgd.sdlc.application.idempotency;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
@@ -18,10 +17,10 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
-@Service
 public class OperationGateway {
     private final IdempotencyRepository receipts;
     private final ObjectMapper mapper;
@@ -55,7 +54,7 @@ public class OperationGateway {
     @Transactional(propagation = Propagation.NEVER)
     public <P, C, T> Response<T> commandPrepared(Request<T> request, Runnable requireAccess, Supplier<P> prepare,
             Function<P, C> lockResource, BiFunction<C, P, Response<T>> apply) {
-        return execute(request, requireAccess, prepare, lockResource, apply);
+        return execute(request, requireAccess, prepare, lockResource, apply, ignored -> {});
     }
 
     @Transactional(propagation = Propagation.NEVER)
@@ -69,11 +68,21 @@ public class OperationGateway {
     @Transactional(propagation = Propagation.NEVER)
     public <P, C, T> Response<T> acceptPreparedAndWake(Request<T> request, Runnable requireAccess,
             Supplier<P> prepare, Supplier<C> lockResource, BiFunction<C, P, Acceptance<T>> accept) {
+        return acceptPreparedAndWake(request, requireAccess, prepare, lockResource, accept, ignored -> {});
+    }
+
+    /**
+     * Release successful preparation after the transaction and any replay resolution.
+     * Release must be best effort and must not throw, including when the outcome is uncertain.
+     */
+    @Transactional(propagation = Propagation.NEVER)
+    public <P, C, T> Response<T> acceptPreparedAndWake(Request<T> request, Runnable requireAccess,
+            Supplier<P> prepare, Supplier<C> lockResource, BiFunction<C, P, Acceptance<T>> accept, Consumer<P> release) {
         return execute(request, requireAccess, prepare, ignored -> lockResource.get(), (resource, prepared) -> {
             Acceptance<T> accepted = accept.apply(resource, prepared);
             wakeup.wakeAfterCommit(accepted.runId());
             return accepted.response();
-        });
+        }, release);
     }
 
     /** New OWNER_IO may reach the owner without holding database locks or an open receipt transaction. */
@@ -84,7 +93,7 @@ public class OperationGateway {
     }
 
     private <P, C, T> Response<T> execute(Request<T> request, Runnable requireAccess, Supplier<P> prepare,
-            Function<P, C> lockResource, BiFunction<C, P, Response<T>> apply) {
+            Function<P, C> lockResource, BiFunction<C, P, Response<T>> apply, Consumer<P> release) {
         requireAccess.run();
         var existing = findResponse(request);
         if (existing.isPresent()) {
@@ -127,6 +136,8 @@ public class OperationGateway {
         } catch (RuntimeException failure) {
             requireAccess.run();
             return findResponse(request).orElseThrow(() -> failure);
+        } finally {
+            release.accept(prepared);
         }
     }
 

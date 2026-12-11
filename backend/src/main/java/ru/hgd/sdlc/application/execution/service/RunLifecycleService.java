@@ -21,6 +21,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunCreationPreparation;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
@@ -69,7 +70,7 @@ import java.util.function.Supplier;
 
 @Service
 @RequiredArgsConstructor
-public class RunLifecycleService {
+public class RunLifecycleService implements RunCreationPreparation {
     private static final Logger log = LoggerFactory.getLogger(RunLifecycleService.class);
 
     private final ExecutionRunRepository runRepository;
@@ -143,6 +144,7 @@ public class RunLifecycleService {
     }
 
     /** Prepares files and snapshots without holding the finalization transaction. */
+    @Override
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public PreparedRunCreation prepareRun(CreateRunCommand command, User user) {
         return prepareRun(command, user, null);

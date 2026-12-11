@@ -1,0 +1,19 @@
+package ru.hgd.sdlc.bootstrap;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import ru.hgd.sdlc.application.execution.port.out.RunCreationPreparation;
+import ru.hgd.sdlc.application.execution.service.RunCreationService;
+import ru.hgd.sdlc.application.idempotency.OperationGateway;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+
+@Configuration(proxyBeanMethods = false)
+@Import(CoreIdempotencyConfiguration.class)
+public class RunCreationConfiguration {
+    @Bean
+    RunCreationService runCreationService(RunCreationPreparation preparation, OperationGateway operations,
+            ProjectRepository projects) {
+        return new RunCreationService(preparation, operations, projects);
+    }
+}
