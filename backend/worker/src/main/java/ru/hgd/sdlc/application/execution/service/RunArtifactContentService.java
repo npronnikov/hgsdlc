@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.application.execution.service;
 
-import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.LocalArtifactContentReader;
@@ -26,7 +25,6 @@ public class RunArtifactContentService implements LocalArtifactContentReader {
     }
 
     @Override
-    @Transactional(readOnly = true)
     public ArtifactContentResult readArtifact(UUID runId, UUID artifactVersionId) {
         if (runRepository.findById(runId).isEmpty()) {
             throw new NotFoundException("Run not found: " + runId);

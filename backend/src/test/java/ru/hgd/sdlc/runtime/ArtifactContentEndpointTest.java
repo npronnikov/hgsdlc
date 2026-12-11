@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.runtime;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doAnswer;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -18,10 +20,12 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import ru.hgd.sdlc.domain.execution.ArtifactKind;
 import ru.hgd.sdlc.domain.execution.ArtifactScope;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
@@ -29,6 +33,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 
 @SpringBootTest(classes = HgdSdlcApplication.class)
 @AutoConfigureMockMvc
@@ -45,6 +50,9 @@ class ArtifactContentEndpointTest {
 
     @Autowired
     private ExecutionArtifactVersionRepository artifactVersionRepository;
+
+    @SpyBean
+    private WorkspacePort workspace;
 
     @TempDir
     Path tempDir;
@@ -65,10 +73,14 @@ class ArtifactContentEndpointTest {
     }
 
     @Test
-    void returnsArtifactContent() throws Exception {
+    void returnsArtifactContentWithoutATransactionDuringFileRead() throws Exception {
         Path artifactFile = createArtifactFile("# Questions\n\n## Q1: What database?\n");
         RunEntity run = createRun();
         ArtifactVersionEntity artifact = createArtifact(run.getId(), "questions", artifactFile.toString());
+        doAnswer(read -> {
+            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+            return read.callRealMethod();
+        }).when(workspace).readString(artifactFile, StandardCharsets.UTF_8);
 
         mockMvc.perform(get("/api/runs/{runId}/artifacts/{artifactVersionId}/content",
                         run.getId(), artifact.getId())

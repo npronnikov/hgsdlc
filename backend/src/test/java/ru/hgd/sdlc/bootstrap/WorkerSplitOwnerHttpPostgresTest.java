@@ -285,6 +285,8 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         UUID volumeId = UUID.randomUUID();
         Files.writeString(workspace.resolve(".hgsdlc-volume-id"), volumeId.toString());
         String attachment = "Instructions for this Run\n";
+        UUID runId;
+        UUID artifactId;
         String logPath;
         String artifactPath;
         JsonNode log;
@@ -298,7 +300,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
                     "user_files", List.of(Map.of("name", "instructions.txt", "content_base64",
                             Base64.getEncoder().encodeToString(attachment.getBytes(StandardCharsets.UTF_8))))),
                     UUID.randomUUID().toString());
-            UUID runId = UUID.fromString(data(launch, 201).path("run_id").asText());
+            runId = UUID.fromString(data(launch, 201).path("run_id").asText());
             var ready = waitForRunStatus(runId, Duration.ofSeconds(25), RunStatus.WAITING_GATE);
             Path runRoot = Path.of(ready.getWorkspaceRoot());
             assertThat(runRoot.getParent()).isEqualTo(workspace);
@@ -307,7 +309,7 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
             var executionId = jdbcTemplate.queryForObject("""
                     SELECT id FROM node_executions WHERE run_id = ? AND node_id = 'prepare'
                     """, UUID.class, runId);
-            var artifactId = jdbcTemplate.queryForObject("""
+            artifactId = jdbcTemplate.queryForObject("""
                     SELECT id FROM artifact_versions WHERE run_id = ? AND node_id = 'prepare'
                     """, UUID.class, runId);
             logPath = "/api/runs/" + runId + "/nodes/" + executionId + "/log";
@@ -329,6 +331,11 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
             assertThat(finishedLog.path("offset")).isEqualTo(log.path("offset"));
             assertThat(data(request(api.port(), "GET", artifactPath, token, null, null), 200)).isEqualTo(artifact);
             assertThat(request(api.port(), "GET", artifactPath, outsiderToken, null, null).statusCode()).isEqualTo(404);
+            var identity = registry.findByWorkerId(workerId).orElseThrow().registration().identity();
+            String internalArtifactPath = "/internal/worker/runs/" + runId + "/artifact";
+            assertThat(request(worker.port(), "POST", internalArtifactPath, outsiderToken,
+                    Map.of("worker_id", workerId, "incarnation_id", identity.incarnationId(), "item_id", artifactId),
+                    null).statusCode()).isEqualTo(404);
 
             worker.close();
             assertThat(request(api.port(), "GET", logPath, token, null, null).statusCode()).isEqualTo(503);
