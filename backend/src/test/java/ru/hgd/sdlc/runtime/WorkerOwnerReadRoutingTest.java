@@ -16,9 +16,11 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunAccess;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerRunOwnerDataController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceWriteController;
@@ -41,6 +43,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.LocalRunCodeReader;
+import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceReader;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerWorkspaceWriter;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -58,6 +61,7 @@ import ru.hgd.sdlc.application.execution.service.RunOwnerDataQueryService;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceQueryService;
 import ru.hgd.sdlc.application.execution.service.RuntimeQueryService;
 import ru.hgd.sdlc.application.execution.service.TakeoverReplyRecovery;
+import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.service.RunPrStateService;
 import ru.hgd.sdlc.application.execution.service.RunCodeEditService;
@@ -121,6 +125,17 @@ class WorkerOwnerReadRoutingTest {
     @InjectMocks RuntimeQueryService queries;
     @InjectMocks RuntimeCommandService commands;
     @InjectMocks GateReviewQueryService reviews;
+
+    private RunOwnerDataQueryService ownerDataQueries(Optional<RunOwnerWorkspaceReader> client, String role) {
+        return new RunOwnerDataQueryService(authorization, runs, gates, new HumanApprovalContract(new JsonPayloads(new ObjectMapper())),
+                Optional.empty(), Optional.of(localPrStates), Optional.empty(), Optional.empty(), client, role);
+    }
+
+    private MockMvc ownerDataMvc(RunOwnerDataQueryService queries) {
+        return MockMvcBuilders.standaloneSetup(new RunOwnerDataController(queries))
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
+                .setControllerAdvice(new ApiResponseBodyAdvice(), new GlobalExceptionHandler()).build();
+    }
 
     @AfterEach
     void clearAuthentication() {
@@ -195,17 +210,13 @@ class WorkerOwnerReadRoutingTest {
             }
         });
         worker.start();
-        var controller = new RuntimeController(commands, queries, new RuntimeRestMapper(mapper), authorization,
-                mapper, null, null, null, null, null);
-        var mvc = MockMvcBuilders.standaloneSetup(controller)
-                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
-                .setControllerAdvice(new ApiResponseBodyAdvice(), new GlobalExceptionHandler()).build();
         var request = get("/api/runs/{runId}/pr-states", runId).header("Authorization", "Bearer client-test-token");
+        var client = new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper);
+        var mvc = ownerDataMvc(ownerDataQueries(Optional.of(client), "api"));
         try {
             var endpoint = URI.create("http://127.0.0.1:" + worker.getAddress().getPort());
             when(queue.findOwner(runId)).thenReturn(Optional.of(identity.workerId()));
             when(registry.findRoutes()).thenReturn(List.of(new Route(identity, endpoint, State.READY)));
-            ReflectionTestUtils.setField(queries, "ownerWorkspaceReader", new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper));
             mvc.perform(request).andExpect(status().isOk())
                     .andExpect(jsonPath("$.data[0].merged").value(true)).andExpect(jsonPath("$.data[0].merge_commit_sha").value("merged-sha"))
                     .andExpect(jsonPath("$.data[1].alias").value("docs")).andExpect(jsonPath("$.data[1].unavailable").value(true));
@@ -215,8 +226,7 @@ class WorkerOwnerReadRoutingTest {
         }
         mvc.perform(request).andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.error.code").value("run_worker_unavailable"));
-        ReflectionTestUtils.setField(queries, "ownerWorkspaceReader", null);
-        mvc.perform(request).andExpect(status().isOk()).andExpect(jsonPath("$.data[0].merged").value(false));
+        ownerDataMvc(ownerDataQueries(Optional.empty(), "standalone")).perform(request).andExpect(status().isOk()).andExpect(jsonPath("$.data[0].merged").value(false));
 
         var session = mock(WorkerRegistrationSession.class);
         when(session.identity()).thenReturn(identity);
@@ -225,8 +235,7 @@ class WorkerOwnerReadRoutingTest {
         when(queue.findOwnedRun(identity, runId)).thenReturn(Optional.of(new RunWorkerQueueRepository.OwnedRun(fence, RunStatus.AWAITING_MERGE)));
         var beans = new StaticListableBeanFactory(Map.of("registration", session));
         var access = new WorkerRunAccess(beans.getBeanProvider(WorkerRegistrationSession.class), queue, gates);
-        var workerController = new WorkerRunWorkspaceController(access, queries, commands,
-                beans.getBeanProvider(RunActivityRegistry.class), reviews, beans.getBeanProvider(OwnedRunDispatcher.class), crashRecovery);
+        var workerController = new WorkerRunOwnerDataController(access, ownerDataQueries(Optional.empty(), "worker"));
         var workerMvc = MockMvcBuilders.standaloneSetup(workerController)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
@@ -343,14 +352,12 @@ class WorkerOwnerReadRoutingTest {
             var controller = new RuntimeController(commands, queries, new RuntimeRestMapper(mapper), authorization,
                     mapper, null, null, null, null, null);
             var client = new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper);
-            ReflectionTestUtils.setField(queries, "ownerWorkspaceReader", client);
             ReflectionTestUtils.setField(reviews, "ownerGateContext", client);
             var workspaceReadController = new RunWorkspaceReadController(new RunWorkspaceQueryService(
                     authorization, Optional.of(localFiles), Optional.of(client), "api"));
             var workspaceWriteController = new RunWorkspaceWriteController(new RunFileEditService(
                     authorization, gates, assignees, Optional.of(localEdits), Optional.of(client), "api"));
-            var ownerDataController = new RunOwnerDataController(new RunOwnerDataQueryService(
-                    authorization, Optional.empty(), Optional.empty(), Optional.of(client), "api"));
+            var ownerDataController = new RunOwnerDataController(ownerDataQueries(Optional.of(client), "api"));
             var mvc = MockMvcBuilders.standaloneSetup(controller, workspaceReadController, workspaceWriteController,
                             ownerDataController,
                             new GateReviewController(reviews, new GateReviewRestMapper(mapper)))
@@ -425,12 +432,13 @@ class WorkerOwnerReadRoutingTest {
         var dispatcher = mock(OwnedRunDispatcher.class);
         var registry = new StaticListableBeanFactory(Map.of("registration", session, "writers", writers, "dispatcher", dispatcher));
         var access = new WorkerRunAccess(registry.getBeanProvider(WorkerRegistrationSession.class), queue, gates);
-        var endpoint = new WorkerRunWorkspaceController(access, queries, commands,
+        var endpoint = new WorkerRunWorkspaceController(access, commands,
                 registry.getBeanProvider(RunActivityRegistry.class), reviews,
                 registry.getBeanProvider(OwnedRunDispatcher.class), crashRecovery);
         var workspaceReadController = new WorkerRunWorkspaceReadController(access, new RunWorkspaceQueryService(
                 authorization, Optional.of(localFiles), Optional.empty(), "worker"));
-        var mvc = MockMvcBuilders.standaloneSetup(endpoint, workspaceReadController)
+        var ownerDataController = new WorkerRunOwnerDataController(access, ownerDataQueries(Optional.empty(), "worker"));
+        var mvc = MockMvcBuilders.standaloneSetup(endpoint, workspaceReadController, ownerDataController)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
         UUID runId = UUID.randomUUID();
@@ -462,6 +470,12 @@ class WorkerOwnerReadRoutingTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.path").value("main/sources"));
         UUID ownedGate = UUID.randomUUID();
         when(gates.findRunIdByGateId(ownedGate)).thenReturn(Optional.of(runId));
+        when(authorization.requireGateRespond(ownedGate, actor)).thenThrow(new AccessDeniedException("Gate access revoked"));
+        mvc.perform(post("/internal/worker/runs/{runId}/gate-diff", runId).contentType("application/json").content("""
+                        {"worker_id":"worker-0","incarnation_id":"%s","item_id":"%s","path":"main/sources/secret.txt"}
+                        """.formatted(current.incarnationId(), ownedGate)))
+                .andExpect(status().isForbidden());
+
         when(gateComments.confirmContext(eq(ownedGate), any(), eq(actor))).thenReturn("worker-proof");
         String context = """
                 {"worker_id":"worker-0","incarnation_id":"%s","gate_id":"%s",

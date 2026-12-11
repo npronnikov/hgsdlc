@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -61,7 +60,6 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final ExecutionArtifactVersionRepository artifactVersionRepository;
     private final ExecutionAuditEventRepository auditEventRepository;
     private final RunRepositoryRepository runRepositoryRepository;
-    private final GitReviewService gitReviewService;
     private final RunOwnerDataQueryService ownerData;
     private final AuthorizationService authorizationService;
     private final AcpRuntimeStatusPort acpRuntimeStatusPort;
@@ -72,25 +70,17 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final RunLaunchParamsService runLaunchParamsService;
     private final GateChatStore gateChatStore;
     private final FailureSnapshotService failureSnapshotService;
-    private final RunPrStateService runPrStateService;
     private final GateReviewCycleRepository gateReviewCycleRepository;
     private final GateReviewSlotRepository gateReviewSlotRepository;
     private final GateReviewPolicyService reviewPolicy;
-    private final HumanApprovalContract approvalContract;
     private final AiClarificationGateService clarifications;
     private final JsonPayloads json;
     private final RunWorkspaceQueryUseCase workspaceQueries;
-    private RunOwnerWorkspaceReader ownerWorkspaceReader;
     private RunWorkerQueueRepository workerQueue;
     @Value(WorkerExecutionMode.V2_EXPRESSION)
     private boolean workerSchemaV2;
     @Value("${hgsdlc.application.role:standalone}")
     private String applicationRole = "standalone";
-
-    @Autowired(required = false)
-    void setOwnerWorkspaceReader(RunOwnerWorkspaceReader ownerWorkspaceReader) {
-        this.ownerWorkspaceReader = ownerWorkspaceReader;
-    }
 
     @Autowired(required = false)
     void setWorkerQueue(RunWorkerQueueRepository workerQueue) {
@@ -190,14 +180,7 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
 
     @Override
     public List<RunPrStateView> findRunPrStates(UUID runId, User user, String authorization) {
-        authorizationService.requireRunView(runId, user);
-        if (ownerWorkspaceReader != null) {
-            return ownerWorkspaceReader.readPrStates(runId, authorization);
-        }
-        requireLocalWorkspaceRead();
-        getRunEntity(runId);
-        // без @Transactional(readOnly): под капотом SCM-HTTP-вызовы, read-tx на их время не нужен
-        return runPrStateService.fetchPrStates(runId);
+        return ownerData.findRunPrStates(runId, user, authorization);
     }
 
     @Transactional(readOnly = true)
@@ -285,40 +268,28 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
 
     @Transactional(readOnly = true)
     public GateChangesResult findGateChanges(UUID gateId, User user) {
-        requireGateView(gateId, user);
-        requireLocalWorkspaceRead();
-        return gitReviewService.collectGateChanges(gateId, user);
+        return ownerData.findGateChanges(gateId, user);
     }
 
     @Transactional(readOnly = true)
     public GateDiffResult findGateDiff(UUID gateId, String path, String reviewHeadSha, User user) {
-        requireGateView(gateId, user);
-        requireLocalWorkspaceRead();
-        return gitReviewService.buildGateDiff(gateId, path, reviewHeadSha, user);
+        return ownerData.findGateDiff(gateId, path, reviewHeadSha, user);
     }
 
     @Override
     public GateChangesResult findGateChanges(UUID gateId, User user, String authorization) {
-        var gate = authorizationService.requireGateRespond(gateId, user);
-        if (ownerWorkspaceReader == null) {
-            return findGateChanges(gateId, user);
-        }
-        return ownerWorkspaceReader.readGateChanges(gate.getRunId(), gateId, authorization);
+        return ownerData.findGateChanges(gateId, user, authorization);
     }
 
     @Override
     public GateDiffResult findGateDiff(UUID gateId, String path, String reviewHeadSha, User user, String authorization) {
-        var gate = authorizationService.requireGateRespond(gateId, user);
-        if (ownerWorkspaceReader == null) {
-            return findGateDiff(gateId, path, reviewHeadSha, user);
-        }
-        return ownerWorkspaceReader.readGateDiff(gate.getRunId(), gateId, path, reviewHeadSha, authorization);
+        return ownerData.findGateDiff(gateId, path, reviewHeadSha, user, authorization);
     }
 
     @Override
     @Transactional(readOnly = true)
     public GateCommandStatusResult findGateCommandStatus(UUID gateId, UUID commandId, User user) {
-        var gate = requireGateView(gateId, user);
+        var gate = ownerData.requireGateView(gateId, user);
         if (gate.getPayloadJson() != null && !gate.getPayloadJson().isBlank()) {
             var payload = json.parse(gate.getPayloadJson(), JsonNode.class);
             if (payload != null) {
@@ -337,17 +308,6 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private Instant readCommandTime(JsonNode command, String field) {
         String value = command.path(field).asText(null);
         return value == null ? null : Instant.parse(value);
-    }
-
-    private GateInstanceEntity requireGateView(UUID gateId, User user) {
-        var gate = gateInstanceRepository.findById(gateId)
-                .orElseThrow(() -> new ru.hgd.sdlc.domain.shared.NotFoundException("Gate not found: " + gateId));
-        var run = authorizationService.requireRunView(gate.getRunId(), user);
-        if (gate.getGateKind() == ru.hgd.sdlc.domain.execution.GateKind.HUMAN_APPROVAL) {
-            approvalContract.requireRun(run);
-            approvalContract.requireGate(gate);
-        }
-        return gate;
     }
 
     @Override

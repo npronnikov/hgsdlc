@@ -237,37 +237,6 @@ runtime:
   git:
     timeout-seconds: ${HGSDLC_GIT_TIMEOUT_SECONDS:30}
 
-scm:
-  # Timeout for each SCM API request (create, find, and fetch PR).
-  request-timeout: ${SCM_REQUEST_TIMEOUT:30s}
-  providers:
-    github:
-      enabled: true
-      default-provider: true
-      default-api-base-url: https://api.github.com
-      ui-pr-path: ^/([^/]+)/([^/]+)/(?:pull|pulls)/(\d+)$
-      api-pr-path: ^/(?:api/v1/)?repos/([^/]+)/([^/]+)/pulls/(\d+)$
-    gitlab:
-      enabled: true
-      default-api-base-url: https://gitlab.com
-      ui-pr-path: ^/(?<project>[^/]+(?:/[^/]+)+)/-/merge_requests/(?<number>\d+)$
-      api-pr-path: ^/api/v4/projects/(?<project>.+)/merge_requests/(?<number>\d+)$
-    gitea:
-      enabled: true
-      default-api-base-url: https://api.gitverse.ru
-      ui-pr-path: ^/([^/]+)/([^/]+)/(?:pull|pulls)/(\d+)$
-      api-pr-path: ^/(?:api/v1/)?repos/([^/]+)/([^/]+)/pulls/(\d+)$
-    bitbucket:
-      enabled: true
-      default-api-base-url: ""
-      ui-pr-path: ^/(?:projects|users)/([^/]+)/repos/([^/]+)/pull-requests/(\d+)$
-      api-pr-path: ^/(?:rest/api/1\.0/)?(?:projects|users)/([^/]+)/repos/([^/]+)/pull-requests/(\d+)$
-    bitbucket-cloud:
-      enabled: true
-      default-api-base-url: https://api.bitbucket.org/2.0
-      ui-pr-path: ^/([^/]+)/([^/]+)/pull-requests/(\d+)$
-      api-pr-path: ^/repositories/([^/]+)/([^/]+)/pullrequests/(\d+)$
-
 ---
 spring:
   config:

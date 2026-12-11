@@ -56,7 +56,6 @@ import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectPublicationTemplatesRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
-import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.application.settings.mcp.McpServerSettingsRepository;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
@@ -75,13 +74,6 @@ public class PersistenceAdaptersConfig {
             McpServerSettingsJpaRepository mcpServerSettingsRepository
     ) {
         return new McpServerSettingsRepositoryImpl(mcpServerSettingsRepository);
-    }
-
-    @Bean
-    public ScmProviderConfigRepository scmProviderConfigRepository(
-            ScmProviderConfigJpaRepository scmProviderConfigRepository
-    ) {
-        return new ScmProviderConfigRepositoryImpl(scmProviderConfigRepository);
     }
 
     @Bean

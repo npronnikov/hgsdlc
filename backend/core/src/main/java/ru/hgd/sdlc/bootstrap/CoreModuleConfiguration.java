@@ -15,6 +15,7 @@ import ru.hgd.sdlc.application.execution.service.RunOwnerDataQueryService;
 import ru.hgd.sdlc.application.execution.service.RunUserFilePreparation;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceQueryService;
 import ru.hgd.sdlc.application.execution.service.WorkerOperatorDrain;
+import ru.hgd.sdlc.application.execution.support.CurrentRunLineService;
 import ru.hgd.sdlc.application.execution.support.DebugContinuationGuard;
 import ru.hgd.sdlc.application.execution.support.GateAssigneePolicy;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
@@ -24,6 +25,7 @@ import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 @Configuration(proxyBeanMethods = false)
 @Import({
         CorePersistenceConfiguration.class,
+        ScmReadConfiguration.class,
         WorkerWriterFenceHealthIndicator.class,
         SecurityConfig.class,
         OidcAuthConfig.class,
@@ -40,6 +42,7 @@ import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
         HumanApprovalContract.class,
         JsonPayloads.class,
         DebugContinuationGuard.class,
+        CurrentRunLineService.class,
         RunWorkflowLockService.class,
         WorkerOperatorDrain.class,
         GlobalExceptionHandler.class,

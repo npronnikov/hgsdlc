@@ -33,9 +33,26 @@ import ru.hgd.sdlc.application.auth.RoleCatalogService;
 import ru.hgd.sdlc.application.auth.oidc.OidcUserResolver;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
+import ru.hgd.sdlc.application.execution.service.GitReviewService;
 import ru.hgd.sdlc.application.execution.service.NodeLogService;
+import ru.hgd.sdlc.application.execution.service.RunPrStateService;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
 import ru.hgd.sdlc.application.execution.service.WorkerOperatorDrain;
+import ru.hgd.sdlc.application.execution.support.ActiveArtifactVersionResolver;
+import ru.hgd.sdlc.application.execution.support.ArtifactPathResolver;
+import ru.hgd.sdlc.application.execution.support.CurrentRunLineService;
+import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
+import ru.hgd.sdlc.application.execution.support.RunGitCommandRunner;
+import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
+import ru.hgd.sdlc.application.publication.BitbucketCloudScmApiClient;
+import ru.hgd.sdlc.application.publication.BitbucketScmApiClient;
+import ru.hgd.sdlc.application.publication.GitVerseScmApiClient;
+import ru.hgd.sdlc.application.publication.GithubScmApiClient;
+import ru.hgd.sdlc.application.publication.GitlabScmApiClient;
+import ru.hgd.sdlc.application.publication.ScmApiClientRouter;
+import ru.hgd.sdlc.application.publication.ScmProviderProperties;
+import ru.hgd.sdlc.application.publication.SourceControlScmApiClient;
+import ru.hgd.sdlc.application.settings.ScmGitAuthService;
 
 @SpringBootApplication
 @ComponentScan(basePackages = "ru.hgd.sdlc", excludeFilters = {
@@ -43,7 +60,11 @@ import ru.hgd.sdlc.application.execution.service.WorkerOperatorDrain;
                 classes = {TypeExcludeFilter.class, AutoConfigurationExcludeFilter.class, ApplicationRoleComponentFilter.class}),
         @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE,
                 classes = {
-                        CoreModuleConfiguration.class, CorePersistenceConfiguration.class, WorkerSchemaRuntimeConfiguration.class,
+                        CoreModuleConfiguration.class, ScmReadConfiguration.class,
+                        BitbucketCloudScmApiClient.class, BitbucketScmApiClient.class, GitVerseScmApiClient.class,
+                        GithubScmApiClient.class, GitlabScmApiClient.class, ScmApiClientRouter.class,
+                        ScmProviderProperties.class, SourceControlScmApiClient.class,
+                        CorePersistenceConfiguration.class, WorkerSchemaRuntimeConfiguration.class,
                         WorkerOperatorDrain.class, ApiWorkerDrainConfiguration.class, WorkerDrainController.class,
                         RunWorkerQueueRepositoryImpl.class, WorkerRegistryRepositoryImpl.class,
                         OwnedRunCreationRepositoryImpl.class,
@@ -58,13 +79,16 @@ import ru.hgd.sdlc.application.execution.service.WorkerOperatorDrain;
                         WorkerRunWorkspaceConfiguration.class, WorkerRunWorkspaceReadController.class,
                         WorkerRunWorkspaceWriteController.class,
                         WorkerRunAccess.class, WorkerRunOwnerDataController.class, RunCodeViewService.class, NodeLogService.class,
+                        RunPrStateService.class, WorkerGateReviewConfiguration.class, GitReviewService.class,
+                        ActiveArtifactVersionResolver.class, GateDecisionPolicyService.class, RunScopeSnapshotService.class,
+                        RunGitCommandRunner.class, ScmGitAuthService.class, ArtifactPathResolver.class, CurrentRunLineService.class,
                         ApiAssistantConfiguration.class, AssistantStreamController.class,
                         WorkerAssistantConversationClient.class, WorkerAssistantExecutionConfiguration.class,
                         WorkerAssistantConversationController.class
                 })
 })
 @Import({CoreModuleConfiguration.class, ApiAuthConfiguration.class, ApiRunWorkspaceConfiguration.class,
-        WorkerRunWorkspaceConfiguration.class, ApiWorkerDrainConfiguration.class,
+        WorkerRunWorkspaceConfiguration.class, WorkerGateReviewConfiguration.class, ApiWorkerDrainConfiguration.class,
         ApiAssistantConfiguration.class, WorkerAssistantExecutionConfiguration.class})
 public class HgdSdlcApplication {
     public static void main(String[] args) {

@@ -3,12 +3,14 @@ package ru.hgd.sdlc.application.execution.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.exception.NodeFailureException;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionArtifactVersionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.LocalGateReviewReader;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
 import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.GitChangeEntry;
@@ -18,7 +20,7 @@ import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.ActiveArtifactVersionResolver;
 import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolution;
 import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolver;
-import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
+import ru.hgd.sdlc.application.execution.support.RunGitReviewRefs;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspace;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunScopeSnapshotService;
@@ -50,7 +52,7 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
-public class GitReviewService {
+public class GitReviewService implements LocalGateReviewReader {
     @org.springframework.beans.factory.annotation.Autowired
     private ActiveArtifactVersionResolver activeArtifactVersions;
     private static final Pattern FULL_OBJECT_ID_PATTERN = Pattern.compile("(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})");
@@ -60,7 +62,7 @@ public class GitReviewService {
     private final ObjectMapper objectMapper;
     private final GateDecisionPolicyService gatePolicy;
     private final RunWorkspacePaths runWorkspacePaths;
-    private final RunBranchSyncService runBranchSyncService;
+    private final RunGitReviewRefs gitRefs;
     private final ExecutionArtifactVersionRepository artifactVersionRepository;
     private final RunGitReviewCore gitReviewCore;
     private final WorkspacePort workspacePort;
@@ -73,7 +75,7 @@ public class GitReviewService {
             ExecutionGateInstanceRepository gateInstanceRepository,
             ObjectMapper objectMapper,
             RunWorkspacePaths runWorkspacePaths,
-            RunBranchSyncService runBranchSyncService,
+            @Qualifier("runGitReviewRefs") RunGitReviewRefs gitRefs,
             ExecutionArtifactVersionRepository artifactVersionRepository,
             RunGitReviewCore gitReviewCore,
             WorkspacePort workspacePort,
@@ -86,7 +88,7 @@ public class GitReviewService {
         this.objectMapper = objectMapper;
         this.gatePolicy = gatePolicy;
         this.runWorkspacePaths = runWorkspacePaths;
-        this.runBranchSyncService = runBranchSyncService;
+        this.gitRefs = gitRefs;
         this.artifactVersionRepository = artifactVersionRepository;
         this.gitReviewCore = gitReviewCore;
         this.workspacePort = workspacePort;
@@ -95,6 +97,7 @@ public class GitReviewService {
         this.runScopeSnapshotService = runScopeSnapshotService;
     }
 
+    @Override
     @Transactional(readOnly = true)
     public GateChangesResult collectGateChanges(UUID gateId, User user) {
         GateInstanceEntity gate = getGateEntity(gateId);
@@ -349,6 +352,7 @@ public class GitReviewService {
         }
     }
 
+    @Override
     @Transactional(readOnly = true)
     public GateDiffResult buildGateDiff(UUID gateId, String path, String reviewHeadSha, User user) {
         GateInstanceEntity gate = getGateEntity(gateId);
@@ -371,7 +375,7 @@ public class GitReviewService {
     }
 
     private String actualHeadSha(RunEntity run, RunRepositoryWorkspace repository) {
-        String sha = runBranchSyncService.resolveHead(run, repository);
+        String sha = gitRefs.resolveHead(run, repository);
         if (!isFullObjectId(sha)) throw new ValidationException("Repository HEAD is not a full commit SHA");
         return sha;
     }
@@ -464,7 +468,7 @@ public class GitReviewService {
     public Map<String, String> captureReviewBaseHeadShas(RunEntity run) {
         Map<String, String> result = new LinkedHashMap<>();
         for (RunRepositoryWorkspace repository : runRepositoryWorkspaceService.repositoriesForRun(run)) {
-            result.put(repository.alias(), runBranchSyncService.resolveHead(run, repository));
+            result.put(repository.alias(), gitRefs.resolveHead(run, repository));
         }
         return result;
     }
@@ -922,7 +926,7 @@ public class GitReviewService {
             String branchName = repository.alias().equals(defaultRepositoryAlias)
                     ? metadata.branch()
                     : takeoverBranchName(metadata, repository);
-            String headSha = runBranchSyncService.fetchBranch(run, repository, metadata.remoteName(), branchName);
+            String headSha = gitRefs.fetchBranch(run, repository, metadata.remoteName(), branchName);
             states.put(repository.alias(), new TakeoverReviewState(
                     takeoverBaseHeadSha(metadata, repository, defaultRepositoryAlias),
                     headSha
@@ -957,7 +961,7 @@ public class GitReviewService {
                 ? metadata.branch()
                 : takeoverBranchName(metadata, repository);
         String fetchedReviewHeadSha = TextUtil.trimToNull(
-                runBranchSyncService.fetchBranch(run, repository, metadata.remoteName(), branchName)
+                gitRefs.fetchBranch(run, repository, metadata.remoteName(), branchName)
         );
         if (!isFullObjectId(fetchedReviewHeadSha)) {
             throw new ValidationException("Fetched takeover branch head is invalid");
@@ -1038,7 +1042,7 @@ public class GitReviewService {
             if (reviewBaseHeadSha == null) {
                 throw new ValidationException("Review baseline is missing for repository " + repository.alias());
             }
-            if (!runBranchSyncService.isCommitObjectId(run, repository, reviewBaseHeadSha)) {
+            if (!gitRefs.isCommitObjectId(run, repository, reviewBaseHeadSha)) {
                 throw new ValidationException("Review baseline is not a commit for repository " + repository.alias());
             }
         }

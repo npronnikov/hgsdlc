@@ -37,6 +37,8 @@ import ru.hgd.sdlc.adapters.persistence.execution.RunWorkerQueueRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.settings.SettingsJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.SettingsRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.team.TeamJpaRepository;
@@ -55,6 +57,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 
@@ -140,6 +143,13 @@ public class CorePersistenceConfiguration {
             GateInstanceJpaRepository gateInstanceRepository
     ) {
         return new GateInstanceRepositoryImpl(gateInstanceRepository);
+    }
+
+    @Bean
+    public ScmProviderConfigRepository scmProviderConfigRepository(
+            ScmProviderConfigJpaRepository scmProviderConfigRepository
+    ) {
+        return new ScmProviderConfigRepositoryImpl(scmProviderConfigRepository);
     }
 
     @Bean

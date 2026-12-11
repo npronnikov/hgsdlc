@@ -11,12 +11,14 @@ import ru.hgd.sdlc.application.execution.service.NodeLogService;
 import ru.hgd.sdlc.application.execution.service.RunArtifactContentService;
 import ru.hgd.sdlc.application.execution.service.RunCodeEditService;
 import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
+import ru.hgd.sdlc.application.execution.service.RunPrStateService;
 import ru.hgd.sdlc.application.execution.service.RunUserFileService;
 
 @Configuration(proxyBeanMethods = false)
 @Conditional(RuntimeRole.class)
 @Import({WorkerRunWorkspaceReadController.class, WorkerRunWorkspaceWriteController.class, WorkerRunAccess.class,
         WorkerRunOwnerDataController.class, RunCodeViewService.class, RunCodeEditService.class,
-        NodeLogService.class, RunArtifactContentService.class, RunUserFileService.class})
+        NodeLogService.class, RunArtifactContentService.class, RunPrStateService.class,
+        RunUserFileService.class, WorkerGateReviewConfiguration.class})
 public class WorkerRunWorkspaceConfiguration {
 }

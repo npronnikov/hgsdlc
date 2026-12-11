@@ -9,6 +9,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunPrMergeTransitions;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository.PushIntent;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
@@ -41,7 +42,7 @@ import java.util.UUID;
 import java.util.function.Consumer;
 
 @Service
-public class PublishPipelineTxService {
+public class PublishPipelineTxService implements RunPrMergeTransitions {
     private static final Logger log = LoggerFactory.getLogger(PublishPipelineTxService.class);
 
     private final ExecutionRunRepository runRepository;
@@ -343,6 +344,7 @@ public class PublishPipelineTxService {
                 .filter(run -> RunStopReason.WORKER_OPERATOR_SHUTDOWN.name().equals(run.getErrorCode()));
     }
 
+    @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean completeOwnedMerge(RunWork work, int totalRepositories) {
         if (!workerQueue.lockForTransition(work, RunStatus.AWAITING_MERGE)) {
@@ -352,6 +354,7 @@ public class PublishPipelineTxService {
         return true;
     }
 
+    @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean rejectOwnedMerge(RunWork work, List<String> rejectedAliases, int totalRepositories) {
         if (!workerQueue.lockForTransition(work, RunStatus.AWAITING_MERGE)) {
@@ -395,6 +398,7 @@ public class PublishPipelineTxService {
      * Retry-publish доступен сразу: RunPublishService не переиспользует закрытый без мёрджа PR
      * и откроет свежий по живой work-ветке.
      */
+    @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markPublishPrRejected(UUID runId, List<String> rejectedAliases, int totalRepositories) {
         RunEntity run = lockRun(runId);
@@ -472,6 +476,7 @@ public class PublishPipelineTxService {
      * «сначала причина, потом завершение», и событие не теряется при сбое между коммитами.
      * CANCELLED-гард закрывает и событие, и завершение (конкурентный cancel из awaiting_merge).
      */
+    @Override
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markPublishCompleted(UUID runId, String causeEventType, Object causePayload) {
         RunEntity run = lockRun(runId);

@@ -611,8 +611,7 @@ class GateReviewCommentServiceTest extends RuntimeIntegrationTestBase {
         assertTrue(main.workingTree());
         assertEquals("base main", main.originalContent());
         assertEquals("uncommitted main", main.modifiedContent());
-        var mapper = new ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper(objectMapper);
-        var json = objectMapper.valueToTree(mapper.toGateDiffResponse(main));
+        var json = objectMapper.valueToTree(ru.hgd.sdlc.adapters.rest.runtime.RunOwnerDataController.toGateDiffResponse(main));
         assertEquals("main", json.path("repository_alias").asText());
         assertEquals("README.md", json.path("file_path").asText());
         assertEquals(sha, json.path("base_sha").asText());

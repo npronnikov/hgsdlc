@@ -1,10 +1,8 @@
 package ru.hgd.sdlc.runtime;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
-import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
-import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
+import ru.hgd.sdlc.adapters.rest.runtime.RunOwnerDataController;
 import ru.hgd.sdlc.application.execution.result.GateChangesResult;
 import ru.hgd.sdlc.application.execution.result.GateDiffResult;
 import ru.hgd.sdlc.application.execution.result.RunScopeChangeEntry;
@@ -16,11 +14,10 @@ class RuntimeRestMapperRunScopeChangesTest {
 
     @Test
     void gateDiffResponseMarksDeletedRunScopePlaceholder() {
-        RuntimeRestMapper mapper = new RuntimeRestMapper(new ObjectMapper());
         UUID gateId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();
 
-        RuntimeController.GateDiffResponse response = mapper.toGateDiffResponse(new GateDiffResult(
+        RunOwnerDataController.GateDiffResponse response = RunOwnerDataController.toGateDiffResponse(new GateDiffResult(
                 gateId,
                 runId,
                 ".hgsdlc/nodes/ai/attempt-1/removed.md",
@@ -39,11 +36,10 @@ class RuntimeRestMapperRunScopeChangesTest {
 
     @Test
     void gateChangesResponseIncludesRunScopeChanges() {
-        RuntimeRestMapper mapper = new RuntimeRestMapper(new ObjectMapper());
         UUID gateId = UUID.randomUUID();
         UUID runId = UUID.randomUUID();
 
-        RuntimeController.GateChangesResponse response = mapper.toGateChangesResponse(new GateChangesResult(
+        RunOwnerDataController.GateChangesResponse response = RunOwnerDataController.toGateChangesResponse(new GateChangesResult(
                 gateId,
                 runId,
                 "human_approval",

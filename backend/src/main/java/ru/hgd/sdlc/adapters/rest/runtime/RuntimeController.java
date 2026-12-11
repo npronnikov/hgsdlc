@@ -18,8 +18,6 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
-import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController.GitChangeResponse;
-import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController.RepositoryChangesResponse;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.GateAskCommand;
@@ -586,37 +584,6 @@ public class RuntimeController {
         }
     }
 
-    /** Живое состояние PR-группы рана (merged/closed из SCM) для вкладки «Публикация». */
-    @GetMapping("/runs/{runId}/pr-states")
-    public List<PrStateResponse> listPrStates(@PathVariable UUID runId, @AuthenticationPrincipal User user,
-            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
-        return executionQueryUseCase.findRunPrStates(runId, user, authorization).stream()
-                .map(PrStateResponse::from)
-                .toList();
-    }
-
-    public record PrStateResponse(
-            @JsonProperty("alias") String alias,
-            @JsonProperty("pr_url") String prUrl,
-            @JsonProperty("pr_number") Integer prNumber,
-            @JsonProperty("merged") Boolean merged,
-            @JsonProperty("closed") Boolean closed,
-            @JsonProperty("merge_commit_sha") String mergeCommitSha,
-            @JsonProperty("unavailable") boolean unavailable
-    ) {
-        static PrStateResponse from(RunPrStateView view) {
-            return new PrStateResponse(
-                    view.alias(),
-                    view.prUrl(),
-                    view.prNumber(),
-                    view.merged(),
-                    view.closed(),
-                    view.mergeCommitSha(),
-                    view.unavailable()
-            );
-        }
-    }
-
     @GetMapping("/runs/{runId}/nodes")
     public List<NodeExecutionResponse> listNodes(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
         authorizationService.requireRunView(runId, user);
@@ -751,28 +718,6 @@ public class RuntimeController {
             String transition, String completionMode) {
         return new GateActionResponse(result.gateId(), result.status().name().toLowerCase(java.util.Locale.ROOT),
                 result.resourceVersion(), result.runStatus().name().toLowerCase(java.util.Locale.ROOT), transition, completionMode);
-    }
-
-    @GetMapping("/gates/{gateId}/changes")
-    public GateChangesResponse gateChanges(
-            @PathVariable UUID gateId,
-            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-            @AuthenticationPrincipal User user
-    ) {
-        GateChangesResult result = executionQueryUseCase.findGateChanges(gateId, user, authorization);
-        return mapper.toGateChangesResponse(result);
-    }
-
-    @GetMapping("/gates/{gateId}/diff")
-    public GateDiffResponse gateDiff(
-            @PathVariable UUID gateId,
-            @RequestParam("path") String path,
-            @RequestParam(name = "review_head_sha", required = false) String reviewHeadSha,
-            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization,
-            @AuthenticationPrincipal User user
-    ) {
-        GateDiffResult result = executionQueryUseCase.findGateDiff(gateId, path, reviewHeadSha, user, authorization);
-        return mapper.toGateDiffResponse(result);
     }
 
     @GetMapping("/gates/{gateId}/chat")
@@ -1719,59 +1664,6 @@ public class RuntimeController {
             );
         }
     }
-
-    public record GitSummaryResponse(
-            @JsonProperty("files_changed") int filesChanged,
-            @JsonProperty("added_lines") int addedLines,
-            @JsonProperty("removed_lines") int removedLines,
-            @JsonProperty("status_label") String statusLabel
-    ) {}
-
-    public record RunScopeChangeResponse(
-            @JsonProperty("path") String path,
-            @JsonProperty("status") String status,
-            @JsonProperty("size_bytes") long sizeBytes,
-            @JsonProperty("checksum") String checksum
-    ) {}
-
-    public record GateChangesResponse(
-            @JsonProperty("gate_id") UUID gateId,
-            @JsonProperty("run_id") UUID runId,
-            @JsonProperty("gate_kind") String gateKind,
-            @JsonProperty("gate_status") String gateStatus,
-            @JsonProperty("status_label") String statusLabel,
-            @JsonProperty("git_changes") List<GitChangeResponse> gitChanges,
-            @JsonProperty("repositories") List<RepositoryChangesResponse> repositories,
-            @JsonProperty("run_scope_changes") List<RunScopeChangeResponse> runScopeChanges,
-            @JsonProperty("git_summary") GitSummaryResponse gitSummary,
-            @JsonProperty("focus_file_path") String focusFilePath,
-            @JsonProperty("review_base_head_sha") String reviewBaseHeadSha,
-            @JsonProperty("review_head_sha") String reviewHeadSha
-    ) {}
-
-    public record ArtifactContextResponse(@JsonProperty("workspace_path") String workspacePath,
-            @JsonProperty("content_sha256") String contentSha256,
-            @JsonProperty("producer_node_id") String producerNodeId,
-            @JsonProperty("producer_node_execution_id") UUID producerNodeExecutionId,
-            @JsonProperty("producer_attempt_no") Integer producerAttemptNo) {}
-
-    public record GateDiffResponse(
-            @JsonProperty("gate_id") UUID gateId,
-            @JsonProperty("run_id") UUID runId,
-            @JsonProperty("path") String path,
-            @JsonProperty("patch") String patch,
-            @JsonProperty("original_content") String originalContent,
-            @JsonProperty("modified_content") String modifiedContent,
-            @JsonProperty("is_binary") boolean binary,
-            @JsonProperty("too_large") boolean tooLarge,
-            @JsonProperty("is_deleted") boolean deleted,
-            @JsonProperty("repository_alias") String repositoryAlias,
-            @JsonProperty("file_path") String filePath,
-            @JsonProperty("base_sha") String baseSha,
-            @JsonProperty("head_sha") String headSha,
-            @JsonProperty("is_working_tree") boolean workingTree,
-            @JsonProperty("artifact_context") ArtifactContextResponse artifactContext
-    ) {}
 
     public record ChatMessageResponse(
             @JsonProperty("id") UUID id,

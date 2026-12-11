@@ -8,7 +8,6 @@ import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.application.settings.result.ScmProviderConfigResult;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.shared.ConflictException;
-import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
@@ -47,11 +46,7 @@ public class ScmProviderConfigService {
 
     @Transactional(readOnly = true)
     public ScmProviderConfig getRequired(UUID id) {
-        ScmProviderConfig provider = getStored(id);
-        if (!isEnabled(provider)) {
-            throw new ValidationException("SCM provider type is disabled or unsupported: " + provider.getScmProvider());
-        }
-        return provider;
+        return ScmProviderConfigReader.requireEnabled(getStored(id), scmProviderRegistry);
     }
 
     @Transactional(readOnly = true)
@@ -60,11 +55,7 @@ public class ScmProviderConfigService {
     }
 
     private ScmProviderConfig getStored(UUID id) {
-        if (id == null) {
-            throw new ValidationException("scm_provider_id is required");
-        }
-        return repository.findById(id)
-                .orElseThrow(() -> new NotFoundException("SCM provider not found: " + id));
+        return ScmProviderConfigReader.getStored(repository, id);
     }
 
     @Transactional
@@ -179,7 +170,6 @@ public class ScmProviderConfigService {
     }
 
     private boolean isEnabled(ScmProviderConfig provider) {
-        return scmProviderRegistry.availableProviders().stream()
-                .anyMatch(option -> option.value().equals(provider.getScmProvider()));
+        return ScmProviderConfigReader.isEnabled(provider, scmProviderRegistry);
     }
 }

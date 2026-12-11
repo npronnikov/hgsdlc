@@ -14,6 +14,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
+import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.domain.auth.User;
 
 import java.time.Instant;
@@ -55,6 +57,22 @@ class ApiAuthContextTest {
                 .flatExtracting(mapping -> mapping.getPatternValues())
                 .contains("/api/runs/{runId}/nodes/{nodeExecutionId}/log",
                         "/api/runs/{runId}/artifacts/{artifactVersionId}/content");
+    }
+
+    @Test
+    void apiExposesGateReviewAndPrStateRoutes() {
+        assertThat(mappings.getHandlerMethods().keySet())
+                .flatExtracting(mapping -> mapping.getPatternValues())
+                .contains("/api/gates/{gateId}/changes", "/api/gates/{gateId}/diff", "/api/runs/{runId}/pr-states");
+    }
+
+    @Autowired
+    private ScmPrService scm;
+
+    @Test
+    void moduleLoadsScmProviderPatternsFromCore() {
+        assertThat(scm.parsePrUrl("https://github.com/acme/example/pull/42"))
+                .isEqualTo(new PrCoordinates("acme", "example", 42));
     }
 
     @Test

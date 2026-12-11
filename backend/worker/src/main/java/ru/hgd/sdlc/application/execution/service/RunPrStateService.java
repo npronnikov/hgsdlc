@@ -7,9 +7,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.LocalRunPrStateReader;
+import ru.hgd.sdlc.application.execution.port.out.RunPrMergeTransitions;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -19,7 +20,7 @@ import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
 import ru.hgd.sdlc.application.publication.port.out.PrState;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
-import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
@@ -42,17 +43,17 @@ import java.util.UUID;
  */
 @Service
 @RequiredArgsConstructor
-public class RunPrStateService {
+public class RunPrStateService implements LocalRunPrStateReader {
     private static final Logger log = LoggerFactory.getLogger(RunPrStateService.class);
     private static final int MERGE_PAGE_SIZE = 50;
 
     private final ExecutionRunRepository runRepository;
     private final RunRepositoryRepository runRepositoryRepository;
     private final ProjectRepository projectRepository;
-    private final ScmProviderConfigService scmProviderConfigService;
+    private final ScmProviderConfigReader scmProviderConfigReader;
     private final ScmProviderRegistry scmProviderRegistry;
     private final ScmPrService scmPrService;
-    private final PublishPipelineTxService publishPipelineTxService;
+    private final Optional<RunPrMergeTransitions> mergeTransitions;
 
     private RunWorkerQueueRepository workerQueue;
     private WorkerRegistrationSession registration;
@@ -73,24 +74,29 @@ public class RunPrStateService {
     public void pollAwaitingMergeRuns() {
         if (registration != null) {
             if (registration.canAccessOwnedWorkspace()) {
-                pollOwnedAwaitingMergeRuns(registration.identity());
+                pollOwnedAwaitingMergeRuns(registration.identity(), requireMergeTransitions());
             }
             return;
         }
         if (!standalone) {
             return;
         }
+        var transitions = requireMergeTransitions();
         List<RunEntity> awaiting = runRepository.findByStatusInOrderByCreatedAtAsc(List.of(RunStatus.AWAITING_MERGE));
         for (RunEntity run : awaiting) {
             try {
-                finalizeIfAllPrsMerged(run);
+                finalizeIfAllPrsMerged(run.getId(), null, transitions);
             } catch (Exception ex) {
                 log.warn("run_pr_state_poll_failed run_id={} error={}", run.getId(), ex.getMessage());
             }
         }
     }
 
-    private void pollOwnedAwaitingMergeRuns(Identity owner) {
+    private RunPrMergeTransitions requireMergeTransitions() {
+        return mergeTransitions.orElseThrow(() -> new IllegalStateException("PR merge polling requires a transition service"));
+    }
+
+    private void pollOwnedAwaitingMergeRuns(Identity owner, RunPrMergeTransitions transitions) {
         UUID after = null;
         List<RunWork> page;
         do {
@@ -102,7 +108,7 @@ public class RunPrStateService {
                 try {
                     var current = workerQueue.findOwnedRun(owner, work.runId()).orElse(null);
                     if (current != null && current.status() == RunStatus.AWAITING_MERGE && current.fence().equals(work)) {
-                        finalizeIfAllPrsMerged(work.runId(), work);
+                        finalizeIfAllPrsMerged(work.runId(), work, transitions);
                     }
                 } catch (Exception ex) {
                     log.warn("run_pr_state_poll_failed run_id={} error={}", work.runId(), ex.getMessage());
@@ -121,19 +127,19 @@ public class RunPrStateService {
      * ни другого.
      */
     void finalizeIfAllPrsMerged(RunEntity run) {
-        finalizeIfAllPrsMerged(run.getId(), null);
+        finalizeIfAllPrsMerged(run.getId(), null, requireMergeTransitions());
     }
 
-    private void finalizeIfAllPrsMerged(UUID runId, RunWork work) {
+    private void finalizeIfAllPrsMerged(UUID runId, RunWork work, RunPrMergeTransitions transitions) {
         List<RunPrStateView> states = fetchPrStates(runId);
         if (states.isEmpty() || states.stream().anyMatch(RunPrStateView::unavailable)) {
             return;
         }
         if (states.stream().allMatch((state) -> Boolean.TRUE.equals(state.merged()))) {
             if (work == null) {
-                publishPipelineTxService.markPublishCompleted(runId, "publish_pr_group_merged", Map.of("repositories", states.size()));
+                transitions.markPublishCompleted(runId, "publish_pr_group_merged", Map.of("repositories", states.size()));
             } else {
-                publishPipelineTxService.completeOwnedMerge(work, states.size());
+                transitions.completeOwnedMerge(work, states.size());
             }
             return;
         }
@@ -143,14 +149,15 @@ public class RunPrStateService {
                 .toList();
         if (!rejectedAliases.isEmpty()) {
             if (work == null) {
-                publishPipelineTxService.markPublishPrRejected(runId, rejectedAliases, states.size());
+                transitions.markPublishPrRejected(runId, rejectedAliases, states.size());
             } else {
-                publishPipelineTxService.rejectOwnedMerge(work, rejectedAliases, states.size());
+                transitions.rejectOwnedMerge(work, rejectedAliases, states.size());
             }
         }
     }
 
     /** Живое состояние PR по репо-строкам рана; сбой fetch по репозиторию → unavailable=true. */
+    @Override
     public List<RunPrStateView> fetchPrStates(UUID runId) {
         RunEntity run = runRepository.findById(runId).orElse(null);
         if (run == null) {
@@ -213,7 +220,7 @@ public class RunPrStateService {
         try {
             return projectRepository.findById(run.getProjectId())
                     .filter((project) -> project.getScmProviderId() != null)
-                    .map((project) -> scmProviderConfigService.getRequired(project.getScmProviderId()))
+                    .map((project) -> scmProviderConfigReader.getRequired(project.getScmProviderId()))
                     .orElse(null);
         } catch (Exception ex) {
             log.debug("run_pr_state_provider_unresolved run_id={} error={}", run.getId(), ex.getMessage());

@@ -18,7 +18,7 @@ import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
 import ru.hgd.sdlc.application.publication.port.out.PrState;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
-import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunPublishMode;
 import ru.hgd.sdlc.domain.execution.RunPublishStatus;
@@ -232,7 +232,7 @@ class RunPrStateServiceTest {
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
         RunRepositoryRepository runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
-        ScmProviderConfigService scmProviderConfigService = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderConfigReader scmProviderConfigReader = Mockito.mock(ScmProviderConfigReader.class);
         ScmProviderRegistry scmProviderRegistry = Mockito.mock(ScmProviderRegistry.class);
         ScmPrService scmPrService = Mockito.mock(ScmPrService.class);
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
@@ -252,7 +252,7 @@ class RunPrStateServiceTest {
                 .thenReturn(repositories);
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
         if (withProvider) {
-            Mockito.when(scmProviderConfigService.getRequired(project.getScmProviderId()))
+            Mockito.when(scmProviderConfigReader.getRequired(project.getScmProviderId()))
                     .thenReturn(ScmProviderConfig.builder()
                             .id(project.getScmProviderId())
                             .name("gitverse")
@@ -274,10 +274,10 @@ class RunPrStateServiceTest {
                 runRepository,
                 runRepositoryRepository,
                 projectRepository,
-                scmProviderConfigService,
+                scmProviderConfigReader,
                 scmProviderRegistry,
                 scmPrService,
-                publishPipelineTxService
+                Optional.of(publishPipelineTxService)
         );
         return new Fixture(run, service, scmPrService, publishPipelineTxService);
     }

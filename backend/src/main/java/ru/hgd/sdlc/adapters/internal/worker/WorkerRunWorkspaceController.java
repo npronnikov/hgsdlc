@@ -12,7 +12,6 @@ import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionGateReviewUseCase;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.result.TakeoverResult;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.OwnedRun;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -31,39 +30,21 @@ import java.util.function.Supplier;
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
 public class WorkerRunWorkspaceController {
     private final WorkerRunAccess access;
-    private final ExecutionQueryUseCase queries;
     private final ExecutionCommandUseCase commands;
     private final ObjectProvider<RunActivityRegistry> activities;
     private final ExecutionGateReviewUseCase reviews;
     private final ObjectProvider<OwnedRunDispatcher> dispatcher;
     private final OwnedRunCrashRecovery crashRecovery;
 
-    public WorkerRunWorkspaceController(WorkerRunAccess access, ExecutionQueryUseCase queries,
-            ExecutionCommandUseCase commands, ObjectProvider<RunActivityRegistry> activities,
+    public WorkerRunWorkspaceController(WorkerRunAccess access, ExecutionCommandUseCase commands, ObjectProvider<RunActivityRegistry> activities,
             ExecutionGateReviewUseCase reviews, ObjectProvider<OwnedRunDispatcher> dispatcher,
             OwnedRunCrashRecovery crashRecovery) {
         this.access = access;
-        this.queries = queries;
         this.commands = commands;
         this.activities = activities;
         this.reviews = reviews;
         this.dispatcher = dispatcher;
         this.crashRecovery = crashRecovery;
-    }
-
-    @PostMapping(WorkerRunWorkspaceRequest.PATH + "{operation:gate-changes|gate-diff|pr-states}")
-    ResponseEntity<?> read(@PathVariable UUID runId, @PathVariable String operation, @RequestBody WorkerRunWorkspaceRequest request,
-            @AuthenticationPrincipal User actor) {
-        if (access.findOwnedRun(runId, request.workerId(), request.incarnationId(), actor).isEmpty()) {
-            return staleOwner();
-        }
-        return ResponseEntity.ok(switch (operation) {
-            case "gate-changes" -> queries.findGateChanges(access.requireOwnedGate(runId, request.requireItemId()), actor, null);
-            case "gate-diff" -> queries.findGateDiff(access.requireOwnedGate(runId, request.requireItemId()), request.path(),
-                    request.reviewHeadSha(), actor, null);
-            case "pr-states" -> queries.findRunPrStates(runId, actor, null);
-            default -> throw new ValidationException("Unknown workspace operation");
-        });
     }
 
     @PostMapping(WorkerRunWorkspaceRequest.PATH + "confirm-gate-context")
