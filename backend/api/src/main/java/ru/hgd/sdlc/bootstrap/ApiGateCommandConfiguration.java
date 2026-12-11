@@ -12,7 +12,9 @@ import ru.hgd.sdlc.application.execution.GateCommandStateWriter;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
+import ru.hgd.sdlc.application.execution.service.AiClarificationAccessPolicy;
 import ru.hgd.sdlc.application.execution.service.GateCommandStatusReader;
+import ru.hgd.sdlc.application.execution.service.GateReadQueries;
 import ru.hgd.sdlc.application.execution.service.GateReworkInstructionService;
 import ru.hgd.sdlc.application.execution.service.OwnedGateAdmission;
 import ru.hgd.sdlc.application.execution.support.CurrentRunLineService;
@@ -34,6 +36,7 @@ import java.util.stream.Collectors;
 
 @Configuration(proxyBeanMethods = false)
 @Import({GateCommandController.class, OwnedGateAdmission.class, GateCommandStateWriter.class, GateCommandStatusReader.class,
+        GateReadQueries.class, AiClarificationAccessPolicy.class,
         GateDecisionPolicyService.class, GateReviewPolicyService.class, GateReviewOutcomeTxService.class,
         GateCommitIdentityResolver.class, GateReworkInstructionService.class, GateReviewInstructionBuilder.class,
         GateReviewDiscussionSnapshot.class, SettingsNormalizer.class, OwnedGateInputRepositoryImpl.class,

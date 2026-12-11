@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.bootstrap.api;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManagerFactory;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.test.web.client.TestRestTemplate;
@@ -12,6 +14,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -21,9 +24,12 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.bootstrap.ApiApplication;
+import ru.hgd.sdlc.domain.assistant.AssistantConversationEntity;
+import ru.hgd.sdlc.domain.assistant.ConversationKind;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.GateKind;
+import ru.hgd.sdlc.domain.execution.GateConversationLink;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -62,6 +68,7 @@ class ApiGateCommandHttpTest {
             UUID runId = UUID.randomUUID();
             UUID gateId = UUID.randomUUID();
             long gateVersion = createInputGate(context, runId, gateId);
+            UUID conversationId = addChat(context, gateId);
             var mapper = context.getBean(ObjectMapper.class);
             var http = new TestRestTemplate();
             String base = "http://127.0.0.1:" + context.getWebServer().getPort();
@@ -72,13 +79,28 @@ class ApiGateCommandHttpTest {
                      "artifacts":[{"artifact_key":"answer","path":"answer.txt","scope":"run","content_base64":"YW5zd2Vy"}]}
                     """.formatted(gateVersion);
             var unauthorized = login(http, mapper, base, "gate_test_qa", key);
+            var admin = login(http, mapper, base, "gate_test_admin", key);
+            String gates = base + "/api/runs/" + runId + "/gates";
+            String inbox = base + "/api/gates/inbox";
+            String permissions = base + "/api/runtime/gates/" + gateId + "/permissions";
+            var listed = get(http, mapper, gates, admin).get(0);
+            assertThat(listed.path("gate_id").asText()).isEqualTo(gateId.toString());
+            assertThat(listed.path("chat_conversation_id").asText()).isEqualTo(conversationId.toString());
+            assertThat(listed.path("chat_title").asText()).isEqualTo("Gate fixture chat");
+            assertThat(get(http, mapper, gates + "/current", admin).path("gate_id").asText()).isEqualTo(gateId.toString());
+            assertThat(get(http, mapper, inbox, admin).get(0).path("gate_id").asText()).isEqualTo(gateId.toString());
+            assertThat(get(http, mapper, inbox, unauthorized).isEmpty()).isTrue();
+            var permitted = get(http, mapper, permissions, admin);
+            assertThat(permitted.path("phase").asText()).isEqualTo("awaiting_input");
+            assertThat(permitted.path("gate_version").asLong()).isEqualTo(gateVersion);
+            assertThat(permitted.at("/permissions/can_submit").asBoolean()).isTrue();
+            assertThat(get(http, mapper, permissions, unauthorized).at("/permissions/can_submit").asBoolean()).isFalse();
             var rejected = http.postForEntity(endpoint, new HttpEntity<>(body, unauthorized), String.class);
             assertThat(rejected.getStatusCode()).as("Unauthorized response %s", rejected.getBody())
                     .isEqualTo(HttpStatus.FORBIDDEN);
 
             var inputs = context.getBean(OwnedGateInputRepository.class);
             assertThat(inputs.pendingGateId(runId)).isEmpty();
-            var admin = login(http, mapper, base, "gate_test_admin", key);
             var accepted = http.postForEntity(endpoint, new HttpEntity<>(body, admin), String.class);
             assertThat(accepted.getStatusCode()).as("Accepted response %s", accepted.getBody()).isEqualTo(HttpStatus.ACCEPTED);
             var receipt = mapper.readTree(accepted.getBody()).path("data");
@@ -99,7 +121,35 @@ class ApiGateCommandHttpTest {
                     .isEqualTo(RunStatus.QUEUED);
             var stored = context.getBean(ExecutionGateInstanceRepository.class).findById(gateId).orElseThrow();
             assertThat(mapper.readTree(stored.getPayloadJson()).path("worker_commands")).hasSize(1);
+            var updated = get(http, mapper, gates, admin).get(0);
+            assertThat(updated.path("latest_command_id").asText()).isEqualTo(commandId.toString());
+            assertThat(updated.path("payload").has("worker_commands")).isFalse();
+            assertThat(get(http, mapper, inbox, admin).isEmpty()).isTrue();
         }
+    }
+
+    private static JsonNode get(TestRestTemplate http, ObjectMapper mapper, String url, HttpHeaders headers)
+            throws Exception {
+        var response = http.exchange(url, HttpMethod.GET, new HttpEntity<>(headers), String.class);
+        assertThat(response.getStatusCode()).as("Gate read %s response %s", url, response.getBody()).isEqualTo(HttpStatus.OK);
+        return mapper.readTree(response.getBody()).path("data");
+    }
+
+    private static UUID addChat(ServletWebServerApplicationContext context, UUID gateId) {
+        UUID conversationId = UUID.randomUUID();
+        UUID owner = context.getBean(UserRepository.class).findByUsername("gate_test_admin").orElseThrow().getId();
+        var factory = context.getBean(EntityManagerFactory.class);
+        try (var entityManager = factory.createEntityManager()) {
+            var transaction = entityManager.getTransaction();
+            transaction.begin();
+            Instant now = Instant.now();
+            entityManager.persist(AssistantConversationEntity.builder().id(conversationId).ownerUserId(owner)
+                    .title("Gate fixture chat").conversationKind(ConversationKind.GATE).createdAt(now).updatedAt(now).build());
+            entityManager.persist(GateConversationLink.builder().gateId(gateId).conversationId(conversationId)
+                    .createdAt(now).build());
+            transaction.commit();
+        }
+        return conversationId;
     }
 
     private static HttpHeaders login(TestRestTemplate http, ObjectMapper mapper, String base, String username, String key)

@@ -9,7 +9,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
 import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionClarificationUseCase;
@@ -26,10 +25,8 @@ import ru.hgd.sdlc.application.execution.support.RunScheduleStatus;
 import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
-import ru.hgd.sdlc.domain.auth.RoleAssignments;
 import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.auth.User;
-import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AuditEvent;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -46,9 +43,7 @@ import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Instant;
-import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -56,14 +51,13 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class AiClarificationGateService implements ExecutionClarificationUseCase {
     public static final String QUEUE_REASON = "ai_clarification";
-    private static final List<GateStatus> AWAITING_INPUT = List.of(GateStatus.AWAITING_INPUT);
 
     private final ExecutionRunRepository runs;
     private final ExecutionRunScheduleRepository schedules;
     private final ExecutionNodeExecutionRepository executions;
     private final ExecutionGateInstanceRepository gates;
     private final AuthorizationService authorization;
-    private final BenchGatePolicyService benchmark;
+    private final AiClarificationAccessPolicy access;
     private final AuditTxService audits;
     private final AfterCommitHookDispatcher hooks;
     private final ClockPort clock;
@@ -84,7 +78,7 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
         }
         RunEntity run = getRun(work.runId());
         var attempt = executions.findByIdAndRunId(work.attemptId(), work.runId()).orElse(null);
-        if (!matchesExecution(run, attempt, NodeExecutionStatus.RUNNING)) {
+        if (!access.matchesExecution(run, attempt, NodeExecutionStatus.RUNNING)) {
             return Optional.empty();
         }
 
@@ -114,7 +108,7 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
         }
         NodeExecutionEntity execution = executions.findByIdAndRunId(executionId, runId).orElse(null);
         if (run.getStatus() != RunStatus.RUNNING || run.getClearedAt() != null
-                || !matchesExecution(run, execution, NodeExecutionStatus.RUNNING)) {
+                || !access.matchesExecution(run, execution, NodeExecutionStatus.RUNNING)) {
             return Optional.empty();
         }
 
@@ -149,16 +143,8 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
         requireClarification(gate);
         ObjectNode payload = payload(gate);
         return new Clarification(gate, payload.get("original_form"), payload.get("filled_form"),
-                payload.get("summary"), payload.path("answered_by").asText(null), canAnswer(run, gate, user),
+                payload.get("summary"), payload.path("answered_by").asText(null), access.canAnswer(run, gate, user),
                 run.getClearedAt() != null, gateId.equals(run.getQueuedGateId()));
-    }
-
-    public boolean isInboxTask(GateInstanceEntity gate, User user) {
-        try {
-            return canAnswer(authorization.requireRunView(gate.getRunId(), user), gate, user);
-        } catch (NotFoundException | ForbiddenException ex) {
-            return false;
-        }
     }
 
     @Override
@@ -183,10 +169,10 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
         if (run.getClearedAt() != null) {
             throw new ConflictException("Run workspace was cleared");
         }
-        if (gate.getResourceVersion() != expectedVersion || !isCurrentQuestion(run, gate)) {
+        if (gate.getResourceVersion() != expectedVersion || !access.isCurrentQuestion(run, gate)) {
             throw new ConflictException("Clarification is no longer accepting this version");
         }
-        if (!canAnswer(run, gate, user)) {
+        if (!access.canAnswer(run, gate, user)) {
             throw new ForbiddenException("Actor cannot answer this clarification");
         }
 
@@ -257,8 +243,8 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
                 || !run.getId().equals(gate.getRunId())) {
             return Optional.empty();
         }
-        NodeExecutionEntity execution = executionFor(gate);
-        if (!matchesExecution(run, execution, NodeExecutionStatus.WAITING_GATE)) {
+        NodeExecutionEntity execution = access.executionFor(gate);
+        if (!access.matchesExecution(run, execution, NodeExecutionStatus.WAITING_GATE)) {
             return Optional.empty();
         }
         String reply = AiClarificationForm.reply(payload(gate).get("filled_form"));
@@ -299,39 +285,6 @@ public class AiClarificationGateService implements ExecutionClarificationUseCase
         audits.appendAuditInCurrentTransaction(run.getId(), gate.getNodeExecutionId(), gate.getId(),
                 event, actorType, actor, details, clock.now());
         WebhookEvent.fromAuditEvent(event).ifPresent(webhook -> hooks.dispatch(run.getId(), webhook));
-    }
-
-    private boolean canAnswer(RunEntity run, GateInstanceEntity gate, User user) {
-        NodeExecutionEntity execution = executionFor(gate);
-        if (!isCurrentQuestion(run, gate) || !matchesExecution(run, execution, NodeExecutionStatus.WAITING_GATE)
-                || !benchmark.isClarificationAllowed(run, gate.getId(), user)) {
-            return false;
-        }
-        var node = RunFlowSnapshot.requireNode(RunFlowSnapshot.parse(mapper, run), gate.getNodeId());
-        TeamRole assignee = AiClarificationPolicy.assignee(node);
-        return AiClarificationPolicy.isAvailable(run, node) && (authorization.isPlatformOperator(user)
-                || (assignee == null ? RoleAssignments.TEAM_MEMBER_ROLES.stream().anyMatch(user::hasTeamRole)
-                                     : user.hasTeamRole(assignee)));
-    }
-
-    private boolean isCurrentQuestion(RunEntity run, GateInstanceEntity gate) {
-        return run.getStatus() == RunStatus.WAITING_GATE && run.getClearedAt() == null
-                && gate.getStatus() == GateStatus.AWAITING_INPUT && gate.getClosedAt() == null
-                && gates.findFirstByRunIdAndStatusInOrderByOpenedAtDesc(run.getId(), AWAITING_INPUT)
-                        .filter(active -> active.getId().equals(gate.getId())).isPresent();
-    }
-
-    private boolean matchesExecution(RunEntity run, NodeExecutionEntity execution, NodeExecutionStatus status) {
-        return execution != null && run.getId().equals(execution.getRunId())
-                && Objects.equals(run.getCurrentNodeId(), execution.getNodeId())
-                && NodeKind.AI.equals(execution.getNodeKind()) && execution.getStatus() == status
-                && execution.getAgentSessionId() != null
-                && executions.findFirstByRunIdAndNodeIdOrderByAttemptNoDesc(run.getId(), execution.getNodeId())
-                        .filter(latest -> latest.getId().equals(execution.getId())).isPresent();
-    }
-
-    private NodeExecutionEntity executionFor(GateInstanceEntity gate) {
-        return executions.findByIdAndRunId(gate.getNodeExecutionId(), gate.getRunId()).orElse(null);
     }
 
     private RunEntity getRun(UUID runId) {

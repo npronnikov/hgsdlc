@@ -38,6 +38,7 @@ import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.application.execution.service.AiNodeExecutionService;
+import ru.hgd.sdlc.application.execution.service.AiClarificationAccessPolicy;
 import ru.hgd.sdlc.application.execution.service.AiClarificationGateService;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationTxService;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
@@ -151,7 +152,7 @@ import java.util.stream.Collectors;
         OwnedAcpProcessState.class,
         OwnedAcpAttemptStart.class,
         OwnedAcpClarification.class,
-        AiClarificationGateService.class,
+        AiClarificationGateService.class, AiClarificationAccessPolicy.class,
         ClaudeTokenUsageParser.class,
         CodexTokenUsageParser.class,
         FallbackTokenUsageParser.class,

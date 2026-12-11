@@ -33,7 +33,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 // Bridges the execution GateChatStore contract onto assistant conversation/message tables.
 @Repository
@@ -208,12 +207,6 @@ public class GateChatStoreImpl implements GateChatStore {
     @Override
     @Transactional(readOnly = true)
     public Map<UUID, GateChatInfoView> findChatInfoByGateIds(Collection<UUID> gateIds) {
-        if (gateIds == null || gateIds.isEmpty()) {
-            return Map.of();
-        }
-        return linkRepository.findActiveChatInfoByGateIds(gateIds).stream()
-                .collect(Collectors.toMap(
-                        GateConversationLinkJpaRepository.GateChatInfoRow::getGateId,
-                        row -> new GateChatInfoView(row.getConversationId(), row.getTitle())));
+        return linkRepository.findChatInfoByGateIds(gateIds);
     }
 }

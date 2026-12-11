@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.rest.runtime;
 
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.annotation.JsonNaming;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -18,6 +19,7 @@ import ru.hgd.sdlc.application.execution.command.SubmitInputCommand;
 import ru.hgd.sdlc.application.execution.command.SubmittedArtifact;
 import ru.hgd.sdlc.application.execution.port.in.GateCommandStatusUseCase;
 import ru.hgd.sdlc.application.execution.port.in.GateCommandUseCase;
+import ru.hgd.sdlc.application.execution.port.in.GateReadUseCase;
 import ru.hgd.sdlc.application.execution.result.AcceptedGateReply;
 import ru.hgd.sdlc.application.execution.result.GateCommandStatusResult;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
@@ -26,6 +28,7 @@ import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 @RestController
@@ -34,12 +37,46 @@ public class GateCommandController {
     private final GateCommandUseCase admission;
     private final AuthorizationService authorization;
     private final GateCommandStatusUseCase statusReader;
+    private final GateReadUseCase gateReads;
+    private final RuntimeReadMapper mapper;
 
     public GateCommandController(GateCommandUseCase admission, AuthorizationService authorization,
-                                 GateCommandStatusUseCase statusReader) {
+                                 GateCommandStatusUseCase statusReader, GateReadUseCase gateReads,
+                                 ObjectMapper objectMapper) {
         this.admission = admission;
         this.authorization = authorization;
         this.statusReader = statusReader;
+        this.gateReads = gateReads;
+        this.mapper = new RuntimeReadMapper(objectMapper);
+    }
+
+    @GetMapping("/runs/{runId}/gates")
+    public List<RuntimeController.GateSummaryResponse> listGates(@PathVariable UUID runId,
+            @AuthenticationPrincipal User user) {
+        authorization.requireRunView(runId, user);
+        return gateReads.findGatesWithChatByRunId(runId).stream().map(mapper::toGateSummaryResponse).toList();
+    }
+
+    @GetMapping("/runs/{runId}/gates/current")
+    public RuntimeController.GateSummaryResponse currentGate(@PathVariable UUID runId, @AuthenticationPrincipal User user) {
+        authorization.requireRunView(runId, user);
+        return gateReads.findCurrentGate(runId).map(mapper::toGateSummaryResponse).orElse(null);
+    }
+
+    @GetMapping("/gates/inbox")
+    public List<RuntimeController.GateSummaryResponse> gateInbox(@AuthenticationPrincipal User user) {
+        return gateReads.findGateInbox(user).stream().map(mapper::toGateSummaryResponse).toList();
+    }
+
+    @GetMapping("/runtime/gates/{gateId}/permissions")
+    public InputGatePermissionsResponse inputGatePermissions(@PathVariable UUID gateId,
+            @AuthenticationPrincipal User user) {
+        var result = gateReads.findInputGatePermissions(gateId, user);
+        var permissions = result.permissions();
+        return new InputGatePermissionsResponse(result.gateId(), result.runId(),
+                result.gateKind().name().toLowerCase(Locale.ROOT), result.phase().name().toLowerCase(Locale.ROOT),
+                result.gateVersion(), new InputGatePermissionsResponse.Permissions(permissions.canViewCode(),
+                        permissions.canSubmit(), permissions.canRework(), permissions.canComment()));
     }
 
     @GetMapping("/gates/{gateId}/commands/{commandId}")
@@ -86,6 +123,13 @@ public class GateCommandController {
 
     private static ResponseEntity<AcceptedGateReply> reply(OperationGateway.Response<AcceptedGateReply> response) {
         return ResponseEntity.status(response.status()).body(response.body());
+    }
+
+    @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+    public record InputGatePermissionsResponse(UUID gateId, UUID runId, String gateKind, String phase, long gateVersion,
+            Permissions permissions) {
+        @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+        public record Permissions(boolean canViewCode, boolean canSubmit, boolean canRework, boolean canComment) {}
     }
 
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
