@@ -1,6 +1,9 @@
 package ru.hgd.sdlc.application.useractivity.service;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import org.mockito.ArgumentCaptor;
 import ru.hgd.sdlc.application.useractivity.config.AuditUserActivityProperties;
@@ -29,6 +32,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+@ExtendWith(OutputCaptureExtension.class)
 class UserActivityCleanupJobTest {
 
     private static final Instant NOW = Instant.parse("2026-11-23T03:17:00Z");
@@ -194,6 +198,24 @@ class UserActivityCleanupJobTest {
         verify(recorder).record(events.capture());
         assertThat(events.getValue().getType()).isEqualTo(UserActivityType.JOURNAL_PURGED);
         assertThat(events.getValue().getDetails()).containsEntry("reason", "overflow").doesNotContainKey("category");
+    }
+
+    @Test
+    void overflowKeepsRowsOfMandatoryCategoriesUntilTheirOwnRetentionExpires(
+            CapturedOutput output) {
+        stubEveryCategory(365);
+        AuditUserActivityProperties properties = new AuditUserActivityProperties();
+        properties.setStorageMaxRows(1_000);
+        properties.setMandatoryCategories(List.of(ActivityCategory.AUTH));
+        when(repository.countAll()).thenReturn(1_000L);
+        when(repository.findOldestIds(any(), anyInt())).thenReturn(List.of());
+
+        assertThat(job(null, null, properties).cleanup(NOW)).isZero();
+
+        verify(repository).findOldestIds(eq(NOW.minusSeconds(365L * 24 * 3600)), eq(1000 - 800));
+        verify(repository, never()).deleteByIdIn(any());
+        // удалять нечего: журнал переполнен, а срок хранения делать это запрещает
+        assertThat(output).contains("user_activity_storage_overflow_blocked");
     }
 
     @Test

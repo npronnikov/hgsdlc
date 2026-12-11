@@ -2,6 +2,9 @@ package ru.hgd.sdlc.adapters.kafka;
 
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.mockito.ArgumentCaptor;
 import ru.hgd.sdlc.application.useractivity.model.UserActivityEvent;
 import ru.hgd.sdlc.application.useractivity.model.UserActivityEventJson;
@@ -19,6 +22,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+@ExtendWith(OutputCaptureExtension.class)
 class UserActivityKafkaConsumerTest {
 
     private final UserActivityEventSink store = mock(UserActivityEventSink.class);
@@ -53,13 +57,16 @@ class UserActivityKafkaConsumerTest {
     }
 
     @Test
-    void storeFailurePropagatesSoTheBatchIsReadAgain() {
+    void storeFailurePropagatesSoTheBatchIsReadAgain(CapturedOutput output) {
         doThrow(new IllegalStateException("database unavailable")).when(store).append(any());
 
         assertThatThrownBy(() -> consumer.onBatch(List.of(
-                record(10, UserActivityEventJson.write(event(UUID.randomUUID(), "alice"))))))
+                record(10, UserActivityEventJson.write(event(UUID.randomUUID(), "alice"))),
+                record(11, UserActivityEventJson.write(event(UUID.randomUUID(), "bob"))))))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("database unavailable");
+        // иначе отказ базы виден только когда контейнером исчерпаны все повторы
+        assertThat(output).contains("user_activity_kafka_store_write_failed events=2 first_offset=10 last_offset=11");
     }
 
     @Test

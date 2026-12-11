@@ -46,7 +46,14 @@ public class UserActivityKafkaConsumer {
             }
         }
         if (!events.isEmpty()) {
-            store.append(events);
+            try {
+                store.append(events);
+            } catch (RuntimeException storeFailure) {
+                // иначе отказ виден только когда исчерпаны повторы контейнера
+                log.error("user_activity_kafka_store_write_failed events={} first_offset={} last_offset={}",
+                        events.size(), records.get(0).offset(), records.get(records.size() - 1).offset(), storeFailure);
+                throw storeFailure;
+            }
         }
     }
 }

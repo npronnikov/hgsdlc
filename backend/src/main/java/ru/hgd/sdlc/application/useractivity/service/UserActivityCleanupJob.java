@@ -148,13 +148,15 @@ public class UserActivityCleanupJob {
     }
 
     private int purgeOverflow(Instant now, long total, long target) {
-        Instant floor = now.minus(Duration.ofDays(Math.max(0, properties.getMinRetentionDays())));
+        Instant floor = now.minus(Duration.ofDays(overflowFloorDays()));
         int deleted = 0;
         try {
             while (total - deleted > target) {
                 int chunk = (int) Math.min(CHUNK_SIZE, total - deleted - target);
                 List<UUID> ids = repository.findOldestIds(floor, chunk);
                 if (ids.isEmpty()) {
+                    log.warn("user_activity_storage_overflow_blocked rows={} target={} floor_days={} reason=retention_floor",
+                            total - deleted, target, overflowFloorDays());
                     break;
                 }
                 deleted += purge(ids, null, "overflow");
@@ -166,6 +168,17 @@ public class UserActivityCleanupJob {
             log.warn("user_activity_storage_overflow_purged rows={} target={}", deleted, target);
         }
         return deleted;
+    }
+
+    /** Переполнение не удаляет строки обязательных категорий моложе их собственного срока. */
+    private int overflowFloorDays() {
+        int floor = Math.max(0, properties.getMinRetentionDays());
+        for (ActivityCategory category : ActivityCategory.values()) {
+            if (properties.isMandatory(category)) {
+                floor = Math.max(floor, properties.retentionFloorDays(settings.retentionDays(category)));
+            }
+        }
+        return floor;
     }
 
     private static Map<String, Object> period(ActivityCategory category, List<UserActivityEventEntity> rows) {

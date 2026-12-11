@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.adapters.persistence.useractivity;
 
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -76,17 +77,24 @@ public class JdbcUserActivityStore implements UserActivityEventSink {
     }
 
     private void insert(List<UserActivityEvent> events) {
-        jdbcTemplate.batchUpdate(INSERT_SQL, new BatchPreparedStatementSetter() {
-            @Override
-            public void setValues(PreparedStatement statement, int index) throws SQLException {
-                bind(statement, events.get(index));
-            }
+        try {
+            jdbcTemplate.batchUpdate(INSERT_SQL, new BatchPreparedStatementSetter() {
+                @Override
+                public void setValues(PreparedStatement statement, int index) throws SQLException {
+                    bind(statement, events.get(index));
+                }
 
-            @Override
-            public int getBatchSize() {
-                return events.size();
-            }
-        });
+                @Override
+                public int getBatchSize() {
+                    return events.size();
+                }
+            });
+        } catch (DataAccessException storeFailure) {
+            // за первой строкой текста причины база приводит текст команды INSERT: он попадёт
+            // в отчёт о доставке, а оттуда — в журнал, который читают и выгружают
+            throw new IllegalStateException("User activity store rejected the batch: "
+                    + firstLine(storeFailure.getMostSpecificCause().getMessage()), storeFailure);
+        }
     }
 
     private static void bind(PreparedStatement statement, UserActivityEvent event) throws SQLException {
@@ -117,6 +125,14 @@ public class JdbcUserActivityStore implements UserActivityEventSink {
         statement.setString(i++, cut(event.authMethod(), 16));
         statement.setString(i++, cut(event.sourceNode(), 128));
         statement.setString(i, cut(event.errorMessage(), 500));
+    }
+
+    private static String firstLine(String message) {
+        if (message == null) {
+            return "";
+        }
+        int lineEnd = message.indexOf('\n');
+        return (lineEnd < 0 ? message : message.substring(0, lineEnd)).replaceAll(";\\s*SQL statement:?", "");
     }
 
     /** Площадка обрезает поля ещё в точке захвата; событие из топика может прийти длиннее колонки. */
