@@ -54,7 +54,8 @@ public class RunStepService {
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ObjectMapper objectMapper;
     private final AiNodeExecutionService aiNodeExecutionService;
-    private final PendingGateDecisions pendingGateDecisions;
+    private final OwnedGateInputApplier ownedGateInputs;
+    private final OwnedGateApprovalApplier ownedGateApprovals;
     private final ObjectProvider<OwnedRunWorkspacePreparation> ownedWorkspace;
     private final ObjectProvider<RunActivityRegistry> ownedActivities;
     private final AcpProcessLifecyclePort acpProcessLifecyclePort;
@@ -146,7 +147,7 @@ public class RunStepService {
             GateKind kind) {
         Optional<Boolean> pending = kind == GateKind.HUMAN_INPUT
                 && !REWORK_ACCEPTED.equals(run.getQueuedReason())
-                ? pendingGateDecisions.applyInput(work) : pendingGateDecisions.applyApproval(work);
+                ? ownedGateInputs.applyIfPending(work) : ownedGateApprovals.applyIfPending(work);
         if (pending.isPresent()) {
             return pending.get();
         }
@@ -313,11 +314,5 @@ public class RunStepService {
     private RunEntity getRunEntity(UUID runId) {
         return runRepository.findById(runId)
                 .orElseThrow(() -> new ValidationException("Run not found: " + runId));
-    }
-
-    public interface PendingGateDecisions {
-        Optional<Boolean> applyInput(RunWork work);
-
-        Optional<Boolean> applyApproval(RunWork work);
     }
 }

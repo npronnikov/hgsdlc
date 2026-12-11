@@ -66,6 +66,18 @@ class WorkerModuleContextTest {
     }
 
     @Test
+    void workerClasspathIncludesPublicationAndAgentDefaults() {
+        var loader = WorkerModuleContextTest.class.getClassLoader();
+        assertThat(loader.getResource("runtime/publish-commit-message-template.md")).isNotNull();
+        assertThat(loader.getResource("runtime/publish-pr-title-template.md")).isNotNull();
+        assertThat(loader.getResource("runtime/publish-pr-body-template.md")).isNotNull();
+        assertThat(loader.getResource("runtime/human-approval-commit-message-template.md")).isNotNull();
+        assertThat(loader.getResource("runtime/takeover-snapshot-commit-message-template.md")).isNotNull();
+        assertThat(loader.getResource("runtime/failure-snapshot-commit-message-template.md")).isNotNull();
+        assertThat(loader.getResource("runtime/agent-settings-json/codex.settings.json")).isNotNull();
+    }
+
+    @Test
     void workerClasspathOmitsThePublicRuntimeController() {
         var loader = WorkerModuleContextTest.class.getClassLoader();
         assertThat(loader.getResource("ru/hgd/sdlc/domain/execution/RunEntity.class")).isNotNull();
