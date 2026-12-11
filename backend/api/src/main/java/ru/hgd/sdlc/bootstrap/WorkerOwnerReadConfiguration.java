@@ -11,10 +11,10 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerWakeHttpClient;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
-import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
-import ru.hgd.sdlc.application.execution.service.WorkerRuntimeSchedule;
 import ru.hgd.sdlc.application.execution.service.RunWorkerWakeRouter;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "api")
@@ -37,10 +37,9 @@ class WorkerOwnerReadConfiguration {
     }
 
     @Bean
-    ScheduledTaskRegistrar workerOwnerRouteRefresh(SystemSettingStore settings, WorkerRegistryRepository registry,
-            WorkerRouteDirectory routes) {
+    ScheduledTaskRegistrar workerOwnerRouteRefresh(SettingsRepository settings, WorkerRouteDirectory routes) {
         var tasks = new ScheduledTaskRegistrar();
-        new WorkerRuntimeSchedule(settings, registry, routes).registerRouteRefresh(tasks);
+        new WorkerScheduleTimers(settings::findById).registerRouteRefresh(tasks, routes);
         return tasks;
     }
 }

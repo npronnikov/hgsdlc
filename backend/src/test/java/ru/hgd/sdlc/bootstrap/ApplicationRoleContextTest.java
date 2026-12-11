@@ -20,7 +20,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State
 import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
 import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
-import ru.hgd.sdlc.application.settings.SystemSettingStore;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
 
 import java.net.URI;
@@ -52,7 +52,7 @@ class ApplicationRoleContextTest {
                 .withBean("standaloneWorker", RunWorkerAdapter.class, () -> standalone)
                 .withBean(WorkerRegistryRepository.class, () -> registry)
                 .withBean(RunWorkerQueueRepository.class, () -> queue)
-                .withBean(SystemSettingStore.class, () -> mock(SystemSettingStore.class))
+                .withBean(SettingsRepository.class, () -> mock(SettingsRepository.class))
                 .withBean(ObjectMapper.class, ObjectMapper::new)
                 .run(context -> {
                     context.getBean(RunWorkerApplicationService.class).wakeAfterCommit(runId);
@@ -80,12 +80,12 @@ class ApplicationRoleContextTest {
     @Test
     void apiRefreshesWorkerRoutesWithoutTrafficAndRecoversAfterRegistryFailure() {
         var registry = mock(WorkerRegistryRepository.class);
-        var settings = mock(SystemSettingStore.class);
+        var settings = mock(SettingsRepository.class);
         var replacement = new Route(new Identity("worker-0", UUID.randomUUID()),
                 URI.create("http://worker-0.replaced:8080"), State.DRAINING);
         var attempts = new AtomicInteger();
         var refreshed = new CountDownLatch(1);
-        when(settings.findSetting("runtime.worker.registry-refresh-interval"))
+        when(settings.findById("runtime.worker.registry-refresh-interval"))
                 .thenReturn(Optional.of(SystemSetting.builder().settingValue("100ms").build()));
         when(registry.findRoutes()).thenAnswer(invocation -> {
             if (attempts.incrementAndGet() == 1) {
@@ -98,7 +98,7 @@ class ApplicationRoleContextTest {
                 .withPropertyValues("hgsdlc.application.role=api")
                 .withBean(WorkerRegistryRepository.class, () -> registry)
                 .withBean(RunWorkerQueueRepository.class, () -> mock(RunWorkerQueueRepository.class))
-                .withBean(SystemSettingStore.class, () -> settings)
+                .withBean(SettingsRepository.class, () -> settings)
                 .withBean(ObjectMapper.class, ObjectMapper::new)
                 .run(context -> {
                     assertThat(refreshed.await(Duration.ofSeconds(3).toMillis(), TimeUnit.MILLISECONDS)).isTrue();

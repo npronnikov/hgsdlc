@@ -1,4 +1,4 @@
-package ru.hgd.sdlc.adapters.internal.worker;
+package ru.hgd.sdlc.bootstrap;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -7,12 +7,16 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.core.env.MapPropertySource;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceClient;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Route;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
-import ru.hgd.sdlc.application.execution.service.WorkerRouteDirectory;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -30,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class WorkerRunWorkspaceClientTest {
@@ -37,7 +42,9 @@ class WorkerRunWorkspaceClientTest {
     private final ObjectMapper json = new ObjectMapper().registerModule(new JavaTimeModule());
     private final UUID runId = UUID.randomUUID();
     private final Identity owner = new Identity("owner", UUID.randomUUID());
+    private final RunWorkerAdapter standalone = mock(RunWorkerAdapter.class);
     private HttpServer server;
+    private AnnotationConfigApplicationContext context;
     private WorkerRunWorkspaceClient client;
 
     @BeforeEach
@@ -49,12 +56,27 @@ class WorkerRunWorkspaceClientTest {
         when(queue.findOwner(runId)).thenReturn(Optional.of(owner.workerId()));
         var registry = mock(WorkerRegistryRepository.class);
         when(registry.findRoutes()).thenReturn(List.of(new Route(owner, endpoint, State.READY)));
-        client = new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), json);
+        context = new AnnotationConfigApplicationContext();
+        context.getEnvironment().getPropertySources()
+                .addFirst(new MapPropertySource("api-role", Map.of("hgsdlc.application.role", "api")));
+        context.registerBean(ObjectMapper.class, () -> json);
+        context.registerBean(RunWorkerQueueRepository.class, () -> queue);
+        context.registerBean(WorkerRegistryRepository.class, () -> registry);
+        context.registerBean(SettingsRepository.class, () -> mock(SettingsRepository.class));
+        context.registerBean("standaloneWorker", RunWorkerAdapter.class, () -> standalone);
+        context.register(WorkerOwnerReadConfiguration.class);
+        context.refresh();
+        client = context.getBean(WorkerRunWorkspaceClient.class);
     }
 
     @AfterEach
     void stopListener() {
-        server.stop(0);
+        if (context != null) {
+            context.close();
+        }
+        if (server != null) {
+            server.stop(0);
+        }
     }
 
     @Test
@@ -113,7 +135,23 @@ class WorkerRunWorkspaceClientTest {
                 """.formatted(owner.incarnationId()));
     }
 
+    @Test
+    void apiWakeUsesThePrimaryRouterAndSendsWorkerIdentity() throws IOException {
+        var request = respond("/internal/worker/runs/" + runId + "/wake", 202, "");
+
+        context.getBean(RunWorkerAdapter.class).wake(runId);
+
+        verifyNoInteractions(standalone);
+        assertRequest(request, null, """
+                {"worker_id":"owner","incarnation_id":"%s"}
+                """.formatted(owner.incarnationId()));
+    }
+
     private AtomicReference<Request> respond(String path, String responseBody) {
+        return respond(path, 200, responseBody);
+    }
+
+    private AtomicReference<Request> respond(String path, int status, String responseBody) {
         var request = new AtomicReference<Request>();
         server.createContext("/", exchange -> {
             try (exchange) {
@@ -123,7 +161,7 @@ class WorkerRunWorkspaceClientTest {
                         headers.getFirst("X-HGSDLC-Worker-Protocol-Version"),
                         json.readTree(exchange.getRequestBody())));
                 byte[] bytes = responseBody.getBytes(StandardCharsets.UTF_8);
-                exchange.sendResponseHeaders(path.equals(exchange.getRequestURI().toString()) ? 200 : 404, bytes.length);
+                exchange.sendResponseHeaders(path.equals(exchange.getRequestURI().toString()) ? status : 404, bytes.length);
                 exchange.getResponseBody().write(bytes);
             }
         });
@@ -131,10 +169,14 @@ class WorkerRunWorkspaceClientTest {
     }
 
     private void assertRequest(AtomicReference<Request> captured, String body) throws IOException {
+        assertRequest(captured, CREDENTIAL, body);
+    }
+
+    private void assertRequest(AtomicReference<Request> captured, String authorization, String body) throws IOException {
         var request = captured.get();
         assertNotNull(request);
         assertEquals("POST", request.method());
-        assertEquals(CREDENTIAL, request.authorization());
+        assertEquals(authorization, request.authorization());
         assertEquals("application/json", request.contentType());
         assertEquals("1", request.protocolVersion());
         assertEquals(json.readTree(body), request.body());
