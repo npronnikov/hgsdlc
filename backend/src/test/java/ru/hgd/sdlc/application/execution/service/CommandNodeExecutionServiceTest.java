@@ -17,7 +17,9 @@ import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.WorkerExecutionSettings;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
+import ru.hgd.sdlc.domain.settings.SystemSetting;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -40,7 +42,7 @@ class CommandNodeExecutionServiceTest {
     private AuditTxService auditTxService;
     private NodeExecutionTxService nodeExecutionTxService;
     private ProcessExecutionPort processExecutionPort;
-    private SettingsService settingsService;
+    private SettingsRepository settings;
     private RunWorkspacePaths runWorkspacePaths;
     private RunRepositoryWorkspaceService runRepositoryWorkspaceService;
     private WorkspaceFs workspaceFs;
@@ -54,29 +56,29 @@ class CommandNodeExecutionServiceTest {
         auditTxService = Mockito.mock(AuditTxService.class);
         nodeExecutionTxService = Mockito.mock(NodeExecutionTxService.class);
         processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
-        settingsService = Mockito.mock(SettingsService.class);
+        settings = Mockito.mock(SettingsRepository.class);
         runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
         workspaceFs = Mockito.mock(WorkspaceFs.class);
         revisitOrchestrationService = Mockito.mock(RevisitOrchestrationService.class);
 
-        service = new CommandNodeExecutionService(
+        var ownedCommands = new OwnedCommandNodeExecutionService(
                 new InstructionTemplateRenderer(),
                 new StepContextResolver(nodeExecutionRepository, new ObjectMapper()),
                 nodeExecutionSupportService,
                 auditTxService,
                 new JsonPayloads(new ObjectMapper()),
-                nodeExecutionTxService,
+                nodeExecutionRepository,
                 processExecutionPort,
-                settingsService,
+                settings,
                 runWorkspacePaths,
                 runRepositoryWorkspaceService,
                 workspaceFs,
-                revisitOrchestrationService,
                 new ObjectMapper(),
                 null,
                 null
         );
+        service = new CommandNodeExecutionService(ownedCommands, nodeExecutionTxService, revisitOrchestrationService);
     }
 
     @Test
@@ -305,7 +307,8 @@ class CommandNodeExecutionServiceTest {
                 .thenReturn(Map.of());
         Mockito.when(nodeExecutionSupportService.snapshotExplicitProducedArtifacts(run, execution, node.getProducedArtifacts()))
                 .thenReturn(Map.of());
-        Mockito.when(settingsService.getAiTimeoutSeconds()).thenReturn(30);
+        Mockito.when(settings.findById(WorkerExecutionSettings.AI_TIMEOUT_SECONDS_KEY))
+                .thenReturn(java.util.Optional.of(SystemSetting.builder().settingValue("30").build()));
         Mockito.when(runWorkspacePaths.resolveNodeExecutionRoot(run, execution)).thenReturn(Path.of("/tmp/node-execution"));
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/tmp/run-workspace"));
         Mockito.when(runWorkspacePaths.resolveAgentWorkingDirectory(run)).thenReturn(Path.of("/tmp/run-workspace"));

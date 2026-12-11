@@ -28,6 +28,13 @@ class WorkerModuleContextTest {
     }
 
     @Test
+    void ownedCommandExecutionIsOnTheWorkerClasspath() {
+        var loader = WorkerModuleContextTest.class.getClassLoader();
+        assertThat(loader.getResource("ru/hgd/sdlc/application/execution/service/OwnedCommandNodeExecutionService.class"))
+                .isNotNull();
+    }
+
+    @Test
     void workerClasspathOmitsThePublicRuntimeController() {
         var loader = WorkerModuleContextTest.class.getClassLoader();
         assertThat(loader.getResource("ru/hgd/sdlc/domain/execution/RunEntity.class")).isNotNull();
