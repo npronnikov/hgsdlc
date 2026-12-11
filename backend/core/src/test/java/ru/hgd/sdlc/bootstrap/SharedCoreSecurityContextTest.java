@@ -19,6 +19,7 @@ import ru.hgd.sdlc.application.auth.port.in.ApiKeyQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.in.AuthCommandUseCase;
 import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.application.execution.service.RunUserFilePreparation;
 import ru.hgd.sdlc.domain.auth.User;
 
 import java.time.Instant;
@@ -47,6 +48,11 @@ class SharedCoreSecurityContextTest {
     void coreRegistersTheAuthenticationUseCases() {
         assertThat(context.getBeansOfType(AuthQueryUseCase.class)).containsOnlyKeys("authService");
         assertThat(context.getBeansOfType(ApiKeyQueryUseCase.class)).containsOnlyKeys("apiKeyService");
+    }
+
+    @Test
+    void coreRegistersLaunchAttachmentPreparation() {
+        assertThat(context.getBeansOfType(RunUserFilePreparation.class)).hasSize(1);
     }
 
     @Test

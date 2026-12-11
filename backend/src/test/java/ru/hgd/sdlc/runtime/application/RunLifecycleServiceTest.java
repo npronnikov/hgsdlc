@@ -26,6 +26,7 @@ import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.execution.service.RunLifecycleService;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationTxService;
 import ru.hgd.sdlc.application.execution.service.RunModelResolutionService;
+import ru.hgd.sdlc.application.execution.service.RunUserFilePreparation;
 import ru.hgd.sdlc.application.execution.service.RunUserFileService;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupService;
 import ru.hgd.sdlc.application.execution.service.RunPublishService;
@@ -134,6 +135,7 @@ class RunLifecycleServiceTest {
     private AcpProcessLifecyclePort acpProcessLifecyclePort;
     private RuntimeRetryProperties runtimeRetryProperties;
     private RunWorkspaceCleanupService runWorkspaceCleanupService;
+    private RunUserFilePreparation runUserFilePreparation;
     private RunUserFileService runUserFileService;
     private WorkspacePort workspacePort;
     private RunLifecycleService service;
@@ -167,6 +169,7 @@ class RunLifecycleServiceTest {
         acpProcessLifecyclePort = Mockito.mock(AcpProcessLifecyclePort.class);
         runtimeRetryProperties = new RuntimeRetryProperties();
         runtimeRetryProperties.setRetryableNodeErrorCodes(DEFAULT_RETRYABLE_NODE_ERROR_CODES);
+        runUserFilePreparation = Mockito.spy(new RunUserFilePreparation());
         runUserFileService = Mockito.mock(RunUserFileService.class);
         workspacePort = Mockito.mock(WorkspacePort.class);
         Mockito.lenient().when(createRunValidator.normalizeBranch(Mockito.anyString()))
@@ -206,6 +209,7 @@ class RunLifecycleServiceTest {
                 runtimeRetryProperties,
                 null,
                 runWorkspaceCleanupService,
+                runUserFilePreparation,
                 runUserFileService,
                 workspacePort,
                 new RunWorkflowLockService(),
@@ -1506,8 +1510,8 @@ class RunLifecycleServiceTest {
         arrangeSuccessfulCreateRun(projectId, List.of(
                 projectRepository(projectId, "main", "https://git.example.com/main.git", "main")
         ));
-        Mockito.when(runUserFileService.storeUserFiles(Mockito.any(), Mockito.anyList()))
-                .thenThrow(new ValidationException("too many user files (max 10)"));
+        Mockito.doThrow(new ValidationException("too many user files (max 10)"))
+                .when(runUserFilePreparation).prepareUserFiles(Mockito.anyList());
         CreateRunCommand command = new CreateRunCommand(
                 projectId,
                 null,
@@ -1542,7 +1546,7 @@ class RunLifecycleServiceTest {
                 projectRepository(projectId, "main", "https://git.example.com/main.git", "main")
         ));
         java.util.concurrent.atomic.AtomicReference<Object[]> capturedArgs = stubCreateRunCapturingArgs();
-        Mockito.when(runUserFileService.storeUserFiles(Mockito.any(), Mockito.anyList()))
+        Mockito.when(runUserFileService.materializeUserFiles(Mockito.any(), Mockito.anyList()))
                 .thenReturn(List.of(new RunUserFileService.StoredUserFile(
                         List.of(".hgsdlc/user_ctx/spec.md"), "spec.md", 11L, "abc123"
                 )));
@@ -1591,7 +1595,7 @@ class RunLifecycleServiceTest {
         arrangeSuccessfulCreateRun(projectId, List.of(
                 projectRepository(projectId, "main", "https://git.example.com/main.git", "main")
         ));
-        Mockito.when(runUserFileService.storeUserFiles(Mockito.any(), Mockito.anyList()))
+        Mockito.when(runUserFileService.materializeUserFiles(Mockito.any(), Mockito.anyList()))
                 .thenReturn(List.of(new RunUserFileService.StoredUserFile(
                         List.of(".hgsdlc/user_ctx/spec.md"), "spec.md", 11L, "abc123"
                 )));
@@ -2695,6 +2699,7 @@ class RunLifecycleServiceTest {
                 runtimeRetryProperties,
                 null,
                 runWorkspaceCleanupService,
+                runUserFilePreparation,
                 runUserFileService,
                 workspacePort,
                 new RunWorkflowLockService(),

@@ -3,6 +3,10 @@ plugins {
 }
 
 dependencies {
+    // Legacy OLE2 attachment extraction (.doc/.xls); .docx/.xlsx use the JDK extractor.
+    implementation("org.apache.poi:poi:5.5.1")
+    implementation("org.apache.poi:poi-scratchpad:5.5.1")
+
     implementation("com.fasterxml.jackson.core:jackson-annotations")
     implementation("com.fasterxml.jackson.core:jackson-databind")
 

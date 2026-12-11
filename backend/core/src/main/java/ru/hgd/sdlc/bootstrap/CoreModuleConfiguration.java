@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
 import ru.hgd.sdlc.application.execution.service.RunFileEditService;
 import ru.hgd.sdlc.application.execution.service.RunOwnerDataQueryService;
+import ru.hgd.sdlc.application.execution.service.RunUserFilePreparation;
 import ru.hgd.sdlc.application.execution.service.RunWorkspaceQueryService;
 import ru.hgd.sdlc.application.execution.service.WorkerOperatorDrain;
 import ru.hgd.sdlc.application.execution.support.DebugContinuationGuard;
@@ -33,6 +34,7 @@ import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
         RunWorkspaceQueryService.class,
         RunOwnerDataQueryService.class,
         RunFileEditService.class,
+        RunUserFilePreparation.class,
         GateAssigneePolicy.class,
         HumanApprovalContract.class,
         JsonPayloads.class,

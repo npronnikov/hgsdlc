@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import lombok.RequiredArgsConstructor;
+import ru.hgd.sdlc.application.execution.service.RunUserFilePreparation.PreparedUserFile;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
@@ -27,7 +28,7 @@ public class OwnedRunAdmission {
     }
 
     public Supplier<Consumer<RunEntity>> prepareInsert(Requirements preflight,
-            List<RunUserFileService.PreparedUserFile> files) {
+            List<PreparedUserFile> files) {
         var preparedFiles = List.copyOf(files);
         return () -> {
             var candidates = placement.lockCandidates(preflight.profileKey(), preflight.settingsRevision(),
@@ -56,7 +57,7 @@ public class OwnedRunAdmission {
     }
 
     private void insert(RunEntity run, Requirements preflight, List<WorkerRegistryRepository.Identity> candidates,
-            List<RunUserFileService.PreparedUserFile> files) {
+            List<PreparedUserFile> files) {
         requireCurrentSettings(preflight);
         var owner = placement.selectLocked(candidates)
                 .orElseThrow(() -> new RunWorkerUnavailableException("No compatible ready worker"));
@@ -71,7 +72,7 @@ public class OwnedRunAdmission {
     }
 
     private void insertOnOwner(RunEntity run, WorkerRegistryRepository.Registration registration,
-            List<RunUserFileService.PreparedUserFile> files) {
+            List<PreparedUserFile> files) {
         run.setWorkspaceRoot(paths.resolveRunWorkspaceRoot(registration.workspaceRoot(), run.getId()).toString());
         repository.insertRun(run, registration.identity().workerId());
         for (int ordinal = 0; ordinal < files.size(); ordinal++) {

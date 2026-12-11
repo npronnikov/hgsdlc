@@ -14,6 +14,7 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerRunAccess;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunOwnerDataController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceWriteController;
+import ru.hgd.sdlc.adapters.persistence.execution.OwnedRunCreationRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.RunWorkerQueueRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.adapters.rest.auth.AuthConfigController;
@@ -42,6 +43,7 @@ import ru.hgd.sdlc.application.execution.service.WorkerOperatorDrain;
                         CoreModuleConfiguration.class, CorePersistenceConfiguration.class, WorkerSchemaRuntimeConfiguration.class,
                         WorkerOperatorDrain.class, ApiWorkerDrainConfiguration.class, WorkerDrainController.class,
                         RunWorkerQueueRepositoryImpl.class, WorkerRegistryRepositoryImpl.class,
+                        OwnedRunCreationRepositoryImpl.class,
                         WorkerWriterFenceHealthIndicator.class,
                         SecurityConfig.class, OidcAuthConfig.class, AuthService.class, ApiKeyService.class,
                         OidcUserResolver.class, AuthorizationService.class, BenchGatePolicyService.class,

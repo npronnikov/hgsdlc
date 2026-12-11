@@ -30,6 +30,7 @@ public class OwnedRunWorkspacePreparation {
     private final RunWorkerQueueRepository queue;
     private final ExecutionRunRepository runs;
     private final OwnedRunCreationRepository inputs;
+    private final RunUserFilePreparation filePreparation;
     private final RunUserFileService files;
     private final RunWorkspacePaths paths;
     private final RunWorkspaceBootstrap bootstrap;
@@ -85,7 +86,7 @@ public class OwnedRunWorkspacePreparation {
 
     private RunWorkspaceManifest prepareWorkspace(RunWork work, RunEntity run,
             List<OwnedRunCreationRepository.LaunchInput> launchInputs) {
-        var preparedFiles = files.prepareRunInputs(launchInputs);
+        var preparedFiles = filePreparation.prepareRunInputs(launchInputs);
         var plan = bootstrap.prepareCheckoutPlan(work, run);
         bootstrap.checkoutFromPlan(work, run, plan);
         var contextPaths = files.materializeRunInputs(paths.resolveRunWorkspaceRoot(run), preparedFiles).stream()

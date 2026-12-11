@@ -1,24 +1,13 @@
 package ru.hgd.sdlc.application.execution.service;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
-import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository.LaunchInput;
 import ru.hgd.sdlc.application.execution.command.UserFilePayload;
-import ru.hgd.sdlc.application.execution.support.RunUserFileManifest;
-import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
-import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
-import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
-import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository.LaunchInput;
 import ru.hgd.sdlc.domain.shared.ValidationException;
-import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
-import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -28,15 +17,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.BiConsumer;
 
-import static ru.hgd.sdlc.application.execution.support.RunUserFileManifest.USER_CTX_PREFIX;
-
-@Service
-public class RunUserFileService {
-
-    private static final Logger log = LoggerFactory.getLogger(RunUserFileService.class);
-
+/** Validates and converts launch attachments without accessing a run workspace. */
+public class RunUserFilePreparation {
     private static final int MAX_FILES = 10;
     private static final int MAX_BASE64_CHARS = 7_000_000;
     private static final int MAX_DECODED_FILE_BYTES = 5 * 1024 * 1024;
@@ -48,28 +31,6 @@ public class RunUserFileService {
     // csv не пользовательский формат загрузок — его сама платформа производит из xlsx/xls (per-sheet csv)
     private static final String ALLOWED_EXTENSIONS_TEXT =
             "md, txt, json, xml, xsd, yaml, yml, csv, docx, doc, xlsx, xls";
-
-    private static final int MAX_PROMPT_READ_BYTES = 32 * 1024;
-    private static final int MAX_INLINE_CHARS = 8192;
-    private static final int MAX_INLINE_TOTAL_BYTES = 16384;
-
-    private final WorkspaceFs workspaceFs;
-    private final WorkspacePort workspacePort;
-    private final RunWorkspacePaths runWorkspacePaths;
-
-    public RunUserFileService(
-            WorkspaceFs workspaceFs,
-            WorkspacePort workspacePort,
-            RunWorkspacePaths runWorkspacePaths
-    ) {
-        this.workspaceFs = workspaceFs;
-        this.workspacePort = workspacePort;
-        this.runWorkspacePaths = runWorkspacePaths;
-    }
-
-    public List<StoredUserFile> storeUserFiles(Path runWorkspaceRoot, List<UserFilePayload> files) {
-        return materializeUserFiles(runWorkspaceRoot, prepareUserFiles(files));
-    }
 
     /** Validate and convert in memory so input errors are reported before the workspace is written. */
     public List<PreparedUserFile> prepareUserFiles(List<UserFilePayload> files) {
@@ -146,84 +107,9 @@ public class RunUserFileService {
             String name = names.get(index);
             byte[] original = decodedFiles.get(index);
             prepared.add(new PreparedUserFile(name, original,
-                    writeEntriesFor(name, extensionOf(name), original, claimedStoredNames)));
+                    prepareEntries(name, extensionOf(name), original, claimedStoredNames)));
         }
         return List.copyOf(prepared);
-    }
-
-    public List<StoredUserFile> materializeUserFiles(Path runWorkspaceRoot, List<PreparedUserFile> files) {
-        return materializeUserFiles(runWorkspaceRoot, files, workspaceFs::writeFile);
-    }
-
-    public List<StoredUserFile> materializeRunInputs(Path runWorkspaceRoot, List<PreparedUserFile> files) {
-        return materializeUserFiles(runWorkspaceRoot, files, workspaceFs::writeAtomicFile);
-    }
-
-    private List<StoredUserFile> materializeUserFiles(Path runWorkspaceRoot, List<PreparedUserFile> files,
-            BiConsumer<Path, byte[]> write) {
-        if (files.isEmpty()) {
-            return List.of();
-        }
-        List<StoredUserFile> stored = new ArrayList<>(files.size());
-        Path userCtxDirectory = runWorkspaceRoot.resolve(".hgsdlc").resolve("user_ctx");
-        for (var file : files) {
-            List<String> manifestEntries = new ArrayList<>(file.entries.size());
-            for (WriteEntry entry : file.entries) {
-                write.accept(userCtxDirectory.resolve(entry.storedName()), entry.bytes());
-                manifestEntries.add(USER_CTX_PREFIX + entry.storedName());
-            }
-            stored.add(new StoredUserFile(manifestEntries, file.name, file.originalBytes.length,
-                    ChecksumUtil.sha256(file.originalBytes)));
-        }
-        return stored;
-    }
-
-    public List<UserFilePromptEntry> resolvePromptEntries(RunEntity run) {
-        List<String> entries = RunUserFileManifest.parseUserFileEntries(run.getContextFileManifestJson());
-        if (entries.isEmpty()) {
-            return List.of();
-        }
-        Path root = runWorkspacePaths.resolveRunWorkspaceRoot(run).toAbsolutePath().normalize();
-        long maxReadBytes = MAX_PROMPT_READ_BYTES + 1L;
-        List<UserFilePromptEntry> result = new ArrayList<>(entries.size());
-        long inlineBytesUsed = 0L;
-        boolean inlineBudgetExhausted = false;
-        for (String entry : entries) {
-            Path resolved = root.resolve(entry).normalize();
-            if (!resolved.startsWith(root)) {
-                continue;
-            }
-            String storedName = entry.substring(USER_CTX_PREFIX.length());
-            WorkspacePort.SecureReadResult file;
-            try {
-                file = workspacePort.readFileSecurely(root, resolved, maxReadBytes);
-            } catch (IOException ex) {
-                log.warn("Failed to read user file for prompt: {}", entry, ex);
-                result.add(new UserFilePromptEntry(displayUserName(storedName), entry, null, 0L, false));
-                continue;
-            }
-            // readFileSecurely is all-or-nothing: an over-cap read returns empty content — degrade to a REF line
-            if (file.size() > maxReadBytes) {
-                result.add(new UserFilePromptEntry(displayUserName(storedName), entry, null, file.size(), false));
-                continue;
-            }
-            String content = new String(file.content(), StandardCharsets.UTF_8);
-            boolean truncated = content.length() > MAX_INLINE_CHARS;
-            if (!inlineBudgetExhausted) {
-                String shown = truncateInlineChars(content);
-                long inlineBytes = shown.getBytes(StandardCharsets.UTF_8).length;
-                if (inlineBytesUsed + inlineBytes > MAX_INLINE_TOTAL_BYTES) {
-                    inlineBudgetExhausted = true;
-                } else {
-                    inlineBytesUsed += inlineBytes;
-                    result.add(new UserFilePromptEntry(
-                            displayUserName(storedName), entry, shown, file.size(), truncated));
-                    continue;
-                }
-            }
-            result.add(new UserFilePromptEntry(displayUserName(storedName), entry, null, file.size(), false));
-        }
-        return result;
     }
 
     private static void validateFileName(String name) {
@@ -248,10 +134,10 @@ public class RunUserFileService {
         return dotIndex < 0 ? "" : name.substring(dotIndex + 1).toLowerCase(Locale.ROOT);
     }
 
-    private static List<WriteEntry> writeEntriesFor(
+    private static List<PreparedEntry> prepareEntries(
             String name, String extension, byte[] decoded, Set<String> claimedStoredNames) {
         if (TEXT_EXTENSIONS.contains(extension)) {
-            WriteEntry entry = new WriteEntry(name, normalizedTextBytes(decoded, name));
+            PreparedEntry entry = new PreparedEntry(name, normalizedTextBytes(decoded, name));
             claimStoredName(entry.storedName(), claimedStoredNames, name);
             return List.of(entry);
         }
@@ -259,7 +145,7 @@ public class RunUserFileService {
             String markdown = wordMarkdown(name, extension, decoded);
             String storedName = baseOf(name, extension) + "." + extension + ".md";
             claimStoredName(storedName, claimedStoredNames, name);
-            return List.of(new WriteEntry(storedName, markdown.getBytes(StandardCharsets.UTF_8)));
+            return List.of(new PreparedEntry(storedName, markdown.getBytes(StandardCharsets.UTF_8)));
         }
         return spreadsheetEntries(name, extension, decoded, claimedStoredNames);
     }
@@ -279,7 +165,7 @@ public class RunUserFileService {
         }
     }
 
-    private static List<WriteEntry> spreadsheetEntries(
+    private static List<PreparedEntry> spreadsheetEntries(
             String name, String extension, byte[] decoded, Set<String> claimedStoredNames) {
         boolean zipContainer = "xlsx".equals(extension);
         if (zipContainer ? !OfficeTextExtractor.isZipDocument(decoded)
@@ -297,7 +183,7 @@ public class RunUserFileService {
         String base = baseOf(name, extension);
         // sanitized collisions inside one workbook get a ~N suffix; collisions across uploads are rejected
         Set<String> workbookClaims = new HashSet<>();
-        List<WriteEntry> entries = new ArrayList<>(sheets.size());
+        List<PreparedEntry> entries = new ArrayList<>(sheets.size());
         int ordinal = 0;
         for (Map.Entry<String, String> sheet : sheets.entrySet()) {
             ordinal++;
@@ -317,7 +203,7 @@ public class RunUserFileService {
                 attempt++;
                 candidate = part + "~" + attempt + "." + base + ".csv";
             }
-            entries.add(new WriteEntry(candidate, sheet.getValue().getBytes(StandardCharsets.UTF_8)));
+            entries.add(new PreparedEntry(candidate, sheet.getValue().getBytes(StandardCharsets.UTF_8)));
         }
         return entries;
     }
@@ -384,40 +270,12 @@ public class RunUserFileService {
         return text.replace("\r\n", "\n").getBytes(StandardCharsets.UTF_8);
     }
 
-    private static String truncateInlineChars(String text) {
-        if (text.length() <= MAX_INLINE_CHARS) {
-            return text;
-        }
-        int cut = MAX_INLINE_CHARS;
-        if (Character.isHighSurrogate(text.charAt(cut - 1))) {
-            cut--;
-        }
-        return text.substring(0, cut);
-    }
-
-    private static String displayUserName(String storedName) {
-        if (storedName.endsWith(".docx.txt")) {
-            // legacy extracts from pre-split manifests
-            return storedName.substring(0, storedName.length() - ".txt".length());
-        }
-        if (storedName.endsWith(".xlsx.csv")) {
-            // legacy extracts from pre-split manifests
-            return storedName.substring(0, storedName.length() - ".csv".length());
-        }
-        if (storedName.endsWith(".docx.md") || storedName.endsWith(".doc.md")) {
-            return storedName.substring(0, storedName.length() - ".md".length());
-        }
-        return storedName;
-    }
-
-    private record WriteEntry(String storedName, byte[] bytes) {}
-
     public static final class PreparedUserFile {
         private final String name;
         private final byte[] originalBytes;
-        private final List<WriteEntry> entries;
+        private final List<PreparedEntry> entries;
 
-        private PreparedUserFile(String name, byte[] originalBytes, List<WriteEntry> entries) {
+        private PreparedUserFile(String name, byte[] originalBytes, List<PreparedEntry> entries) {
             this.name = name;
             this.originalBytes = originalBytes;
             this.entries = List.copyOf(entries);
@@ -430,9 +288,27 @@ public class RunUserFileService {
         public byte[] originalBytes() {
             return originalBytes.clone();
         }
+
+        public List<PreparedEntry> entries() {
+            return entries;
+        }
     }
 
-    public record StoredUserFile(List<String> entries, String name, long sizeBytes, String sha256) {}
+    public static final class PreparedEntry {
+        private final String storedName;
+        private final byte[] bytes;
 
-    public record UserFilePromptEntry(String name, String path, String content, long sizeBytes, boolean truncated) {}
+        private PreparedEntry(String storedName, byte[] bytes) {
+            this.storedName = storedName;
+            this.bytes = bytes;
+        }
+
+        public String storedName() {
+            return storedName;
+        }
+
+        public byte[] bytes() {
+            return bytes.clone();
+        }
+    }
 }

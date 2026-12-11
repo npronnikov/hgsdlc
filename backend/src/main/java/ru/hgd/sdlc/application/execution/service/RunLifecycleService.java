@@ -103,6 +103,7 @@ public class RunLifecycleService {
     private final RuntimeRetryProperties runtimeRetryProperties;
     private final RunModelResolutionService runModelResolutionService;
     private final RunWorkspaceCleanupService runWorkspaceCleanupService;
+    private final RunUserFilePreparation runUserFilePreparation;
     private final RunUserFileService runUserFileService;
     private final WorkspacePort workspacePort;
     private final RunWorkflowLockService runWorkflowLockService;
@@ -348,7 +349,7 @@ public class RunLifecycleService {
         Supplier<Consumer<RunEntity>> lockWorkerCandidates = null;
         if (admission != null) {
             var insert = benchmarkOwner == null
-                    ? admission.prepareInsert(preflight, runUserFileService.prepareUserFiles(command.userFiles()))
+                    ? admission.prepareInsert(preflight, runUserFilePreparation.prepareUserFiles(command.userFiles()))
                     : admission.prepareBenchmarkInsert(preflight, benchmarkOwner);
             lockWorkerCandidates = withCatalogConfirmation(insert, confirmedCatalog);
         }
@@ -357,7 +358,8 @@ public class RunLifecycleService {
         Instant createdAt;
         try {
             if (admission == null) {
-                storedUserFiles = runUserFileService.storeUserFiles(runWorkspaceRoot, command.userFiles());
+                var preparedFiles = runUserFilePreparation.prepareUserFiles(command.userFiles());
+                storedUserFiles = runUserFileService.materializeUserFiles(runWorkspaceRoot, preparedFiles);
                 workspaceFs.createDirectories(runWorkspaceRoot);
             }
 

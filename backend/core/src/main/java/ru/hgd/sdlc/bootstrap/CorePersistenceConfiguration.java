@@ -26,6 +26,7 @@ import ru.hgd.sdlc.adapters.persistence.execution.DebugContinuationJpaRepository
 import ru.hgd.sdlc.adapters.persistence.execution.DebugContinuationRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.GateInstanceJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.GateInstanceRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.OwnedRunCreationRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.RunJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.RunRepositoryJpaRepository;
@@ -60,7 +61,8 @@ import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 @Configuration(proxyBeanMethods = false)
 @EntityScan(basePackages = "ru.hgd.sdlc.domain")
 @EnableJpaRepositories(basePackages = "ru.hgd.sdlc.adapters.persistence")
-@Import({WorkerSchemaRuntimeConfiguration.class, WorkerRegistryRepositoryImpl.class, RunWorkerQueueRepositoryImpl.class})
+@Import({WorkerSchemaRuntimeConfiguration.class, WorkerRegistryRepositoryImpl.class,
+        RunWorkerQueueRepositoryImpl.class, OwnedRunCreationRepositoryImpl.class})
 public class CorePersistenceConfiguration {
     @Bean
     public AuthSessionRepository authSessionRepository(AuthSessionJpaRepository authSessionRepository) {
