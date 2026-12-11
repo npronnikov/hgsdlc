@@ -28,6 +28,7 @@ import ru.hgd.sdlc.adapters.rest.settings.ScmProviderSettingsController;
 import ru.hgd.sdlc.adapters.rest.system.AppVersionController;
 import ru.hgd.sdlc.adapters.rest.team.AdminTeamController;
 import ru.hgd.sdlc.adapters.rest.team.TeamController;
+import ru.hgd.sdlc.adapters.rest.webhook.WebhookController;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeDefaults;
 import ru.hgd.sdlc.application.benchmark.BenchmarkReportQueries;
 import ru.hgd.sdlc.application.assistant.service.AssistantModelCatalog;
@@ -108,7 +109,7 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
         ApiExternalGateCallbackConfiguration.class, ApiExternalAdapterConfiguration.class,
         ApiDebugContinuationConfiguration.class, ApiGateConversationRoutesConfiguration.class, ApiTakeoverConfiguration.class,
         ApiServerStateConfiguration.class, ApiRuntimeSettingsConfiguration.class,
-        WorkerHttpProtocolConfiguration.class, WorkerObservabilityHttpConfiguration.class,
+        WorkerHttpProtocolConfiguration.class, WorkerObservabilityHttpConfiguration.class, WebhookController.class,
         OwnedRunAdmissionConfiguration.class, OwnedRunStopService.class, RunWorkerApplicationService.class,
         ApiWorkerModelCatalogConfiguration.class, RunCreationConfiguration.class, ApiRunCreationConfiguration.class,
         ApiRunPreflightConfiguration.class, ApiRunReadConfiguration.class, ApiRunPurgeConfiguration.class, WorkerFailureSnapshotClient.class,

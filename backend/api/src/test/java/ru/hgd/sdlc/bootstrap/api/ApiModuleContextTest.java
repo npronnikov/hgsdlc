@@ -31,6 +31,7 @@ import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
+import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 import ru.hgd.sdlc.bootstrap.ApiApplication;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
@@ -47,6 +48,8 @@ import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
 import ru.hgd.sdlc.domain.project.ProjectStatus;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
+import ru.hgd.sdlc.domain.webhook.OutboundHookRecordEntity;
+import ru.hgd.sdlc.domain.webhook.WebhookEvent;
 
 import javax.sql.DataSource;
 import java.net.InetSocketAddress;
@@ -258,6 +261,7 @@ class ApiModuleContextTest {
                     .status(RunStatus.CREATED).flowCanonicalName("flow@1.0").targetBranch("main")
                     .flowSnapshotJson("{}").currentNodeId("complete").featureRequest("Run a check")
                     .createdBy("role_test_admin").createdAt(Instant.now()).build(), workerId));
+            assertOutboundWebhooks(context, http, mapper, base, headers, teamMember, projectId, runId);
             var detail = http.exchange(base + "/api/runs/" + runId, HttpMethod.GET,
                     new HttpEntity<>(headers), String.class);
             assertThat(detail.getStatusCode()).as("Run detail response %s", detail.getBody()).isEqualTo(HttpStatus.OK);
@@ -567,6 +571,49 @@ class ApiModuleContextTest {
         assertThat(http.exchange(base + "/api/admin/users", HttpMethod.GET, new HttpEntity<>(member), String.class)
                 .getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
         return member;
+    }
+
+    private static void assertOutboundWebhooks(ApplicationContext context, TestRestTemplate http, ObjectMapper mapper,
+            String base, HttpHeaders admin, HttpHeaders teamMember, UUID projectId, UUID runId) throws Exception {
+        String projectPath = base + "/api/projects/" + projectId + "/webhooks";
+        String settingsPath = projectPath + "/settings";
+        var initial = http.exchange(settingsPath, HttpMethod.GET, new HttpEntity<>(admin), String.class);
+        assertThat(initial.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(initial.getBody()).at("/data/outbound_enabled").asBoolean()).isFalse();
+        var enabled = http.exchange(settingsPath, HttpMethod.PUT,
+                new HttpEntity<>("{\"outbound_enabled\":true}", admin), String.class);
+        assertThat(enabled.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(enabled.getBody()).at("/data/outbound_enabled").asBoolean()).isTrue();
+        assertThat(http.exchange(settingsPath, HttpMethod.GET, new HttpEntity<>(teamMember), String.class)
+                .getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+
+        String hooksPath = projectPath + "/outbound";
+        var created = http.postForEntity(hooksPath, new HttpEntity<>("""
+                {"name":"role-check","display_name":"Role check","url":"https://hooks.example.invalid/events",
+                 "method":"POST","event":"RUN_COMPLETED","header_name":"X-Test-Key","token":"fixture-token"}
+                """, admin), String.class);
+        assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        UUID hook = UUID.fromString(mapper.readTree(created.getBody()).at("/data/id").asText());
+        var hooks = http.exchange(hooksPath, HttpMethod.GET, new HttpEntity<>(admin), String.class);
+        assertThat(hooks.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var hookResponse = mapper.readTree(hooks.getBody()).at("/data/0");
+        assertThat(hookResponse.path("id").asText()).isEqualTo(hook.toString());
+        assertThat(hookResponse.path("token_masked").asBoolean()).isTrue();
+        assertThat(hookResponse.has("token")).isFalse();
+
+        context.getBean(WebhookRepository.class).saveOutboundHookRecord(OutboundHookRecordEntity.builder()
+                .id(UUID.randomUUID()).runId(runId).hookId(hook).event(WebhookEvent.RUN_COMPLETED)
+                .payloadJson("{\"phase\":\"completed\"}").httpStatus(204).firedAt(Instant.now()).build());
+        var records = http.exchange(base + "/api/runs/" + runId + "/outbound-records", HttpMethod.GET,
+                new HttpEntity<>(admin), String.class);
+        assertThat(records.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var record = mapper.readTree(records.getBody()).at("/data/0");
+        assertThat(record.path("hook_name").asText()).isEqualTo("role-check");
+        assertThat(record.path("http_status").asInt()).isEqualTo(204);
+        assertThat(record.at("/payload/phase").asText()).isEqualTo("completed");
+        assertThat(http.exchange(settingsPath, HttpMethod.PUT,
+                new HttpEntity<>("{\"outbound_enabled\":false}", admin), String.class).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
     }
 
     private static void assertBenchmarkReads(ApplicationContext context, TestRestTemplate http, ObjectMapper mapper,
