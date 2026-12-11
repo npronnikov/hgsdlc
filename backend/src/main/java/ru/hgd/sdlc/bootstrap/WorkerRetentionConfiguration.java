@@ -21,7 +21,7 @@ import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
 
 @Configuration(proxyBeanMethods = false)
-@Conditional({WorkerExecutionMode.V2Schema.class, WorkerRuntimeConfiguration.RuntimeRole.class})
+@Conditional({WorkerExecutionMode.V2Schema.class, RuntimeRole.class})
 class WorkerRetentionConfiguration {
     @Bean
     OwnedRunWorkspaceRetention ownedRunWorkspaceRetention(WorkerRegistrationSession registration,

@@ -8,14 +8,11 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.convert.DurationStyle;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Condition;
-import org.springframework.context.annotation.ConditionContext;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.core.env.Environment;
-import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.scheduling.config.ScheduledTaskRegistrar;
 import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkShutdownRepository;
@@ -59,7 +56,7 @@ import java.util.concurrent.TimeUnit;
 
 
 @Configuration(proxyBeanMethods = false)
-@Conditional({WorkerExecutionMode.Managed.class, WorkerRuntimeConfiguration.RuntimeRole.class})
+@Conditional({WorkerExecutionMode.Managed.class, RuntimeRole.class})
 @Import(OwnedRunStopService.class)
 class WorkerRuntimeConfiguration {
     @Value("${runtime.external-gate.dispatch-interval-ms:5000}")
@@ -176,13 +173,6 @@ class WorkerRuntimeConfiguration {
     WorkerSettingsPolling workerSettingsPolling(WorkerRuntimeLifecycle lifecycle, SystemSettingStore settings,
             @Value("${hgsdlc.worker.settings-poll-interval:60s}") String pollInterval) {
         return new WorkerSettingsPolling(lifecycle::refreshSettings, settings, pollInterval);
-    }
-
-    static final class RuntimeRole implements Condition {
-        @Override
-        public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
-            return ApplicationRole.read(context.getEnvironment()) != ApplicationRole.API;
-        }
     }
 
     record WorkerControlExecutor(ExecutorService executor) implements AutoCloseable {

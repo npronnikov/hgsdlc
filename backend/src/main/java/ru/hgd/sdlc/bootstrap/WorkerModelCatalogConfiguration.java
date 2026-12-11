@@ -49,7 +49,7 @@ class WorkerModelCatalogConfiguration {
     }
 
     @Bean
-    @Conditional(WorkerRuntimeConfiguration.RuntimeRole.class)
+    @Conditional(RuntimeRole.class)
     WorkerModelDiscovery workerModelDiscovery(WorkerRegistrationSession session, SystemSettingStore settings,
             ExecutionModelProfiles profiles, WorkerModelCatalogStore store,
             ObjectProvider<AcpCodingAgentModelCatalogAdapter> adapters, AcpProcessLauncher launcher,

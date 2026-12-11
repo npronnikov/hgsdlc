@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.bootstrap;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import ru.hgd.sdlc.adapters.plugin.agent.ClaudeCodingAgentStrategy;
@@ -11,10 +10,8 @@ import ru.hgd.sdlc.adapters.plugin.agent.QwenCodingAgentStrategy;
 import ru.hgd.sdlc.adapters.plugin.executor.*;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultDiskSpaceAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultIdentityAdapter;
-import ru.hgd.sdlc.adapters.plugin.shared.DefaultProcessExecutionAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultSystemMetricsAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
-import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.SystemClockAdapter;
 import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
 import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
@@ -23,7 +20,6 @@ import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
 import ru.hgd.sdlc.application.shared.port.out.IdentityPort;
-import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.shared.port.out.SystemMetricsPort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 
@@ -52,12 +48,6 @@ public class PluginAdaptersConfig {
     @Bean
     public SystemMetricsPort systemMetricsPort() {
         return new DefaultSystemMetricsAdapter();
-    }
-
-    @Bean
-    public ProcessExecutionPort processExecutionPort(ExecutionRunRepository executionRunRepository,
-            ObjectProvider<WorkerRunProcesses> workerProcesses) {
-        return new DefaultProcessExecutionAdapter(executionRunRepository, workerProcesses.getIfAvailable());
     }
 
     @Bean

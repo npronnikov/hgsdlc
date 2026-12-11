@@ -33,8 +33,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
 @Configuration(proxyBeanMethods = false)
-@Conditional(WorkerRuntimeConfiguration.RuntimeRole.class)
-class WorkerProcessConfiguration {
+@Conditional(RuntimeRole.class)
+public class WorkerProcessConfiguration {
     private static final Set<WorkerWorkspaceLease> JVM_LEASES = ConcurrentHashMap.newKeySet();
 
     @Bean

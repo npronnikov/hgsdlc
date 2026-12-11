@@ -13,7 +13,7 @@ import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 
 @Configuration(proxyBeanMethods = false)
-@Conditional({WorkerExecutionMode.V2Schema.class, WorkerRuntimeConfiguration.RuntimeRole.class})
+@Conditional({WorkerExecutionMode.V2Schema.class, RuntimeRole.class})
 class WorkerBenchmarkReportConfiguration {
     @Bean
     WorkerScheduleLeadership workerScheduleLeadership(WorkerRegistrationSession session, WorkerRegistryRepository registry,

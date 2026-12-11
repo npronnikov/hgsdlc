@@ -15,7 +15,7 @@ import ru.hgd.sdlc.application.settings.CatalogMirrorAccess;
 import ru.hgd.sdlc.bootstrap.WorkerProcessConfiguration.WorkerProcessResources;
 
 @Configuration(proxyBeanMethods = false)
-@Conditional({WorkerExecutionMode.V2Schema.class, WorkerRuntimeConfiguration.RuntimeRole.class})
+@Conditional({WorkerExecutionMode.V2Schema.class, RuntimeRole.class})
 class WorkerWorkspaceCleanupConfiguration {
     @Bean
     @ConditionalOnProperty(name = "hgsdlc.worker.cleanup-enabled", havingValue = "true", matchIfMissing = true)

@@ -128,44 +128,56 @@ jobs:
             AcpRuntimeAdapterTest
             AcpCodingAgentModelCatalogAdapterTest
             'AssistantAcpSessionStore*Test'
-            DefaultProcessExecutionAdapterTest
             RecoveryCleanupIntegrationTest
             ManagedProcessControllerTest
             WorkerRunStartAdmissionTest
-            PreviousWriterFenceTest
             RunActivityRegistryQuarantineTest
             WorkerRecycleTest
             WorkerRuntimeFenceLifecycleTest
             LinuxSubreaperProcessLauncherTest
             OwnedLinuxSupervisorStopPostgresTest
           )
+          worker_classes=(
+            DefaultProcessExecutionAdapterTest
+            PreviousWriterFenceTest
+          )
           filters=()
           for test_class in "${classes[@]}"; do
             filters+=(--tests "*$test_class")
           done
-          ./gradlew :test --rerun -PskipFrontend=true --no-daemon --stacktrace --build-cache \
+          worker_filters=()
+          for test_class in "${worker_classes[@]}"; do
+            worker_filters+=(--tests "*$test_class")
+          done
+          ./gradlew -PskipFrontend=true --no-daemon --stacktrace --build-cache \
             -Dhgsdlc.process-supervisor.path="$HGSDLC_TEST_SUPERVISOR_BINARY" \
             -Dhgsdlc.test.native-postgres.url="jdbc:postgresql://127.0.0.1:$pg_port/s7" \
-            -Dhgsdlc.test.native-postgres.username=s7 "${filters[@]}"
+            -Dhgsdlc.test.native-postgres.username=s7 \
+            :test --rerun "${filters[@]}" :worker:test --rerun "${worker_filters[@]}"
 
-          python3 - "${classes[@]}" <<'PY'
+          python3 - "${classes[@]}" -- "${worker_classes[@]}" <<'PY'
           import sys
           from pathlib import Path
           from xml.etree import ElementTree
 
-          results = Path('build/test-results/test')
+          separator = sys.argv.index('--')
+          suites = (
+              (Path('build/test-results/test'), sys.argv[1:separator]),
+              (Path('worker/build/test-results/test'), sys.argv[separator + 1:]),
+          )
           executed = 0
-          for test_class in sys.argv[1:]:
-              reports = sorted(results.glob(f'TEST-*.{test_class}.xml'))
-              if not reports:
-                  sys.exit(f'No test report for {test_class}')
-              for report in reports:
-                  suite = ElementTree.parse(report).getroot()
-                  tests = int(suite.attrib['tests'])
-                  skipped = int(suite.attrib['skipped'])
-                  if tests == 0 or skipped:
-                      sys.exit(f'{report.name}: {tests} tests, {skipped} skipped')
-                  executed += tests
+          for results, classes in suites:
+              for test_class in classes:
+                  reports = sorted(results.glob(f'TEST-*.{test_class}.xml'))
+                  if not reports:
+                      sys.exit(f'No test report for {test_class} in {results}')
+                  for report in reports:
+                      suite = ElementTree.parse(report).getroot()
+                      tests = int(suite.attrib['tests'])
+                      skipped = int(suite.attrib['skipped'])
+                      if tests == 0 or skipped:
+                          sys.exit(f'{report.name}: {tests} tests, {skipped} skipped')
+                      executed += tests
           print(f'Linux supervisor gate: {executed} Java tests, 0 skipped')
           PY
 
