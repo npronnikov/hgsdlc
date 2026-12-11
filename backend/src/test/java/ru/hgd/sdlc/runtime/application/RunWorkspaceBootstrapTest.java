@@ -17,7 +17,7 @@ import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkBranchService;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -40,17 +40,17 @@ class RunWorkspaceBootstrapTest {
     @Test
     void bootstrapDoesNotMaterializeCodexSettingsJsonBeforeAiNodeExecution() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
-        Mockito.when(settingsService.isRuntimeAgentSettingsJsonEnabled("codex")).thenReturn(true);
-        Mockito.when(settingsService.getRuntimeAgentSettingsJson("codex")).thenReturn("{\n  \"env\": {}\n}\n");
+        AgentWorkspaceSettings agentSettings = Mockito.mock(AgentWorkspaceSettings.class);
+        Mockito.when(agentSettings.isRuntimeAgentSettingsJsonEnabled("codex")).thenReturn(true);
+        Mockito.when(agentSettings.getRuntimeAgentSettingsJson("codex")).thenReturn("{\n  \"env\": {}\n}\n");
 
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
-        RunWorkspacePaths runWorkspacePaths = new RunWorkspacePaths(settingsService, workspaceFs);
+        RunWorkspacePaths runWorkspacePaths = new RunWorkspacePaths(tempDir::toString, workspaceFs);
         RunRepositoryWorkspaceService runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
 
         RunWorkspaceBootstrap bootstrap = new RunWorkspaceBootstrap(
                 Mockito.mock(WorkBranchService.class),
-                settingsService,
+                agentSettings,
                 workspaceFs,
                 workspacePort,
                 Mockito.mock(ProjectRepository.class),
@@ -93,22 +93,22 @@ class RunWorkspaceBootstrapTest {
     @Test
     void materializeAgentSettingsJsonWritesOpenCodeProjectConfig() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
-        Mockito.when(settingsService.isRuntimeAgentSettingsJsonEnabled("opencode")).thenReturn(true);
-        Mockito.when(settingsService.getRuntimeAgentSettingsJson("opencode")).thenReturn("{\n  \"$schema\": \"https://opencode.ai/config.json\"\n}\n");
+        AgentWorkspaceSettings agentSettings = Mockito.mock(AgentWorkspaceSettings.class);
+        Mockito.when(agentSettings.isRuntimeAgentSettingsJsonEnabled("opencode")).thenReturn(true);
+        Mockito.when(agentSettings.getRuntimeAgentSettingsJson("opencode")).thenReturn("{\n  \"$schema\": \"https://opencode.ai/config.json\"\n}\n");
         AuditTxService auditTxService = Mockito.mock(AuditTxService.class);
 
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
         RunWorkspaceBootstrap bootstrap = new RunWorkspaceBootstrap(
                 Mockito.mock(WorkBranchService.class),
-                settingsService,
+                agentSettings,
                 workspaceFs,
                 workspacePort,
                 Mockito.mock(ProjectRepository.class),
                 auditTxService,
                 new JsonPayloads(new ObjectMapper()),
                 new ObjectMapper(),
-                new RunWorkspacePaths(settingsService, workspaceFs),
+                new RunWorkspacePaths(tempDir::toString, workspaceFs),
                 Mockito.mock(RunRepositoryWorkspaceService.class),
                 Mockito.mock(RunRepositoryRepository.class),
                 new RepositoryRulesBootstrapSection()
@@ -141,19 +141,19 @@ class RunWorkspaceBootstrapTest {
     @Test
     void checkoutBootstrapDoesNotTransitionWorkspaceIntoAgentRuntimeView() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
-        Mockito.when(settingsService.isRuntimeAgentSettingsJsonEnabled("qwen")).thenReturn(true);
-        Mockito.when(settingsService.getRuntimeAgentSettingsJson("qwen")).thenReturn("{\"mode\":\"runtime\"}\n");
+        AgentWorkspaceSettings agentSettings = Mockito.mock(AgentWorkspaceSettings.class);
+        Mockito.when(agentSettings.isRuntimeAgentSettingsJsonEnabled("qwen")).thenReturn(true);
+        Mockito.when(agentSettings.getRuntimeAgentSettingsJson("qwen")).thenReturn("{\"mode\":\"runtime\"}\n");
 
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
-        RunWorkspacePaths runWorkspacePaths = new RunWorkspacePaths(settingsService, workspaceFs);
+        RunWorkspacePaths runWorkspacePaths = new RunWorkspacePaths(tempDir::toString, workspaceFs);
         WorkBranchService workBranchService = Mockito.mock(WorkBranchService.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         RunRepositoryRepository runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
         RunRepositoryWorkspaceService runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
         RunWorkspaceBootstrap bootstrap = new RunWorkspaceBootstrap(
                 workBranchService,
-                settingsService,
+                agentSettings,
                 workspaceFs,
                 workspacePort,
                 projectRepository,
@@ -224,11 +224,11 @@ class RunWorkspaceBootstrapTest {
     @Test
     void bootstrapChecksOutEveryRunRepositoryUnderAliasFolderAndAuditsOneOperation() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
-        Mockito.when(settingsService.getRuntimeCodingAgent()).thenReturn("qwen");
+        AgentWorkspaceSettings agentSettings = Mockito.mock(AgentWorkspaceSettings.class);
+        Mockito.when(agentSettings.getRuntimeCodingAgent()).thenReturn("qwen");
 
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
-        RunWorkspacePaths runWorkspacePaths = new RunWorkspacePaths(settingsService, workspaceFs);
+        RunWorkspacePaths runWorkspacePaths = new RunWorkspacePaths(tempDir::toString, workspaceFs);
         WorkBranchService workBranchService = Mockito.mock(WorkBranchService.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         AuditTxService auditTxService = Mockito.mock(AuditTxService.class);
@@ -236,7 +236,7 @@ class RunWorkspaceBootstrapTest {
         RunRepositoryRepository runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
         RunWorkspaceBootstrap bootstrap = new RunWorkspaceBootstrap(
                 workBranchService,
-                settingsService,
+                agentSettings,
                 workspaceFs,
                 workspacePort,
                 projectRepository,
@@ -324,19 +324,19 @@ class RunWorkspaceBootstrapTest {
     @Test
     void bootstrapWritesUserCtxEntriesToContextManifestAndKeepsFilesOnReentry() throws Exception {
         WorkspacePort workspacePort = new DefaultWorkspaceAdapter();
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        AgentWorkspaceSettings agentSettings = Mockito.mock(AgentWorkspaceSettings.class);
         WorkspaceFs workspaceFs = new WorkspaceFs(workspacePort);
         RunRepositoryWorkspaceService runRepositoryWorkspaceService = Mockito.mock(RunRepositoryWorkspaceService.class);
         RunWorkspaceBootstrap bootstrap = new RunWorkspaceBootstrap(
                 Mockito.mock(WorkBranchService.class),
-                settingsService,
+                agentSettings,
                 workspaceFs,
                 workspacePort,
                 Mockito.mock(ProjectRepository.class),
                 Mockito.mock(AuditTxService.class),
                 new JsonPayloads(new ObjectMapper()),
                 new ObjectMapper(),
-                new RunWorkspacePaths(settingsService, workspaceFs),
+                new RunWorkspacePaths(tempDir::toString, workspaceFs),
                 runRepositoryWorkspaceService,
                 Mockito.mock(RunRepositoryRepository.class),
                 new RepositoryRulesBootstrapSection()

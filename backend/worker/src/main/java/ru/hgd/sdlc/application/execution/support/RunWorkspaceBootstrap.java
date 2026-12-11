@@ -9,7 +9,7 @@ import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -40,7 +40,7 @@ public class RunWorkspaceBootstrap {
     private static final String READY_MANIFEST = ".hgsdlc/workspace-ready.json";
 
     private final WorkBranchService workBranchService;
-    private final SettingsService settingsService;
+    private final AgentWorkspaceSettings agentSettings;
     private final WorkspaceFs workspaceFs;
     private final WorkspacePort workspacePort;
     private final ProjectRepository projectRepository;
@@ -54,7 +54,7 @@ public class RunWorkspaceBootstrap {
 
     public RunWorkspaceBootstrap(
             WorkBranchService workBranchService,
-            SettingsService settingsService,
+            AgentWorkspaceSettings agentSettings,
             WorkspaceFs workspaceFs,
             WorkspacePort workspacePort,
             ProjectRepository projectRepository,
@@ -67,7 +67,7 @@ public class RunWorkspaceBootstrap {
             RepositoryRulesBootstrapSection repositoryRulesBootstrapSection
     ) {
         this.workBranchService = workBranchService;
-        this.settingsService = settingsService;
+        this.agentSettings = agentSettings;
         this.workspaceFs = workspaceFs;
         this.workspacePort = workspacePort;
         this.projectRepository = projectRepository;
@@ -387,10 +387,10 @@ public class RunWorkspaceBootstrap {
         if (!CodingAgents.isSupported(codingAgent)) {
             return null;
         }
-        if (!settingsService.isRuntimeAgentSettingsJsonEnabled(codingAgent)) {
+        if (!agentSettings.isRuntimeAgentSettingsJsonEnabled(codingAgent)) {
             return null;
         }
-        String settingsJson = settingsService.getRuntimeAgentSettingsJson(codingAgent);
+        String settingsJson = agentSettings.getRuntimeAgentSettingsJson(codingAgent);
         Path settingsJsonPath = CodingAgents.agentSettingsPath(projectRoot, codingAgent);
         workspaceFs.createDirectories(settingsJsonPath.getParent());
         write.accept(settingsJsonPath, settingsJson.getBytes(StandardCharsets.UTF_8));
@@ -469,7 +469,7 @@ public class RunWorkspaceBootstrap {
                     ".hgsdlc/nodes/**/step-summary.json",
                     ".qwen/", ".gigacode/", ".claude/", ".codex/", ".opencode/", ".cursor/"
             ));
-            String runtimeAgent = TextUtil.normalize(TextUtil.trimToNull(settingsService.getRuntimeCodingAgent()));
+            String runtimeAgent = TextUtil.normalize(TextUtil.trimToNull(agentSettings.getRuntimeCodingAgent()));
             if (runtimeAgent != null && runtimeAgent.matches("[a-z0-9_-]+")) {
                 managedPatterns.add("." + runtimeAgent + "/");
             }
@@ -523,7 +523,7 @@ public class RunWorkspaceBootstrap {
             } catch (Exception ignored) {
             }
         }
-        String runtimeCodingAgent = TextUtil.normalize(settingsService.getRuntimeCodingAgent());
+        String runtimeCodingAgent = TextUtil.normalize(agentSettings.getRuntimeCodingAgent());
         if (!runtimeCodingAgent.isBlank()) {
             return runtimeCodingAgent;
         }

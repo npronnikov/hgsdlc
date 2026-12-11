@@ -8,7 +8,7 @@ import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
-import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.RunEntity;
@@ -35,7 +35,7 @@ public class WorkBranchService {
     private final AuditTxService auditTxService;
     private final JsonPayloads jsonPayloads;
     private final ProjectRepository projectRepository;
-    private final ScmProviderConfigService scmProviderConfigService;
+    private final ScmProviderConfigReader scmProviderConfigReader;
     private final ScmGitAuthService scmGitAuthService;
 
     public CommandResult runGitCheckout(RunEntity run, Path projectRoot) {
@@ -479,7 +479,7 @@ public class WorkBranchService {
         }
         return projectRepository.findById(run.getProjectId())
                 .map(Project::getScmProviderId)
-                .map(scmProviderConfigService::getRequired)
+                .map(scmProviderConfigReader::getRequired)
                 .orElse(null);
     }
 

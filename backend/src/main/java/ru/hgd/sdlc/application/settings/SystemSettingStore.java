@@ -24,7 +24,6 @@ public class SystemSettingStore implements ServerMetricSettings {
     public static final String EXECUTION_PROFILES_KEY = ExecutionModelProfiles.SETTING_KEY;
 
     private static final String DEFAULT_WORKSPACE_ROOT = "/tmp/workspace";
-    private static final String DEFAULT_CODING_AGENT = "qwen";
     private static final int DEFAULT_AI_TIMEOUT_SECONDS = 900;
     private static final int DEFAULT_ACP_MAX_LIVE_PROCESSES = 4;
     private static final int DEFAULT_ASSISTANT_MAX_SESSIONS = 2;
@@ -42,6 +41,7 @@ public class SystemSettingStore implements ServerMetricSettings {
     private final SettingsRepository repository;
     private final SettingsNormalizer normalizer;
     private final AgentTemplateLoader agentTemplateLoader;
+    private final AgentWorkspaceSettings agentWorkspaceSettings;
 
     @Autowired
     private ApplicationEventPublisher eventPublisher;
@@ -66,11 +66,7 @@ public class SystemSettingStore implements ServerMetricSettings {
     }
 
     public String getRuntimeCodingAgent() {
-        return repository.findById(SettingsService.CODING_AGENT_KEY)
-                .map(SystemSetting::getSettingValue)
-                .filter(value -> !value.isBlank())
-                .map(normalizer::normalizeCodingAgent)
-                .orElse(DEFAULT_CODING_AGENT);
+        return agentWorkspaceSettings.getRuntimeCodingAgent();
     }
 
     public Optional<SystemSetting> getRuntimeCodingAgentSetting() {
@@ -91,13 +87,7 @@ public class SystemSettingStore implements ServerMetricSettings {
     }
 
     public boolean isRuntimeAgentSettingsJsonEnabled(String codingAgent) {
-        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
-        return repository.findById(agentTemplateLoader.agentSettingsJsonEnabledKey(normalizedAgent))
-                .map(SystemSetting::getSettingValue)
-                .map(String::trim)
-                .filter(value -> !value.isBlank())
-                .map(Boolean::parseBoolean)
-                .orElse(false);
+        return agentWorkspaceSettings.isRuntimeAgentSettingsJsonEnabled(codingAgent);
     }
 
     public Optional<SystemSetting> getRuntimeAgentSettingsJsonEnabledSetting(String codingAgent) {
@@ -109,10 +99,7 @@ public class SystemSettingStore implements ServerMetricSettings {
     }
 
     public String getRuntimeAgentSettingsJson(String codingAgent) {
-        String normalizedAgent = normalizer.normalizeCodingAgent(codingAgent);
-        return repository.findById(agentTemplateLoader.agentSettingsJsonKey(normalizedAgent))
-                .map(SystemSetting::getSettingValue)
-                .orElse("");
+        return agentWorkspaceSettings.getRuntimeAgentSettingsJson(codingAgent);
     }
 
     public Optional<SystemSetting> getRuntimeAgentSettingsJsonSetting(String codingAgent) {

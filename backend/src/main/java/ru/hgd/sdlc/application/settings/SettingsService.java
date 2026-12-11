@@ -26,11 +26,11 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         GateConversationTimeoutSettings {
 
     public static final String WORKSPACE_ROOT_KEY = "runtime.workspace_root";
-    public static final String CODING_AGENT_KEY = "runtime.coding_agent";
+    public static final String CODING_AGENT_KEY = AgentWorkspaceSettings.CODING_AGENT_KEY;
     public static final String DEFAULT_CODING_MODEL_KEY = WorkerExecutionSettings.DEFAULT_CODING_MODEL_KEY;
-    public static final String AGENT_LAUNCH_COMMAND_KEY_PREFIX = "runtime.agent_launch_command.";
-    public static final String AGENT_SETTINGS_JSON_KEY_PREFIX = "runtime.agent_settings_json.";
-    public static final String AGENT_SETTINGS_JSON_ENABLED_KEY_PREFIX = "runtime.agent_settings_json_enabled.";
+    public static final String AGENT_LAUNCH_COMMAND_KEY_PREFIX = AgentTemplateLoader.AGENT_LAUNCH_COMMAND_KEY_PREFIX;
+    public static final String AGENT_SETTINGS_JSON_KEY_PREFIX = AgentTemplateLoader.AGENT_SETTINGS_JSON_KEY_PREFIX;
+    public static final String AGENT_SETTINGS_JSON_ENABLED_KEY_PREFIX = AgentTemplateLoader.AGENT_SETTINGS_JSON_ENABLED_KEY_PREFIX;
     public static final String AGENT_LOGIN_SHELL_ENABLED_KEY = "runtime.agent_login_shell_enabled";
     public static final String AI_TIMEOUT_SECONDS_KEY = "runtime.ai_timeout_seconds";
     public static final String ACP_IDLE_TIMEOUT_SECONDS_KEY = "runtime.acp_idle_timeout_seconds";

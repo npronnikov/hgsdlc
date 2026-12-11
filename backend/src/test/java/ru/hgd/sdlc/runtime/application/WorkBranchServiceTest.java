@@ -18,7 +18,7 @@ import ru.hgd.sdlc.application.execution.support.WorkBranchService;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
-import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
@@ -169,7 +169,7 @@ class WorkBranchServiceTest {
                 Mockito.mock(AuditTxService.class),
                 new JsonPayloads(new ObjectMapper()),
                 Mockito.mock(ProjectRepository.class),
-                Mockito.mock(ScmProviderConfigService.class),
+                Mockito.mock(ScmProviderConfigReader.class),
                 new ScmGitAuthService()
         );
     }
