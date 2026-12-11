@@ -8,6 +8,8 @@ import java.util.OptionalLong;
 import java.util.function.Function;
 
 public record WorkerExecutionSettings(Function<String, Optional<SystemSetting>> settings) {
+    public static final String WORKSPACE_ROOT_KEY = "runtime.workspace_root";
+    public static final String CATALOG_REPO_URL_KEY = "catalog.repo_url";
     public static final String PROMPT_LANGUAGE_KEY = "runtime.prompt_language";
     public static final String AI_TIMEOUT_SECONDS_KEY = "runtime.ai_timeout_seconds";
     public static final String PROFILES_KEY = "_internal.execution_profiles";
@@ -21,6 +23,18 @@ public record WorkerExecutionSettings(Function<String, Optional<SystemSetting>> 
                 .filter(value -> !value.isBlank())
                 .map(TextUtil::trimToNull)
                 .orElse(null);
+    }
+
+    public String workspaceRoot() {
+        return text(WORKSPACE_ROOT_KEY, "/tmp/workspace");
+    }
+
+    public String catalogRepoUrl() {
+        return text(CATALOG_REPO_URL_KEY, "");
+    }
+
+    private String text(String key, String fallback) {
+        return settings.apply(key).map(SystemSetting::getSettingValue).filter(value -> !value.isBlank()).orElse(fallback);
     }
 
     public String promptLanguage(SettingsNormalizer normalizer) {

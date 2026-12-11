@@ -44,6 +44,14 @@ class WorkerModuleContextTest {
     }
 
     @Test
+    void codingAgentStrategiesAndRunSkillsAreOnTheWorkerClasspath() {
+        var loader = WorkerModuleContextTest.class.getClassLoader();
+        assertThat(loader.getResource("ru/hgd/sdlc/adapters/plugin/agent/CodexCodingAgentStrategy.class")).isNotNull();
+        assertThat(loader.getResource("assistant/skills/run.md")).isNotNull();
+        assertThat(loader.getResource("assistant/skills/run-node-error-codes.md")).isNotNull();
+    }
+
+    @Test
     void workerClasspathOmitsThePublicRuntimeController() {
         var loader = WorkerModuleContextTest.class.getClassLoader();
         assertThat(loader.getResource("ru/hgd/sdlc/domain/execution/RunEntity.class")).isNotNull();

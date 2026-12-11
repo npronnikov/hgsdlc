@@ -15,6 +15,7 @@ import ru.hgd.sdlc.application.settings.query.GetRuntimeAgentCommandQuery;
 import ru.hgd.sdlc.application.settings.query.GetRuntimeSettingsQuery;
 import ru.hgd.sdlc.application.settings.query.ListPublishModesQuery;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
+import ru.hgd.sdlc.application.settings.port.out.CatalogSourceSettings;
 import ru.hgd.sdlc.application.settings.port.out.PromptLanguageSettings;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
@@ -26,9 +27,9 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class SettingsService implements SettingsQueryUseCase, SettingsCommandUseCase, WorkspaceRootProvider,
-        GateConversationTimeoutSettings, AcpProcessSettings, RunGitIdentitySettings, PromptLanguageSettings {
+        GateConversationTimeoutSettings, AcpProcessSettings, RunGitIdentitySettings, PromptLanguageSettings, CatalogSourceSettings {
 
-    public static final String WORKSPACE_ROOT_KEY = "runtime.workspace_root";
+    public static final String WORKSPACE_ROOT_KEY = WorkerExecutionSettings.WORKSPACE_ROOT_KEY;
     public static final String CODING_AGENT_KEY = AgentWorkspaceSettings.CODING_AGENT_KEY;
     public static final String DEFAULT_CODING_MODEL_KEY = WorkerExecutionSettings.DEFAULT_CODING_MODEL_KEY;
     public static final String AGENT_LAUNCH_COMMAND_KEY_PREFIX = AgentTemplateLoader.AGENT_LAUNCH_COMMAND_KEY_PREFIX;
@@ -53,7 +54,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String ALLOW_PARALLEL_RUNS_KEY = RunParallelismSetting.KEY;
     public static final String PROMPT_LANGUAGE_KEY = WorkerExecutionSettings.PROMPT_LANGUAGE_KEY;
     public static final String BENCH_JUDGE_FLOW_KEY = "bench.judge.flow";
-    public static final String CATALOG_REPO_URL_KEY = "catalog.repo_url";
+    public static final String CATALOG_REPO_URL_KEY = WorkerExecutionSettings.CATALOG_REPO_URL_KEY;
     public static final String CATALOG_DEFAULT_BRANCH_KEY = "catalog.default_branch";
     public static final String CATALOG_VERIFY_CHECKSUM_KEY = "catalog.verify_checksum";
     public static final String CATALOG_PUBLISH_MODE_KEY = "catalog.publish_mode";
@@ -298,6 +299,7 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
         return systemSettingStore.getPromptLanguage();
     }
 
+    @Override
     public String getCatalogRepoUrl() {
         return systemSettingStore.getCatalogRepoUrl();
     }

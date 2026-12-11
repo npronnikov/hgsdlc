@@ -21,7 +21,6 @@ public class SystemSettingStore implements ServerMetricSettings {
     public static final String SETTINGS_REVISION_KEY = WorkerExecutionSettings.REVISION_KEY;
     public static final String EXECUTION_PROFILES_KEY = ExecutionModelProfiles.SETTING_KEY;
 
-    private static final String DEFAULT_WORKSPACE_ROOT = "/tmp/workspace";
     private static final int DEFAULT_ACP_MAX_LIVE_PROCESSES = 4;
     private static final int DEFAULT_ASSISTANT_MAX_SESSIONS = 2;
     // Cold-start turns (agent spawn + full page-context prompt, gateway without
@@ -30,7 +29,6 @@ public class SystemSettingStore implements ServerMetricSettings {
     private static final int DEFAULT_ASSISTANT_CHARS_PER_TOKEN = 3;
     private static final int DEFAULT_ASSISTANT_STALENESS_MARGIN_TOKENS = 130000;
     private static final boolean DEFAULT_AGENT_LOGIN_SHELL_ENABLED = true;
-    private static final String DEFAULT_CATALOG_REPO_URL = "";
     private static final String DEFAULT_CATALOG_DEFAULT_BRANCH = "";
     private static final boolean DEFAULT_CATALOG_VERIFY_CHECKSUM = true;
 
@@ -61,10 +59,7 @@ public class SystemSettingStore implements ServerMetricSettings {
     }
 
     public String getWorkspaceRoot() {
-        return repository.findById(SettingsService.WORKSPACE_ROOT_KEY)
-                .map(SystemSetting::getSettingValue)
-                .filter(value -> !value.isBlank())
-                .orElse(DEFAULT_WORKSPACE_ROOT);
+        return new WorkerExecutionSettings(repository::findById).workspaceRoot();
     }
 
     public Optional<SystemSetting> getWorkspaceRootSetting() {
@@ -286,10 +281,7 @@ public class SystemSettingStore implements ServerMetricSettings {
     }
 
     public String getCatalogRepoUrl() {
-        return repository.findById(SettingsService.CATALOG_REPO_URL_KEY)
-                .map(SystemSetting::getSettingValue)
-                .filter(value -> !value.isBlank())
-                .orElse(DEFAULT_CATALOG_REPO_URL);
+        return new WorkerExecutionSettings(repository::findById).catalogRepoUrl();
     }
 
     public Optional<SystemSetting> getCatalogRepoUrlSetting() {

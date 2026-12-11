@@ -1,16 +1,8 @@
 package ru.hgd.sdlc.bootstrap;
 
-import org.springframework.boot.autoconfigure.jdbc.JdbcConnectionDetails;
-import org.springframework.boot.jdbc.DatabaseDriver;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.transaction.PlatformTransactionManager;
-import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillFileJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.catalog.skill.SkillRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.catalog.skill.TagJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.catalog.subagent.SubagentJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.catalog.subagent.SubagentRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.*;
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantChatMessageJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.assistant.AssistantChatMessageRepositoryImpl;
@@ -30,9 +22,6 @@ import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigRepositoryImpl
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCycleRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewSlotRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCommentRepository;
-import ru.hgd.sdlc.application.catalog.CatalogTextLength;
-import ru.hgd.sdlc.application.catalog.skill.port.out.SkillRepository;
-import ru.hgd.sdlc.application.catalog.subagent.port.out.SubagentRepository;
 import ru.hgd.sdlc.application.execution.*;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository;
@@ -44,12 +33,6 @@ import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 @Configuration
 public class PersistenceAdaptersConfig {
     @Bean
-    public CatalogTextLength catalogTextLength(JdbcConnectionDetails connectionDetails) {
-        return DatabaseDriver.fromJdbcUrl(connectionDetails.getJdbcUrl()) == DatabaseDriver.H2
-                ? CatalogTextLength.UTF16_UNITS : CatalogTextLength.CODE_POINTS;
-    }
-
-    @Bean
     public PublicationRepository publicationRepository(
             PublicationRequestJpaRepository publicationRequestRepository,
             PublicationApprovalJpaRepository publicationApprovalRepository,
@@ -60,23 +43,6 @@ public class PersistenceAdaptersConfig {
                 publicationApprovalRepository,
                 publicationJobRepository
         );
-    }
-
-    @Bean
-    public SkillRepository skillRepository(
-            SkillJpaRepository skillRepository,
-            SkillFileJpaRepository skillFileRepository,
-            TagJpaRepository tagRepository
-    ) {
-        return new SkillRepositoryImpl(skillRepository, skillFileRepository, tagRepository);
-    }
-
-    @Bean
-    public SubagentRepository subagentRepository(
-            SubagentJpaRepository subagentRepository,
-            TagJpaRepository tagRepository
-    ) {
-        return new SubagentRepositoryImpl(subagentRepository, tagRepository);
     }
 
     @Bean

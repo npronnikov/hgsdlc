@@ -4,7 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.port.out.CatalogSourceSettings;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.domain.catalog.skill.SkillFileEntity;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
@@ -34,13 +34,13 @@ public class CatalogContentResolver {
     private static final String TEAM_SCOPE = "team";
     private static final String ORGANIZATION_SCOPE = "organization";
 
-    private final SettingsService settingsService;
+    private final CatalogSourceSettings catalogSourceSettings;
     private final WorkspacePort workspacePort;
     private final SkillPackageService skillPackages;
 
-    public CatalogContentResolver(SettingsService settingsService, WorkspacePort workspacePort,
+    public CatalogContentResolver(CatalogSourceSettings catalogSourceSettings, WorkspacePort workspacePort,
             SkillPackageService skillPackages) {
-        this.settingsService = settingsService;
+        this.catalogSourceSettings = catalogSourceSettings;
         this.workspacePort = workspacePort;
         this.skillPackages = skillPackages;
     }
@@ -135,11 +135,11 @@ public class CatalogContentResolver {
     }
 
     private String readFromMirror(String sourcePath, String defaultFileName) {
-        String repoUrl = settingsService.getCatalogRepoUrl();
+        String repoUrl = catalogSourceSettings.getCatalogRepoUrl();
         if (repoUrl == null || repoUrl.isBlank()) {
             throw new ValidationException("catalog_repo_url is required for git content source");
         }
-        Path mirrorRoot = resolveCatalogMirrorPath(settingsService.getWorkspaceRoot(), repoUrl);
+        Path mirrorRoot = resolveCatalogMirrorPath(catalogSourceSettings.getWorkspaceRoot(), repoUrl);
         Path candidate = mirrorRoot.resolve(sourcePath).normalize();
         if (workspacePort.isDirectory(candidate)) {
             candidate = candidate.resolve(defaultFileName);
