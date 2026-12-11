@@ -4,6 +4,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.application.benchmark.BenchmarkGateOwnership;
+import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeCatalog;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeDefaults;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeExecution;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeResources;
@@ -24,7 +25,7 @@ import ru.hgd.sdlc.application.execution.support.GateReviewDiscussionSnapshot;
 import ru.hgd.sdlc.application.execution.support.GateReviewInstructionBuilder;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
-@Import({BenchmarkJudgeExecution.class, BenchmarkJudgeResources.class, BenchmarkWorkDispatcher.class,
+@Import({BenchmarkJudgeCatalog.class, BenchmarkJudgeExecution.class, BenchmarkJudgeResources.class, BenchmarkWorkDispatcher.class,
         OwnedBenchmarkJudgeRepository.class, OwnedBenchmarkJudge.class, OwnedBenchmarkEvidenceService.class,
         OwnedBenchmarkCheckout.class, OwnedBenchmarkDispatchRepository.class, OwnedBenchmarkDispatcher.class,
         BenchmarkRunQueries.class, BenchmarkJudgeDefaults.class, BenchmarkReportPublication.class,
