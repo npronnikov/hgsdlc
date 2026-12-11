@@ -1,7 +1,6 @@
 package ru.hgd.sdlc.adapters.rest.settings;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -10,7 +9,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.settings.CatalogService;
+import ru.hgd.sdlc.application.settings.CatalogRepairResult;
 import ru.hgd.sdlc.application.settings.command.RepairCatalogCommand;
 import ru.hgd.sdlc.application.settings.port.in.CatalogRepairUseCase;
 import ru.hgd.sdlc.domain.auth.User;
@@ -20,10 +19,14 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/settings")
-@RequiredArgsConstructor
 public class CatalogRepairController {
     private final CatalogRepairUseCase catalogRepairUseCase;
     private final AuthorizationService authorizationService;
+
+    public CatalogRepairController(CatalogRepairUseCase catalogRepairUseCase, AuthorizationService authorizationService) {
+        this.catalogRepairUseCase = catalogRepairUseCase;
+        this.authorizationService = authorizationService;
+    }
 
     @PutMapping("/catalog/repair")
     public ResponseEntity<RepairResponse> repairCatalog(
@@ -40,7 +43,7 @@ public class CatalogRepairController {
         return new RepairCatalogCommand(actorId, request == null ? null : request.mode());
     }
 
-    static RepairResponse toRepairResponse(CatalogService.RepairResult result) {
+    static RepairResponse toRepairResponse(CatalogRepairResult result) {
         return new RepairResponse(
                 result.status(),
                 result.message(),

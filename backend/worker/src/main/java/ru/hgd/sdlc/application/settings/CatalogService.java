@@ -7,6 +7,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.skill.SkillPackageService;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
+import ru.hgd.sdlc.application.settings.CatalogRepairResult.RepairError;
 import ru.hgd.sdlc.application.settings.command.RepairCatalogCommand;
 import ru.hgd.sdlc.application.settings.port.in.CatalogRepairUseCase;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -25,7 +26,7 @@ public class CatalogService implements CatalogRepairUseCase {
     private static final ObjectMapper YAML = new ObjectMapper(new YAMLFactory());
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
 
-    private final SettingsService settingsService;
+    private final SystemSettingStore settings;
     private final CatalogGitService catalogGitService;
     private final CatalogUpsertService catalogUpsertService;
     private final SkillPackageService skillPackageService;
@@ -33,14 +34,14 @@ public class CatalogService implements CatalogRepairUseCase {
     private final CatalogMirrorAccess mirrorAccess;
 
     public CatalogService(
-            SettingsService settingsService,
+            SystemSettingStore settings,
             CatalogGitService catalogGitService,
             CatalogUpsertService catalogUpsertService,
             SkillPackageService skillPackageService,
             JdbcTemplate jdbcTemplate,
             CatalogMirrorAccess mirrorAccess
     ) {
-        this.settingsService = settingsService;
+        this.settings = settings;
         this.catalogGitService = catalogGitService;
         this.catalogUpsertService = catalogUpsertService;
         this.skillPackageService = skillPackageService;
@@ -49,43 +50,43 @@ public class CatalogService implements CatalogRepairUseCase {
     }
 
     @Override
-    public RepairResult repairCatalog(RepairCatalogCommand command) {
+    public CatalogRepairResult repairCatalog(RepairCatalogCommand command) {
         if (command == null) {
             throw new ValidationException("Request body is required");
         }
         return repairCatalogOnOwner(command.actorId(), command.mode(), null);
     }
 
-    public RepairResult repairCatalogOnOwner(String actorId, String modeRaw, Identity addressed) {
+    public CatalogRepairResult repairCatalogOnOwner(String actorId, String modeRaw, Identity addressed) {
         Instant startedAt = Instant.now();
         String requestedBy = actorId == null || actorId.isBlank() ? "system" : actorId;
-        RepairMode mode = RepairMode.from(modeRaw);
+        CatalogRepairMode mode = CatalogRepairMode.from(modeRaw);
         var lease = mirrorAccess.tryAcquire(addressed);
         if (lease.isEmpty()) {
-            return RepairResult.running("The catalog mirror is already in use", startedAt, requestedBy, mode);
+            return CatalogRepairResult.running("The catalog mirror is already in use", startedAt, requestedBy, mode);
         }
         try (var mirror = lease.get()) {
             return doRepair(startedAt, requestedBy, mode, mirror.workspaceRoot());
         }
     }
 
-    private RepairResult doRepair(Instant startedAt, String requestedBy, RepairMode mode, String workspaceRoot) {
+    private CatalogRepairResult doRepair(Instant startedAt, String requestedBy, CatalogRepairMode mode, String workspaceRoot) {
         List<RepairError> errors = new ArrayList<>();
 
-        String repoUrl = settingsService.getCatalogRepoUrl().trim();
-        String branch = settingsService.getCatalogDefaultBranch();
+        String repoUrl = settings.getCatalogRepoUrl().trim();
+        String branch = settings.getCatalogDefaultBranch();
         if (repoUrl.isBlank()) {
             throw new ValidationException("catalog_repo_url is required before repair");
         }
 
-        if (mode == RepairMode.FULL_REPAIR) {
+        if (mode == CatalogRepairMode.FULL_REPAIR) {
             mirrorAccess.requireFullRepairAllowed();
         }
 
         mirrorAccess.requireWritable(workspaceRoot, repoUrl);
         Path mirrorRoot;
         try {
-            boolean forceReclone = mode == RepairMode.FULL_REPAIR;
+            boolean forceReclone = mode == CatalogRepairMode.FULL_REPAIR;
             mirrorRoot = catalogGitService.syncAndGetMirrorPath(
                     repoUrl,
                     branch,
@@ -93,21 +94,21 @@ public class CatalogService implements CatalogRepairUseCase {
                     forceReclone
             );
         } catch (Exception ex) {
-            return RepairResult.failed(
+            return CatalogRepairResult.failed(
                     "Catalog sync failed: " + ex.getMessage(),
                     startedAt, Instant.now(), requestedBy, errors, mode
             );
         }
 
         mirrorAccess.requireWritable(workspaceRoot, repoUrl);
-        if (mode == RepairMode.FULL_REPAIR) {
+        if (mode == CatalogRepairMode.FULL_REPAIR) {
             try {
                 if (!mirrorAccess.managedCleanup()) {
                     purgePublicationPipelineIndex();
                 }
                 purgeCatalogIndex();
             } catch (Exception ex) {
-                return RepairResult.failed(
+                return CatalogRepairResult.failed(
                         "Catalog cleanup failed: " + ex.getMessage(),
                         startedAt, Instant.now(), requestedBy, errors, mode
                 );
@@ -120,7 +121,7 @@ public class CatalogService implements CatalogRepairUseCase {
         int inserted = 0;
         int updated = 0;
         int skipped = 0;
-        boolean verifyChecksum = settingsService.isCatalogVerifyChecksum();
+        boolean verifyChecksum = settings.isCatalogVerifyChecksum();
 
         List<Path> metadataPaths = scanMetadataFiles(mirrorRoot);
         metadataPaths.sort(Comparator.naturalOrder());
@@ -164,7 +165,7 @@ public class CatalogService implements CatalogRepairUseCase {
         String message = "Repair finished. scanned=" + metadataPaths.size()
                 + ", inserted=" + inserted + ", updated=" + updated
                 + ", skipped=" + skipped + ", errors=" + errors.size();
-        return new RepairResult(status, message, startedAt, finishedAt, mode.apiValue(), requestedBy,
+        return new CatalogRepairResult(status, message, startedAt, finishedAt, mode.apiValue(), requestedBy,
                 scannedSkills, scannedSubagents, scannedFlows, inserted, updated, skipped, errors);
     }
 
@@ -438,80 +439,6 @@ public class CatalogService implements CatalogRepairUseCase {
             return root.relativize(path).toString().replace('\\', '/');
         } catch (Exception ex) {
             return path.toAbsolutePath().normalize().toString();
-        }
-    }
-
-    // ---- Public types (previously nested in SettingsService) ----
-
-    public record RepairResult(
-            String status,
-            String message,
-            Instant startedAt,
-            Instant finishedAt,
-            String mode,
-            String requestedBy,
-            int scannedSkills,
-            int scannedSubagents,
-            int scannedFlows,
-            int inserted,
-            int updated,
-            int skipped,
-            List<RepairError> errors
-    ) {
-        public static RepairResult failed(
-                String message,
-                Instant startedAt,
-                Instant finishedAt,
-                String requestedBy,
-                List<RepairError> errors,
-                RepairMode mode
-        ) {
-            return new RepairResult(
-                    "failed", message, startedAt, finishedAt, mode.apiValue(), requestedBy,
-                    0, 0, 0, 0, 0, 0,
-                    errors == null ? List.of() : List.copyOf(errors)
-            );
-        }
-
-        public static RepairResult running(
-                String message,
-                Instant startedAt,
-                String requestedBy,
-                RepairMode mode
-        ) {
-            return new RepairResult(
-                    "running", message, startedAt, startedAt, mode.apiValue(), requestedBy,
-                    0, 0, 0, 0, 0, 0, List.of()
-            );
-        }
-    }
-
-    public record RepairError(String path, String message) {}
-
-    public enum RepairMode {
-        PULL_REMOTE("pull_remote"),
-        FULL_REPAIR("full_repair");
-
-        private final String apiValue;
-
-        RepairMode(String apiValue) {
-            this.apiValue = apiValue;
-        }
-
-        public String apiValue() {
-            return apiValue;
-        }
-
-        public static RepairMode from(String raw) {
-            if (raw == null || raw.isBlank()) {
-                return PULL_REMOTE;
-            }
-            String normalized = raw.trim().toLowerCase(Locale.ROOT);
-            return switch (normalized) {
-                case "pull_remote", "pull-remote", "pull", "upsert" -> PULL_REMOTE;
-                case "full_repair", "full-repair", "from_scratch", "from-scratch", "scratch", "reset" -> FULL_REPAIR;
-                default -> throw new ValidationException("repair mode must be pull_remote or full_repair");
-            };
         }
     }
 }

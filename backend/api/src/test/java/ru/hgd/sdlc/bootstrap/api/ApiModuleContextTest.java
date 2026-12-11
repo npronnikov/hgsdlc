@@ -118,6 +118,17 @@ class ApiModuleContextTest {
             assertThat(body.path("selection_required").asBoolean()).isTrue();
             assertThat(body.path("workers").isEmpty()).isTrue();
 
+            var repair = http.exchange(base + "/api/settings/catalog/repair", HttpMethod.PUT,
+                    new HttpEntity<>("{}", headers), String.class);
+            assertThat(repair.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+            assertThat(mapper.readTree(repair.getBody()).at("/error/code").asText())
+                    .isEqualTo("catalog_owner_unavailable");
+            var invalidRepair = http.exchange(base + "/api/settings/catalog/repair", HttpMethod.PUT,
+                    new HttpEntity<>("""
+                            {"mode":"invalid"}
+                            """, headers), String.class);
+            assertThat(invalidRepair.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+
             var unavailableLogs = http.exchange(base + "/api/app-logs/stream?worker_id=offline-worker",
                     HttpMethod.GET, new HttpEntity<>(headers), String.class);
             assertThat(unavailableLogs.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);

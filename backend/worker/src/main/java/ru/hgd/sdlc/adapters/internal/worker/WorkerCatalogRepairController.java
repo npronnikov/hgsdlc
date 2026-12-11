@@ -7,13 +7,13 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.settings.CatalogRepairResult;
 import ru.hgd.sdlc.application.settings.CatalogService;
-import ru.hgd.sdlc.application.settings.CatalogService.RepairResult;
 import ru.hgd.sdlc.domain.auth.User;
 
 @RestController
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
-class WorkerCatalogRepairController {
+public class WorkerCatalogRepairController {
     private final AuthorizationService authorization;
     private final CatalogService catalog;
 
@@ -23,7 +23,7 @@ class WorkerCatalogRepairController {
     }
 
     @PostMapping(value = WorkerCatalogRepairRequest.PATH, consumes = MediaType.APPLICATION_JSON_VALUE)
-    RepairResult repair(@RequestBody WorkerCatalogRepairRequest request, @AuthenticationPrincipal User actor) {
+    CatalogRepairResult repair(@RequestBody WorkerCatalogRepairRequest request, @AuthenticationPrincipal User actor) {
         authorization.requireSettingsEdit(actor);
         return catalog.repairCatalogOnOwner(actor.getUsername(), request.mode(), request.identity());
     }

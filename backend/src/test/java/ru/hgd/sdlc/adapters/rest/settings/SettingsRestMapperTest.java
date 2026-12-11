@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.config.RuntimeRetryProperties;
 import ru.hgd.sdlc.application.publication.port.out.ScmProviderRegistry;
-import ru.hgd.sdlc.application.settings.CatalogService;
+import ru.hgd.sdlc.application.settings.CatalogRepairResult;
 import ru.hgd.sdlc.application.settings.SettingsService;
 
 import java.time.Instant;
@@ -17,7 +17,7 @@ class SettingsRestMapperTest {
     void repairResponseIncludesScannedSubagents() {
         Instant startedAt = Instant.parse("2026-07-08T00:00:00Z");
         Instant finishedAt = Instant.parse("2026-07-08T00:00:01Z");
-        CatalogService.RepairResult result = new CatalogService.RepairResult(
+        CatalogRepairResult result = new CatalogRepairResult(
                 "completed",
                 "ok",
                 startedAt,

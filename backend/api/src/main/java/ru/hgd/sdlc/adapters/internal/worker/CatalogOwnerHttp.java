@@ -67,7 +67,7 @@ public class CatalogOwnerHttp {
             return switch (response.statusCode()) {
                 case 200 -> mapper.readValue(response.body(), resultType);
                 case 400 -> throw new ValidationException(readMessage(response));
-                case 404 -> throw missingCatalogResource(path, response);
+                case 404 -> throw missingCatalogResource(response);
                 case 409 -> throw new ConflictException(readMessage(response));
                 case 401 -> throw new AuthException("Worker session authorization expired");
                 case 403 -> throw new AccessDeniedException("Worker denied access to the catalog operation");
@@ -81,12 +81,10 @@ public class CatalogOwnerHttp {
         }
     }
 
-    private RuntimeException missingCatalogResource(String path, HttpResponse<byte[]> response) throws IOException {
-        // The worker protocol interceptor marks mapped handlers. An older worker can own the mirror
-        // without exposing a catalog operation, which is an unavailable capability, not a missing version.
-        if (WorkerCatalogPublicationRequest.PATH.equals(path)
-                && response.headers().firstValue(WorkerHttpProtocol.VERSION_HEADER)
-                        .filter(WorkerHttpProtocol.VERSION::equals).isEmpty()) {
+    private RuntimeException missingCatalogResource(HttpResponse<byte[]> response) throws IOException {
+        // Older workers can own the mirror while lacking this handler. Mapped handlers identify the worker protocol.
+        if (response.headers().firstValue(WorkerHttpProtocol.VERSION_HEADER)
+                .filter(WorkerHttpProtocol.VERSION::equals).isEmpty()) {
             return new CatalogOwnerUnavailableException();
         }
         return new NotFoundException(readMessage(response));

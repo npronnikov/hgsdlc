@@ -9,6 +9,7 @@ import org.springframework.scheduling.config.ScheduledTaskHolder;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerAssistantConversationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerCatalogPublicationController;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerCatalogRepairController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerDebugContinuationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerGateConversationController;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
@@ -70,6 +71,8 @@ class WorkerAssistantRoleContextTest {
             var mappings = context.getBean("requestMappingHandlerMapping", RequestMappingHandlerMapping.class);
             assertThat(mappings.getHandlerMethods().values()).anyMatch(handler ->
                     handler.getBeanType().equals(WorkerCatalogPublicationController.class));
+            assertThat(mappings.getHandlerMethods().values()).anyMatch(handler ->
+                    handler.getBeanType().equals(WorkerCatalogRepairController.class));
             assertThat(context.getBeansOfType(ScheduledTaskHolder.class).values())
                     .flatExtracting(ScheduledTaskHolder::getScheduledTasks)
                     .anyMatch(task -> task.toString().startsWith(PublicationPrPollService.class.getName() + "."));
