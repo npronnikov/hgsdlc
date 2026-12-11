@@ -1,10 +1,11 @@
 package ru.hgd.sdlc.application.serverstate.service;
 
-import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.event.ContextRefreshedEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.event.TransactionPhase;
@@ -28,7 +29,8 @@ public class ServerMetricSamplerJob {
     private int activeIntervalSeconds = -1;
     private volatile int retentionDays = FALLBACK_RETENTION_DAYS;
 
-    @PostConstruct
+    // Repository metrics can resolve Spring beans while worker timers are already active.
+    @EventListener(ContextRefreshedEvent.class)
     public synchronized void reschedule() {
         int intervalSeconds = readIntervalSeconds();
         retentionDays = readRetentionDays();

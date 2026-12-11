@@ -2,14 +2,17 @@ package ru.hgd.sdlc.application.serverstate.service;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.scheduling.TaskScheduler;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSettings;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.time.Duration;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -21,6 +24,32 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ServerMetricSamplerJobTest {
+
+    @Test
+    void startsSamplingAfterSingletonInitialization() {
+        var sampler = Mockito.mock(ServerMetricSamplerService.class);
+        var settings = Mockito.mock(ServerMetricSettings.class);
+        var scheduler = Mockito.mock(TaskScheduler.class);
+        var lastSingletonInitialized = new AtomicBoolean();
+        when(settings.getServerMetricIntervalSeconds()).thenAnswer(call -> {
+            assertTrue(lastSingletonInitialized.get(), "Sampling must not read settings during singleton initialization");
+            return 15;
+        });
+        when(settings.getServerMetricRetentionDays()).thenReturn(7);
+
+        try (var context = new AnnotationConfigApplicationContext()) {
+            context.registerBean(ServerMetricSamplerJob.class,
+                    () -> new ServerMetricSamplerJob(sampler, settings, scheduler));
+            context.registerBean("lastSingleton", Object.class, () -> {
+                lastSingletonInitialized.set(true);
+                return new Object();
+            });
+
+            context.refresh();
+
+            verify(scheduler).scheduleAtFixedRate(any(Runnable.class), eq(Duration.ofSeconds(15)));
+        }
+    }
 
     @Test
     void reschedulesOnIntervalChangeAndFallsBackOnBrokenValue() {
