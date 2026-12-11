@@ -32,7 +32,8 @@ class ActivityDecisionBodyAdviceTest {
     void adviceSeesTheRequestWhenTheBodyIsReadByTheConverter() throws Exception {
         AtomicReference<Map<String, Object>> seen = new AtomicReference<>();
         MockMvc mvc = MockMvcBuilders.standaloneSetup(new Decisions())
-                .setControllerAdvice(new ActivityDecisionBodyAdvice())
+                .setControllerAdvice(new ActivityDecisionBodyAdvice(
+                        new ActivityEntityChanges(org.mockito.Mockito.mock(ActivityEntityProjection.class))))
                 .addInterceptors(new HandlerInterceptor() {
                     @Override
                     public void afterCompletion(HttpServletRequest req, HttpServletResponse res, Object handler, Exception ex) {

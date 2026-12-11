@@ -18,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * Подробности решений — вердикт, комментарий, роль согласующего — известны только телу запроса.
@@ -37,6 +38,13 @@ public class ActivityDecisionBodyAdvice extends RequestBodyAdviceAdapter {
     private static final List<String> CATALOGUE_FIELDS = List.of(
             "name", "lifecycle_status", "flow_kind", "skill_kind", "risk_level", "scope", "team_code",
             "publish", "release", "base_version");
+    private static final String LAUNCH_PROFILE_UPSERT = "projects/{}/launch-profiles";
+
+    private final ActivityEntityChanges entityChanges;
+
+    public ActivityDecisionBodyAdvice(ActivityEntityChanges entityChanges) {
+        this.entityChanges = entityChanges;
+    }
 
     @Override
     public boolean supports(MethodParameter methodParameter, Type targetType,
@@ -52,11 +60,28 @@ public class ActivityDecisionBodyAdvice extends RequestBodyAdviceAdapter {
         if (body != null && RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
             try {
                 capture(attributes.getRequest(), body);
+                captureLaunchProfileBefore(attributes.getRequest(), body);
             } catch (RuntimeException ignored) {
                 // подробности — украшение события; unreadable body не должен мешать запросу
             }
         }
         return body;
+    }
+
+    /** Состояние профиля запуска нужно взять до контроллера, а ключ сохранения — имя в теле. */
+    private void captureLaunchProfileBefore(HttpServletRequest request, Object body) {
+        if (!(request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE) instanceof String pattern)
+                || !LAUNCH_PROFILE_UPSERT.equals(UserActivityRoutes.shape(pattern))) {
+            return;
+        }
+        Map<String, String> variables = UserActivityHttpInterceptor.uriVariables(request);
+        String projectId = UserActivityRoutes.projectId(variables);
+        entityChanges.captureLaunchProfileBefore(request,
+                projectId == null ? null : UUID.fromString(projectId), text(ActivityResponseFacts.read(body, "name")));
+    }
+
+    private static String text(Object value) {
+        return value instanceof String string ? string : null;
     }
 
     static void capture(HttpServletRequest request, Object body) {

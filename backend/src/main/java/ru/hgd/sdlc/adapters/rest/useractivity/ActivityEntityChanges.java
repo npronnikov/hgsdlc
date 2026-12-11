@@ -53,6 +53,23 @@ public class ActivityEntityChanges {
         return projections.tracked(entityType);
     }
 
+    /** Проект сущности, снятый до запроса: после удаления сущности взять его больше неоткуда. */
+    public UUID projectId(HttpServletRequest request) {
+        Map<String, Object> before = before(request);
+        return before != null && before.get("project_id") instanceof UUID projectId ? projectId : null;
+    }
+
+    /** Профиль запуска сохраняется по имени: состояние до ищется по имени из тела запроса. */
+    public void captureLaunchProfileBefore(HttpServletRequest request, UUID projectId, String name) {
+        if (projectId == null || name == null || name.isBlank()) {
+            return;
+        }
+        Map<String, Object> before = readQuietly("launch_profile", projections.launchProfileId(projectId, name.trim()), projectId);
+        if (before != null) {
+            request.setAttribute(BEFORE_ATTRIBUTE, before);
+        }
+    }
+
     /**
      * Детали изменения для события; null — менять было нечего или нечего показать.
      *

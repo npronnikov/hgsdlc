@@ -154,11 +154,13 @@ public class UserActivityHttpInterceptor implements HandlerInterceptor {
             return;
         }
         Map<String, String> variables = uriVariables(request);
+        UUID pathProjectId = parseUuid(UserActivityRoutes.projectId(variables));
         var record = UserActivityRecord.builder()
                 .userId(actor.userId())
                 .displayName(actor.displayName())
                 .onBehalfOf(actor.onBehalfOf())
-                .projectId(parseUuid(UserActivityRoutes.projectId(variables)))
+                // проекта нет в пути (удаление расписания), а после ответа сущности уже нет — берём снятый до запроса
+                .projectId(pathProjectId != null ? pathProjectId : entityChanges.projectId(request))
                 .result(result(ex, status))
                 .errorCode(errorCode(failure, status))
                 .errorMessage(errorMessage(failure))

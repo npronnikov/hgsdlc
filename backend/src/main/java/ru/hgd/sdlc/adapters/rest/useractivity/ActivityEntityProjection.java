@@ -6,13 +6,17 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectLaunchProfileRepository;
+import ru.hgd.sdlc.application.project.port.out.ProjectPublicationTemplatesRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.settings.mcp.McpServerSettingsRepository;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 import ru.hgd.sdlc.domain.execution.RunScheduleEntity;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.ProjectLaunchProfileEntity;
+import ru.hgd.sdlc.domain.project.ProjectPublicationTemplates;
+import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
 import ru.hgd.sdlc.domain.settings.mcp.McpServerSettingEntity;
 import ru.hgd.sdlc.domain.team.Team;
 import ru.hgd.sdlc.domain.webhook.OutboundHookEntity;
@@ -40,6 +44,8 @@ public class ActivityEntityProjection {
     private final WebhookRepository webhooks;
     private final TeamRepository teams;
     private final ExecutionRunScheduleRepository schedules;
+    private final ProjectRepositoryRefRepository projectRepositories;
+    private final ProjectPublicationTemplatesRepository publicationTemplates;
     private final ObjectMapper objectMapper;
 
     public ActivityEntityProjection(ProjectRepository projects,
@@ -48,6 +54,8 @@ public class ActivityEntityProjection {
                                     WebhookRepository webhooks,
                                     TeamRepository teams,
                                     ExecutionRunScheduleRepository schedules,
+                                    ProjectRepositoryRefRepository projectRepositories,
+                                    ProjectPublicationTemplatesRepository publicationTemplates,
                                     ObjectMapper objectMapper) {
         this.projects = projects;
         this.launchProfiles = launchProfiles;
@@ -55,7 +63,15 @@ public class ActivityEntityProjection {
         this.webhooks = webhooks;
         this.teams = teams;
         this.schedules = schedules;
+        this.projectRepositories = projectRepositories;
+        this.publicationTemplates = publicationTemplates;
         this.objectMapper = objectMapper;
+    }
+
+    /** Идентификатор профиля запуска по проекту и имени либо null, если профиля с таким именем нет. */
+    public String launchProfileId(UUID projectId, String name) {
+        return launchProfiles.findByProjectIdAndName(projectId, name)
+                .map(profile -> profile.getId().toString()).orElse(null);
     }
 
     /** Есть ли у типа проекция: если нет, запрос не читает лишнего из базы. */
@@ -92,7 +108,25 @@ public class ActivityEntityProjection {
         state.put("outbound_webhooks_enabled", project.isOutboundWebhooksEnabled());
         String rules = project.getRulesBootstrapMarkdown();
         state.put("rules_bootstrap_markdown_chars", rules == null ? 0 : rules.length());
+        // адрес и ветка — скалярами: вложенный объект в разнице полей обрезается маскировкой
+        for (ProjectRepositoryEntity repository
+                : projectRepositories.findByProjectIdOrderByAliasAsc(project.getId())) {
+            state.put("repository_url." + repository.getAlias(), repository.getRepoUrl());
+            state.put("repository_branch." + repository.getAlias(), repository.getDefaultBranch());
+        }
+        publicationTemplates.findByProjectId(project.getId()).ifPresent(templates -> {
+            putTemplateChars(state, "publish_commit_message", templates.getPublishCommitMessage());
+            putTemplateChars(state, "publish_pr_title", templates.getPublishPrTitle());
+            putTemplateChars(state, "publish_pr_body", templates.getPublishPrBody());
+            putTemplateChars(state, "human_approval_commit_message", templates.getHumanApprovalCommitMessage());
+            putTemplateChars(state, "takeover_snapshot_commit_message", templates.getTakeoverSnapshotCommitMessage());
+            putTemplateChars(state, "failure_snapshot_commit_message", templates.getFailureSnapshotCommitMessage());
+        });
         return state;
+    }
+
+    private static void putTemplateChars(Map<String, Object> state, String name, String template) {
+        state.put("publication_template." + name + "_chars", template == null ? null : template.length());
     }
 
     private Map<String, Object> ofLaunchProfile(ProjectLaunchProfileEntity profile) {
@@ -154,6 +188,7 @@ public class ActivityEntityProjection {
         state.put("timezone", schedule.getTimezone());
         state.put("overlap_strategy", String.valueOf(schedule.getOverlapStrategy()));
         state.put("status", String.valueOf(schedule.getStatus()));
+        state.put("project_id", schedule.getProjectId());
         return state;
     }
 
