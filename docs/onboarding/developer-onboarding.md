@@ -1736,13 +1736,13 @@ cd frontend && npm ci && npm run dev
 | ACP protocol adapter | [AcpRuntimeAdapter.java](../../backend/worker/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpRuntimeAdapter.java) |
 | ACP process lifecycle/capacity | [AcpProcessManager.java](../../backend/worker/src/main/java/ru/hgd/sdlc/adapters/plugin/agent/acp/AcpProcessManager.java) |
 | MCP snapshot и materialization | [McpRunSnapshotService.java](../../backend/core/src/main/java/ru/hgd/sdlc/application/execution/mcp/McpRunSnapshotService.java), [McpWorkspaceMaterializer.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/mcp/McpWorkspaceMaterializer.java) |
-| Multirepository workspace | [RunRepositoryWorkspaceService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/support/RunRepositoryWorkspaceService.java) |
+| Multirepository workspace | [RunRepositoryWorkspaceService.java](../../backend/core/src/main/java/ru/hgd/sdlc/application/execution/support/RunRepositoryWorkspaceService.java) |
 | Исполнители нод прежнего runtime | [adapters/plugin/executor/](../../backend/src/main/java/ru/hgd/sdlc/adapters/plugin/executor/) |
 | Gate decisions | [GateDecisionService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/GateDecisionService.java) |
-| Gate chat / Ask Agent | [GateAskService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/GateAskService.java) |
-| Human Takeover | [HumanTakeoverService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/HumanTakeoverService.java) |
-| Browser code view/edit | [RunCodeViewService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/RunCodeViewService.java), [RunCodeEditService.java](../../backend/src/main/java/ru/hgd/sdlc/application/execution/service/RunCodeEditService.java) |
+| Gate chat / Ask Agent | [GateAskService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/GateAskService.java) |
+| Human Takeover | [HumanTakeoverService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/HumanTakeoverService.java) |
+| Browser code view/edit | [RunCodeViewService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/RunCodeViewService.java), [RunCodeEditService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/RunCodeEditService.java) |
 | Publish pipeline | [RunPublishService.java](../../backend/worker/src/main/java/ru/hgd/sdlc/application/execution/service/RunPublishService.java) |
-| Platform settings (runtime/catalog/MCP/SCM/API keys) | [SettingsController.java](../../backend/src/main/java/ru/hgd/sdlc/adapters/rest/settings/SettingsController.java) |
-| External run launch | [ExternalRuntimeController.java](../../backend/src/main/java/ru/hgd/sdlc/adapters/rest/external/ExternalRuntimeController.java) |
+| Platform settings (runtime/catalog/MCP/SCM/API keys) | [SettingsController.java](../../backend/api/src/main/java/ru/hgd/sdlc/adapters/rest/settings/SettingsController.java) |
+| External run launch | [ExternalRuntimeController.java](../../backend/api/src/main/java/ru/hgd/sdlc/adapters/rest/external/ExternalRuntimeController.java) |
 | Реальный flow | [restore-architecture-flow/FLOW.yaml](../aidlc/flows/restore-architecture-flow/1.0/FLOW.yaml) |
