@@ -12,10 +12,12 @@ import ru.hgd.sdlc.application.execution.event.AcpSlotFreedEvent;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
+import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
 import ru.hgd.sdlc.application.settings.SettingsService;
 import ru.hgd.sdlc.adapters.plugin.shared.ProcessShells;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
 import ru.hgd.sdlc.domain.execution.RunEntity;
+import ru.hgd.sdlc.domain.execution.RunLaunchSource;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.support.AcpShellFixture;
 
@@ -25,6 +27,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -34,6 +37,37 @@ import java.util.stream.Stream;
 class AcpProcessManagerTest {
     @TempDir
     Path tempDir;
+
+    @Test
+    void poolSnapshotCountsEachOccupiedSlotOnce() {
+        var settings = Mockito.mock(SettingsService.class);
+        Mockito.when(settings.getAcpCapacityLimits()).thenReturn(new AcpCapacityLimits(6, 2, 2));
+        var runs = Mockito.mock(ExecutionRunRepository.class);
+        var ordinary = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.QUEUED).build();
+        var candidate = RunEntity.builder().id(UUID.randomUUID()).status(RunStatus.QUEUED)
+                .launchSource(RunLaunchSource.BENCHMARK).build();
+        Mockito.when(runs.findById(ordinary.getId())).thenReturn(Optional.of(ordinary));
+        Mockito.when(runs.findById(candidate.getId())).thenReturn(Optional.of(candidate));
+        var mapper = new ObjectMapper();
+        var manager = new AcpProcessManager(settings, Mockito.mock(RunWorkspacePaths.class), runs, mapper,
+                Mockito.mock(ApplicationEventPublisher.class), new AcpProcessLauncher(settings, mapper),
+                Duration.ofMillis(300));
+
+        Assertions.assertTrue(manager.reserveRunSlot(ordinary.getId()));
+        Assertions.assertTrue(manager.reserveRunSlot(candidate.getId()));
+        Assertions.assertTrue(manager.reserveBenchmarkSlot(UUID.randomUUID()));
+        manager.acquireAssistantSlot(UUID.randomUUID());
+        manager.acquireTransientSlot();
+
+        var pool = mapper.valueToTree(manager.snapshot()).path("pool");
+        Assertions.assertEquals(5, pool.path("occupied").asInt(-1));
+        Assertions.assertEquals(1, pool.path("runSlots").asInt(-1));
+        Assertions.assertEquals(1, pool.path("assistantSlots").asInt(-1));
+        Assertions.assertEquals(2, pool.path("assistantLimit").asInt(-1));
+        Assertions.assertEquals(2, pool.path("benchmarkSlots").asInt(-1));
+        Assertions.assertEquals(2, pool.path("benchmarkLimit").asInt(-1));
+        Assertions.assertEquals(1, pool.path("modelProbeSlots").asInt(-1));
+    }
 
     @Test
     @org.junit.jupiter.api.Timeout(30)

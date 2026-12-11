@@ -139,8 +139,10 @@ class WorkerObservabilityPostgresTest {
         assertThat(reader.findHistory(second.workerId(), from.toInstant(), now.toInstant(), 5000).samples())
                 .extracting(Sample::cpuPercent).containsExactly(25.0);
         assertThat(reader.findWorkers()).containsExactly(
-                new Worker(first.workerId(), replacement.incarnationId(), false),
-                new Worker(second.workerId(), second.incarnationId(), true));
+                new Worker(first.workerId(), replacement.incarnationId(), false, "UNREACHABLE",
+                        "/" + first.workerId(), -1),
+                new Worker(second.workerId(), second.incarnationId(), true, "READY",
+                        "/" + second.workerId(), -1));
     }
 
     @Test

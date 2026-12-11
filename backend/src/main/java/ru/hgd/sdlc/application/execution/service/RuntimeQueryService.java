@@ -19,8 +19,10 @@ import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.result.*;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionFindUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionListUseCase;
+import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkspaceCleanupLogRepository;
 import ru.hgd.sdlc.application.execution.result.DiskSpaceInfo;
+import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.shared.port.out.DiskSpacePort;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
@@ -80,12 +82,32 @@ public class RuntimeQueryService implements ExecutionQueryUseCase, ExecutionFind
     private final AiClarificationGateService clarifications;
     private final JsonPayloads json;
     private RunOwnerWorkspaceReader ownerWorkspaceReader;
+    private RunWorkerQueueRepository workerQueue;
+    @Value(WorkerExecutionMode.V2_EXPRESSION)
+    private boolean workerSchemaV2;
     @Value("${hgsdlc.application.role:standalone}")
     private String applicationRole = "standalone";
 
     @Autowired(required = false)
     void setOwnerWorkspaceReader(RunOwnerWorkspaceReader ownerWorkspaceReader) {
         this.ownerWorkspaceReader = ownerWorkspaceReader;
+    }
+
+    @Autowired(required = false)
+    void setWorkerQueue(RunWorkerQueueRepository workerQueue) {
+        this.workerQueue = workerQueue;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<String> findRunWorkerId(UUID runId) {
+        return workerSchemaV2 && workerQueue != null ? workerQueue.findOwner(runId) : Optional.empty();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<Long> findExecutionSettingsRevision() {
+        return settingStore.findExecutionRevision();
     }
 
     @Override

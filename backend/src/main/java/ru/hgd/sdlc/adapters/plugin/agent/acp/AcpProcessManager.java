@@ -524,17 +524,23 @@ public class AcpProcessManager implements AcpProcessLifecyclePort {
         for (AcpRuntimeStatusSnapshot.ProcessSnapshot process : processSnapshots) {
             byAgent.merge(process.codingAgent(), 1, Integer::sum);
         }
-        // liveProcesses = run-path only; assistantLiveProcesses = in-UI assistant
-        // agent processes (#1). Together they account for the full liveCount() the
-        // shared acp_max_live_processes knob is measured against, so the operator
-        // sees assistant usage that the capacity check already counts.
+        var limits = limits();
+        int occupied = liveCount();
+        int assistantSlots = assistantLiveCount();
+        int benchmarkSlots = benchmarkLiveCount();
+        int modelProbeSlots = count(Consumer.MODEL_PROBE);
+        // The process list can include benchmark processes and exclude slots that are still reserved.
+        int runSlots = occupied - assistantSlots - benchmarkSlots - modelProbeSlots;
         return new AcpRuntimeStatusSnapshot(
-                settingsService.getAcpMaxLiveProcesses(),
+                limits.total(),
                 processSnapshots.size(),
-                assistantLiveCount(),
-                benchmarkLiveCount(),
+                assistantSlots,
+                benchmarkSlots,
                 byAgent,
-                processSnapshots
+                processSnapshots,
+                null,
+                new AcpRuntimeStatusSnapshot.Pool(occupied, runSlots, assistantSlots, limits.assistant(),
+                        benchmarkSlots, limits.benchmark(), modelProbeSlots)
         );
     }
 

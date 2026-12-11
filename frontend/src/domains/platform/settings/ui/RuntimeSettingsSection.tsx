@@ -6,20 +6,20 @@
  * Язык интерфейса меняется в меню профиля AppShell и не является серверной настройкой.
  */
 
-import { Button, Form, Input, InputNumber, Select, Space, Switch, Tag } from 'antd';
+import { Button, Form, InputNumber, Select, Switch, Typography } from 'antd';
 import { MonacoEditor as Editor } from '@shared/ui/MonacoEditor';
 import { useTranslation } from 'react-i18next';
 import { configureMonacoThemes } from '@shared/index';
 import { BASE_EDITOR_OPTIONS } from '../lib';
 import { useCodingAgentModels } from '../hooks';
-import type { AcpStatus } from '../model';
+import type { WorkerSelection } from '../hooks/useWorkerSelection';
 import { SettingRow, SettingRowExpanded, SettingSection } from './SettingSection';
 
 interface RuntimeSettingsSectionProps {
   readOnly: boolean;
   codingAgentValue: string;
   onCodingAgentChange: (value: string) => void;
-  acpStatus: AcpStatus | null;
+  workerSelection: WorkerSelection;
   agentSettingsDefaults: string;
   monacoTheme: string;
   onLoadAgentCommandDefaults: () => void;
@@ -30,7 +30,7 @@ export function RuntimeSettingsSection({
   readOnly,
   codingAgentValue,
   onCodingAgentChange,
-  acpStatus,
+  workerSelection,
   agentSettingsDefaults,
   monacoTheme,
   onLoadAgentCommandDefaults,
@@ -43,14 +43,22 @@ export function RuntimeSettingsSection({
   void agentSettingsDefaults;
 
   const { modelOptions, modelsLoading } = useCodingAgentModels();
+  const { workers, executionSettingsRevision, workerDirectoryLoaded, workerDiscoveryFailed } = workerSelection;
+  const onlineWorkers = workers.filter((worker) => worker.online);
+  const workspaceRoots = [...new Set(onlineWorkers
+    .filter((worker) => worker.state === 'READY')
+    .flatMap((worker) => worker.workspace_root ? [worker.workspace_root] : []))];
+  const workspaceValue = workspaceRoots.length > 1 ? t('settingsPage.workspaceRootsDiffer')
+    : workspaceRoots[0] ?? (workerDirectoryLoaded ? t('settingsPage.workspaceRootPending') : '—');
+  const appliedWorkers = onlineWorkers.filter((worker) => worker.settings_applied_revision === executionSettingsRevision).length;
 
   return (
     <>
       <SettingSection title={t('settingsPage.agentTitle')} desc={t('settingsPage.agentDesc')}>
         <SettingRow label={t('settingsPage.workspaceRoot')} hint={t('settingsPage.workspaceRootHint')}>
-          <Form.Item name="workspace_root" noStyle rules={[{ required: true }]}>
-            <Input style={{ width: 280 }} placeholder="/tmp/workspace" />
-          </Form.Item>
+          <Typography.Text code={workspaceRoots.length === 1 && !workerDiscoveryFailed}>
+            {workerDiscoveryFailed ? t('settingsPage.serverState.workersFailed') : workspaceValue}
+          </Typography.Text>
         </SettingRow>
         <SettingRow label={t('settingsPage.codingAgent')} hint={t('settingsPage.codingAgentHint')}>
           <Form.Item name="coding_agent" noStyle>
@@ -103,27 +111,18 @@ export function RuntimeSettingsSection({
             <InputNumber min={30} max={86400} style={{ width: 120 }} placeholder="1800" />
           </Form.Item>
         </SettingRow>
+        <SettingRow label={t('settingsPage.allowParallelRuns')} hint={t('settingsPage.allowParallelRunsHint')}>
+          <Form.Item name="allow_parallel_runs" noStyle valuePropName="checked">
+            <Switch checkedChildren={t('settingsPage.switchOn')} unCheckedChildren={t('settingsPage.switchOff')} />
+          </Form.Item>
+        </SettingRow>
+      </SettingSection>
+
+      <SettingSection title={t('settingsPage.workerLimitsTitle')} desc={t('settingsPage.workerLimitsDescription')}>
         <SettingRow label={t('settingsPage.acpLiveProcessLimit')} hint={t('settingsPage.acpLiveProcessLimitHint')}>
-          <Space size={10} wrap style={{ maxWidth: '55%', justifyContent: 'flex-end' }}>
-            <Form.Item name="acp_max_live_processes" noStyle>
-              <InputNumber min={1} max={64} style={{ width: 100 }} placeholder="4" />
-            </Form.Item>
-            <Tag color={acpStatus ? 'processing' : 'default'}>
-              {acpStatus
-                ? t('settingsPage.acpLiveStatus', { live: acpStatus.live_processes, max: acpStatus.max_live_processes })
-                : t('settingsPage.acpStatusUnavailable')}
-            </Tag>
-            {acpStatus?.assistant_live_sessions != null && (
-              <Tag color="cyan" title={t('settingsPage.assistantLiveSessionsTitle')}>
-                {t('settingsPage.assistantLiveCount', { count: acpStatus.assistant_live_sessions })}
-              </Tag>
-            )}
-            {acpStatus?.benchmark_live_sessions != null && (
-              <Tag color="purple" title={t('settingsPage.benchmarkLiveSessionsTitle')}>
-                {t('settingsPage.benchmarkLiveCount', { count: acpStatus.benchmark_live_sessions })}
-              </Tag>
-            )}
-          </Space>
+          <Form.Item name="acp_max_live_processes" noStyle>
+            <InputNumber min={1} max={64} style={{ width: 100 }} placeholder="4" />
+          </Form.Item>
         </SettingRow>
         <SettingRow label={t('settings.assistantMaxSessionsLabel')} hint={t('settings.assistantMaxSessionsHint')}>
           <Form.Item name="assistant_max_sessions" noStyle>
@@ -135,11 +134,11 @@ export function RuntimeSettingsSection({
             <InputNumber min={0} max={64} style={{ width: 100 }} placeholder="1" />
           </Form.Item>
         </SettingRow>
-        <SettingRow label={t('settingsPage.allowParallelRuns')} hint={t('settingsPage.allowParallelRunsHint')}>
-          <Form.Item name="allow_parallel_runs" noStyle valuePropName="checked">
-            <Switch checkedChildren={t('settingsPage.switchOn')} unCheckedChildren={t('settingsPage.switchOff')} />
-          </Form.Item>
-        </SettingRow>
+        {!workerDiscoveryFailed && executionSettingsRevision != null && onlineWorkers.length > 0 && (
+          <Typography.Text type="secondary">
+            {t('settingsPage.workerSettingsApplied', { applied: appliedWorkers, total: onlineWorkers.length })}
+          </Typography.Text>
+        )}
       </SettingSection>
 
       <SettingSection title={t('settingsPage.assistantTitle')}>

@@ -33,12 +33,14 @@ public class WorkerMetricSampleRepositoryImpl implements ServerMetricSampleRepos
             row.getLong("mem_total_bytes"), row.getObject("incarnation_id", UUID.class));
 
     private static final String WORKER_QUERY = """
-            SELECT worker_id, incarnation_id,
+            SELECT worker_id, incarnation_id, state, workspace_root, settings_applied_revision,
                 state IN ('READY', 'DRAINING') AND last_heartbeat_at > ? AS online
             FROM run_workers
             """;
     private static final RowMapper<Worker> WORKER = (row, index) -> new Worker(row.getString("worker_id"),
-            row.getObject("incarnation_id", UUID.class), row.getBoolean("online"));
+            row.getObject("incarnation_id", UUID.class), row.getBoolean("online"),
+            row.getString("state"), row.getString("workspace_root"),
+            row.getLong("settings_applied_revision"));
 
     private final JdbcTemplate jdbc;
     private final RuntimePersistenceDialect dialect;

@@ -8,21 +8,33 @@ vi.mock('../hooks', () => ({ useCodingAgentModels: () => ({ modelOptions: [], mo
 vi.mock('@shared/ui/MonacoEditor', () => ({ MonacoEditor: () => null }));
 afterEach(cleanup);
 
-describe('benchmark capacity status', () => {
-  it.each([0, 2, undefined])('shows a reported count, including zero, but hides missing data: %s', async count => {
+describe('runtime settings scope', () => {
+  it('shows the reported root and configuration rollout without live usage', async () => {
     await i18n.changeLanguage('en');
-    render(<Form><RuntimeSettingsSection
+    render(<Form initialValues={{ workspace_root: '/legacy-workspace' }}><RuntimeSettingsSection
       readOnly={false}
       codingAgentValue="qwen"
       onCodingAgentChange={vi.fn()}
-      acpStatus={{ live_processes: 3, max_live_processes: 10, assistant_live_sessions: 1, benchmark_live_sessions: count }}
+      workerSelection={{
+        workers: [
+          { worker_id: 'a', incarnation_id: 'a1', online: true, state: 'READY', workspace_root: '/worker-workspace', settings_applied_revision: 9 },
+          { worker_id: 'b', incarnation_id: 'b1', online: true, state: 'READY', workspace_root: '/worker-workspace', settings_applied_revision: 8 },
+        ],
+        executionSettingsRevision: 9,
+        workerSelectionRequired: true,
+        workerDiscoveryFailed: false,
+        workerDirectoryLoaded: true,
+        selectedWorker: undefined,
+        selectWorker: vi.fn(),
+      }}
       agentSettingsDefaults=""
       monacoTheme="vs-dark"
       onLoadAgentCommandDefaults={vi.fn()}
       onLoadAgentSettingsDefaults={vi.fn()}
     /></Form>);
-    if (count === undefined) expect(screen.queryByText(/^benchmarks:/)).not.toBeInTheDocument();
-    else expect(screen.getByText(`benchmarks: ${count}`)).toBeInTheDocument();
-    expect(screen.getByText('assistant 1')).toBeInTheDocument();
+    expect(screen.getByText('/worker-workspace')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('/tmp/workspace')).not.toBeInTheDocument();
+    expect(screen.getByText('Limits per worker')).toBeInTheDocument();
+    expect(screen.getByText('Applied by workers: 1 of 2')).toBeInTheDocument();
   });
 });

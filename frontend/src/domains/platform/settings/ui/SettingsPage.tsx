@@ -66,11 +66,11 @@ export function SettingsPage(): JSX.Element {
   const effectiveSection = sections.some((s) => s.key === activeSection) ? activeSection : (sections[0]?.key as ActiveSection);
   const sectionMeta = sections.find((s) => s.key === effectiveSection);
 
-  const showAcp = activeSection === 'Runtime Settings' && !isReadOnlySettings;
+  const showRuntimeSettings = activeSection === 'Runtime Settings';
   const showMonitoring = activeSection === 'Monitoring';
-  const workerSelection = useWorkerSelection(showMonitoring || showAcp);
-  const acpStatus = useWorkerAcpStatus(workerSelection, showAcp
-    || (showMonitoring && canViewAppLogs && workerSelection.workerSelectionRequired));
+  const workerSelection = useWorkerSelection(showMonitoring || showRuntimeSettings);
+  const acpStatus = useWorkerAcpStatus(workerSelection, showMonitoring && canViewAppLogs
+    && workerSelection.selectedWorker != null);
   const settings = useSettings(isReadOnlySettings);
   const {
     loading,
@@ -152,7 +152,7 @@ export function SettingsPage(): JSX.Element {
                   if (activeSection === 'Catalog Settings' || activeSection === 'Git Settings') {
                     void handleSaveCatalog();
                   } else {
-                    void handleSaveRuntime();
+                    void handleSaveRuntime().then(workerSelection.refreshDirectory);
                   }
                 }}
                 loading={saving}
@@ -191,13 +191,12 @@ export function SettingsPage(): JSX.Element {
               component={false}
               disabled={isReadOnlySettings}
             >
-              {showAcp && <WorkerTabs selection={workerSelection} />}
               {activeSection === 'Runtime Settings' && (
                 <RuntimeSettingsSection
                   readOnly={isReadOnlySettings}
                   codingAgentValue={codingAgentValue}
                   onCodingAgentChange={handleCodingAgentChange}
-                  acpStatus={acpStatus}
+                  workerSelection={workerSelection}
                   agentSettingsDefaults={agentSettingsDefaults}
                   monacoTheme={monacoTheme}
                   onLoadAgentCommandDefaults={loadAgentCommandDefaults}
@@ -256,7 +255,7 @@ export function SettingsPage(): JSX.Element {
 
           {!isFormSection && !loading && activeSection === 'Monitoring' && (
             <>
-              <WorkerTabs selection={workerSelection} acpStatus={acpStatus} />
+              <WorkerTabs selection={workerSelection} acpStatus={acpStatus} showPools={canViewAppLogs} />
               <Tabs
                 size="small"
                 tabBarGutter={12}

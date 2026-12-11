@@ -17,8 +17,7 @@ public class ExecutionSettingsRevisions {
 
     @Transactional(isolation = Isolation.REPEATABLE_READ, readOnly = true, propagation = Propagation.REQUIRES_NEW)
     public Optional<ExecutionSettingsSnapshot> readAfter(long appliedRevision) {
-        long revision = settings.findSetting(SystemSettingStore.SETTINGS_REVISION_KEY)
-                .map(ExecutionSettingsRevisions::parse)
+        long revision = settings.findExecutionRevision()
                 .orElseThrow(() -> new IllegalStateException("Execution settings revision is unavailable"));
         if (revision <= appliedRevision) {
             return Optional.empty();

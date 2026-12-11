@@ -160,7 +160,8 @@ public class RuntimeRestMapper {
                 retryableNodeErrorCodes,
                 includeAcpProcessMetadata,
                 userFiles(run),
-                failureSnapshotAvailable
+                failureSnapshotAvailable,
+                null
         );
     }
 
@@ -172,7 +173,8 @@ public class RuntimeRestMapper {
             List<RunRepositoryEntity> repositories,
             List<String> retryableNodeErrorCodes,
             boolean includeAcpProcessMetadata,
-            Boolean failureSnapshotAvailable
+            Boolean failureSnapshotAvailable,
+            String workerId
     ) {
         return RuntimeController.RunResponse.from(
                 run,
@@ -187,7 +189,8 @@ public class RuntimeRestMapper {
                 retryableNodeErrorCodes,
                 includeAcpProcessMetadata,
                 userFiles(run),
-                failureSnapshotAvailable
+                failureSnapshotAvailable,
+                workerId
         );
     }
 
@@ -498,6 +501,7 @@ public class RuntimeRestMapper {
                 snapshot.assistantLiveProcesses(),
                 snapshot.benchmarkLiveSessions(),
                 snapshot.configuredThreads(),
+                RuntimeController.AcpPoolResponse.from(snapshot.pool()),
                 measurement
         );
     }

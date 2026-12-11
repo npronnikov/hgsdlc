@@ -30,6 +30,15 @@ export interface AcpStatus extends WorkerMeasurement {
   assistant_live_sessions?: number;
   /** Occupied benchmark ACP slots (candidates and judges); older backends omit it. */
   benchmark_live_sessions?: number;
+  pool?: {
+    occupied: number;
+    run_slots: number;
+    assistant_slots: number;
+    assistant_limit: number;
+    benchmark_slots: number;
+    benchmark_limit: number;
+    model_probe_slots: number;
+  };
 }
 
 /** GET /settings/coding-agent/models — модель ACP-каталога для дропдауна. */
@@ -78,7 +87,6 @@ export interface RuntimeSettingsData {
 }
 
 export interface SettingsFormValues {
-  workspace_root: string;
   coding_agent: string;
   default_coding_model?: string;
   ai_timeout_seconds: number;
@@ -288,6 +296,9 @@ export interface ServerStateWorker {
   worker_id: string;
   incarnation_id: string;
   online: boolean;
+  workspace_root?: string;
+  settings_applied_revision?: number;
+  state?: 'STARTING' | 'READY' | 'DRAINING' | 'UNREACHABLE';
   queued_runs?: number;
   running_runs?: number;
   configured_capacity?: number;
@@ -295,5 +306,6 @@ export interface ServerStateWorker {
 
 export interface ServerStateWorkers {
   selection_required: boolean;
+  execution_settings_revision?: number;
   workers: ServerStateWorker[];
 }

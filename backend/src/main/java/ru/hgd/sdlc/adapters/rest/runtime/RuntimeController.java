@@ -166,7 +166,8 @@ public class RuntimeController {
                 repositories,
                 executionQueryUseCase.retryableNodeErrorCodes(),
                 authorizationService.isPlatformOperator(user),
-                executionQueryUseCase.failureSnapshotAvailabilityForResponse(run, repositories, authorization, true)
+                executionQueryUseCase.failureSnapshotAvailabilityForResponse(run, repositories, authorization, true),
+                executionQueryUseCase.findRunWorkerId(runId).orElse(null)
         );
     }
 
@@ -413,7 +414,9 @@ public class RuntimeController {
         authorizationService.requireSettingsView(user);
         Map<String, WorkerLoad> loads = workerLive != null && authorizationService.isPlatformOperator(user)
                 ? workerLive.loads() : Map.of();
-        return new ServerStateWorkersResponse(serverMetricSamplerService.workerScoped(),
+        boolean workerScoped = serverMetricSamplerService.workerScoped();
+        return new ServerStateWorkersResponse(workerScoped,
+                workerScoped ? executionQueryUseCase.findExecutionSettingsRevision().orElse(null) : null,
                 serverMetricSamplerService.findWorkers().stream()
                         .map(worker -> ServerStateWorkerResponse.from(worker, loads.get(worker.workerId())))
                         .toList());
@@ -1402,8 +1405,24 @@ public class RuntimeController {
             @JsonProperty("assistant_live_sessions") int assistantLiveSessions,
             @JsonProperty("benchmark_live_sessions") int benchmarkLiveSessions,
             @JsonProperty("configured_threads") @JsonInclude(JsonInclude.Include.NON_NULL) Integer configuredThreads,
+            @JsonProperty("pool") @JsonInclude(JsonInclude.Include.NON_NULL) AcpPoolResponse pool,
             @JsonUnwrapped WorkerMeasurement measurement
     ) {}
+
+    public record AcpPoolResponse(
+            @JsonProperty("occupied") int occupied,
+            @JsonProperty("run_slots") int runSlots,
+            @JsonProperty("assistant_slots") int assistantSlots,
+            @JsonProperty("assistant_limit") int assistantLimit,
+            @JsonProperty("benchmark_slots") int benchmarkSlots,
+            @JsonProperty("benchmark_limit") int benchmarkLimit,
+            @JsonProperty("model_probe_slots") int modelProbeSlots
+    ) {
+        static AcpPoolResponse from(AcpRuntimeStatusSnapshot.Pool pool) {
+            return pool == null ? null : new AcpPoolResponse(pool.occupied(), pool.runSlots(), pool.assistantSlots(),
+                    pool.assistantLimit(), pool.benchmarkSlots(), pool.benchmarkLimit(), pool.modelProbeSlots());
+        }
+    }
 
     public record AcpRuntimeProcessResponse(
             @JsonProperty("run_id") UUID runId,
@@ -1444,6 +1463,7 @@ public class RuntimeController {
 
     public record ServerStateWorkersResponse(
             @JsonProperty("selection_required") boolean selectionRequired,
+            @JsonProperty("execution_settings_revision") @JsonInclude(JsonInclude.Include.NON_NULL) Long executionSettingsRevision,
             @JsonProperty("workers") List<ServerStateWorkerResponse> workers
     ) {}
 
@@ -1451,12 +1471,16 @@ public class RuntimeController {
             @JsonProperty("worker_id") String workerId,
             @JsonProperty("incarnation_id") UUID incarnationId,
             @JsonProperty("online") boolean online,
+            @JsonProperty("state") String state,
+            @JsonProperty("workspace_root") String workspaceRoot,
+            @JsonProperty("settings_applied_revision") long settingsAppliedRevision,
             @JsonProperty("queued_runs") @JsonInclude(JsonInclude.Include.NON_NULL) Long queuedRuns,
             @JsonProperty("running_runs") @JsonInclude(JsonInclude.Include.NON_NULL) Long runningRuns,
             @JsonProperty("configured_capacity") @JsonInclude(JsonInclude.Include.NON_NULL) Integer configuredCapacity
     ) {
         private static ServerStateWorkerResponse from(Worker worker, WorkerLoad load) {
             return new ServerStateWorkerResponse(worker.workerId(), worker.incarnationId(), worker.online(),
+                    worker.state(), worker.workspaceRoot(), worker.settingsAppliedRevision(),
                     load == null ? null : load.queuedRuns(), load == null ? null : load.runningRuns(),
                     load == null ? null : load.configuredCapacity());
         }
@@ -1501,6 +1525,7 @@ public class RuntimeController {
             @JsonInclude(JsonInclude.Include.NON_NULL) @JsonProperty("queued_reason") String queuedReason,
             @JsonProperty("feature_request") String featureRequest,
             @JsonProperty("workspace_root") String workspaceRoot,
+            @JsonProperty("worker_id") @JsonInclude(JsonInclude.Include.ALWAYS) String workerId,
             @JsonProperty("error_code") String errorCode,
             @JsonProperty("error_message") String errorMessage,
             @JsonProperty("created_by") String createdBy,
@@ -1522,11 +1547,11 @@ public class RuntimeController {
             @JsonProperty("failure_snapshot_available") Boolean failureSnapshotAvailable
     ) {
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate) {
-            return from(run, currentGate, null, null, null, null, null, List.of(), List.of(), List.of(), false, List.of(), false);
+            return from(run, currentGate, null, null, null, null, null, List.of(), List.of(), List.of(), false, List.of(), false, null);
         }
 
         static RunResponse from(RunEntity run, GateSummaryResponse currentGate, Object flowSnapshot) {
-            return from(run, currentGate, flowSnapshot, null, null, null, null, List.of(), List.of(), List.of(), false, List.of(), false);
+            return from(run, currentGate, flowSnapshot, null, null, null, null, List.of(), List.of(), List.of(), false, List.of(), false, null);
         }
 
         static RunResponse from(
@@ -1537,7 +1562,7 @@ public class RuntimeController {
                 UUID teamId,
                 String teamName
         ) {
-            return from(run, currentGate, flowSnapshot, null, tokenUsage, teamId, teamName, List.of(), List.of(), List.of(), false, List.of(), false);
+            return from(run, currentGate, flowSnapshot, null, tokenUsage, teamId, teamName, List.of(), List.of(), List.of(), false, List.of(), false, null);
         }
 
         static RunResponse from(
@@ -1553,7 +1578,8 @@ public class RuntimeController {
                 List<String> retryableNodeErrorCodes,
                 boolean includeAcpProcessMetadata,
                 List<String> userFiles,
-                Boolean failureSnapshotAvailable
+                Boolean failureSnapshotAvailable,
+                String workerId
         ) {
             return new RunResponse(
                     run.getId(),
@@ -1582,6 +1608,7 @@ public class RuntimeController {
                     run.getQueuedGateId() == null ? null : run.getQueuedReason(),
                     run.getFeatureRequest(),
                     run.getWorkspaceRoot(),
+                    workerId,
                     run.getErrorCode(),
                     run.getErrorMessage(),
                     run.getCreatedBy(),

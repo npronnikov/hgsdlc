@@ -50,6 +50,10 @@ public class SystemSettingStore {
         return repository.findById(key);
     }
 
+    public Optional<Long> findExecutionRevision() {
+        return findSetting(SETTINGS_REVISION_KEY).map(ExecutionSettingsRevisions::parse);
+    }
+
     public String getWorkspaceRoot() {
         return repository.findById(SettingsService.WORKSPACE_ROOT_KEY)
                 .map(SystemSetting::getSettingValue)

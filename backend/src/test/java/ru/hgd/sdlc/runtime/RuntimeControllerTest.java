@@ -559,6 +559,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .andExpect(jsonPath("$.data.max_live_processes").value(4))
                 .andExpect(jsonPath("$.data.live_processes").value(0))
                 .andExpect(jsonPath("$.data.benchmark_live_sessions").value(0))
+                .andExpect(jsonPath("$.data.pool.occupied").value(0))
+                .andExpect(jsonPath("$.data.pool.benchmark_limit").value(1))
                 .andExpect(jsonPath("$.data.by_agent").isMap())
                 .andExpect(jsonPath("$.data.processes").isArray());
     }
@@ -583,7 +585,8 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         .header("Authorization", "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.team_id").value(team.getId().toString()))
-                .andExpect(jsonPath("$.data.team_name").value(team.getName()));
+                .andExpect(jsonPath("$.data.team_name").value(team.getName()))
+                .andExpect(jsonPath("$.data.worker_id").hasJsonPath());
     }
 
     @Test

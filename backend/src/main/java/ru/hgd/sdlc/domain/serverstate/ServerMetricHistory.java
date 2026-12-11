@@ -13,7 +13,8 @@ public record ServerMetricHistory(String workerId, List<Sample> samples, Sample 
         }
     }
 
-    public record Worker(String workerId, UUID incarnationId, boolean online) {}
+    public record Worker(String workerId, UUID incarnationId, boolean online, String state,
+                         String workspaceRoot, long settingsAppliedRevision) {}
 
     public record WorkerLoad(String workerId, long queuedRuns, long runningRuns, int configuredCapacity) {}
 }

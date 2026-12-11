@@ -101,7 +101,7 @@ export interface RunDetailViewProps {
 
 export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   const { t } = useTranslation();
-  const { run, nodes, runtimeSettings, auditEventsCount, loading, reload } = useRunDetail({ runId });
+  const { run, nodes, auditEventsCount, loading, reload } = useRunDetail({ runId });
   const { projects } = useRunProjects();
   const {
     recovering,
@@ -402,7 +402,7 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
   }
 
   const runType = resolveRunType(run);
-  const workspaceRoot = run.workspace_root || runtimeSettings?.workspace_root || '—';
+  const workerName = run.worker_id === 'worker_solo' ? t('settingsPage.serverState.workerSolo') : run.worker_id;
   const workflowConfigAgent = resolveWorkflowConfigAgent(run);
   const projectName = resolveRunProjectName(run, projectNames.get(run.project_id));
 
@@ -436,7 +436,8 @@ export function RunDetailView({ runId }: RunDetailViewProps): JSX.Element {
     { key: 'section-context', section: t('runConsole.sectionContext') },
     { key: 'workflow', label: t('runInfo.workflow'), tone: 'neutral', value: <span className="mono">{run.flow_canonical_name || '—'}</span> },
     { key: 'project', label: t('runConsole.project'), tone: 'neutral', value: <span className="mono">{projectName}</span> },
-    { key: 'workspace', label: t('runConsole.workspace'), tone: 'neutral', value: <span className="mono">{workspaceRoot}</span> },
+    { key: 'worker', label: t('runConsole.workerOwner'), tone: 'neutral', value: <span title={run.worker_id ?? undefined}>{workerName || '—'}</span> },
+    { key: 'workspace', label: t('runConsole.workspace'), tone: 'neutral', value: <span className="mono">{run.workspace_root || '—'}</span> },
     { key: 'workflow-config-agent', label: t('runConsole.workflowConfigAgent'), tone: 'neutral', value: <span className="mono">{workflowConfigAgent}</span> },
     { key: 'token-usage', label: t('runDetail.tokenUsage'), tone: 'metric', value: renderTokenUsageSummary(run.token_usage, t) },
     { key: 'audit-events', label: t('runConsole.auditEvents'), tone: 'metric', value: <span className="mono">{auditEventsCount}</span> },

@@ -63,7 +63,6 @@ export function updateRuntimeSettings(payload: Partial<SettingsFormValues>): Pro
   return apiRequest<RuntimeSettingsData>('/settings/runtime', {
     method: 'PUT',
     body: JSON.stringify({
-      workspace_root: payload.workspace_root,
       coding_agent: payload.coding_agent,
       // '' — явная очистка дефолта (allowClear даёт undefined, null на бэкенде = «не менять»)
       default_coding_model: payload.default_coding_model ?? '',

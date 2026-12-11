@@ -496,6 +496,22 @@ describe('RunDetailView run summary', () => {
     document.body.innerHTML = '';
   });
 
+  it('shows the assigned worker without substituting the global workspace root', async () => {
+    vi.mocked(apiRequest).mockImplementation(async (path) => {
+      if (path === '/runs/run-1') return { ...buildRunResponse(), workspace_root: null, worker_id: 'worker_solo' };
+      if (path === '/runs/run-1/nodes') return [];
+      if (path === '/settings/runtime') return { workspace_root: '/legacy-workspace' };
+      if (path === '/runs/run-1/audit/count') return { count: 0 };
+      throw new Error(`Unexpected API path: ${String(path)}`);
+    });
+
+    renderView();
+
+    expect(await screen.findByText('Worker owner')).toBeInTheDocument();
+    expect(screen.getByText('Worker Solo')).toBeInTheDocument();
+    expect(screen.queryByText('/legacy-workspace')).not.toBeInTheDocument();
+  });
+
   it('shows team from runtime api instead of publish status', async () => {
     vi.mocked(apiRequest).mockImplementation(async (path) => {
       if (path === '/runs/run-1') {

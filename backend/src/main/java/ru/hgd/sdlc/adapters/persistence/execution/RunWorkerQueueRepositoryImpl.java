@@ -78,7 +78,8 @@ public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
 
     @Override
     public Optional<String> findOwner(UUID runId) {
-        return jdbc.queryForList("SELECT worker_id FROM runs WHERE id = :id", Map.of("id", runId), String.class)
+        return jdbc.queryForList("SELECT worker_id FROM runs WHERE id = :id AND worker_id IS NOT NULL",
+                        Map.of("id", runId), String.class)
                 .stream().findFirst();
     }
 

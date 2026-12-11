@@ -72,6 +72,8 @@ export interface RunPrStateLike {
 
 export interface RunLike {
   run_id?: string;
+  worker_id?: string | null;
+  workspace_root?: string | null;
   status?: string;
   feature_request?: string;
   project_id?: string;

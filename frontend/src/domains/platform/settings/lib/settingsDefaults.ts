@@ -50,7 +50,6 @@ export function defaultAgentSettingsJsonTemplate(agent: string | null | undefine
 
 export function defaultSettingsFormValues(agent: string): import('../model').SettingsFormValues {
   return {
-    workspace_root: '/tmp/workspace',
     coding_agent: agent,
     ai_timeout_seconds: 900,
     acp_idle_timeout_seconds: 1800,
@@ -90,7 +89,6 @@ export function runtimeDataToFormValues(
     null;
   const agent = data?.coding_agent || 'qwen';
   return {
-    workspace_root: data?.workspace_root || '/tmp/workspace',
     coding_agent: agent,
     default_coding_model: data?.default_coding_model || undefined,
     ai_timeout_seconds: data?.ai_timeout_seconds ?? 900,

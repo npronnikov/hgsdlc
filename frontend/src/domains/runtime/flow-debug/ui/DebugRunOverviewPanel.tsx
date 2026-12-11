@@ -22,6 +22,7 @@ export function DebugRunOverviewPanel({ run, selectedRunId, projectName }: Debug
   const tokenUsage = run?.token_usage as { input_tokens?: number; output_tokens?: number; total_tokens?: number } | undefined;
   const auditEvents = run?.audit_events;
   const gateStatus = (run?.current_gate as { status?: string } | null)?.status;
+  const workerName = run?.worker_id === 'worker_solo' ? t('settingsPage.serverState.workerSolo') : run?.worker_id;
   const rows = [
     { key: 'section-live', section: t('runConsole.sectionLive') },
     { key: 'status', label: t('runConsole.runStatus'), tone: 'status', value: run?.status ? <StatusTag value={run.status} /> : '—' },
@@ -34,6 +35,7 @@ export function DebugRunOverviewPanel({ run, selectedRunId, projectName }: Debug
     { key: 'section-context', section: t('runConsole.sectionContext') },
     { key: 'workflow', label: t('runInfo.workflow'), value: run?.flow_canonical_name || '—' },
     { key: 'project', label: t('runConsole.project'), value: projectName || run?.project_id || '—' },
+    { key: 'worker', label: t('runConsole.workerOwner'), value: <span title={run?.worker_id ?? undefined}>{workerName || '—'}</span> },
     { key: 'workspace', label: t('runConsole.workspace'), value: String(run?.workspace_root || '—') },
     { key: 'agent', label: t('runConsole.workflowConfigAgent'),
       value: resolveWorkflowConfigAgent(run as Parameters<typeof resolveWorkflowConfigAgent>[0]) },
