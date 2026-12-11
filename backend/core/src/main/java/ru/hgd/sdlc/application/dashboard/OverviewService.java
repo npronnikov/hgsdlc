@@ -6,7 +6,7 @@ import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.catalog.workflow.port.in.FlowQueryUseCase;
 import ru.hgd.sdlc.application.dashboard.port.in.OverviewQueryUseCase;
 import ru.hgd.sdlc.application.dashboard.result.OverviewResult;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionListUseCase;
+import ru.hgd.sdlc.application.execution.port.in.GateReadUseCase;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -31,18 +31,18 @@ public class OverviewService implements OverviewQueryUseCase {
     private final AuthorizationService authorizationService;
     private final ProjectRepository projectRepository;
     private final FlowQueryUseCase flowQueryUseCase;
-    private final ExecutionListUseCase executionListUseCase;
+    private final GateReadUseCase gateReads;
 
     public OverviewService(
             AuthorizationService authorizationService,
             ProjectRepository projectRepository,
             FlowQueryUseCase flowQueryUseCase,
-            ExecutionListUseCase executionListUseCase
+            GateReadUseCase gateReads
     ) {
         this.authorizationService = authorizationService;
         this.projectRepository = projectRepository;
         this.flowQueryUseCase = flowQueryUseCase;
-        this.executionListUseCase = executionListUseCase;
+        this.gateReads = gateReads;
     }
 
     @Override
@@ -50,7 +50,7 @@ public class OverviewService implements OverviewQueryUseCase {
     public OverviewResult getOverview(User user) {
         Instant now = Instant.now();
         List<FlowVersion> latestFlows = flowQueryUseCase.listLatest();
-        List<GateInstanceEntity> scopedGateInbox = executionListUseCase.findGateInbox(user);
+        List<GateInstanceEntity> scopedGateInbox = gateReads.findGateInbox(user);
 
         long activeRuns = authorizationService.countAccessibleRunsByStatuses(user, RunStatus.activeStatuses());
         long waitingGates = scopedGateInbox.size();

@@ -172,6 +172,11 @@ class ApiModuleContextTest {
             UUID projectId = createLaunchInputs(context);
             assertSettingsCatalogAndApiKeys(http, mapper, base, headers, projectId);
             assertMcpSettings(http, mapper, base, headers, projectId);
+            var overview = http.exchange(base + "/api/overview", HttpMethod.GET, new HttpEntity<>(headers), String.class);
+            assertThat(overview.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(mapper.readTree(overview.getBody()).at("/data/metrics/active_runs").isIntegralNumber()).isTrue();
+            var analytics = http.exchange(base + "/api/analytics/options", HttpMethod.GET, new HttpEntity<>(headers), String.class);
+            assertThat(analytics.getStatusCode()).isEqualTo(HttpStatus.OK);
             assertScmProviderSettings(http, mapper, base, headers);
             assertScheduleManagement(http, mapper, base, headers, projectId);
             var adapterSettings = http.exchange(base + "/api/projects/" + projectId

@@ -67,6 +67,7 @@ import ru.hgd.sdlc.application.settings.mcp.McpSettingsValidator;
 import ru.hgd.sdlc.application.system.AppVersionService;
 import ru.hgd.sdlc.application.team.TeamService;
 import ru.hgd.sdlc.bootstrap.ApiAssistantConfiguration;
+import ru.hgd.sdlc.bootstrap.ApiDashboardConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiAuthConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiBenchmarkAuthoringConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiBenchmarkCommandConfiguration;
@@ -94,7 +95,8 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
 @EnableScheduling
 @Import({
         CoreRuntimeSupportConfiguration.class,
-        ApiAuthConfiguration.class, HealthController.class, ApiAssistantConfiguration.class, AssistantModelCatalog.class,
+        ApiAuthConfiguration.class, HealthController.class, ApiDashboardConfiguration.class,
+        ApiAssistantConfiguration.class, AssistantModelCatalog.class,
         UserAccountPolicy.class, InitialAdminBootstrap.class, InitialAdminBootstrapService.class,
         PasswordSecretReader.class, SeedUserInitializer.class,
         UserManagementController.class, UserManagementRestMapper.class, UserManagementService.class,

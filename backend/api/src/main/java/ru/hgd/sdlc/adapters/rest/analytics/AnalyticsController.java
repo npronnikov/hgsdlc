@@ -2,7 +2,6 @@ package ru.hgd.sdlc.adapters.rest.analytics;
 
 import org.springframework.web.bind.annotation.*;
 
-import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.analytics.port.in.TeamAnalyticsQueryUseCase;
 import ru.hgd.sdlc.application.project.port.in.ProjectAutonomyQueryUseCase;
 import ru.hgd.sdlc.application.project.query.GetProjectAutonomyQuery;
@@ -10,11 +9,17 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/analytics")
-@RequiredArgsConstructor
 public class AnalyticsController {
     private final TeamAnalyticsQueryUseCase analytics;
     private final ProjectAutonomyQueryUseCase projectAutonomy;
     private final AnalyticsRestMapper mapper;
+
+    public AnalyticsController(TeamAnalyticsQueryUseCase analytics, ProjectAutonomyQueryUseCase projectAutonomy,
+            AnalyticsRestMapper mapper) {
+        this.analytics = analytics;
+        this.projectAutonomy = projectAutonomy;
+        this.mapper = mapper;
+    }
 
     @GetMapping("/options")
     public TeamAnalyticsResponse.Options options() {
