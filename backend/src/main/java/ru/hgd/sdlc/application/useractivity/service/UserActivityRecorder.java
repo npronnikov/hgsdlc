@@ -88,9 +88,7 @@ public class UserActivityRecorder {
 
     private void dispatch(UserActivityRecord record, ActivityWriteRoute override) {
         try {
-            // отчёт о сбое самого журнала не отключается настройкой категории
-            if (record.getType() != UserActivityType.AUDIT_DELIVERY_FAILED
-                    && !settings.isEnabled(record.getType().category())) {
+            if (!isJournalSelfEvent(record) && !settings.isEnabled(record.getType().category())) {
                 return;
             }
             record = withRequestActor(record);
@@ -117,6 +115,19 @@ public class UserActivityRecorder {
             log.warn("user_activity_record_failed type={} action={}",
                     record.getType(), record.getAction(), ex);
         }
+    }
+
+    /**
+     * Журнал о самом себе: кто его читал, выгружал, чистил и как переключал. Такие события
+     * не отключаются настройкой категории — иначе журнал можно выключить или вычистить без следа.
+     */
+    static boolean isJournalSelfEvent(UserActivityRecord record) {
+        return switch (record.getType()) {
+            case AUDIT_DELIVERY_FAILED, ADMIN_AUDIT_TOGGLED, JOURNAL_ACCESSED, JOURNAL_PURGED, JOURNAL_ARCHIVED -> true;
+            // категория export есть и у других выгрузок; здесь — только выгрузка самого журнала
+            case EXPORT -> "user_activity".equals(record.getEntityType());
+            default -> false;
+        };
     }
 
     /** Доказательное событие: в транзакции операции, если хранилище её разделяет, иначе после коммита. */

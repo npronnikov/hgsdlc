@@ -67,24 +67,24 @@ public class UserActivitySettingsService {
         if (Boolean.TRUE.equals(enabled) && !category.captureImplemented()) {
             throw new ValidationException("Recording of this event type is not implemented yet: " + category.key());
         }
-        if (retentionDays != null && (retentionDays < UserActivitySettingsResolver.MIN_RETENTION_DAYS
-                || retentionDays > UserActivitySettingsResolver.MAX_RETENTION_DAYS)) {
-            throw new ValidationException("retention_days must be between "
-                    + UserActivitySettingsResolver.MIN_RETENTION_DAYS + " and "
-                    + UserActivitySettingsResolver.MAX_RETENTION_DAYS);
-        }
         // политика развёртывания: обязательный тип не выключить и не менять его срок, срок любого
         // типа не опустить ниже границы; попытка обхода через интерфейс сама попадает в журнал
         CategorySettings before = resolver.resolve(category);
         if (Boolean.FALSE.equals(enabled) && properties.isMandatory(category)) {
-            reject(actor, category, "enabled", enabled, "Category is mandatory and cannot be disabled: " + category.key());
+            reject(actor, category, "enabled", enabled, "policy_violation", "Category is mandatory and cannot be disabled: " + category.key());
         }
         if (retentionDays != null && properties.isMandatory(category) && retentionDays != before.retentionDays()) {
-            reject(actor, category, "retention_days", retentionDays,
+            reject(actor, category, "retention_days", retentionDays, "policy_violation",
                     "Retention of a mandatory category is set by configuration: " + category.key());
         }
+        if (retentionDays != null && (retentionDays < UserActivitySettingsResolver.MIN_RETENTION_DAYS
+                || retentionDays > UserActivitySettingsResolver.MAX_RETENTION_DAYS)) {
+            reject(actor, category, "retention_days", retentionDays, "invalid_value", "retention_days must be between "
+                    + UserActivitySettingsResolver.MIN_RETENTION_DAYS + " and "
+                    + UserActivitySettingsResolver.MAX_RETENTION_DAYS);
+        }
         if (retentionDays != null && retentionDays < properties.getMinRetentionDays()) {
-            reject(actor, category, "retention_days", retentionDays,
+            reject(actor, category, "retention_days", retentionDays, "policy_violation",
                     "retention_days cannot be less than " + properties.getMinRetentionDays());
         }
         String actorId = actor == null || actor.isBlank() ? "system" : actor;
@@ -117,19 +117,24 @@ public class UserActivitySettingsService {
         return resolver.resolve(category);
     }
 
-    private void reject(String actor, ActivityCategory category, String setting, Object requested, String reason) {
+    /**
+     * Отклонённая попытка меняет политику ведения журнала, поэтому пишется не в откатываемую
+     * транзакцию запроса, а независимо от неё — иначе строка исчезает вместе с откатом.
+     */
+    private void reject(String actor, ActivityCategory category, String setting, Object requested,
+                        String errorCode, String reason) {
         Map<String, Object> details = new LinkedHashMap<>();
         details.put("category", category.key());
         details.put("requested", Map.of(setting, String.valueOf(requested)));
         details.put("reason", reason);
-        recorder.record(UserActivityRecord.builder()
+        recorder.recordIndependent(UserActivityRecord.builder()
                 .type(UserActivityType.ADMIN_AUDIT_TOGGLED)
                 .action("audit.category.rejected")
                 .userId(actor == null || actor.isBlank() ? "system" : actor)
                 .entityType("activity_category")
                 .entityId(category.key())
                 .result(ActivityResult.FAILURE)
-                .errorCode("policy_violation")
+                .errorCode(errorCode)
                 .errorMessage(reason)
                 .details(details)
                 .build());

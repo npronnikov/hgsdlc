@@ -190,10 +190,13 @@ class UserActivitySettingsServiceTest {
         strict.update("auth", null, resolver.resolve(ActivityCategory.AUTH).retentionDays(), "admin");
         verify(settingStore, never()).upsert(anyString(), anyString(), anyString());
 
+        // отказ пишется независимо от транзакции запроса: иначе он откатывается вместе с ней
+        verify(recorder, never()).record(any());
         ArgumentCaptor<UserActivityRecord> event = ArgumentCaptor.forClass(UserActivityRecord.class);
-        verify(recorder, times(2)).record(event.capture());
+        verify(recorder, times(2)).recordIndependent(event.capture());
         UserActivityRecord rejected = event.getAllValues().get(0);
         assertThat(rejected.getAction()).isEqualTo("audit.category.rejected");
+        assertThat(rejected.getErrorCode()).isEqualTo("policy_violation");
         assertThat(rejected.getResult()).isEqualTo(ActivityResult.FAILURE);
         assertThat(rejected.getUserId()).isEqualTo("admin");
         assertThat(rejected.getDetails()).containsEntry("category", "auth")
@@ -202,6 +205,23 @@ class UserActivitySettingsServiceTest {
         UserActivityRecord retention = event.getAllValues().get(1);
         assertThat(retention.getAction()).isEqualTo("audit.category.rejected");
         assertThat(retention.getDetails()).containsEntry("requested", java.util.Map.of("retention_days", "400"));
+    }
+
+    @Test
+    void retentionOutsideTheAllowedRangeIsRejectedAndJournalled() {
+        assertThatThrownBy(() -> service.update("assistant", null, 3651, "admin"))
+                .isInstanceOf(ValidationException.class);
+
+        verify(settingStore, never()).upsert(anyString(), anyString(), anyString());
+        ArgumentCaptor<UserActivityRecord> event = ArgumentCaptor.forClass(UserActivityRecord.class);
+        verify(recorder).recordIndependent(event.capture());
+        assertThat(event.getValue().getAction()).isEqualTo("audit.category.rejected");
+        assertThat(event.getValue().getResult()).isEqualTo(ActivityResult.FAILURE);
+        assertThat(event.getValue().getErrorCode()).isEqualTo("invalid_value");
+        assertThat(event.getValue().getUserId()).isEqualTo("admin");
+        assertThat(event.getValue().getDetails())
+                .containsEntry("category", "assistant")
+                .containsEntry("requested", java.util.Map.of("retention_days", "3651"));
     }
 
     @Test
@@ -216,6 +236,23 @@ class UserActivitySettingsServiceTest {
                 .hasMessageContaining("less than 180");
         strict.update("assistant", null, 365, "admin");
         verify(settingStore).upsert("audit.user_activity.events.assistant.retention_days", "365", "admin");
+    }
+
+    @Test
+    void valuesStoredBeforeTheCategoryBecameMandatoryDoNotSwitchItOffOrShortenItsRetention() {
+        when(settingStore.findSetting("audit.user_activity.events.auth.enabled"))
+                .thenReturn(java.util.Optional.of(setting("false")));
+        when(settingStore.findSetting("audit.user_activity.events.auth.retention_days"))
+                .thenReturn(java.util.Optional.of(setting("5")));
+        AuditUserActivityProperties properties = new AuditUserActivityProperties();
+        properties.setMandatoryCategories(java.util.List.of(ActivityCategory.AUTH));
+
+        CategorySettings resolved = new UserActivitySettingsResolver(properties, settingStore).resolve(ActivityCategory.AUTH);
+
+        assertThat(resolved.enabled()).isTrue();
+        assertThat(resolved.retentionDays()).isEqualTo(365);
+        assertThat(resolved.enabledOverridden()).isFalse();
+        assertThat(resolved.retentionOverridden()).isFalse();
     }
 
     @Test

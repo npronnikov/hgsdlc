@@ -46,6 +46,18 @@ public class UserActivitySettingsResolver {
         boolean captureAvailable = category.captureImplemented();
         Boolean enabledOverride = captureAvailable ? readBoolean(enabledKey(category)) : null;
         Integer retentionOverride = readInt(retentionKey(category), MIN_RETENTION_DAYS, MAX_RETENTION_DAYS);
+        // политика действует и на то, что уже хранится: выключенное или переопределённое до того,
+        // как категория стала обязательной, значение не выключает её и не меняет срок
+        if (properties.isMandatory(category)) {
+            if (Boolean.FALSE.equals(enabledOverride)) {
+                log.warn("user_activity_setting_ignored key={} reason=mandatory_category", enabledKey(category));
+                enabledOverride = null;
+            }
+            if (retentionOverride != null) {
+                log.warn("user_activity_setting_ignored key={} reason=mandatory_category", retentionKey(category));
+                retentionOverride = null;
+            }
+        }
         int retention = retentionOverride != null ? retentionOverride : defaults.getRetentionDays();
         return new CategorySettings(
                 category,
