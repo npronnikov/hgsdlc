@@ -131,6 +131,16 @@ class AcpProcessLauncherTest {
         Assertions.assertTrue(Files.exists(workspace.resolve("handshake-killed.marker")));
     }
 
+    @Test
+    void statStateIsZombieReadsStateAfterLastParen() {
+        // /proc/<pid>/stat: "pid (comm) state ..."; comm may contain spaces/parens.
+        Assertions.assertTrue(AcpProcessLauncher.statStateIsZombie("123 (node) Z 1 1 1 0 -1 4194560"));
+        Assertions.assertTrue(AcpProcessLauncher.statStateIsZombie("123 (weird (name) here) Z 1 1"));
+        Assertions.assertFalse(AcpProcessLauncher.statStateIsZombie("456 (codex-code-mode-host) S 1 1"));
+        Assertions.assertFalse(AcpProcessLauncher.statStateIsZombie("no-state-field"));
+        Assertions.assertFalse(AcpProcessLauncher.statStateIsZombie(null));
+    }
+
     private ProcessHandle liveHandle(long pid) {
         ProcessHandle handle = Mockito.mock(ProcessHandle.class);
         AtomicBoolean alive = new AtomicBoolean(true);
