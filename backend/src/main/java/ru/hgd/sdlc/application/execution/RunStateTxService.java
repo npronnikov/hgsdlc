@@ -73,14 +73,13 @@ public class RunStateTxService {
     private final ClockPort clockPort;
     private final AfterCommitHookDispatcher hookDispatcher;
     private final GateReviewOutcomeTxService reviewOutcomeTxService;
-    private final ru.hgd.sdlc.application.execution.support.GateReviewRequestReceiptService finalizationReceipts;
     private final HumanApprovalContract approvalContract;
     private final RunExternalGateBindingRepository externalGateBindingRepository;
     private final RunWorkerQueueRepository workerQueue;
     private final RunRecoveryTxService recovery;
     private final RunNodeTransitionTxService nodeTransitions;
     private final GateInputTxService gateInputTransactions;
-    private final GateApprovalTxService gateApprovalTransactions;
+    private final GateDecisionTxService gateDecisionTransactions;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markRunStarted(UUID runId, Instant startedAt) {
@@ -207,14 +206,14 @@ public class RunStateTxService {
             throw new ConflictException("Approval transition target is missing");
         }
 
-        return gateApprovalTransactions.finishGateApproval(run, gate, execution, command, actor);
+        return gateDecisionTransactions.finishGateApproval(run, gate, execution, command, actor);
     }
 
     /** The caller has locked and verified the owner, Run, pending Gate and exact accepted command. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void completeAcceptedGateApproval(RunEntity run, GateInstanceEntity gate, NodeExecutionEntity execution,
             GateApprovalTransitionCommand command, GateDecisionExecution actor, String payload) {
-        gateApprovalTransactions.completeAcceptedGateApproval(run, gate, execution, command, actor, payload);
+        gateDecisionTransactions.completeAcceptedGateApproval(run, gate, execution, command, actor, payload);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -419,180 +418,14 @@ public class RunStateTxService {
                 gateExecution,
                 "rework"
         );
-        return finishGateRework(run, gate, gateExecution, command, actor);
+        return gateDecisionTransactions.finishGateRework(run, gate, gateExecution, command, actor);
     }
 
     /** The caller has locked and verified the owner, Run, pending Gate and exact accepted command. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void completeAcceptedGateRework(RunEntity run, GateInstanceEntity gate, NodeExecutionEntity execution,
             GateReworkTransitionCommand command, GateDecisionExecution actor, String payload) {
-        gate.setPayloadJson(payload);
-        finishGateRework(run, gate, execution, command, actor);
-    }
-
-    private RunEntity finishGateRework(RunEntity run, GateInstanceEntity gate, NodeExecutionEntity gateExecution,
-            GateReworkTransitionCommand command, GateDecisionExecution actor) {
-        List<UUID> invalidatedExecutionIds = command.invalidatedExecutionIds() == null
-                ? List.of()
-                : command.invalidatedExecutionIds();
-        List<String> invalidatedNodeIds = command.invalidatedNodeIds() == null
-                ? List.of()
-                : command.invalidatedNodeIds();
-
-        try {
-            Instant now = clockPort.now();
-            gate.setStatus(GateStatus.REWORK_REQUESTED);
-            gate.setClosedAt(now);
-            gate.setPayloadJson(mergeDecisionPayload(gate, actor, jsonPayloads.mapOf(
-                    "mode", command.reworkMode(),
-                    "comment", command.comment(),
-                    "instruction", command.reworkInstruction(),
-                    "session_policy_requested", command.sessionPolicyRequested(),
-                    "session_policy_effective", command.sessionPolicyEffective(),
-                    "reviewed_artifact_version_ids",
-                    command.reviewedArtifactVersionIds() == null ? List.of() : command.reviewedArtifactVersionIds()
-            )));
-            gateInstanceRepository.save(gate);
-            Map<String, Object> revisitPayload = jsonPayloads.mapOf(
-                    "source_node_id", command.sourceNodeId(),
-                    "source_route", command.sourceRoute(),
-                    "target_node_id", command.targetNodeId(),
-                    "target_node_kind", command.targetNodeKind(),
-                    "keep_changes", command.keepChanges(),
-                    "session_policy", command.sessionPolicyEffective(),
-                    "rework_instruction", command.reworkInstruction(),
-                    "comment", command.comment(),
-                    "pre_attempt_sha", command.preAttemptSha(),
-                    "checkpoint_ref", command.checkpointRef(),
-                    "invalidated_execution_ids", invalidatedExecutionIds,
-                    "invalidated_node_ids", invalidatedNodeIds);
-            if (run.usesPerAttemptCheckpoints()) {
-                revisitPayload.put("target_execution_id", command.selection().targetExecutionId());
-                revisitPayload.put("excluded_execution_ids", command.selection().excludedExecutionIds());
-            }
-            nodeTransitions.appendAuditInternal(
-                    command.runId(),
-                    command.gateNodeExecutionId(),
-                    command.gateId(),
-                    AuditEvent.GATE_REWORK_REQUESTED,
-                    actor.actorType(),
-                    actor.actorId(),
-                    decisionAudit(actor, jsonPayloads.mapOf(
-                            "mode", command.reworkMode(),
-                            "comment", command.comment(),
-                            "instruction", command.reworkInstruction(),
-                            "session_policy_requested", command.sessionPolicyRequested(),
-                            "session_policy_effective", command.sessionPolicyEffective(),
-                            "reviewed_artifact_version_ids",
-                            command.reviewedArtifactVersionIds() == null ? List.of() : command.reviewedArtifactVersionIds()
-                    ))
-            );
-
-            gateExecution.setStatus(NodeExecutionStatus.SUCCEEDED);
-            gateExecution.setFinishedAt(now);
-            gateExecution.setStepSummaryJson(command.stepSummaryJson());
-            nodeExecutionRepository.save(gateExecution);
-            nodeTransitions.appendAuditInternal(
-                    command.runId(),
-                    command.gateNodeExecutionId(),
-                    null,
-                    "node_execution_succeeded",
-                    ActorType.SYSTEM,
-                    "runtime",
-                    Map.of("node_id", command.sourceNodeId(), "node_kind", gateExecution.getNodeKind())
-            );
-
-            if (run.usesPerAttemptCheckpoints()) {
-                nodeTransitions.validateAndExcludeReworkSelection(command.runId(), command.targetNodeId(),
-                        command.gateNodeExecutionId(), command.selection(), command.preAttemptSha(),
-                        command.checkpointRef());
-            } else {
-                for (UUID invalidatedExecutionId : invalidatedExecutionIds) {
-                    NodeExecutionEntity invalidatedExecution = getNodeExecution(command.runId(), invalidatedExecutionId);
-                    invalidatedExecution.setPreAttemptSha(null);
-                    invalidatedExecution.setCheckpointRef(null);
-                    invalidatedExecution.setPreAttemptCreatedAt(null);
-                    nodeExecutionRepository.save(invalidatedExecution);
-                }
-            }
-
-            run.setCurrentNodeId(command.targetNodeId());
-            queueForExecutor(run, now);
-            runRepository.save(run);
-            syncScheduleLastRunStatus(run);
-
-            if (!command.keepChanges() && command.preAttemptSha() != null) {
-                if (run.usesPerAttemptCheckpoints()) {
-                    nodeTransitions.appendPerAttemptRestoreAudit(command.runId(), command.gateId(),
-                            command.targetNodeId(), command.selection());
-                } else if (actor.receipt() != null) {
-                    var raw = jsonPayloads.parseMap(gate.getPayloadJson()).get(ru.hgd.sdlc.application.execution.support.GateFinalizationIntent.PAYLOAD_KEY);
-                    var intent = jsonPayloads.parse(jsonPayloads.toJson(raw), ru.hgd.sdlc.application.execution.support.GateFinalizationIntent.class);
-                    nodeTransitions.appendAuditInternal(command.runId(), intent.checkpoint().executionId(), command.gateId(),
-                            "revisit_workspace_restored", ActorType.SYSTEM, "runtime", jsonPayloads.mapOf(
-                                    "target_node_id", command.targetNodeId(), "repositories", intent.checkpoint().repositories().stream()
-                                            .map(repository -> jsonPayloads.mapOf("alias", repository.alias(), "pre_attempt_sha", repository.commitSha(),
-                                                    "checkpoint_ref", repository.checkpointRef(), "project_root", repository.projectRoot())).toList()));
-                }
-                nodeTransitions.appendAuditInternal(
-                        command.runId(),
-                        command.gateNodeExecutionId(),
-                        command.gateId(),
-                        "workspace_rollback_applied",
-                        ActorType.SYSTEM,
-                        "runtime",
-                        jsonPayloads.mapOf(
-                                "target_node_id", command.targetNodeId(),
-                                "target_node_kind", command.targetNodeKind(),
-                                "pre_attempt_sha", command.preAttemptSha(),
-                                "checkpoint_ref", command.checkpointRef(),
-                                "invalidated_execution_ids", invalidatedExecutionIds,
-                                "invalidated_node_ids", invalidatedNodeIds
-                        )
-                );
-            }
-
-            Map<String, Object> payload = new java.util.LinkedHashMap<>();
-            payload.put("transition", command.sourceRoute());
-            payload.put("source_node_id", command.sourceNodeId());
-            payload.put("source_route", command.sourceRoute());
-            payload.put("target_node_id", command.targetNodeId());
-            payload.put("keep_changes", command.keepChanges());
-            payload.put("session_policy", command.sessionPolicyEffective());
-            payload.put("rework_instruction", command.reworkInstruction());
-            payload.put("comment", command.comment());
-            payload.put("pre_attempt_sha", command.preAttemptSha());
-            payload.put("checkpoint_ref", command.checkpointRef());
-            payload.put("invalidated_execution_ids", invalidatedExecutionIds);
-            payload.put("invalidated_node_ids", invalidatedNodeIds);
-            if (run.usesPerAttemptCheckpoints()) {
-                payload.put("target_execution_id", command.selection().targetExecutionId());
-                payload.put("excluded_execution_ids", command.selection().excludedExecutionIds());
-            }
-            nodeTransitions.appendAuditInternal(
-                    command.runId(),
-                    command.gateNodeExecutionId(),
-                    command.gateId(),
-                    "transition_applied",
-                    ActorType.SYSTEM,
-                    "runtime",
-                    payload
-            );
-            nodeTransitions.appendAuditInternal(
-                    command.runId(),
-                    command.gateNodeExecutionId(),
-                    command.gateId(),
-                    "revisit_requested",
-                    ActorType.SYSTEM,
-                    "runtime",
-                    revisitPayload
-            );
-            runRepository.flush();
-            finalizationReceipts.completeFinalization(actor.receipt(), new GateActionResult(gate, run));
-            return run;
-        } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
-            throw new ConflictException("Gate rework conflicted with another update");
-        }
+        gateDecisionTransactions.completeAcceptedGateRework(run, gate, execution, command, actor, payload);
     }
 
     private void validateOrdinaryGateDecisionContext(
@@ -1274,17 +1107,6 @@ public class RunStateTxService {
     private NodeExecutionEntity getNodeExecution(UUID runId, UUID executionId) {
         return nodeExecutionRepository.findByIdAndRunId(executionId, runId)
                 .orElseThrow(() -> new NotFoundException("Node execution not found: " + executionId));
-    }
-
-    private Map<String, Object> decisionAudit(GateDecisionExecution actor, Map<String, Object> details) {
-        actor.appendAudit(details);
-        return details;
-    }
-
-    private String mergeDecisionPayload(GateInstanceEntity gate, GateDecisionExecution actor, Map<String, Object> details) {
-        Map<String, Object> payload = new java.util.LinkedHashMap<>(jsonPayloads.parseMap(gate.getPayloadJson()));
-        payload.putAll(decisionAudit(actor, details));
-        return jsonPayloads.toJson(payload);
     }
 
     public record GateInputTransitionCommand(

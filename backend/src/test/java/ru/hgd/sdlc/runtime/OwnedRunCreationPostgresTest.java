@@ -45,6 +45,7 @@ import ru.hgd.sdlc.application.auth.port.in.ApiKeyCommandUseCase;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.OwnedRunWorkspaceTxService;
 import ru.hgd.sdlc.application.execution.RunNodeTransitionTxService;
+import ru.hgd.sdlc.application.execution.GateDecisionTxService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
@@ -208,7 +209,8 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
     @Autowired OwnedBenchmarkGateApproval benchmarkApproval;
     @SpyBean WorkspacePort workspace;
     @SpyBean OwnedGateInputRepository gateInputFiles;
-    @SpyBean RunStateTxService state;
+    @Autowired RunStateTxService state;
+    @SpyBean GateDecisionTxService gateDecisionTransactions;
     @SpyBean RunNodeTransitionTxService nodeTransitions;
     @SpyBean OwnedRunWorkspaceTxService workspaceState;
     @Autowired PublishPipelineTxService publication;
@@ -1630,7 +1632,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
                 throw new IllegalStateException("Simulated failure before the approval transition");
             }
             return call.callRealMethod();
-        }).when(AopTestUtils.<RunStateTxService>getUltimateTargetObject(state))
+        }).when(AopTestUtils.<GateDecisionTxService>getUltimateTargetObject(gateDecisionTransactions))
                 .completeAcceptedGateApproval(any(), any(), any(), any(), any(), anyString());
 
         assertThrows(IllegalStateException.class, () -> steps.processOwnedExecutionStep(pending, null, null));
@@ -1783,7 +1785,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var pending = queue.findOwnedRun(worker, runId).orElseThrow().fence();
         if (restored) {
             doThrow(new IllegalStateException("Simulated loss before the rework transition"))
-                    .when(AopTestUtils.<RunStateTxService>getUltimateTargetObject(state))
+                    .when(AopTestUtils.<GateDecisionTxService>getUltimateTargetObject(gateDecisionTransactions))
                     .completeAcceptedGateRework(any(), any(), any(), any(), any(), anyString());
             assertThrows(IllegalStateException.class, () -> steps.processOwnedExecutionStep(pending, null, null));
         }
@@ -1866,7 +1868,7 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         var replacement = replaceOwnedInputWorker(worker);
         var work = queue.findOwnedRun(replacement, runId).orElseThrow().fence();
         doThrow(new IllegalStateException("Simulated failure before the rework transition")).doCallRealMethod()
-                .when(AopTestUtils.<RunStateTxService>getUltimateTargetObject(state))
+                .when(AopTestUtils.<GateDecisionTxService>getUltimateTargetObject(gateDecisionTransactions))
                 .completeAcceptedGateRework(any(), any(), any(), any(), any(), anyString());
         assertThrows(IllegalStateException.class, () -> steps.processOwnedExecutionStep(work, null, null));
         var interrupted = gatePayload(gateId);

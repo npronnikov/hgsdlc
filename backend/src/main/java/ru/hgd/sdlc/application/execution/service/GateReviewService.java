@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import ru.hgd.sdlc.application.execution.command.FrozenDiscussion;
 import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.command.StartGateReviewCommand;
@@ -147,7 +148,7 @@ public class GateReviewService {
                 var frozen = reworkInstructions.freezeSelected(gate, effective, discussion);
                 ObjectNode snapshot = mapper.valueToTree(effective);
                 snapshot.put("instruction", frozen.instruction());
-                snapshot.set(GateReworkInstructionService.FROZEN_DISCUSSION_FIELD, mapper.valueToTree(frozen));
+                snapshot.set(FrozenDiscussion.FIELD, mapper.valueToTree(frozen));
                 initial = snapshot;
             } else {
                 initial = effective;

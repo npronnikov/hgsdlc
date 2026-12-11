@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
-import ru.hgd.sdlc.application.execution.GateApprovalTxService;
+import ru.hgd.sdlc.application.execution.GateDecisionTxService;
 import ru.hgd.sdlc.application.execution.GateInputTxService;
 import ru.hgd.sdlc.application.execution.RunRecoveryTxService;
 import ru.hgd.sdlc.application.execution.RunNodeTransitionTxService;
@@ -115,13 +115,12 @@ class RunStateTxServiceQueueTest {
                 clockPort,
                 hooks,
                 Mockito.mock(ru.hgd.sdlc.application.execution.support.GateReviewOutcomeTxService.class),
-                Mockito.mock(ru.hgd.sdlc.application.execution.support.GateReviewRequestReceiptService.class)
-        , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())),
+                new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())),
                 Mockito.mock(ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepository.class),
                 workerQueue,
                 Mockito.mock(RunRecoveryTxService.class),
                 nodeTransitions,
-                Mockito.mock(GateInputTxService.class), Mockito.mock(GateApprovalTxService.class));
+                Mockito.mock(GateInputTxService.class), Mockito.mock(GateDecisionTxService.class));
         return new Fixture(service, runRepository, auditRepository);
     }
 

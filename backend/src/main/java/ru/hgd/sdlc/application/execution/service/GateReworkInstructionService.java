@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.execution.service;
 
 import org.springframework.stereotype.Service;
+import ru.hgd.sdlc.application.execution.command.FrozenDiscussion;
 import ru.hgd.sdlc.application.execution.command.ReworkGateCommand;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCycleRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewSlotRepository;
@@ -27,7 +28,6 @@ import java.util.Map;
 /** Builds the text once while the caller holds the gate finalization guard. */
 @Service
 public class GateReworkInstructionService {
-    public static final String FROZEN_DISCUSSION_FIELD = "frozenDiscussion";
     private final GateReviewCycleRepository cycles;
     private final GateReviewSlotRepository slots;
     private final JsonPayloads json;
@@ -114,9 +114,6 @@ public class GateReworkInstructionService {
         }
         return decisions;
     }
-
-    public record FrozenDiscussion(String instruction, List<GateReviewCommentEntity> messages,
-                                   List<DecisionContext> reviewerDecisions) {}
 
     private String text(Map<String, Object> payload, String key) {
         return payload.get(key) instanceof String value ? value : null;

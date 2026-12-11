@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import lombok.RequiredArgsConstructor;
+import ru.hgd.sdlc.application.execution.command.FrozenDiscussion;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.command.ApproveGateCommand;
@@ -167,11 +168,11 @@ public class OwnedGateAdmission {
                     .response().body();
         }
         var initial = jsonPayloads.parse(outcome.initialDecisionPayloadJson(), JsonNode.class);
-        if (!(initial instanceof ObjectNode payload) || !payload.hasNonNull(GateReworkInstructionService.FROZEN_DISCUSSION_FIELD)) {
+        if (!(initial instanceof ObjectNode payload) || !payload.hasNonNull(FrozenDiscussion.FIELD)) {
             throw new ConflictException("The review rework is missing its confirmed discussion");
         }
-        var discussion = jsonPayloads.parse(jsonPayloads.toJson(payload.remove(GateReworkInstructionService.FROZEN_DISCUSSION_FIELD)),
-                GateReworkInstructionService.FrozenDiscussion.class);
+        var discussion = jsonPayloads.parse(jsonPayloads.toJson(payload.remove(FrozenDiscussion.FIELD)),
+                FrozenDiscussion.class);
         var command = jsonPayloads.parse(jsonPayloads.toJson(payload), ReworkGateCommand.class);
         return queueRework(locked, command, voter, lockGateAttempt(locked), discussion, outcome).response().body();
     }
@@ -188,14 +189,14 @@ public class OwnedGateAdmission {
         var comments = reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gate.getId());
         gatePolicy.requireKeepChangesForFileComments(request, comments);
         var discussion = input
-                ? new GateReworkInstructionService.FrozenDiscussion(reworkInstructions.build(gate, request,
+                ? new FrozenDiscussion(reworkInstructions.build(gate, request,
                         GateDecisionExecution.human(user.getUsername()), comments), comments, List.of())
                 : reworkInstructions.freezeSelected(gate, request, comments);
         return queueRework(locked, request, user, attempt, discussion, null);
     }
 
     private OperationGateway.Acceptance<AcceptedGateReply> queueRework(LockedGate locked, ReworkGateCommand request,
-            User user, NodeExecutionEntity attempt, GateReworkInstructionService.FrozenDiscussion discussion,
+            User user, NodeExecutionEntity attempt, FrozenDiscussion discussion,
             GateReviewOutcomeTxService.Outcome review) {
         var run = locked.run();
         var gate = locked.gate();

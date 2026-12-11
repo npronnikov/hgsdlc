@@ -8,10 +8,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
-import ru.hgd.sdlc.application.execution.command.GateReworkTransitionCommand;
-import ru.hgd.sdlc.application.execution.command.GateApprovalTransitionCommand;
+import ru.hgd.sdlc.application.execution.GateDecisionTxService;
+import ru.hgd.sdlc.application.execution.GateInputTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
+import ru.hgd.sdlc.application.execution.command.FrozenDiscussion;
+import ru.hgd.sdlc.application.execution.command.GateApprovalTransitionCommand;
+import ru.hgd.sdlc.application.execution.command.GateReworkTransitionCommand;
 import ru.hgd.sdlc.application.execution.command.OwnedGateReworkCommand;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -56,7 +58,8 @@ public class OwnedGateApprovalTransitions {
     private final GateReviewOutcomeTxService reviewOutcomes;
     private final OwnedGateInputRepository pendingGates;
     private final OwnedGateInputTransitions guards;
-    private final RunStateTxService state;
+    private final GateDecisionTxService decisions;
+    private final GateInputTxService inputTransactions;
     private final ObjectMapper objectMapper;
     private final JsonPayloads json;
 
@@ -106,7 +109,7 @@ public class OwnedGateApprovalTransitions {
         var locked = lockPending(work, expected)
                 .filter(row -> row.gate().getResourceVersion() == transition.expectedGateVersion());
         return finishApplied(locked, work, current ->
-                state.completeAcceptedGateApproval(current.run(), current.gate(), current.attempt(), transition, actor,
+                decisions.completeAcceptedGateApproval(current.run(), current.gate(), current.attempt(), transition, actor,
                         json.toJson(current.payload())));
     }
 
@@ -133,7 +136,7 @@ public class OwnedGateApprovalTransitions {
         run.setStatus(RunStatus.WAITING_GATE);
         run.setQueuedAt(null);
         run.setQueuedReason(null);
-        state.saveGateRunState(run, gate, "gate_approval_unapplied", ru.hgd.sdlc.domain.execution.ActorType.SYSTEM,
+        inputTransactions.saveGateRunState(run, gate, "gate_approval_unapplied", ru.hgd.sdlc.domain.execution.ActorType.SYSTEM,
                 "runtime", Map.of("command_id", current.entry().path("command_id").asText(),
                         "code", "REVIEW_SNAPSHOT_CHANGED"));
     }
@@ -142,7 +145,7 @@ public class OwnedGateApprovalTransitions {
     public boolean finishRework(RunWork work, PendingDecision expected,
             GateReworkTransitionCommand transition, GateDecisionExecution actor) {
         return finishApplied(lockPending(work, expected), work, current ->
-                state.completeAcceptedGateRework(current.run(), current.gate(), current.attempt(), transition, actor,
+                decisions.completeAcceptedGateRework(current.run(), current.gate(), current.attempt(), transition, actor,
                         json.toJson(current.payload())));
     }
 
@@ -287,7 +290,7 @@ public class OwnedGateApprovalTransitions {
         var outcome = reviewOutcomes.readQueuedOutcome(gate, run, execution.cycleId());
         var recordedRequest = json.parse(outcome.initialDecisionPayloadJson(), JsonNode.class);
         if ("REWORK".equals(verdict) && recordedRequest instanceof ObjectNode rework) {
-            var frozen = rework.remove(GateReworkInstructionService.FROZEN_DISCUSSION_FIELD);
+            var frozen = rework.remove(FrozenDiscussion.FIELD);
             if (frozen == null || !frozen.equals(entry.path("discussion"))) {
                 throw new BlockedCommand(commandId, "INVALID_GATE_COMMAND");
             }
