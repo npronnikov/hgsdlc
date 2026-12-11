@@ -133,7 +133,7 @@ public class DebugContinuationService implements ExecutionDebugContinuationUseCa
             var edits = compatibility.check(run, expectedDraftVersion);
             var checkpoint = workspace.verifyCheckpoint(run, checkpointExecutionId);
             String snapshot = overlayAiEdits(mapper, run.getFlowSnapshotJson(), edits.aiEdits());
-            var payload = new FrozenPayload(checkpoint, snapshot, requestBody);
+            var payload = new FrozenDebugContinuation(checkpoint, snapshot, requestBody);
             String frozenPayload = json.toJson(payload);
             DebugContinuationEntity operation = work == null
                     ? tx.prepare(runId, requestKey, checkpointExecutionId, expectedDraftVersion, expectedRunVersion, frozenPayload)
@@ -204,7 +204,7 @@ public class DebugContinuationService implements ExecutionDebugContinuationUseCa
         UUID runId = operation.getRunId();
         RunEntity run = requireRun(runId);
         requireEligible(run);
-        FrozenPayload payload = frozen(operation);
+        FrozenDebugContinuation payload = frozen(operation);
         UUID operationId = operation.getId();
         if (work == null) {
             tx.markRestoring(runId, operationId);
@@ -298,8 +298,8 @@ public class DebugContinuationService implements ExecutionDebugContinuationUseCa
                 .orElseThrow(() -> new NotFoundException("Debug continuation not found: " + operationId));
     }
 
-    private FrozenPayload frozen(DebugContinuationEntity operation) {
-        return json.parse(operation.getFrozenPayloadJson(), FrozenPayload.class);
+    private FrozenDebugContinuation frozen(DebugContinuationEntity operation) {
+        return json.parse(operation.getFrozenPayloadJson(), FrozenDebugContinuation.class);
     }
 
     public static String overlayAiEdits(ObjectMapper mapper, String snapshotJson,
@@ -324,7 +324,4 @@ public class DebugContinuationService implements ExecutionDebugContinuationUseCa
         if (refs == null) node.remove(name);
         else node.set(name, mapper.valueToTree(refs));
     }
-
-    public record FrozenPayload(RevisitCheckpoint checkpoint,
-            String snapshotJson, String requestBodyJson) {}
 }

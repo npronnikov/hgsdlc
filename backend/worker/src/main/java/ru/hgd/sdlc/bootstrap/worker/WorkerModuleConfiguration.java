@@ -12,8 +12,10 @@ import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeStatusService;
 import ru.hgd.sdlc.adapters.plugin.shared.DefaultWorkspaceAdapter;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkShutdownRepository;
 import ru.hgd.sdlc.application.execution.AuditTxService;
+import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
+import ru.hgd.sdlc.application.execution.service.DebugContinuationTxService;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpProcessState;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.RunGitReviewCore;
@@ -35,8 +37,12 @@ import ru.hgd.sdlc.application.settings.ExecutionSettingsRevisions;
 import ru.hgd.sdlc.application.settings.SettingsNormalizer;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
+import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
+import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
+import ru.hgd.sdlc.application.webhook.service.HookManagementService;
 import ru.hgd.sdlc.bootstrap.CoreRuntimeSupportConfiguration;
 import ru.hgd.sdlc.bootstrap.ProcessExecutionConfiguration;
+import ru.hgd.sdlc.bootstrap.WebhookPersistenceConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerProcessConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerSettingsConfiguration;
 
@@ -57,6 +63,12 @@ import ru.hgd.sdlc.bootstrap.WorkerSettingsConfiguration;
         OwnedExternalGateCallbackRepositoryImpl.class,
         OwnedBenchmarkShutdownRepository.class,
         OwnedRunStopService.class,
+        DebugContinuationTxService.class,
+        PublishPipelineTxService.class,
+        WebhookPersistenceConfiguration.class,
+        AfterCommitHookDispatcher.class,
+        HookDispatchService.class,
+        HookManagementService.class,
         AuditTxService.class,
         WorkspaceFs.class,
         RunWorkspacePaths.class,

@@ -27,7 +27,6 @@ import ru.hgd.sdlc.adapters.persistence.publication.PublicationRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationRequestJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.webhook.*;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCycleRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewSlotRepository;
 import ru.hgd.sdlc.application.execution.port.out.GateReviewCommentRepository;
@@ -41,7 +40,6 @@ import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepositor
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectPublicationTemplatesRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
-import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 
 @Configuration
 public class PersistenceAdaptersConfig {
@@ -145,14 +143,5 @@ public class PersistenceAdaptersConfig {
             ru.hgd.sdlc.adapters.persistence.execution.GateReviewReplyJpaRepository replies
     ) {
         return new GateReviewCommentRepositoryImpl(repository, replies);
-    }
-
-    @Bean
-    public WebhookRepository webhookRepository(
-            OutboundHookJpaRepository outboundHooks,
-            RunOutboundHookJpaRepository runOutboundHooks,
-            OutboundHookRecordJpaRepository outboundRecords
-    ) {
-        return new WebhookRepositoryImpl(outboundHooks, runOutboundHooks, outboundRecords);
     }
 }

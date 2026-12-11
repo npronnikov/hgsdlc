@@ -11,6 +11,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationTxService;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationService;
+import ru.hgd.sdlc.application.execution.service.FrozenDebugContinuation;
 import ru.hgd.sdlc.application.execution.support.DebugFlowCompatibilityService;
 import ru.hgd.sdlc.application.execution.support.RevisitCheckpoint;
 import ru.hgd.sdlc.domain.execution.*;
@@ -181,7 +182,7 @@ class DebugContinuationServiceTest {
                 current.getId(), current.getResourceVersion(), current.getNodeId(),
                 current.getPreAttemptSha(), current.getCheckpointRef(), List.of());
         var json = new ru.hgd.sdlc.application.execution.support.JsonPayloads(new ObjectMapper());
-        return json.toJson(new DebugContinuationService.FrozenPayload(checkpoint, snapshot,
+        return json.toJson(new FrozenDebugContinuation(checkpoint, snapshot,
                 json.toJson(Map.of("expected_run_resource_version", version))));
     }
 }

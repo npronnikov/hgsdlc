@@ -69,9 +69,9 @@ public class DebugContinuationTxService {
         if (existing.isPresent()) {
             DebugContinuationEntity operation = existing.get();
             var existingPayload = json.parse(operation.getFrozenPayloadJson(),
-                    DebugContinuationService.FrozenPayload.class);
+                    FrozenDebugContinuation.class);
             var requestedPayload = json.parse(frozenPayloadJson,
-                    DebugContinuationService.FrozenPayload.class);
+                    FrozenDebugContinuation.class);
             if (!operation.getCheckpointNodeExecutionId().equals(checkpointExecutionId)
                     || operation.getDraftResourceVersion() != draftVersion
                     || !json.parseMap(existingPayload.requestBodyJson())
@@ -178,8 +178,8 @@ public class DebugContinuationTxService {
         NodeExecutionEntity anchor = executions.findByIdAndRunId(checkpointExecutionId, runId)
                 .orElseThrow(() -> new ConflictException("CHECKPOINT_MISSING"));
         List<UUID> suffix = currentLine.activeSuffixFromAnchor(runId, checkpointExecutionId);
-        DebugContinuationService.FrozenPayload payload = json.parse(operation.getFrozenPayloadJson(),
-                DebugContinuationService.FrozenPayload.class);
+        FrozenDebugContinuation payload = json.parse(operation.getFrozenPayloadJson(),
+                FrozenDebugContinuation.class);
         RevisitCheckpoint checkpoint = payload.checkpoint();
         if (checkpoint == null || !checkpoint.executionId().equals(checkpointExecutionId)
                 || !checkpoint.targetNodeId().equals(anchor.getNodeId())

@@ -221,7 +221,7 @@ class DebugContinuationOperationTest {
         operation = DebugContinuationEntity.builder().id(UUID.randomUUID()).runId(runId)
                 .checkpointNodeExecutionId(anchorId).requestKey("key")
                 .status(DebugContinuationStatus.NEEDS_RESTORE)
-                .frozenPayloadJson(json.toJson(new DebugContinuationService.FrozenPayload(checkpoint,
+                .frozenPayloadJson(json.toJson(new FrozenDebugContinuation(checkpoint,
                         "frozen snapshot", "{}"))).build();
 
         service.retryRestore(runId, operation.getId(), user);
@@ -253,7 +253,7 @@ class DebugContinuationOperationTest {
         operation = DebugContinuationEntity.builder().id(UUID.randomUUID()).runId(runId)
                 .checkpointNodeExecutionId(anchorId).requestKey("key")
                 .status(DebugContinuationStatus.COMMITTED)
-                .frozenPayloadJson(json.toJson(new DebugContinuationService.FrozenPayload(checkpoint,
+                .frozenPayloadJson(json.toJson(new FrozenDebugContinuation(checkpoint,
                         "frozen snapshot", reorderedBody))).build();
         when(continuations.findByRunIdAndRequestKey(runId, "key")).thenReturn(Optional.of(operation));
 
