@@ -605,6 +605,16 @@ export class World {
   }): Promise<this> {
     const gate = (await this.getRun()).current_gate;
     if (!gate) throw new Error('requestRework: no current_gate');
+    let discussionVersion: string | undefined;
+    if (gate.gate_kind === 'human_approval') {
+      const discussion = await this.request.get(`/api/runtime/gates/${gate.gate_id}/review-comments`, {
+        headers: { ...this.authHeaders(actorToken), 'X-Include-Discussion-Version': 'true' },
+      });
+      if (!discussion.ok()) throw new Error(`read rework discussion failed: HTTP ${discussion.status()} ${await discussion.text()}`);
+      const snapshot = await unwrap(discussion) as { discussion_version?: string };
+      discussionVersion = snapshot.discussion_version;
+      if (!discussionVersion) throw new Error('requestRework: no discussion_version on the current Gate');
+    }
     const res = await this.request.post(`/api/gates/${gate.gate_id}/request-rework`, {
       // как и approve, request-rework требует канонический UUID-ключ идемпотентности
       headers: this.authHeaders(actorToken, this.idempotent()),
@@ -615,6 +625,11 @@ export class World {
         keep_changes: keepChanges,
         session_policy: sessionPolicy,
         reviewed_artifact_version_ids: [],
+        ...(discussionVersion ? {
+          expected_discussion_version: discussionVersion,
+          manual_instruction: instruction,
+          selected_message_ids: [],
+        } : {}),
       },
     });
     if (!res.ok()) throw new Error(`requestRework failed: HTTP ${res.status()} ${await res.text()}`);
