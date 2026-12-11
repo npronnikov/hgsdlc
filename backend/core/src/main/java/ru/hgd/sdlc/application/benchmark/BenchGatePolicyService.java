@@ -19,7 +19,7 @@ import java.util.UUID;
  * от суррогатного системного актора {@link #SYSTEM_USERNAME} (фиксированный id, без строки
  * в users; логин/создание такого имени запрещены в AuthService/UserManagementService).
  */
-@Service
+@Service("benchGatePolicyService")
 public class BenchGatePolicyService {
 
     public static final String SYSTEM_USERNAME = "benchmark-system";

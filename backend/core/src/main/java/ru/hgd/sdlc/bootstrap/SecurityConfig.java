@@ -28,7 +28,7 @@ import ru.hgd.sdlc.application.auth.port.in.AuthQueryUseCase;
 import ru.hgd.sdlc.application.authz.port.in.AuthorizeUseCase;
 import ru.hgd.sdlc.domain.auth.User;
 
-@Configuration
+@Configuration("securityConfig")
 @EnableMethodSecurity
 @EnableConfigurationProperties({AuthProperties.class, AuthBootstrapProperties.class})
 public class SecurityConfig {

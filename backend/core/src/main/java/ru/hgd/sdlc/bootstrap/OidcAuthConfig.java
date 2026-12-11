@@ -33,7 +33,7 @@ import java.util.List;
  * и декодер с пустым URI просто не собирается. Отдельно от SecurityConfig, чтобы
  * контексты без OIDC (см. StaticFrontendSecurityTest) не требовали этих зависимостей.
  */
-@Configuration
+@Configuration("oidcAuthConfig")
 public class OidcAuthConfig {
 
     /**

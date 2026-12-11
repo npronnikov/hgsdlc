@@ -20,7 +20,7 @@ import ru.hgd.sdlc.domain.auth.User;
 import java.time.Instant;
 import java.util.UUID;
 
-@Service
+@Service("authService")
 public class AuthService implements AuthCommandUseCase, AuthQueryUseCase {
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
     private final UserRepository userRepository;

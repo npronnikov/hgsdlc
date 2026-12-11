@@ -1,0 +1,25 @@
+package ru.hgd.sdlc.bootstrap;
+
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
+import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
+import ru.hgd.sdlc.application.auth.ApiKeyService;
+import ru.hgd.sdlc.application.auth.AuthService;
+import ru.hgd.sdlc.application.auth.oidc.OidcUserResolver;
+import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
+
+@Configuration(proxyBeanMethods = false)
+@Import({
+        CorePersistenceConfiguration.class,
+        SecurityConfig.class,
+        OidcAuthConfig.class,
+        AuthService.class,
+        ApiKeyService.class,
+        OidcUserResolver.class,
+        BenchGatePolicyService.class,
+        GlobalExceptionHandler.class,
+        ApiResponseBodyAdvice.class
+})
+public class CoreModuleConfiguration {
+}

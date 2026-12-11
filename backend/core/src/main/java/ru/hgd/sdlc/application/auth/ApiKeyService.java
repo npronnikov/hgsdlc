@@ -20,7 +20,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
-@Service
+@Service("apiKeyService")
 public class ApiKeyService implements ApiKeyCommandUseCase, ApiKeyQueryUseCase {
     private static final Logger log = LoggerFactory.getLogger(ApiKeyService.class);
     private static final String TOKEN_PREFIX = "hgd_";

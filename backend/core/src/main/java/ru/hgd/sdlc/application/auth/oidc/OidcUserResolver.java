@@ -34,7 +34,7 @@ import java.util.stream.Collectors;
  * источник истины для OIDC-входа), командная роль и команда — из БД.
  * Ничего не знает о конкретных провайдерах: issuer/claims/маппинг — конфиг.
  */
-@Service
+@Service("oidcUserResolver")
 public class OidcUserResolver {
     private static final Logger log = LoggerFactory.getLogger(OidcUserResolver.class);
     /** Совпадает с длиной колонки users.username. */
