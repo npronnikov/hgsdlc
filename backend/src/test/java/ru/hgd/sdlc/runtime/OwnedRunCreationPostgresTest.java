@@ -64,6 +64,7 @@ import ru.hgd.sdlc.application.execution.port.out.AcpRuntimePort;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedGateInputRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.RunWorkerAdapter;
 import ru.hgd.sdlc.application.execution.port.out.RunOwnerDebugContinuation;
@@ -84,6 +85,9 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.RunStepService;
+import ru.hgd.sdlc.application.execution.service.RunUserFilePreparation;
+import ru.hgd.sdlc.application.execution.service.RunUserFileService;
+import ru.hgd.sdlc.application.execution.service.RunWorkspaceCleanupService;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
@@ -183,6 +187,16 @@ class OwnedRunCreationPostgresTest extends RuntimeIntegrationTestBase {
         @Bean
         OwnedRunAdmission.PlacementRequirements placementRequirements() {
             return () -> new OwnedRunAdmission.Requirements("compatible", 17, Duration.ofMinutes(2));
+        }
+
+        // This fixture invokes worker work directly against the same database as its API context.
+        @Bean
+        OwnedRunWorkspacePreparation fixtureWorkspacePreparation(RunWorkerQueueRepository queue,
+                ExecutionRunRepository runs, OwnedRunCreationRepository inputs, RunUserFilePreparation filePreparation,
+                RunUserFileService files, RunWorkspacePaths paths, RunWorkspaceBootstrap bootstrap,
+                OwnedRunWorkspaceTxService state, RunWorkspaceCleanupService cleanup) {
+            return new OwnedRunWorkspacePreparation(queue, runs, inputs, filePreparation, files, paths, bootstrap, state,
+                    () -> cleanup.cleanupWorkspacesIfLowDisk("prelaunch"));
         }
     }
 
