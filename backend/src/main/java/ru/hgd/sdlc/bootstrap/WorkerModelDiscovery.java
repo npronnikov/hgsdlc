@@ -9,7 +9,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.Claim;
 import ru.hgd.sdlc.application.execution.port.out.WorkerModelCatalogStore.Outcome;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.execution.service.WorkerRuntimeSchedule;
+import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
 import ru.hgd.sdlc.application.settings.ExecutionModelProfiles;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 
@@ -50,7 +50,7 @@ final class WorkerModelDiscovery implements InitializingBean, AutoCloseable {
             return;
         }
         try {
-            Duration heartbeatTimeout = WorkerRuntimeSchedule.heartbeatStaleAfter(settings);
+            Duration heartbeatTimeout = WorkerScheduleTimers.heartbeatStaleAfter(settings::findSetting);
             for (var selection : profiles.current()) {
                 var claim = store.claim(selection, session.identity(), heartbeatTimeout);
                 if (claim.isPresent()) {

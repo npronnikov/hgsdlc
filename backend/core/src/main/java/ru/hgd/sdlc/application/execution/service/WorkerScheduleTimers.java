@@ -38,6 +38,10 @@ public final class WorkerScheduleTimers {
         this.settings = settings;
     }
 
+    public static Duration heartbeatStaleAfter(Function<String, Optional<SystemSetting>> settings) {
+        return interval(settings, Interval.STALE_AFTER);
+    }
+
     public void registerRouteRefresh(ScheduledTaskRegistrar tasks, WorkerRouteDirectory routes) {
         tasks.addTriggerTask(() -> refreshRoutes(routes), delayAfterCompletion(Interval.ROUTE_REFRESH));
     }

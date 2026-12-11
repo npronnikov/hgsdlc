@@ -11,6 +11,7 @@ dependencies {
     api("org.springframework.data:spring-data-commons")
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("org.liquibase:liquibase-core")
+    implementation("org.springframework.boot:spring-boot-actuator")
 
     implementation("org.springframework.boot:spring-boot-starter-oauth2-resource-server")
     implementation("org.springframework.boot:spring-boot-starter-security")

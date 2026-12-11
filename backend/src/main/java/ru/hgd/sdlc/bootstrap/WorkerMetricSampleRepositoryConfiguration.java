@@ -7,7 +7,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcTemplate;
 import ru.hgd.sdlc.adapters.persistence.serverstate.WorkerMetricSampleRepositoryImpl;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.execution.service.WorkerRuntimeSchedule;
+import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleLeadership;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
@@ -23,7 +23,7 @@ class WorkerMetricSampleRepositoryConfiguration {
         return new WorkerMetricSampleRepositoryImpl(jdbc, () -> {
             var worker = workers.getIfAvailable();
             return worker == null ? null : worker.identity();
-        }, () -> WorkerRuntimeSchedule.heartbeatStaleAfter(settings), () -> {
+        }, () -> WorkerScheduleTimers.heartbeatStaleAfter(settings::findSetting), () -> {
             var leader = leaders.getIfAvailable();
             return leader != null && leader.lockCurrentLeader();
         });

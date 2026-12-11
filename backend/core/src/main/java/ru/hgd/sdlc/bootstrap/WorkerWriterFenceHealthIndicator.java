@@ -8,10 +8,10 @@ import org.springframework.stereotype.Component;
 
 @Component("workerWriterFence")
 final class WorkerWriterFenceHealthIndicator implements HealthIndicator {
-    private final ObjectProvider<WorkerRuntimeLifecycle> worker;
+    private final ObjectProvider<WorkerWriterFenceReadiness> worker;
     private final ApplicationRole role;
 
-    WorkerWriterFenceHealthIndicator(ObjectProvider<WorkerRuntimeLifecycle> worker, Environment environment) {
+    WorkerWriterFenceHealthIndicator(ObjectProvider<WorkerWriterFenceReadiness> worker, Environment environment) {
         this.worker = worker;
         this.role = ApplicationRole.read(environment);
     }

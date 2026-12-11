@@ -11,7 +11,7 @@ import org.springframework.core.type.AnnotatedTypeMetadata;
 import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.service.OwnedGateAdmission;
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission;
-import ru.hgd.sdlc.application.execution.service.WorkerRuntimeSchedule;
+import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 
@@ -28,7 +28,7 @@ class OwnedRunAdmissionConfiguration {
         var snapshot = new WorkerExecutionSettings(settings);
         return () -> new OwnedRunAdmission.Requirements(executionProfile,
                 snapshot.revision().orElseThrow(() -> new RunWorkerUnavailableException("Worker settings revision is unavailable")),
-                WorkerRuntimeSchedule.heartbeatStaleAfter(settings));
+                WorkerScheduleTimers.heartbeatStaleAfter(settings::findSetting));
     }
 
     static final class AdmissionRole implements Condition {

@@ -20,7 +20,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State
 import ru.hgd.sdlc.application.execution.service.OwnedRunAdmission.PlacementRequirements;
 import ru.hgd.sdlc.application.execution.service.WorkerPlacementService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.execution.service.WorkerRuntimeSchedule;
+import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.domain.auth.User;
@@ -178,7 +178,7 @@ public class AssistantConversationOwnership {
     }
 
     private Registration availableOwner(String workerId, boolean allowDraining) {
-        var timeout = WorkerRuntimeSchedule.heartbeatStaleAfter(settings);
+        var timeout = WorkerScheduleTimers.heartbeatStaleAfter(settings::findSetting);
         return registry.findByWorkerId(workerId)
                 .filter(entry -> entry.state() == State.READY || (allowDraining && entry.state() == State.DRAINING))
                 .filter(entry -> entry.lastHeartbeatAt().isAfter(store.now().minus(timeout)))

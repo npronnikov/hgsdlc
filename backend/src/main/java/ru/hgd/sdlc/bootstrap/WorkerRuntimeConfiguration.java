@@ -12,7 +12,6 @@ import org.springframework.context.annotation.Conditional;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
-import org.springframework.core.env.Environment;
 import org.springframework.scheduling.config.ScheduledTaskRegistrar;
 import org.springframework.transaction.PlatformTransactionManager;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkShutdownRepository;
@@ -41,16 +40,13 @@ import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 import ru.hgd.sdlc.application.externalgate.service.OwnedExternalGateWorker;
 import ru.hgd.sdlc.application.settings.ExecutionSettingsRevisions;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
-import ru.hgd.sdlc.bootstrap.WorkerProcessConfiguration.WorkerProcessResources;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
-import java.net.URI;
 import java.time.Duration;
 import java.time.temporal.ChronoUnit;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -64,24 +60,6 @@ class WorkerRuntimeConfiguration {
 
     @Value("${runtime.external-gate.poll-interval-ms:5000}")
     private String externalGatePollInterval = "5000";
-
-    @Bean
-    WorkerRegistrationSession workerRegistrationSession(WorkerProcessResources resources,
-            @Value("${hgsdlc.worker.endpoint:}") URI configuredEndpoint,
-            @Value("${hgsdlc.worker.execution-profile-key}") String executionProfile,
-            WorkerRegistryRepository registry, Environment environment) {
-        URI endpoint = configuredEndpoint;
-        if (endpoint == null || endpoint.toString().isEmpty()) {
-            if (ApplicationRole.read(environment) != ApplicationRole.STANDALONE) {
-                throw new IllegalStateException("Set hgsdlc.worker.endpoint for the worker role");
-            }
-            endpoint = environment.getRequiredProperty("hgsdlc.worker.standalone-endpoint", URI.class);
-        }
-        return new WorkerRegistrationSession(resources.processes().identity(), endpoint, resources.root().toString(),
-                executionProfile, registry, () -> 0,
-                () -> resources.lease().verifyMountedVolume() && !resources.processes().isQuarantined(),
-                resources.processes()::previousWritersGone, resources.lease().workspaceBindingId());
-    }
 
     @Bean
     WorkerRuntimeLifecycle workerRuntimeLifecycle(WorkerRegistrationSession session, WorkerRunProcesses processes,
@@ -156,17 +134,11 @@ class WorkerRuntimeConfiguration {
     ScheduledTaskRegistrar ownedWorkerTimers(SystemSettingStore settings, WorkerRegistryRepository registry,
             WorkerRegistrationSession session, OwnedRunDispatcher dispatcher, WorkerRouteDirectory routes,
             FailureSnapshotOwnerRecovery snapshots, WorkerRuntimeLifecycle lifecycle) {
-        var tasks = new OwnedWorkerTimers();
-        var schedule = new WorkerRuntimeSchedule(settings, registry, routes);
-        schedule.registerWorkerTasks(tasks, session, dispatcher);
-        tasks.addFixedDelayTask(lifecycle::pollOperatorShutdown, Duration.ofSeconds(1));
         Duration dispatchDelay = DurationStyle.detectAndParse(externalGateDispatchInterval, ChronoUnit.MILLIS);
         Duration pollDelay = DurationStyle.detectAndParse(externalGatePollInterval, ChronoUnit.MILLIS);
-        schedule.registerExternalGateTasks(tasks, dispatcher, dispatchDelay.compareTo(pollDelay) <= 0
-                ? dispatchDelay : pollDelay);
-        schedule.registerFailureSnapshotRecovery(tasks, snapshots::recover);
-        schedule.registerRouteRefresh(tasks);
-        return tasks;
+        return new WorkerRuntimeSchedule(settings::findSetting, registry, routes).createTasks(session, dispatcher,
+                lifecycle::pollOperatorShutdown, snapshots::recover, dispatchDelay.compareTo(pollDelay) <= 0
+                        ? dispatchDelay : pollDelay);
     }
 
     @Bean
@@ -179,22 +151,6 @@ class WorkerRuntimeConfiguration {
         @Override
         public void close() {
             executor.shutdownNow();
-        }
-    }
-
-    private static final class OwnedWorkerTimers extends ScheduledTaskRegistrar {
-        private final ExecutorService timers;
-
-        private OwnedWorkerTimers() {
-            var scheduler = Executors.newScheduledThreadPool(4, Thread.ofPlatform().name("owned-worker-timer-", 0).factory());
-            timers = scheduler;
-            setScheduler(scheduler);
-        }
-
-        @Override
-        public void destroy() {
-            super.destroy();
-            timers.shutdownNow();
         }
     }
 }

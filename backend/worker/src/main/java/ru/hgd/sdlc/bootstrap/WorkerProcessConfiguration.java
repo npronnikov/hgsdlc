@@ -20,9 +20,11 @@ import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
+import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -115,6 +117,25 @@ public class WorkerProcessConfiguration {
             }
             throw failure;
         }
+    }
+
+    @Bean
+    @Conditional(WorkerExecutionMode.Managed.class)
+    WorkerRegistrationSession workerRegistrationSession(WorkerProcessResources resources,
+            @Value("${hgsdlc.worker.endpoint:}") URI configuredEndpoint,
+            @Value("${hgsdlc.worker.execution-profile-key}") String executionProfile,
+            WorkerRegistryRepository registry, Environment environment) {
+        URI endpoint = configuredEndpoint;
+        if (endpoint == null || endpoint.toString().isEmpty()) {
+            if (ApplicationRole.read(environment) != ApplicationRole.STANDALONE) {
+                throw new IllegalStateException("Set hgsdlc.worker.endpoint for the worker role");
+            }
+            endpoint = environment.getRequiredProperty("hgsdlc.worker.standalone-endpoint", URI.class);
+        }
+        return new WorkerRegistrationSession(resources.processes().identity(), endpoint, resources.root().toString(),
+                executionProfile, registry, () -> 0,
+                () -> resources.lease().verifyMountedVolume() && !resources.processes().isQuarantined(),
+                resources.processes()::previousWritersGone, resources.lease().workspaceBindingId());
     }
 
     @Bean

@@ -31,12 +31,12 @@ public final class WorkerScheduleLeadership {
         if (!session.acceptsWork()) {
             return false;
         }
-        var timeout = WorkerRuntimeSchedule.heartbeatStaleAfter(settings);
+        var timeout = WorkerScheduleTimers.heartbeatStaleAfter(settings::findSetting);
         return Boolean.TRUE.equals(election.execute(ignored -> registry.electScheduleLeader(identity(), timeout)));
     }
 
     public boolean lockCurrentLeader() {
-        return registry.lockScheduleLeader(identity(), WorkerRuntimeSchedule.heartbeatStaleAfter(settings));
+        return registry.lockScheduleLeader(identity(), WorkerScheduleTimers.heartbeatStaleAfter(settings::findSetting));
     }
 
     public void lockElection() {
@@ -44,6 +44,6 @@ public final class WorkerScheduleLeadership {
     }
 
     public boolean isCurrentLeader() {
-        return registry.isCurrentScheduleLeader(identity(), WorkerRuntimeSchedule.heartbeatStaleAfter(settings));
+        return registry.isCurrentScheduleLeader(identity(), WorkerScheduleTimers.heartbeatStaleAfter(settings::findSetting));
     }
 }

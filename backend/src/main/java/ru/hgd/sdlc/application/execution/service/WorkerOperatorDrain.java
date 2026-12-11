@@ -31,7 +31,7 @@ public class WorkerOperatorDrain implements WorkerOperatorDrainUseCase {
     @Override
     public void requestShutdown(String workerId, UUID incarnationId, String actorId) {
         var target = target(workerId, incarnationId);
-        if (registry.requestOperatorShutdown(target, actorId, WorkerRuntimeSchedule.heartbeatStaleAfter(settings))) {
+        if (registry.requestOperatorShutdown(target, actorId, WorkerScheduleTimers.heartbeatStaleAfter(settings::findSetting))) {
             return;
         }
         requireRegistered(target);

@@ -9,7 +9,7 @@ import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Regis
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.State;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
-import ru.hgd.sdlc.application.execution.service.WorkerRuntimeSchedule;
+import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers;
 import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
 import java.nio.charset.StandardCharsets;
@@ -66,7 +66,7 @@ public class CatalogMirrorAccess {
     }
 
     public Optional<Registration> readyOwner() {
-        return registry.findReadyCatalogOwner(WorkerRuntimeSchedule.heartbeatStaleAfter(settings));
+        return registry.findReadyCatalogOwner(WorkerScheduleTimers.heartbeatStaleAfter(settings::findSetting));
     }
 
     public Optional<Lease> tryAcquire(Identity addressed) {

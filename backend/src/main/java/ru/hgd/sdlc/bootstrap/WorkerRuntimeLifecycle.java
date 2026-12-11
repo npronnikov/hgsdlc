@@ -15,7 +15,7 @@ import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import java.io.IOException;
 import java.time.Duration;
 
-final class WorkerRuntimeLifecycle implements ApplicationRunner {
+final class WorkerRuntimeLifecycle implements ApplicationRunner, WorkerWriterFenceReadiness {
     static final Duration PROCESS_STOP_TIMEOUT = Duration.ofSeconds(15);
     private static final Duration OPERATOR_SHUTDOWN_BUDGET = PROCESS_STOP_TIMEOUT.multipliedBy(2);
     private static final Logger log = LoggerFactory.getLogger(WorkerRuntimeLifecycle.class);
@@ -111,11 +111,13 @@ final class WorkerRuntimeLifecycle implements ApplicationRunner {
         }
     }
 
-    boolean isReadyForTraffic() {
+    @Override
+    public boolean isReadyForTraffic() {
         return !draining && (!processes.requiresPreviousWriterProof() || ready && !processes.isQuarantined());
     }
 
-    boolean isOperatorStopping() {
+    @Override
+    public boolean isOperatorStopping() {
         return operatorStopping;
     }
 

@@ -140,7 +140,7 @@ class WorkerRuntimeCompositionTest {
         when(lease.verifyMountedVolume()).thenReturn(true);
         when(registry.insertStarting(any(Registration.class))).thenReturn(true);
 
-        new WorkerRuntimeConfiguration().workerRegistrationSession(resources, URI.create(""), PROFILE,
+        new WorkerProcessConfiguration().workerRegistrationSession(resources, URI.create(""), PROFILE,
                 registry, environment).registerStarting();
 
         verify(registry).insertStarting(new Registration(identity, ENDPOINT, volume.toString(), PROFILE, 0, null));
@@ -186,7 +186,8 @@ class WorkerRuntimeCompositionTest {
             var processes = new WorkerRunProcesses(lease, volumeId, identity, new ManagedProcessController(tickets, platform));
             var resources = new WorkerProcessConfiguration.WorkerProcessResources(volume.toRealPath(), lease, processes);
             var wiring = new WorkerRuntimeConfiguration();
-            var session = wiring.workerRegistrationSession(resources, ENDPOINT, PROFILE, registry, new MockEnvironment());
+            var session = new WorkerProcessConfiguration().workerRegistrationSession(
+                    resources, ENDPOINT, PROFILE, registry, new MockEnvironment());
             var lifecycle = wiring.workerRuntimeLifecycle(session, processes, startupRecovery, registry, settings,
                     mock(WorkerSettingsApplier.class), mock(WorkerShutdownWork.class));
             var tasks = new ArrayDeque<Runnable>();
