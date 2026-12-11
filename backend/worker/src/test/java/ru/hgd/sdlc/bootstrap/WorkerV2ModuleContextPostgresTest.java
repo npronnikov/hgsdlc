@@ -19,6 +19,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.ManagedProcessController;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
 import ru.hgd.sdlc.application.benchmark.BenchmarkJudgeDefaults;
+import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkEvidenceService;
 import ru.hgd.sdlc.application.benchmark.OwnedBenchmarkJudge;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -99,18 +100,19 @@ class WorkerV2ModuleContextPostgresTest {
                 assertThat(context.getBean(ObjectMapper.class).readTree(response.body()).path("status").asText())
                         .isEqualTo("UP");
             }
-            verifyJudgeRecordsUnavailableInputs(context, session.identity().workerId());
+            verifyBenchmarkWorkerRecordsUnavailableInputs(context, session.identity().workerId());
         }
     }
 
-    private static void verifyJudgeRecordsUnavailableInputs(ServletWebServerApplicationContext context,
+    private static void verifyBenchmarkWorkerRecordsUnavailableInputs(ServletWebServerApplicationContext context,
             String workerId) throws Exception {
         var jdbc = context.getBean(JdbcTemplate.class);
         UUID project = UUID.randomUUID();
         UUID basket = UUID.randomUUID();
         UUID definition = UUID.randomUUID();
         UUID run = UUID.randomUUID();
-        UUID runCase = UUID.randomUUID();
+        UUID judgeCase = UUID.randomUUID();
+        UUID evidenceCase = UUID.randomUUID();
         UUID judge = UUID.randomUUID();
         Instant now = Instant.now();
         context.getBean(ProjectRepository.class).save(Project.builder().id(project).name("Worker Judge test")
@@ -136,13 +138,11 @@ class WorkerV2ModuleContextPostgresTest {
                 VALUES (?, ?, 'Judge', 'test', 'Judge the case', '[]', '[]', ?, 'test', CURRENT_TIMESTAMP)
                 """, judge, run, BenchmarkJudgeDefaults.CORE_SCHEMA);
         jdbc.update("UPDATE benchmark_runs SET judge_config_id=? WHERE id=?", judge, run);
-        jdbc.update("""
-                INSERT INTO benchmark_run_cases(id, benchmark_run_id, ordinal, source_run_uuid, candidate_run_uuid,
-                    source_manifest_json, feature_request, status, judge_status, availability_status, worker_id)
-                VALUES (?, ?, 1, ?, ?, '{}', 'Compare outputs', 'JUDGING', 'PENDING', 'HEALTHY', ?)
-                """, runCase, run, UUID.randomUUID(), UUID.randomUUID(), workerId);
+        insertUnlinkedBenchmarkCase(jdbc, run, judgeCase, workerId, 1, "JUDGING", "PENDING");
+        insertUnlinkedBenchmarkCase(jdbc, run, evidenceCase, workerId, 2, "EVIDENCE_PENDING", "NOT_RUN");
 
         context.getBean(OwnedBenchmarkJudge.class).tick();
+        context.getBean(OwnedBenchmarkEvidenceService.class).collectPending();
         String runStatus = "SELECT status FROM benchmark_runs WHERE id=?";
         for (int attempt = 0; attempt < 200; attempt++) {
             if ("COMPLETED".equals(jdbc.queryForObject(runStatus, String.class, run))) {
@@ -151,12 +151,27 @@ class WorkerV2ModuleContextPostgresTest {
             Thread.sleep(50);
         }
         assertThat(jdbc.queryForObject(runStatus, String.class, run)).isEqualTo("COMPLETED");
-        assertThat(jdbc.queryForObject("SELECT status FROM benchmark_run_cases WHERE id=?", String.class, runCase))
-                .isEqualTo("EVIDENCE_FAILED");
-        assertThat(jdbc.queryForObject("SELECT error_message FROM benchmark_run_cases WHERE id=?", String.class, runCase))
+        String caseStatus = "SELECT status FROM benchmark_run_cases WHERE id=?";
+        String caseError = "SELECT error_message FROM benchmark_run_cases WHERE id=?";
+        assertThat(jdbc.queryForObject(caseStatus, String.class, judgeCase)).isEqualTo("EVIDENCE_FAILED");
+        assertThat(jdbc.queryForObject(caseError, String.class, judgeCase))
                 .isEqualTo("Source or candidate Run explicitly purged");
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM benchmark_evaluations WHERE run_case_id=?", Integer.class, runCase))
-                .isZero();
+        assertThat(jdbc.queryForObject(caseStatus, String.class, evidenceCase)).isEqualTo("EVIDENCE_FAILED");
+        assertThat(jdbc.queryForObject(caseError, String.class, evidenceCase))
+                .isEqualTo("Source or candidate Run was explicitly purged");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM benchmark_evaluations WHERE run_case_id=?", Integer.class,
+                judgeCase)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM benchmark_case_evidence WHERE run_case_id=?", Integer.class,
+                evidenceCase)).isZero();
+    }
+
+    private static void insertUnlinkedBenchmarkCase(JdbcTemplate jdbc, UUID parent, UUID runCase, String workerId,
+            int ordinal, String status, String judgeStatus) {
+        jdbc.update("""
+                INSERT INTO benchmark_run_cases(id, benchmark_run_id, ordinal, source_run_uuid, candidate_run_uuid,
+                    source_manifest_json, feature_request, status, judge_status, availability_status, worker_id)
+                VALUES (?, ?, ?, ?, ?, '{}', 'Compare outputs', ?, ?, 'HEALTHY', ?)
+                """, runCase, parent, ordinal, UUID.randomUUID(), UUID.randomUUID(), status, judgeStatus, workerId);
     }
 
     @Configuration(proxyBeanMethods = false)

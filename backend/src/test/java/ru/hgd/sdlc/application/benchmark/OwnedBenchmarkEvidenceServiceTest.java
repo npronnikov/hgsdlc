@@ -56,7 +56,7 @@ public class OwnedBenchmarkEvidenceServiceTest {
     final ExecutionRunRepository runs = mock(ExecutionRunRepository.class);
     final WorkerRegistryRepository registry = mock(WorkerRegistryRepository.class);
     final RunRepositoryRepository repositories = mock(RunRepositoryRepository.class);
-    final BenchmarkBasketService baskets = mock(BenchmarkBasketService.class);
+    final BenchmarkLocalSourceReader sourceReader = mock(BenchmarkLocalSourceReader.class);
     final RunActivityRegistry activities = new RunActivityRegistry();
     final List<UUID> gitContexts = new ArrayList<>();
     final List<Path> gitStdoutPaths = new ArrayList<>();
@@ -168,7 +168,7 @@ public class OwnedBenchmarkEvidenceServiceTest {
         var queue = mock(RunWorkerQueueRepository.class);
         when(queue.findOwner(sourceId)).thenReturn(Optional.of(owner.workerId()));
         when(queue.findOwner(candidateId)).thenReturn(Optional.of(owner.workerId()));
-        when(baskets.inspect(source, List.of("app", "tests"), owner)).thenAnswer(call -> {
+        when(sourceReader.inspect(source, List.of("app", "tests"), owner)).thenAnswer(call -> {
             assertFalse(TransactionSynchronizationManager.isActualTransactionActive());
             return new BenchmarkSourceHealth(Instant.now(), "HEALTHY", null, Map.of("repositories", frozen));
         });
@@ -186,10 +186,8 @@ public class OwnedBenchmarkEvidenceServiceTest {
         var paths = new RunWorkspacePaths(settings, null);
         var workspaceAccess = new BenchmarkSourceWorkspace(new BenchmarkCaseOwnership(registry, queue), local, paths, processes);
         var tx = new DataSourceTransactionManager(jdbc.getDataSource());
-        var files = new BenchmarkEvidenceService(jdbc, runs, baskets, paths, settings, json, tx);
-        var dispatch = new OwnedBenchmarkDispatchRepository(jdbc, null, registry, null);
         evidence = new OwnedBenchmarkEvidenceService(jdbc, tx, local, activityProvider, registry, workspaceAccess,
-                runs, repositories, baskets, files, processes, new BenchmarkWorkDispatcher(Runnable::run, settings), dispatch, json);
+                runs, repositories, sourceReader, processes, new BenchmarkWorkDispatcher(Runnable::run, settings), json);
     }
 
     @Test
@@ -215,7 +213,7 @@ public class OwnedBenchmarkEvidenceServiceTest {
         }
         assertFalse(gitContexts.isEmpty());
         assertTrue(gitContexts.stream().allMatch(caseId::equals));
-        verify(baskets, never()).health(any(), any());
+        verify(sourceReader).inspect(argThat(run -> sourceId.equals(run.getId())), eq(List.of("app", "tests")), eq(owner));
     }
 
     @Test

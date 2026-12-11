@@ -219,15 +219,7 @@ public class BenchmarkBasketService {
     }
 
     public String manifestChangeReason(String savedManifestJson, BenchmarkSourceHealth health) {
-        if (!"HEALTHY".equals(health.status())) {
-            return health.reason() == null ? "Source Run is unavailable" : health.reason();
-        }
-        try {
-            if (json.readTree(savedManifestJson).equals(json.valueToTree(health.manifest()))) return null;
-        } catch (JsonProcessingException | IllegalArgumentException ex) {
-            return "Stored Source Run manifest is invalid";
-        }
-        return "Source Run workspace contents changed since the manifest was saved";
+        return BenchmarkSourceAccess.manifestChangeReason(json, savedManifestJson, health);
     }
 
     public void lockBasket(UUID basketId) {

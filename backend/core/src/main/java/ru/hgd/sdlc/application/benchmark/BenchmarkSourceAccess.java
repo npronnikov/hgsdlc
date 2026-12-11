@@ -1,5 +1,7 @@
 package ru.hgd.sdlc.application.benchmark;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.domain.auth.Role;
@@ -41,6 +43,18 @@ public class BenchmarkSourceAccess {
             if (!result.add(alias)) throw new ValidationException("Duplicate repository alias: " + alias);
         }
         return List.copyOf(result);
+    }
+
+    static String manifestChangeReason(ObjectMapper json, String savedManifestJson, BenchmarkSourceHealth health) {
+        if (!"HEALTHY".equals(health.status())) {
+            return health.reason() == null ? "Source Run is unavailable" : health.reason();
+        }
+        try {
+            if (json.readTree(savedManifestJson).equals(json.valueToTree(health.manifest()))) return null;
+        } catch (JsonProcessingException | IllegalArgumentException ex) {
+            return "Stored Source Run manifest is invalid";
+        }
+        return "Source Run workspace contents changed since the manifest was saved";
     }
 
     void requireCurrentProjectAccess(UUID projectId, UUID actorId) {

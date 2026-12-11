@@ -65,11 +65,9 @@ public class OwnedBenchmarkEvidenceService {
     private final BenchmarkSourceWorkspace sourceWorkspace;
     private final ExecutionRunRepository runs;
     private final RunRepositoryRepository repositories;
-    private final BenchmarkBasketService baskets;
-    private final BenchmarkEvidenceService evidence;
+    private final BenchmarkLocalSourceReader sourceReader;
     private final ProcessExecutionPort processes;
     private final BenchmarkWorkDispatcher dispatcher;
-    private final OwnedBenchmarkDispatchRepository dispatch;
     private final ObjectMapper json;
 
     private record Case(UUID id, UUID benchmarkRunId, int ordinal, UUID projectId, UUID sourceId, UUID candidateId,
@@ -215,8 +213,8 @@ public class OwnedBenchmarkEvidenceService {
                 requireLocalRepository(sourceRepo);
                 requireLocalRepository(candidateRoot.resolve(alias));
             }
-            var health = baskets.inspect(source, aliases, owner);
-            String changeReason = baskets.manifestChangeReason(item.manifestJson(), health);
+            var health = sourceReader.inspect(source, aliases, owner);
+            String changeReason = BenchmarkSourceAccess.manifestChangeReason(json, item.manifestJson(), health);
             if (changeReason != null) {
                 throw new IOException("Source Run health changed: " + changeReason);
             }
@@ -276,7 +274,7 @@ public class OwnedBenchmarkEvidenceService {
 
     private List<String> requireAliases(Case item, RunEntity candidate) throws IOException {
         var type = json.getTypeFactory().constructCollectionType(List.class, String.class);
-        List<String> aliases = BenchmarkBasketService.normalizeAliases(
+        List<String> aliases = BenchmarkSourceAccess.normalizeAliases(
                 json.convertValue(json.readTree(item.configJson()).path("repository_aliases"), type));
         var configured = repositories.findByRunIdOrderBySelectionOrderAscAliasAsc(candidate.getId());
         if (!configured.stream().map(RunRepositoryEntity::getAlias).sorted().toList().equals(aliases)) {
@@ -322,7 +320,7 @@ public class OwnedBenchmarkEvidenceService {
         }
         var item = claim.item();
         Path metrics = Files.writeString(judge.resolve("process-metrics.json"),
-                json.writeValueAsString(evidence.metrics(item.sourceId(), item.candidateId())));
+                json.writeValueAsString(BenchmarkProcessMetrics.collect(jdbc, item.sourceId(), item.candidateId())));
         var manifest = new LinkedHashMap<String, Object>();
         manifest.put("storage_mode", "RUN_WORKSPACES");
         manifest.put("source_workspace", sourceRoot.toString());
@@ -453,7 +451,7 @@ public class OwnedBenchmarkEvidenceService {
                         dispatch_token=NULL, dispatch_lease_until=NULL, resource_version=resource_version+1
                     WHERE id=? AND dispatch_lease_until > clock_timestamp()
                     """, reason, reason, claim.item().id());
-            if (updated == 1) dispatch.finishParentIfTerminal(claim.item().benchmarkRunId());
+            if (updated == 1) BenchmarkRunCompletion.finishParentIfTerminal(jdbc, claim.item().benchmarkRunId());
         });
     }
 }

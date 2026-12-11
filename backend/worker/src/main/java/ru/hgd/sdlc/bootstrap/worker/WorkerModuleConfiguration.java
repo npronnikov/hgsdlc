@@ -101,7 +101,7 @@ import ru.hgd.sdlc.application.shared.port.out.WorkspacePort;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.application.webhook.service.HookDispatchService;
 import ru.hgd.sdlc.application.webhook.service.HookManagementService;
-import ru.hgd.sdlc.bootstrap.WorkerBenchmarkJudgeConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerBenchmarkExecutionConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerAssistantRuntimeConfiguration;
 import ru.hgd.sdlc.bootstrap.CoreRuntimeSupportConfiguration;
 import ru.hgd.sdlc.bootstrap.ExternalGateCallbackConfiguration;
@@ -138,7 +138,7 @@ import java.util.stream.Collectors;
         WorkerProcessConfiguration.class,
         WorkerSettingsConfiguration.class,
         WorkerScheduleDispatchConfiguration.class,
-        WorkerBenchmarkJudgeConfiguration.class,
+        WorkerBenchmarkExecutionConfiguration.class,
         WorkerHttpConfiguration.class,
         WorkerCatalogPublicationConfiguration.class,
         WorkerNodeExecutionConfiguration.class,

@@ -146,7 +146,7 @@ public class BenchmarkEvidenceService {
                             "candidate_head_sha", candidateHead, "base_patch_sha256", hash(sourcePatchFile),
                             "challenger_patch_sha256", hash(candidatePatchFile)));
                 }
-                Map<String, Object> metrics = metrics(source.getId(), candidate.getId());
+                Map<String, Object> metrics = BenchmarkProcessMetrics.collect(jdbc, source.getId(), candidate.getId());
                 Files.writeString(judge.resolve("process-metrics.json"), json.writeValueAsString(metrics), StandardCharsets.UTF_8);
                 Map<String, Object> manifest = new LinkedHashMap<>();
                 manifest.put("storage_mode", "RUN_WORKSPACES");
@@ -221,19 +221,6 @@ public class BenchmarkEvidenceService {
             requireChecksum(judge.resolve("patches/" + alias + "-base.patch"), repository.path("base_patch_sha256").asText());
             requireChecksum(judge.resolve("patches/" + alias + "-challenger.patch"), repository.path("challenger_patch_sha256").asText());
         }
-    }
-
-    Map<String, Object> metrics(UUID source, UUID candidate) {
-        return Map.of("reference", metricsFor(source), "challenger", metricsFor(candidate));
-    }
-
-    private Map<String, Object> metricsFor(UUID runId) {
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("node_executions", jdbc.queryForObject("SELECT COUNT(*) FROM node_executions WHERE run_id=?", Integer.class, runId));
-        result.put("gate_instances", jdbc.queryForObject("SELECT COUNT(*) FROM gate_instances WHERE run_id=?", Integer.class, runId));
-        result.put("rework_events", jdbc.queryForObject("SELECT COUNT(*) FROM audit_events WHERE run_id=? AND event_type LIKE '%rework%'", Integer.class, runId));
-        result.put("takeover_events", jdbc.queryForObject("SELECT COUNT(*) FROM audit_events WHERE run_id=? AND event_type LIKE '%takeover%'", Integer.class, runId));
-        return result;
     }
 
     private static String patch(Path repository, String base) throws IOException {
