@@ -1717,10 +1717,11 @@ cd frontend && npm ci && npm run dev
 | `./gradlew :test --tests '*ArchitectureTest'` | Выборка в корне. Для тестов модуля укажите его задачу `:api:test`, `:worker:test` или `:core:test` |
 | `./gradlew :verifyBackendModuleGraph` | Проверка зависимостей core, API и worker |
 | `./gradlew :postgresMigrationTest` | Корневые миграционные тесты на PostgreSQL через Docker |
+| `./gradlew :api:test --tests '*.ApiV2ModuleContextPostgresTest' :worker:test --tests '*.WorkerV2ModuleContextPostgresTest'` | Запуск обоих ролевых entrypoint на отдельных PostgreSQL через Docker |
 | `./gradlew :bootJar` | Standalone JAR со SPA для хоста и CLI |
 | `./gradlew :api:bootJar :worker:bootJar -PskipFrontend=true` | Исполняемые JAR раздельных ролей |
 
-Для проверок образов и миграций в GitVerse требуется Linux self-hosted runner с меткой `docker`, доступом к Docker daemon, JDK 21 и Python 3. Проверка образов записывает в журнал задачи ревизию, версию приложения, версию Qwen и SHA-256 JAR. [CI](../../.gitverse/workflows/ci.yml)
+Для проверок образов и PostgreSQL в GitVerse требуется Linux self-hosted runner с меткой `docker`, доступом к Docker daemon, JDK 21 и Python 3. Проверка образов записывает в журнал задачи ревизию, версию приложения, версию Qwen и SHA-256 JAR. PostgreSQL-проверка требует выполненные тесты миграций и обеих ролей. В тесте worker процессный адаптер заменён фикстурой, а настоящий Linux supervisor проверяется отдельной задачей. [CI](../../.gitverse/workflows/ci.yml)
 
 ### Ключевые файлы для изучения
 
