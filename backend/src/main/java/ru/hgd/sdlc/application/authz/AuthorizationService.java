@@ -51,7 +51,7 @@ public class AuthorizationService implements AuthorizeUseCase {
 
     public void requirePlatformOperator(User user, String message) {
         if (!isPlatformOperator(user)) {
-            throw new ForbiddenException(message);
+            throw new ForbiddenException(message, "ADMIN, FLOW_CONFIGURATOR");
         }
     }
 
@@ -502,7 +502,7 @@ public class AuthorizationService implements AuthorizeUseCase {
 
     private void requireGlobalRole(User user, GlobalRole role, String message) {
         if (!isActive(user) || !user.hasGlobalRole(role)) {
-            throw new ForbiddenException(message);
+            throw new ForbiddenException(message, role.name());
         }
     }
 

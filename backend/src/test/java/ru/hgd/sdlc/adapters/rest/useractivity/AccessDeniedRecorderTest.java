@@ -15,6 +15,7 @@ import ru.hgd.sdlc.application.useractivity.service.ActivityDetailsSanitizer;
 import ru.hgd.sdlc.application.useractivity.service.UserActivityRecorder;
 import ru.hgd.sdlc.domain.auth.GlobalRole;
 import ru.hgd.sdlc.domain.auth.User;
+import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.useractivity.ActivityResult;
 import ru.hgd.sdlc.domain.useractivity.UserActivityType;
 
@@ -90,6 +91,31 @@ class AccessDeniedRecorderTest {
         UserActivityRecord record = captured();
         assertThat(record.getErrorMessage()).doesNotContain("api_token=" + "x").doesNotContain("Bearer abc")
                 .hasSizeLessThanOrEqualTo(500);
+    }
+
+    @Test
+    void oneRequestLeavesOneDenialHoweverManyPointsSawIt() {
+        login("alice", GlobalRole.ADMIN);
+        MockHttpServletRequest request = new MockHttpServletRequest("PATCH", "/api/admin/users/1");
+        request.setAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE, "/api/admin/users/{userId}");
+
+        accessDenied.recordDenied(request, 403, new AccessDeniedException("Access Denied"));
+        accessDenied.recordDenied(request, 403, new AccessDeniedException("Access Denied"));
+
+        verify(recorder).recordAfterRequest(any());
+    }
+
+    @Test
+    void denialByRoleNamesTheRoleTheCheckRequired() {
+        login("alice", GlobalRole.ADMIN);
+        MockHttpServletRequest request = new MockHttpServletRequest("PATCH", "/api/admin/users/1");
+        request.setAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE, "/api/admin/users/{userId}");
+        request.setAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE, java.util.Map.of("userId", "1"));
+
+        accessDenied.recordDenied(request, 403, new ForbiddenException("User management requires admin access", "ADMIN"));
+
+        UserActivityRecord record = captured();
+        assertThat(record.getDetails()).containsEntry("required_role", "ADMIN");
     }
 
     @Test
