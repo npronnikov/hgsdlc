@@ -7,11 +7,17 @@ import org.slf4j.LoggerFactory;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
+import org.springframework.validation.BindException;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.method.HandlerMethod;
-import org.springframework.web.servlet.HandlerInterceptor;
+import org.springframework.web.servlet.AsyncHandlerInterceptor;
 import org.springframework.web.servlet.HandlerMapping;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.servlet.DispatcherServlet;
 import ru.hgd.sdlc.adapters.rest.auth.ApiKeyAuthFilter;
+import ru.hgd.sdlc.adapters.rest.idempotency.IdempotencyInterceptor;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
@@ -30,6 +36,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * Записывает в журнал действия, пришедшие по HTTP. Работает после ответа, поэтому аудит
@@ -42,15 +49,19 @@ import java.util.UUID;
  * событием на любом методе. Ошибка — с кодом и полным текстом обработанного исключения.
  */
 @Component
-public class UserActivityHttpInterceptor implements HandlerInterceptor {
+public class UserActivityHttpInterceptor implements AsyncHandlerInterceptor {
 
     private static final Logger log = LoggerFactory.getLogger(UserActivityHttpInterceptor.class);
     private static final String PRINCIPAL_ATTRIBUTE = UserActivityHttpInterceptor.class.getName() + ".principal";
+    /** Потоковый просмотр записан при открытии: завершение потока не пишет его второй раз. */
+    private static final String VIEW_RECORDED_ATTRIBUTE = UserActivityHttpInterceptor.class.getName() + ".viewRecorded";
     private static final String SETTINGS_BEFORE_ATTRIBUTE = UserActivityHttpInterceptor.class.getName() + ".settingsBefore";
     private static final String SETTINGS_PREFIX = "/api/settings/";
     private static final int MAX_DIFF_KEYS = 50;
     private static final int MAX_ERROR_MESSAGE = 500;
     private static final int MAX_QUERY_VALUE = 200;
+    private static final String MALFORMED_REQUEST_MESSAGE = "Malformed request body or parameter";
+    private static final String VALIDATION_FAILED_MESSAGE = "Validation failed";
     private static final List<String> JOURNAL_QUERY_PARAMS = List.of(
             "user", "types", "categories", "project_id", "entity_type", "entity_id", "result", "from", "to", "q", "limit");
 
@@ -91,7 +102,8 @@ public class UserActivityHttpInterceptor implements HandlerInterceptor {
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
         if (handler instanceof HandlerMethod) {
             request.setAttribute(PRINCIPAL_ATTRIBUTE, SecurityContextHolder.getContext().getAuthentication());
-            if (UserActivityRoutes.isMutating(request.getMethod())) {
+            if (UserActivityRoutes.isMutating(request.getMethod())
+                    && !UserActivityRoutes.isReadThrough(request.getMethod(), bestPattern(request))) {
                 response.setHeader("X-Request-Id", ServletRequestContextAdapter.requestId(request));
                 String pattern = bestPattern(request);
                 if (UserActivityRoutes.classify(request.getMethod(), pattern) == UserActivityRoutes.Kind.SETTINGS) {
@@ -113,6 +125,21 @@ public class UserActivityHttpInterceptor implements HandlerInterceptor {
         }
     }
 
+    @Override
+    public void afterConcurrentHandlingStarted(HttpServletRequest request, HttpServletResponse response, Object handler) {
+        // потоковый ответ живёт минутами и завершается обрывом связи: просмотр фиксируется в момент открытия
+        if (handler instanceof HandlerMethod && !UserActivityRoutes.isMutating(request.getMethod())
+                && UserActivityRoutes.isView(request.getMethod(), bestPattern(request))) {
+            try {
+                request.setAttribute(VIEW_RECORDED_ATTRIBUTE, true);
+                recordView(request, bestPattern(request), response.getStatus(), null);
+            } catch (RuntimeException auditFailure) {
+                log.warn("user_activity_http_record_failed method={} uri={}",
+                        request.getMethod(), request.getRequestURI(), auditFailure);
+            }
+        }
+    }
+
     private void record(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
         if (!(handler instanceof HandlerMethod)) {
             return;
@@ -120,11 +147,12 @@ public class UserActivityHttpInterceptor implements HandlerInterceptor {
         String method = request.getMethod();
         String pattern = bestPattern(request);
         boolean mutating = UserActivityRoutes.isMutating(method);
+        boolean readThrough = UserActivityRoutes.isReadThrough(method, pattern);
         UserActivityRoutes.Kind kind = UserActivityRoutes.classify(method, pattern);
-        boolean view = !mutating && UserActivityRoutes.isView(method, pattern);
-        if (kind == UserActivityRoutes.Kind.SKIP && !view) {
-            return;
-        }
+        boolean view = readThrough || (!mutating && UserActivityRoutes.isView(method, pattern));
+        // успех записывает служба, и перехватчик маршрут пропускает; неудача должна остаться в журнале
+        boolean failedAccountOperation = kind == UserActivityRoutes.Kind.SKIP
+                && UserActivityRoutes.isAccountManagement(method, pattern);
         int status = response.getStatus();
         if (status == 401) {
             // запрос без действующего входа — не действие человека
@@ -133,20 +161,32 @@ public class UserActivityHttpInterceptor implements HandlerInterceptor {
         // исключение, обработанное advice, до afterCompletion не доходит: Spring оставляет его в атрибуте запроса
         Throwable failure = ex != null ? ex : resolvedException(request);
         if (status == 403) {
+            // отказ доступа — на любом маршруте, в том числе оставленном службе
             accessDeniedRecorder.recordDenied(request, status, failure);
+            return;
+        }
+        if (kind == UserActivityRoutes.Kind.SKIP && !view && !failedAccountOperation) {
             return;
         }
         if (kind == UserActivityRoutes.Kind.JOURNAL_ACCESS) {
             recordJournalAccess(request, status, failure);
             return;
         }
-        if (!mutating) {
-            if (view && status < 400) {
-                recordView(request, pattern, status);
+        if (view) {
+            // отказ доступа записан выше, 4xx — не просмотр; неудачное чтение видно только по ошибке сервера
+            if (status < 400 || status >= 500 && request.getAttribute(VIEW_RECORDED_ATTRIBUTE) == null) {
+                recordView(request, pattern, status, failure);
             }
             return;
         }
         if (kind == UserActivityRoutes.Kind.SKIP) {
+            if (status < 400 || IdempotencyInterceptor.isReplay(request)) {
+                return;
+            }
+            kind = UserActivityRoutes.Kind.MUTATION;
+        }
+        // повтор идемпотентного запроса возвращает сохранённый ответ — нового действия не было
+        if (IdempotencyInterceptor.isReplay(request)) {
             return;
         }
         Actor actor = actor(request.getAttribute(PRINCIPAL_ATTRIBUTE));
@@ -312,12 +352,12 @@ public class UserActivityHttpInterceptor implements HandlerInterceptor {
     }
 
     /** Просмотр — факт без содержимого: какой ресурс, вид и число записей; повторы слиты. */
-    private void recordView(HttpServletRequest request, String pattern, int status) {
+    private void recordView(HttpServletRequest request, String pattern, int status, Throwable failure) {
         Actor actor = actor(request.getAttribute(PRINCIPAL_ATTRIBUTE));
         if (actor == null) {
             return;
         }
-        String action = UserActivityRoutes.action(request.getMethod(), pattern);
+        String action = UserActivityRoutes.viewAction(request.getMethod(), pattern);
         String viewKind = UserActivityRoutes.viewKind(pattern);
         boolean adminSection = "admin_section".equals(viewKind);
         String entityType = adminSection ? "admin_section" : UserActivityRoutes.entityType(pattern);
@@ -345,6 +385,9 @@ public class UserActivityHttpInterceptor implements HandlerInterceptor {
                 .entityType(entityType)
                 .entityId(entityId)
                 .projectId(parseUuid(UserActivityRoutes.projectId(uriVariables(request))))
+                .result(status >= 500 ? ActivityResult.FAILURE : ActivityResult.SUCCESS)
+                .errorCode(errorCode(failure, status))
+                .errorMessage(errorMessage(failure))
                 .coalesceCount(coalesced)
                 .details(details)
                 .context(contextAdapter.of(request, status));
@@ -407,11 +450,10 @@ public class UserActivityHttpInterceptor implements HandlerInterceptor {
                 changed.put("_truncated", true);
                 break;
             }
-            if (sanitizer.isSecretKey(key)) {
-                changed.put(key, Map.of("changed", true));
-            } else {
-                changed.put(key, Map.of("old", sanitizer.sanitizeValue(oldValue), "new", sanitizer.sanitizeValue(entry.getValue())));
-            }
+            Map<String, Object> change = new LinkedHashMap<>();
+            change.put("old", sanitizer.sanitizeValue(oldValue));
+            change.put("new", sanitizer.sanitizeValue(entry.getValue()));
+            changed.put(key, sanitizer.isSecretKey(key) ? Map.of("changed", true) : change);
         }
         return changed;
     }
@@ -436,7 +478,7 @@ public class UserActivityHttpInterceptor implements HandlerInterceptor {
         if (failure == null || failure.getMessage() == null || failure.getMessage().isBlank()) {
             return null;
         }
-        String message = failure.getMessage().strip();
+        String message = clientMessage(failure).strip();
         return sanitizer.sanitizeValue(message.length() > MAX_ERROR_MESSAGE ? message.substring(0, MAX_ERROR_MESSAGE) : message);
     }
 
@@ -444,6 +486,22 @@ public class UserActivityHttpInterceptor implements HandlerInterceptor {
      * Исключение, которое advice уже превратил в ответ: DispatcherServlet оставляет его
      * в атрибуте запроса, когда ответ записан как тело (а не как страница ошибки).
      */
+    /** Текст ошибки для журнала — тот же, что видит клиент, без отклонённых значений из тела запроса. */
+    private static String clientMessage(Throwable failure) {
+        if (failure instanceof HttpMessageNotReadableException || failure instanceof MethodArgumentTypeMismatchException) {
+            return MALFORMED_REQUEST_MESSAGE;
+        }
+        if (failure instanceof MethodArgumentNotValidException invalid) {
+            String fields = invalid.getBindingResult().getFieldErrors().stream()
+                    .map(FieldError::getField).distinct().collect(Collectors.joining(", "));
+            return fields.isEmpty() ? VALIDATION_FAILED_MESSAGE : VALIDATION_FAILED_MESSAGE + ": " + fields;
+        }
+        if (failure instanceof BindException) {
+            return VALIDATION_FAILED_MESSAGE;
+        }
+        return failure.getMessage();
+    }
+
     private static Throwable resolvedException(HttpServletRequest request) {
         return request.getAttribute(DispatcherServlet.EXCEPTION_ATTRIBUTE) instanceof Throwable failure ? failure : null;
     }

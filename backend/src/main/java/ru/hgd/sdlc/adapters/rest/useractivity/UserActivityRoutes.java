@@ -52,7 +52,7 @@ final class UserActivityRoutes {
     /** Пути, чтение которых — не просмотр данных: вход, служебные и потоковые эндпоинты, сам журнал. */
     private static final List<String> VIEW_EXCLUDED_PREFIXES = List.of(
             "/api/auth/", "/api/health", "/api/system/", "/api/user-activity",
-            "/api/app-logs/", "/api/assistant/events");
+            "/api/assistant/events");
 
     /** Чтение данных, которое протоколируется как пассивная операция: всё, кроме исключений выше. */
     static boolean isView(String method, String pattern) {
@@ -60,26 +60,68 @@ final class UserActivityRoutes {
                 && VIEW_EXCLUDED_PREFIXES.stream().noneMatch(pattern::startsWith);
     }
 
-    /** Что именно открыли: журнал запуска или диалог, раздел администрирования либо сущность и список. */
-    static String viewKind(String pattern) {
-        String rest = pattern.substring("/api/".length());
-        if (rest.startsWith("settings/") || rest.startsWith("admin/") || rest.startsWith("runtime/")
-                || rest.startsWith("gates/inbox")) {
-            return "admin_section";
+    /** Запросы POST, которые ничего не меняют: чтение данных, которому тело нужно на входе. */
+    private static final Set<String> READ_THROUGH_POSTS = Set.of(
+            "flows/validate", "settings/mcp-servers/render-preview", "projects/{}/mcp-servers/render-preview");
+
+    static boolean isReadThrough(String method, String pattern) {
+        return method != null && method.equalsIgnoreCase("POST") && READ_THROUGH_POSTS.contains(shape(pattern));
+    }
+
+    /** Имя просмотра: чтение через POST — без глагола изменения ({@code flows.validate}, не {@code flows.validate.create}). */
+    static String viewAction(String method, String pattern) {
+        if (isReadThrough(method, pattern)) {
+            return String.join(".", segments(pattern).stream().filter(segment -> !isVariable(segment))
+                    .map(segment -> segment.replace('-', '_')).toList());
         }
-        String last = lastLiteralSegment(rest);
-        if (last != null && VIEW_LOG_SEGMENTS.contains(last)) {
+        return action(method, pattern);
+    }
+
+    /** Чтение журнала, лога, файлов и переписки: шаблон пути → раздел; {@code runs/{}/file/raw} → {@code file}. */
+    private static final Map<String, String> LOG_VIEWS = Map.ofEntries(
+            Map.entry("runs/{}/audit", "audit"),
+            Map.entry("runs/{}/audit/{}", "audit"),
+            Map.entry("runs/{}/audit/count", "audit"),
+            Map.entry("runs/{}/audit/query", "audit"),
+            Map.entry("runs/{}/nodes/{}/log", "log"),
+            Map.entry("runs/{}/file", "file"),
+            Map.entry("runs/{}/file/raw", "file"),
+            Map.entry("runs/{}/diff", "diff"),
+            Map.entry("runs/{}/changes", "changes"),
+            Map.entry("runs/{}/tree", "tree"),
+            Map.entry("runs/{}/artifacts", "artifacts"),
+            Map.entry("runs/{}/artifacts/{}/content", "artifacts"),
+            Map.entry("gates/{}/changes", "changes"),
+            Map.entry("gates/{}/chat", "chat"),
+            Map.entry("gates/{}/chat/models", "chat"),
+            Map.entry("gates/{}/diff", "diff"),
+            Map.entry("gates/{}/clarification", "clarification"),
+            Map.entry("runtime/gates/{}/review", "review"),
+            Map.entry("runtime/gates/{}/review-comments", "review-comments"),
+            Map.entry("assistant/conversations/{}/messages", "messages"),
+            Map.entry("skills/{}/versions/{}/files", "files"),
+            Map.entry("benchmark/runs/{}/cases/{}/evaluations/{}/log", "log"),
+            Map.entry("app-logs/stream", "app-logs"));
+
+    /** Что именно открыли: журнал или лог, раздел администрирования либо сущность и список. */
+    static String viewKind(String pattern) {
+        if (LOG_VIEWS.containsKey(shape(pattern))) {
             return "log";
+        }
+        String rest = pattern.substring("/api/".length());
+        if (rest.startsWith("settings/") || rest.startsWith("admin/") || rest.startsWith("gates/inbox")
+                || (rest.startsWith("runtime/") && !rest.startsWith("runtime/gates/"))) {
+            return "admin_section";
         }
         return "resource";
     }
 
-    private static final Set<String> VIEW_LOG_SEGMENTS = Set.of(
-            "audit", "log", "logs", "diff", "changes", "file", "chat", "clarification", "review", "review-comments",
-            "messages", "tree", "artifacts");
-
-    /** Вид журнала или раздел администрирования — последний буквальный сегмент пути. */
+    /** Раздел журнала или администрирования: для журнала — из таблицы, иначе последний буквальный сегмент пути. */
     static String viewSection(String pattern) {
+        String section = LOG_VIEWS.get(shape(pattern));
+        if (section != null) {
+            return section;
+        }
         String rest = pattern.substring("/api/".length());
         String last = lastLiteralSegment(rest);
         return last == null ? rest.replace('/', '.') : last;
@@ -93,6 +135,13 @@ final class UserActivityRoutes {
             }
         }
         return found;
+    }
+
+    /** Изменения учётных записей: успех записывает служба, неудачу — перехватчик. */
+    private static final String ACCOUNT_MANAGEMENT = "/api/admin/users";
+
+    static boolean isAccountManagement(String method, String pattern) {
+        return pattern != null && isMutating(method) && pattern.startsWith(ACCOUNT_MANAGEMENT);
     }
 
     static Kind classify(String method, String pattern) {

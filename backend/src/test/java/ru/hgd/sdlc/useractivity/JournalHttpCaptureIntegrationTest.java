@@ -1,0 +1,421 @@
+package ru.hgd.sdlc.useractivity;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import ru.hgd.sdlc.application.useractivity.model.UserActivitySettingsChangedEvent;
+import ru.hgd.sdlc.application.useractivity.port.out.UserActivityRepository;
+import ru.hgd.sdlc.application.useractivity.port.out.UserActivityRepository.UserActivityEventFilter;
+import ru.hgd.sdlc.bootstrap.HgdSdlcApplication;
+import ru.hgd.sdlc.domain.useractivity.UserActivityEventEntity;
+import ru.hgd.sdlc.domain.useractivity.UserActivityType;
+
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.fail;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.request;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * Захват событий HTTP-перехватчиком на настоящем конвейере запроса: отказы доступа на маршрутах,
+ * успех которых записывает служба, неудачные операции, чтения через POST, повторы идемпотентных
+ * запросов и тексты ошибок.
+ */
+@SpringBootTest(classes = HgdSdlcApplication.class)
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class JournalHttpCaptureIntegrationTest {
+
+    private static final String DEFAULT_TEAM_ID = "00000000-0000-0000-0000-000000000001";
+    private static final long AWAIT_TIMEOUT_SECONDS = 6;
+    private static final String PASSWORD = "password123";
+
+    @Autowired
+    private MockMvc mockMvc;
+    @Autowired
+    private ObjectMapper objectMapper;
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+    @Autowired
+    private UserActivityRepository activityRepository;
+    @Autowired
+    private ApplicationEventPublisher eventPublisher;
+
+    @BeforeEach
+    void resetJournal() {
+        jdbcTemplate.update("DELETE FROM user_activity_events");
+        // просмотры выключены по умолчанию: каждый сценарий включает их сам и получает событие переключения
+        jdbcTemplate.update("DELETE FROM system_settings WHERE setting_key LIKE 'audit.user_activity.%'");
+        eventPublisher.publishEvent(new UserActivitySettingsChangedEvent());
+    }
+
+    @Test
+    void denialOnRoutesLeftToServiceCaptureIsJournaledOnceWithTheRequiredRole() throws Exception {
+        String adminToken = adminToken();
+        String username = newUser(adminToken, null, "DEV");
+        String token = login(username, PASSWORD);
+        String ownId = findUser(adminToken, username).get("id").asText();
+
+        mockMvc.perform(json(patch("/api/admin/users/" + ownId), token).content("{\"display_name\":\"Myself\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(json(patch("/api/settings/user-activity/auth"), token).content("{\"enabled\":false}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(json(post("/api/settings/api-keys"), token).content("{\"name\":\"key\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/app-logs/stream").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/user-activity/export").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/user-activity/summary").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+
+        awaitCount(UserActivityType.ACCESS_DENIED, 6);
+        List<UserActivityEventEntity> denials = events(UserActivityType.ACCESS_DENIED);
+        assertThat(denials).extracting(UserActivityEventEntity::getAction).containsExactlyInAnyOrder(
+                "admin.users.update", "settings.user_activity.update", "settings.api_keys.create",
+                "app_logs.stream.get", "user_activity.export.get", "user_activity.summary.get");
+        assertThat(denials).allSatisfy(event -> {
+            assertThat(event.getUserId()).isEqualTo(username);
+            assertThat(event.getResult().name()).isEqualTo("DENIED");
+            assertThat(event.getStatusCode()).isEqualTo(403);
+        });
+        UserActivityEventEntity userManagement = byAction(denials, "admin.users.update");
+        assertThat(details(userManagement).get("required_role").asText()).isEqualTo("ADMIN");
+        assertThat(details(userManagement).get("resource").asText()).isEqualTo("/api/admin/users/{userId}");
+        assertThat(details(byAction(denials, "app_logs.stream.get")).get("required_role").asText())
+                .isEqualTo("ADMIN, FLOW_CONFIGURATOR");
+        // отказ, который записывает и служба, и перехватчик, в журнале один
+        assertThat(events(UserActivityType.USER_MUTATION)).isEmpty();
+    }
+
+    @Test
+    void failedAccountOperationsLeaveTheSameTraceAsOtherFailedMutations() throws Exception {
+        String adminToken = adminToken();
+        String existing = newUser(adminToken, "FLOW_CONFIGURATOR", null);
+
+        // 400: обязательное поле не заполнено
+        mockMvc.perform(json(post("/api/admin/users"), adminToken).content("{\"username\":\"" + unique("ab") + "\"}"))
+                .andExpect(status().isBadRequest());
+        // 404: учётной записи нет
+        mockMvc.perform(json(patch("/api/admin/users/" + UUID.randomUUID()), adminToken)
+                .content("{\"display_name\":\"Nobody\"}")).andExpect(status().isNotFound());
+        // 409: логин занят
+        mockMvc.perform(json(post("/api/admin/users"), adminToken).content(objectMapper.writeValueAsString(
+                Map.of("username", existing, "display_name", "Duplicate", "password", PASSWORD))))
+                .andExpect(status().is4xxClientError());
+        // 403: удаление собственной учётной записи
+        mockMvc.perform(delete("/api/admin/users/" + findUser(adminToken, "admin").get("id").asText())
+                .header("Authorization", "Bearer " + adminToken)).andExpect(status().isForbidden());
+
+        awaitCount(UserActivityType.USER_MUTATION, 3);
+        List<UserActivityEventEntity> failures = events(UserActivityType.USER_MUTATION);
+        assertThat(failures).extracting(UserActivityEventEntity::getAction)
+                .containsExactlyInAnyOrder("admin.users.create", "admin.users.create", "admin.users.update");
+        assertThat(failures).allSatisfy(event -> {
+            assertThat(event.getUserId()).isEqualTo("admin");
+            assertThat(event.getEntityType()).isEqualTo("user");
+            assertThat(event.getResult().name()).isEqualTo("FAILURE");
+            assertThat(event.getStatusCode()).isGreaterThanOrEqualTo(400);
+            assertThat(event.getErrorMessage()).isNotBlank();
+        });
+        assertThat(failures.stream().map(UserActivityEventEntity::getStatusCode).sorted().toList())
+                .containsExactly(400, 404, 409);
+        // собственную учётную запись удалить нельзя — это отказ в доступе
+        awaitCount(UserActivityType.ACCESS_DENIED, 1);
+        assertThat(events(UserActivityType.ACCESS_DENIED)).extracting(UserActivityEventEntity::getAction)
+                .containsExactly("admin.users.delete");
+        // успешных операций в сценарии нет — событий службы, кроме подготовки данных, тоже
+        assertThat(events(UserActivityType.ADMIN_USER_CHANGED).stream()
+                .filter(event -> event.getUserId().equals("admin"))
+                .map(UserActivityEventEntity::getAction)).containsExactly("admin.user.created");
+    }
+
+    @Test
+    void unparseableJsonIsReportedWithTheClientFacingText() throws Exception {
+        String adminToken = adminToken();
+
+        mockMvc.perform(json(post("/api/assistant/conversations"), adminToken)
+                        .content("{\"context_key\":\"canary-body-value\""))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(json(post("/api/assistant/conversations"), adminToken)
+                        .content("{\"context_key\":[\"canary-body-value\"]}"))
+                .andExpect(status().isBadRequest());
+
+        awaitCount(UserActivityType.USER_MUTATION, 2);
+        assertThat(events(UserActivityType.USER_MUTATION)).allSatisfy(event -> {
+            assertThat(event.getErrorCode()).isEqualTo("HttpMessageNotReadableException");
+            assertThat(event.getErrorMessage()).isEqualTo("Malformed request body or parameter");
+        });
+    }
+
+    @Test
+    void accountCreatedAndDeletedEventsCarryTeamAndRealNulls() throws Exception {
+        String adminToken = adminToken();
+        String teamUser = newUser(adminToken, null, "DEV");
+        String globalUser = newUser(adminToken, "FLOW_CONFIGURATOR", null);
+
+        awaitCount(UserActivityType.ADMIN_USER_CHANGED, 2);
+        List<UserActivityEventEntity> created = events(UserActivityType.ADMIN_USER_CHANGED);
+        JsonNode teamUserDetails = details(created.stream()
+                .filter(event -> teamUser.equals(event.getEntityTitleSnapshot())).findFirst().orElseThrow());
+        assertThat(teamUserDetails.get("global_role").isNull()).isTrue();
+        assertThat(teamUserDetails.toString()).doesNotContain("\"null\"");
+        assertThat(teamUserDetails.get("team_role").asText()).isEqualTo("DEV");
+        assertThat(teamUserDetails.get("team_id").asText()).isEqualTo(DEFAULT_TEAM_ID);
+        JsonNode globalUserDetails = details(created.stream()
+                .filter(event -> globalUser.equals(event.getEntityTitleSnapshot())).findFirst().orElseThrow());
+        assertThat(globalUserDetails.get("global_role").asText()).isEqualTo("FLOW_CONFIGURATOR");
+        assertThat(globalUserDetails.get("team_role").isNull()).isTrue();
+        assertThat(globalUserDetails.get("team_id").isNull()).isTrue();
+
+        mockMvc.perform(delete("/api/admin/users/" + findUser(adminToken, globalUser).get("id").asText())
+                .header("Authorization", "Bearer " + adminToken)).andExpect(status().isNoContent());
+
+        awaitCount(UserActivityType.ADMIN_USER_CHANGED, 3);
+        UserActivityEventEntity deleted = byAction(events(UserActivityType.ADMIN_USER_CHANGED), "admin.user.deleted");
+        JsonNode deletedDetails = details(deleted);
+        assertThat(deletedDetails.get("team_role").isNull()).isTrue();
+        assertThat(deletedDetails.get("team_id").isNull()).isTrue();
+        assertThat(deletedDetails.get("global_role").asText()).isEqualTo("FLOW_CONFIGURATOR");
+    }
+
+    @Test
+    void postsThatOnlyReadAreJournaledAsViewsNotAsChanges() throws Exception {
+        String adminToken = adminToken();
+        enableViews(adminToken);
+
+        mockMvc.perform(json(post("/api/flows/validate"), adminToken).content("{\"flow_yaml\":\"canary-yaml-1\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(json(post("/api/flows/validate"), adminToken).content("{\"flow_yaml\":\"canary-yaml-2\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(json(post("/api/settings/mcp-servers/render-preview"), adminToken)
+                        .content(objectMapper.writeValueAsString(previewPayload())))
+                .andExpect(status().isOk());
+
+        awaitCount(UserActivityType.USER_VIEW, 2);
+        assertThat(events(UserActivityType.USER_VIEW)).extracting(UserActivityEventEntity::getAction)
+                .containsExactlyInAnyOrder("flows.validate", "settings.mcp_servers.render_preview");
+        assertThat(events(UserActivityType.USER_MUTATION)).isEmpty();
+        assertThat(events(UserActivityType.ADMIN_SETTINGS_CHANGED)).isEmpty();
+        // просмотр — факт без содержимого: YAML из тела запроса в событии нет
+        assertThat(events(UserActivityType.USER_VIEW).toString()).doesNotContain("canary-yaml");
+    }
+
+    @Test
+    void repeatedIdempotentRequestIsNotJournaledAsASecondAction() throws Exception {
+        String adminToken = adminToken();
+        String flowId = "flow-journal-" + UUID.randomUUID();
+        Map<String, Object> flow = new LinkedHashMap<>();
+        flow.put("flow_id", flowId);
+        flow.put("flow_yaml", minimalFlowYaml(flowId));
+        flow.put("resource_version", 0);
+        flow.put("coding_agent", "stub");
+        flow.put("team_code", "qa");
+        flow.put("platform_code", "BACK");
+        flow.put("tags", List.of());
+        flow.put("flow_kind", "analysis");
+        flow.put("risk_level", "low");
+        flow.put("scope", "organization");
+        flow.put("lifecycle_status", "ACTIVE");
+        String body = objectMapper.writeValueAsString(flow);
+        String idempotencyKey = UUID.randomUUID().toString();
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mockMvc.perform(json(post("/api/flows/" + flowId + "/save"), adminToken).header("Idempotency-Key", idempotencyKey)
+                            .content(body))
+                    .andExpect(status().isOk());
+        }
+
+        awaitCount(UserActivityType.USER_MUTATION, 1);
+        Thread.sleep(500);
+        List<UserActivityEventEntity> saves = events(UserActivityType.USER_MUTATION).stream()
+                .filter(event -> event.getAction().equals("flows.save")).toList();
+        assertThat(saves).hasSize(1);
+        assertThat(saves.get(0).getResult().name()).isEqualTo("SUCCESS");
+    }
+
+    @Test
+    void applicationLogStreamIsAViewOfTheLogAndItsDenialIsJournaled() throws Exception {
+        String adminToken = adminToken();
+        String username = newUser(adminToken, null, "DEV");
+        String token = login(username, PASSWORD);
+        enableViews(adminToken);
+        awaitCount(UserActivityType.ADMIN_AUDIT_TOGGLED, 1);
+
+        mockMvc.perform(get("/api/settings/runtime").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/app-logs/stream").header("Authorization", "Bearer " + adminToken))
+                .andExpect(request().asyncStarted());
+        mockMvc.perform(get("/api/app-logs/stream").header("Authorization", "Bearer " + token))
+                .andExpect(status().isForbidden());
+
+        awaitCount(UserActivityType.USER_VIEW, 2);
+        List<UserActivityEventEntity> views = events(UserActivityType.USER_VIEW);
+        UserActivityEventEntity settings = byAction(views, "settings.runtime.get");
+        assertThat(details(settings).get("view_kind").asText()).isEqualTo("admin_section");
+        assertThat(details(settings).get("section").asText()).isEqualTo("runtime");
+        UserActivityEventEntity appLog = byAction(views, "app_logs.stream.get");
+        assertThat(details(appLog).get("view_kind").asText()).isEqualTo("log");
+        assertThat(details(appLog).get("section").asText()).isEqualTo("app-logs");
+        assertThat(byAction(events(UserActivityType.ACCESS_DENIED), "app_logs.stream.get").getUserId())
+                .isEqualTo(username);
+    }
+
+    @Test
+    void serverErrorOnReadIsJournaledAsFailedView() throws Exception {
+        String adminToken = adminToken();
+        enableViews(adminToken);
+        awaitCount(UserActivityType.ADMIN_AUDIT_TOGGLED, 1);
+
+        // обязательный параметр отсутствует: сервер отвечает 500
+        mockMvc.perform(get("/api/assistant/proposals").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isInternalServerError());
+
+        awaitCount(UserActivityType.USER_VIEW, 1);
+        UserActivityEventEntity view = byAction(events(UserActivityType.USER_VIEW), "assistant.proposals.get");
+        assertThat(view.getResult().name()).isEqualTo("FAILURE");
+        assertThat(view.getStatusCode()).isEqualTo(500);
+        assertThat(view.getErrorCode()).isEqualTo("MissingServletRequestParameterException");
+    }
+
+    // ---------- helpers ----------
+
+    private void enableViews(String adminToken) throws Exception {
+        MvcResult result = mockMvc.perform(json(patch("/api/settings/user-activity/user-view"), adminToken)
+                        .content("{\"enabled\":true}"))
+                .andExpect(status().isOk()).andReturn();
+        assertThat(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).contains("\"enabled\":true");
+    }
+
+    private static MockHttpServletRequestBuilder json(org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder builder,
+                                                      String token) {
+        return builder.header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON);
+    }
+
+    private String adminToken() throws Exception {
+        return login("admin", "admin");
+    }
+
+    private String login(String username, String password) throws Exception {
+        MvcResult result = mockMvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(Map.of("username", username, "password", password))))
+                .andExpect(status().isOk()).andReturn();
+        return objectMapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8))
+                .path("data").path("token").asText();
+    }
+
+    private String newUser(String adminToken, String globalRole, String teamRole) throws Exception {
+        String username = unique(globalRole == null ? "tm" : "gl");
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("username", username);
+        body.put("display_name", "User " + username.substring(2, 8));
+        body.put("password", PASSWORD);
+        if (globalRole != null) {
+            body.put("global_role", globalRole);
+        } else {
+            body.put("team_role", teamRole);
+            body.put("team_id", DEFAULT_TEAM_ID);
+        }
+        mockMvc.perform(json(post("/api/admin/users"), adminToken).content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isCreated());
+        return username;
+    }
+
+    private static String unique(String prefix) {
+        return prefix + UUID.randomUUID().toString().replace("-", "").substring(0, 14);
+    }
+
+    private JsonNode findUser(String adminToken, String username) throws Exception {
+        MvcResult result = mockMvc.perform(get("/api/admin/users").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isOk()).andReturn();
+        for (JsonNode user : objectMapper.readTree(result.getResponse().getContentAsString(StandardCharsets.UTF_8)).path("data")) {
+            if (username.equals(user.path("username").asText())) {
+                return user;
+            }
+        }
+        throw new AssertionError("user not found: " + username);
+    }
+
+    private static Map<String, Object> previewPayload() {
+        return Map.of(
+                "coding_agent", "codex",
+                "canonical_name", "github",
+                "config", Map.of("connection", Map.of(
+                        "type", "LOCAL_COMMAND",
+                        "command", "npx",
+                        "args", List.of("-y", "@modelcontextprotocol/server-github"))));
+    }
+
+    private static String minimalFlowYaml(String flowId) {
+        return """
+                id: %s
+                version: "1.0"
+                canonical_name: %s@1.0
+                title: Journal Test Flow
+                description: Journal capture test
+                status: draft
+                start_node_id: done
+                failure_node_id: done
+                fail_on_missing_declared_output: false
+                fail_on_missing_expected_mutation: false
+
+                nodes:
+                  - id: done
+                    title: Done
+                    type: terminal
+                    execution_context: []
+                    produced_artifacts: []
+                    expected_mutations: []
+                """.formatted(flowId, flowId);
+    }
+
+    private List<UserActivityEventEntity> events(UserActivityType type) {
+        return activityRepository.findEvents(new UserActivityEventFilter(
+                null, List.of(type.name()), null, null, null, null, null, null, null, null, null), 500);
+    }
+
+    private JsonNode details(UserActivityEventEntity event) throws Exception {
+        return objectMapper.readTree(event.getDetailsJson());
+    }
+
+    private static UserActivityEventEntity byAction(List<UserActivityEventEntity> events, String action) {
+        return events.stream().filter(event -> action.equals(event.getAction())).findFirst()
+                .orElseThrow(() -> new AssertionError("event not found: " + action + " in "
+                        + events.stream().map(UserActivityEventEntity::getAction).toList()));
+    }
+
+    private void awaitCount(UserActivityType type, int expected) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(AWAIT_TIMEOUT_SECONDS);
+        while (System.nanoTime() < deadline) {
+            if (events(type).size() >= expected) {
+                return;
+            }
+            Thread.sleep(50);
+        }
+        fail("fewer than " + expected + " " + type + " events within " + AWAIT_TIMEOUT_SECONDS + "s; found "
+                + events(type).stream().map(event -> event.getAction() + "/" + event.getUserId() + "/"
+                        + event.getResult()).toList());
+    }
+}

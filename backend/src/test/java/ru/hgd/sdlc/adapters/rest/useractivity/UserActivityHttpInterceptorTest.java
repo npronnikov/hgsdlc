@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.adapters.rest.useractivity;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -12,10 +13,15 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.validation.BeanPropertyBindingResult;
+import org.springframework.validation.FieldError;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.core.MethodParameter;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.DispatcherServlet;
 import org.springframework.web.servlet.HandlerMapping;
 import ru.hgd.sdlc.adapters.rest.auth.ApiKeyAuthFilter;
+import ru.hgd.sdlc.adapters.rest.idempotency.IdempotencyInterceptor;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
@@ -400,6 +406,119 @@ class UserActivityHttpInterceptorTest {
         assertThat(event.getDetails()).doesNotContainKey("runtime.workspace_root");
         assertThat(event.getDetails().toString()).doesNotContain("old-key").doesNotContain("new-key");
         verify(settingStore, times(2)).loadAll();
+    }
+
+    @Test
+    void settingsChangeThatCreatesAKeyIsRecorded() throws Exception {
+        Map<String, SystemSetting> before = new LinkedHashMap<>();
+        before.put("runtime.ai_timeout_seconds", setting("900"));
+        Map<String, SystemSetting> after = new LinkedHashMap<>();
+        after.put("runtime.ai_timeout_seconds", setting("900"));
+        after.put("runtime.new_key", setting("value"));
+        when(settingStore.loadAll()).thenReturn(before, after);
+
+        complete("PUT", "/api/settings/runtime", Map.of(), 200, null);
+
+        UserActivityRecord event = lastRecorded(1);
+        assertThat(event.getType()).isEqualTo(UserActivityType.ADMIN_SETTINGS_CHANGED);
+        assertThat(event.getDetails().get("runtime.new_key")).isInstanceOfSatisfying(Map.class, change ->
+                assertThat(change).containsEntry("old", null).containsEntry("new", "value"));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "POST|/api/flows/validate|flows.validate|resource",
+            "POST|/api/settings/mcp-servers/render-preview|settings.mcp_servers.render_preview|admin_section",
+            "POST|/api/projects/{projectId}/mcp-servers/render-preview|projects.mcp_servers.render_preview|resource"
+    })
+    void postThatOnlyReadsIsAViewNotAMutation(String method, String pattern, String action, String viewKind)
+            throws Exception {
+        complete(method, pattern, Map.of("projectId", PROJECT_ID), 200, null);
+
+        UserActivityRecord event = lastRecorded(1);
+        assertThat(event.getType()).isEqualTo(UserActivityType.USER_VIEW);
+        assertThat(event.getAction()).isEqualTo(action);
+        assertThat(event.getDetails()).containsEntry("view_kind", viewKind);
+        verify(settingStore, never()).loadAll();
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "POST|/api/admin/users|400|admin.users.create",
+            "PATCH|/api/admin/users/{userId}|404|admin.users.update",
+            "DELETE|/api/admin/users/{userId}|409|admin.users.delete"
+    })
+    void failedAccountOperationIsRecordedThoughSuccessIsLeftToTheService(String method, String pattern, int status,
+                                                                         String action) throws Exception {
+        complete(method, pattern, Map.of("userId", "u-1"), status,
+                new ValidationException("Login is already taken"), DispatcherServlet.EXCEPTION_ATTRIBUTE);
+
+        UserActivityRecord event = lastRecorded(1);
+        assertThat(event.getType()).isEqualTo(UserActivityType.USER_MUTATION);
+        assertThat(event.getAction()).isEqualTo(action);
+        assertThat(event.getEntityType()).isEqualTo("user");
+        assertThat(event.getResult()).isEqualTo(ActivityResult.FAILURE);
+        assertThat(event.getContext().statusCode()).isEqualTo(status);
+        assertThat(event.getErrorMessage()).isEqualTo("Login is already taken");
+    }
+
+    @Test
+    void unparseableBodyIsReportedWithTheTextTheClientSees() throws Exception {
+        complete("POST", "/api/assistant/conversations", Map.of(), 400,
+                new HttpMessageNotReadableException("JSON parse error: rejected value canary-body-value"),
+                DispatcherServlet.EXCEPTION_ATTRIBUTE);
+
+        UserActivityRecord event = lastRecorded(1);
+        assertThat(event.getErrorCode()).isEqualTo("HttpMessageNotReadableException");
+        assertThat(event.getErrorMessage()).isEqualTo("Malformed request body or parameter");
+    }
+
+    @Test
+    void beanValidationFailureNamesFieldsButNotRejectedValues() throws Exception {
+        complete("POST", "/api/projects", Map.of(), 400,
+                new MethodArgumentNotValidException(new MethodParameter(Object.class.getMethod("toString"), -1),
+                        new BeanPropertyBindingResult(new Object(), "request") {{
+                            addError(new FieldError("request", "name", "canary-rejected-value", false, null, null, "must not be blank"));
+                            addError(new FieldError("request", "token", "canary-secret-value", false, null, null, "must not be blank"));
+                        }}),
+                DispatcherServlet.EXCEPTION_ATTRIBUTE);
+
+        assertThat(lastRecorded(1).getErrorMessage()).isEqualTo("Validation failed: name, token");
+    }
+
+    @Test
+    void serverErrorOnReadIsRecordedAsFailedView() throws Exception {
+        begin("GET", "/api/projects", Map.of());
+        response.setStatus(500);
+        interceptor.afterCompletion(request, response, handler, new IllegalStateException("boom"));
+
+        UserActivityRecord event = lastRecorded(1);
+        assertThat(event.getType()).isEqualTo(UserActivityType.USER_VIEW);
+        assertThat(event.getResult()).isEqualTo(ActivityResult.FAILURE);
+        assertThat(event.getErrorCode()).isEqualTo("IllegalStateException");
+        assertThat(event.getContext().statusCode()).isEqualTo(500);
+    }
+
+    @Test
+    void replayedIdempotentRequestIsNotRecordedAsANewAction() throws Exception {
+        begin("POST", "/api/flows/{flowId}/save", Map.of("flowId", "f-1"));
+        request.setAttribute(IdempotencyInterceptor.class.getName() + ".replay", Boolean.TRUE);
+        finish(200, null, null);
+
+        verify(recorder, never()).recordAfterRequest(any());
+    }
+
+    @Test
+    void streamIsRecordedAsOpenedOnce() throws Exception {
+        begin("GET", "/api/app-logs/stream", Map.of());
+
+        interceptor.afterConcurrentHandlingStarted(request, response, handler);
+        interceptor.preHandle(request, response, handler);
+        finish(200, null, null);
+
+        UserActivityRecord event = lastRecorded(1);
+        assertThat(event.getType()).isEqualTo(UserActivityType.USER_VIEW);
+        assertThat(event.getDetails()).containsEntry("view_kind", "log").containsEntry("section", "app-logs");
     }
 
     @Test

@@ -103,6 +103,46 @@ class UserActivityRoutesTest {
                 .isEqualTo("s-1");
     }
 
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "/api/runs/{runId}/audit|GET|log|audit",
+            "/api/runs/{runId}/audit/{eventId}|GET|log|audit",
+            "/api/runs/{runId}/file/raw|GET|log|file",
+            "/api/runs/{runId}/nodes/{nodeExecutionId}/log|GET|log|log",
+            "/api/runs/{runId}/artifacts|GET|log|artifacts",
+            "/api/gates/{gateId}/chat/models|GET|log|chat",
+            "/api/runtime/gates/{gateId}/review|GET|log|review",
+            "/api/assistant/conversations/{id}/messages|GET|log|messages",
+            "/api/app-logs/stream|GET|log|app-logs",
+            "/api/settings/runtime|GET|admin_section|runtime",
+            "/api/runtime/server-state/metrics|GET|admin_section|metrics",
+            "/api/admin/teams|GET|admin_section|teams",
+            "/api/projects/{projectId}/rules|GET|resource|rules",
+            "/api/projects/{projectId}/launch-profiles|GET|resource|launch-profiles",
+            "/api/assistant/events|GET|-|-",
+            "/api/user-activity/summary|GET|-|-"
+    })
+    void viewKindAndSectionFollowTheRouteTableNotTheLastSegment(String pattern, String method,
+                                                                 String kind, String section) {
+        boolean view = UserActivityRoutes.isView(method, pattern);
+        if (kind.equals("-")) {
+            assertThat(view).isFalse();
+            return;
+        }
+        assertThat(view).isTrue();
+        assertThat(UserActivityRoutes.viewKind(pattern)).isEqualTo(kind);
+        assertThat(UserActivityRoutes.viewSection(pattern)).isEqualTo(section);
+    }
+
+    @Test
+    void readThroughPostsAreViewsAndOtherPostsAreNot() {
+        assertThat(UserActivityRoutes.isReadThrough("POST", "/api/flows/validate")).isTrue();
+        assertThat(UserActivityRoutes.isReadThrough("POST", "/api/projects/{projectId}/mcp-servers/render-preview")).isTrue();
+        assertThat(UserActivityRoutes.isReadThrough("POST", "/api/settings/mcp-servers/render-preview")).isTrue();
+        assertThat(UserActivityRoutes.isReadThrough("PUT", "/api/flows/validate")).isFalse();
+        assertThat(UserActivityRoutes.isReadThrough("POST", "/api/flows/{flowId}/save")).isFalse();
+    }
+
     @Test
     void shapeIgnoresTheNamesOfPathVariables() {
         assertThat(UserActivityRoutes.shape("/api/run-schedules/{scheduleId}/trigger"))
