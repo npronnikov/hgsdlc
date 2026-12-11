@@ -1,6 +1,7 @@
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.result.UnresolvedDependencyResult
 import org.springframework.boot.gradle.plugin.SpringBootPlugin
+import org.springframework.boot.gradle.tasks.bundling.BootJar
 import org.springframework.boot.gradle.tasks.run.BootRun
 import java.io.File
 
@@ -307,11 +308,48 @@ tasks.named("processResources") {
     dependsOn(generateBuildInfo)
 }
 
-tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
+springBoot {
+    mainClass.set("ru.hgd.sdlc.bootstrap.HgdSdlcApplication")
+}
+
+tasks.named<Jar>("jar") {
+    enabled = false
+}
+
+tasks.named<BootJar>("bootJar") {
+    manifest.attributes(
+        "Implementation-Title" to project.name,
+        "Implementation-Version" to project.version.toString(),
+    )
     if (!skipFrontend) {
         dependsOn(copyFrontendDist)
         from(generatedFrontendStaticDir) {
             into("BOOT-INF/classes/static")
+        }
+    }
+}
+
+configure(listOf(project(":api"), project(":worker"))) {
+    val artifactName = "hgsdlc-$name"
+
+    pluginManager.withPlugin("org.springframework.boot") {
+        tasks.named<Jar>("jar") {
+            archiveClassifier.set("")
+        }
+        tasks.named<BootJar>("bootJar") {
+            archiveFileName.set("$artifactName.jar")
+            manifest.attributes(
+                "Implementation-Title" to artifactName,
+                "Implementation-Version" to project.version.toString(),
+            )
+            from(rootProject.layout.projectDirectory.dir("src/main/resources")) {
+                include("application*.yml", "release-notes/app-release-notes.md")
+                into("BOOT-INF/classes")
+            }
+            from(generateBuildInfo) {
+                include("build-info/application-build.properties")
+                into("BOOT-INF/classes")
+            }
         }
     }
 }

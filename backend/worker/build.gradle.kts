@@ -1,5 +1,10 @@
 plugins {
     `java-library`
+    id("org.springframework.boot")
+}
+
+springBoot {
+    mainClass.set("ru.hgd.sdlc.bootstrap.WorkerApplication")
 }
 
 dependencies {
@@ -8,8 +13,12 @@ dependencies {
     implementation("net.java.dev.jna:jna:5.13.0")
     implementation("org.slf4j:slf4j-api")
     implementation("org.springframework.boot:spring-boot-starter-web")
+    implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("org.springframework.boot:spring-boot-starter-security")
     implementation("org.springframework:spring-tx")
+
+    runtimeOnly("org.postgresql:postgresql")
+    runtimeOnly("com.h2database:h2")
 
     testImplementation("org.assertj:assertj-core")
     testImplementation("org.mockito:mockito-core")
@@ -17,5 +26,4 @@ dependencies {
 
     compileOnly("org.projectlombok:lombok:1.18.42")
     annotationProcessor("org.projectlombok:lombok:1.18.42")
-    testRuntimeOnly("org.postgresql:postgresql")
 }
