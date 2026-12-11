@@ -1,0 +1,24 @@
+package ru.hgd.sdlc.bootstrap.worker;
+
+import org.junit.jupiter.api.Test;
+import ru.hgd.sdlc.bootstrap.WorkerApplication;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class WorkerModuleContextTest {
+    @Test
+    void rejectsApiRoleBeforeCreatingTheContext() {
+        assertThatThrownBy(() -> WorkerApplication.main(new String[] {"--hgsdlc.application.role=api"}))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("WorkerApplication requires hgsdlc.application.role=worker");
+    }
+
+    @Test
+    void workerClasspathOmitsThePublicRuntimeController() {
+        var loader = WorkerModuleContextTest.class.getClassLoader();
+        assertThat(loader.getResource("ru/hgd/sdlc/domain/execution/RunEntity.class")).isNotNull();
+        assertThat(loader.getResource("ru/hgd/sdlc/adapters/rest/runtime/RuntimeController.class")).isNull();
+        assertThat(loader.getResource("ru/hgd/sdlc/bootstrap/HgdSdlcApplication.class")).isNull();
+    }
+}

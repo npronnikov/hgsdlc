@@ -22,7 +22,7 @@ import java.time.Duration;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
-class WorkerDrainConfiguration {
+public class WorkerDrainConfiguration {
     private static final String PATH = "/internal/worker/control/drain";
     private static final String LOOPBACK = "127.0.0.1";
 

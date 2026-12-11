@@ -1,0 +1,20 @@
+package ru.hgd.sdlc.bootstrap.worker;
+
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpProtocolConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerBenchmarkReadConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerDrainConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerRunWorkspaceConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerWakeConfiguration;
+
+@Configuration(proxyBeanMethods = false)
+@Import({
+        WorkerHttpProtocolConfiguration.class,
+        WorkerRunWorkspaceConfiguration.class,
+        WorkerBenchmarkReadConfiguration.class,
+        WorkerDrainConfiguration.class,
+        WorkerWakeConfiguration.class
+})
+public class WorkerHttpConfiguration {
+}

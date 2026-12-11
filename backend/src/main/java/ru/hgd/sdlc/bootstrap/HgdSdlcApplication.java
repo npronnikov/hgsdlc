@@ -74,6 +74,8 @@ import ru.hgd.sdlc.application.publication.ScmProviderProperties;
 import ru.hgd.sdlc.application.publication.SourceControlScmApiClient;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
 import ru.hgd.sdlc.bootstrap.api.ApiModuleConfiguration;
+import ru.hgd.sdlc.bootstrap.worker.WorkerHttpConfiguration;
+import ru.hgd.sdlc.bootstrap.worker.WorkerModuleConfiguration;
 
 @SpringBootApplication
 @ComponentScan(basePackages = "ru.hgd.sdlc", excludeFilters = {
@@ -83,6 +85,7 @@ import ru.hgd.sdlc.bootstrap.api.ApiModuleConfiguration;
                 classes = {
                         ApiApplication.class, ApiModuleConfiguration.class,
                         CoreModuleConfiguration.class, ScmReadConfiguration.class,
+                        WorkerApplication.class, WorkerModuleConfiguration.class, WorkerHttpConfiguration.class,
                         OwnedRunAdmissionConfiguration.class, CoreIdempotencyConfiguration.class,
                         RunCreationConfiguration.class, WorkerPlacementService.class,
                         BitbucketCloudScmApiClient.class, BitbucketScmApiClient.class, GitVerseScmApiClient.class,

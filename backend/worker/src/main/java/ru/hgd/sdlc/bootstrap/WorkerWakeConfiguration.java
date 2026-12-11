@@ -25,7 +25,7 @@ import ru.hgd.sdlc.application.execution.support.WorkerExecutionMode;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "hgsdlc.application.role", havingValue = "worker")
-class WorkerWakeConfiguration {
+public class WorkerWakeConfiguration {
     private static final String LOOPBACK = "127.0.0.1";
 
     @Bean
