@@ -26,6 +26,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.test.context.ActiveProfiles;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.HumanTakeoverTxService;
 import ru.hgd.sdlc.application.execution.command.GateApprovalTransitionCommand;
 import ru.hgd.sdlc.application.execution.GateTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -60,6 +61,9 @@ import ru.hgd.sdlc.runtime.support.RuntimeIntegrationTestBase;
 class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase {
     @Autowired
     private RunStateTxService runStateTxService;
+
+    @Autowired
+    private HumanTakeoverTxService takeoverTransactions;
 
     @Autowired
     private GateTxService gateTxService;
@@ -168,7 +172,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         gate.setPayloadJson(objectMapper.writeValueAsString(Map.of("takeover",
                 Map.of("origin_approval_phase", origin.name()), "reviewers", java.util.List.of("QA"))));
         gate = gateInstanceRepository.save(gate);
-        var result = runStateTxService.returnHumanTakeoverToGate(runId, gateId, nodeExecutionId,
+        var result = takeoverTransactions.returnHumanTakeoverToGate(runId, gateId, nodeExecutionId,
                 gate.getResourceVersion(), Map.of("takeover", Map.of("origin_approval_phase", "AWAITING_ASSIGNEE_DECISION")),
                 "reviewer", Map.of());
         assertEquals(origin, result.gate().getStatus());
@@ -308,7 +312,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
                 "takeover_session_id", UUID.randomUUID().toString(),
                 "takeover_mode", "ide"
         );
-        RunStateTxService.HumanTakeoverStartCommand command = startCommand(expectedVersion, takeoverPayload);
+        HumanTakeoverTxService.HumanTakeoverStartCommand command = startCommand(expectedVersion, takeoverPayload);
 
         org.mockito.Mockito.doThrow(new RuntimeException("simulated run persistence failure"))
                 .doCallRealMethod()
@@ -317,7 +321,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
                                 && candidate.getStatus() == RunStatus.HUMAN_TAKEOVER
                 ));
 
-        assertThrows(RuntimeException.class, () -> runStateTxService.startHumanTakeover(command));
+        assertThrows(RuntimeException.class, () -> takeoverTransactions.startHumanTakeover(command));
 
         RunEntity runAfterFailure = runRepository.findById(runId).orElseThrow();
         GateInstanceEntity gateAfterFailure = gateInstanceRepository.findById(gateId).orElseThrow();
@@ -327,7 +331,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         assertEquals(previousPayload, gateAfterFailure.getPayloadJson());
         assertEquals("waiting_gate", runScheduleRepository.findById(scheduleId).orElseThrow().getLastRunStatus());
 
-        GateActionResult retried = runStateTxService.startHumanTakeover(command);
+        GateActionResult retried = takeoverTransactions.startHumanTakeover(command);
 
         assertEquals(RunStatus.HUMAN_TAKEOVER, retried.run().getStatus());
         assertEquals(GateStatus.TAKEOVER_IN_PROGRESS, retried.gate().getStatus());
@@ -346,7 +350,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
     void startHumanTakeoverNormalizesOptimisticConflictAndRollsBackAggregate() {
         String previousPayload = prepareStartState();
         long expectedVersion = gateVersion;
-        RunStateTxService.HumanTakeoverStartCommand command = startCommand(
+        HumanTakeoverTxService.HumanTakeoverStartCommand command = startCommand(
                 expectedVersion,
                 Map.of("takeover_session_id", UUID.randomUUID().toString())
         );
@@ -355,7 +359,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
 
         ConflictException conflict = assertThrows(
                 ConflictException.class,
-                () -> runStateTxService.startHumanTakeover(command)
+                () -> takeoverTransactions.startHumanTakeover(command)
         );
 
         assertEquals("Human takeover start conflicted with another update", conflict.getMessage());
@@ -374,7 +378,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
 
         assertThrows(
                 ConflictException.class,
-                () -> runStateTxService.startHumanTakeover(startCommand(
+                () -> takeoverTransactions.startHumanTakeover(startCommand(
                         expectedVersion + 1,
                         Map.of("takeover_session_id", UUID.randomUUID().toString())
                 ))
@@ -398,7 +402,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
 
         assertThrows(
                 ConflictException.class,
-                () -> runStateTxService.startHumanTakeover(startCommand(
+                () -> takeoverTransactions.startHumanTakeover(startCommand(
                         expectedVersion,
                         Map.of("takeover_session_id", UUID.randomUUID().toString())
                 ))
@@ -421,7 +425,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
 
         assertThrows(
                 ConflictException.class,
-                () -> runStateTxService.startHumanTakeover(startCommand(
+                () -> takeoverTransactions.startHumanTakeover(startCommand(
                         gateVersion,
                         Map.of("takeover_session_id", UUID.randomUUID().toString())
                 ))
@@ -443,7 +447,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
 
         assertThrows(
                 ConflictException.class,
-                () -> runStateTxService.startHumanTakeover(startCommand(
+                () -> takeoverTransactions.startHumanTakeover(startCommand(
                         gateVersion,
                         Map.of("takeover_session_id", UUID.randomUUID().toString())
                 ))
@@ -466,7 +470,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         );
 
         CompletableFuture<GateActionResult> start = CompletableFuture.supplyAsync(
-                () -> runStateTxService.startHumanTakeover(startCommand(gateVersion, takeoverPayload))
+                () -> takeoverTransactions.startHumanTakeover(startCommand(gateVersion, takeoverPayload))
         );
         assertTrue(aggregateLoadedNode.await(5, TimeUnit.SECONDS));
 
@@ -542,7 +546,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         );
         Map<String, Object> auditPayload = Map.of("comment", "Review again");
 
-        GateActionResult result = runStateTxService.returnHumanTakeoverToGate(
+        GateActionResult result = takeoverTransactions.returnHumanTakeoverToGate(
                 runId,
                 gateId,
                 nodeExecutionId,
@@ -599,7 +603,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
             return null;
         }).when(hookDispatchService).dispatch(runId, WebhookEvent.GATE_WAITING);
 
-        workflowLock.withLock(runId, () -> runStateTxService.returnHumanTakeoverToGate(
+        workflowLock.withLock(runId, () -> takeoverTransactions.returnHumanTakeoverToGate(
                 runId, gateId, nodeExecutionId, gateVersion,
                 Map.of("takeover_completion_mode", "return_to_gate"), "reviewer", Map.of()));
 
@@ -614,7 +618,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
 
         assertThrows(
                 ConflictException.class,
-                () -> runStateTxService.returnHumanTakeoverToGate(
+                () -> takeoverTransactions.returnHumanTakeoverToGate(
                         runId,
                         gateId,
                         nodeExecutionId,
@@ -663,8 +667,8 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
             return null;
         }).when(hookDispatchService).dispatch(runId, WebhookEvent.GATE_DECIDED);
 
-        GateActionResult result = runStateTxService.approveHumanTakeover(
-                new RunStateTxService.HumanTakeoverApprovalCommand(
+        GateActionResult result = takeoverTransactions.approveHumanTakeover(
+                new HumanTakeoverTxService.HumanTakeoverApprovalCommand(
                         runId,
                         gateId,
                         nodeExecutionId,
@@ -744,11 +748,11 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         );
 
         CompletableFuture<GateActionResult> approval = CompletableFuture.supplyAsync(
-                () -> runStateTxService.approveHumanTakeover(approvalCommand("reviewer", blockedApprovalPayload))
+                () -> takeoverTransactions.approveHumanTakeover(approvalCommand("reviewer", blockedApprovalPayload))
         );
         assertTrue(approvalLoadedGate.await(5, TimeUnit.SECONDS));
 
-        GateActionResult returned = runStateTxService.returnHumanTakeoverToGate(
+        GateActionResult returned = takeoverTransactions.returnHumanTakeoverToGate(
                 runId,
                 gateId,
                 nodeExecutionId,
@@ -781,7 +785,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
 
         assertThrows(
                 RuntimeException.class,
-                () -> runStateTxService.approveHumanTakeover(
+                () -> takeoverTransactions.approveHumanTakeover(
                         approvalCommand("x".repeat(129), Map.of("takeover_completion_mode", "approve_and_continue"))
                 )
         );
@@ -812,7 +816,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         org.mockito.Mockito.doThrow(new RuntimeException("simulated webhook failure"))
                 .when(hookDispatchService).dispatch(runId, WebhookEvent.GATE_DECIDED);
 
-        GateActionResult result = runStateTxService.approveHumanTakeover(
+        GateActionResult result = takeoverTransactions.approveHumanTakeover(
                 approvalCommand("reviewer", Map.of("takeover_completion_mode", "approve_and_continue"))
         );
 
@@ -840,7 +844,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
 
         assertThrows(
                 ConflictException.class,
-                () -> runStateTxService.returnHumanTakeoverToGate(
+                () -> takeoverTransactions.returnHumanTakeoverToGate(
                         runId,
                         gateId,
                         otherExecutionId,
@@ -864,7 +868,7 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
 
         assertThrows(
                 ConflictException.class,
-                () -> runStateTxService.approveHumanTakeover(
+                () -> takeoverTransactions.approveHumanTakeover(
                         approvalCommand("reviewer", Map.of("takeover_completion_mode", "approve_and_continue"))
                 )
         );
@@ -897,11 +901,11 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         assertEquals(0L, auditEventRepository.countByRunId(runId));
     }
 
-    private RunStateTxService.HumanTakeoverApprovalCommand approvalCommand(
+    private HumanTakeoverTxService.HumanTakeoverApprovalCommand approvalCommand(
             String actorId,
             Map<String, Object> completedPayload
     ) {
-        return new RunStateTxService.HumanTakeoverApprovalCommand(
+        return new HumanTakeoverTxService.HumanTakeoverApprovalCommand(
                 runId,
                 gateId,
                 nodeExecutionId,
@@ -966,11 +970,11 @@ class RunStateTxServiceTakeoverCompletionTest extends RuntimeIntegrationTestBase
         return previousPayload;
     }
 
-    private RunStateTxService.HumanTakeoverStartCommand startCommand(
+    private HumanTakeoverTxService.HumanTakeoverStartCommand startCommand(
             long expectedVersion,
             Map<String, Object> takeoverPayload
     ) {
-        return new RunStateTxService.HumanTakeoverStartCommand(
+        return new HumanTakeoverTxService.HumanTakeoverStartCommand(
                 runId,
                 gateId,
                 nodeExecutionId,

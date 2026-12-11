@@ -18,7 +18,7 @@ import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.HumanTakeoverTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.command.StartTakeoverCommand;
@@ -32,7 +32,6 @@ import ru.hgd.sdlc.application.execution.support.GateCommitIdentityResolver;
 import ru.hgd.sdlc.application.execution.support.GateDecisionPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateStepSummaryBuilder;
-import ru.hgd.sdlc.application.execution.support.GateTransitionService;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
@@ -66,11 +65,10 @@ public class HumanTakeoverService {
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final GateDecisionPolicyService gateDecisionPolicyService;
     private final RunBranchSyncService runBranchSyncService;
-    private final RunStateTxService runStateTxService;
+    private final HumanTakeoverTxService takeoverTransactions;
     private final GateApproveCommitService gateApproveCommitService;
     private final GateCommitIdentityResolver gateCommitIdentityResolver;
     private final GateStepSummaryBuilder gateStepSummaryBuilder;
-    private final GateTransitionService gateTransitionService;
     private final AuditTxService auditTxService;
     private final JsonPayloads jsonPayloads;
     private final RunRepositoryWorkspaceService runRepositoryWorkspaceService;
@@ -90,11 +88,10 @@ public class HumanTakeoverService {
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             GateDecisionPolicyService gateDecisionPolicyService,
             RunBranchSyncService runBranchSyncService,
-            RunStateTxService runStateTxService,
+            HumanTakeoverTxService takeoverTransactions,
             GateApproveCommitService gateApproveCommitService,
             GateCommitIdentityResolver gateCommitIdentityResolver,
             GateStepSummaryBuilder gateStepSummaryBuilder,
-            GateTransitionService gateTransitionService,
             AuditTxService auditTxService,
             JsonPayloads jsonPayloads,
             RunRepositoryWorkspaceService runRepositoryWorkspaceService,
@@ -115,11 +112,10 @@ public class HumanTakeoverService {
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.gateDecisionPolicyService = gateDecisionPolicyService;
         this.runBranchSyncService = runBranchSyncService;
-        this.runStateTxService = runStateTxService;
+        this.takeoverTransactions = takeoverTransactions;
         this.gateApproveCommitService = gateApproveCommitService;
         this.gateCommitIdentityResolver = gateCommitIdentityResolver;
         this.gateStepSummaryBuilder = gateStepSummaryBuilder;
-        this.gateTransitionService = gateTransitionService;
         this.auditTxService = auditTxService;
         this.jsonPayloads = jsonPayloads;
         this.runRepositoryWorkspaceService = runRepositoryWorkspaceService;
@@ -194,7 +190,7 @@ public class HumanTakeoverService {
         // Git cannot participate in the database transaction. Keep the prior gate payload intact
         // until all idempotent snapshot/push work succeeds, then atomically transition the run and
         // gate and replace the previous takeover-session metadata.
-        var transition = new RunStateTxService.HumanTakeoverStartCommand(
+        var transition = new HumanTakeoverTxService.HumanTakeoverStartCommand(
                 ctx.run().getId(),
                 ctx.gate().getId(),
                 ctx.gate().getNodeExecutionId(),
@@ -218,8 +214,8 @@ public class HumanTakeoverService {
                 actorId,
                 startedAuditPayload
         );
-        return work == null ? runStateTxService.startHumanTakeover(transition)
-                : runStateTxService.startHumanTakeover(work, transition);
+        return work == null ? takeoverTransactions.startHumanTakeover(transition)
+                : takeoverTransactions.startHumanTakeover(work, transition);
     }
 
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
@@ -262,7 +258,7 @@ public class HumanTakeoverService {
         if (command.completionMode().approvesGate()) {
             transitionTargetNodeId = ctx.node().getHandlerTransition(TransitionName.ON_APPROVE);
             try {
-                gateTransitionService.validateTransition(ctx.run(), transitionTargetNodeId, TransitionName.ON_APPROVE);
+                gateDecisionPolicyService.validateTransition(ctx.run(), transitionTargetNodeId, TransitionName.ON_APPROVE);
             } catch (RuntimeException ex) {
                 logTakeoverStageFailure("transition_validation", ctx, null, ex);
                 appendTakeoverFailure(
@@ -355,7 +351,7 @@ public class HumanTakeoverService {
         if (!approveGate) {
             try {
                 if (work == null) {
-                    return runStateTxService.returnHumanTakeoverToGate(ctx.run().getId(), ctx.gate().getId(),
+                    return takeoverTransactions.returnHumanTakeoverToGate(ctx.run().getId(), ctx.gate().getId(),
                             ctx.gate().getNodeExecutionId(), command.expectedGateVersion(), completedPayload,
                             actorId, completionAuditPayload);
                 }
@@ -364,7 +360,7 @@ public class HumanTakeoverService {
                 completedPayload.put(GateApproveCommitService.REVIEW_HEAD_SHAS, heads);
                 completedPayload.put(GateApproveCommitService.REVIEW_TREE_SHAS,
                         gateApproveCommitService.captureReviewTreeShas(ctx.run(), heads));
-                return runStateTxService.returnHumanTakeoverToGate(work, ctx.run().getId(), ctx.gate().getId(),
+                return takeoverTransactions.returnHumanTakeoverToGate(work, ctx.run().getId(), ctx.gate().getId(),
                         ctx.gate().getNodeExecutionId(), command.expectedGateVersion(), completedPayload,
                         actorId, completionAuditPayload);
             } catch (RuntimeException ex) {
@@ -414,7 +410,7 @@ public class HumanTakeoverService {
                         .toList()
         );
         try {
-            var transition = new RunStateTxService.HumanTakeoverApprovalCommand(
+            var transition = new HumanTakeoverTxService.HumanTakeoverApprovalCommand(
                     ctx.run().getId(),
                     ctx.gate().getId(),
                     ctx.gate().getNodeExecutionId(),
@@ -434,8 +430,8 @@ public class HumanTakeoverService {
                     )),
                     transitionTargetNodeId
             );
-            return work == null ? runStateTxService.approveHumanTakeover(transition)
-                    : runStateTxService.approveHumanTakeover(work, transition);
+            return work == null ? takeoverTransactions.approveHumanTakeover(transition)
+                    : takeoverTransactions.approveHumanTakeover(work, transition);
         } catch (RuntimeException ex) {
             logTakeoverStageFailure("atomic_completion", ctx, null, ex);
             appendTakeoverFailure(

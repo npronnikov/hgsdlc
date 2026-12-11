@@ -7,7 +7,6 @@ import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
-import ru.hgd.sdlc.application.execution.exception.RunWorkerUnavailableException;
 import ru.hgd.sdlc.application.execution.port.out.DebugContinuationDispatch;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
@@ -90,8 +89,7 @@ public class RuntimeCommandService implements
     private RoutedRunContinuation routedContinuation;
     private OwnedRunManualRetry ownedManualRetry;
     private OwnedRunPublicationRetry ownedPublicationRetry;
-    private RunOwnerTakeover ownerTakeover;
-    private TakeoverReplyRecovery takeoverReplyRecovery;
+    private RoutedTakeover ownerTakeover;
     private FailureSnapshotService failureSnapshotService;
     private GateReviewFinalizationService gateFinalizationService;
     private DebugWorkerEpochService workerEpochs;
@@ -292,39 +290,24 @@ public class RuntimeCommandService implements
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void configureOwnerTakeover(RunOwnerTakeover ownerTakeover, TakeoverReplyRecovery takeoverReplyRecovery) {
-        this.ownerTakeover = ownerTakeover;
-        this.takeoverReplyRecovery = takeoverReplyRecovery;
+        this.ownerTakeover = new RoutedTakeover(authorizationService, ownerTakeover, takeoverReplyRecovery);
     }
 
     @Override
     public TakeoverResult startTakeover(UUID gateId, StartTakeoverCommand command, User user, String authorization) {
-        var gate = authorizationService.requireGateRespond(gateId, user);
         if (ownerTakeover != null) {
-            var request = new StartTakeoverCommand(command.expectedGateVersion(), command.comment(),
-                    command.takeoverMode(), UUID.randomUUID());
-            try {
-                return ownerTakeover.startTakeover(gate.getRunId(), gateId, request, authorization);
-            } catch (RunWorkerUnavailableException unknown) {
-                return takeoverReplyRecovery.recover(gate, request.expectedGateVersion(), request.ownerRequestId(), user, null)
-                        .orElseThrow(() -> unknown);
-            }
+            return ownerTakeover.startTakeover(gateId, command, user, authorization);
         }
+        authorizationService.requireGateRespond(gateId, user);
         return TakeoverResult.from(startTakeover(gateId, command, user));
     }
 
     @Override
     public TakeoverResult completeTakeover(UUID gateId, CompleteTakeoverCommand command, User user, String authorization) {
-        var gate = authorizationService.requireGateRespond(gateId, user);
         if (ownerTakeover != null) {
-            var request = new CompleteTakeoverCommand(command.expectedGateVersion(), command.comment(),
-                    command.expectedRemoteHeadSha(), command.allowUnchangedTakeover(), command.completionMode(), UUID.randomUUID());
-            try {
-                return ownerTakeover.completeTakeover(gate.getRunId(), gateId, request, authorization);
-            } catch (RunWorkerUnavailableException unknown) {
-                return takeoverReplyRecovery.recover(gate, request.expectedGateVersion(), request.ownerRequestId(), user,
-                        request.completionMode()).orElseThrow(() -> unknown);
-            }
+            return ownerTakeover.completeTakeover(gateId, command, user, authorization);
         }
+        authorizationService.requireGateRespond(gateId, user);
         var result = completeTakeover(gateId, command, user);
         var run = result.run();
         if (run.getStatus() == RunStatus.QUEUED || run.getStatus() == RunStatus.RUNNING) {

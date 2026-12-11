@@ -46,44 +46,44 @@ class RuntimeRestMapperTest {
 
     @Test
     void mapsExplicitReturnToGateCompletionMode() {
-        LegacyRuntimeController.GateTakeoverContinueRequest request =
-                new LegacyRuntimeController.GateTakeoverContinueRequest(null, null, null, null, "return_to_gate", null);
+        TakeoverController.GateTakeoverContinueRequest request =
+                new TakeoverController.GateTakeoverContinueRequest(null, null, null, null, "return_to_gate", null);
 
-        var command = mapper.toCompleteTakeoverCommand(request);
+        var command = TakeoverController.toCompleteTakeoverCommand(request);
 
         Assertions.assertEquals(TakeoverCompletionMode.RETURN_TO_GATE, command.completionMode());
     }
 
     @Test
     void mapsLegacyWithoutApprovalToReturnToGateCompletionMode() {
-        LegacyRuntimeController.GateTakeoverContinueRequest request =
-                new LegacyRuntimeController.GateTakeoverContinueRequest(null, null, null, null, null, true);
+        TakeoverController.GateTakeoverContinueRequest request =
+                new TakeoverController.GateTakeoverContinueRequest(null, null, null, null, null, true);
 
-        var command = mapper.toCompleteTakeoverCommand(request);
+        var command = TakeoverController.toCompleteTakeoverCommand(request);
 
         Assertions.assertEquals(TakeoverCompletionMode.RETURN_TO_GATE, command.completionMode());
     }
 
     @Test
     void explicitCompletionModeTakesPrecedenceOverLegacyWithoutApproval() {
-        LegacyRuntimeController.GateTakeoverContinueRequest request =
-                new LegacyRuntimeController.GateTakeoverContinueRequest(
+        TakeoverController.GateTakeoverContinueRequest request =
+                new TakeoverController.GateTakeoverContinueRequest(
                         null, null, null, null, "approve_and_continue", true
                 );
 
-        var command = mapper.toCompleteTakeoverCommand(request);
+        var command = TakeoverController.toCompleteTakeoverCommand(request);
 
         Assertions.assertEquals(TakeoverCompletionMode.APPROVE_AND_CONTINUE, command.completionMode());
     }
 
     @Test
     void invalidExplicitCompletionModeDoesNotFallBackToLegacyWithoutApproval() {
-        LegacyRuntimeController.GateTakeoverContinueRequest request =
-                new LegacyRuntimeController.GateTakeoverContinueRequest(null, null, null, null, "invalid", true);
+        TakeoverController.GateTakeoverContinueRequest request =
+                new TakeoverController.GateTakeoverContinueRequest(null, null, null, null, "invalid", true);
 
         ValidationException exception = Assertions.assertThrows(
                 ValidationException.class,
-                () -> mapper.toCompleteTakeoverCommand(request)
+                () -> TakeoverController.toCompleteTakeoverCommand(request)
         );
 
         Assertions.assertEquals(
@@ -94,10 +94,10 @@ class RuntimeRestMapperTest {
 
     @Test
     void defaultsTakeoverCompletionModeToApproval() {
-        LegacyRuntimeController.GateTakeoverContinueRequest request =
-                new LegacyRuntimeController.GateTakeoverContinueRequest(null, null, null, null, null, null);
+        TakeoverController.GateTakeoverContinueRequest request =
+                new TakeoverController.GateTakeoverContinueRequest(null, null, null, null, null, null);
 
-        var command = mapper.toCompleteTakeoverCommand(request);
+        var command = TakeoverController.toCompleteTakeoverCommand(request);
 
         Assertions.assertEquals(TakeoverCompletionMode.APPROVE_AND_CONTINUE, command.completionMode());
     }

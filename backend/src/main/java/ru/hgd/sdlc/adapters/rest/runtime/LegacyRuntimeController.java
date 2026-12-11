@@ -11,7 +11,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.execution.command.CompleteTakeoverCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionQueryUseCase;
 import ru.hgd.sdlc.application.execution.result.*;
@@ -154,35 +153,6 @@ public class LegacyRuntimeController {
         return approval;
     }
 
-    @PostMapping("/gates/{gateId}/takeover/start")
-    public GateActionResponse startTakeover(
-            @PathVariable UUID gateId,
-            @RequestBody GateTakeoverStartRequest request,
-            @AuthenticationPrincipal User user,
-            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization
-    ) {
-        return toTakeoverResponse(executionCommandUseCase.startTakeover(gateId,
-                mapper.toStartTakeoverCommand(request), user, authorization), "takeover_start", null);
-    }
-
-    @PostMapping("/gates/{gateId}/takeover/continue")
-    public GateActionResponse continueTakeover(
-            @PathVariable UUID gateId,
-            @RequestBody GateTakeoverContinueRequest request,
-            @AuthenticationPrincipal User user,
-            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization
-    ) {
-        CompleteTakeoverCommand command = mapper.toCompleteTakeoverCommand(request);
-        return toTakeoverResponse(executionCommandUseCase.completeTakeover(gateId, command, user, authorization),
-                command.completionMode().approvesGate() ? "on_approve" : null, command.completionMode().apiValue());
-    }
-
-    private static GateActionResponse toTakeoverResponse(TakeoverResult result,
-            String transition, String completionMode) {
-        return new GateActionResponse(result.gateId(), result.status().name().toLowerCase(java.util.Locale.ROOT),
-                result.resourceVersion(), result.runStatus().name().toLowerCase(java.util.Locale.ROOT), transition, completionMode);
-    }
-
     public record SubmittedArtifactRequest(
             @JsonProperty("artifact_key") String artifactKey,
             @JsonProperty("path") String path,
@@ -221,21 +191,6 @@ public class LegacyRuntimeController {
                     reviewedArtifactVersionIds, null, null, null, null, null);
         }
     }
-
-    public record GateTakeoverStartRequest(
-            @JsonProperty("expected_gate_version") Long expectedGateVersion,
-            @JsonProperty("comment") String comment,
-            @JsonProperty("takeover_mode") String takeoverMode
-    ) {}
-
-    public record GateTakeoverContinueRequest(
-            @JsonProperty("expected_gate_version") Long expectedGateVersion,
-            @JsonProperty("comment") String comment,
-            @JsonProperty("expected_remote_head_sha") String expectedRemoteHeadSha,
-            @JsonProperty("allow_unchanged_takeover") Boolean allowUnchangedTakeover,
-            @JsonProperty("completion_mode") String completionMode,
-            @JsonProperty("without_approval") Boolean withoutApproval
-    ) {}
 
     public record GateActionResponse(
             @JsonProperty("gate_id") UUID gateId,

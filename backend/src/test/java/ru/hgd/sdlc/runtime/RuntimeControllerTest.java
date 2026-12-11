@@ -53,6 +53,7 @@ import ru.hgd.sdlc.adapters.persistence.execution.RunWorkspaceCleanupLogJpaRepos
 import ru.hgd.sdlc.adapters.persistence.serverstate.ServerMetricSampleJpaRepository;
 import ru.hgd.sdlc.application.serverstate.service.ServerMetricQueryService;
 import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.HumanTakeoverTxService;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.RunCreationUseCase;
@@ -110,6 +111,9 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
 
     @SpyBean
     private RunStateTxService runStateTxService;
+
+    @SpyBean
+    private HumanTakeoverTxService takeoverTransactions;
 
     @SpyBean
     private GateApproveCommitService gateApproveCommitService;
@@ -392,7 +396,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
             startAtAggregate.countDown();
             Assertions.assertTrue(releaseStartAggregate.await(10, TimeUnit.SECONDS));
             return invocation.callRealMethod();
-        }).when(runStateTxService).startHumanTakeover(org.mockito.ArgumentMatchers.any());
+        }).when(takeoverTransactions).startHumanTakeover(org.mockito.ArgumentMatchers.any());
         org.mockito.Mockito.doAnswer(invocation -> {
             approvalAtGit.countDown();
             return invocation.callRealMethod();
@@ -2488,7 +2492,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                 .filter(event -> AuditEvent.HUMAN_TAKEOVER_STARTED.equals(event.getEventType()))
                 .count();
         org.mockito.Mockito.doThrow(new RuntimeException("simulated aggregate transition failure"))
-                .when(runStateTxService).startHumanTakeover(org.mockito.ArgumentMatchers.argThat(
+                .when(takeoverTransactions).startHumanTakeover(org.mockito.ArgumentMatchers.argThat(
                         command -> runId.equals(command.runId())
                 ));
         mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())
@@ -2524,7 +2528,7 @@ class RuntimeControllerTest extends RuntimeIntegrationTestBase {
                         "file1.txt", "file2.txt", "file3.txt"
                 )));
 
-        org.mockito.Mockito.doCallRealMethod().when(runStateTxService).startHumanTakeover(
+        org.mockito.Mockito.doCallRealMethod().when(takeoverTransactions).startHumanTakeover(
                 org.mockito.ArgumentMatchers.argThat(command -> runId.equals(command.runId()))
         );
         mockMvc.perform(post("/api/gates/{gateId}/takeover/start", gate.getId())

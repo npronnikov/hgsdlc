@@ -11,6 +11,7 @@ import ru.hgd.sdlc.bootstrap.WorkerDrainConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerGateAskConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerRunWorkspaceConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerRunLifecycleConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerTakeoverConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerWakeConfiguration;
 
 @Configuration(proxyBeanMethods = false)
@@ -19,6 +20,7 @@ import ru.hgd.sdlc.bootstrap.WorkerWakeConfiguration;
         WorkerRunWorkspaceConfiguration.class,
         WorkerGateAskConfiguration.class,
         WorkerRunLifecycleConfiguration.class,
+        WorkerTakeoverConfiguration.class,
         WorkerDebugContinuationConfiguration.class,
         WorkerFailureSnapshotController.class,
         WorkerBenchmarkReadConfiguration.class,

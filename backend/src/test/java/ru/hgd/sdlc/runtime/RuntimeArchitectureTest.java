@@ -89,6 +89,7 @@ class RuntimeArchitectureTest {
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.GateAssistantMutationAccess")
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.GateChatHistory")
                         || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.GateConversationActions")
+                        || input.getName().equals("ru.hgd.sdlc.application.execution.port.in.TakeoverActions")
                         || "ExecutionGateReviewUseCase".equals(simpleName)
                         || "ExecutionClarificationUseCase".equals(simpleName)
                         || input.getName().startsWith("ru.hgd.sdlc.application.execution.port.in.ExecutionClarificationUseCase$")

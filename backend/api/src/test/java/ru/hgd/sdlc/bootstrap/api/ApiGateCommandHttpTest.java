@@ -50,8 +50,10 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -107,15 +109,7 @@ class ApiGateCommandHttpTest {
             });
             owner.start();
             try {
-                try (var connection = context.getBean(DataSource.class).getConnection();
-                        var update = connection.prepareStatement("UPDATE run_workers SET endpoint_uri = ? WHERE worker_id = ?")) {
-                    update.setString(1, "http://127.0.0.1:" + owner.getAddress().getPort());
-                    update.setString(2, identity.workerId());
-                    assertThat(update.executeUpdate()).isEqualTo(1);
-                }
-                assertThat(workers.recordSettingsApplied(identity, 0, 1)).isTrue();
-                assertThat(workers.markReady(identity, 0)).isTrue();
-                context.getBean(WorkerRouteDirectory.class).refresh();
+                bringWorkerOnline(context, owner);
                 assertThat(get(http, mapper, gate + "/chat/models", headers).path("dedicated_session").asBoolean()).isTrue();
                 var ask = new HttpEntity<>("{\"question\":\"Explain this gate\"}", headers);
                 var response = http.postForEntity(gate + "/ask", ask, String.class);
@@ -136,6 +130,93 @@ class ApiGateCommandHttpTest {
                 owner.stop(0);
             }
         }
+    }
+
+    @Test
+    void takeoverStartAndReturnRecoverTheirCommittedReceiptsAfterAnAmbiguousOwnerReply() throws Exception {
+        try (var context = startApi("gate_takeover_http")) {
+            UUID runId = UUID.randomUUID();
+            UUID gateId = UUID.randomUUID();
+            long version = createGate(context, runId, gateId, "review", NodeKind.HUMAN_APPROVAL, GateKind.HUMAN_APPROVAL,
+                    GateStatus.AWAITING_ASSIGNEE_DECISION, "DEV", "{\"nodes\":[]}", null, "{}");
+            var http = new TestRestTemplate();
+            var mapper = context.getBean(ObjectMapper.class);
+            String base = "http://127.0.0.1:" + context.getWebServer().getPort();
+            String path = base + "/api/gates/" + gateId + "/takeover";
+            var headers = login(http, mapper, base, "gate_test_admin", UUID.randomUUID().toString());
+            var gates = context.getBean(ExecutionGateInstanceRepository.class);
+            var runs = context.getBean(ExecutionRunRepository.class);
+            var transactions = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+            var firstRequest = new AtomicReference<String>();
+            var owner = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            owner.createContext("/internal/worker/runs/" + runId + "/takeover-", request -> {
+                try (request) {
+                    assertThat(request.getRequestHeaders().getFirst(HttpHeaders.AUTHORIZATION))
+                            .isEqualTo(headers.getFirst(HttpHeaders.AUTHORIZATION));
+                    var payload = mapper.readTree(request.getRequestBody());
+                    assertThat(payload.path("gate_id").asText()).isEqualTo(gateId.toString());
+                    var command = payload.path("command");
+                    String key = command.path("ownerRequestId").asText();
+                    UUID.fromString(key);
+                    boolean start = request.getRequestURI().getPath().endsWith("takeover-start");
+                    transactions.executeWithoutResult(status -> {
+                        var gate = gates.findById(gateId).orElseThrow();
+                        assertThat(command.path("expectedGateVersion").asLong()).isEqualTo(gate.getResourceVersion());
+                        var run = runs.findById(runId).orElseThrow();
+                        var receipt = new java.util.LinkedHashMap<String, Object>();
+                        receipt.put("takeover", Map.of("origin_approval_phase", "AWAITING_ASSIGNEE_DECISION"));
+                        if (start) {
+                            firstRequest.set(key);
+                            receipt.put("takeover_session_id", key);
+                            receipt.put("takeover_started_by", "gate_test_admin");
+                            gate.setStatus(GateStatus.TAKEOVER_IN_PROGRESS);
+                            run.setStatus(RunStatus.HUMAN_TAKEOVER);
+                        } else {
+                            assertThat(command.path("completionMode").asText()).isEqualTo("RETURN_TO_GATE");
+                            receipt.put("takeover_session_id", firstRequest.get());
+                            receipt.put("takeover_completion_request_id", key);
+                            receipt.put("takeover_completed_by", "gate_test_admin");
+                            receipt.put("takeover_completion_mode", "return_to_gate");
+                            gate.setStatus(GateStatus.AWAITING_ASSIGNEE_DECISION);
+                            run.setStatus(RunStatus.WAITING_GATE);
+                        }
+                        gate.setPayloadJson(mapper.valueToTree(receipt).toString());
+                        gates.save(gate);
+                        runs.save(run);
+                    });
+                    request.sendResponseHeaders(503, -1);
+                }
+            });
+            owner.start();
+            try {
+                bringWorkerOnline(context, owner);
+                String body = "{\"expected_gate_version\":%d,\"takeover_mode\":\"local\"}".formatted(version);
+                var started = post(http, mapper, path + "/start", headers, UUID.randomUUID().toString(), body, HttpStatus.OK);
+                assertThat(started.path("next_run_status").asText()).isEqualTo("human_takeover");
+                assertThat(started.path("resource_version").asLong()).isEqualTo(version + 1);
+                String complete = "{\"expected_gate_version\":%d,\"completion_mode\":\"return_to_gate\"}".formatted(version + 1);
+                var returned = post(http, mapper, path + "/continue", headers, UUID.randomUUID().toString(), complete, HttpStatus.OK);
+                assertThat(returned.path("next_run_status").asText()).isEqualTo("waiting_gate");
+                assertThat(returned.path("completion_mode").asText()).isEqualTo("return_to_gate");
+                assertThat(returned.path("resource_version").asLong()).isEqualTo(version + 2);
+            } finally {
+                owner.stop(0);
+            }
+        }
+    }
+
+    private static void bringWorkerOnline(ServletWebServerApplicationContext context, HttpServer owner) throws Exception {
+        var workers = context.getBean(WorkerRegistryRepository.class);
+        var identity = workers.findByWorkerId("gate-test-worker").orElseThrow().registration().identity();
+        try (var connection = context.getBean(DataSource.class).getConnection();
+                var update = connection.prepareStatement("UPDATE run_workers SET endpoint_uri = ? WHERE worker_id = ?")) {
+            update.setString(1, "http://127.0.0.1:" + owner.getAddress().getPort());
+            update.setString(2, identity.workerId());
+            assertThat(update.executeUpdate()).isEqualTo(1);
+        }
+        assertThat(workers.recordSettingsApplied(identity, 0, 1)).isTrue();
+        assertThat(workers.markReady(identity, 0)).isTrue();
+        context.getBean(WorkerRouteDirectory.class).refresh();
     }
 
     @Test

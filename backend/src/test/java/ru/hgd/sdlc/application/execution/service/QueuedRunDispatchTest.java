@@ -61,10 +61,9 @@ class QueuedRunDispatchTest {
         state = spy(new RunStateTxService(runs, schedules,
                 attempts, mock(ExecutionGateInstanceRepository.class),
                 mock(RunRepositoryRepository.class), json,
-                clock, hooks, mock(GateReviewOutcomeTxService.class),
-                new HumanApprovalContract(json),
+                clock, mock(GateReviewOutcomeTxService.class),
                 mock(RunExternalGateBindingRepository.class),
-                workerQueue, mock(RunRecoveryTxService.class), mock(RunManualRetryTxService.class), nodeTransitions, mock(GateInputTxService.class), mock(GateDecisionTxService.class)));
+                mock(RunRecoveryTxService.class), mock(RunManualRetryTxService.class), nodeTransitions, mock(GateInputTxService.class), mock(GateDecisionTxService.class)));
         runtime = runtimeWith(task -> {
             if (rejecting) throw new RejectedExecutionException("full");
             tasks.add(task);

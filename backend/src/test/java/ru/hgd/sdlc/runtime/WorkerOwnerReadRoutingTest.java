@@ -31,6 +31,7 @@ import ru.hgd.sdlc.adapters.rest.runtime.RunOwnerDataController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunWorkspaceWriteController;
 import ru.hgd.sdlc.adapters.rest.runtime.LegacyRuntimeController;
+import ru.hgd.sdlc.adapters.rest.runtime.TakeoverController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeRestMapper;
 import ru.hgd.sdlc.adapters.rest.runtime.GateReviewController;
 import ru.hgd.sdlc.adapters.rest.runtime.GateReviewRestMapper;
@@ -435,9 +436,7 @@ class WorkerOwnerReadRoutingTest {
         var dispatcher = mock(OwnedRunDispatcher.class);
         var registry = new StaticListableBeanFactory(Map.of("registration", session, "writers", writers, "dispatcher", dispatcher));
         var access = new WorkerRunAccess(registry.getBeanProvider(WorkerRegistrationSession.class), queue, gates);
-        var endpoint = new WorkerRunWorkspaceController(access, commands,
-                registry.getBeanProvider(RunActivityRegistry.class), reviews,
-                registry.getBeanProvider(OwnedRunDispatcher.class));
+        var endpoint = new WorkerRunWorkspaceController(access, reviews);
         var lifecycleEndpoint = new WorkerRunLifecycleController(access, new RunResumePolicy(authorization),
                 registry.getBeanProvider(RunActivityRegistry.class),
                 registry.getBeanProvider(OwnedRunDispatcher.class), crashRecovery, mock(OwnedRunManualRetry.class),
@@ -558,7 +557,7 @@ class WorkerOwnerReadRoutingTest {
         ReflectionTestUtils.invokeMethod(commands, "configureOwnerTakeover",
                 new WorkerRunWorkspaceClient(queue, new WorkerRouteDirectory(registry), mapper),
                 new TakeoverReplyRecovery(authorization, new JsonPayloads(mapper)));
-        var controller = new LegacyRuntimeController(commands, queries, new RuntimeRestMapper(mapper), authorization, null);
+        var controller = new TakeoverController(commands);
         var mvc = MockMvcBuilders.standaloneSetup(controller)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new ApiResponseBodyAdvice(), new GlobalExceptionHandler()).build();

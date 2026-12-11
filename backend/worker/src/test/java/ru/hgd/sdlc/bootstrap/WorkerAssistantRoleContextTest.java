@@ -12,6 +12,7 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerCatalogPublicationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerCatalogRepairController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerDebugContinuationController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerGateConversationController;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerTakeoverController;
 import ru.hgd.sdlc.adapters.plugin.assistant.AssistantAcpAdapter;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerRunProcesses;
 import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceLease;
@@ -19,6 +20,7 @@ import ru.hgd.sdlc.adapters.plugin.shared.WorkerWorkspaceCleanupExecutor;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantAcpPort;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantTurnHistory;
 import ru.hgd.sdlc.application.assistant.service.AssistantChatService;
+import ru.hgd.sdlc.application.execution.HumanTakeoverTxService;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceCleanupQueue.Kind;
@@ -76,6 +78,8 @@ class WorkerAssistantRoleContextTest {
             assertThat(context.getBeansOfType(ScheduledTaskHolder.class).values())
                     .flatExtracting(ScheduledTaskHolder::getScheduledTasks)
                     .anyMatch(task -> task.toString().startsWith(PublicationPrPollService.class.getName() + "."));
+            assertThat(context.getBean(WorkerTakeoverController.class)).isNotNull();
+            assertThat(context.getBean(HumanTakeoverTxService.class)).isNotNull();
 
             var jdbc = context.getBean(JdbcTemplate.class);
             var queue = context.getBean(WorkspaceCleanupQueue.class);

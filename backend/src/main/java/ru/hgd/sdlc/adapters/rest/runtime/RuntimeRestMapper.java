@@ -56,29 +56,6 @@ public class RuntimeRestMapper extends RuntimeReadMapper {
         );
     }
 
-    public StartTakeoverCommand toStartTakeoverCommand(LegacyRuntimeController.GateTakeoverStartRequest request) {
-        return new StartTakeoverCommand(
-                request.expectedGateVersion(),
-                request.comment(),
-                request.takeoverMode()
-        );
-    }
-
-    public CompleteTakeoverCommand toCompleteTakeoverCommand(LegacyRuntimeController.GateTakeoverContinueRequest request) {
-        TakeoverCompletionMode completionMode = request.completionMode() != null
-                ? TakeoverCompletionMode.fromApiValue(request.completionMode())
-                : Boolean.TRUE.equals(request.withoutApproval())
-                        ? TakeoverCompletionMode.RETURN_TO_GATE
-                        : TakeoverCompletionMode.APPROVE_AND_CONTINUE;
-        return new CompleteTakeoverCommand(
-                request.expectedGateVersion(),
-                request.comment(),
-                request.expectedRemoteHeadSha(),
-                Boolean.TRUE.equals(request.allowUnchangedTakeover()),
-                completionMode
-        );
-    }
-
     public LegacyRuntimeController.GateActionResponse toGateActionResponse(GateActionResult result, String transition) {
         return toGateActionResponse(result, transition, null);
     }
