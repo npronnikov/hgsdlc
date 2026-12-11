@@ -23,7 +23,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
-@Repository
+@Repository("runWorkerQueueRepositoryImpl")
 public class RunWorkerQueueRepositoryImpl implements RunWorkerQueueRepository {
     private static final String ACTIVE_RUNS = RunStatus.activeStatuses().stream()
             .map(status -> "'" + status.name() + "'")

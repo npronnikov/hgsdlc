@@ -10,6 +10,8 @@ import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
 import ru.hgd.sdlc.adapters.http.ApiResponseBodyAdvice;
 import ru.hgd.sdlc.adapters.http.GlobalExceptionHandler;
+import ru.hgd.sdlc.adapters.persistence.execution.RunWorkerQueueRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.adapters.rest.auth.AuthConfigController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthController;
 import ru.hgd.sdlc.adapters.rest.auth.AuthRestMapper;
@@ -27,6 +29,7 @@ import ru.hgd.sdlc.application.benchmark.BenchGatePolicyService;
         @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE,
                 classes = {
                         CoreModuleConfiguration.class, CorePersistenceConfiguration.class, WorkerSchemaRuntimeConfiguration.class,
+                        RunWorkerQueueRepositoryImpl.class, WorkerRegistryRepositoryImpl.class,
                         SecurityConfig.class, OidcAuthConfig.class, AuthService.class, ApiKeyService.class,
                         OidcUserResolver.class, AuthorizationService.class, BenchGatePolicyService.class,
                         GlobalExceptionHandler.class, ApiResponseBodyAdvice.class,

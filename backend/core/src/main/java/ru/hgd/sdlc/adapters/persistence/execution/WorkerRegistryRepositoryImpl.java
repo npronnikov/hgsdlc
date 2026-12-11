@@ -21,7 +21,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
-@Repository
+@Repository("workerRegistryRepositoryImpl")
 public class WorkerRegistryRepositoryImpl implements WorkerRegistryRepository {
     // A fatal UNREACHABLE differs from a missed heartbeat. Replacement clears incarnation diagnostics.
     private static final String QUARANTINE_MARKER = "{\"schema_version\":1,\"worker_quarantined\":true}";

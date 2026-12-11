@@ -31,8 +31,6 @@ import ru.hgd.sdlc.adapters.persistence.publication.PublicationApprovalJpaReposi
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationJobJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationRequestJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.settings.SettingsJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.settings.SettingsRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.ScmProviderConfigRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.serverstate.ServerMetricSampleJpaRepository;
@@ -58,7 +56,6 @@ import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectPublicationTemplatesRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
-import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.application.settings.mcp.McpServerSettingsRepository;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
@@ -71,11 +68,6 @@ public class PersistenceAdaptersConfig {
     public CatalogTextLength catalogTextLength(JdbcConnectionDetails connectionDetails) {
         return DatabaseDriver.fromJdbcUrl(connectionDetails.getJdbcUrl()) == DatabaseDriver.H2
                 ? CatalogTextLength.UTF16_UNITS : CatalogTextLength.CODE_POINTS;
-    }
-
-    @Bean
-    public SettingsRepository settingsRepository(SettingsJpaRepository settingsRepository) {
-        return new SettingsRepositoryImpl(settingsRepository);
     }
 
     @Bean
@@ -190,11 +182,6 @@ public class PersistenceAdaptersConfig {
             ArtifactVersionJpaRepository artifactVersionRepository
     ) {
         return new ArtifactVersionRepositoryImpl(artifactVersionRepository);
-    }
-
-    @Bean
-    public RunRepositoryRepository runRepositoryRepository(RunRepositoryJpaRepository runRepository) {
-        return new RunRepositoryRepositoryImpl(runRepository);
     }
 
     @Bean

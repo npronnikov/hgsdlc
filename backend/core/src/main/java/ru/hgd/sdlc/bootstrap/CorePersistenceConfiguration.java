@@ -22,10 +22,16 @@ import ru.hgd.sdlc.adapters.persistence.execution.GateInstanceJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.GateInstanceRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.RunJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.RunRepositoryJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.execution.RunRepositoryRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.RunWorkerQueueRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.WorkerRegistryRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.settings.SettingsJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.settings.SettingsRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.team.TeamJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.team.TeamRepositoryImpl;
 import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
@@ -37,13 +43,15 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 
 @Configuration(proxyBeanMethods = false)
 @EntityScan(basePackages = "ru.hgd.sdlc.domain")
 @EnableJpaRepositories(basePackages = "ru.hgd.sdlc.adapters.persistence")
-@Import(WorkerSchemaRuntimeConfiguration.class)
+@Import({WorkerSchemaRuntimeConfiguration.class, WorkerRegistryRepositoryImpl.class, RunWorkerQueueRepositoryImpl.class})
 public class CorePersistenceConfiguration {
     @Bean
     public AuthSessionRepository authSessionRepository(AuthSessionJpaRepository authSessionRepository) {
@@ -102,5 +110,15 @@ public class CorePersistenceConfiguration {
             GateInstanceJpaRepository gateInstanceRepository
     ) {
         return new GateInstanceRepositoryImpl(gateInstanceRepository);
+    }
+
+    @Bean
+    public SettingsRepository settingsRepository(SettingsJpaRepository settingsRepository) {
+        return new SettingsRepositoryImpl(settingsRepository);
+    }
+
+    @Bean
+    public RunRepositoryRepository runRepositoryRepository(RunRepositoryJpaRepository runRepository) {
+        return new RunRepositoryRepositoryImpl(runRepository);
     }
 }
