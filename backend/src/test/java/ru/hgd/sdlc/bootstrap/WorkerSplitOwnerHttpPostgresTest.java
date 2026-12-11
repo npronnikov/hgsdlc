@@ -52,9 +52,11 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
@@ -195,11 +197,13 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         var flow = createPublishedFlow("split-tree", waitingInputFlow().replace("split-http", "split-tree"), "prepare");
         String token = loginOverHttp("admin", "admin");
         String workerId = "tree-worker";
+        UUID priorIncarnation;
         Path root;
         UUID runId;
         JsonNode splitTree;
 
         try (var worker = startWorker(workerId, true)) {
+            priorIncarnation = worker.identity().incarnationId();
             runId = launch(token, project.getId(), flow.getCanonicalName());
             awaitOwnedWorkspace(worker, runId, "file on the owner's volume");
             root = worker.root();
@@ -212,7 +216,23 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
         }
 
         assertThat(request("GET", treePath(runId), token, null, null).statusCode()).isEqualTo(503);
+        var outsider = createTeamUser("tree-outsider", "split-test-password", TeamRole.DEV,
+                createTeam("tree outsider team").getId());
+        String outsiderToken = loginOverHttp(outsider.getUsername(), "split-test-password");
         UUID volumeId = UUID.fromString(Files.readString(root.resolve(".hgsdlc-volume-id")));
+        try (var worker = startWorkspaceReadProcess("worker", workerId, root, volumeId);
+                var api = startWorkspaceReadProcess("api", workerId, root, volumeId)) {
+            assertThat(tree(api.port(), token, runId)).isEqualTo(splitTree);
+            assertThat(request(api.port(), "GET", treePath(runId), outsiderToken, null, null).statusCode()).isEqualTo(404);
+
+            var stale = request(worker.port(), "POST", "/internal/worker/runs/" + runId + "/tree", token,
+                    Map.of("worker_id", workerId, "incarnation_id", priorIncarnation, "path", "main"), null);
+            assertThat(stale.statusCode()).isEqualTo(503);
+            assertThat(stale.headers().firstValue("X-HGSDLC-Worker-Route")).contains("stale");
+
+            worker.close();
+            assertThat(request(api.port(), "GET", treePath(runId), token, null, null).statusCode()).isEqualTo(503);
+        }
         try (var standalone = startLocalOwner(workerId, root, volumeId, true, "standalone")) {
             assertThat(tree(port(standalone.context()), token, runId)).isEqualTo(splitTree);
         }
@@ -435,6 +455,67 @@ class WorkerSplitOwnerHttpPostgresTest extends RuntimeIntegrationTestBase {
 
     private int port(ConfigurableApplicationContext context) {
         return ((WebServerApplicationContext) context).getWebServer().getPort();
+    }
+
+    private WorkspaceReadProcess startWorkspaceReadProcess(String role, String workerId, Path workspace,
+            UUID volumeId) throws Exception {
+        String classpath = System.getProperty("hgsdlc.test.workspace." + role + ".classpath");
+        assertThat(classpath).as("isolated %s test classpath", role).isNotBlank();
+        String mainClass = "ru.hgd.sdlc.bootstrap.WorkspaceRead" + ("api".equals(role) ? "Api" : "Worker") + "Process";
+        Path readyFile = tempDir.resolve(role + "-read-ready");
+        Path log = tempDir.resolve(role + "-read.log");
+        int port;
+        try (var reservation = new ServerSocket(0, 0, InetAddress.getLoopbackAddress())) {
+            port = reservation.getLocalPort();
+        }
+        var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-Xmx384m", "-cp", classpath, mainClass,
+                "--server.address=127.0.0.1", "--server.port=" + port,
+                "--spring.liquibase.enabled=false", "--spring.jmx.enabled=false",
+                "--spring.profiles.active=workspace-read-fixture", "--spring.jpa.hibernate.ddl-auto=validate",
+                "--hgsdlc.application.role=" + role, "--hgsdlc.workspace-read-fixture.ready-file=" + readyFile));
+        if ("worker".equals(role)) {
+            command.addAll(List.of("--hgsdlc.worker.id=" + workerId, "--hgsdlc.worker.workspace-root=" + workspace,
+                    "--hgsdlc.worker.workspace-volume-id=" + volumeId, "--hgsdlc.worker.endpoint=http://127.0.0.1:" + port));
+        }
+        var builder = new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log.toFile());
+        builder.environment().put("SPRING_DATASOURCE_URL", POSTGRES.getJdbcUrl());
+        builder.environment().put("SPRING_DATASOURCE_USERNAME", POSTGRES.getUsername());
+        builder.environment().put("SPRING_DATASOURCE_PASSWORD", POSTGRES.getPassword());
+        var process = new WorkspaceReadProcess(builder.start(), port);
+        try {
+            await().atMost(Duration.ofSeconds(30)).until(() -> Files.exists(readyFile) || !process.process().isAlive());
+            assertThat(readyFile).as("%s fixture startup", role).exists();
+            return process;
+        } catch (Exception | Error failure) {
+            try {
+                process.close();
+            } catch (Exception closeFailure) {
+                failure.addSuppressed(closeFailure);
+            }
+            try {
+                failure.addSuppressed(new IllegalStateException(role + " fixture log:\n"
+                        + Files.readString(log).replace(POSTGRES.getPassword(), "<redacted>")));
+            } catch (IOException logFailure) {
+                failure.addSuppressed(logFailure);
+            }
+            throw failure;
+        }
+    }
+
+    private record WorkspaceReadProcess(Process process, int port) implements AutoCloseable {
+        @Override
+        public void close() throws InterruptedException {
+            if (process.isAlive()) {
+                process.destroy();
+                if (!process.waitFor(10, TimeUnit.SECONDS)) {
+                    process.destroyForcibly();
+                    if (!process.waitFor(5, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Isolated workspace process did not stop");
+                    }
+                }
+            }
+        }
     }
 
     private WorkerNode startWorker(String name, boolean localWake) throws Exception {

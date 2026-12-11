@@ -27,6 +27,7 @@ subprojects {
     group = rootProject.group
     version = rootProject.version
 
+    val module = this
     pluginManager.withPlugin("java-library") {
         extensions.configure<JavaPluginExtension> {
             toolchain {
@@ -49,9 +50,21 @@ subprojects {
         tasks.withType<Test>().configureEach {
             configureBackendTest()
         }
+
+        if (module.path == ":api" || module.path == ":worker") {
+            val role = module.name
+            val roleTestClasspath = extensions.getByType<SourceSetContainer>().getByName("test").runtimeClasspath
+            rootProject.tasks.named<Test>("test") {
+                dependsOn(":$role:testClasses")
+                inputs.files(roleTestClasspath).withPropertyName("${role}WorkspaceFixtureClasspath")
+                    .withNormalizer(ClasspathNormalizer::class.java)
+                doFirst {
+                    systemProperty("hgsdlc.test.workspace.$role.classpath", roleTestClasspath.asPath)
+                }
+            }
+        }
     }
 
-    val module = this
     val modulePath = module.path
     val allowed = allowedModuleDependencies.getValue(modulePath)
     tasks.register("verifyBackendModuleGraph") {
