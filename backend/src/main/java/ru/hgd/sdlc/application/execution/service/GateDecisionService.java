@@ -50,6 +50,7 @@ import java.util.List;
 import java.util.Objects;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
 import ru.hgd.sdlc.application.execution.support.GateReviewDiscussionSnapshot;
+import ru.hgd.sdlc.application.execution.support.RevisitCheckpoint;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateReviewOutcomeTxService;
@@ -343,7 +344,7 @@ public class GateDecisionService {
 
     RunStateTxService.GateReworkTransitionCommand prepareRework(RunEntity run, GateInstanceEntity gate, NodeModel node,
             NodeExecutionEntity execution, ReworkGateCommand command, GateDecisionExecution actor, String instruction,
-            String sessionPolicyRequested, RevisitWorkspaceService.RevisitCheckpoint checkpoint,
+            String sessionPolicyRequested, RevisitCheckpoint checkpoint,
             RevisitWorkspaceService.RevisitProgress progress) {
         String target = node.getHandlerTransition(TransitionName.ON_REWORK);
         if (target == null) {
@@ -483,7 +484,7 @@ public class GateDecisionService {
         var included = reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(ctx.gate().getId());
         String reworkCommandJson = null;
         String instruction = null;
-        ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.RevisitCheckpoint checkpoint = null;
+        RevisitCheckpoint checkpoint = null;
         if (verdict == GateReviewVerdict.REWORK) {
             // File comments can arrive after review starts. Keep the reviewed payload immutable,
             // but apply its rework with changes retained once those comments exist.

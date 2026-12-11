@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.execution.port.out.DebugContinuationRepository;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationTxService;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationService;
 import ru.hgd.sdlc.application.execution.support.DebugFlowCompatibilityService;
+import ru.hgd.sdlc.application.execution.support.RevisitCheckpoint;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 
@@ -176,7 +177,7 @@ class DebugContinuationServiceTest {
 
     private String frozen(NodeExecutionEntity anchor, long version, String snapshot) {
         NodeExecutionEntity current = executions.findById(anchor.getId()).orElseThrow();
-        var checkpoint = new ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.RevisitCheckpoint(
+        var checkpoint = new RevisitCheckpoint(
                 current.getId(), current.getResourceVersion(), current.getNodeId(),
                 current.getPreAttemptSha(), current.getCheckpointRef(), List.of());
         var json = new ru.hgd.sdlc.application.execution.support.JsonPayloads(new ObjectMapper());

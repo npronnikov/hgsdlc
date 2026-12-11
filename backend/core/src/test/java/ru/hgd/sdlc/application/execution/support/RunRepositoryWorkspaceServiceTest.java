@@ -1,12 +1,10 @@
-package ru.hgd.sdlc.runtime.application;
+package ru.hgd.sdlc.application.execution.support;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 import ru.hgd.sdlc.application.execution.port.out.RunRepositoryRepository;
-import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
-import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.execution.RunRepositoryEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -15,6 +13,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.fail;
 
 class RunRepositoryWorkspaceServiceTest {
 
@@ -27,15 +27,14 @@ class RunRepositoryWorkspaceServiceTest {
         RunEntity run = RunEntity.builder()
                 .id(runId)
                 .projectId(UUID.randomUUID())
+                .workspaceRoot("/tmp/run")
                 .build();
         RunRepositoryRepository runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
-        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
-        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/tmp/run"));
         Mockito.when(runRepositoryRepository.findByRunIdOrderBySelectionOrderAscAliasAsc(runId)).thenReturn(List.of());
 
         RunRepositoryWorkspaceService service = new RunRepositoryWorkspaceService(
                 runRepositoryRepository,
-                runWorkspacePaths
+                () -> fail("A stored run root should take precedence")
         );
 
         ValidationException ex = Assertions.assertThrows(
@@ -51,16 +50,15 @@ class RunRepositoryWorkspaceServiceTest {
         RunEntity run = RunEntity.builder()
                 .id(runId)
                 .projectId(UUID.randomUUID())
+                .workspaceRoot("/tmp/run")
                 .build();
         RunRepositoryRepository runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
-        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
-        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/tmp/run"));
         Mockito.when(runRepositoryRepository.findByRunIdOrderBySelectionOrderAscAliasAsc(runId))
                 .thenReturn(List.of(runRepository(runId, "fixture-repo")));
 
         RunRepositoryWorkspaceService service = new RunRepositoryWorkspaceService(
                 runRepositoryRepository,
-                runWorkspacePaths
+                () -> fail("A stored run root should take precedence")
         );
 
         Assertions.assertEquals(Path.of("/tmp/run/fixture-repo"), service.primaryRepositoryRoot(run));
@@ -72,16 +70,14 @@ class RunRepositoryWorkspaceServiceTest {
         RunEntity run = RunEntity.builder()
                 .id(runId)
                 .projectId(UUID.randomUUID())
+                .workspaceRoot("/tmp/run")
                 .build();
         RunRepositoryRepository runRepositoryRepository = Mockito.mock(RunRepositoryRepository.class);
-        RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
-        Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/tmp/run"));
-        Mockito.when(runWorkspacePaths.resolvePrimaryRepositoryRoot(run)).thenReturn(Path.of("/tmp/run/main"));
         Mockito.when(runRepositoryRepository.findByRunIdOrderBySelectionOrderAscAliasAsc(runId)).thenReturn(List.of());
 
         RunRepositoryWorkspaceService service = new RunRepositoryWorkspaceService(
                 runRepositoryRepository,
-                runWorkspacePaths
+                () -> fail("A stored run root should take precedence")
         );
 
         Assertions.assertEquals(Path.of("/tmp/run/main"), service.primaryRepositoryRoot(run));
@@ -90,16 +86,15 @@ class RunRepositoryWorkspaceServiceTest {
     @Test
     void repositoryRootUsesAliasEvenWhenRunRootHasOldGitDirectory() throws Exception {
         UUID runId = UUID.randomUUID();
-        RunEntity run = RunEntity.builder().id(runId).projectId(UUID.randomUUID()).build();
         Path runRoot = tempDir.resolve("run");
+        RunEntity run = RunEntity.builder().id(runId).projectId(UUID.randomUUID())
+                .workspaceRoot(runRoot.toString()).build();
         Files.createDirectories(runRoot.resolve(".git"));
         RunRepositoryRepository repositories = Mockito.mock(RunRepositoryRepository.class);
-        RunWorkspacePaths paths = Mockito.mock(RunWorkspacePaths.class);
-        Mockito.when(paths.resolveRunWorkspaceRoot(run)).thenReturn(runRoot);
         Mockito.when(repositories.findByRunIdOrderBySelectionOrderAscAliasAsc(runId))
                 .thenReturn(List.of(runRepository(runId, "main")));
 
-        RunRepositoryWorkspaceService service = new RunRepositoryWorkspaceService(repositories, paths);
+        RunRepositoryWorkspaceService service = new RunRepositoryWorkspaceService(repositories, () -> fail("A stored run root should take precedence"));
 
         Assertions.assertEquals(runRoot.resolve("main"), service.repositoriesForRun(run).getFirst().root());
         Assertions.assertEquals(runRoot.resolve("main"), service.primaryRepositoryRoot(run));

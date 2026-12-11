@@ -55,7 +55,7 @@ class DebugContinuationOperationTest {
         when(workers.isQuiescent(runId)).thenReturn(true);
         when(compatibility.check(run, 4)).thenReturn(new DebugFlowCompatibilityService.CompatibilityResult(
                 4, Map.of("A", new DebugFlowCompatibilityService.AiEdits("new", List.of(), List.of()))));
-        when(workspace.verifyCheckpoint(run, anchorId)).thenReturn(new RevisitWorkspaceService.RevisitCheckpoint(
+        when(workspace.verifyCheckpoint(run, anchorId)).thenReturn(new RevisitCheckpoint(
                 anchorId, 0, "A", "sha", "ref", List.of()));
         when(tx.prepare(eq(runId), eq("key"), eq(anchorId), eq(4L), eq(7L), anyString()))
                 .thenAnswer(invocation -> {
@@ -217,7 +217,7 @@ class DebugContinuationOperationTest {
 
     @Test
     void restartRetryUsesFrozenCheckpointWithoutReadingChangedDraft() {
-        var checkpoint = new RevisitWorkspaceService.RevisitCheckpoint(anchorId, 0, "A", "sha", "ref", List.of());
+        var checkpoint = new RevisitCheckpoint(anchorId, 0, "A", "sha", "ref", List.of());
         operation = DebugContinuationEntity.builder().id(UUID.randomUUID()).runId(runId)
                 .checkpointNodeExecutionId(anchorId).requestKey("key")
                 .status(DebugContinuationStatus.NEEDS_RESTORE)
@@ -246,7 +246,7 @@ class DebugContinuationOperationTest {
 
     @Test
     void sameRequestKeySurvivesDifferentJsonFieldOrderAfterRestart() {
-        var checkpoint = new RevisitWorkspaceService.RevisitCheckpoint(anchorId, 0, "A", "sha", "ref", List.of());
+        var checkpoint = new RevisitCheckpoint(anchorId, 0, "A", "sha", "ref", List.of());
         String reorderedBody = "{ \"expected_run_resource_version\": 7, "
                 + "\"expected_draft_resource_version\": 4, "
                 + "\"checkpoint_node_execution_id\": \"" + anchorId + "\" }";

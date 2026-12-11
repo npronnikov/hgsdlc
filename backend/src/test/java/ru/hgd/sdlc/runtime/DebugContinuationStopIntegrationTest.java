@@ -11,6 +11,7 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.application.execution.port.out.*;
 import ru.hgd.sdlc.application.execution.support.DebugContinuationOptionsService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RevisitCheckpoint;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.domain.execution.*;
 
@@ -59,7 +60,7 @@ class DebugContinuationStopIntegrationTest {
             RunEntity stopped = runs.findById(run.getId()).orElseThrow();
             RevisitWorkspaceService workspace = mock(RevisitWorkspaceService.class);
             when(workspace.verifyCheckpoint(eq(stopped), eq(checkpoint.getId())))
-                    .thenReturn(new RevisitWorkspaceService.RevisitCheckpoint(checkpoint.getId(),
+                    .thenReturn(new RevisitCheckpoint(checkpoint.getId(),
                             checkpoint.getResourceVersion(), "A", "sha", "ref", List.of()));
             DebugContinuationOptionsService options = new DebugContinuationOptionsService(executions, audits,
                     workspace, repositories, new JsonPayloads(new ObjectMapper()));

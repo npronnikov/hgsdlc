@@ -10,7 +10,7 @@ import java.util.UUID;
 public record GateFinalizationIntent(UUID gateId, GateStatus originPhase, GateReviewVerdict verdict,
         String commandJson, String reworkCommandJson, String instruction, List<UUID> includedCommentIds,
         GateDecisionExecution execution,
-        long runVersion, long nodeExecutionVersion, RevisitWorkspaceService.RevisitCheckpoint checkpoint, Instant reservedAt,
+        long runVersion, long nodeExecutionVersion, RevisitCheckpoint checkpoint, Instant reservedAt,
         GateCommitIdentityResolver.ApprovalIdentity approvalIdentity) {
     public static final String PAYLOAD_KEY = HumanApprovalContract.FINALIZATION_INTENT_KEY;
     public GateFinalizationIntent { includedCommentIds = List.copyOf(includedCommentIds); }

@@ -13,7 +13,7 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository;
 import ru.hgd.sdlc.application.execution.support.CurrentRunLineService;
 import ru.hgd.sdlc.application.execution.support.DebugContinuationGuard;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
-import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
+import ru.hgd.sdlc.application.execution.support.RevisitCheckpoint;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
@@ -180,7 +180,7 @@ public class DebugContinuationTxService {
         List<UUID> suffix = currentLine.activeSuffixFromAnchor(runId, checkpointExecutionId);
         DebugContinuationService.FrozenPayload payload = json.parse(operation.getFrozenPayloadJson(),
                 DebugContinuationService.FrozenPayload.class);
-        RevisitWorkspaceService.RevisitCheckpoint checkpoint = payload.checkpoint();
+        RevisitCheckpoint checkpoint = payload.checkpoint();
         if (checkpoint == null || !checkpoint.executionId().equals(checkpointExecutionId)
                 || !checkpoint.targetNodeId().equals(anchor.getNodeId())
                 || checkpoint.version() != anchor.getResourceVersion()

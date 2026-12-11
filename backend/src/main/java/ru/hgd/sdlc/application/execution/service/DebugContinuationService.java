@@ -325,6 +325,6 @@ public class DebugContinuationService implements ExecutionDebugContinuationUseCa
         else node.set(name, mapper.valueToTree(refs));
     }
 
-    public record FrozenPayload(RevisitWorkspaceService.RevisitCheckpoint checkpoint,
+    public record FrozenPayload(RevisitCheckpoint checkpoint,
             String snapshotJson, String requestBodyJson) {}
 }

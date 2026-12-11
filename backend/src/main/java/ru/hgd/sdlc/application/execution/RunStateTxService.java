@@ -24,11 +24,12 @@ import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepos
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RevisitCheckpoint;
+import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceManifest;
 import ru.hgd.sdlc.application.execution.support.RunScheduleStatus;
 import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
-import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.shared.port.out.ClockPort;
 import ru.hgd.sdlc.application.webhook.service.AfterCommitHookDispatcher;
 import ru.hgd.sdlc.domain.execution.AcpProcessStatus;
@@ -845,7 +846,7 @@ public class RunStateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public boolean queueOwnedRetry(RunWork work, RevisitWorkspaceService.RevisitCheckpoint checkpoint,
+    public boolean queueOwnedRetry(RunWork work, RevisitCheckpoint checkpoint,
             String errorCode, String message, String auditEvent, Map<String, Object> details, RetryLimit retry) {
         if (work.attemptId() == null || !workerQueue.lockForTransition(work, RunStatus.RUNNING)) {
             return false;
@@ -2046,7 +2047,7 @@ public class RunStateTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public boolean queueRecoveredOwnedRun(RunWork work, RevisitWorkspaceService.RevisitCheckpoint checkpoint,
+    public boolean queueRecoveredOwnedRun(RunWork work, RevisitCheckpoint checkpoint,
             String actorId) {
         var run = getRun(work.runId());
         if (run.getStatus() != RunStatus.CRASHED || run.getResourceVersion() != work.resourceVersion()) {
@@ -2081,7 +2082,7 @@ public class RunStateTxService {
     }
 
     private boolean matchesCheckpoint(RunWork work, NodeExecutionEntity attempt,
-            RevisitWorkspaceService.RevisitCheckpoint checkpoint) {
+            RevisitCheckpoint checkpoint) {
         return checkpoint.executionId().equals(attempt.getId()) && checkpoint.version() == attempt.getResourceVersion()
                 && checkpoint.targetNodeId().equals(work.nodeId())
                 && Objects.equals(checkpoint.preAttemptSha(), attempt.getPreAttemptSha())

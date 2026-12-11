@@ -88,7 +88,7 @@ public class CheckpointService {
                 ensureGitRepository(run, execution, workingDirectory, operationRoot);
                 configureCheckpointGitIdentity(run, execution, workingDirectory, operationRoot);
 
-                String checkpointRef = checkpointRef(run, execution, repository.alias());
+                String checkpointRef = CheckpointRefs.forExecution(run, execution, repository.alias());
                 String checkpointSha = resolveCheckpointRefSha(run, execution, checkpointRef, workingDirectory, operationRoot);
                 boolean createdNow = false;
                 if (checkpointSha == null) {
@@ -121,16 +121,6 @@ public class CheckpointService {
         public PreparedCheckpoint {
             repositories = List.copyOf(repositories);
         }
-    }
-
-    private String checkpointRef(RunEntity run, NodeExecutionEntity execution) {
-        return checkpointRef(run, execution, RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG);
-    }
-
-    private String checkpointRef(RunEntity run, NodeExecutionEntity execution, String repositoryAlias) {
-        return "refs/hgdlc/checkpoints/" + run.getId() + "/" + execution.getNodeId()
-                + "/" + repositoryAlias + "/"
-                + (run.usesPerAttemptCheckpoints() ? "attempt-" + execution.getId() : "base");
     }
 
     private void ensureOperationRoot(Path operationRoot) {

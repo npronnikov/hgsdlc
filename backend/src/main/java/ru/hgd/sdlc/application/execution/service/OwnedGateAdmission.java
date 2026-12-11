@@ -35,8 +35,8 @@ import ru.hgd.sdlc.application.execution.support.GateReviewPolicyService;
 import ru.hgd.sdlc.application.execution.support.GateSubmissionValidator;
 import ru.hgd.sdlc.application.execution.support.GateTransitionService;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.ReworkCheckpointReader;
 import ru.hgd.sdlc.application.execution.support.RunStatusChangeLock;
-import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.idempotency.IdempotencyService;
 import ru.hgd.sdlc.application.idempotency.OperationGateway;
 import ru.hgd.sdlc.domain.auth.User;
@@ -87,7 +87,7 @@ public class OwnedGateAdmission {
     private final GateCommitIdentityResolver commitIdentity;
     private final GateReviewCommentRepository reviewComments;
     private final GateReworkInstructionService reworkInstructions;
-    private final RevisitWorkspaceService revisitWorkspace;
+    private final ReworkCheckpointReader reworkCheckpoints;
     private final GateSubmissionValidator submissionValidator;
     private final RunStateTxService runState;
     private final JsonPayloads jsonPayloads;
@@ -207,7 +207,7 @@ public class OwnedGateAdmission {
         var plannedRequest = review == null ? request : gatePolicy.keepChangesForFileComments(request,
                 reviewComments.findByGateIdOrderByCreatedAtAscIdAsc(gate.getId()));
         var plan = gatePolicy.resolveReworkPlan(run, flow, target, plannedRequest);
-        var checkpoint = revisitWorkspace.freezeRevisitEvidence(run, target);
+        var checkpoint = reworkCheckpoints.freeze(run, target);
         var effective = new ReworkGateCommand(request.expectedGateVersion(), request.comment(), discussion.instruction(),
                 plan.keepChanges(), plan.sessionPolicyEffective().apiValue(), request.reviewedArtifactVersionIds(), true,
                 request.expectedDiscussionVersion());

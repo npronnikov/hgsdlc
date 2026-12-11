@@ -12,6 +12,7 @@ import ru.hgd.sdlc.application.execution.RunStateTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RevisitCheckpoint;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.domain.catalog.workflow.NodeKind;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -150,7 +151,7 @@ public class RevisitOrchestrationService {
         );
     }
 
-    public RevisitWorkspaceService.RevisitCheckpoint restoreOwnedRetry(RunEntity run, UUID attemptId) {
+    public RevisitCheckpoint restoreOwnedRetry(RunEntity run, UUID attemptId) {
         var checkpoint = revisitWorkspaceService.verifyCheckpoint(run, attemptId);
         revisitWorkspaceService.restoreCheckpoint(run, checkpoint);
         return checkpoint;
@@ -220,7 +221,7 @@ public class RevisitOrchestrationService {
                 expectedRunVersion, expectedNodeExecutionVersion, expectedNodeKind, actor, null);
     }
 
-    public RevisitWorkspaceService.RevisitCheckpoint freezeRework(RunEntity run, String targetNodeId, boolean keepChanges) {
+    public RevisitCheckpoint freezeRework(RunEntity run, String targetNodeId, boolean keepChanges) {
         return revisitWorkspaceService.freezeRevisit(run, targetNodeId, keepChanges);
     }
 
@@ -228,7 +229,7 @@ public class RevisitOrchestrationService {
             String actorId, String reworkMode, String sessionPolicyRequested, List<UUID> reviewedArtifactVersionIds,
             String stepSummaryJson, long expectedGateVersion, GateStatus expectedGateStatus, GateKind expectedGateKind,
             long expectedRunVersion, long expectedNodeExecutionVersion, String expectedNodeKind, GateDecisionExecution actor,
-            RevisitWorkspaceService.RevisitCheckpoint checkpoint) {
+            RevisitCheckpoint checkpoint) {
         var transition = prepareGateRework(run, nodeExecutionId, gateId, decision, actorId, reworkMode,
                 sessionPolicyRequested, reviewedArtifactVersionIds, stepSummaryJson, expectedGateVersion,
                 expectedGateStatus, expectedGateKind, expectedRunVersion, expectedNodeExecutionVersion, expectedNodeKind,
@@ -241,7 +242,7 @@ public class RevisitOrchestrationService {
             List<UUID> reviewedArtifactVersionIds, String stepSummaryJson, long expectedGateVersion,
             GateStatus expectedGateStatus, GateKind expectedGateKind, long expectedRunVersion,
             long expectedNodeExecutionVersion, String expectedNodeKind,
-            RevisitWorkspaceService.RevisitCheckpoint checkpoint, RevisitWorkspaceService.RevisitProgress progress) {
+            RevisitCheckpoint checkpoint, RevisitWorkspaceService.RevisitProgress progress) {
         String targetNodeId = TextUtil.trimToNull(decision.targetNodeId());
         if (targetNodeId == null) {
             throw new ValidationException("target_node_id is required for revisit");

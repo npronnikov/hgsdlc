@@ -26,6 +26,7 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionReposito
 import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
+import ru.hgd.sdlc.application.execution.support.RevisitCheckpoint.RepositoryCheckpoint;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunArtifactCarryForwardService;
 import ru.hgd.sdlc.application.execution.support.AttemptArtifactPolicyResolver;
@@ -203,7 +204,7 @@ class PerAttemptReworkTransitionIntegrationTest {
         NodeExecutionEntity sourceOne = nodeTx.createNodeExecution(run.getId(), "source", "command", 1);
         var firstSelection = new RevisitWorkspaceService.RevisitSelection(second.getId(),
                 second.getResourceVersion(), List.of(second.getId(), sourceOne.getId()), List.of(
-                        new RevisitWorkspaceService.RepositoryCheckpoint("main", "second-sha",
+                        new RepositoryCheckpoint("main", "second-sha",
                                 second.getCheckpointRef(), tempDir.resolve("main").toString())));
         state.applyPerAttemptRevisitTransition(run.getId(), run.getResourceVersion(), sourceOne.getId(), null,
                 "2", "on_rework", false, second.getPreAttemptSha(), second.getCheckpointRef(),
@@ -213,7 +214,7 @@ class PerAttemptReworkTransitionIntegrationTest {
         NodeExecutionEntity sourceTwo = nodeTx.createNodeExecution(run.getId(), "source", "command", 2);
         var secondSelection = new RevisitWorkspaceService.RevisitSelection(third.getId(),
                 third.getResourceVersion(), List.of(third.getId(), sourceTwo.getId()), List.of(
-                        new RevisitWorkspaceService.RepositoryCheckpoint("main", "third-sha",
+                        new RepositoryCheckpoint("main", "third-sha",
                                 third.getCheckpointRef(), tempDir.resolve("main").toString())));
         RunEntity refreshed = runs.findById(run.getId()).orElseThrow();
         state.applyPerAttemptRevisitTransition(run.getId(), refreshed.getResourceVersion(), sourceTwo.getId(), null,
@@ -244,7 +245,7 @@ class PerAttemptReworkTransitionIntegrationTest {
         NodeExecutionEntity source = nodeTx.createNodeExecution(run.getId(), "source", "command", 1);
         var selection = new RevisitWorkspaceService.RevisitSelection(target.getId(), target.getResourceVersion(),
                 List.of(target.getId(), source.getId()), List.of(
-                        new RevisitWorkspaceService.RepositoryCheckpoint("main", "checkpoint",
+                        new RepositoryCheckpoint("main", "checkpoint",
                                 target.getCheckpointRef(), tempDir.resolve("main").toString())));
 
         state.applyPerAttemptRevisitTransition(run.getId(), run.getResourceVersion(), source.getId(), null,

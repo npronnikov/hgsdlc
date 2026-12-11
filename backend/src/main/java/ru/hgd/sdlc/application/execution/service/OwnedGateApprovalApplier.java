@@ -19,8 +19,8 @@ import ru.hgd.sdlc.application.execution.support.GateDecisionExecution;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService.AcceptedReview;
 import ru.hgd.sdlc.application.execution.support.GateApproveCommitService.ChangedReviewSnapshot;
-import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService.RevisitProgress;
+import ru.hgd.sdlc.application.execution.support.ReworkCheckpointReader;
 import ru.hgd.sdlc.application.execution.support.RunWorkflowLockService;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.ActorType;
@@ -41,7 +41,7 @@ public class OwnedGateApprovalApplier {
     private final GateDecisionService decisions;
     private final GitReviewService gitReview;
     private final GateApproveCommitService approvalCommits;
-    private final RevisitWorkspaceService revisit;
+    private final ReworkCheckpointReader reworkCheckpoints;
     private final ObjectMapper objectMapper;
     private final RunWorkflowLockService workflowLocks;
 
@@ -115,7 +115,7 @@ public class OwnedGateApprovalApplier {
                 || !command.targetNodeId().equals(command.checkpoint().targetNodeId())) {
             throw invalid(pending);
         }
-        var evidence = revisit.freezeRevisitEvidence(pending.run(), command.targetNodeId());
+        var evidence = reworkCheckpoints.freeze(pending.run(), command.targetNodeId());
         if (!evidence.checkpoint().equals(command.checkpoint())
                 || !Objects.equals(evidence.runSessionId(), command.runSessionId())
                 || !Objects.equals(evidence.targetAgentSessionId(), command.targetAgentSessionId())) {

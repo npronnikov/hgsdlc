@@ -7,6 +7,8 @@ import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
+import ru.hgd.sdlc.application.execution.support.CheckpointAudit.RepositoryEvidence;
+import ru.hgd.sdlc.application.execution.support.RevisitCheckpoint.RepositoryCheckpoint;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
@@ -138,37 +140,6 @@ public class RevisitWorkspaceService {
         return freezeCheckpoint(run, target, targetNodeId, keepChanges);
     }
 
-    /** Bind the current target to existing checkpoint audit evidence without touching the worker workspace. */
-    public ReworkCheckpointEvidence freezeRevisitEvidence(RunEntity run, String targetNodeId) {
-        if (!run.usesPerAttemptCheckpoints()) {
-            throw new ConflictException("Per-attempt checkpoint is required");
-        }
-        var target = selectTarget(run, targetNodeId);
-        String primarySha = TextUtil.trimToNull(target.getPreAttemptSha());
-        String primaryRef = TextUtil.trimToNull(target.getCheckpointRef());
-        if (primarySha == null || primaryRef == null) {
-            throw new ConflictException("PRE_ATTEMPT_SHA_NOT_FOUND: target checkpoint is missing");
-        }
-        var repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
-        var evidence = authoritativeCheckpoint(run.getId(), target.getId());
-        if (repositories.size() != evidence.size()) {
-            throw new ConflictException("Checkpoint audit does not match the selected repositories");
-        }
-        var checkpoints = new ArrayList<RepositoryCheckpoint>();
-        for (var repository : repositories) {
-            String ref = checkpointRefFor(run, target, repository, primaryRef);
-            var expected = evidence.get(repository.alias());
-            if (expected == null || !ref.equals(expected.ref())
-                    || (repository == repositories.getFirst() && !primarySha.equals(expected.sha()))) {
-                throw new ConflictException("Checkpoint audit does not match repository: " + repository.alias());
-            }
-            checkpoints.add(new RepositoryCheckpoint(repository.alias(), expected.sha(), ref, repository.root().toString()));
-        }
-        var checkpoint = new RevisitCheckpoint(target.getId(), target.getResourceVersion(), targetNodeId, primarySha,
-                primaryRef, checkpoints);
-        return new ReworkCheckpointEvidence(checkpoint, target.getAgentSessionId(), run.getRunSessionId());
-    }
-
     /** Verify an exact active attempt without choosing a newer attempt or changing project files. */
     public RevisitCheckpoint verifyCheckpoint(RunEntity run, UUID executionId) {
         if (!run.usesPerAttemptCheckpoints()) {
@@ -230,7 +201,8 @@ public class RevisitWorkspaceService {
             }
             var repositories = runRepositoryWorkspaceService.repositoriesForRun(run);
             var checkpointEvidence = run.usesPerAttemptCheckpoints() && !repositories.isEmpty()
-                    ? authoritativeCheckpoint(run.getId(), target.getId()) : java.util.Map.<String, RepositoryEvidence>of();
+                    ? CheckpointAudit.read(auditEventRepository, jsonPayloads, run.getId(), target.getId())
+                    : java.util.Map.<String, RepositoryEvidence>of();
             for (var repository : repositories) {
                 String ref = checkpointRefFor(run, target, repository, target.getCheckpointRef());
                 RepositoryEvidence expected = checkpointEvidence.get(repository.alias());
@@ -391,7 +363,7 @@ public class RevisitWorkspaceService {
     }
 
     private void verifyFrozenRepositories(RunEntity run, String targetNodeId, RevisitCheckpoint frozen) {
-        var evidence = authoritativeCheckpoint(run.getId(), frozen.executionId());
+        var evidence = CheckpointAudit.read(auditEventRepository, jsonPayloads, run.getId(), frozen.executionId());
         if (runRepositoryWorkspaceService.repositoriesForRun(run).size() != frozen.repositories().size()) {
             throw new ConflictException("Selected repositories changed after checkpoint freeze");
         }
@@ -418,45 +390,6 @@ public class RevisitWorkspaceService {
             }
         }
     }
-
-    private java.util.Map<String, RepositoryEvidence> authoritativeCheckpoint(UUID runId, UUID executionId) {
-        if (auditEventRepository == null) {
-            throw new ConflictException("Checkpoint audit repository is unavailable");
-        }
-        java.util.Map<String, RepositoryEvidence> evidence = null;
-        for (var event : auditEventRepository.findByRunIdOrderBySequenceNoAsc(runId)) {
-            if (!executionId.equals(event.getNodeExecutionId())
-                    || !("checkpoint_created".equals(event.getEventType())
-                            || "checkpoint_loaded".equals(event.getEventType()))) continue;
-            var payload = jsonPayloads.parseMap(event.getPayloadJson());
-            Object raw = payload.get("repositories");
-            if (!(raw instanceof List<?> repositories)) {
-                throw new ConflictException("Checkpoint repository audit is malformed");
-            }
-            var found = new java.util.LinkedHashMap<String, RepositoryEvidence>();
-            for (Object item : repositories) {
-                if (!(item instanceof java.util.Map<?, ?> repository)) {
-                    throw new ConflictException("Checkpoint repository audit is malformed");
-                }
-                Object alias = repository.get("alias");
-                Object sha = repository.get("pre_attempt_sha");
-                Object ref = repository.get("checkpoint_ref");
-                if (!(alias instanceof String) || !(sha instanceof String) || !(ref instanceof String)
-                        || found.put((String) alias, new RepositoryEvidence((String) sha, (String) ref)) != null) {
-                    throw new ConflictException("Checkpoint repository audit is malformed");
-                }
-            }
-            if (evidence == null) {
-                evidence = found;
-            } else if (!evidence.equals(found)) {
-                throw new ConflictException("Checkpoint audit changed for target execution");
-            }
-        }
-        if (evidence == null) throw new ConflictException("Checkpoint audit is missing for target execution");
-        return evidence;
-    }
-
-    private record RepositoryEvidence(String sha, String ref) {}
 
     private RevisitWorkspaceResult rollbackToExecution(
             RunEntity run,
@@ -658,27 +591,11 @@ public class RevisitWorkspaceService {
         }
     }
 
-    private String checkpointRefFor(
-            RunEntity run,
-            NodeExecutionEntity execution,
-            RunRepositoryWorkspace repository,
-            String primaryCheckpointRef
-    ) {
-        RunRepositoryWorkspace defaultRepository = runRepositoryWorkspaceService.repositoriesForRun(run).getFirst();
-        String expectedAttemptRef = "refs/hgdlc/checkpoints/" + run.getId() + "/" + execution.getNodeId()
-                + "/" + repository.alias() + "/attempt-" + execution.getId();
-        if (run.usesPerAttemptCheckpoints()) {
-            if (repository.alias().equals(defaultRepository.alias())
-                    && !expectedAttemptRef.equals(primaryCheckpointRef)) {
-                throw new ConflictException("Target checkpoint ref does not match execution: " + execution.getId());
-            }
-            return expectedAttemptRef;
-        }
-        if (repository.alias().equals(defaultRepository.alias()) && TextUtil.trimToNull(primaryCheckpointRef) != null) {
-            return primaryCheckpointRef;
-        }
-        return "refs/hgdlc/checkpoints/" + run.getId() + "/" + execution.getNodeId()
-                + "/" + repository.alias() + "/base";
+    private String checkpointRefFor(RunEntity run, NodeExecutionEntity execution,
+            RunRepositoryWorkspace repository, String primaryCheckpointRef) {
+        var primary = runRepositoryWorkspaceService.repositoriesForRun(run).getFirst();
+        return CheckpointRefs.forRevisit(run, execution, repository.alias(), repository.alias().equals(primary.alias()),
+                primaryCheckpointRef);
     }
 
     private void deleteDownstreamCheckpointRefs(
@@ -965,15 +882,6 @@ public class RevisitWorkspaceService {
     }
 
     public record RevisitProgress(BooleanSupplier current, BiConsumer<String, String> restored) {}
-
-    public record ReworkCheckpointEvidence(RevisitCheckpoint checkpoint, String targetAgentSessionId,
-                                           String runSessionId) {}
-
-    public record RepositoryCheckpoint(String alias, String commitSha, String checkpointRef, String projectRoot) {}
-    public record RevisitCheckpoint(UUID executionId, long version, String targetNodeId,
-            String preAttemptSha, String checkpointRef, List<RepositoryCheckpoint> repositories) {
-        public RevisitCheckpoint { repositories = List.copyOf(repositories); }
-    }
 
     public record RevisitWorkspaceResult(
             String preAttemptSha,
