@@ -56,15 +56,38 @@ for target in api-runtime worker-runtime runtime; do
       files="$(docker run --rm --pull=never --network none --entrypoint find "$image_id" /app \
         \( -name '*.jar' -o -name '*.class' \) -print)"
       [[ "$files" == /app/app.jar ]] || fail "api-runtime expected only /app/app.jar among JARs and classes, found '$files'"
+      docker run --rm --pull=never --network none --entrypoint sh "$image_id" -ec '
+        test "$HGSDLC_APPLICATION_ROLE" = api
+        test ! -e /app/backend-entrypoint.sh
+        for tool in node npm qwen tini hgsdlc-process-supervisor; do
+          if command -v "$tool"; then
+            exit 1
+          fi
+        done
+      ' || fail 'api-runtime has an incorrect role or includes worker tools'
       ;;
     worker-runtime)
       worker_image_id="$image_id"
       ;;
+    runtime)
+      standalone_image_id="$image_id"
+      ;;
   esac
 done
 
-HGSDLC_EXPECTED_BUILD_COMMIT="$revision" python3 deploy/tests/verify-backend-jars.py \
+HGSDLC_EXPECTED_BUILD_COMMIT="$revision" python3 deploy/tests/verify-backend-jars.py --standalone-image \
   "$work_dir/api.jar" "$work_dir/worker.jar" "$work_dir/runtime.jar"
+
+for image_and_role in "$worker_image_id:worker" "$standalone_image_id:standalone"; do
+  image_id="${image_and_role%:*}"
+  role="${image_and_role##*:}"
+  docker run --rm --pull=never --network none --entrypoint sh "$image_id" -ec '
+    test "$HGSDLC_APPLICATION_ROLE" = "$1"
+    test -x /app/backend-entrypoint.sh
+    tini --version
+    hgsdlc-process-supervisor --version
+  ' -- "$role" || fail "$role image has an incorrect role or worker tools"
+done
 
 qwen_version="$(docker run --rm --pull=never --network none --entrypoint qwen "$worker_image_id" --version)"
 [[ "$qwen_version" == "$expected_qwen_version" ]] || fail "Worker Qwen Code version is '$qwen_version', expected $expected_qwen_version"

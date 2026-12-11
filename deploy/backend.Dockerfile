@@ -1,3 +1,5 @@
+ARG NODE_VERSION=23.5.0
+
 FROM gradle:8.8-jdk21 AS builder
 WORKDIR /workspace
 
@@ -12,8 +14,27 @@ COPY backend/worker/src ./worker/src
 COPY backend/src ./src
 
 ARG HGSDLC_BUILD_COMMIT
-RUN chmod +x ./gradlew \
-    && ./gradlew --no-daemon clean bootJar -PskipFrontend=true "-PbuildCommit=${HGSDLC_BUILD_COMMIT}"
+
+FROM builder AS api-builder
+RUN ./gradlew --no-daemon :api:bootJar -PskipFrontend=true "-PbuildCommit=${HGSDLC_BUILD_COMMIT}"
+
+FROM builder AS worker-builder
+RUN ./gradlew --no-daemon :worker:bootJar -PskipFrontend=true "-PbuildCommit=${HGSDLC_BUILD_COMMIT}"
+
+FROM node:${NODE_VERSION}-bookworm-slim AS frontend-toolchain
+
+FROM builder AS standalone-builder
+COPY --from=frontend-toolchain /usr/local/bin/node /usr/local/bin/node
+COPY --from=frontend-toolchain /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+COPY frontend/package.json frontend/package-lock.json frontend/index.html frontend/tsconfig*.json frontend/vite.config.ts /frontend/
+COPY frontend/public /frontend/public
+COPY frontend/src /frontend/src
+RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ./gradlew --no-daemon :bootJar "-PbuildCommit=${HGSDLC_BUILD_COMMIT}" \
+    && set -- build/libs/human-guided-sdlc-*.jar \
+    && test "$#" -eq 1 \
+    && test -f "$1" \
+    && install -D -m 0644 "$1" /out/standalone.jar
 
 # Build for the target image architecture. Bookworm's glibc is compatible with Noble's.
 FROM rust:1.84.0-bookworm@sha256:e6e40c05cfe7dd55ad13794333d31b6d0818f0c6086876e7dc65871e6c8c0b21 AS process-supervisor-builder
@@ -48,19 +69,19 @@ ENV SPRING_PROFILES_ACTIVE=prod
 RUN useradd --create-home --uid 10001 --shell /bin/bash app \
     && install -d -o app -g app /app
 WORKDIR /app
-COPY --from=builder /workspace/build/libs/*.jar /app/app.jar
 EXPOSE 8080
 
 FROM backend-base AS api-runtime
+COPY --from=api-builder /workspace/api/build/libs/hgsdlc-api.jar /app/app.jar
 ENV HGSDLC_APPLICATION_ROLE=api
 ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75.0 -XX:+UseContainerSupport"
 USER app
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 
-FROM backend-base AS agent-runtime
+FROM backend-base AS worker-tools
 
-ARG QWEN_CLI_VERSION=0.14.0
-ARG NODE_VERSION=23.5.0
+ARG QWEN_CLI_VERSION=0.20.1
+ARG NODE_VERSION
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update \
@@ -82,18 +103,20 @@ RUN mkdir -p /tmp/workspace /home/app/.qwen \
     && chown app:app /tmp/workspace /home/app/.qwen
 
 COPY --chmod=755 deploy/backend-entrypoint.sh /app/backend-entrypoint.sh
+COPY --from=process-supervisor-builder --chown=0:0 --chmod=0555 \
+    /workspace/process-supervisor/target/release/hgsdlc-process-supervisor /usr/local/bin/hgsdlc-process-supervisor
+COPY --from=process-supervisor-builder --chown=0:0 \
+    /out/licenses/ /usr/local/share/licenses/hgsdlc-process-supervisor/
 
 ENV JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:+UseContainerSupport"
 USER app
 ENTRYPOINT ["/usr/bin/tini", "--", "/app/backend-entrypoint.sh"]
 
-FROM agent-runtime AS worker-runtime
-COPY --from=process-supervisor-builder --chown=0:0 --chmod=0555 \
-    /workspace/process-supervisor/target/release/hgsdlc-process-supervisor /usr/local/bin/hgsdlc-process-supervisor
-COPY --from=process-supervisor-builder --chown=0:0 \
-    /out/licenses/ /usr/local/share/licenses/hgsdlc-process-supervisor/
+FROM worker-tools AS worker-runtime
+COPY --from=worker-builder /workspace/worker/build/libs/hgsdlc-worker.jar /app/app.jar
 ENV HGSDLC_APPLICATION_ROLE=worker
 
 # Keep the combined runtime as the default for existing builds.
-FROM worker-runtime AS runtime
+FROM worker-tools AS runtime
+COPY --from=standalone-builder /out/standalone.jar /app/app.jar
 ENV HGSDLC_APPLICATION_ROLE=standalone

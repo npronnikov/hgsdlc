@@ -1,6 +1,6 @@
+from argparse import ArgumentParser
 from io import BytesIO
 from os import environ
-from sys import argv
 from zipfile import ZipFile
 
 CLASSES = "BOOT-INF/classes/"
@@ -87,9 +87,19 @@ def inspect(path, launcher, title, spa=False):
     return version, project_classes(own), libraries
 
 
-require(len(argv) in (4, 5), "usage: verify-backend-jars.py API WORKER STANDALONE_BACKEND [STANDALONE]")
-api_path, worker_path, standalone_path = argv[1:4]
-version, _, standalone_libraries = inspect(standalone_path, "HgdSdlcApplication", "human-guided-sdlc")
+parser = ArgumentParser(description="Verify role isolation and standalone backend JAR contents.")
+parser.add_argument("api", metavar="API")
+parser.add_argument("worker", metavar="WORKER")
+parser.add_argument("standalone", metavar="STANDALONE_BACKEND")
+parser.add_argument("full_standalone", nargs="?", metavar="STANDALONE")
+parser.add_argument("--standalone-image", action="store_true",
+                    help="require an embedded SPA in the standalone image JAR")
+args = parser.parse_args()
+if args.standalone_image and args.full_standalone:
+    parser.error("--standalone-image requires a single standalone JAR")
+standalone_path = args.standalone
+version, _, standalone_libraries = inspect(
+    standalone_path, "HgdSdlcApplication", "human-guided-sdlc", spa=args.standalone_image)
 core_name = f"core-{version}.jar"
 api_name = f"api-{version}.jar"
 worker_name = f"worker-{version}.jar"
@@ -102,8 +112,8 @@ require(PACKAGE + "adapters/rest/runtime/RuntimeController.class" in api_classes
 require({PACKAGE + name for name in WORKER_IMPLEMENTATION} <= worker_classes, "worker: implementation classes")
 
 for path, launcher, title, own_classes, foreign_classes in (
-    (api_path, "ApiApplication", "hgsdlc-api", api_classes, worker_classes),
-    (worker_path, "WorkerApplication", "hgsdlc-worker", worker_classes, api_classes),
+    (args.api, "ApiApplication", "hgsdlc-api", api_classes, worker_classes),
+    (args.worker, "WorkerApplication", "hgsdlc-worker", worker_classes, api_classes),
 ):
     packaged_version, own, dependencies = inspect(path, launcher, title)
     require(packaged_version == version, f"{path}: version differs from {standalone_path}")
@@ -117,9 +127,9 @@ for path, launcher, title, own_classes, foreign_classes in (
         if library != core_name:
             require(not classes, f"{path}: unexpected application classes in {library}")
 
-if len(argv) == 5:
-    full_version, _, full_libraries = inspect(argv[4], "HgdSdlcApplication", "human-guided-sdlc", spa=True)
-    require(full_version == version, f"{argv[4]}: version differs from {standalone_path}")
+if args.full_standalone:
+    full_version, _, full_libraries = inspect(args.full_standalone, "HgdSdlcApplication", "human-guided-sdlc", spa=True)
+    require(full_version == version, f"{args.full_standalone}: version differs from {standalone_path}")
     for name in (core_name, api_name, worker_name):
-        require(full_libraries.get(name) == standalone_libraries[name], f"{argv[4]}: {name} differs")
+        require(full_libraries.get(name) == standalone_libraries[name], f"{args.full_standalone}: {name} differs")
 print(f"Verified backend JAR contents for {version}")
