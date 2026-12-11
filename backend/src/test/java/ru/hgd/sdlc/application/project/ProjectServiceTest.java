@@ -21,7 +21,7 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.project.result.ProjectResult;
 import ru.hgd.sdlc.application.project.result.ProjectRepositoryResult;
-import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
 
 class ProjectServiceTest {
 
@@ -71,7 +71,7 @@ class ProjectServiceTest {
         UUID providerId = UUID.randomUUID();
         ProjectRepository repository = Mockito.mock(ProjectRepository.class);
         ProjectRepositoryRefRepository repositoryRefs = repositoryRefsReturningSaved();
-        ScmProviderConfigService providerConfigService = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderConfigReader providerConfigService = Mockito.mock(ScmProviderConfigReader.class);
         Mockito.when(providerConfigService.getRequired(providerId))
                 .thenReturn(scmProvider(providerId, "Example Cloud", "https://api.example.com"));
         ProjectService service = new ProjectService(repository, repositoryRefs, new ProjectScmProviderValidator(providerConfigService));
@@ -99,7 +99,7 @@ class ProjectServiceTest {
         Mockito.when(repository.saveAndFlush(Mockito.any(Project.class)))
                 .thenAnswer((invocation) -> invocation.getArgument(0));
         ProjectRepositoryRefRepository repositoryRefs = repositoryRefsReturningSaved();
-        ScmProviderConfigService providerConfigService = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderConfigReader providerConfigService = Mockito.mock(ScmProviderConfigReader.class);
         Mockito.when(providerConfigService.getRequired(providerId))
                 .thenReturn(scmProvider(providerId, "Example Cloud", "https://api.example.com"));
         ProjectService service = new ProjectService(repository, repositoryRefs, new ProjectScmProviderValidator(providerConfigService));
@@ -167,7 +167,7 @@ class ProjectServiceTest {
         Project existing = existingProject(projectId, 3L);
         ProjectRepository repository = Mockito.mock(ProjectRepository.class);
         ProjectRepositoryRefRepository repositoryRefs = Mockito.mock(ProjectRepositoryRefRepository.class);
-        ScmProviderConfigService providerConfigService = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderConfigReader providerConfigService = Mockito.mock(ScmProviderConfigReader.class);
         Mockito.when(repository.findById(projectId)).thenReturn(Optional.of(existing));
         Mockito.when(repositoryRefs.findByProjectIdOrderByAliasAsc(projectId)).thenReturn(List.of(
                 repositoryRef(projectId, "main", "https://other.example.com/main.git")

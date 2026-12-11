@@ -31,7 +31,6 @@ import ru.hgd.sdlc.domain.publication.PublicationStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
-import ru.hgd.sdlc.domain.shared.util.InstantUuidCursor;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
@@ -52,6 +51,7 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
     private static final List<String> ALLOWED_PLATFORM_CODES = List.of("FRONT", "BACK", "DATA");
 
     private final WorkflowRepository repository;
+    private final FlowReadService reads;
     private final SkillRepository skillRepository;
     private final SubagentRepository subagentRepository;
     private final McpFlowReferenceValidator mcpFlowReferenceValidator;
@@ -72,6 +72,7 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
             ClockPort clockPort
     ) {
         this.repository = repository;
+        this.reads = new FlowReadService(repository);
         this.skillRepository = skillRepository;
         this.subagentRepository = subagentRepository;
         this.mcpFlowReferenceValidator = mcpFlowReferenceValidator;
@@ -113,82 +114,31 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
     @Transactional(readOnly = true)
     @Override
     public List<FlowVersion> listLatest() {
-        List<FlowVersion> all = repository.findAllByOrderBySavedAtDesc();
-        Map<String, FlowVersion> latestPublished = new LinkedHashMap<>();
-        Map<String, FlowVersion> latestDraft = new LinkedHashMap<>();
-        for (FlowVersion version : all) {
-            if (version.getStatus() == FlowStatus.PUBLISHED) {
-                latestPublished.putIfAbsent(version.getFlowId(), version);
-            } else {
-                latestDraft.putIfAbsent(version.getFlowId(), version);
-            }
-        }
-        Map<String, FlowVersion> latestByFlow = new LinkedHashMap<>();
-        for (FlowVersion version : all) {
-            if (latestByFlow.containsKey(version.getFlowId())) {
-                continue;
-            }
-            FlowVersion published = latestPublished.get(version.getFlowId());
-            latestByFlow.put(version.getFlowId(), published != null ? published : latestDraft.get(version.getFlowId()));
-        }
-        return new ArrayList<>(latestByFlow.values());
+        return reads.listLatest();
     }
 
     @Transactional(readOnly = true)
     @Override
     public FlowCatalogPage queryLatestForCatalog(FlowCatalogQuery query) {
-        int effectiveLimit = clampLimit(query.limit());
-        InstantUuidCursor.Parsed parsedCursor = InstantUuidCursor.decode(query.cursor(), "cursor");
-        List<FlowVersion> rows = repository.queryLatestForCatalog(
-                normalizeFilter(query.search()),
-                normalizeAgentFilter(query.codingAgent()),
-                normalizeFilter(query.teamCode()),
-                normalizeFilter(query.scope()),
-                normalizeFilter(query.platformCode()),
-                normalizeKindFilter(query.flowKind()),
-                normalizeFilter(query.riskLevel()),
-                normalizeEnumFilter(query.lifecycleStatus()),
-                normalizeFilter(query.tag()),
-                normalizeEnumFilter(query.status()),
-                normalizeFilter(query.version()),
-                query.hasDescription(),
-                parsedCursor == null ? null : parsedCursor.savedAt(),
-                parsedCursor == null ? null : parsedCursor.id(),
-                effectiveLimit + 1
-        );
-        boolean hasMore = rows.size() > effectiveLimit;
-        List<FlowVersion> page = hasMore ? rows.subList(0, effectiveLimit) : rows;
-        String nextCursor = null;
-        if (hasMore && !page.isEmpty()) {
-            FlowVersion last = page.get(page.size() - 1);
-            nextCursor = InstantUuidCursor.encode(last.getSavedAt(), last.getId());
-        }
-        return new FlowCatalogPage(page, nextCursor, hasMore);
+        return reads.queryLatestForCatalog(query);
     }
 
     @Transactional(readOnly = true)
     @Override
     public FlowVersion getLatest(String flowId) {
-        return repository.findFirstByFlowIdAndStatusOrderBySavedAtDesc(flowId, FlowStatus.PUBLISHED)
-                .or(() -> repository.findFirstByFlowIdAndStatusOrderBySavedAtDesc(flowId, FlowStatus.DRAFT))
-                .orElseThrow(() -> new NotFoundException("Flow not found: " + flowId));
+        return reads.getLatest(flowId);
     }
 
     @Transactional(readOnly = true)
     @Override
     public List<FlowVersion> getVersions(String flowId) {
-        List<FlowVersion> versions = repository.findByFlowIdOrderBySavedAtDesc(flowId);
-        if (versions.isEmpty()) {
-            throw new NotFoundException("Flow not found: " + flowId);
-        }
-        return versions;
+        return reads.getVersions(flowId);
     }
 
     @Transactional(readOnly = true)
     @Override
     public FlowVersion getVersion(String flowId, String version) {
-        return repository.findFirstByFlowIdAndVersionOrderBySavedAtDesc(flowId, version)
-                .orElseThrow(() -> new NotFoundException("Flow version not found: " + flowId + "@" + version));
+        return reads.getVersion(flowId, version);
     }
 
     @Transactional
@@ -641,45 +591,6 @@ public class FlowService implements FlowQueryUseCase, FlowCommandUseCase {
             throw new ValidationException("Authenticated user is required");
         }
         return user.getUsername();
-    }
-
-    private int clampLimit(Integer requestedLimit) {
-        if (requestedLimit == null) {
-            return 24;
-        }
-        return Math.min(Math.max(requestedLimit, 1), 100);
-    }
-
-    private String normalizeFilter(String value) {
-        if (value == null) {
-            return null;
-        }
-        String trimmed = value.trim();
-        return trimmed.isBlank() ? null : trimmed;
-    }
-
-    private String normalizeKindFilter(String value) {
-        String normalized = normalizeFilter(value);
-        if (normalized == null) {
-            return null;
-        }
-        return normalized.toLowerCase().replace(' ', '-');
-    }
-
-    private String normalizeEnumFilter(String value) {
-        String normalized = normalizeFilter(value);
-        if (normalized == null) {
-            return null;
-        }
-        return normalized.replace('-', '_').toUpperCase();
-    }
-
-    private String normalizeAgentFilter(String value) {
-        String normalized = normalizeFilter(value);
-        if (normalized == null) {
-            return null;
-        }
-        return normalized.replace('-', '_').toLowerCase();
     }
 
     private int[] parseVersion(String version) {

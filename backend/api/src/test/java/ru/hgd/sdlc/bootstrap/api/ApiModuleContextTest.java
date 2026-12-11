@@ -99,6 +99,18 @@ class ApiModuleContextTest {
             assertThat(mapper.readTree(version.getBody()).at("/data/version").asText()).isEqualTo("99.1.0");
 
             UUID projectId = createLaunchInputs(context);
+            var projects = http.exchange(base + "/api/projects", HttpMethod.GET, new HttpEntity<>(headers), String.class);
+            assertThat(projects.getStatusCode()).isEqualTo(HttpStatus.OK);
+            var project = mapper.readTree(projects.getBody()).at("/data/0");
+            assertThat(project.path("id").asText()).isEqualTo(projectId.toString());
+            assertThat(project.at("/repositories/0/alias").asText()).isEqualTo("main");
+
+            var flows = http.exchange(base + "/api/flows", HttpMethod.GET, new HttpEntity<>(headers), String.class);
+            assertThat(flows.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(mapper.readTree(flows.getBody()).at("/data/0/canonical_name").asText()).isEqualTo("flow@1.0");
+            var flow = http.exchange(base + "/api/flows/flow", HttpMethod.GET, new HttpEntity<>(headers), String.class);
+            assertThat(flow.getStatusCode()).isEqualTo(HttpStatus.OK);
+            assertThat(mapper.readTree(flow.getBody()).at("/data/canonical_name").asText()).isEqualTo("flow@1.0");
             headers.set("Idempotency-Key", UUID.randomUUID().toString());
             var launch = http.postForEntity(base + "/api/runs", new HttpEntity<>("""
                     {"project_id":"%s","flow_canonical_name":"flow@1.0","feature_request":"Run a check",

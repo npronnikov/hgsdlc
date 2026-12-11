@@ -1,6 +1,7 @@
 package ru.hgd.sdlc.application.execution.support;
 
 import org.springframework.stereotype.Component;
+import ru.hgd.sdlc.domain.project.RepositoryAlias;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.util.LinkedHashSet;
@@ -26,7 +27,7 @@ public class RepositoryRulesBootstrapSection {
             }
         }
         if (normalizedAliases.isEmpty()) {
-            normalizedAliases.add(RunWorkspacePaths.PRIMARY_REPOSITORY_SLUG);
+            normalizedAliases.add(RepositoryAlias.PRIMARY);
         }
 
         StringBuilder markdown = new StringBuilder();

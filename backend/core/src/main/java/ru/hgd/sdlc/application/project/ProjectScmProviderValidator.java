@@ -1,7 +1,7 @@
 package ru.hgd.sdlc.application.project;
 
 import org.springframework.stereotype.Component;
-import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
 import ru.hgd.sdlc.domain.project.ProjectRepositoryEntity;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.shared.ValidationException;
@@ -20,17 +20,17 @@ import java.util.regex.Pattern;
 public class ProjectScmProviderValidator {
     private static final Pattern SCP_LIKE_REMOTE = Pattern.compile("^(?:[^@\\s]+@)?([^:/\\s]+):.+$");
 
-    private final ScmProviderConfigService scmProviderConfigService;
+    private final ScmProviderConfigReader providerConfigs;
 
-    public ProjectScmProviderValidator(ScmProviderConfigService scmProviderConfigService) {
-        this.scmProviderConfigService = scmProviderConfigService;
+    public ProjectScmProviderValidator(ScmProviderConfigReader providerConfigs) {
+        this.providerConfigs = providerConfigs;
     }
 
     public void validate(UUID scmProviderId, List<ProjectRepositoryEntity> repositories) {
         if (scmProviderId == null || repositories == null || repositories.isEmpty()) {
             return;
         }
-        ScmProviderConfig provider = scmProviderConfigService.getRequired(scmProviderId);
+        ScmProviderConfig provider = providerConfigs.getRequired(scmProviderId);
         Set<String> allowedHosts = providerRepositoryHosts(provider);
         String providerName = provider.getName() == null ? "selected provider" : provider.getName();
         if (allowedHosts.isEmpty()) {

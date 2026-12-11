@@ -5,9 +5,7 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
-import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionListUseCase;
 import ru.hgd.sdlc.application.project.ProjectCommitSettingsService;
 import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.ProjectRulesTemplateService;
@@ -27,7 +25,6 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/projects")
-@RequiredArgsConstructor 
 public class ProjectController {
     private final ProjectQueryUseCase projectQueryUseCase;
     private final ProjectCommandUseCase projectCommandUseCase;
@@ -36,6 +33,24 @@ public class ProjectController {
     private final ProjectRestMapper mapper;
     private final AuthorizationService authorizationService;
     private final ProjectRulesTemplateService projectRulesTemplateService;
+
+    public ProjectController(
+            ProjectQueryUseCase projectQueryUseCase,
+            ProjectCommandUseCase projectCommandUseCase,
+            ProjectPublicationTemplateService publicationTemplateService,
+            ProjectCommitSettingsService commitSettingsService,
+            ProjectRestMapper mapper,
+            AuthorizationService authorizationService,
+            ProjectRulesTemplateService projectRulesTemplateService
+    ) {
+        this.projectQueryUseCase = projectQueryUseCase;
+        this.projectCommandUseCase = projectCommandUseCase;
+        this.publicationTemplateService = publicationTemplateService;
+        this.commitSettingsService = commitSettingsService;
+        this.mapper = mapper;
+        this.authorizationService = authorizationService;
+        this.projectRulesTemplateService = projectRulesTemplateService;
+    }
 
     @GetMapping
     public List<ProjectSummaryResponse> list(@AuthenticationPrincipal User user) {

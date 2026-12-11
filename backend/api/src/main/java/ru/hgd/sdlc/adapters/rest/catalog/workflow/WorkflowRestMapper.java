@@ -47,11 +47,11 @@ public class WorkflowRestMapper {
         );
     }
 
-    public FlowController.FlowCatalogQueryResponse toCatalogQueryResponse(
+    public FlowReadController.FlowCatalogQueryResponse toCatalogQueryResponse(
             FlowCatalogPage page,
             FlowYamlParser flowYamlParser
     ) {
-        return new FlowController.FlowCatalogQueryResponse(
+        return new FlowReadController.FlowCatalogQueryResponse(
                 page.items().stream().map((item) -> toFlowSummaryResponse(item, flowYamlParser)).toList(),
                 page.nextCursor(),
                 page.hasMore()

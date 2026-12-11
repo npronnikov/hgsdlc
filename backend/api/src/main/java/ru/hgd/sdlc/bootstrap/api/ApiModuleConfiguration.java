@@ -8,15 +8,28 @@ import org.springframework.context.annotation.Import;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerFailureSnapshotClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpProtocolConfiguration;
+import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
+import ru.hgd.sdlc.adapters.rest.catalog.workflow.FlowReadController;
+import ru.hgd.sdlc.adapters.rest.catalog.workflow.WorkflowRestMapper;
+import ru.hgd.sdlc.adapters.rest.project.ProjectController;
+import ru.hgd.sdlc.adapters.rest.project.ProjectRestMapper;
 import ru.hgd.sdlc.adapters.rest.system.AppVersionController;
 import ru.hgd.sdlc.application.auth.UserAccountPolicy;
 import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrap;
 import ru.hgd.sdlc.application.auth.initialize.InitialAdminBootstrapService;
 import ru.hgd.sdlc.application.auth.initialize.PasswordSecretReader;
 import ru.hgd.sdlc.application.auth.initialize.SeedUserInitializer;
+import ru.hgd.sdlc.application.catalog.workflow.FlowReadService;
+import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.execution.service.RoutedRunFailureSnapshotAvailability;
 import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
+import ru.hgd.sdlc.application.execution.support.RepositoryRulesBootstrapSection;
+import ru.hgd.sdlc.application.project.ProjectCommitSettingsService;
+import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
+import ru.hgd.sdlc.application.project.ProjectRulesTemplateService;
+import ru.hgd.sdlc.application.project.ProjectScmProviderValidator;
+import ru.hgd.sdlc.application.project.ProjectService;
 import ru.hgd.sdlc.application.system.AppVersionService;
 import ru.hgd.sdlc.bootstrap.ApiAuthConfiguration;
 import ru.hgd.sdlc.bootstrap.ApiBenchmarkReadConfiguration;
@@ -47,6 +60,10 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
         ApiWorkerModelCatalogConfiguration.class, RunCreationConfiguration.class, ApiRunCreationConfiguration.class,
         ApiRunReadConfiguration.class, WorkerFailureSnapshotClient.class,
         RoutedRunFailureSnapshotAvailability.class,
+        FlowReadController.class, FlowReadService.class, WorkflowRestMapper.class,
+        ProjectController.class, ProjectRestMapper.class, ProjectService.class, ProjectScmProviderValidator.class,
+        ProjectCommitSettingsService.class, ProjectRulesTemplateService.class, ProjectPublicationTemplateService.class,
+        ProjectPublicationTemplatesRepositoryImpl.class, InstructionTemplateRenderer.class, RepositoryRulesBootstrapSection.class,
         AppVersionController.class, AppVersionService.class
 })
 public class ApiModuleConfiguration {

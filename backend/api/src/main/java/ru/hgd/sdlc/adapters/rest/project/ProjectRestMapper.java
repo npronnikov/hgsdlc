@@ -2,7 +2,6 @@ package ru.hgd.sdlc.adapters.rest.project;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 
-import lombok.RequiredArgsConstructor;
 
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.support.RepositoryRulesBootstrapSection;
@@ -29,11 +28,20 @@ import java.util.List;
 import java.util.UUID;
 
 @Component
-@RequiredArgsConstructor 
 public class ProjectRestMapper {
     private final TeamRepository teamRepository;
     private final ProjectRepositoryRefRepository repositoryRefs;
     private final RepositoryRulesBootstrapSection repositoryRulesBootstrapSection;
+
+    public ProjectRestMapper(
+            TeamRepository teamRepository,
+            ProjectRepositoryRefRepository repositoryRefs,
+            RepositoryRulesBootstrapSection repositoryRulesBootstrapSection
+    ) {
+        this.teamRepository = teamRepository;
+        this.repositoryRefs = repositoryRefs;
+        this.repositoryRulesBootstrapSection = repositoryRulesBootstrapSection;
+    }
 
     public ListProjectsQuery toListProjectsQuery() {
         return new ListProjectsQuery();
