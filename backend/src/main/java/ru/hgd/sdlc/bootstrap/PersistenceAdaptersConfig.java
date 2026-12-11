@@ -1,6 +1,5 @@
 package ru.hgd.sdlc.bootstrap;
 
-import jakarta.persistence.EntityManager;
 import org.springframework.boot.autoconfigure.jdbc.JdbcConnectionDetails;
 import org.springframework.boot.jdbc.DatabaseDriver;
 import org.springframework.context.annotation.Bean;
@@ -24,10 +23,8 @@ import ru.hgd.sdlc.adapters.persistence.assistant.AssistantProposalRepositoryImp
 import ru.hgd.sdlc.adapters.persistence.assistant.GateConversationLinkJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.idempotency.IdempotencyRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.project.ProjectJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectRepositoryRefJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectRepositoryRefRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.project.ProjectRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.publication.PublicationApprovalJpaRepository;
@@ -42,8 +39,6 @@ import ru.hgd.sdlc.adapters.persistence.serverstate.ServerMetricSampleJpaReposit
 import ru.hgd.sdlc.adapters.persistence.serverstate.ServerMetricSampleRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSettingsJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSettingsRepositoryImpl;
-import ru.hgd.sdlc.adapters.persistence.team.TeamJpaRepository;
-import ru.hgd.sdlc.adapters.persistence.team.TeamRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.catalog.workflow.WorkflowRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.webhook.*;
@@ -60,7 +55,6 @@ import ru.hgd.sdlc.application.assistant.port.out.AssistantChatMessageRepository
 import ru.hgd.sdlc.application.assistant.port.out.AssistantConversationRepository;
 import ru.hgd.sdlc.application.assistant.port.out.AssistantProposalRepository;
 import ru.hgd.sdlc.application.idempotency.port.out.IdempotencyRepository;
-import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectPublicationTemplatesRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
@@ -68,7 +62,6 @@ import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.application.settings.mcp.McpServerSettingsRepository;
 import ru.hgd.sdlc.application.serverstate.port.out.ServerMetricSampleRepository;
-import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 
@@ -135,11 +128,6 @@ public class PersistenceAdaptersConfig {
     }
 
     @Bean
-    public ProjectRepository projectRepository(ProjectJpaRepository projectRepository) {
-        return new ProjectRepositoryImpl(projectRepository);
-    }
-
-    @Bean
     public ProjectPublicationTemplatesRepository projectPublicationTemplatesRepository(
             ProjectPublicationTemplatesJpaRepository repository
     ) {
@@ -154,20 +142,10 @@ public class PersistenceAdaptersConfig {
     }
 
     @Bean
-    public TeamRepository teamRepository(TeamJpaRepository teamRepository) {
-        return new TeamRepositoryImpl(teamRepository);
-    }
-
-    @Bean
     public ExecutionNodeExecutionRepository executionNodeExecutionRepository(
             NodeExecutionJpaRepository nodeExecutionRepository
     ) {
         return new NodeExecutionRepositoryImpl(nodeExecutionRepository);
-    }
-
-    @Bean
-    public ExecutionAuditEventRepository executionAuditEventRepository(AuditEventJpaRepository auditEventRepository) {
-        return new AuditEventRepositoryImpl(auditEventRepository);
     }
 
     @Bean
@@ -215,11 +193,6 @@ public class PersistenceAdaptersConfig {
     }
 
     @Bean
-    public ExecutionRunRepository executionRunRepository(RunJpaRepository runRepository, EntityManager entityManager) {
-        return new RunRepositoryImpl(runRepository, entityManager);
-    }
-
-    @Bean
     public RunRepositoryRepository runRepositoryRepository(RunRepositoryJpaRepository runRepository) {
         return new RunRepositoryRepositoryImpl(runRepository);
     }
@@ -230,13 +203,6 @@ public class PersistenceAdaptersConfig {
             PlatformTransactionManager transactionManager
     ) {
         return new FailureSnapshotRepositoryImpl(repository, transactionManager);
-    }
-
-    @Bean
-    public ExecutionRunScheduleRepository executionRunScheduleRepository(
-            RunScheduleJpaRepository runScheduleRepository
-    ) {
-        return new RunScheduleRepositoryImpl(runScheduleRepository);
     }
 
     @Bean
@@ -259,13 +225,6 @@ public class PersistenceAdaptersConfig {
             ru.hgd.sdlc.adapters.persistence.execution.GateReviewReplyJpaRepository replies
     ) {
         return new GateReviewCommentRepositoryImpl(repository, replies);
-    }
-
-    @Bean
-    public ExecutionGateInstanceRepository executionGateInstanceRepository(
-            GateInstanceJpaRepository gateInstanceRepository
-    ) {
-        return new GateInstanceRepositoryImpl(gateInstanceRepository);
     }
 
     @Bean

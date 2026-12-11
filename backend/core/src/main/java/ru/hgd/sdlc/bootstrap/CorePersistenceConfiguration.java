@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.bootstrap;
 
+import jakarta.persistence.EntityManager;
 import org.springframework.boot.autoconfigure.domain.EntityScan;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -15,11 +16,29 @@ import ru.hgd.sdlc.adapters.persistence.auth.IdentityLinkJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.auth.IdentityLinkRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.auth.UserJpaRepository;
 import ru.hgd.sdlc.adapters.persistence.auth.UserRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.AuditEventJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.execution.AuditEventRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.GateInstanceJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.execution.GateInstanceRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.RunJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.execution.RunRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.execution.RunScheduleRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.project.ProjectJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.project.ProjectRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.team.TeamJpaRepository;
+import ru.hgd.sdlc.adapters.persistence.team.TeamRepositoryImpl;
 import ru.hgd.sdlc.application.auth.port.out.ApiKeyRepository;
 import ru.hgd.sdlc.application.auth.port.out.AuthBootstrapStateRepository;
 import ru.hgd.sdlc.application.auth.port.out.AuthSessionRepository;
 import ru.hgd.sdlc.application.auth.port.out.IdentityLinkRepository;
 import ru.hgd.sdlc.application.auth.port.out.UserRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionAuditEventRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionGateInstanceRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunScheduleRepository;
+import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
+import ru.hgd.sdlc.application.team.port.out.TeamRepository;
 
 @Configuration(proxyBeanMethods = false)
 @EntityScan(basePackages = "ru.hgd.sdlc.domain")
@@ -49,5 +68,39 @@ public class CorePersistenceConfiguration {
     @Bean
     public ApiKeyRepository apiKeyRepository(ApiKeyJpaRepository apiKeyJpaRepository) {
         return new ApiKeyRepositoryImpl(apiKeyJpaRepository);
+    }
+
+    @Bean
+    public ProjectRepository projectRepository(ProjectJpaRepository projectRepository) {
+        return new ProjectRepositoryImpl(projectRepository);
+    }
+
+    @Bean
+    public TeamRepository teamRepository(TeamJpaRepository teamRepository) {
+        return new TeamRepositoryImpl(teamRepository);
+    }
+
+    @Bean
+    public ExecutionAuditEventRepository executionAuditEventRepository(AuditEventJpaRepository auditEventRepository) {
+        return new AuditEventRepositoryImpl(auditEventRepository);
+    }
+
+    @Bean
+    public ExecutionRunRepository executionRunRepository(RunJpaRepository runRepository, EntityManager entityManager) {
+        return new RunRepositoryImpl(runRepository, entityManager);
+    }
+
+    @Bean
+    public ExecutionRunScheduleRepository executionRunScheduleRepository(
+            RunScheduleJpaRepository runScheduleRepository
+    ) {
+        return new RunScheduleRepositoryImpl(runScheduleRepository);
+    }
+
+    @Bean
+    public ExecutionGateInstanceRepository executionGateInstanceRepository(
+            GateInstanceJpaRepository gateInstanceRepository
+    ) {
+        return new GateInstanceRepositoryImpl(gateInstanceRepository);
     }
 }
