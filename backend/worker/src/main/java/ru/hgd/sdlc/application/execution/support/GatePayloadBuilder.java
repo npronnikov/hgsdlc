@@ -51,11 +51,11 @@ public class GatePayloadBuilder {
     private final AuditTxService auditTxService;
     private final RunScopeSnapshotService runScopeSnapshotService;
     private GateSubmissionValidator inputValidator;
-    private GateApproveCommitService approvalCommits;
+    private GateApprovalReviewTree approvalTrees;
 
     @Autowired
-    void setApprovalCommits(GateApproveCommitService approvalCommits) {
-        this.approvalCommits = approvalCommits;
+    void setApprovalTrees(GateApprovalReviewTree approvalTrees) {
+        this.approvalTrees = approvalTrees;
     }
 
     @Autowired
@@ -130,8 +130,8 @@ public class GatePayloadBuilder {
         }
         var reviewHeads = appendGitSummaryPayload(run, payload, nodeKind, execution);
         if (owned && NodeKind.HUMAN_APPROVAL.equals(nodeKind)) {
-            payload.put(GateApproveCommitService.REVIEW_HEAD_SHAS, reviewHeads);
-            payload.put(GateApproveCommitService.REVIEW_TREE_SHAS, approvalCommits.captureReviewTreeShas(run, reviewHeads));
+            payload.put(GateApprovalReviewTree.REVIEW_HEAD_SHAS, reviewHeads);
+            payload.put(GateApprovalReviewTree.REVIEW_TREE_SHAS, approvalTrees.captureReviewTreeShas(run, reviewHeads));
         }
         if (NodeKind.HUMAN_INPUT.equals(nodeKind)) {
             List<Map<String, Object>> humanInputArtifacts = resolveHumanInputOutputArtifacts(run, node, execution, owned);

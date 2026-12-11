@@ -162,6 +162,7 @@ class HumanInputNodeExecutorTest {
                 gatePayloadBuilder,
                 Mockito.mock(RunTerminalService.class),
                 Mockito.mock(ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort.class)
-        , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())));
+        , new ru.hgd.sdlc.application.execution.support.HumanApprovalContract(new ru.hgd.sdlc.application.execution.support.JsonPayloads(new com.fasterxml.jackson.databind.ObjectMapper())),
+                Mockito.mock(OwnedHumanGateOpening.class));
     }
 }

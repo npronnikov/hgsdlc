@@ -4,6 +4,9 @@ import ru.hgd.sdlc.domain.shared.ConflictException;
 
 import java.util.List;
 import java.util.Locale;
+
+import static ru.hgd.sdlc.application.execution.service.OwnedHumanGateOpening.firstAllowedRole;
+import static ru.hgd.sdlc.application.execution.service.OwnedHumanGateOpening.shouldSkipGate;
 import org.springframework.stereotype.Service;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.application.execution.AuditTxService;
@@ -17,15 +20,12 @@ import ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort;
 import ru.hgd.sdlc.application.execution.support.GatePayloadBuilder;
 import ru.hgd.sdlc.application.execution.support.HumanApprovalContract;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
-import ru.hgd.sdlc.domain.auth.RoleAssignments;
-import ru.hgd.sdlc.domain.auth.TeamRole;
 import ru.hgd.sdlc.domain.catalog.workflow.TransitionName;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.GateKind;
 import ru.hgd.sdlc.domain.execution.GateStatus;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.RunEntity;
-import ru.hgd.sdlc.domain.execution.RunGateMode;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 
 @Service
@@ -42,6 +42,7 @@ public class RunGateOrchestrationService {
     private final GatePayloadBuilder gatePayloadBuilder;
     private final RunTerminalService runTerminals;
     private final AcpProcessLifecyclePort acpProcessLifecyclePort;
+    private final OwnedHumanGateOpening ownedHumanGates;
 
     public RunGateOrchestrationService(
             GateTxService gateTxService,
@@ -54,9 +55,11 @@ public class RunGateOrchestrationService {
             GatePayloadBuilder gatePayloadBuilder,
             RunTerminalService runTerminals,
             AcpProcessLifecyclePort acpProcessLifecyclePort,
-            HumanApprovalContract approvalContract
+            HumanApprovalContract approvalContract,
+            OwnedHumanGateOpening ownedHumanGates
     ) {
         this.approvalContract = approvalContract;
+        this.ownedHumanGates = ownedHumanGates;
         this.gateTxService = gateTxService;
         this.nodeExecutionTxService = nodeExecutionTxService;
         this.runStateTxService = runStateTxService;
@@ -131,24 +134,7 @@ public class RunGateOrchestrationService {
 
     boolean openOwnedHumanGate(RunStepService steps, RunWork work, RunEntity run, NodeModel node,
             NodeExecutionEntity execution, GateKind kind) {
-        boolean input = kind == GateKind.HUMAN_INPUT;
-        acpProcessLifecyclePort.stop(run.getId(), input ? "leave AI section for input gate" : "leave AI section for approval gate");
-        if (!steps.isCurrentOwnedRun(work)) {
-            return false;
-        }
-        String assignee;
-        if (input) {
-            gatePayloadBuilder.createHumanInputOutputFiles(run, node, execution);
-            assignee = firstAllowedRole(node.getAllowedRoles());
-        } else {
-            approvalContract.requireRun(run);
-            assignee = HumanApprovalContract.assignee(node).name();
-        }
-        if (shouldSkipGate(run, node)) {
-            return runStateTxService.skipOwnedHumanGate(work, kind);
-        }
-        String payload = gatePayloadBuilder.buildOwnedGatePayload(run, node, execution);
-        return gateTxService.openOwnedHumanGate(work, kind, assignee, payload);
+        return ownedHumanGates.open(work, run, node, execution, kind);
     }
 
     public boolean completeTerminalNode(RunEntity run, NodeModel node, NodeExecutionEntity execution) {
@@ -165,40 +151,5 @@ public class RunGateOrchestrationService {
 
     public boolean completeOwnedTerminalNode(RunWork work, AttemptPlan plan) {
         return runTerminals.completeOwnedTerminalNode(work, plan);
-    }
-
-    private boolean shouldSkipGate(RunEntity run, NodeModel node) {
-        RunGateMode gateMode = run.getGateMode() == null ? RunGateMode.REQUIRE_ALL_GATES : run.getGateMode();
-        return switch (gateMode) {
-            case REQUIRE_ALL_GATES -> false;
-            case SKIP_ALL_GATES -> true;
-            case REQUIRE_PO_GATES_ONLY -> isNotPoGate(node);
-        };
-    }
-
-    private boolean isNotPoGate(NodeModel node) {
-        if ("human_approval".equals(node.getNodeKind()) || "human_approval".equals(node.getType())) {
-            return HumanApprovalContract.assignee(node)
-                    != TeamRole.PRODUCT_OWNER;
-        }
-        List<String> allowedRoles = node.getAllowedRoles();
-        if (allowedRoles == null || allowedRoles.isEmpty()) {
-            return true;
-        }
-        return allowedRoles.stream()
-                .filter(r -> r != null && !r.isBlank())
-                .noneMatch(r -> "PRODUCT_OWNER".equalsIgnoreCase(r.trim()));
-    }
-
-    private String firstAllowedRole(List<String> allowedRoles) {
-        if (allowedRoles == null || allowedRoles.isEmpty()) {
-            return RoleAssignments.DEFAULT_INPUT_ROLES.getFirst();
-        }
-        for (String role : allowedRoles) {
-            if (role != null && !role.isBlank()) {
-                return role;
-            }
-        }
-        return RoleAssignments.DEFAULT_INPUT_ROLES.getFirst();
     }
 }

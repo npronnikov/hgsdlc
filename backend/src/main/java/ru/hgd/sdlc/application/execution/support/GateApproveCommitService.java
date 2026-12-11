@@ -3,7 +3,6 @@ package ru.hgd.sdlc.application.execution.support;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.util.FileSystemUtils;
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
@@ -20,7 +19,6 @@ import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -32,10 +30,13 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 
+import static ru.hgd.sdlc.application.execution.support.GateApprovalReviewTree.ensureSuccess;
+import static ru.hgd.sdlc.application.execution.support.GateApprovalReviewTree.firstLine;
+
 @Service
 public class GateApproveCommitService {
-    public static final String REVIEW_HEAD_SHAS = "review_head_shas";
-    public static final String REVIEW_TREE_SHAS = "review_tree_shas";
+    public static final String REVIEW_HEAD_SHAS = GateApprovalReviewTree.REVIEW_HEAD_SHAS;
+    public static final String REVIEW_TREE_SHAS = GateApprovalReviewTree.REVIEW_TREE_SHAS;
     private static final int MAX_GATE_COMMENT_LENGTH = 400;
     private static final String APPROVAL_OPERATION_TRAILER = "HGSDLC-Approval-Operation";
     private static final String APPROVAL_IDENTITY_MODE_TRAILER = "HGSDLC-Approval-Identity-Mode";
@@ -43,7 +44,7 @@ public class GateApproveCommitService {
     private final RunGitCommandRunner gitCommandRunner;
     private final RunWorkspacePaths runWorkspacePaths;
     private final SettingsService settingsService;
-    private final GitOperationProperties gitOperationProperties;
+    private final GateApprovalReviewTree reviewTrees;
     private final ProjectPublicationTemplateService projectPublicationTemplateService;
     private final StepContextResolver stepContextResolver;
     private final ObjectMapper objectMapper;
@@ -65,7 +66,8 @@ public class GateApproveCommitService {
         this.gitCommandRunner = gitCommandRunner;
         this.runWorkspacePaths = runWorkspacePaths;
         this.settingsService = settingsService;
-        this.gitOperationProperties = gitOperationProperties;
+        this.reviewTrees = new GateApprovalReviewTree(gitCommandRunner, runWorkspacePaths, gitOperationProperties,
+                runRepositoryWorkspaceService);
         this.projectPublicationTemplateService = projectPublicationTemplateService;
         this.stepContextResolver = stepContextResolver;
         this.objectMapper = objectMapper;
@@ -105,7 +107,7 @@ public class GateApproveCommitService {
 
         ensureSuccess("git add -A", runGit(
                 run.getId(),
-                gitAddAllCommand(run, workingDirectory),
+                reviewTrees.gitAddAllCommand(run, workingDirectory),
                 workingDirectory,
                 operationRoot,
                 "approve_add"
@@ -113,7 +115,7 @@ public class GateApproveCommitService {
 
         String message = buildApproveCommitMessage(run, gate, normalizedComment, approverUsername,
                 operationMarker, approvalIdentity.mode());
-        CommandResult commitResult = runGitWithEnvironment(
+        CommandResult commitResult = reviewTrees.runGitWithEnvironment(
                 run.getId(),
                 List.of("git", "commit", "--allow-empty", "-m", message),
                 workingDirectory,
@@ -148,6 +150,10 @@ public class GateApproveCommitService {
         return commitApproveRepositories(run, gate, comment, approverUsername, technicalIdentityFromSettings());
     }
 
+    public Map<String, String> captureReviewTreeShas(RunEntity run, Map<String, String> reviewHeads) {
+        return reviewTrees.captureReviewTreeShas(run, reviewHeads);
+    }
+
     public List<RepositoryCommitResult> commitApproveRepositories(
             RunEntity run,
             GateInstanceEntity gate,
@@ -156,18 +162,6 @@ public class GateApproveCommitService {
             GateCommitIdentityResolver.ApprovalIdentity approvalIdentity
     ) {
         return commitApproveRepositories(run, gate, comment, approverUsername, approvalIdentity, null);
-    }
-
-    public Map<String, String> captureReviewTreeShas(RunEntity run, Map<String, String> reviewHeads) {
-        var trees = new LinkedHashMap<String, String>();
-        for (var repository : runRepositoryWorkspaceService.repositoriesForRun(run)) {
-            String head = reviewHeads.get(repository.alias());
-            if (head == null) {
-                throw new ConflictException("The review HEAD is missing for " + repository.alias());
-            }
-            trees.put(repository.alias(), readWorktreeSha(run, repository.root(), head));
-        }
-        return trees;
     }
 
     public List<RepositoryCommitResult> commitApproveRepositories(
@@ -284,30 +278,9 @@ public class GateApproveCommitService {
             var head = runGit(run.getId(), List.of("git", "rev-parse", "--verify", "HEAD"), root, operationRoot,
                     "approve_review_head");
             if (head.exitCode() == 0 && acceptedHead.equals(firstLine(head.stdout()))
-                    && acceptedTree.equals(readWorktreeSha(run, root, acceptedHead))) return;
+                    && acceptedTree.equals(reviewTrees.readWorktreeSha(run, root, acceptedHead))) return;
         }
         throw new ChangedReviewSnapshot(repository.alias());
-    }
-
-    private String readWorktreeSha(RunEntity run, Path root, String head) {
-        try {
-            Path temporary = Files.createTempDirectory("hgsdlc-gate-review-");
-            try {
-                var environment = Map.of("GIT_INDEX_FILE", temporary.resolve("review.index").toString());
-                ensureSuccess("git read-tree", runGitWithEnvironment(run.getId(), List.of("git", "read-tree", head),
-                        root, temporary, "review_read_tree", environment));
-                ensureSuccess("git add -A", runGitWithEnvironment(run.getId(), gitAddAllCommand(run, root),
-                        root, temporary, "review_add", environment));
-                var tree = runGitWithEnvironment(run.getId(), List.of("git", "write-tree"), root, temporary,
-                        "review_write_tree", environment);
-                ensureSuccess("git write-tree", tree);
-                return firstLine(tree.stdout());
-            } finally {
-                FileSystemUtils.deleteRecursively(temporary);
-            }
-        } catch (IOException ex) {
-            throw new ValidationException("Could not capture the approval tree");
-        }
     }
 
     public Optional<String> reusableApprovalHeadOnBase(
@@ -343,7 +316,7 @@ public class GateApproveCommitService {
         Path workingDirectory = repository.root();
         ensureSuccess("git add -A", runGit(
                 run.getId(),
-                gitAddAllCommand(run, workingDirectory),
+                reviewTrees.gitAddAllCommand(run, workingDirectory),
                 workingDirectory,
                 repositoryOperationRoot,
                 "approve_add"
@@ -356,7 +329,7 @@ public class GateApproveCommitService {
                 throw new ConflictException("The staged tree changed after checking the accepted approval");
             }
         }
-        ensureSuccess("git commit", runGitWithEnvironment(
+        ensureSuccess("git commit", reviewTrees.runGitWithEnvironment(
                 run.getId(),
                 List.of("git", "commit", "--allow-empty", "-m", message),
                 workingDirectory,
@@ -597,18 +570,6 @@ public class GateApproveCommitService {
         }
     }
 
-    private String firstLine(String value) {
-        String normalized = TextUtil.trimToNull(value);
-        return normalized == null ? null : normalized.split("\\R", 2)[0].trim();
-    }
-
-    private List<String> gitAddAllCommand(RunEntity run, Path workingDirectory) {
-        if (workingDirectory.equals(runWorkspacePaths.resolveRunWorkspaceRoot(run))) {
-            return List.of("git", "add", "-A", "--", ".", ":(top,exclude).hgsdlc/**");
-        }
-        return List.of("git", "add", "-A", "--", ".");
-    }
-
     private List<String> gitStatusCommand(RunEntity run, Path workingDirectory) {
         if (workingDirectory.equals(runWorkspacePaths.resolveRunWorkspaceRoot(run))) {
             return List.of("git", "status", "--porcelain", "--", ".", ":(top,exclude).hgsdlc/**");
@@ -648,38 +609,6 @@ public class GateApproveCommitService {
         } catch (IOException ex) {
             throw new ValidationException("Approve git command failed: " + operationName);
         }
-    }
-
-    private CommandResult runGitWithEnvironment(
-            UUID runId,
-            List<String> command,
-            Path workingDirectory,
-            Path operationRoot,
-            String operationName,
-            Map<String, String> environment
-    ) {
-        Path stdoutPath = operationRoot.resolve(operationName + ".stdout.log");
-        Path stderrPath = operationRoot.resolve(operationName + ".stderr.log");
-        try {
-            return gitCommandRunner.runGitCommand(runId, command, workingDirectory, environment,
-                    gitOperationProperties.getTimeoutSeconds(), stdoutPath, stderrPath);
-        } catch (IOException ex) {
-            throw new ValidationException("Approve git command failed: " + operationName);
-        }
-    }
-
-    private void ensureSuccess(String operation, CommandResult result) {
-        if (result.exitCode() == 0) {
-            return;
-        }
-        String errorMessage = TextUtil.trimToNull(result.stderr());
-        if (errorMessage == null) {
-            errorMessage = TextUtil.trimToNull(result.stdout());
-        }
-        throw new ValidationException(
-                operation + " failed: "
-                        + TextUtil.truncate(errorMessage, 1000)
-        );
     }
 
     private String buildApproveCommitMessage(
