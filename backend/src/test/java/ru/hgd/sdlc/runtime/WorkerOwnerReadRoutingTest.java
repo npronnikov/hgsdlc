@@ -21,6 +21,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunAccess;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunOwnerDataController;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerRunLifecycleController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceReadController;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceWriteController;
@@ -75,6 +76,7 @@ import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
 import ru.hgd.sdlc.application.execution.service.GateReviewCommentService;
 import ru.hgd.sdlc.application.execution.service.GateReviewQueryService;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
+import ru.hgd.sdlc.application.execution.support.RunResumePolicy;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.ArtifactVersionEntity;
 import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
@@ -434,11 +436,14 @@ class WorkerOwnerReadRoutingTest {
         var access = new WorkerRunAccess(registry.getBeanProvider(WorkerRegistrationSession.class), queue, gates);
         var endpoint = new WorkerRunWorkspaceController(access, commands,
                 registry.getBeanProvider(RunActivityRegistry.class), reviews,
+                registry.getBeanProvider(OwnedRunDispatcher.class));
+        var lifecycleEndpoint = new WorkerRunLifecycleController(access, new RunResumePolicy(authorization),
+                registry.getBeanProvider(RunActivityRegistry.class),
                 registry.getBeanProvider(OwnedRunDispatcher.class), crashRecovery);
         var workspaceReadController = new WorkerRunWorkspaceReadController(access, new RunWorkspaceQueryService(
                 authorization, Optional.of(localFiles), Optional.empty(), "worker"));
         var ownerDataController = new WorkerRunOwnerDataController(access, ownerDataQueries(Optional.empty(), "worker"));
-        var mvc = MockMvcBuilders.standaloneSetup(endpoint, workspaceReadController, ownerDataController)
+        var mvc = MockMvcBuilders.standaloneSetup(endpoint, lifecycleEndpoint, workspaceReadController, ownerDataController)
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new GlobalExceptionHandler()).build();
         UUID runId = UUID.randomUUID();
@@ -505,11 +510,12 @@ class WorkerOwnerReadRoutingTest {
                         .contentType("application/json").content(recovery.formatted(current.incarnationId(), 1)))
                 .andExpect(status().isNoContent());
         when(queue.findOwnedRun(current, runId)).thenReturn(Optional.of(new RunWorkerQueueRepository.OwnedRun(fence, RunStatus.CREATED)));
+        when(authorization.requireRunOperate(runId, actor)).thenReturn(RunEntity.builder().id(runId).resourceVersion(1L).build());
         when(dispatcher.wake(current, runId)).thenReturn(true);
         mvc.perform(post("/internal/worker/runs/{runId}/resume", runId)
                         .contentType("application/json").content(recovery.formatted(current.incarnationId(), 1)))
                 .andExpect(status().isNoContent());
-        verify(lifecycle).validateOwnedResume(fence, actor);
+        verify(authorization).requireRunOperate(runId, actor);
         verify(dispatcher).wake(current, runId);
     }
 

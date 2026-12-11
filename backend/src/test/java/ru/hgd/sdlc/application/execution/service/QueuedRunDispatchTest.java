@@ -56,7 +56,7 @@ class QueuedRunDispatchTest {
         var workerQueue = mock(ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.class);
         var nodeTransitions = new RunNodeTransitionTxService(
                 runs, schedules, attempts, audits, workerQueue, json, clock, hooks);
-        state = spy(new RunStateTxService(org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.service.RunCreationGuard.class), runs, schedules,
+        state = spy(new RunStateTxService(runs, schedules,
                 attempts, mock(ExecutionGateInstanceRepository.class),
                 mock(RunRepositoryRepository.class), json,
                 clock, hooks, mock(GateReviewOutcomeTxService.class),

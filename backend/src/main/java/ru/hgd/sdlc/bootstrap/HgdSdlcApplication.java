@@ -74,7 +74,9 @@ import ru.hgd.sdlc.application.publication.ScmProviderProperties;
 import ru.hgd.sdlc.application.publication.SourceControlScmApiClient;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
 import ru.hgd.sdlc.adapters.rest.externalgate.ExternalGatePreflightController;
+import ru.hgd.sdlc.adapters.internal.worker.WorkerRunLifecycleController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunCancellationController;
+import ru.hgd.sdlc.adapters.rest.runtime.RunContinuationController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunMcpPreflightController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunModelPreflightController;
 import ru.hgd.sdlc.adapters.rest.runtime.RuntimeController;
@@ -111,6 +113,8 @@ import ru.hgd.sdlc.bootstrap.worker.WorkerModuleConfiguration;
                         ApiRunPreflightConfiguration.class, RunModelPreflightController.class,
                         RunMcpPreflightController.class, ExternalGatePreflightController.class,
                         ApiRunReadConfiguration.class, RuntimeController.class, RunCancellationController.class,
+                        RunContinuationController.class, WorkerRunLifecycleController.class,
+                        WorkerRunLifecycleConfiguration.class,
                         ApiServerStateConfiguration.class, ServerStateController.class,
                         ApiRunWorkspaceConfiguration.class, WorkerOwnerReadConfiguration.class,
                         RunWorkspaceReadController.class, RunWorkspaceWriteController.class, RunOwnerDataController.class,
@@ -144,7 +148,7 @@ import ru.hgd.sdlc.bootstrap.worker.WorkerModuleConfiguration;
         ApiRunCreationConfiguration.class, ApiRunPreflightConfiguration.class,
         ApiRunReadConfiguration.class, ApiRunWorkspaceConfiguration.class,
         ApiServerStateConfiguration.class,
-        WorkerRunWorkspaceConfiguration.class, WorkerGateReviewConfiguration.class,
+        WorkerRunWorkspaceConfiguration.class, WorkerRunLifecycleConfiguration.class, WorkerGateReviewConfiguration.class,
         WorkerWakeConfiguration.class, ApiWorkerDrainConfiguration.class,
         ApiAssistantConfiguration.class, WorkerAssistantExecutionConfiguration.class,
         ApiGateConversationConfiguration.class, WorkerGateConversationConfiguration.class,

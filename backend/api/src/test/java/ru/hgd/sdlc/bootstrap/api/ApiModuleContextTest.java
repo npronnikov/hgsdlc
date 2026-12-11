@@ -1,6 +1,8 @@
 package ru.hgd.sdlc.bootstrap.api;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.test.web.client.TestRestTemplate;
@@ -15,6 +17,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import ru.hgd.sdlc.application.catalog.workflow.port.out.WorkflowRepository;
+import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.port.out.OwnedRunCreationRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
@@ -37,6 +40,7 @@ import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
 import ru.hgd.sdlc.domain.shared.util.ChecksumUtil;
 
 import javax.sql.DataSource;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -45,6 +49,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.LinkedBlockingQueue;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -237,6 +242,71 @@ class ApiModuleContextTest {
                     .isEqualTo("PUBLISH_ALREADY_STARTED");
 
             assertWorkerShutdownAndDrain(context.getBean(WorkerRegistryRepository.class), http, mapper, base, headers);
+            assertRunContinuation(context, http, mapper, base, headers, projectId, transactions);
+        }
+    }
+
+    private static void assertRunContinuation(ApplicationContext context, TestRestTemplate http, ObjectMapper mapper,
+            String base, HttpHeaders headers, UUID projectId, TransactionTemplate transactions) throws Exception {
+        UUID resumable = UUID.randomUUID();
+        UUID crashed = UUID.randomUUID();
+        var owner = new Identity("lifecycle-worker", UUID.randomUUID());
+        var requests = new LinkedBlockingQueue<JsonNode>();
+        var worker = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        worker.createContext("/internal/worker/runs/", exchange -> {
+            try (exchange) {
+                var request = mapper.createObjectNode();
+                request.put("path", exchange.getRequestURI().getPath());
+                request.put("authorization", exchange.getRequestHeaders().getFirst(HttpHeaders.AUTHORIZATION));
+                request.set("body", mapper.readTree(exchange.getRequestBody()));
+                if (exchange.getRequestURI().getPath().endsWith("/recover")) {
+                    var database = context.getBean(ExecutionRunRepository.class);
+                    transactions.executeWithoutResult(status -> {
+                        var run = database.findById(crashed).orElseThrow();
+                        run.setStatus(RunStatus.QUEUED);
+                        database.save(run);
+                    });
+                }
+                requests.add(request);
+                exchange.sendResponseHeaders(204, -1);
+            }
+        });
+        worker.start();
+        try {
+            var registry = context.getBean(WorkerRegistryRepository.class);
+            var registration = new Registration(owner, URI.create("http://127.0.0.1:" + worker.getAddress().getPort()),
+                    "/tmp/lifecycle-worker", "api-context", 1);
+            assertThat(registry.insertStarting(registration)).isTrue();
+            assertThat(registry.recordSettingsApplied(owner, 0, 1)).isTrue();
+            assertThat(registry.markReady(owner, 0)).isTrue();
+            var creation = context.getBean(OwnedRunCreationRepository.class);
+            transactions.executeWithoutResult(status -> Map.of(resumable, RunStatus.CREATED, crashed, RunStatus.CRASHED)
+                    .forEach((id, state) -> creation.insertRun(RunEntity.builder().id(id).projectId(projectId)
+                            .status(state).flowCanonicalName("flow@1.0").targetBranch("main")
+                            .flowSnapshotJson("{}").currentNodeId("complete").featureRequest("Run continuation")
+                            .createdBy("role_test_admin").createdAt(Instant.now()).build(), owner.workerId())));
+            var invalid = http.postForEntity(base + "/api/runs/" + resumable + "/recover", new HttpEntity<>(headers),
+                    String.class);
+            assertThat(invalid.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+            assertThat(requests).isEmpty();
+
+            var resume = http.postForEntity(base + "/api/runs/" + resumable + "/resume", new HttpEntity<>(headers),
+                    String.class);
+            assertThat(resume.getStatusCode()).as("Resume response %s", resume.getBody()).isEqualTo(HttpStatus.OK);
+            var recover = http.postForEntity(base + "/api/runs/" + crashed + "/recover", new HttpEntity<>(headers),
+                    String.class);
+            assertThat(recover.getStatusCode()).as("Recovery response %s", recover.getBody()).isEqualTo(HttpStatus.OK);
+            assertThat(mapper.readTree(recover.getBody()).at("/data/status").asText()).isEqualTo("queued");
+            assertThat(requests).hasSize(2).allSatisfy(request -> {
+                assertThat(request.path("authorization").asText()).isEqualTo(headers.getFirst(HttpHeaders.AUTHORIZATION));
+                assertThat(request.at("/body/worker_id").asText()).isEqualTo(owner.workerId());
+                assertThat(request.at("/body/incarnation_id").asText()).isEqualTo(owner.incarnationId().toString());
+                assertThat(request.at("/body/expected_run_version").asLong(-1L)).isZero();
+            });
+            assertThat(requests).extracting(request -> request.path("path").asText()).containsExactly(
+                    "/internal/worker/runs/" + resumable + "/resume", "/internal/worker/runs/" + crashed + "/recover");
+        } finally {
+            worker.stop(0);
         }
     }
 

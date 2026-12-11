@@ -23,6 +23,7 @@ import ru.hgd.sdlc.application.catalog.workflow.FlowReadService;
 import ru.hgd.sdlc.application.execution.port.in.ExecutionCancelUseCase;
 import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
+import ru.hgd.sdlc.application.execution.service.RoutedRunContinuation;
 import ru.hgd.sdlc.application.execution.service.RoutedRunFailureSnapshotAvailability;
 import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
 import ru.hgd.sdlc.application.execution.service.RuntimeStartupAdmission;
@@ -63,7 +64,7 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
         OwnedRunAdmissionConfiguration.class, OwnedRunStopService.class, RunWorkerApplicationService.class,
         ApiWorkerModelCatalogConfiguration.class, RunCreationConfiguration.class, ApiRunCreationConfiguration.class,
         ApiRunPreflightConfiguration.class, ApiRunReadConfiguration.class, WorkerFailureSnapshotClient.class,
-        RoutedRunFailureSnapshotAvailability.class,
+        RoutedRunFailureSnapshotAvailability.class, RoutedRunContinuation.class,
         FlowReadController.class, FlowReadService.class, WorkflowRestMapper.class,
         ProjectController.class, ProjectRestMapper.class, ProjectService.class, ProjectScmProviderValidator.class,
         ProjectCommitSettingsService.class, ProjectRulesTemplateService.class, ProjectPublicationTemplateService.class,

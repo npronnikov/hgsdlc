@@ -105,7 +105,7 @@ class RunStateTxServiceQueueTest {
         var hooks = Mockito.mock(AfterCommitHookDispatcher.class);
         var nodeTransitions = new RunNodeTransitionTxService(
                 runRepository, schedules, attempts, auditRepository, workerQueue, json, clockPort, hooks);
-        RunStateTxService service = new RunStateTxService(org.mockito.Mockito.mock(ru.hgd.sdlc.application.execution.service.RunCreationGuard.class),
+        RunStateTxService service = new RunStateTxService(
                 runRepository,
                 schedules,
                 attempts,

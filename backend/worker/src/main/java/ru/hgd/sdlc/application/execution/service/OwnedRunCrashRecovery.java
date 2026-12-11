@@ -5,7 +5,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.OwnedRunCrashRecoveryTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.execution.port.out.ExecutionNodeExecutionRepository;
@@ -33,7 +33,7 @@ public class OwnedRunCrashRecovery {
     private final ExternalGateBindingService adapters;
     private final RevisitWorkspaceService workspace;
     private final RunWorkflowLockService workflowLocks;
-    private final RunStateTxService state;
+    private final OwnedRunCrashRecoveryTxService state;
     private final IdentityPort identities;
     private final RunWakeUseCase wakeup;
 

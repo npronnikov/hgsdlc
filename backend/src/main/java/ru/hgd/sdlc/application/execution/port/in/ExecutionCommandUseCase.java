@@ -23,7 +23,8 @@ public interface ExecutionCommandUseCase extends
         ExecutionCancelUseCase,
         ExecutionInputUseCase,
         ExecutionApproveUseCase,
-        ExecutionReworkUseCase {
+        ExecutionReworkUseCase,
+        RunContinuationUseCase {
     void recoverActiveRuns();
 
     GateActionResult startTakeover(UUID gateId, StartTakeoverCommand command, User user);
@@ -39,8 +40,6 @@ public interface ExecutionCommandUseCase extends
     GateActionResult completeOwnedTakeover(RunWork work, UUID gateId, CompleteTakeoverCommand command, User user);
 
     RunEntity recoverCrashedRun(UUID runId, User user);
-
-    RunEntity recoverCrashedRun(UUID runId, User user, String authorization);
 
     PurgeRunsBeforeResult purgeRunsBefore(PurgeRunsBeforeCommand command);
 

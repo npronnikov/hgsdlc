@@ -22,7 +22,8 @@ final class RoleApplication {
 
         String expectedRole = role.name().toLowerCase(Locale.ROOT);
         var application = new SpringApplication(source);
-        application.setDefaultProperties(Map.of(ROLE_PROPERTY, expectedRole));
+        // A routed command must read committed worker changes after the outbound HTTP request.
+        application.setDefaultProperties(Map.of(ROLE_PROPERTY, expectedRole, "spring.jpa.open-in-view", "false"));
         application.addInitializers(context -> {
             var environment = context.getEnvironment();
             if (ApplicationRole.read(environment) != role) {

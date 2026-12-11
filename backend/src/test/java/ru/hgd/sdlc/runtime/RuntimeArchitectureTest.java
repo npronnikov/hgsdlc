@@ -72,6 +72,7 @@ class RuntimeArchitectureTest {
                         && ("ExecutionCommandUseCase".equals(simpleName)
                         || "ExecutionCancelUseCase".equals(simpleName)
                         || "RunModelPreflightUseCase".equals(simpleName)
+                        || "RunContinuationUseCase".equals(simpleName)
                         || "ExecutionQueryUseCase".equals(simpleName)
                         || "ExecutionRunReadUseCase".equals(simpleName)
                         || "RunFailureSnapshotAvailability".equals(simpleName)

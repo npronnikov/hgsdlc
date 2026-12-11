@@ -17,7 +17,6 @@ import ru.hgd.sdlc.application.execution.port.out.RunWorkerQueueRepository.Owned
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository.Identity;
 import ru.hgd.sdlc.application.execution.service.RunActivityRegistry;
 import ru.hgd.sdlc.application.execution.service.OwnedRunDispatcher;
-import ru.hgd.sdlc.application.execution.service.OwnedRunCrashRecovery;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.execution.RunStatus;
 import ru.hgd.sdlc.domain.shared.ConflictException;
@@ -34,17 +33,14 @@ public class WorkerRunWorkspaceController {
     private final ObjectProvider<RunActivityRegistry> activities;
     private final ExecutionGateReviewUseCase reviews;
     private final ObjectProvider<OwnedRunDispatcher> dispatcher;
-    private final OwnedRunCrashRecovery crashRecovery;
 
     public WorkerRunWorkspaceController(WorkerRunAccess access, ExecutionCommandUseCase commands, ObjectProvider<RunActivityRegistry> activities,
-            ExecutionGateReviewUseCase reviews, ObjectProvider<OwnedRunDispatcher> dispatcher,
-            OwnedRunCrashRecovery crashRecovery) {
+            ExecutionGateReviewUseCase reviews, ObjectProvider<OwnedRunDispatcher> dispatcher) {
         this.access = access;
         this.commands = commands;
         this.activities = activities;
         this.reviews = reviews;
         this.dispatcher = dispatcher;
-        this.crashRecovery = crashRecovery;
     }
 
     @PostMapping(WorkerRunWorkspaceRequest.PATH + "confirm-gate-context")
@@ -72,38 +68,6 @@ public class WorkerRunWorkspaceController {
         }
         withWriter(runId, () -> commands.retryOwnedRun(work, actor));
         dispatcher.ifAvailable(owner -> owner.wake(new Identity(work.workerId(), work.incarnationId()), runId));
-        return ResponseEntity.noContent().build();
-    }
-
-    @PostMapping(WorkerRunWorkspaceRequest.PATH + "recover")
-    ResponseEntity<Void> recover(@PathVariable UUID runId, @RequestBody WorkerRunControlRequest request,
-            @AuthenticationPrincipal User actor) {
-        var owned = access.findOwnedRun(runId, request.workerId(), request.incarnationId(), actor);
-        if (owned.isEmpty()) return staleOwner();
-        var work = requireExpectedRun(owned.get(), request.expectedRunVersion());
-        if (owned.get().status() != RunStatus.CRASHED) {
-            throw new ConflictException("Recovery is allowed only for crashed runs");
-        }
-        if (!crashRecovery.recover(work, actor, requireWriters())) {
-            throw new ConflictException("Run changed during recovery");
-        }
-        return ResponseEntity.noContent().build();
-    }
-
-    @PostMapping(WorkerRunWorkspaceRequest.PATH + "resume")
-    ResponseEntity<Void> resume(@PathVariable UUID runId, @RequestBody WorkerRunControlRequest request,
-            @AuthenticationPrincipal User actor) {
-        var owned = access.findOwnedRun(runId, request.workerId(), request.incarnationId(), actor);
-        if (owned.isEmpty()) return staleOwner();
-        var work = requireExpectedRun(owned.get(), request.expectedRunVersion());
-        var local = dispatcher.getIfAvailable();
-        if (local == null) {
-            throw new RunWorkerUnavailableException("Worker dispatch is unavailable");
-        }
-        commands.validateOwnedResume(work, actor);
-        if (!local.wake(new Identity(work.workerId(), work.incarnationId()), runId)) {
-            return staleOwner();
-        }
         return ResponseEntity.noContent().build();
     }
 

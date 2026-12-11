@@ -20,7 +20,6 @@ import ru.hgd.sdlc.application.externalgate.port.out.RunExternalGateBindingRepos
 import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.execution.result.GateActionResult;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
-import ru.hgd.sdlc.application.execution.support.RevisitCheckpoint;
 import ru.hgd.sdlc.application.execution.support.RevisitWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.RunScheduleStatus;
@@ -63,7 +62,6 @@ import ru.hgd.sdlc.application.execution.support.GateReviewOutcomeTxService;
 @Service
 @RequiredArgsConstructor
 public class RunStateTxService {
-    private final ru.hgd.sdlc.application.execution.service.RunCreationGuard creationGuard;
     private final ExecutionRunRepository runRepository;
     private final ExecutionRunScheduleRepository runScheduleRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
@@ -976,67 +974,17 @@ public class RunStateTxService {
         if (RunStartFailure.isNonRecoverable(run.getErrorCode())) {
             throw new ConflictException("Run start failed; create a new Run instead of recovery");
         }
-        return recordCrashRecovery(run, actorId, RunStatus.RUNNING, null);
-    }
-
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public boolean queueRecoveredOwnedRun(RunWork work, RevisitCheckpoint checkpoint,
-            String actorId) {
-        var run = getRun(work.runId());
-        if (run.getStatus() != RunStatus.CRASHED || run.getResourceVersion() != work.resourceVersion()) {
-            return false;
-        }
-        creationGuard.check(run.getProjectId(), run.getTargetBranch(), run.isDebugMode(), run.getLaunchSource());
-        if (!workerQueue.lockForTransition(work, RunStatus.CRASHED)) {
-            return false;
-        }
-        if (run.getClearedAt() != null || run.isDebugMode() || RunStartFailure.isNonRecoverable(run.getErrorCode())) {
-            throw new ConflictException("Run is unavailable for crash recovery");
-        }
-        var interrupted = Optional.ofNullable(work.attemptId())
-                .flatMap(id -> nodeExecutionRepository.findByIdAndRunId(id, work.runId()))
-                .filter(row -> row.getStatus() == NodeExecutionStatus.CRASHED
-                        && Boolean.TRUE.equals(row.getCurrentLine()));
-        if (checkpoint != null) {
-            var attempt = interrupted.orElseThrow(() -> new ConflictException("Interrupted attempt changed during recovery"));
-            if (!nodeTransitions.matchesCheckpoint(work, attempt, checkpoint)) {
-                throw new ConflictException("Attempt checkpoint changed during recovery");
-            }
-        } else if (interrupted.filter(row -> NodeKind.AI.equals(row.getNodeKind())
-                || NodeKind.COMMAND.equals(row.getNodeKind())).isPresent()) {
-            throw new ConflictException("Interrupted attempt checkpoint is required");
-        }
-        interrupted.ifPresent(attempt -> {
-            attempt.setCurrentLine(false);
-            nodeExecutionRepository.save(attempt);
-        });
-        recordCrashRecovery(run, actorId, RunStatus.QUEUED, interrupted.map(NodeExecutionEntity::getId).orElse(null));
-        return true;
-    }
-
-    private RunEntity recordCrashRecovery(RunEntity run, String actorId, RunStatus nextStatus, UUID interruptedAttempt) {
         externalGateBindingRepository.assertRunAdaptersAvailable(run.getId());
-        run.setStatus(nextStatus);
-        if (nextStatus == RunStatus.QUEUED) {
-            run.setQueuedAt(clockPort.now());
-            run.setQueuedReason(null);
-        }
+        run.setStatus(RunStatus.RUNNING);
         run.setFinishedAt(null);
         run.setErrorCode(null);
         run.setErrorMessage(null);
         runRepository.save(run);
         syncScheduleLastRunStatus(run);
         nodeTransitions.appendAuditInternal(
-                run.getId(),
-                interruptedAttempt,
-                null,
-                AuditEvent.RUN_CRASH_RECOVERY_REQUESTED,
-                ActorType.HUMAN,
+                run.getId(), null, null, AuditEvent.RUN_CRASH_RECOVERY_REQUESTED, ActorType.HUMAN,
                 TextUtil.trimToNull(actorId) == null ? "runtime" : TextUtil.trimToNull(actorId),
-                jsonPayloads.mapOf(
-                        "previous_status", RunStatus.CRASHED.name().toLowerCase(Locale.ROOT),
-                        "resumed_node_id", run.getCurrentNodeId()
-                )
+                jsonPayloads.mapOf("previous_status", "crashed", "resumed_node_id", run.getCurrentNodeId())
         );
         return run;
     }

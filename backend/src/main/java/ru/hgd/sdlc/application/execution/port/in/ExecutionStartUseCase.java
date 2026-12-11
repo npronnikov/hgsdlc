@@ -26,8 +26,6 @@ public interface ExecutionStartUseCase extends GateConversationUseCase, RunCreat
 
     RunEntity resumeRun(UUID runId, User user, String authorization);
 
-    void validateOwnedResume(RunWork work, User user);
-
     RunEntity retryRun(UUID runId, User user);
 
     RunEntity retryRunAndDispatch(UUID runId, User user, String authorization);

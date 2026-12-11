@@ -6,12 +6,14 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpProtocolConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerBenchmarkReadConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerDrainConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerRunWorkspaceConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerRunLifecycleConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerWakeConfiguration;
 
 @Configuration(proxyBeanMethods = false)
 @Import({
         WorkerHttpProtocolConfiguration.class,
         WorkerRunWorkspaceConfiguration.class,
+        WorkerRunLifecycleConfiguration.class,
         WorkerBenchmarkReadConfiguration.class,
         WorkerDrainConfiguration.class,
         WorkerWakeConfiguration.class

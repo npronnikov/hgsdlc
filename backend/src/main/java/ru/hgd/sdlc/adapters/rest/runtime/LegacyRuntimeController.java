@@ -241,30 +241,10 @@ public class LegacyRuntimeController {
         return mapper.toWorkspaceCleanupStatusResponse(log, observation.value(), WorkerMeasurement.from(observation));
     }
 
-    @PostMapping("/runs/{runId}/resume")
-    public RunResponse resumeRun(@PathVariable UUID runId, @AuthenticationPrincipal User user,
-            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
-        RunEntity run = executionCommandUseCase.resumeRun(runId, user, authorization);
-        GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
-        var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        List<RunRepositoryEntity> repositories = executionQueryUseCase.findRunRepositories(runId);
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), repositories, executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user), executionQueryUseCase.failureSnapshotAvailabilityForResponse(run, repositories, null, false));
-    }
-
     @PostMapping("/runs/{runId}/retry")
     public RunResponse retryRun(@PathVariable UUID runId, @AuthenticationPrincipal User user,
             @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
         RunEntity run = executionCommandUseCase.retryRunAndDispatch(runId, user, authorization);
-        GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
-        var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
-        List<RunRepositoryEntity> repositories = executionQueryUseCase.findRunRepositories(runId);
-        return mapper.toRunResponse(run, currentGate, team.teamId(), team.teamName(), repositories, executionQueryUseCase.retryableNodeErrorCodes(), authorizationService.isPlatformOperator(user), executionQueryUseCase.failureSnapshotAvailabilityForResponse(run, repositories, null, false));
-    }
-
-    @PostMapping("/runs/{runId}/recover")
-    public RunResponse recoverRun(@PathVariable UUID runId, @AuthenticationPrincipal User user,
-            @RequestHeader(name = HttpHeaders.AUTHORIZATION, required = false) String authorization) {
-        RunEntity run = executionCommandUseCase.recoverCrashedRun(runId, user, authorization);
         GateInstanceEntity currentGate = executionQueryUseCase.findCurrentGate(runId).orElse(null);
         var team = authorizationService.resolveProjectTeamRef(run.getProjectId());
         List<RunRepositoryEntity> repositories = executionQueryUseCase.findRunRepositories(runId);
