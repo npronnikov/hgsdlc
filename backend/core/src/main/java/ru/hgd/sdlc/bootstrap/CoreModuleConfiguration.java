@@ -14,6 +14,7 @@ import ru.hgd.sdlc.application.execution.service.RunWorkspaceQueryService;
 @Configuration(proxyBeanMethods = false)
 @Import({
         CorePersistenceConfiguration.class,
+        WorkerWriterFenceHealthIndicator.class,
         SecurityConfig.class,
         OidcAuthConfig.class,
         AuthService.class,

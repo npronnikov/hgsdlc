@@ -50,6 +50,11 @@ class SharedCoreSecurityContextTest {
     }
 
     @Test
+    void coreRegistersTheWorkerFenceHealthIndicatorUnderItsActuatorName() {
+        assertThat(context.getBeansOfType(WorkerWriterFenceHealthIndicator.class)).containsOnlyKeys("workerWriterFence");
+    }
+
+    @Test
     void coreUsesTheSharedErrorEnvelopeForUnauthenticatedRequests() throws Exception {
         mvc.perform(get("/api/auth-probe"))
                 .andExpect(status().isUnauthorized())

@@ -34,6 +34,7 @@ import ru.hgd.sdlc.application.execution.service.RunCodeViewService;
                 classes = {
                         CoreModuleConfiguration.class, CorePersistenceConfiguration.class, WorkerSchemaRuntimeConfiguration.class,
                         RunWorkerQueueRepositoryImpl.class, WorkerRegistryRepositoryImpl.class,
+                        WorkerWriterFenceHealthIndicator.class,
                         SecurityConfig.class, OidcAuthConfig.class, AuthService.class, ApiKeyService.class,
                         OidcUserResolver.class, AuthorizationService.class, BenchGatePolicyService.class,
                         GlobalExceptionHandler.class, ApiResponseBodyAdvice.class,
