@@ -14,8 +14,8 @@ import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
-import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
+import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 
@@ -737,18 +737,16 @@ class FailureSnapshotGitServiceTest {
     }
 
     private FailureSnapshotGitService service(ProcessExecutionPort process, ScmGitAuthService auth, String template) {
-        SettingsService settings = Mockito.mock(SettingsService.class);
-        SettingsService.RuntimeSettings runtime = Mockito.mock(SettingsService.RuntimeSettings.class);
-        when(settings.getRuntimeSettings()).thenReturn(runtime);
-        when(runtime.localGitUsername()).thenReturn("runtime bot");
-        when(runtime.localGitEmail()).thenReturn("bot@example.com");
+        RunGitIdentitySettings settings = Mockito.mock(RunGitIdentitySettings.class);
+        when(settings.runtimeGitIdentity())
+                .thenReturn(new RunGitIdentitySettings.Identity("runtime bot", "bot@example.com"));
         RunGitCommandRunner runner = new RunGitCommandRunner(process, gitProperties(30));
         ProjectPublicationTemplateService templates = Mockito.mock(ProjectPublicationTemplateService.class);
         ProjectPublicationTemplatesResult values = Mockito.mock(ProjectPublicationTemplatesResult.class);
         when(values.failureSnapshotCommitMessageTemplate()).thenReturn(template);
         when(templates.resolveEffectiveTemplates(Mockito.nullable(UUID.class))).thenReturn(values);
         return new FailureSnapshotGitService(runner, settings,
-                Mockito.mock(ProjectRepository.class), Mockito.mock(ScmProviderConfigService.class), auth,
+                Mockito.mock(ProjectRepository.class), Mockito.mock(ScmProviderConfigReader.class), auth,
                 templates, new InstructionTemplateRenderer(),
                 new StepContextResolver(Mockito.mock(ExecutionNodeExecutionRepository.class), new ObjectMapper()));
     }

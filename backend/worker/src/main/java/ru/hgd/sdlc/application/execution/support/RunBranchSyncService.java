@@ -3,8 +3,8 @@ package ru.hgd.sdlc.application.execution.support;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
-import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
+import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.TextUtil;
@@ -19,14 +19,14 @@ import java.util.Optional;
 @Service
 public class RunBranchSyncService extends RunGitReviewRefs {
     private final RunWorkspacePaths runWorkspacePaths;
-    private final SettingsService settingsService;
+    private final RunGitIdentitySettings gitIdentitySettings;
 
     public RunBranchSyncService(RunGitCommandRunner gitCommandRunner, RunWorkspacePaths runWorkspacePaths,
-            SettingsService settingsService, ProjectRepository projectRepository,
-            ScmProviderConfigService scmProviderConfigService, ScmGitAuthService scmGitAuthService) {
-        super(gitCommandRunner, runWorkspacePaths, projectRepository, scmProviderConfigService::getRequired, scmGitAuthService);
+            RunGitIdentitySettings gitIdentitySettings, ProjectRepository projectRepository,
+            ScmProviderConfigReader scmProviderConfigReader, ScmGitAuthService scmGitAuthService) {
+        super(gitCommandRunner, runWorkspacePaths, projectRepository, scmProviderConfigReader::getRequired, scmGitAuthService);
         this.runWorkspacePaths = runWorkspacePaths;
-        this.settingsService = settingsService;
+        this.gitIdentitySettings = gitIdentitySettings;
     }
 
     public void ensureOnWorkBranch(RunEntity run, RunRepositoryWorkspace repository) {
@@ -43,9 +43,9 @@ public class RunBranchSyncService extends RunGitReviewRefs {
     }
 
     private void configureLocalGitIdentity(RunEntity run, Path root) {
-        SettingsService.RuntimeSettings settings = settingsService.getRuntimeSettings();
-        String localUser = TextUtil.trimToNull(settings.localGitUsername());
-        String localEmail = TextUtil.trimToNull(settings.localGitEmail());
+        var identity = gitIdentitySettings.runtimeGitIdentity();
+        String localUser = TextUtil.trimToNull(identity.username());
+        String localEmail = TextUtil.trimToNull(identity.email());
         if (localUser == null || localEmail == null) {
             throw new BranchSyncException("identity", "LOCAL_AUTH_INVALID", "Runtime local git identity is empty");
         }

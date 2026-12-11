@@ -7,6 +7,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 import ru.hgd.sdlc.adapters.persistence.execution.FailureSnapshotRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateDispatchRecoveryRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.externalgate.OwnedExternalGateCallbackRepositoryImpl;
+import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeStatusService;
@@ -16,24 +17,34 @@ import ru.hgd.sdlc.application.execution.AuditTxService;
 import ru.hgd.sdlc.application.execution.NodeExecutionTxService;
 import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
+import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationTxService;
+import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
+import ru.hgd.sdlc.application.execution.service.FailureSnapshotTxService;
+import ru.hgd.sdlc.application.execution.service.InstructionTemplateRenderer;
 import ru.hgd.sdlc.application.execution.service.OwnedAcpProcessState;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStartupRecovery;
 import ru.hgd.sdlc.application.execution.service.OwnedRunStopService;
 import ru.hgd.sdlc.application.execution.service.RunGitReviewCore;
+import ru.hgd.sdlc.application.execution.service.RunPublishService;
 import ru.hgd.sdlc.application.execution.service.RunWorkerApplicationService;
+import ru.hgd.sdlc.application.execution.service.StepContextResolver;
 import ru.hgd.sdlc.application.execution.service.WorkerRegistrationSession;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
+import ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService;
+import ru.hgd.sdlc.application.execution.support.FailureSnapshotGitService;
 import ru.hgd.sdlc.application.execution.support.ProducedArtifactPaths;
 import ru.hgd.sdlc.application.execution.support.ProjectWorkspacePathResolver;
 import ru.hgd.sdlc.application.execution.support.RepositoryRulesBootstrapSection;
+import ru.hgd.sdlc.application.execution.support.RunBranchSyncService;
 import ru.hgd.sdlc.application.execution.support.RunRepositoryWorkspaceService;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.WorkBranchService;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.externalgate.service.ExternalGateDispatchRecovery;
+import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.settings.AcpCapacityLimits;
 import ru.hgd.sdlc.application.settings.AgentTemplateLoader;
 import ru.hgd.sdlc.application.settings.AgentWorkspaceSettings;
@@ -51,6 +62,9 @@ import ru.hgd.sdlc.bootstrap.WorkerOwnedDispatchConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerProcessConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerRuntimeTimersConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerSettingsConfiguration;
+import ru.hgd.sdlc.domain.settings.SystemSetting;
+
+import java.util.stream.Collectors;
 
 @Configuration(proxyBeanMethods = false)
 @EnableScheduling
@@ -74,8 +88,18 @@ import ru.hgd.sdlc.bootstrap.WorkerSettingsConfiguration;
         WorkerOwnedDispatchConfiguration.class,
         WorkerRuntimeTimersConfiguration.class,
         FailureSnapshotRepositoryImpl.class,
+        FailureSnapshotService.class,
+        FailureSnapshotTxService.class,
+        FailureSnapshotGitService.class,
         DebugContinuationTxService.class,
         PublishPipelineTxService.class,
+        RunPublishService.class,
+        RunBranchSyncService.class,
+        DebugWorkerEpochService.class,
+        StepContextResolver.class,
+        InstructionTemplateRenderer.class,
+        ProjectPublicationTemplateService.class,
+        ProjectPublicationTemplatesRepositoryImpl.class,
         WebhookPersistenceConfiguration.class,
         AfterCommitHookDispatcher.class,
         HookDispatchService.class,
@@ -114,6 +138,17 @@ public class WorkerModuleConfiguration {
             public String getRuntimeAgentLaunchCommand(String codingAgent) {
                 return agents.getRuntimeAgentLaunchCommand(codingAgent);
             }
+        };
+    }
+
+    @Bean
+    RunGitIdentitySettings runGitIdentitySettings(SettingsRepository settings, SettingsNormalizer normalizer) {
+        return () -> {
+            var values = settings.findAll().stream()
+                    .collect(Collectors.toMap(SystemSetting::getSettingKey, SystemSetting::getSettingValue));
+            return new RunGitIdentitySettings.Identity(
+                    normalizer.normalizeLocalGitUsername(values.get(RunGitIdentitySettings.USERNAME_KEY)),
+                    normalizer.normalizeLocalGitEmail(values.get(RunGitIdentitySettings.EMAIL_KEY)));
         };
     }
 

@@ -26,7 +26,7 @@ import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
 import ru.hgd.sdlc.application.execution.support.WorkspaceFs;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
-import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.publication.port.out.PrCoordinates;
@@ -74,7 +74,7 @@ public class RunPublishService {
     private final ObjectMapper objectMapper;
     private final InstructionTemplateRenderer templateRenderer;
     private final AcpProcessLifecyclePort acpProcessLifecyclePort;
-    private final ScmProviderConfigService scmProviderConfigService;
+    private final ScmProviderConfigReader scmProviderConfigReader;
     private final RunWorkflowLockService runWorkflowLockService;
     private RunWorkerQueueRepository workerQueue;
     private ru.hgd.sdlc.application.execution.support.DebugWorkerEpochService workerEpochs;
@@ -104,7 +104,7 @@ public class RunPublishService {
             ObjectMapper objectMapper,
             InstructionTemplateRenderer templateRenderer,
             AcpProcessLifecyclePort acpProcessLifecyclePort,
-            ScmProviderConfigService scmProviderConfigService,
+            ScmProviderConfigReader scmProviderConfigReader,
             RunWorkflowLockService runWorkflowLockService
     ) {
         this.runRepository = runRepository;
@@ -125,7 +125,7 @@ public class RunPublishService {
         this.objectMapper = objectMapper;
         this.templateRenderer = templateRenderer;
         this.acpProcessLifecyclePort = acpProcessLifecyclePort;
-        this.scmProviderConfigService = scmProviderConfigService;
+        this.scmProviderConfigReader = scmProviderConfigReader;
         this.runWorkflowLockService = runWorkflowLockService;
     }
 
@@ -1030,7 +1030,7 @@ public class RunPublishService {
                     "SCM provider must be selected for project before creating a pull request"
             );
         }
-        return scmProviderConfigService.getRequired(project.getScmProviderId());
+        return scmProviderConfigReader.getRequired(project.getScmProviderId());
     }
 
     private CommandResult runGitOrThrow(RunEntity run, String opName, List<String> command, String step) {

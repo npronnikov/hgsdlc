@@ -13,8 +13,8 @@ import ru.hgd.sdlc.application.execution.port.out.ExecutionRunRepository;
 import ru.hgd.sdlc.application.execution.result.CommandResult;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
-import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
+import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
@@ -103,12 +103,9 @@ class RunBranchSyncServiceTest {
         RunEntity run = RunEntity.builder().id(runId).workspaceRoot(runRoot.toString()).build();
         RunRepositoryWorkspace repository = new RunRepositoryWorkspace(
                 runId, "main", repositoryRoot, null, "main", "run/test", null);
-        SettingsService settings = Mockito.mock(SettingsService.class);
-        SettingsService.RuntimeSettings runtime = Mockito.mock(SettingsService.RuntimeSettings.class);
-        Mockito.when(settings.getRuntimeSettings()).thenReturn(runtime);
-        Mockito.when(settings.getAiTimeoutSeconds()).thenReturn(10);
-        Mockito.when(runtime.localGitUsername()).thenReturn("technical");
-        Mockito.when(runtime.localGitEmail()).thenReturn("technical@example.com");
+        RunGitIdentitySettings settings = Mockito.mock(RunGitIdentitySettings.class);
+        Mockito.when(settings.runtimeGitIdentity())
+                .thenReturn(new RunGitIdentitySettings.Identity("technical", "technical@example.com"));
         ExecutionRunRepository runs = Mockito.mock(ExecutionRunRepository.class);
         Mockito.when(runs.findById(runId)).thenReturn(Optional.of(run));
         RunWorkspacePaths paths = Mockito.mock(RunWorkspacePaths.class);
@@ -117,7 +114,7 @@ class RunBranchSyncServiceTest {
         RunBranchSyncService service = new RunBranchSyncService(
                 new RunGitCommandRunner(new DefaultProcessExecutionAdapter(runs), gitProperties(10)),
                 paths, settings, Mockito.mock(ProjectRepository.class),
-                Mockito.mock(ScmProviderConfigService.class), new ScmGitAuthService());
+                Mockito.mock(ScmProviderConfigReader.class), new ScmGitAuthService());
 
         service.configureLocalGitIdentity(run, repository);
         Files.writeString(repositoryRoot.resolve("README.md"), "takeover change\n");
@@ -345,9 +342,9 @@ class RunBranchSyncServiceTest {
 
         RunGitCommandRunner gitCommandRunner = Mockito.mock(RunGitCommandRunner.class);
         RunWorkspacePaths runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
-        SettingsService settingsService = Mockito.mock(SettingsService.class);
+        RunGitIdentitySettings settingsService = Mockito.mock(RunGitIdentitySettings.class);
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
-        ScmProviderConfigService scmProviderConfigService = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderConfigReader scmProviderConfigService = Mockito.mock(ScmProviderConfigReader.class);
         Mockito.when(runWorkspacePaths.resolveRunWorkspaceRoot(run)).thenReturn(Path.of("/workspace"));
         Mockito.when(runWorkspacePaths.resolveRunScopeRoot(Path.of("/workspace"))).thenReturn(Path.of("/workspace"));
         Mockito.when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
@@ -393,7 +390,7 @@ class RunBranchSyncServiceTest {
                 repository.workBranch()
         )));
         Assertions.assertFalse(command.contains("--force"), "regular run must push without --force: " + command);
-        Mockito.verify(settingsService, Mockito.never()).getRuntimeSettings();
+        Mockito.verify(settingsService, Mockito.never()).runtimeGitIdentity();
     }
 
     @Test
@@ -431,9 +428,9 @@ class RunBranchSyncServiceTest {
         RunBranchSyncService service = new RunBranchSyncService(
                 gitCommandRunner,
                 runWorkspacePaths,
-                Mockito.mock(SettingsService.class),
+                Mockito.mock(RunGitIdentitySettings.class),
                 Mockito.mock(ProjectRepository.class),
-                Mockito.mock(ScmProviderConfigService.class),
+                Mockito.mock(ScmProviderConfigReader.class),
                 new ScmGitAuthService()
         );
 
@@ -459,9 +456,9 @@ class RunBranchSyncServiceTest {
         return new RunBranchSyncService(
                 gitCommandRunner,
                 runWorkspacePaths,
-                Mockito.mock(SettingsService.class),
+                Mockito.mock(RunGitIdentitySettings.class),
                 Mockito.mock(ProjectRepository.class),
-                Mockito.mock(ScmProviderConfigService.class),
+                Mockito.mock(ScmProviderConfigReader.class),
                 new ScmGitAuthService()
         );
     }

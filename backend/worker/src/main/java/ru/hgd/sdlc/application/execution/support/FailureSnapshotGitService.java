@@ -9,8 +9,8 @@ import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort.ProcessCancelledException;
 import ru.hgd.sdlc.application.settings.ScmGitAuthService;
-import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
+import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.settings.ScmProviderConfig;
@@ -44,9 +44,9 @@ public class FailureSnapshotGitService {
     private static final int REMOTE_TIMEOUT_SECONDS = 60;
 
     private final RunGitCommandRunner gitCommandRunner;
-    private final SettingsService settingsService;
+    private final RunGitIdentitySettings gitIdentitySettings;
     private final ProjectRepository projectRepository;
-    private final ScmProviderConfigService scmProviderConfigService;
+    private final ScmProviderConfigReader scmProviderConfigReader;
     private final ScmGitAuthService scmGitAuthService;
     private final ProjectPublicationTemplateService projectPublicationTemplateService;
     private final InstructionTemplateRenderer templateRenderer;
@@ -618,7 +618,7 @@ public class FailureSnapshotGitService {
             if (run.getProjectId() != null) {
                 provider = projectRepository.findById(run.getProjectId())
                         .map(Project::getScmProviderId)
-                        .map(scmProviderConfigService::getRequired)
+                        .map(scmProviderConfigReader::getRequired)
                         .orElse(null);
             }
             List<String> authenticated = new ArrayList<>(
@@ -639,9 +639,9 @@ public class FailureSnapshotGitService {
     }
 
     private Map<String, String> commitEnvironment() {
-        SettingsService.RuntimeSettings runtime = settingsService.getRuntimeSettings();
-        String name = runtime == null ? null : TextUtil.trimToNull(runtime.localGitUsername());
-        String email = runtime == null ? null : TextUtil.trimToNull(runtime.localGitEmail());
+        var runtime = gitIdentitySettings.runtimeGitIdentity();
+        String name = runtime == null ? null : TextUtil.trimToNull(runtime.username());
+        String email = runtime == null ? null : TextUtil.trimToNull(runtime.email());
         if (name == null || email == null) {
             throw failure("FAILURE_SNAPSHOT_IDENTITY_MISSING");
         }

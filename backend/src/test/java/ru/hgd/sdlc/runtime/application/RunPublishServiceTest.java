@@ -28,7 +28,7 @@ import ru.hgd.sdlc.application.project.ProjectPublicationTemplateService;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
-import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
 import ru.hgd.sdlc.application.shared.port.out.ProcessExecutionPort;
 import ru.hgd.sdlc.application.publication.port.out.ScmPrService;
 import ru.hgd.sdlc.application.publication.port.out.PrResult;
@@ -121,7 +121,7 @@ class RunPublishServiceTest {
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
-        ScmProviderConfigService providerService = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderConfigReader providerService = Mockito.mock(ScmProviderConfigReader.class);
         ScmProviderConfig provider = new ScmProviderConfig();
         provider.setUsername("bot");
         provider.setApiToken("token-1");
@@ -190,7 +190,7 @@ class RunPublishServiceTest {
         ProjectRepository projectRepository = Mockito.mock(ProjectRepository.class);
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
-        ScmProviderConfigService providerService = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderConfigReader providerService = Mockito.mock(ScmProviderConfigReader.class);
         ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort acpProcessLifecyclePort =
                 Mockito.mock(ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort.class);
 
@@ -429,7 +429,7 @@ class RunPublishServiceTest {
         PublishPipelineTxService publishPipelineTxService = Mockito.mock(PublishPipelineTxService.class);
         ProcessExecutionPort processExecutionPort = Mockito.mock(ProcessExecutionPort.class);
         GitOperationProperties gitOperationProperties = gitProperties(30);
-        ScmProviderConfigService providerService = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderConfigReader providerService = Mockito.mock(ScmProviderConfigReader.class);
         ScmProviderConfig provider = new ScmProviderConfig();
         provider.setId(providerId);
         provider.setUsername("provider-user");
@@ -1135,7 +1135,7 @@ class RunPublishServiceTest {
             RunRepositoryWorkspaceService runRepositoryWorkspaceService,
             RunRepositoryRepository runRepositoryRepository
     ) {
-        ScmProviderConfigService providerService = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderConfigReader providerService = Mockito.mock(ScmProviderConfigReader.class);
         ScmProviderConfig provider = new ScmProviderConfig();
         provider.setUsername("bot");
         provider.setApiToken("token-1");
@@ -1174,7 +1174,7 @@ class RunPublishServiceTest {
             RunBranchSyncService runBranchSyncService,
             RunRepositoryWorkspaceService runRepositoryWorkspaceService,
             RunRepositoryRepository runRepositoryRepository,
-            ScmProviderConfigService providerService
+            ScmProviderConfigReader providerService
     ) {
         return newService(
                 runRepository,
@@ -1211,7 +1211,7 @@ class RunPublishServiceTest {
             RunBranchSyncService runBranchSyncService,
             RunRepositoryWorkspaceService runRepositoryWorkspaceService,
             RunRepositoryRepository runRepositoryRepository,
-            ScmProviderConfigService providerService,
+            ScmProviderConfigReader providerService,
             ru.hgd.sdlc.application.execution.port.out.AcpProcessLifecyclePort acpProcessLifecyclePort
     ) {
         return new RunPublishService(

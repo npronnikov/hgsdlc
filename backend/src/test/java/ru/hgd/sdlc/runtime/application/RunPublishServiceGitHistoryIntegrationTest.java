@@ -20,7 +20,7 @@ import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.result.ProjectPublicationTemplatesResult;
 import ru.hgd.sdlc.application.publication.port.out.*;
 import ru.hgd.sdlc.application.execution.config.GitOperationProperties;
-import ru.hgd.sdlc.application.settings.ScmProviderConfigService;
+import ru.hgd.sdlc.application.settings.ScmProviderConfigReader;
 import ru.hgd.sdlc.domain.execution.*;
 import ru.hgd.sdlc.domain.project.Project;
 import ru.hgd.sdlc.domain.project.GateCommitIdentityMode;
@@ -398,7 +398,7 @@ class RunPublishServiceGitHistoryIntegrationTest {
         Mockito.when(projects.findById(projectId)).thenReturn(Optional.of(project));
         ScmProviderConfig provider = new ScmProviderConfig();
         provider.setUsername("bot"); provider.setApiToken("token");
-        ScmProviderConfigService configs = Mockito.mock(ScmProviderConfigService.class);
+        ScmProviderConfigReader configs = Mockito.mock(ScmProviderConfigReader.class);
         Mockito.when(configs.getRequired(Mockito.any())).thenReturn(provider);
         ScmProviderRegistry registry = Mockito.mock(ScmProviderRegistry.class);
         Mockito.when(registry.normalizeScmProvider(Mockito.any())).thenReturn("GITHUB");

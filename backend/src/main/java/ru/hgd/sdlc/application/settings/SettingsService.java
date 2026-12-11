@@ -4,6 +4,7 @@ import org.springframework.stereotype.Service;
 
 import lombok.RequiredArgsConstructor;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
+import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
 import ru.hgd.sdlc.application.settings.command.UpdateCatalogSettingsCommand;
 import ru.hgd.sdlc.application.settings.command.UpdateRuntimeSettingsCommand;
@@ -24,7 +25,7 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class SettingsService implements SettingsQueryUseCase, SettingsCommandUseCase, WorkspaceRootProvider,
-        GateConversationTimeoutSettings, AcpProcessSettings {
+        GateConversationTimeoutSettings, AcpProcessSettings, RunGitIdentitySettings {
 
     public static final String WORKSPACE_ROOT_KEY = "runtime.workspace_root";
     public static final String CODING_AGENT_KEY = AgentWorkspaceSettings.CODING_AGENT_KEY;
@@ -61,8 +62,8 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
     public static final String CATALOG_GIT_CERTIFICATE = "catalog.git.certificate";
     public static final String CATALOG_GIT_CERTIFICATE_KEY = "catalog.git.certificate_key";
     public static final String CATALOG_SCM_PROVIDER_ID_KEY = "catalog.scm.provider_id";
-    public static final String GIT_LOCAL_IDENTITY_NAME_KEY = "git.local_identity.name";
-    public static final String GIT_LOCAL_IDENTITY_EMAIL_KEY = "git.local_identity.email";
+    public static final String GIT_LOCAL_IDENTITY_NAME_KEY = RunGitIdentitySettings.USERNAME_KEY;
+    public static final String GIT_LOCAL_IDENTITY_EMAIL_KEY = RunGitIdentitySettings.EMAIL_KEY;
 
     public static final String DEFAULT_LOCAL_GIT_USERNAME = SettingsNormalizer.DEFAULT_LOCAL_GIT_USERNAME;
     public static final String DEFAULT_LOCAL_GIT_EMAIL = SettingsNormalizer.DEFAULT_LOCAL_GIT_EMAIL;
@@ -149,6 +150,12 @@ public class SettingsService implements SettingsQueryUseCase, SettingsCommandUse
 
     public RuntimeSettings getRuntimeSettings() {
         return runtimeSettingsAssembler.getRuntimeSettings();
+    }
+
+    @Override
+    public RunGitIdentitySettings.Identity runtimeGitIdentity() {
+        var runtime = getRuntimeSettings();
+        return new RunGitIdentitySettings.Identity(runtime.localGitUsername(), runtime.localGitEmail());
     }
 
     @Override
