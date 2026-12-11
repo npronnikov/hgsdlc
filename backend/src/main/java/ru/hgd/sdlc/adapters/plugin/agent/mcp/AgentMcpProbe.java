@@ -11,6 +11,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 public interface AgentMcpProbe {
@@ -20,6 +22,7 @@ public interface AgentMcpProbe {
     /** One temporary agent workspace and deadline per click. */
     final class Request implements AutoCloseable {
         private static final int OUTPUT_LIMIT = 65536;
+        private final UUID contextId = UUID.randomUUID();
         private final String agent;
         private final String serverName;
         private final String launchCommand;
@@ -56,6 +59,8 @@ public interface AgentMcpProbe {
             this.launcher = launcher;
         }
 
+        UUID contextId() { return contextId; }
+        boolean loginShell() { return loginShell; }
         public boolean administrator() { return administrator; }
         public boolean approveForThisCheck() { return approveForThisCheck; }
         public String agent() { return agent; }
@@ -74,11 +79,24 @@ public interface AgentMcpProbe {
         AcpProcessLauncher.StartedAcpProcess startAcp(Map<String, String> env) throws TimeoutException {
             String command = AcpProcessLauncher.appendCliArgs(launchCommand, cliArgs);
             return launcher.start(agent, workspace, command, remaining(),
-                    () -> McpDiagnosticShell.prepare(command, agent, workspace, env, loginShell), this::recordProcessFailure);
+                    () -> McpDiagnosticShell.prepare(command, agent, workspace, env, loginShell, contextId), this::recordProcessFailure);
         }
 
         void stopAcp(AcpProcessLauncher.StartedAcpProcess process) {
             launcher.stop(process);
+        }
+
+        void runProfileLookup(ProcessBuilder builder) throws IOException, InterruptedException, TimeoutException {
+            Process process = AcpProcessLauncher.startProcess(builder);
+            try {
+                process.getOutputStream().close();
+                if (!process.waitFor(remaining().toNanos(), TimeUnit.NANOSECONDS)) {
+                    throw new TimeoutException("Agent profile lookup timed out");
+                }
+                if (process.exitValue() != 0) throw new IOException("Agent profile lookup failed");
+            } finally {
+                if (process.isAlive()) launcher.stopProcessTree(process);
+            }
         }
 
         public synchronized Process start(List<String> command, Map<String, String> overrides) throws IOException {
@@ -86,7 +104,7 @@ public interface AgentMcpProbe {
             var env = new HashMap<>(environment);
             env.putAll(overrides);
             String argv = AcpProcessLauncher.appendCliArgs("exec", command);
-            Process process = AcpProcessLauncher.startProcess(McpDiagnosticShell.prepare(argv, agent, workspace, env, loginShell));
+            Process process = AcpProcessLauncher.startProcess(McpDiagnosticShell.prepare(argv, agent, workspace, env, loginShell, contextId));
             processes.add(new NativeMcpProcess(process));
             return process;
         }

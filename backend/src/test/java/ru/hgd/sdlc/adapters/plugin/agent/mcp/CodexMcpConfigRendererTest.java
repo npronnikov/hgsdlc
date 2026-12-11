@@ -80,7 +80,8 @@ class CodexMcpConfigRendererTest {
 
         String toml = rendered.filesToWrite().get(Path.of(".codex-home/config.toml"));
         Assertions.assertTrue(toml.contains("[mcp_servers.github.env]"));
-        Assertions.assertFalse(toml.contains("GITHUB_TOKEN"));
+        Assertions.assertTrue(toml.contains("env_vars = [\"GITHUB_TOKEN\"]"));
+        Assertions.assertFalse(toml.contains("\"GITHUB_TOKEN\" ="));
         Assertions.assertTrue(toml.contains("\"MODE\" = \"readonly\""));
         var files = new McpWorkspaceMaterializer(objectMapper, List.of(renderer));
         var diagnostic = new McpDiagnosticWorkspace(objectMapper, files, List.of(renderer))

@@ -23,6 +23,7 @@ final class AgentMcpJson {
         ObjectNode server = objectMapper.createObjectNode();
         if (setting.transport() == McpTransport.HTTP) {
             JsonNode connection = setting.config().path("connection");
+            server.put("type", "http");
             server.put("url", connection.path("url").asText());
             appendCustomConnectionFields(server, connection);
             ObjectNode headers = httpHeaders(objectMapper, setting.config());
@@ -87,12 +88,23 @@ final class AgentMcpJson {
         return env;
     }
 
+    static ObjectNode plainBearerHeaders(ObjectMapper objectMapper, JsonNode config) {
+        ObjectNode headers = objectMapper.createObjectNode();
+        JsonNode auth = config.at("/connection/auth");
+        JsonNode token = auth.path("token");
+        if ("BEARER".equalsIgnoreCase(auth.path("type").asText())
+                && "PLAIN".equalsIgnoreCase(token.path("kind").asText()) && token.hasNonNull("value")) {
+            headers.put("Authorization", "Bearer " + token.path("value").asText());
+        }
+        return headers;
+    }
+
     static ObjectNode httpHeaders(ObjectMapper objectMapper, JsonNode config) {
         return httpHeaders(objectMapper, config, name -> "${" + name + "}");
     }
 
     static ObjectNode httpHeaders(ObjectMapper objectMapper, JsonNode config, UnaryOperator<String> envRef) {
-        ObjectNode headers = objectMapper.createObjectNode();
+        ObjectNode headers = plainBearerHeaders(objectMapper, config);
         JsonNode auth = config.path("connection").path("auth");
         if ("BEARER".equalsIgnoreCase(auth.path("type").asText()) && isSecret(auth.path("token"))) {
             headers.put("Authorization", "Bearer " + envRef.apply(McpEnvironmentNameUtil.bearerTokenName(

@@ -18,20 +18,19 @@ class ClaudeMcpConfigRendererTest {
     private final ClaudeMcpConfigRenderer renderer = new ClaudeMcpConfigRenderer();
 
     @Test
-    void runAndDiagnosticKeepTheirRespectiveRemoteTransportFormats(@TempDir Path workspace) throws Exception {
+    void runAndDiagnosticUseClaudeHttpTransport(@TempDir Path workspace) throws Exception {
         ObjectMapper mapper = new ObjectMapper();
         var http = new McpRunSnapshot.Setting(McpTransport.HTTP, mapper.readTree("""
-                {"connection":{"type":"HTTP","url":"https://example.test/mcp"}}
+                {"connection":{"type":"REMOTE_ENDPOINT","url":"https://example.test/mcp"}}
                 """), List.of());
         var rendered = renderer.render(new AgentMcpConfigRenderer.RenderRequest("claude", Path.of("/work"),
                 Path.of("/work"), Map.of("remote", http), List.of("remote")));
 
         var config = mapper.readTree(rendered.filesToWrite().values().iterator().next());
-        Assertions.assertTrue(config.at("/mcpServers/remote/type").isMissingNode());
+        Assertions.assertEquals("http", config.at("/mcpServers/remote/type").asText());
         var root = new McpWorkspaceMaterializer(mapper, List.of(renderer));
         var diagnostic = new McpDiagnosticWorkspace(mapper, root, List.of(renderer)).materialize("claude", workspace, "remote", http);
-        config = mapper.readTree(diagnostic.filesToWrite().values().iterator().next());
-        Assertions.assertEquals("http", config.at("/mcpServers/remote/type").asText());
+        Assertions.assertEquals(rendered.filesToWrite(), diagnostic.filesToWrite());
     }
 
     @Test

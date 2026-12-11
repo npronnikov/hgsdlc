@@ -14,6 +14,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeoutException;
 
 @Component
 public class GigacodeMcpDiagnostics implements AgentMcpProbe {
@@ -33,12 +34,13 @@ public class GigacodeMcpDiagnostics implements AgentMcpProbe {
         return QwenMcpDiagnostics.diagnoseWorkspace(request, isolatedEnvironment(request), json);
     }
 
-    private Map<String, String> isolatedEnvironment(Request request) throws IOException {
+    private Map<String, String> isolatedEnvironment(Request request) throws IOException, InterruptedException, TimeoutException {
         var environment = new HashMap<>(request.environment());
-        String userHome = environment.getOrDefault("HOME", System.getenv().getOrDefault("HOME", System.getProperty("user.home")));
+        var paths = McpDiagnosticShell.settingsPathEnvironment(request);
+        String userHome = paths.getOrDefault("HOME", System.getProperty("user.home"));
         String fallback = Path.of(userHome, ".gigacode").toString();
-        String qwenHome = environment.getOrDefault("QWEN_HOME", System.getenv("QWEN_HOME"));
-        String gigaHome = environment.getOrDefault("GIGACODE_HOME", System.getenv("GIGACODE_HOME"));
+        String qwenHome = paths.get("QWEN_HOME");
+        String gigaHome = paths.get("GIGACODE_HOME");
         Path original = request.workspace().resolve(gigaHome != null && !gigaHome.isBlank() ? gigaHome
                 : qwenHome != null && !qwenHome.isBlank() ? qwenHome : fallback);
         Path isolated = Files.createTempDirectory(request.workspace(), ".gigacode-diagnostic-");
@@ -67,7 +69,8 @@ public class GigacodeMcpDiagnostics implements AgentMcpProbe {
                 }
             }
         }
-        environment.put("QWEN_CODE_MCP_APPROVALS_PATH", snapshotApprovals(request, original, isolated).toString());
+        Path approvals = snapshotApprovals(request, original, isolated, paths.get("QWEN_CODE_MCP_APPROVALS_PATH"));
+        environment.put("QWEN_CODE_MCP_APPROVALS_PATH", approvals.toString());
         environment.put("GIGACODE_HOME", isolated.toString());
         environment.put("QWEN_HOME", isolated.toString());
         environment.put("GIGACODE_RUNTIME_DIR", isolated.toString());
@@ -77,9 +80,7 @@ public class GigacodeMcpDiagnostics implements AgentMcpProbe {
 
     // The vendor keys decisions by workspace and server and checks the configuration hash on read.
     // Writing new approvals into this snapshot keeps the operator's store untouched.
-    private Path snapshotApprovals(Request request, Path original, Path isolated) throws IOException {
-        String override = request.environment().getOrDefault("QWEN_CODE_MCP_APPROVALS_PATH",
-                System.getenv("QWEN_CODE_MCP_APPROVALS_PATH"));
+    private Path snapshotApprovals(Request request, Path original, Path isolated, String override) throws IOException {
         Path approvals = override == null || override.isBlank() ? original.resolve("mcpApprovals.json")
                 : request.workspace().resolve(override);
         Path snapshot = isolated.resolve("mcpApprovals.json");

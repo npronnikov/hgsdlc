@@ -13,13 +13,16 @@ import ru.hgd.sdlc.application.catalog.workflow.result.FlowModel;
 import ru.hgd.sdlc.application.catalog.workflow.result.NodeModel;
 import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
+import ru.hgd.sdlc.domain.shared.ValidationException;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 class McpWorkspaceMaterializerTest {
     private final ObjectMapper objectMapper = new ObjectMapper().registerModule(new JavaTimeModule());
@@ -281,6 +284,37 @@ class McpWorkspaceMaterializerTest {
         String settingsJson = Files.readString(tempDir.resolve(".qwen/settings.json"));
         Assertions.assertTrue(settingsJson.contains("${MCP_SECRET_00000000000000000000000000000001}"));
         Assertions.assertTrue(settingsJson.contains("${MCP_SECRET_00000000000000000000000000000002}"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void codexSharesAnEnvironmentNameOnlyForMatchingSecretValues(boolean sameValue) throws Exception {
+        var refs = List.of("docs", "tickets");
+        var settings = new LinkedHashMap<String, McpRunSnapshot.Setting>();
+        for (String ref : refs) {
+            var config = objectMapper.createObjectNode();
+            config.putObject("connection").put("type", "LOCAL_COMMAND").put("command", "example");
+            config.putArray("environment").addObject().put("name", "API_TOKEN").putObject("value")
+                    .put("kind", "SECRET").put("secret_id", UUID.randomUUID().toString());
+            settings.put(ref, new McpRunSnapshot.Setting(McpTransport.STDIO, config, List.of("API_TOKEN")));
+        }
+        var snapshot = new McpRunSnapshot(1, null, settings,
+                Map.of("ai", new McpRunSnapshot.NodeBinding(refs, refs, List.of())), List.of());
+        var run = RunEntity.builder().mcpSnapshotJson(objectMapper.writeValueAsString(snapshot)).build();
+        var materializer = new McpWorkspaceMaterializer(objectMapper, List.of(new CodexMcpConfigRenderer()),
+                id -> Optional.of(sameValue ? "shared" : "fixture-" + id));
+        var flow = FlowModel.builder().codingAgent("codex").build();
+        var node = NodeModel.builder().id("ai").type("ai").build();
+        if (sameValue) {
+            var rendered = materializer.materialize(run, flow, node, tempDir, tempDir);
+            Assertions.assertEquals(Map.of("API_TOKEN", "shared"), rendered.environment());
+        } else {
+            var error = Assertions.assertThrows(ValidationException.class,
+                    () -> materializer.materialize(run, flow, node, tempDir, tempDir));
+            Assertions.assertTrue(error.getMessage().contains("API_TOKEN"));
+            Assertions.assertFalse(error.getMessage().contains("fixture-"));
+            Assertions.assertFalse(Files.exists(tempDir.resolve(".codex-home/config.toml")));
+        }
     }
 
     @Test

@@ -166,12 +166,13 @@ public class QwenMcpDiagnostics implements AgentMcpProbe {
         return null;
     }
 
-    private Map<String, String> isolatedEnvironment(Request request) throws IOException {
+    private Map<String, String> isolatedEnvironment(Request request) throws IOException, InterruptedException, TimeoutException {
         var environment = new HashMap<>(request.environment());
-        String configuredHome = environment.getOrDefault("QWEN_HOME", System.getenv("QWEN_HOME"));
-        Path originalHome = configuredHome == null || configuredHome.isBlank()
-                ? Path.of(environment.getOrDefault("HOME", System.getProperty("user.home")), ".qwen")
-                : Path.of(configuredHome);
+        var paths = McpDiagnosticShell.settingsPathEnvironment(request);
+        String configuredHome = paths.get("QWEN_HOME");
+        Path originalHome = request.workspace().resolve(configuredHome == null || configuredHome.isBlank()
+                ? Path.of(paths.getOrDefault("HOME", System.getProperty("user.home")), ".qwen")
+                : Path.of(configuredHome));
         Path userHome = Files.createTempDirectory(request.workspace(), ".qwen-diagnostic-");
         Path home = Files.createDirectory(userHome.resolve(".qwen"));
         Path sourceSettings = originalHome.resolve("settings.json");

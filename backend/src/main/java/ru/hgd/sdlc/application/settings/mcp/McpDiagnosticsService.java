@@ -15,6 +15,7 @@ import ru.hgd.sdlc.domain.settings.mcp.McpTransport;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
+import java.net.URI;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -73,12 +74,17 @@ public class McpDiagnosticsService {
                     bindSecret(environment, entry.path("name").asText(), entry.path("value"), server);
                 }
             } else {
+                McpServerSettingEntity credentialSource = server;
+                if (server != null && !inherited) {
+                    var storedUrl = mapper.readTree(server.getConfigJson()).at("/connection/url").asText();
+                    if (!sameHttpOrigin(storedUrl, config.at("/connection/url").asText())) credentialSource = null;
+                }
                 JsonNode token = renderedConfig.at("/connection/auth/token");
-                bindSecret(environment, McpEnvironmentNameUtil.bearerTokenName(token, canonicalName), token, server);
+                bindSecret(environment, McpEnvironmentNameUtil.bearerTokenName(token, canonicalName), token, credentialSource);
                 for (JsonNode entry : renderedConfig.path("headers")) {
                     String header = entry.path("name").asText();
                     JsonNode value = entry.path("value");
-                    bindSecret(environment, McpEnvironmentNameUtil.headerSecretName(value, canonicalName, header), value, server);
+                    bindSecret(environment, McpEnvironmentNameUtil.headerSecretName(value, canonicalName, header), value, credentialSource);
                 }
                 if (!admin && projectId != null) validateProjectEndpoint(renderedConfig);
             }
@@ -101,15 +107,38 @@ public class McpDiagnosticsService {
         }
     }
 
+    private static boolean sameHttpOrigin(String storedUrl, String draftUrl) {
+        try {
+            URI stored = URI.create(storedUrl);
+            URI draft = URI.create(draftUrl);
+            String scheme = stored.getScheme();
+            if (!("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                    || !scheme.equalsIgnoreCase(draft.getScheme())) return false;
+            if (stored.getHost() == null || draft.getHost() == null) {
+                // URI leaves the host unset for Unicode names and some internal service names.
+                return stored.getRawAuthority() != null && stored.getRawAuthority().equals(draft.getRawAuthority());
+            }
+            return stored.getHost().equalsIgnoreCase(draft.getHost()) && effectivePort(stored) == effectivePort(draft);
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
+    private static int effectivePort(URI uri) {
+        if (uri.getPort() != -1) return uri.getPort();
+        return "https".equalsIgnoreCase(uri.getScheme()) ? 443 : 80;
+    }
+
     private void bindSecret(Map<String, String> environment, String name, JsonNode value, McpServerSettingEntity server) {
         if (!"SECRET".equalsIgnoreCase(value.path("kind").asText().trim())) return;
         String text = value.path("value").asText("");
         if (text.isBlank()) {
+            if (server == null) throw new ValidationException("Enter a new secret for this endpoint");
             text = storedSecret(value, server)
                     .orElseThrow(() -> new ValidationException("MCP secret does not belong to this server or is unavailable"));
         }
         environment.put(name, text);
-        ((ObjectNode) value).remove("value");
+        ((ObjectNode) value).put("kind", "SECRET").remove("value");
     }
 
     // Vendor-specific connection options and substitutions can run commands or read host files.
@@ -136,7 +165,7 @@ public class McpDiagnosticsService {
         try { secretId = UUID.fromString(value.path("secret_id").asText()); }
         catch (IllegalArgumentException e) { return Optional.empty(); }
         return secrets.findById(secretId)
-                .filter(s -> server != null && server.getId().equals(s.getServerId()))
+                .filter(s -> server.getId().equals(s.getServerId()))
                 .map(s -> s.getSecretValue());
     }
 }

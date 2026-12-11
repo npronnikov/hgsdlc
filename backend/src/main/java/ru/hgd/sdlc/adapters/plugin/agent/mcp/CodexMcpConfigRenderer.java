@@ -3,6 +3,7 @@ package ru.hgd.sdlc.adapters.plugin.agent.mcp;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.fasterxml.jackson.databind.node.TextNode;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.execution.mcp.AgentMcpConfigRenderer;
 import ru.hgd.sdlc.application.execution.mcp.McpEnvironmentNameUtil;
@@ -67,12 +68,18 @@ public class CodexMcpConfigRenderer implements AgentMcpConfigRenderer {
         );
     }
 
-    void appendStdioEnvironment(StringBuilder toml, String ref, McpRunSnapshot.Setting setting) {
+    private void appendStdioEnvironment(StringBuilder toml, String ref, McpRunSnapshot.Setting setting) {
+        var inherited = objectMapper.createArrayNode();
+        for (var entry : setting.config().path("environment")) {
+            if (isSecret(entry.path("value"))) inherited.add(entry.path("name").asText());
+        }
+        if (!inherited.isEmpty()) toml.append("env_vars = ").append(inherited).append("\n");
         appendTomlTable(toml, "mcp_servers." + ref + ".env", AgentMcpJson.stdioEnv(objectMapper, setting));
     }
 
-    String escape(String value) {
-        return value == null ? "" : value.replace("\\", "\\\\").replace("\"", "\\\"");
+    private String escape(String value) {
+        String quoted = TextNode.valueOf(value == null ? "" : value).toString();
+        return quoted.substring(1, quoted.length() - 1).replace("\u007F", "\\u007F");
     }
 
     private String resolveProjectRootPlaceholder(String value, Path projectRoot) {
@@ -135,7 +142,7 @@ public class CodexMcpConfigRenderer implements AgentMcpConfigRenderer {
     }
 
     private void appendHeaderMap(StringBuilder toml, String fieldName, JsonNode config, boolean secretValues) {
-        ObjectNode values = objectMapper.createObjectNode();
+        ObjectNode values = secretValues ? objectMapper.createObjectNode() : AgentMcpJson.plainBearerHeaders(objectMapper, config);
         JsonNode headers = config.get("headers");
         if (headers != null && headers.isArray()) {
             headers.forEach(entry -> {

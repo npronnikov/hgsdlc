@@ -2,7 +2,10 @@ package ru.hgd.sdlc.application.settings.mcp;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import ru.hgd.sdlc.application.authz.AuthorizationService;
+import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.settings.mcp.McpServerSecretEntity;
 import ru.hgd.sdlc.domain.settings.mcp.McpServerSettingEntity;
@@ -24,6 +27,70 @@ class McpDiagnosticsServiceTest {
     final McpServerSecretRepository secrets = mock(McpServerSecretRepository.class);
     final McpDiagnosticsPort port = mock(McpDiagnosticsPort.class);
     final McpDiagnosticsService service = new McpDiagnosticsService(mock(AuthorizationService.class), servers, secrets, new McpSettingsValidator(), mapper, port);
+
+    @ParameterizedTest
+    @CsvSource({
+            "https://example.test/mcp, http://example.test/mcp, bearer, false, false",
+            "https://example.test/mcp, https://other.test/mcp, header, false, false",
+            "https://example.test/mcp, https://example.test:8443/mcp, bearer, false, false",
+            "https://example.test/mcp, https://EXAMPLE.test:443/other, header, false, true",
+            "https://example.test/mcp, https://other.test/mcp, bearer, true, true",
+            "https://example.test/mcp, https://other.test/mcp, header, true, true",
+            "https://пример.рф/mcp, https://пример.рф/mcp, bearer, false, true",
+            "http://mcp_server:8080/mcp, http://mcp_server:8080/other, header, false, true",
+            "http://mcp_server:8080/mcp, http://mcp_other:8080/mcp, header, false, false"
+    })
+    void diagnosticHttpCredentialsFollowEndpointOrigin(String storedUrl, String url, String binding,
+                                                       boolean fresh, boolean allowed) {
+        UUID id = UUID.randomUUID(), project = UUID.randomUUID(), secretId = UUID.randomUUID();
+        var config = mapper.createObjectNode();
+        var connection = config.putObject("connection").put("type", "REMOTE_ENDPOINT").put("url", storedUrl);
+        var credential = binding.equals("bearer")
+                ? connection.putObject("auth").put("type", "BEARER").putObject("token")
+                : config.putArray("headers").addObject().put("name", "X-Token").putObject("value");
+        credential.put("kind", "SECRET").put("secret_id", secretId.toString());
+        when(servers.findById(id)).thenReturn(Optional.of(McpServerSettingEntity.builder().id(id)
+                .projectId(project).configJson(config.toString()).build()));
+        when(secrets.findById(secretId)).thenReturn(Optional.of(McpServerSecretEntity.builder()
+                .serverId(id).secretValue("stored").build()));
+        when(port.diagnose(eq("demo"), any(), anyMap(), eq(false), eq(false), any())).thenAnswer(call -> {
+            Map<String, String> environment = call.getArgument(2);
+            assertThat(environment.values()).containsExactly(fresh ? "fresh" : "stored");
+            return McpDiagnosticResult.success(1);
+        });
+        connection.put("url", url);
+        if (fresh) credential.put("value", "fresh");
+        var result = service.diagnose(actor, project, new DiagnoseMcpServerCommand("demo", config, id, false));
+        assertThat(result.success()).isEqualTo(allowed);
+        if (!allowed) {
+            assertThat(result.stage()).isEqualTo("CONFIGURATION");
+            verifyNoInteractions(port, secrets);
+        }
+        if (fresh) verifyNoInteractions(secrets);
+    }
+
+    @Test
+    void normalizesDraftSecretKindsForAgentRendering() throws Exception {
+        var config = mapper.readTree("""
+                {"connection":{"type":"REMOTE_ENDPOINT","url":"https://example.test/mcp",
+                 "auth":{"type":"BEARER","token":{"kind":" SECRET ","value":"token-fixture"}}},
+                 "headers":[{"name":"X-Key","value":{"kind":" secret ","value":"header-fixture"}}]}
+                """);
+        when(port.diagnose(eq("demo"), any(), anyMap(), eq(false), eq(false), any())).thenAnswer(call -> {
+            var setting = call.getArgument(1, McpRunSnapshot.Setting.class);
+            Map<String, String> environment = call.getArgument(2);
+            assertThat(environment.values()).containsExactlyInAnyOrder("token-fixture", "header-fixture");
+            for (var pointer : List.of("/connection/auth/token", "/headers/0/value")) {
+                var value = setting.config().at(pointer);
+                assertThat(value.path("kind").asText()).isEqualTo("SECRET");
+                assertThat(value.has("value")).isFalse();
+            }
+            return McpDiagnosticResult.success(1);
+        });
+        assertThat(service.diagnose(actor, UUID.randomUUID(),
+                new DiagnoseMcpServerCommand("demo", config, null, false)).success()).isTrue();
+        assertThat(config.at("/connection/auth/token/kind").asText()).isEqualTo(" SECRET ");
+    }
 
     @Test
     void resolvesOwnedSecretOutsideConfigAndReturnsAgentOutputToAdmin() throws Exception {

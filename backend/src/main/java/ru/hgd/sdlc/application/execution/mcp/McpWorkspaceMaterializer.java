@@ -11,6 +11,7 @@ import ru.hgd.sdlc.domain.execution.RunEntity;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 import ru.hgd.sdlc.domain.shared.util.LogicalPathUtil;
 
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -21,7 +22,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 
 @Service
 public class McpWorkspaceMaterializer {
@@ -67,7 +70,7 @@ public class McpWorkspaceMaterializer {
         McpRunSnapshot snapshot = readSnapshot(run == null ? null : run.getMcpSnapshotJson());
         McpRunSnapshot.NodeBinding binding = snapshot.nodeBindings().get(node == null ? null : node.getId());
         List<String> selectedRefs = binding == null ? List.of() : binding.resolvedRefs();
-        Map<String, String> environment = resolveEnvironment(snapshot, selectedRefs);
+        Map<String, String> environment = resolveEnvironment(snapshot, selectedRefs, "codex".equals(codingAgent));
         RenderedMcpConfig rendered = renderer.render(new AgentMcpConfigRenderer.RenderRequest(
                 codingAgent,
                 projectRoot,
@@ -141,20 +144,28 @@ public class McpWorkspaceMaterializer {
         return objectMapper.writeValueAsString(existing);
     }
 
-    private Map<String, String> resolveEnvironment(McpRunSnapshot snapshot, List<String> selectedRefs) {
-        Map<String, String> result = new LinkedHashMap<>();
+    private Map<String, String> resolveEnvironment(McpRunSnapshot snapshot, List<String> selectedRefs, boolean codex) {
+        Map<String, String> result = codex && File.separatorChar == '\\'
+                ? new TreeMap<>(String.CASE_INSENSITIVE_ORDER) : new LinkedHashMap<>();
         for (String ref : selectedRefs) {
             McpRunSnapshot.Setting setting = snapshot.settings().get(ref);
             if (setting == null) {
                 continue;
             }
-            putLocalEnvironmentSecrets(result, ref, setting);
-            putHttpSecrets(result, ref, setting);
+            BiConsumer<String, String> bind = (name, value) -> {
+                String previous = result.put(name, value);
+                if (codex && previous != null && !previous.equals(value)) {
+                    throw new ValidationException("Conflicting MCP secrets for Codex environment variable '" + name
+                            + "' on server '" + ref + "'. Use distinct variable names for different values.");
+                }
+            };
+            putLocalEnvironmentSecrets(bind, ref, setting);
+            putHttpSecrets(bind, ref, setting);
         }
         return result;
     }
 
-    private void putLocalEnvironmentSecrets(Map<String, String> result, String ref, McpRunSnapshot.Setting setting) {
+    private void putLocalEnvironmentSecrets(BiConsumer<String, String> bind, String ref, McpRunSnapshot.Setting setting) {
         var environment = setting.config().get("environment");
         if (environment == null || !environment.isArray()) {
             return;
@@ -165,15 +176,15 @@ public class McpWorkspaceMaterializer {
                 return;
             }
             String name = entry.path("name").asText();
-            result.put(name, resolveSecret(value, ref, "env:" + name));
+            bind.accept(name, resolveSecret(value, ref, "env:" + name));
         });
     }
 
-    private void putHttpSecrets(Map<String, String> result, String ref, McpRunSnapshot.Setting setting) {
+    private void putHttpSecrets(BiConsumer<String, String> bind, String ref, McpRunSnapshot.Setting setting) {
         var config = setting.config();
         var auth = config.path("connection").path("auth");
         if ("BEARER".equalsIgnoreCase(auth.path("type").asText()) && isSecret(auth.path("token"))) {
-            result.put(
+            bind.accept(
                     McpEnvironmentNameUtil.bearerTokenName(auth.path("token"), ref),
                     resolveSecret(auth.path("token"), ref, "auth:bearer")
             );
@@ -184,7 +195,7 @@ public class McpWorkspaceMaterializer {
                 var value = entry.path("value");
                 if (isSecret(value)) {
                     String headerName = entry.path("name").asText();
-                    result.put(
+                    bind.accept(
                             McpEnvironmentNameUtil.headerSecretName(value, ref, headerName),
                             resolveSecret(value, ref, "header:" + headerName)
                     );

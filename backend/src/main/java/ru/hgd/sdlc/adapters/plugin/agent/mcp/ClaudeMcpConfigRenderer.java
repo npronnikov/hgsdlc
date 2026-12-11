@@ -20,10 +20,6 @@ public class ClaudeMcpConfigRenderer implements AgentMcpConfigRenderer {
         return "claude".equalsIgnoreCase(codingAgent == null ? "" : codingAgent.trim());
     }
 
-    ObjectNode renderServer(McpRunSnapshot.Setting setting) {
-        return AgentMcpJson.toClaudeServer(objectMapper, setting);
-    }
-
     @Override
     public RenderedMcpConfig render(RenderRequest request) {
         Path configPath = Path.of(".hgsdlc/mcp/claude-mcp.json");
@@ -32,7 +28,7 @@ public class ClaudeMcpConfigRenderer implements AgentMcpConfigRenderer {
         for (String ref : request.selectedRefs()) {
             McpRunSnapshot.Setting setting = request.settings().get(ref);
             if (setting != null) {
-                servers.set(ref, renderServer(setting));
+                servers.set(ref, AgentMcpJson.toClaudeServer(objectMapper, setting));
             }
         }
         return new RenderedMcpConfig(

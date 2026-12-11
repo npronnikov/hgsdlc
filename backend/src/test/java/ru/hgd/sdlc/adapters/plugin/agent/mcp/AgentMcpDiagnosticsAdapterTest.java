@@ -8,6 +8,8 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
+import ru.hgd.sdlc.application.execution.exception.AcpRuntimeException;
+import ru.hgd.sdlc.application.execution.mcp.AgentMcpConfigRenderer;
 import ru.hgd.sdlc.application.execution.mcp.McpRunSnapshot;
 import ru.hgd.sdlc.application.execution.mcp.McpWorkspaceMaterializer;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
@@ -48,9 +50,10 @@ class AgentMcpDiagnosticsAdapterTest {
         when(settings.getRuntimeAgentLaunchCommand("codex")).thenReturn(launchCommand);
         when(processes.acquireTransientSlot()).thenReturn(slot);
         when(probe.supports("codex")).thenReturn(true);
-        var materializer = new McpWorkspaceMaterializer(json, List.of(new CodexMcpConfigRenderer()));
+        var renderers = List.<AgentMcpConfigRenderer>of(new CodexMcpConfigRenderer());
+        var materializer = new McpWorkspaceMaterializer(json, renderers);
         var adapter = new AgentMcpDiagnosticsAdapter(settings,
-                new McpDiagnosticWorkspace(json, materializer, List.of()), mock(RunWorkspaceBootstrap.class),
+                new McpDiagnosticWorkspace(json, materializer, renderers), mock(RunWorkspaceBootstrap.class),
                 new AcpProcessLauncher(settings, json), processes, List.of(probe));
         var config = json.readTree("""
                 {"connection":{"type":"REMOTE_ENDPOINT","url":"https://demo.invalid",
@@ -58,6 +61,85 @@ class AgentMcpDiagnosticsAdapterTest {
                 """);
         return adapter.diagnose("example", new McpRunSnapshot.Setting(McpTransport.HTTP, config, List.of()),
                 env, admin, false, timeout);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"claude", "codex", "qwen", "gigacode"})
+    void runAndDiagnosticsRenderPlainBearerHeader(String agent) throws Exception {
+        var renderers = List.<AgentMcpConfigRenderer>of(new ClaudeMcpConfigRenderer(), new CodexMcpConfigRenderer(),
+                new QwenMcpConfigRenderer(), new GigacodeMcpConfigRenderer());
+        var setting = new McpRunSnapshot.Setting(McpTransport.HTTP, json.readTree("""
+                {"connection":{"type":"REMOTE_ENDPOINT","url":"https://demo.invalid",
+                 "auth":{"type":"BEARER","token":{"kind":"PLAIN","value":"demo"}}}}
+                """), List.of());
+        var request = new AgentMcpConfigRenderer.RenderRequest(agent, temp.resolve("main"), temp,
+                Map.of("demo", setting), List.of("demo"));
+        var run = renderers.stream().filter(r -> r.supportsAgent(agent)).findFirst().orElseThrow().render(request);
+        var workspace = new McpDiagnosticWorkspace(json, new McpWorkspaceMaterializer(json, renderers), renderers);
+        var diagnostic = workspace.materialize(agent, temp, "demo", setting);
+        assertEquals(diagnostic.filesToWrite(), run.filesToWrite());
+        String config = run.filesToWrite().values().iterator().next();
+        if (agent.equals("codex")) {
+            assertTrue(config.contains("http_headers = { \"Authorization\" = \"Bearer demo\" }"));
+        } else {
+            assertEquals("Bearer demo", json.readTree(config).at("/mcpServers/demo/headers/Authorization").asText());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"qwen", "gigacode"})
+    void agentReadsIsolatedSettingsFromProfileHome(String agent) throws Exception {
+        Path workspace = Files.createDirectory(temp.resolve("workspace"));
+        Path original = Files.createDirectory(temp.resolve("profile's agent home"));
+        Path backendHome = Files.createDirectory(temp.resolve("backend-agent-home"));
+        Files.writeString(original.resolve("settings.json"), """
+                {"model":{"name":"from-profile"},"mcpServers":{"unrelated":{"command":"unrelated"}}}
+                """);
+        Path profile = Files.writeString(temp.resolve("profile"), """
+                if shopt -q login_shell && [[ "$HGSDLC_ACP_WORKSPACE_ROOT" -ef "$PWD" && -n "$HGSDLC_ACP_RUN_ID" ]]; then
+                    printf '%s\\n' "$HGSDLC_ACP_RUN_ID" >> profile-runs
+                    export QWEN_HOME="$PROFILE_HOME"
+                    export GIGACODE_HOME="$PROFILE_HOME"
+                fi
+                """);
+        String command = """
+                cp "$QWEN_HOME/settings.json" observed-settings.json || exit 1
+                printf '%s' "$QWEN_HOME" > observed-home
+                exit 1
+                """;
+        AgentMcpProbe diagnostic = agent.equals("qwen") ? new QwenMcpDiagnostics(json) : new GigacodeMcpDiagnostics(json);
+        var launcher = new AcpProcessLauncher(null, json);
+        try (var request = new AgentMcpProbe.Request(agent, "demo", command, workspace, List.of(),
+                Map.of("BASH_ENV", profile.toString(), "PROFILE_HOME", original.toString(),
+                        "QWEN_HOME", backendHome.toString(), "GIGACODE_HOME", backendHome.toString()),
+                System.nanoTime() + Duration.ofSeconds(10).toNanos(), launcher, true, false, true)) {
+            assertThrows(AcpRuntimeException.class, () -> diagnostic.diagnose(request));
+        }
+        assertTrue(Files.exists(workspace.resolve("observed-settings.json")), "Agent must receive settings from the profile");
+        var runs = Files.readAllLines(workspace.resolve("profile-runs"));
+        assertEquals(2, runs.size());
+        assertEquals(runs.getFirst(), runs.getLast());
+        var observed = json.readTree(workspace.resolve("observed-settings.json").toFile());
+        assertEquals("from-profile", observed.at("/model/name").asText());
+        assertFalse(observed.has("mcpServers"));
+        assertTrue(Path.of(Files.readString(workspace.resolve("observed-home"))).startsWith(workspace));
+    }
+
+    @Test
+    void settingsPathLookupIgnoresUnexportedProfilePaths() throws Exception {
+        Path profile = Files.writeString(temp.resolve("profile"), """
+                unset QWEN_HOME
+                QWEN_HOME="$PWD/local-only"
+                export QWEN_HOME_EXTRA=unrelated
+                export GIGACODE_HOME="$PWD/exported path"
+                """);
+        try (var request = new AgentMcpProbe.Request("gigacode", "demo", "unused", temp, List.of(),
+                Map.of("BASH_ENV", profile.toString()), System.nanoTime() + Duration.ofSeconds(10).toNanos(),
+                new AcpProcessLauncher(null, json), true, false, true)) {
+            var paths = McpDiagnosticShell.settingsPathEnvironment(request);
+            assertFalse(paths.containsKey("QWEN_HOME"));
+            assertEquals(temp.resolve("exported path"), Path.of(paths.get("GIGACODE_HOME")));
+        }
     }
 
     @Test
@@ -72,7 +154,7 @@ class AgentMcpDiagnosticsAdapterTest {
         assertTrue(cli.toFile().setExecutable(true));
         var env = Map.of("HOME", home.toString(), "CHECK_HOME", home.toString(),
                 "FIXTURE_BIN", temp.toString(), "BASH_ENV", profile.toString());
-        var builder = McpDiagnosticShell.prepare("qwen-home-probe", "qwen", temp, env, true);
+        var builder = McpDiagnosticShell.prepare("qwen-home-probe", "qwen", temp, env, true, UUID.randomUUID());
         var process = AcpProcessLauncher.startProcess(builder.redirectErrorStream(true));
         String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
         assertEquals(0, process.waitFor(), output);
@@ -85,7 +167,7 @@ class AgentMcpDiagnosticsAdapterTest {
         Files.writeString(config.resolve(".credentials.json"), "{}");
         Path profile = Files.writeString(temp.resolve("profile"), "export CLAUDE_CONFIG_DIR=\"$PWD/operator\"\n");
         var builder = McpDiagnosticShell.prepare("[[ -f \"$CLAUDE_CONFIG_DIR/.credentials.json\" ]]",
-                "claude", temp, Map.of("BASH_ENV", profile.toString()), false);
+                "claude", temp, Map.of("BASH_ENV", profile.toString()), false, UUID.randomUUID());
         assertEquals(0, AcpProcessLauncher.startProcess(builder).waitFor());
     }
 
@@ -101,7 +183,7 @@ class AgentMcpDiagnosticsAdapterTest {
         var launcher = new AcpProcessLauncher(settings, new ObjectMapper());
         String password = "fixture-only secret 'with quotes'";
         var process = AcpProcessLauncher.startProcess(McpDiagnosticShell.prepare("printenv OPENCODE_SERVER_PASSWORD",
-                "opencode", temp, Map.of("BASH_ENV", profile.toString(), "OPENCODE_SERVER_PASSWORD", password), true));
+                "opencode", temp, Map.of("BASH_ENV", profile.toString(), "OPENCODE_SERVER_PASSWORD", password), true, UUID.randomUUID()));
         try {
             assertEquals(password, new String(process.getInputStream().readAllBytes(),
                     StandardCharsets.UTF_8).strip());
