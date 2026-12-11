@@ -13,6 +13,7 @@ import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateDispatchRecover
 import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateSecretRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.externalgate.ExternalGateSecretStoreConfig;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
+import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpCodingAgentModelCatalogAdapter;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessLauncher;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpProcessManager;
 import ru.hgd.sdlc.adapters.plugin.agent.acp.AcpRuntimeAdapter;
@@ -32,9 +33,11 @@ import ru.hgd.sdlc.application.execution.PublishPipelineTxService;
 import ru.hgd.sdlc.application.execution.TokenUsageCaptureService;
 import ru.hgd.sdlc.application.execution.TokenUsageTxService;
 import ru.hgd.sdlc.application.execution.config.AiRetryContinuationProperties;
+import ru.hgd.sdlc.application.execution.port.out.AiNodeExecutionSettings;
 import ru.hgd.sdlc.application.execution.port.out.AcpProcessSettings;
 import ru.hgd.sdlc.application.execution.port.out.RunGitIdentitySettings;
 import ru.hgd.sdlc.application.execution.port.out.WorkspaceRootProvider;
+import ru.hgd.sdlc.application.execution.service.AiNodeExecutionService;
 import ru.hgd.sdlc.application.execution.service.AiClarificationGateService;
 import ru.hgd.sdlc.application.execution.service.DebugContinuationTxService;
 import ru.hgd.sdlc.application.execution.service.FailureSnapshotService;
@@ -104,10 +107,13 @@ import ru.hgd.sdlc.bootstrap.WebhookPersistenceConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerOwnedDispatchConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerProcessConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerRuntimeTimersConfiguration;
+import ru.hgd.sdlc.bootstrap.RunModelCatalogConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerAgentStrategyConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerGateInputConfiguration;
+import ru.hgd.sdlc.bootstrap.WorkerGateApprovalCommitConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerHumanGateOpeningConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerMcpConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerNodeExecutionConfiguration;
-import ru.hgd.sdlc.bootstrap.WorkerPromptConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerSettingsConfiguration;
 import ru.hgd.sdlc.bootstrap.WorkerWorkspacePreparationConfiguration;
 import ru.hgd.sdlc.domain.settings.SystemSetting;
@@ -124,7 +130,12 @@ import java.util.stream.Collectors;
         WorkerNodeExecutionConfiguration.class,
         WorkerHumanGateOpeningConfiguration.class,
         WorkerMcpConfiguration.class,
-        WorkerPromptConfiguration.class,
+        WorkerAgentStrategyConfiguration.class,
+        WorkerGateInputConfiguration.class,
+        WorkerGateApprovalCommitConfiguration.class,
+        RunModelCatalogConfiguration.class,
+        AcpCodingAgentModelCatalogAdapter.class,
+        AiNodeExecutionService.class,
         RunStepService.class,
         ProcessExecutionConfiguration.class,
         AcpProcessLauncher.class,
@@ -220,6 +231,21 @@ public class WorkerModuleConfiguration {
     @Bean
     ExecutionSettingsRevisions executionSettingsRevisions(SettingsRepository settings) {
         return new ExecutionSettingsRevisions(settings);
+    }
+
+    @Bean
+    AiNodeExecutionSettings aiNodeExecutionSettings(AcpProcessSettings process, AgentWorkspaceSettings workspace) {
+        return new AiNodeExecutionSettings() {
+            @Override
+            public int getAiTimeoutSeconds() {
+                return process.getAiTimeoutSeconds();
+            }
+
+            @Override
+            public String getRuntimeCodingAgent() {
+                return workspace.getRuntimeCodingAgent();
+            }
+        };
     }
 
     @Bean

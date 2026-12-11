@@ -35,10 +35,11 @@ import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.execution.support.RunWorkspaceBootstrap;
 import ru.hgd.sdlc.application.execution.support.RunWorkspacePaths;
 import ru.hgd.sdlc.application.execution.support.ReworkAuditSourceResolver;
-import ru.hgd.sdlc.application.settings.SettingsService;
+import ru.hgd.sdlc.application.execution.port.out.AiNodeExecutionSettings;
 import ru.hgd.sdlc.application.execution.exception.CapacityUnavailableException;
 import ru.hgd.sdlc.domain.execution.ActorType;
 import ru.hgd.sdlc.domain.execution.AiSessionMode;
+import ru.hgd.sdlc.domain.execution.GateInstanceEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionEntity;
 import ru.hgd.sdlc.domain.execution.NodeExecutionStatus;
 import ru.hgd.sdlc.domain.execution.RevisitDecision;
@@ -64,7 +65,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 @Service
-public class AiNodeExecutionService implements RunStepService.AiActions {
+public class AiNodeExecutionService {
 
     private static final Logger log = LoggerFactory.getLogger(AiNodeExecutionService.class);
 
@@ -75,14 +76,13 @@ public class AiNodeExecutionService implements RunStepService.AiActions {
     private final AuditTxService auditTxService;
     private final ExecutionTraceBuilder executionTraceBuilder;
     private final AcpRuntimePort acpRuntimePort;
-    private final SettingsService settingsService;
+    private final AiNodeExecutionSettings settings;
     private final RunModelResolutionService runModelResolutionService;
     private final RunWorkspacePaths runWorkspacePaths;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ExecutionRunRepository runRepository;
     private final JsonPayloads jsonPayloads;
     private final ObjectMapper objectMapper;
-    private final RevisitOrchestrationService revisitOrchestrationService;
     private final TokenUsageCaptureService tokenUsageCaptureService;
     private final RunWorkspaceBootstrap runWorkspaceBootstrap;
     private final McpWorkspaceMaterializer mcpWorkspaceMaterializer;
@@ -117,14 +117,13 @@ public class AiNodeExecutionService implements RunStepService.AiActions {
             AuditTxService auditTxService,
             ExecutionTraceBuilder executionTraceBuilder,
             AcpRuntimePort acpRuntimePort,
-            SettingsService settingsService,
+            AiNodeExecutionSettings settings,
             RunModelResolutionService runModelResolutionService,
             RunWorkspacePaths runWorkspacePaths,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ExecutionRunRepository runRepository,
             JsonPayloads jsonPayloads,
             ObjectMapper objectMapper,
-            RevisitOrchestrationService revisitOrchestrationService,
             TokenUsageCaptureService tokenUsageCaptureService,
             RunWorkspaceBootstrap runWorkspaceBootstrap,
             McpWorkspaceMaterializer mcpWorkspaceMaterializer,
@@ -137,14 +136,13 @@ public class AiNodeExecutionService implements RunStepService.AiActions {
         this.auditTxService = auditTxService;
         this.executionTraceBuilder = executionTraceBuilder;
         this.acpRuntimePort = acpRuntimePort;
-        this.settingsService = settingsService;
+        this.settings = settings;
         this.runModelResolutionService = runModelResolutionService;
         this.runWorkspacePaths = runWorkspacePaths;
         this.nodeExecutionRepository = nodeExecutionRepository;
         this.runRepository = runRepository;
         this.jsonPayloads = jsonPayloads;
         this.objectMapper = objectMapper;
-        this.revisitOrchestrationService = revisitOrchestrationService;
         this.tokenUsageCaptureService = tokenUsageCaptureService;
         this.runWorkspaceBootstrap = runWorkspaceBootstrap;
         this.mcpWorkspaceMaterializer = mcpWorkspaceMaterializer;
@@ -165,14 +163,13 @@ public class AiNodeExecutionService implements RunStepService.AiActions {
             AuditTxService auditTxService,
             ExecutionTraceBuilder executionTraceBuilder,
             AcpRuntimePort acpRuntimePort,
-            SettingsService settingsService,
+            AiNodeExecutionSettings settings,
             RunModelResolutionService runModelResolutionService,
             RunWorkspacePaths runWorkspacePaths,
             ExecutionNodeExecutionRepository nodeExecutionRepository,
             ExecutionRunRepository runRepository,
             JsonPayloads jsonPayloads,
             ObjectMapper objectMapper,
-            RevisitOrchestrationService revisitOrchestrationService,
             TokenUsageCaptureService tokenUsageCaptureService,
             RunWorkspaceBootstrap runWorkspaceBootstrap,
             List<CodingAgentPort> codingAgentStrategies
@@ -185,14 +182,13 @@ public class AiNodeExecutionService implements RunStepService.AiActions {
                 auditTxService,
                 executionTraceBuilder,
                 acpRuntimePort,
-                settingsService,
+                settings,
                 runModelResolutionService,
                 runWorkspacePaths,
                 nodeExecutionRepository,
                 runRepository,
                 jsonPayloads,
                 objectMapper,
-                revisitOrchestrationService,
                 tokenUsageCaptureService,
                 runWorkspaceBootstrap,
                 null,
@@ -200,7 +196,7 @@ public class AiNodeExecutionService implements RunStepService.AiActions {
         );
     }
 
-    public boolean execute(LegacyRunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
+    public boolean execute(LegacyTransitions stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution) {
         var turn = prepareInitialTurn(run, node, execution, false);
         traceInitialTurn(run, node, execution, turn);
         var baseline = snapshotBeforeTurn(run, node, execution, turn.artifactPolicy());
@@ -474,7 +470,7 @@ public class AiNodeExecutionService implements RunStepService.AiActions {
     }
 
     private AcpRuntimePort.TurnContinuation ownedContinuation(int turnNo, String reply, AttemptState baseline) {
-        long remaining = Duration.ofSeconds(settingsService.getAiTimeoutSeconds()).toNanos() - baseline.activeNanos();
+        long remaining = Duration.ofSeconds(settings.getAiTimeoutSeconds()).toNanos() - baseline.activeNanos();
         if (remaining <= 0) {
             throw new NodeFailureException("ACP_TIMEOUT", "The AI attempt has no active timeout", false);
         }
@@ -573,7 +569,7 @@ public class AiNodeExecutionService implements RunStepService.AiActions {
                                AttemptArtifactPolicy artifactPolicy, boolean clarificationAvailable) {}
 
     public boolean continueClarification(
-            LegacyRunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution,
+            LegacyTransitions stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution,
             int answeredTurnNo, String reply
     ) {
         if (!AiClarificationForm.hasAnswerText(reply)) {
@@ -616,7 +612,7 @@ public class AiNodeExecutionService implements RunStepService.AiActions {
     }
 
     private boolean executeTurn(
-            LegacyRunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution,
+            LegacyTransitions stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution,
             String codingAgent, AgentSessionSelection agentSessionSelection, Path runWorkspaceRoot,
             Path promptPath, Path stdoutPath, Path stderrPath, String promptChecksum, RenderedMcpConfig mcpConfig,
             AttemptState baseline, boolean clarificationAvailable, int turnNo, String reply
@@ -888,7 +884,7 @@ public class AiNodeExecutionService implements RunStepService.AiActions {
         // turn-ами попытки; на нодах без уточнения каждый turn (первый и продолжающий) живёт по
         // полному таймауту адаптера — deadlineNanos = Long.MAX_VALUE означает «общего дедлайна нет»
         boolean sharedBudget = clarificationAvailable || continuing;
-        int timeoutSeconds = settingsService.getAiTimeoutSeconds();
+        int timeoutSeconds = settings.getAiTimeoutSeconds();
         AcpRuntimePort.TurnContinuation clarificationTurn = null;
         if (clarificationAvailable || timeoutSeconds > 0) {
             long deadlineNanos = Long.MAX_VALUE;
@@ -1123,7 +1119,7 @@ public class AiNodeExecutionService implements RunStepService.AiActions {
 
     /** Хвост попытки после всех проверок: фиксация summary и переход. */
     private boolean completeTurn(
-            LegacyRunStepService stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution,
+            LegacyTransitions stepService, RunEntity run, NodeModel node, NodeExecutionEntity execution,
             String stepSummaryJson, String handlerName) {
         HandlerConfig handler = node.getHandler(handlerName);
         nodeExecutionTxService.markNodeExecutionSucceeded(run.getId(), execution.getId(), node.getId(), stepSummaryJson);
@@ -1140,7 +1136,7 @@ public class AiNodeExecutionService implements RunStepService.AiActions {
             );
         }
         if (requiresRevisit(handler, handlerName)) {
-            revisitOrchestrationService.revisit(run, execution.getId(), null,
+            stepService.revisit(run, execution.getId(),
                     revisitDecision(node, handlerName, stepSummaryJson));
             return true;
         }
@@ -1490,7 +1486,7 @@ public class AiNodeExecutionService implements RunStepService.AiActions {
 
     private CodingAgentPort resolveCodingAgentStrategy(FlowModel flowModel) {
         String flowCodingAgent = TextUtil.normalize(TextUtil.trimToNull(flowModel.getCodingAgent()));
-        String runtimeCodingAgent = TextUtil.normalize(TextUtil.trimToNull(settingsService.getRuntimeCodingAgent()));
+        String runtimeCodingAgent = TextUtil.normalize(TextUtil.trimToNull(settings.getRuntimeCodingAgent()));
         if (!runtimeCodingAgent.equals(flowCodingAgent)) {
             throw new NodeFailureException(
                     "CODING_AGENT_MISMATCH",
@@ -1580,6 +1576,13 @@ public class AiNodeExecutionService implements RunStepService.AiActions {
                     false
             );
         }
+    }
+
+    public interface LegacyTransitions {
+        void applyTransition(RunEntity run, NodeExecutionEntity execution, GateInstanceEntity gate,
+                String targetNodeId, String transitionLabel);
+
+        void revisit(RunEntity run, UUID executionId, RevisitDecision decision);
     }
 
     record AgentSessionSelection(

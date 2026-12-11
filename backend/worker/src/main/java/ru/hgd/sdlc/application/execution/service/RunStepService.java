@@ -53,7 +53,7 @@ public class RunStepService {
     private final ExecutionRunRepository runRepository;
     private final ExecutionNodeExecutionRepository nodeExecutionRepository;
     private final ObjectMapper objectMapper;
-    private final AiActions aiNodeExecutionService;
+    private final AiNodeExecutionService aiNodeExecutionService;
     private final PendingGateDecisions pendingGateDecisions;
     private final ObjectProvider<OwnedRunWorkspacePreparation> ownedWorkspace;
     private final ObjectProvider<RunActivityRegistry> ownedActivities;
@@ -313,14 +313,6 @@ public class RunStepService {
     private RunEntity getRunEntity(UUID runId) {
         return runRepository.findById(runId)
                 .orElseThrow(() -> new ValidationException("Run not found: " + runId));
-    }
-
-    public interface AiActions {
-        boolean executeOwned(RunStepService steps, OwnedAcpAttemptStart starter, RunWork queued, RunEntity run,
-                NodeModel node, NodeExecutionEntity attempt);
-
-        boolean continueOwned(RunStepService steps, OwnedAcpClarification starter, RunWork queued, UUID gateId,
-                RunEntity run, NodeModel node, NodeExecutionEntity attempt);
     }
 
     public interface PendingGateDecisions {

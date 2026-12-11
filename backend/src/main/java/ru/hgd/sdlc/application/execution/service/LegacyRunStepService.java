@@ -51,7 +51,7 @@ import static ru.hgd.sdlc.application.execution.service.AiNodeRetry.isRetryable;
 import static ru.hgd.sdlc.application.execution.service.AiNodeRetry.resolveAiRetryPolicy;
 
 @Service
-public class LegacyRunStepService {
+public class LegacyRunStepService implements AiNodeExecutionService.LegacyTransitions {
     private static final Logger log = LoggerFactory.getLogger(LegacyRunStepService.class);
     private static final int DEFAULT_MAX_TICK_ITERATIONS = 128;
 
@@ -379,7 +379,8 @@ public class LegacyRunStepService {
         return runGateOrchestrationService.completeTerminalNode(run, node, execution);
     }
 
-    void applyTransition(
+    @Override
+    public void applyTransition(
             RunEntity run,
             NodeExecutionEntity execution,
             GateInstanceEntity gate,
@@ -410,6 +411,11 @@ public class LegacyRunStepService {
                 targetNodeId,
                 transitionLabel,
                 auditPayloadDetails);
+    }
+
+    @Override
+    public void revisit(RunEntity run, UUID executionId, RevisitDecision decision) {
+        revisitOrchestrationService.revisit(run, executionId, null, decision);
     }
 
     boolean isRunCancelled(UUID runId) {

@@ -62,7 +62,6 @@ class AiRetryContinuationTest {
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
     private CodingAgentPort codingAgentPort;
     private AiRetryContinuationProperties continuationProperties;
-    private RevisitOrchestrationService revisitOrchestrationService;
     private LegacyRunStepService stepService;
     private AiNodeExecutionService service;
     private AiClarificationPaths clarificationPaths;
@@ -83,7 +82,6 @@ class AiRetryContinuationTest {
         runWorkspacePaths = Mockito.mock(RunWorkspacePaths.class);
         nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         ExecutionRunRepository runRepository = Mockito.mock(ExecutionRunRepository.class);
-        revisitOrchestrationService = Mockito.mock(RevisitOrchestrationService.class);
         TokenUsageCaptureService tokenUsageCaptureService = Mockito.mock(TokenUsageCaptureService.class);
         RunWorkspaceBootstrap runWorkspaceBootstrap = Mockito.mock(RunWorkspaceBootstrap.class);
         McpWorkspaceMaterializer mcpWorkspaceMaterializer = Mockito.mock(McpWorkspaceMaterializer.class);
@@ -110,7 +108,6 @@ class AiRetryContinuationTest {
                 runRepository,
                 new JsonPayloads(new ObjectMapper()),
                 new ObjectMapper(),
-                revisitOrchestrationService,
                 tokenUsageCaptureService,
                 runWorkspaceBootstrap,
                 mcpWorkspaceMaterializer,
@@ -209,7 +206,7 @@ class AiRetryContinuationTest {
 
         Mockito.verify(nodeExecutionTxService).markNodeExecutionSucceeded(run.getId(), execution.getId(), "draft", SUMMARY_ON_SUCCESS);
         Mockito.verify(stepService).applyTransition(Mockito.eq(run), Mockito.eq(execution), Mockito.any(), Mockito.eq("review"), Mockito.eq("on_success"));
-        Mockito.verifyNoInteractions(revisitOrchestrationService);
+        Mockito.verify(stepService, Mockito.never()).revisit(Mockito.any(), Mockito.any(), Mockito.any());
         assertAudited("ai_retry_continuation_requested");
         assertAudited("ai_retry_continuation_succeeded");
     }

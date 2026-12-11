@@ -65,7 +65,6 @@ class AiNodeExecutionServiceTest {
     private ExecutionNodeExecutionRepository nodeExecutionRepository;
     private ExecutionRunRepository runRepository;
     private JsonPayloads jsonPayloads;
-    private RevisitOrchestrationService revisitOrchestrationService;
     private TokenUsageCaptureService tokenUsageCaptureService;
     private CodingAgentPort codingAgentPort;
     private RunWorkspaceBootstrap runWorkspaceBootstrap;
@@ -87,7 +86,6 @@ class AiNodeExecutionServiceTest {
         nodeExecutionRepository = Mockito.mock(ExecutionNodeExecutionRepository.class);
         runRepository = Mockito.mock(ExecutionRunRepository.class);
         jsonPayloads = new JsonPayloads(new ObjectMapper());
-        revisitOrchestrationService = Mockito.mock(RevisitOrchestrationService.class);
         tokenUsageCaptureService = Mockito.mock(TokenUsageCaptureService.class);
         codingAgentPort = Mockito.mock(CodingAgentPort.class);
         runWorkspaceBootstrap = Mockito.mock(RunWorkspaceBootstrap.class);
@@ -116,7 +114,6 @@ class AiNodeExecutionServiceTest {
                 runRepository,
                 jsonPayloads,
                 new ObjectMapper(),
-                revisitOrchestrationService,
                 tokenUsageCaptureService,
                 runWorkspaceBootstrap,
                 mcpWorkspaceMaterializer,
@@ -332,7 +329,6 @@ class AiNodeExecutionServiceTest {
                 runRepository,
                 jsonPayloads,
                 new ObjectMapper(),
-                revisitOrchestrationService,
                 tokenUsageCaptureService,
                 runWorkspaceBootstrap,
                 List.of(codingAgentPort, openCodePort)
