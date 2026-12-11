@@ -29,13 +29,33 @@ jobs:
     runs-on: java
     defaults:
       run:
+        shell: bash
         working-directory: backend
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      - name: Ensure Python is available for the JAR verifier
+        run: |
+          if ! command -v python3 >/dev/null; then
+            apt-get update -q
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3
+          fi
+
       # JDK 21 уже в образе (ENV JAVA_HOME), Gradle wrapper качается один раз в том.
-      - name: Build (no tests)
-        run: ./gradlew assemble testClasses :verifyBackendModuleGraph -PskipFrontend=true --no-daemon --stacktrace --build-cache
+      - name: Build and verify backend JARs
+        run: |
+          revision=$(git rev-parse HEAD)
+          ./gradlew assemble testClasses :verifyBackendModuleGraph :api:bootJar :worker:bootJar :bootJar \
+            -PskipFrontend=true "-PbuildCommit=$revision" --no-daemon --stacktrace --build-cache
+
+          shopt -s nullglob
+          standalone_jars=(build/libs/human-guided-sdlc-*.jar)
+          if (( ${#standalone_jars[@]} != 1 )); then
+            echo "Expected one standalone JAR, found ${#standalone_jars[@]}" >&2
+            exit 1
+          fi
+          HGSDLC_EXPECTED_BUILD_COMMIT="$revision" python3 ../deploy/tests/verify-backend-jars.py \
+            api/build/libs/hgsdlc-api.jar worker/build/libs/hgsdlc-worker.jar "${standalone_jars[0]}"
 
   backend-test:
     name: Backend (test)
@@ -51,6 +71,65 @@ jobs:
       # в лог джобы, а HTML-дубликаты исчерпали storage-квоту GitVerse (2026-10-24).
       - name: Test
         run: ./gradlew test --no-daemon --stacktrace --build-cache
+
+  # Метка docker предназначена для Linux self-hosted runner с Docker daemon,
+  # JDK 21 и Python 3. Облачный ubuntu-latest не предоставляет Docker daemon.
+  backend-images:
+    name: Backend (image verification)
+    runs-on: docker
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # Скрипт пишет в лог джобы ревизию, версию приложения, версию Qwen и SHA-256 каждого JAR.
+      - name: Build and verify API, worker and standalone images
+        shell: bash
+        run: bash deploy/tests/verify-backend-images.sh
+
+  backend-postgres-migration:
+    name: Backend (PostgreSQL migrations)
+    runs-on: docker
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Run Docker-backed PostgreSQL migration tests
+        run: |
+          docker version --format '{{.Server.Version}}'
+          ./gradlew :postgresMigrationTest --rerun --no-daemon --stacktrace --build-cache
+
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          results = Path('build/test-results/postgresMigrationTest')
+          suites = (
+              'ExternalAdapterProjectMigrationPostgresTest',
+              'AiClarificationMigrationPostgresTest',
+              'RunExecutionColumnCleanupPostgresTest',
+              'WorkerExecutionV2MigrationPostgresTest',
+          )
+          executed = 0
+          for name in suites:
+              reports = list(results.glob(f'TEST-*.{name}.xml'))
+              if len(reports) != 1:
+                  raise SystemExit(f'Expected one report for {name} in {results}, found {len(reports)}')
+              suite = ElementTree.parse(reports[0]).getroot()
+              tests = int(suite.attrib['tests'])
+              skipped = int(suite.attrib['skipped'])
+              if tests == 0 or skipped:
+                  raise SystemExit(f'{reports[0].name}: {tests} tests, {skipped} skipped')
+              executed += tests
+          print(f'PostgreSQL migration gate: {executed} tests, 0 skipped')
+          PY
 
   process-supervisor-linux:
     name: Worker supervisor (Linux)
