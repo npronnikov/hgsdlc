@@ -1,5 +1,6 @@
 package ru.hgd.sdlc.application.execution.service;
 
+import org.springframework.scheduling.config.ContextLifecycleScheduledTaskRegistrar;
 import org.springframework.scheduling.config.ScheduledTaskRegistrar;
 import ru.hgd.sdlc.application.execution.port.out.WorkerRegistryRepository;
 import ru.hgd.sdlc.application.execution.service.WorkerScheduleTimers.Interval;
@@ -53,7 +54,7 @@ public final class WorkerRuntimeSchedule {
         }
     }
 
-    private static final class OwnedWorkerTimers extends ScheduledTaskRegistrar {
+    private static final class OwnedWorkerTimers extends ContextLifecycleScheduledTaskRegistrar {
         private final ExecutorService timers;
 
         private OwnedWorkerTimers() {

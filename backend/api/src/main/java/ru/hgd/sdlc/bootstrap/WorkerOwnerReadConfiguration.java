@@ -5,6 +5,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
+import org.springframework.scheduling.config.ContextLifecycleScheduledTaskRegistrar;
 import org.springframework.scheduling.config.ScheduledTaskRegistrar;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerRunWorkspaceClient;
 import ru.hgd.sdlc.adapters.internal.worker.WorkerWakeHttpClient;
@@ -38,7 +39,7 @@ class WorkerOwnerReadConfiguration {
 
     @Bean
     ScheduledTaskRegistrar workerOwnerRouteRefresh(SettingsRepository settings, WorkerRouteDirectory routes) {
-        var tasks = new ScheduledTaskRegistrar();
+        var tasks = new ContextLifecycleScheduledTaskRegistrar();
         new WorkerScheduleTimers(settings::findById).registerRouteRefresh(tasks, routes);
         return tasks;
     }
