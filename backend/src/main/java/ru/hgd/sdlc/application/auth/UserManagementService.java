@@ -108,9 +108,8 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
 
         User saved = userRepository.save(user);
         log.info("User created: username={}, roles={}", saved.getUsername(), saved.getRoles());
-        recordAccountEvent(UserActivityType.ADMIN_USER_CHANGED, "admin.user.created", saved, Map.of(
-                "global_role", String.valueOf(saved.getGlobalRole()),
-                "team_role", String.valueOf(saved.getTeamRole())));
+        recordAccountEvent(UserActivityType.ADMIN_USER_CHANGED, "admin.user.created", saved,
+                assignmentDetails(saved.getGlobalRole(), saved.getTeamRole(), saved.getTeamId()));
         return new UserResult(saved);
     }
 
@@ -226,9 +225,8 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
         sessionRepository.deleteByUserId(targetId);
         userRepository.delete(user);
         log.info("User deleted: id={}, username={}", targetId, user.getUsername());
-        recordAccountEvent(UserActivityType.ADMIN_USER_CHANGED, "admin.user.deleted", user, Map.of(
-                "global_role", String.valueOf(user.getGlobalRole()),
-                "team_role", String.valueOf(user.getTeamRole())));
+        recordAccountEvent(UserActivityType.ADMIN_USER_CHANGED, "admin.user.deleted", user,
+                assignmentDetails(user.getGlobalRole(), user.getTeamRole(), user.getTeamId()));
     }
 
     /**
@@ -287,6 +285,15 @@ public class UserManagementService implements UserManagementQueryUseCase, UserMa
                 .entityTitle(target.getUsername())
                 .details(details)
                 .build());
+    }
+
+    /** Роли и команда учётной записи: отсутствие роли или команды — JSON null, а не строка "null". */
+    private static Map<String, Object> assignmentDetails(GlobalRole globalRole, TeamRole teamRole, UUID teamId) {
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("global_role", globalRole == null ? null : globalRole.name());
+        details.put("team_role", teamRole == null ? null : teamRole.name());
+        details.put("team_id", teamId == null ? null : teamId.toString());
+        return details;
     }
 
     private static void putChange(Map<String, Object> changes, String field, Object before, Object after) {
