@@ -1,10 +1,9 @@
 package ru.hgd.sdlc.application.useractivity.service;
 
-import jakarta.annotation.PostConstruct;
-import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
 import ru.hgd.sdlc.application.useractivity.config.AuditUserActivityProperties;
 import ru.hgd.sdlc.application.useractivity.model.UserActivityEvent;
@@ -46,9 +45,12 @@ import java.util.stream.Stream;
  * ({@link DeliveryReport}). При переполнении буфера событие пишется в вызывающей нити ценой
  * задержки ответа. При остановке очередь сливается синхронно; что не успело — выгружается
  * в локальный буфер на диске (если он задан) и записывается при следующем старте.
+ * <p>
+ * Повтор выгруженного идёт при старте, когда все бины уже созданы: иначе отчёт о повторе
+ * уходит раньше, чем на него подпишется {@link AuditDeliveryReporter}.
  */
 @Component
-public class UserActivityWriter {
+public class UserActivityWriter implements SmartLifecycle {
 
     private static final Logger log = LoggerFactory.getLogger(UserActivityWriter.class);
     private static final long MIN_BACKOFF_MILLIS = 1_000;
@@ -72,6 +74,7 @@ public class UserActivityWriter {
     private final Path spoolDirectory;
     private final AtomicBoolean flushScheduled = new AtomicBoolean();
     private final AtomicLong failedCount = new AtomicLong();
+    private final AtomicLong lostCount = new AtomicLong();
 
     /** Батчи, которые хранилище не приняло, — в порядке поступления. */
     private final ConcurrentLinkedDeque<List<UserActivityEvent>> retry = new ConcurrentLinkedDeque<>();
@@ -80,6 +83,9 @@ public class UserActivityWriter {
     /** Текущий сбой доставки; null — хранилище принимает события. */
     private volatile FailureEpisode episode;
     private volatile boolean stopped;
+    private volatile boolean running;
+    /** Идёт выгрузка на диск: отчёт о закрытой серии не должен открыть новую серию теми же событиями. */
+    private boolean closing;
 
     @Autowired
     public UserActivityWriter(UserActivityEventSink sink, AuditUserActivityProperties properties) {
@@ -117,10 +123,19 @@ public class UserActivityWriter {
         deliveryListeners.add(listener);
     }
 
+    @Override
+    public void start() {
+        replaySpool();
+        running = true;
+    }
+
     /** События, выгруженные на диск при прошлой остановке, записываются одними из первых. */
-    @PostConstruct
     void replaySpool() {
         if (spoolDirectory == null) {
+            return;
+        }
+        // каталог мог ещё не быть создан: выгруженного в нём нет
+        if (!Files.isDirectory(spoolDirectory)) {
             return;
         }
         List<Path> files;
@@ -164,7 +179,7 @@ public class UserActivityWriter {
             // нить записи уже не работает: событие пишется здесь же либо выгружается на диск
             List<UserActivityEvent> contract = List.of(UserActivityEventMapper.toContract(event));
             if (!attempt(contract, true)) {
-                spill(drainRetries());
+                spill(drainRetries(), Integer.MAX_VALUE);
             }
         } else if (buffer.offer(event)) {
             scheduleFlush(0);
@@ -184,6 +199,11 @@ public class UserActivityWriter {
     /** Сколько событий не удалось записать с первого раза. */
     public long failedCount() {
         return failedCount.get();
+    }
+
+    /** События, потерянные с момента запуска: переполнили буфер повтора либо не записались при остановке. */
+    public long lostCount() {
+        return lostCount.get();
     }
 
     /** События, ждущие хранилища: в очереди повтора или в буфере записи. */
@@ -210,12 +230,18 @@ public class UserActivityWriter {
     }
 
     private void flush() {
+        // события, уже лежавшие в буфере к началу слива, ждали сбоя; пришедшие после — нет
+        int waitingSinceFailure = buffer.size();
         try {
             replayRetries();
+            boolean delayedByEpisode = episode != null;
             if (retry.isEmpty()) {
                 List<UserActivityEventEntity> batch = new ArrayList<>(batchSize);
                 while (buffer.drainTo(batch, batchSize) > 0) {
-                    attempt(contracts(batch), true);
+                    if (attempt(contracts(batch), true) && delayedByEpisode) {
+                        noteDelayed(Math.min(batch.size(), waitingSinceFailure));
+                    }
+                    waitingSinceFailure = Math.max(0, waitingSinceFailure - batch.size());
                     batch.clear();
                     if (!retry.isEmpty()) {
                         break;
@@ -256,7 +282,7 @@ public class UserActivityWriter {
         if (!attempted) {
             undelivered.addAll(rest);
         }
-        spill(undelivered);
+        spill(undelivered, undelivered.size() - rest.size());
     }
 
     /** Повторяет не принятые батчи по порядку; первый же отказ останавливает до следующего повтора. */
@@ -294,6 +320,7 @@ public class UserActivityWriter {
             boolean lost = firstDelivery && retrySize() + events.size() > capacity;
             boolean opened = noteFailure(events.size(), storeFailure, firstDelivery, lost);
             if (lost) {
+                lostCount.addAndGet(events.size());
                 // буфер повтора полон: событие теряется, и это видно в отчёте о сбое
                 log.error("user_activity_events_lost reason=retry_buffer_full events={}", events.size(), storeFailure);
             } else if (firstDelivery) {
@@ -360,6 +387,12 @@ public class UserActivityWriter {
         episode.delayed += events;
     }
 
+    private synchronized void noteDelayed(int events) {
+        if (episode != null) {
+            episode.delayed += events;
+        }
+    }
+
     private synchronized void reportRecovered() {
         FailureEpisode finished = episode;
         if (finished == null || !retry.isEmpty() || !buffer.isEmpty()) {
@@ -377,7 +410,22 @@ public class UserActivityWriter {
         }
     }
 
-    @PreDestroy
+    @Override
+    public boolean isAutoStartup() {
+        return true;
+    }
+
+    @Override
+    public boolean isRunning() {
+        return running;
+    }
+
+    @Override
+    public void stop() {
+        shutdown();
+        running = false;
+    }
+
     void shutdown() {
         stopped = true;
         executor.shutdown();
@@ -420,24 +468,35 @@ public class UserActivityWriter {
             }
         }
         List<UserActivityEvent> undelivered = drainRetries();
+        int fromRetries = undelivered.size();
         undelivered.addAll(contracts(drainBuffer()));
-        spill(undelivered);
+        spill(undelivered, fromRetries);
     }
 
     /**
-     * Выгружает не доставленное в локальный буфер на диске — его прочитает следующий старт.
-     * Без буфера потеря отмечается в журнале приложения: сами события записать некуда.
+     * Закрывает серию сбоя выгрузкой не доставленного в локальный буфер на диске — его прочитает
+     * следующий старт и сообщит итог как задержку. Без буфера события теряются: итог серии
+     * сообщается слушателям здесь же, а не при следующем старте, которого у серии уже нет.
+     *
+     * @param fromRetries сколько из {@code events} уже сосчитано в отчёте серии как задержанные
      */
-    private void spill(List<UserActivityEvent> events) {
+    private void spill(List<UserActivityEvent> events, int fromRetries) {
+        FailureEpisode finished;
+        synchronized (this) {
+            finished = episode;
+            // серия закрыта: при повторе её итог сообщит запись выгруженного при следующем старте
+            episode = null;
+        }
         if (events.isEmpty()) {
             return;
         }
-        // серия сбоя не закрыта: её итог сообщит запись выгруженного при следующем старте
-        synchronized (this) {
-            episode = null;
-        }
         if (spoolDirectory == null) {
-            log.error("user_activity_events_lost reason=no_spool_dir events={}", events.size());
+            lostCount.addAndGet(events.size());
+            log.error("user_activity_events_lost reason=no_spool_dir events={} earlier_lost={}",
+                    events.size(), finished == null ? 0 : finished.lost);
+            if (finished != null) {
+                closeAsLost(finished, events.size(), Math.min(fromRetries, events.size()));
+            }
             return;
         }
         Path target = spoolDirectory.resolve(SPOOL_PREFIX + System.currentTimeMillis() + "-" + UUID.randomUUID() + SPOOL_SUFFIX);
@@ -451,9 +510,40 @@ public class UserActivityWriter {
             Path temporary = Path.of(target + SPOOL_TEMP_SUFFIX);
             Files.writeString(temporary, body, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW);
             Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
-            log.warn("user_activity_spooled file={} events={}", target.getFileName(), events.size());
+            log.warn("user_activity_spooled file={} events={} earlier_lost={}", target.getFileName(), events.size(),
+                    finished == null ? 0 : finished.lost);
         } catch (IOException | RuntimeException spillFailure) {
-            log.error("user_activity_events_lost reason=spool_failed events={}", events.size(), spillFailure);
+            lostCount.addAndGet(events.size());
+            log.error("user_activity_events_lost reason=spool_failed events={} earlier_lost={}", events.size(),
+                    finished == null ? 0 : finished.lost, spillFailure);
+        }
+    }
+
+    /**
+     * Серия закончилась остановкой, а не восстановлением: не доставленное сосчитано потерянным,
+     * задержанными остаются только те, что дописаны повтором до остановки.
+     */
+    private void closeAsLost(FailureEpisode finished, int undelivered, int delayedAmongThem) {
+        if (closing) {
+            // сам отчёт не принят и выгружен: его потеря не открывает новую серию
+            return;
+        }
+        closing = true;
+        try {
+            DeliveryReport report = new DeliveryReport(finished.firstFailureAt, Instant.now(), finished.failedBatches,
+                    finished.delayed - delayedAmongThem, finished.lost + undelivered, finished.lastError);
+            for (Consumer<DeliveryReport> listener : deliveryListeners) {
+                try {
+                    listener.accept(report);
+                } catch (RuntimeException listenerFailure) {
+                    log.warn("user_activity_delivery_report_failed", listenerFailure);
+                }
+            }
+        } finally {
+            closing = false;
+            synchronized (this) {
+                episode = null;
+            }
         }
     }
 
