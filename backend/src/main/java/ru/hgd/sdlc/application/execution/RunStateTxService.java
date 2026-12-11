@@ -77,6 +77,7 @@ public class RunStateTxService {
     private final RunWorkerQueueRepository workerQueue;
     private final RunRecoveryTxService recovery;
     private final RunNodeTransitionTxService nodeTransitions;
+    private final GateInputTxService gateInputTransactions;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public RunEntity markRunStarted(UUID runId, Instant startedAt) {
@@ -149,11 +150,7 @@ public class RunStateTxService {
     }
 
     private void queueForExecutor(RunEntity run, Instant now) {
-        run.setStatus(RunStatus.QUEUED);
-        run.setQueuedReason("executor_capacity");
-        run.setQueuedAt(now);
-        nodeTransitions.appendAuditInternal(run.getId(), null, null, AuditEvent.RUN_QUEUED,
-                ActorType.SYSTEM, "runtime", jsonPayloads.mapOf("reason", run.getQueuedReason()));
+        gateInputTransactions.queueForExecutor(run, now);
     }
 
     public RunEntity cancelRun(UUID runId, String actorId) {
@@ -164,12 +161,9 @@ public class RunStateTxService {
         recovery.completeOwnedStop(run, workerId);
     }
 
-    @Transactional(propagation = Propagation.MANDATORY)
     public void saveGateRunState(RunEntity run, GateInstanceEntity gate, String event,
-                                          ActorType actorType, String actor, Map<String, Object> details) {
-        runRepository.save(run);
-        syncScheduleLastRunStatus(run);
-        nodeTransitions.appendAuditInternal(run.getId(), gate.getNodeExecutionId(), gate.getId(), event, actorType, actor, details);
+            ActorType actorType, String actor, Map<String, Object> details) {
+        gateInputTransactions.saveGateRunState(run, gate, event, actorType, actor, details);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -296,42 +290,11 @@ public class RunStateTxService {
         try {
             var payload = jsonPayloads.parseMap(gate.getPayloadJson());
             payload.put("comment", command.comment());
-            return completeGateInput(run, gate, execution, command.transitionTargetNodeId(), command.actorId(),
+            return gateInputTransactions.completeGateInput(run, gate, execution, command.transitionTargetNodeId(), command.actorId(),
                     command.comment(), command.stepSummaryJson(), jsonPayloads.toJson(payload));
         } catch (OptimisticLockingFailureException | OptimisticLockException ex) {
             throw new ConflictException("Gate input submission conflicted with another update");
         }
-    }
-
-    @Transactional(propagation = Propagation.MANDATORY)
-    public void completeAcceptedGateInput(RunEntity run, GateInstanceEntity gate, NodeExecutionEntity execution,
-            String target, String actorId, String comment, String summary, String payload) {
-        completeGateInput(run, gate, execution, target, actorId, comment, summary, payload);
-    }
-
-    private GateActionResult completeGateInput(RunEntity run, GateInstanceEntity gate, NodeExecutionEntity execution,
-            String target, String actorId, String comment, String summary, String payload) {
-        Instant now = clockPort.now();
-        gate.setStatus(GateStatus.SUBMITTED);
-        gate.setClosedAt(now);
-        gate.setPayloadJson(payload);
-        gateInstanceRepository.save(gate);
-        execution.setStatus(NodeExecutionStatus.SUCCEEDED);
-        execution.setFinishedAt(now);
-        execution.setStepSummaryJson(summary);
-        nodeExecutionRepository.save(execution);
-        queueForExecutor(run, now);
-        run.setCurrentNodeId(target);
-        runRepository.save(run);
-        syncScheduleLastRunStatus(run);
-        nodeTransitions.appendAuditInternal(run.getId(), execution.getId(), gate.getId(), AuditEvent.GATE_INPUT_SUBMITTED,
-                ActorType.HUMAN, actorId, jsonPayloads.mapOf("comment", comment));
-        nodeTransitions.appendAuditInternal(run.getId(), execution.getId(), null, "node_execution_succeeded", ActorType.SYSTEM,
-                "runtime", Map.of("node_id", execution.getNodeId(), "node_kind", execution.getNodeKind()));
-        nodeTransitions.appendAuditInternal(run.getId(), null, gate.getId(), "transition_applied", ActorType.SYSTEM, "runtime",
-                jsonPayloads.mapOf("transition", TransitionName.ON_SUBMIT, "target_node_id", target));
-        runRepository.flush();
-        return new GateActionResult(gate, run);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

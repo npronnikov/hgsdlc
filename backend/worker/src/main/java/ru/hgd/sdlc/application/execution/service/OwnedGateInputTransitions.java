@@ -7,7 +7,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import ru.hgd.sdlc.application.execution.AuditTxService;
-import ru.hgd.sdlc.application.execution.RunStateTxService;
+import ru.hgd.sdlc.application.execution.GateInputTxService;
 import ru.hgd.sdlc.application.execution.RunWork;
 import ru.hgd.sdlc.application.execution.command.OwnedGateInputCommand;
 import ru.hgd.sdlc.application.execution.service.OwnedGateInputState.BlockedCommand;
@@ -49,7 +49,7 @@ public class OwnedGateInputTransitions {
     private final OwnedGateInputState inputState;
     private final GateDecisionPolicyService gatePolicy;
     private final GateStepSummaryBuilder summaries;
-    private final RunStateTxService state;
+    private final GateInputTxService state;
     private final AuditTxService audit;
     private final ObjectMapper objectMapper;
     private final JsonPayloads json;
@@ -96,7 +96,7 @@ public class OwnedGateInputTransitions {
         payload.put("comment", expected.comment());
         inputState.clearPending(run, gate);
         var summary = summaries.buildGateSubmitStepSummary(node, current.attempt(), expected.comment());
-        state.completeAcceptedGateInput(run, gate, current.attempt(), target, expected.actorId().toString(),
+        state.completeGateInput(run, gate, current.attempt(), target, expected.actorId().toString(),
                 expected.comment(), json.toJson(summary), json.toJson(payload));
         return true;
     }
