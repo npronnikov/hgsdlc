@@ -2,8 +2,9 @@ package ru.hgd.sdlc.bootstrap;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.InitializingBean;
 import org.springframework.boot.convert.DurationStyle;
+import org.springframework.context.event.ContextRefreshedEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.transaction.event.TransactionalEventListener;
 import ru.hgd.sdlc.application.settings.ExecutionSettingsChangedEvent;
 import ru.hgd.sdlc.application.settings.port.out.SettingsRepository;
@@ -16,7 +17,7 @@ import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-final class WorkerSettingsPolling implements InitializingBean, AutoCloseable {
+final class WorkerSettingsPolling implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(WorkerSettingsPolling.class);
     private static final String POLL_INTERVAL_KEY = "runtime.worker.settings-poll-interval";
 
@@ -38,8 +39,8 @@ final class WorkerSettingsPolling implements InitializingBean, AutoCloseable {
         timer.setRemoveOnCancelPolicy(true);
     }
 
-    @Override
-    public void afterPropertiesSet() {
+    @EventListener(ContextRefreshedEvent.class)
+    void startPolling() {
         requestRefresh();
     }
 
