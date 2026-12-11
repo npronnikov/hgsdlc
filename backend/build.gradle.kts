@@ -2,7 +2,6 @@ import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.result.UnresolvedDependencyResult
 import org.springframework.boot.gradle.plugin.SpringBootPlugin
 import org.springframework.boot.gradle.tasks.run.BootRun
-import java.io.ByteArrayOutputStream
 import java.io.File
 
 plugins {
@@ -231,25 +230,26 @@ val npmCommand = if (System.getProperty("os.name").lowercase().contains("windows
 val npmPath = localNodeBinDir
     ?.let { "${it.absolutePath}${File.pathSeparator}${System.getenv("PATH").orEmpty()}" }
 
+val gitBuildCommit = providers.exec {
+    commandLine("git", "rev-parse", "HEAD")
+    isIgnoreExitValue = true
+}.standardOutput.asText.map { it.trim().ifBlank { "unknown" } }
+val buildCommit = providers.gradleProperty("buildCommit")
+    .map(String::trim)
+    .filter(String::isNotEmpty)
+    .orElse(gitBuildCommit)
+
 val generateBuildInfo by tasks.registering {
+    inputs.property("buildCommit", buildCommit)
     outputs.dir(generatedBuildInfoDir)
     doLast {
-        val stdout = ByteArrayOutputStream()
-        val stderr = ByteArrayOutputStream()
-        val result = exec {
-            commandLine("git", "rev-parse", "HEAD")
-            standardOutput = stdout
-            errorOutput = stderr
-            isIgnoreExitValue = true
-        }
-        val commitSha = if (result.exitValue == 0) stdout.toString().trim() else "unknown"
-        val normalizedCommitSha = commitSha.ifBlank { "unknown" }
+        val commitSha = buildCommit.get()
         val buildInfoFile = generatedBuildInfoDir.get().file("build-info/application-build.properties").asFile
         buildInfoFile.parentFile.mkdirs()
         buildInfoFile.writeText(
             """
-            build.commit=$normalizedCommitSha
-            build.commit.short=${normalizedCommitSha.take(7)}
+            build.commit=$commitSha
+            build.commit.short=${commitSha.take(7)}
             """.trimIndent() + "\n"
         )
     }

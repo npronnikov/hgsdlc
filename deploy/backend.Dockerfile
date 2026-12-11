@@ -10,7 +10,9 @@ COPY backend/core/src ./core/src
 COPY backend/api/src ./api/src
 COPY backend/src ./src
 
-RUN chmod +x ./gradlew && ./gradlew --no-daemon clean bootJar -PskipFrontend=true
+ARG HGSDLC_BUILD_COMMIT
+RUN chmod +x ./gradlew \
+    && ./gradlew --no-daemon clean bootJar -PskipFrontend=true "-PbuildCommit=${HGSDLC_BUILD_COMMIT}"
 
 # Build for the target image architecture. Bookworm's glibc is compatible with Noble's.
 FROM rust:1.84.0-bookworm@sha256:e6e40c05cfe7dd55ad13794333d31b6d0818f0c6086876e7dc65871e6c8c0b21 AS process-supervisor-builder
@@ -34,6 +36,8 @@ RUN cargo build --locked --release \
 
 FROM eclipse-temurin:21-jre-noble AS backend-base
 
+ARG HGSDLC_BUILD_COMMIT
+LABEL org.opencontainers.image.revision="${HGSDLC_BUILD_COMMIT}"
 LABEL org.hgsdlc.auth-initialization="explicit-v1"
 LABEL org.hgsdlc.ai-clarification="v1"
 
