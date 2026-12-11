@@ -30,10 +30,14 @@ import ru.hgd.sdlc.application.execution.service.FrozenDebugContinuation;
 import ru.hgd.sdlc.application.execution.support.JsonPayloads;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
+import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.settings.port.out.ScmProviderConfigRepository;
 import ru.hgd.sdlc.application.webhook.port.out.WebhookRepository;
 import ru.hgd.sdlc.bootstrap.ApiApplication;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowLifecycleStatus;
+import ru.hgd.sdlc.domain.publication.PublicationApproval;
+import ru.hgd.sdlc.domain.publication.PublicationDecision;
+import ru.hgd.sdlc.domain.publication.PublicationEntityType;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowStatus;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 import ru.hgd.sdlc.domain.execution.DebugContinuationEntity;
@@ -330,6 +334,62 @@ class ApiModuleContextTest {
             assertFailureSnapshotReceipts(context, http, mapper, base, headers, runId);
             assertDebugContinuationReceipts(context, http, mapper, base, headers, runId);
             assertRunContinuation(context, http, mapper, base, headers, projectId, transactions);
+            checkPublicationModeration(context, http, mapper, base, headers);
+        }
+    }
+
+    private static void checkPublicationModeration(ApplicationContext context, TestRestTemplate http,
+            ObjectMapper mapper, String base, HttpHeaders admin) throws Exception {
+        var publications = context.getBean(PublicationRepository.class);
+        for (String action : List.of("reject", "withdraw")) {
+            String flowId = "publication-" + action;
+            String yaml = """
+                    id: %s
+                    version: "1.0"
+                    canonical_name: %s@1.0
+                    title: Workflow publication review
+                    status: published
+                    start_node_id: complete
+                    failure_node_id: complete
+                    nodes:
+                      - id: complete
+                        title: Complete
+                        type: terminal
+                        execution_context: []
+                        produced_artifacts: []
+                        expected_mutations: []
+                    """.formatted(flowId, flowId);
+            var saveHeaders = new HttpHeaders();
+            saveHeaders.putAll(admin);
+            saveHeaders.set("Idempotency-Key", UUID.randomUUID().toString());
+            String payload = mapper.writeValueAsString(Map.of("flow_id", flowId, "flow_yaml", yaml,
+                    "coding_agent", "qwen", "platform_code", "BACK", "scope", "organization",
+                    "resource_version", 0, "publish", true));
+            var submitted = http.postForEntity(base + "/api/flows/" + flowId + "/save",
+                    new HttpEntity<>(payload, saveHeaders), String.class);
+            assertThat(submitted.getStatusCode()).as("Flow submission %s", submitted.getBody()).isEqualTo(HttpStatus.OK);
+            var flow = mapper.readTree(submitted.getBody()).path("data");
+            assertThat(flow.path("publication_status").asText()).isEqualTo("pending_approval");
+            String version = flow.path("version").asText();
+            var result = http.postForEntity(base + "/api/publications/flows/" + flowId + "/versions/" + version + "/" + action,
+                    new HttpEntity<>("{\"reason\":\"Needs review\"}", admin), String.class);
+            assertThat(result.getStatusCode()).as("Publication moderation %s", result.getBody()).isEqualTo(HttpStatus.OK);
+            assertThat(mapper.readTree(result.getBody()).at("/data/publication_status").asText())
+                    .isEqualTo(action.equals("reject") ? "rejected" : "draft");
+            var request = publications.findRequestByEntityTypeAndEntityIdAndVersion(PublicationEntityType.FLOW, flowId, version)
+                    .orElseThrow();
+            assertThat(publications.findApprovalsByRequestIdOrderByCreatedAtDesc(request.getId()))
+                    .extracting(PublicationApproval::getDecision)
+                    .containsExactly(action.equals("reject") ? PublicationDecision.REJECT : PublicationDecision.WITHDRAW);
+        }
+        for (String entity : List.of("skills", "subagents")) {
+            for (String action : List.of("reject", "withdraw")) {
+                var result = http.postForEntity(base + "/api/publications/" + entity + "/missing/versions/1.0/" + action,
+                        new HttpEntity<>(admin), String.class);
+                assertThat(result.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+                assertThat(mapper.readTree(result.getBody()).at("/error/message").asText())
+                        .startsWith("Publication request not found");
+            }
         }
     }
 
