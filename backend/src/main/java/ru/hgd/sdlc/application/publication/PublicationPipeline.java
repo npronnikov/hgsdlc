@@ -29,7 +29,6 @@ import java.util.UUID;
 @Component
 public class PublicationPipeline {
 
-    private static final String TEAM_SCOPE = "team";
     private static final String PUSH_BRANCH = "push_branch";
     static final String CREATE_PR = "create_pr";
     private static final String DESTINATION_PREFIX = "catalog-destination-v1:";
@@ -289,10 +288,7 @@ public class PublicationPipeline {
     }
 
     static boolean isTeamScope(String scope) {
-        if (scope == null || scope.isBlank()) {
-            return false;
-        }
-        return TEAM_SCOPE.equals(scope.trim().toLowerCase(Locale.ROOT));
+        return PublicationRequestService.isTeamScope(scope);
     }
 
     private String trimToEmpty(String value) {

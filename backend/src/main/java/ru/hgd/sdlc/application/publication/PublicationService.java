@@ -12,7 +12,6 @@ import ru.hgd.sdlc.application.publication.command.CatalogPublicationCommand;
 import ru.hgd.sdlc.application.publication.command.CatalogPublicationCommand.Action;
 import ru.hgd.sdlc.application.publication.port.out.CatalogPublicationOwner;
 import ru.hgd.sdlc.application.publication.port.in.PublicationCommandUseCase;
-import ru.hgd.sdlc.application.publication.port.in.PublicationQueryUseCase;
 import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
@@ -48,7 +47,7 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 @Service
-public class PublicationService implements PublicationCommandUseCase, PublicationQueryUseCase {
+public class PublicationService implements PublicationCommandUseCase {
 
     private final PublicationRepository publicationRepository;
     private final SkillRepository skillRepository;
@@ -451,34 +450,6 @@ public class PublicationService implements PublicationCommandUseCase, Publicatio
         return PublicationPipeline.remoteMutationMayHaveStarted(job)
                 && ((request.getStatus() == PublicationStatus.FAILED && job.getStatus() == PublicationJobStatus.FAILED)
                 || (request.getStatus() == PublicationStatus.PUBLISHING && job.getStatus() == PublicationJobStatus.RUNNING));
-    }
-
-    // ── Queries ──────────────────────────────────────────────────────────────
-
-    @Override
-    @Transactional(readOnly = true)
-    public List<PublicationRequest> listRequests(String statusRaw) {
-        if (statusRaw == null || statusRaw.isBlank()) {
-            return publicationRepository.findAllRequestsByOrderByCreatedAtDesc();
-        }
-        PublicationStatus status = PublicationStatus.valueOf(statusRaw.trim().toUpperCase(Locale.ROOT));
-        return publicationRepository.findRequestsByStatusOrderByCreatedAtDesc(status);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public List<PublicationJob> listJobs(String statusRaw) {
-        if (statusRaw == null || statusRaw.isBlank()) {
-            return publicationRepository.findAllJobsByOrderByCreatedAtDesc();
-        }
-        PublicationJobStatus status = PublicationJobStatus.valueOf(statusRaw.trim().toUpperCase(Locale.ROOT));
-        return publicationRepository.findJobsByStatusOrderByCreatedAtDesc(status);
-    }
-
-    @Override
-    @Transactional(readOnly = true)
-    public List<PublicationJob> jobsByRequest(UUID requestId) {
-        return publicationRepository.findJobsByRequestIdOrderByCreatedAtDesc(requestId);
     }
 
     // ── RunPublishJob per entity type ─────────────────────────────────────────

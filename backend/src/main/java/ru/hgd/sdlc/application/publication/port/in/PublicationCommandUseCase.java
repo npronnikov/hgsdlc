@@ -5,7 +5,7 @@ import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 
-public interface PublicationCommandUseCase {
+public interface PublicationCommandUseCase extends ApproveFlowPublicationUseCase {
     SkillVersion approveSkillPublication(String skillId, String version, User approver);
 
     SkillVersion rejectSkillPublication(String skillId, String version, User approver, String reason);
@@ -25,7 +25,6 @@ public interface PublicationCommandUseCase {
     SubagentVersion withdrawSubagentPublication(String subagentId, String version, User user);
 
     SubagentVersion retrySubagentPublication(String subagentId, String version, User user);
-    FlowVersion approveFlowPublication(String flowId, String version, User approver);
 
     FlowVersion rejectFlowPublication(String flowId, String version, User approver, String reason);
 

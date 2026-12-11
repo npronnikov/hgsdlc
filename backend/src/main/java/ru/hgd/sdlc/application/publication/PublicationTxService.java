@@ -12,7 +12,6 @@ import ru.hgd.sdlc.application.publication.port.out.PublicationRepository;
 import ru.hgd.sdlc.application.settings.CatalogScmProviderResolver;
 import ru.hgd.sdlc.application.settings.SystemSettingStore;
 import ru.hgd.sdlc.application.settings.port.out.CatalogMirrorCleanupStore;
-import ru.hgd.sdlc.domain.auth.Role;
 import ru.hgd.sdlc.domain.auth.User;
 import ru.hgd.sdlc.domain.catalog.skill.SkillApprovalStatus;
 import ru.hgd.sdlc.domain.catalog.skill.SkillStatus;
@@ -211,39 +210,12 @@ public class PublicationTxService {
     }
 
     private PublicationApproval latestApprove(UUID requestId) {
-        return publicationRepository.findApprovalsByRequestIdOrderByCreatedAtDesc(requestId).stream()
-                .filter(candidate -> candidate.getDecision() == PublicationDecision.APPROVE)
-                .findFirst()
-                .orElse(null);
+        return PublicationRequestService.latestApprove(publicationRepository, requestId);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public String approveRequest(PublicationRequest request, User approver) {
-        requireApprover(approver);
-        PublicationRequest current = lockCurrentRequest(request);
-        String approverId = approver.getUsername();
-        if (approverId != null && approverId.equalsIgnoreCase(current.getAuthor())) {
-            throw new ValidationException("Self-approval is not allowed");
-        }
-        requirePrResolved(current.getId());
-        Instant now = Instant.now();
-        int claimed = publicationRepository.claimForApproval(request.getId(), now);
-        if (claimed == 0) {
-            throw new ValidationException("Publication request is not pending approval");
-        }
-        request.setStatus(PublicationStatus.APPROVED);
-        request.setApprovalCount(current.getApprovalCount() + 1);
-        request.setUpdatedAt(now);
-        request.setLastError(null);
-        publicationRepository.saveApproval(PublicationApproval.builder()
-                .id(UUID.randomUUID())
-                .requestId(request.getId())
-                .approver(approverId)
-                .decision(PublicationDecision.APPROVE)
-                .comment("approved")
-                .createdAt(now)
-                .build());
-        return approverId;
+        return PublicationRequestService.claimApproval(publicationRepository, catalogPublications, request, approver);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -295,14 +267,8 @@ public class PublicationTxService {
         publicationRepository.saveJob(job);
     }
 
-    void requirePrResolved(UUID requestId) {
-        PublicationRequestService.requirePrResolved(catalogPublications, requestId);
-    }
-
     private PublicationRequest lockCurrentRequest(PublicationRequest snapshot) {
-        return publicationRepository.lockRequest(snapshot.getEntityType(), snapshot.getEntityId(), snapshot.getVersion())
-                .filter(request -> request.getId().equals(snapshot.getId()))
-                .orElseThrow(() -> new ConflictException("The publication request changed"));
+        return PublicationRequestService.lockCurrentRequest(publicationRepository, snapshot);
     }
 
     void prepareResubmission(PublicationRequest request) {
@@ -355,20 +321,8 @@ public class PublicationTxService {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public PublicationJob startFlowPublish(FlowVersion flow, PublicationRequest request, String actor) {
-        String step = reserveInitialStep(flow.getScope());
-        flow.setPublicationStatus(PublicationStatus.PUBLISHING);
-        flow.setLastPublishError(null);
-        flow.setSavedAt(Instant.now());
-        flow.setSavedBy(actor);
-        if (flow.getApprovedBy() == null) {
-            PublicationApproval approval = latestApprove(request.getId());
-            if (approval != null) {
-                flow.setApprovedBy(approval.getApprover());
-                flow.setApprovedAt(approval.getCreatedAt());
-            }
-        }
-        workflowRepository.save(flow);
-        return startJob(PublicationEntityType.FLOW, flow.getFlowId(), flow.getVersion(), request, step);
+        return FlowApprovalTransactions.start(publicationRepository, workflowRepository, catalogPublications,
+                flow, request, actor, reserveInitialStep(flow.getScope()));
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -432,34 +386,10 @@ public class PublicationTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public FlowVersion completeFlowPublish(
-            FlowVersion flow,
-            PublicationRequest request,
-            PublicationJob job,
-            PublicationPipeline.PublishResult result,
-            String approverId
-    ) {
-        FlowVersion persistedFlow = workflowRepository
-                .findFirstByFlowIdAndVersionOrderBySavedAtDesc(flow.getFlowId(), flow.getVersion())
-                .orElse(flow);
-        completeJob(job, request, result);
-        persistedFlow.setPublishedCommitSha(result.commitSha());
-        persistedFlow.setPublishedPrUrl(result.prUrl());
-        persistedFlow.setLastPublishError(null);
-        persistedFlow.setSourcePath("flows/" + flow.getFlowId() + "/" + flow.getVersion());
-        persistedFlow.setSourceRef(result.sourceRef());
-        if (result.awaitingMerge()) {
-            persistedFlow.setPublicationStatus(PublicationStatus.PUBLISHING);
-        } else {
-            persistedFlow.setPublicationStatus(PublicationStatus.PUBLISHED);
-            persistedFlow.setStatus(FlowStatus.PUBLISHED);
-            persistedFlow.setApprovalStatus(FlowApprovalStatus.PUBLISHED);
-            DirectFlowPublicationService.recordFlowChecksum(persistedFlow);
-            if (persistedFlow.getApprovedBy() == null) persistedFlow.setApprovedBy(approverId);
-            if (persistedFlow.getApprovedAt() == null) persistedFlow.setApprovedAt(Instant.now());
-            if (persistedFlow.getPublishedAt() == null) persistedFlow.setPublishedAt(Instant.now());
-        }
-        return workflowRepository.save(persistedFlow);
+    public FlowVersion completeFlowPublish(FlowVersion flow, PublicationRequest request, PublicationJob job,
+            PublicationPipeline.PublishResult result, String approverId) {
+        return FlowApprovalTransactions.complete(publicationRepository, workflowRepository,
+                flow, request, job, outcome(result), approverId);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -495,19 +425,9 @@ public class PublicationTxService {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public FlowVersion failFlowPublish(
-            FlowVersion flow,
-            PublicationRequest request,
-            PublicationJob job,
-            String error
-    ) {
-        FlowVersion persistedFlow = workflowRepository
-                .findFirstByFlowIdAndVersionOrderBySavedAtDesc(flow.getFlowId(), flow.getVersion())
-                .orElse(flow);
-        failJob(job, request, error);
-        persistedFlow.setPublicationStatus(PublicationStatus.FAILED);
-        persistedFlow.setLastPublishError(error);
-        return workflowRepository.save(persistedFlow);
+    public FlowVersion failFlowPublish(FlowVersion flow, PublicationRequest request, PublicationJob job, String error) {
+        return FlowApprovalTransactions.fail(publicationRepository, workflowRepository, flow, request, job, error,
+                PublicationPipeline.remoteMutationMayHaveStarted(job));
     }
 
     private String reserveInitialStep(String scope) {
@@ -518,80 +438,22 @@ public class PublicationTxService {
         return "catalog_prepare";
     }
 
-    private PublicationJob startJob(
-            PublicationEntityType type,
-            String entityId,
-            String version,
-            PublicationRequest request,
-            String step
-    ) {
-        requirePrResolved(request.getId());
-        Instant now = Instant.now();
-        int claimed = publicationRepository.transitionIfCurrent(
-                request.getId(),
-                now,
-                List.of(PublicationStatus.APPROVED),
-                PublicationStatus.PUBLISHING);
-        if (claimed == 0) {
-            throw new ConflictException("Publication is already in progress or no longer approved");
-        }
-        request.setStatus(PublicationStatus.PUBLISHING);
-        request.setUpdatedAt(now);
-        request.setLastError(null);
-
-        int attempt = publicationRepository.findJobsByRequestIdOrderByCreatedAtDesc(request.getId()).size() + 1;
-        PublicationJob job = PublicationJob.builder()
-                .id(UUID.randomUUID())
-                .requestId(request.getId())
-                .entityType(type)
-                .entityId(entityId)
-                .version(version)
-                .status(PublicationJobStatus.RUNNING)
-                .step(step)
-                .attemptNo(attempt)
-                .startedAt(now)
-                .createdAt(now)
-                .build();
-        publicationRepository.saveJob(job);
-        return job;
+    private PublicationJob startJob(PublicationEntityType type, String entityId, String version,
+            PublicationRequest request, String step) {
+        return PublicationRequestService.startJob(publicationRepository, catalogPublications, type, entityId, version, request, step);
     }
 
-    private void completeJob(
-            PublicationJob job,
-            PublicationRequest request,
-            PublicationPipeline.PublishResult result
-    ) {
-        job.setStatus(PublicationJobStatus.COMPLETED);
-        job.setStep("completed");
-        job.setError(null);
-        job.setCommitSha(result.commitSha());
-        job.setPrUrl(result.prUrl());
-        job.setPrNumber(result.prNumber());
-        job.setFinishedAt(Instant.now());
-        publicationRepository.saveJob(job);
-        request.setStatus(result.awaitingMerge() ? PublicationStatus.PUBLISHING : PublicationStatus.PUBLISHED);
-        request.setUpdatedAt(Instant.now());
-        request.setLastError(null);
-        publicationRepository.saveRequest(request);
+    private void completeJob(PublicationJob job, PublicationRequest request, PublicationPipeline.PublishResult result) {
+        PublicationRequestService.completeJob(publicationRepository, job, request, outcome(result));
+    }
+
+    private static PublicationRequestService.Outcome outcome(PublicationPipeline.PublishResult result) {
+        return new PublicationRequestService.Outcome(result.commitSha(), result.prUrl(), result.prNumber(), result.sourceRef(),
+                result.awaitingMerge());
     }
 
     private void failJob(PublicationJob job, PublicationRequest request, String error) {
-        job.setStatus(PublicationJobStatus.FAILED);
-        if (!PublicationPipeline.remoteMutationMayHaveStarted(job)) {
-            job.setStep("failed");
-        }
-        job.setError(error);
-        job.setFinishedAt(Instant.now());
-        publicationRepository.saveJob(job);
-        request.setStatus(PublicationStatus.FAILED);
-        request.setUpdatedAt(Instant.now());
-        request.setLastError(error);
-        publicationRepository.saveRequest(request);
-    }
-
-    private void requireApprover(User user) {
-        if (user == null || !user.hasAnyRole(Role.FLOW_CONFIGURATOR, Role.ADMIN)) {
-            throw new ValidationException("Approver role is required");
-        }
+        PublicationRequestService.failJob(publicationRepository, job, request, error,
+                PublicationPipeline.remoteMutationMayHaveStarted(job));
     }
 }

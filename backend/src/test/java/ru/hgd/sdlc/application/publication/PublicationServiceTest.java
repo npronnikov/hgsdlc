@@ -405,7 +405,7 @@ class PublicationServiceTest {
         );
         Mockito.when(publicationRepository.findAllRequestsByOrderByCreatedAtDesc()).thenReturn(all);
 
-        List<PublicationRequest> result = service.listRequests(null);
+        List<PublicationRequest> result = new PublicationQueryService(publicationRepository).listRequests(null);
 
         Assertions.assertEquals(1, result.size());
         Mockito.verify(publicationRepository).findAllRequestsByOrderByCreatedAtDesc();
@@ -595,7 +595,7 @@ class PublicationServiceTest {
         Mockito.when(publicationRepository.findRequestsByStatusOrderByCreatedAtDesc(PublicationStatus.PENDING_APPROVAL))
                 .thenReturn(pending);
 
-        List<PublicationRequest> result = service.listRequests("PENDING_APPROVAL");
+        List<PublicationRequest> result = new PublicationQueryService(publicationRepository).listRequests("PENDING_APPROVAL");
 
         Assertions.assertEquals(1, result.size());
         Mockito.verify(publicationRepository).findRequestsByStatusOrderByCreatedAtDesc(PublicationStatus.PENDING_APPROVAL);

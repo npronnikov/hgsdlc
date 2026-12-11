@@ -7,22 +7,11 @@ import ru.hgd.sdlc.adapters.rest.catalog.workflow.FlowResponse;
 import ru.hgd.sdlc.application.catalog.workflow.FlowYamlParser;
 import ru.hgd.sdlc.domain.catalog.skill.SkillVersion;
 import ru.hgd.sdlc.domain.catalog.subagent.SubagentVersion;
-import ru.hgd.sdlc.domain.publication.PublicationJob;
-import ru.hgd.sdlc.domain.publication.PublicationRequest;
 import ru.hgd.sdlc.domain.catalog.workflow.FlowVersion;
 
-import java.util.List;
 
 @Component
 public class PublicationRestMapper {
-    public List<PublicationController.PublicationRequestResponse> toRequestResponses(List<PublicationRequest> requests) {
-        return requests.stream().map(PublicationController.PublicationRequestResponse::from).toList();
-    }
-
-    public List<PublicationController.PublicationJobResponse> toJobResponses(List<PublicationJob> jobs) {
-        return jobs.stream().map(PublicationController.PublicationJobResponse::from).toList();
-    }
-
     public SkillResponse toSkillResponse(SkillVersion skillVersion) {
         return SkillResponse.from(skillVersion);
     }
