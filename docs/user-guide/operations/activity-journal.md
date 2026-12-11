@@ -83,7 +83,8 @@
 | --- | --- |
 | Отказ в доступе (`ACCESS_DENIED`) | `resource` — шаблон маршрута или путь; `reason` — причина; `required_role` — роль, которой не хватило, если проверка была по роли |
 | Просмотр (`USER_VIEW`) | `view_kind` — `admin_section`, `log` или `resource`; `section` — раздел или вид ресурса; `records_number` — число записей, если ответ — список |
-| Доступ к журналу (`JOURNAL_ACCESSED`) | фильтры выборки: `q`, `user`, `types`, `categories`, `project_id`, `entity_type`, `entity_id`, `result`, `from`, `to`, `limit`; `records_number` — число выданных записей |
+| Доступ к журналу (`JOURNAL_ACCESSED`) | `user_activity.list` — список: фильтры выборки `user`, `types`, `categories`, `project_id`, `entity_type`, `entity_id`, `result`, `from`, `to`, `limit` и `records_number` — число выданных записей; `user_activity.summary` — сводка. Сама поисковая строка не хранится — только её длина `q_length` |
+| Выгрузка журнала (`EXPORT`) | `format`, `rows` — формат и число строк, `truncated` — достигнут ли предел в 10 000 строк, `filters` — фильтры выгрузки (те же, что у доступа к журналу) |
 | Очистка и архив (`JOURNAL_PURGED`, `JOURNAL_ARCHIVED`) | `category`, `rows`, `oldest`, `newest` — категория, число строк, самый старый и самый новый удалённый момент; у очистки — `reason` (`retention` — истёк срок, `overflow` — квота); у архива — `batch_id`, `checksum`, `bytes` |
 | `RUN_EVENT` | `launch_source`, `flow_canonical_name`, `target_branch`, `ai_session_mode`, `publish_mode`, `reason`, `queued_reason`, `terminal_status`, `previous_run_status`, `from_status`, `transition`, `target_node_id`, `node_id`, `node_kind`, `attempt_no`, `error_code`, `error_message` |
 | `GATE_EVENT` | `gate_kind`, `assignee_role`, `turn_no` |
@@ -118,7 +119,7 @@
 
 - **Топик Kafka.** При `audit.user-activity.sink=kafka` backend публикует каждую запись JSON-сообщением в топик `user-activity-events`; сообщение равно записи контракта. Включение и переменные подключения — в [руководстве по установке](../getting-started/docker-installation.md#куда-пишет-журнал-действий).
 - **Таблица `user_activity_events`.** В режиме по умолчанию (`sink=jdbc`) записи лежат в базе платформы; колонки соответствуют полям записи, детали — в колонке `details_json`.
-- **Выгрузка CSV.** `GET /api/user-activity/export` отдаёт выборку тем же фильтрам, что страница: пользователь, типы, категории, проект, сущность, результат, период, поиск. Файл — UTF-8 с BOM, разделитель `;`. Колонки повторяют поля записи с отличиями: добавлены `seq` и `category`, признак расписания называется `is_scheduled`, детали — колонка `details_json`; полей `id`, `request_id` и `schema_version` в файле нет. Выгрузка доступна администратору и аудитору и записывается событием `EXPORT`.
+- **Выгрузка CSV.** `GET /api/user-activity/export` отдаёт выборку тем же фильтрам, что страница: пользователь, типы, категории, проект, сущность, результат, период, поиск. Файл — UTF-8 с BOM, разделитель `;`. Колонки повторяют поля записи с отличиями: добавлены `seq` и `category`, признак расписания называется `is_scheduled`, детали — колонка `details_json`; полей `id` и `schema_version` в файле нет. Ячейка, начинающаяся с `=`, `+`, `-` или `@`, предваряется апострофом, чтобы таблица не выполнила её как формулу. Выгрузка доступна администратору и аудитору и записывается событием `EXPORT` с фильтрами выгрузки.
 
 Запись идемпотентна: повторная доставка события с тем же `id` не создаёт вторую строку.
 
@@ -136,7 +137,7 @@
 | `batch-max-size` | — | `500` | сколько событий уходит одним батчем, пока нить записи занята |
 | `view-coalesce-seconds` | — | `60` | окно в секундах, в котором повторный просмотр того же ресурса не пишется отдельно |
 | `api-key-coalesce-seconds` | — | `60` | окно в секундах не более одного события на API-ключ |
-| `source-node` | `AUDIT_USER_ACTIVITY_SOURCE_NODE` | `HOSTNAME` | имя экземпляра в каждом событии |
+| `source-node` | `AUDIT_USER_ACTIVITY_SOURCE_NODE` | `HOSTNAME`, иначе имя хоста | имя экземпляра в каждом событии |
 | `trusted-proxies` | `AUDIT_USER_ACTIVITY_TRUSTED_PROXIES` | пусто | обратные прокси (IP или CIDR через запятую), которым доверяется `X-Forwarded-For`; в compose-поставке — стандартные сети Docker |
 | `mandatory-categories` | `AUDIT_USER_ACTIVITY_MANDATORY_CATEGORIES` | пусто | категории, которые нельзя выключить и которым нельзя менять срок хранения |
 | `min-retention-days` | `AUDIT_USER_ACTIVITY_MIN_RETENTION_DAYS` | `0` | нижняя граница срока хранения для любой категории |
@@ -152,7 +153,9 @@
 
 ## Доставка и хранение
 
-Отказ хранилища не теряет событие сразу: батч, который хранилище не приняло, повторяется с растущей паузей — от секунды до минуты, — а когда всё накопленное записано, в журнал попадает отчёт `AUDIT_DELIVERY_FAILED` (`audit.delivery_recovered` — всё дописано с задержкой, `audit.delivery_lost` — часть событий потеряна). Состояние доставки видно в сводке страницы: `failed_writes` — не принято с первого раза, `pending_writes` — ждут хранилища.
+Отказ хранилища не теряет событие сразу: батч, который хранилище не приняло, повторяется с растущей паузей — от секунды до минуты, — а когда всё накопленное записано, в журнал попадает отчёт `AUDIT_DELIVERY_FAILED` (`audit.delivery_recovered` — всё дописано с задержкой, `audit.delivery_lost` — часть событий потеряна). Состояние доставки видно в сводке страницы: `failed_writes` — не принято с первого раза, `lost_writes` — потеряно с момента запуска узла, `pending_writes` — ждут хранилища.
+
+События журнала о самом себе не отключаются выключателями категорий: кто читал журнал, выгружал его, чистил, архивировал и менял настройки записи — записывается всегда.
 
 Очистка идёт раз в сутки. Каждая удалённая партия отмечается событиями `JOURNAL_ARCHIVED` и `JOURNAL_PURGED`. Подробности — в руководстве по установке: [доставка событий](../getting-started/docker-installation.md#доставка-событий), [политика ведения журнала](../getting-started/docker-installation.md#политика-ведения-журнала).
 
