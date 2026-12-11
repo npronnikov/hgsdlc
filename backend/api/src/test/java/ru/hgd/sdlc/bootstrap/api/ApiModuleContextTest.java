@@ -677,6 +677,21 @@ class ApiModuleContextTest {
         assertThat(key.path("api_key").asText()).isNotBlank();
         String keyId = key.at("/key/id").asText();
 
+        var external = new HttpHeaders();
+        external.setContentType(MediaType.APPLICATION_JSON);
+        external.set(HttpHeaders.AUTHORIZATION, "ApiKey " + key.path("api_key").asText());
+        external.set("Idempotency-Key", UUID.randomUUID().toString());
+        var forbidden = http.postForEntity(base + "/api/external/v1/runs/launch", new HttpEntity<>("""
+                {"project_id":"%s","flow_canonical_name":"flow@1.0"}
+                """.formatted(UUID.randomUUID()), external), String.class);
+        assertThat(forbidden.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(mapper.readTree(forbidden.getBody()).at("/error/message").asText())
+                .contains("not authorized for project");
+
+        var health = http.exchange(base + "/api/health", HttpMethod.GET, new HttpEntity<>(admin), String.class);
+        assertThat(health.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(mapper.readTree(health.getBody()).at("/data/status").asText()).isEqualTo("ok");
+
         var revoked = http.postForEntity(base + "/api/settings/api-keys/" + keyId + "/revoke",
                 new HttpEntity<>(admin), String.class);
         assertThat(revoked.getStatusCode()).isEqualTo(HttpStatus.OK);

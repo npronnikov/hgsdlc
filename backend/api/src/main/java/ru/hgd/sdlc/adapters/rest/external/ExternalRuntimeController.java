@@ -2,12 +2,9 @@ package ru.hgd.sdlc.adapters.rest.external;
 
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.bind.annotation.*;
 import ru.hgd.sdlc.adapters.http.ApiError;
 import ru.hgd.sdlc.adapters.http.auth.ApiKeyAuthFilter.ApiKeyPrincipal;
@@ -16,8 +13,9 @@ import ru.hgd.sdlc.adapters.rest.idempotency.Idempotent;
 import ru.hgd.sdlc.adapters.rest.runtime.RunCreationController;
 import ru.hgd.sdlc.adapters.rest.runtime.RunCreationMapper;
 import ru.hgd.sdlc.application.execution.command.CreateRunCommand;
-import ru.hgd.sdlc.application.execution.port.in.ExecutionCommandUseCase;
 import ru.hgd.sdlc.application.execution.port.in.RunCreationUseCase;
+import ru.hgd.sdlc.application.execution.port.in.RunCreator;
+import ru.hgd.sdlc.application.execution.port.in.RunWakeUseCase;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepository;
 import ru.hgd.sdlc.application.project.port.out.ProjectRepositoryRefRepository;
 import ru.hgd.sdlc.domain.project.Project;
@@ -27,20 +25,31 @@ import ru.hgd.sdlc.domain.shared.ForbiddenException;
 import ru.hgd.sdlc.domain.shared.NotFoundException;
 import ru.hgd.sdlc.domain.shared.ValidationException;
 
-import java.util.List;
+import java.util.Optional;
 import java.util.Map;
 import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/external/v1")
-@RequiredArgsConstructor
 public class ExternalRuntimeController {
-    private final ExecutionCommandUseCase executionCommandUseCase;
+    private final Optional<RunCreator> legacyCreator;
+    private final RunWakeUseCase runWorkers;
     private final ProjectRepository projectRepository;
     private final ProjectRepositoryRefRepository projectRepositoryRefRepository;
     private final RunCreationMapper mapper;
 
     private final RunCreationUseCase ownedCreation;
+
+    public ExternalRuntimeController(Optional<RunCreator> legacyCreator, RunWakeUseCase runWorkers,
+            ProjectRepository projectRepository, ProjectRepositoryRefRepository projectRepositoryRefRepository,
+            RunCreationMapper mapper, RunCreationUseCase ownedCreation) {
+        this.legacyCreator = legacyCreator;
+        this.runWorkers = runWorkers;
+        this.projectRepository = projectRepository;
+        this.projectRepositoryRefRepository = projectRepositoryRefRepository;
+        this.mapper = mapper;
+        this.ownedCreation = ownedCreation;
+    }
 
     @PostMapping("/runs/launch")
     @Idempotent(scope = "runs.external.launch", runCreation = true)
@@ -71,19 +80,10 @@ public class ExternalRuntimeController {
         }
 
         requireAccess.run();
-        RunEntity run = executionCommandUseCase.createRun(prepareCommand(request), null);
+        var creator = legacyCreator.orElseThrow(() -> new IllegalStateException("Local Run creation is not configured"));
+        RunEntity run = creator.createRun(prepareCommand(request), null);
         RunCreationController.RunCreateResponse created = mapper.toRunCreateResponse(run);
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            UUID createdRunId = run.getId();
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    executionCommandUseCase.dispatchStartRun(createdRunId);
-                }
-            });
-        } else {
-            executionCommandUseCase.dispatchStartRun(run.getId());
-        }
+        runWorkers.wakeAfterCommit(run.getId());
         return created;
     }
 

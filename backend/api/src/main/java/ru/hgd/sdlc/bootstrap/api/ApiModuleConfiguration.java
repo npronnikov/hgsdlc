@@ -11,6 +11,7 @@ import ru.hgd.sdlc.adapters.internal.worker.WorkerHttpProtocolConfiguration;
 import ru.hgd.sdlc.adapters.persistence.execution.FailureSnapshotRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.project.ProjectPublicationTemplatesRepositoryImpl;
 import ru.hgd.sdlc.adapters.persistence.settings.mcp.McpServerSecretRepositoryImpl;
+import ru.hgd.sdlc.adapters.rest.system.HealthController;
 import ru.hgd.sdlc.adapters.rest.auth.UserManagementController;
 import ru.hgd.sdlc.adapters.rest.auth.UserManagementRestMapper;
 import ru.hgd.sdlc.adapters.rest.catalog.workflow.FlowReadController;
@@ -93,7 +94,7 @@ import ru.hgd.sdlc.bootstrap.WorkerObservabilityHttpConfiguration;
 @EnableScheduling
 @Import({
         CoreRuntimeSupportConfiguration.class,
-        ApiAuthConfiguration.class, ApiAssistantConfiguration.class, AssistantModelCatalog.class,
+        ApiAuthConfiguration.class, HealthController.class, ApiAssistantConfiguration.class, AssistantModelCatalog.class,
         UserAccountPolicy.class, InitialAdminBootstrap.class, InitialAdminBootstrapService.class,
         PasswordSecretReader.class, SeedUserInitializer.class,
         UserManagementController.class, UserManagementRestMapper.class, UserManagementService.class,
